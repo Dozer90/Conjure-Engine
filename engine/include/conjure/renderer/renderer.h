@@ -273,6 +273,18 @@ namespace conjure::renderer {
             [[nodiscard]] bool is_texture_ready(gpu_texture_id id) const noexcept;
 
             /// <summary>
+            /// Whether the asset's latest upload can replace an object's mesh without showing a fallback.
+            /// Safe from any thread. An unknown asset is pending.
+            /// </summary>
+            [[nodiscard]] upload_state mesh_upload(const assets::asset_id &id) const noexcept;
+
+            /// <summary>
+            /// Readiness of the material and all its referenced textures together. Safe from any thread.
+            /// An unknown asset is pending.
+            /// </summary>
+            [[nodiscard]] upload_state material_upload(const assets::asset_id &id) const noexcept;
+
+            /// <summary>
             /// Creates an off-screen target. Fails with INVALID_ARGUMENT for a zero size or an unsupported
             /// colour format and RESOURCE_CREATION_FAILED / PIPELINE_CREATION_FAILED when the device refuses.
             /// </summary>

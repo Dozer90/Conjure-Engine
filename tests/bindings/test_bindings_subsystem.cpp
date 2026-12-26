@@ -27,10 +27,25 @@
 #include "conjure/scripting/script_runtime.h"
 #include "bindings/entry_support.h"
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "bindings/mesh_assignments.h"
+    #include "conjure/assets/asset_database.h"
+    #include "conjure/assets/asset_ref.h"
+    #include "conjure/core/vfs/file_system.h"
+    #include "conjure/ecs/component_registry.h"
+    #include "conjure/ecs/world.h"
+    #include "conjure/engine/engine_context.h"
+    #include "conjure/renderer/components.h"
+    #include "conjure/renderer/material_asset.h"
+    #include "engine/subsystems/renderer_components.h"
+#endif
+
 #include <array>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 // bindings_subsystem.h (docs/design/15_bindings.md 3.1, 10): startup step 16 fills and wraps the table before
@@ -100,6 +115,30 @@ namespace {
         owned->add(assets::make_cooked_blob(header, {}, std::vector<std::byte>(begin, begin + text.size())));
         app.context().assets->add_source(std::move(owned));
     }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    // The projectless application mounts an in-memory project. Exercise the real importer and cache.
+    [[nodiscard]] assets::asset_id import_material(engine::engine_context &context, std::string_view name) {
+        const std::string path = std::string(name) + ".cmat";
+        CONJURE_REQUIRE_OK(context.filesystem->write_text_file("project://assets/" + path, "{}"));
+        const auto added = context.assetDatabase->add_file("assets://" + path);
+        CONJURE_REQUIRE_OK(added);
+        const auto report = context.assetDatabase->import(std::array{added.value()}, *context.jobs);
+        CONJURE_REQUIRE_OK(report);
+        REQUIRE(report->sourcesImported == 1);
+        return added.value();
+    }
+
+    [[nodiscard]] assets::asset_ref<renderer::material_asset> material_at(
+      const engine::engine_context &context,
+      ecs::entity target,
+      usize index
+    ) {
+        const auto *mesh = std::as_const(*context.world).get<renderer::mesh_renderer_component>(target);
+        REQUIRE(mesh != nullptr);
+        return mesh->materials[index];
+    }
+#endif
 }
 
 TEST_SUITE("bindings/bindings_subsystem") {
@@ -423,6 +462,154 @@ TEST_SUITE("bindings/bindings_subsystem") {
         untouched.begin_frame(context);
         CHECK_FALSE(untouched.is_filled());
     }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("bindings_subsystem - #445 a scene unload collects script-assigned materials immediately") {
+        auto app = make_app(headless_config());
+        CONJURE_REQUIRE_OK(app->initialise());
+        auto &context = app->context();
+        auto &scenes = *context.scenes;
+        const auto sceneId = test_uuid(82);
+        add_scene_source(*app, sceneId);
+        const auto loaded = scenes.load(sceneId, scene::load_mode::ADDITIVE);
+        CONJURE_REQUIRE_OK(loaded);
+        const auto info = scenes.info(loaded.value());
+        REQUIRE(info.has_value());
+        REQUIRE(info->roots.size() == 1);
+        const ecs::entity root = info->roots.front();
+        CONJURE_REQUIRE_OK(context.world->add<renderer::mesh_renderer_component>(root));
+        const auto material = import_material(context, "held");
+        const auto id = marshal::from_uuid(material);
+        auto &api = context.scripting->native_api();
+        REQUIRE(api.render_mesh_set_asset(root.to_u64(), 7, &id) == 0);
+        context.assets->flush();
+        CONJURE_REQUIRE_NOT_NULL(find_bindings(*app)).begin_frame(context);
+        CONJURE_UNUSED(context.assets->collect());
+        REQUIRE(context.assets->state_of(material) == assets::asset_state::LOADED);
+        REQUIRE(material_at(context, root, 7).id() == material);
+        SUBCASE("unload an enabled Mesh Renderer") {
+            CONJURE_REQUIRE_OK(scenes.unload(loaded.value()));
+        }
+        SUBCASE("unload an already disabled Mesh Renderer") {
+            const auto type = context.world->registry().id_of<renderer::mesh_renderer_component>();
+            CONJURE_REQUIRE_OK(context.world->set_component_enabled(root, type, false));
+            CONJURE_REQUIRE_OK(scenes.unload(loaded.value()));
+        }
+        // No further frame or explicit collection. Unload itself must release the last hold.
+        CHECK(context.assets->state_of(material) == assets::asset_state::UNLOADED);
+        app->shutdown();
+    }
+
+    TEST_CASE("bindings_subsystem - #445 switching off cancels only the pending material") {
+        auto app = make_app(headless_config());
+        CONJURE_REQUIRE_OK(app->initialise());
+        auto &context = app->context();
+        auto &world = *context.world;
+        auto &api = context.scripting->native_api();
+        auto &bindings = CONJURE_REQUIRE_NOT_NULL(find_bindings(*app));
+        const auto entity = world.create_entity();
+        CONJURE_REQUIRE_OK(entity);
+        const auto target = entity.value();
+        const auto type = world.registry().id_of<renderer::mesh_renderer_component>();
+        CONJURE_REQUIRE_OK(world.add<renderer::mesh_renderer_component>(target));
+        const auto previous = import_material(context, "before");
+        const auto replacement = import_material(context, "after");
+        const auto first = marshal::from_uuid(previous);
+        const auto second = marshal::from_uuid(replacement);
+        REQUIRE(api.render_mesh_set_asset(target.to_u64(), 0, &first) == 0);
+        context.assets->flush();
+        bindings.begin_frame(context);
+        REQUIRE(material_at(context, target, 0).id() == previous);
+        REQUIRE(api.render_mesh_set_asset(target.to_u64(), 0, &second) == 0);
+        REQUIRE(material_at(context, target, 0).id() == previous);
+        CONJURE_REQUIRE_OK(world.set_component_enabled(target, type, false));
+        context.assets->flush();
+        bindings.begin_frame(context);
+        CONJURE_UNUSED(context.assets->collect());
+        CHECK(context.assets->state_of(previous) == assets::asset_state::LOADED);
+        CHECK(context.assets->state_of(replacement) == assets::asset_state::UNLOADED);
+        CONJURE_REQUIRE_OK(world.set_component_enabled(target, type, true));
+        CHECK(material_at(context, target, 0).id() == previous);
+        CHECK(material_at(context, target, 0).get() != nullptr);
+        app->shutdown();
+    }
+
+    TEST_CASE("bindings_subsystem - #445 a failed reimport still allows the last good material") {
+        log_capture logs = {};
+        logs.allow_errors();
+        auto app = make_app(headless_config());
+        CONJURE_REQUIRE_OK(app->initialise());
+        auto &context = app->context();
+        const auto material = import_material(context, "door");
+        const auto entity = context.world->create_entity();
+        CONJURE_REQUIRE_OK(entity);
+        const auto target = entity.value();
+        CONJURE_REQUIRE_OK(context.world->add<renderer::mesh_renderer_component>(target));
+        {
+            const auto held = context.assets->load_blocking(material);
+            CONJURE_REQUIRE_OK(held);
+            CONJURE_REQUIRE_OK(context.filesystem->write_text_file("project://assets/door.cmat", "{"));
+            const auto failed = context.assetDatabase->import(std::array{material}, *context.jobs);
+            CONJURE_REQUIRE_OK(failed);
+            REQUIRE(failed->sourcesFailed == 1);
+            REQUIRE(context.assetDatabase->status_of(material) == assets::asset_record_status::IMPORT_FAILED);
+            REQUIRE(context.assets->state_of(material) == assets::asset_state::LOADED);
+            const auto id = marshal::from_uuid(material);
+            REQUIRE(context.scripting->native_api().render_mesh_set_asset(target.to_u64(), 3, &id) == 0);
+            const auto applied = material_at(context, target, 3);
+            REQUIRE(applied.id() == material);
+            REQUIRE(applied.get() != nullptr);
+            CHECK(applied.get() == held->get<renderer::material_asset>());
+        }
+        CONJURE_UNUSED(context.assets->collect());
+        CHECK(material_at(context, target, 3).get() != nullptr);
+        app->shutdown();
+    }
+
+    TEST_CASE("bindings_subsystem - #445 10000 settled assignments require zero frame lookups") {
+        auto app = make_app(headless_config());
+        CONJURE_REQUIRE_OK(app->initialise());
+        auto &context = app->context();
+        auto &bindings = CONJURE_REQUIRE_NOT_NULL(find_bindings(*app));
+        auto &api = context.scripting->native_api();
+        const auto &assignments = CONJURE_REQUIRE_NOT_NULL(active_context().meshAssignments);
+        const auto material = import_material(context, "shared");
+        const auto id = marshal::from_uuid(material);
+        constexpr usize COUNT = 10'000;
+        std::vector<ecs::entity> targets = {};
+        targets.reserve(COUNT);
+        for (usize i = 0; i < COUNT; ++i) {
+            const auto created = context.world->create_entity();
+            CONJURE_REQUIRE_OK(created);
+            targets.push_back(created.value());
+            CONJURE_REQUIRE_OK(context.world->add<renderer::mesh_renderer_component>(created.value()));
+            REQUIRE(api.render_mesh_set_asset(created->to_u64(), 1, &id) == 0);
+        }
+        REQUIRE(assignments.queued_count() == COUNT);
+        context.assets->flush();
+        bindings.begin_frame(context);
+        CONJURE_UNUSED(context.assets->collect());
+        for (const auto target : targets) {
+            const auto applied = material_at(context, target, 1);
+            REQUIRE(applied.id() == material);
+            REQUIRE(applied.get() != nullptr);
+        }
+        // The frame guard uses this exact count. Zero bypasses the entire assignment update.
+        for (u32 frame = 0; frame < 3; ++frame) {
+            CHECK(assignments.queued_count() == 0);
+            bindings.begin_frame(context);
+        }
+        const auto other = marshal::from_uuid(import_material(context, "next"));
+        REQUIRE(api.render_mesh_set_asset(targets.back().to_u64(), 1, &other) == 0);
+        CHECK(assignments.queued_count() == 1);
+        context.assets->flush();
+        bindings.begin_frame(context);
+        CHECK(assignments.queued_count() == 0);
+        CHECK(material_at(context, targets.front(), 1).id() == material);
+        CHECK(material_at(context, targets.back(), 1).id() == marshal::to_uuid(other));
+        app->shutdown();
+    }
+#endif
 
     TEST_CASE("bindings_subsystem - a scene unload clears the residency") {
         log_capture logs = {};

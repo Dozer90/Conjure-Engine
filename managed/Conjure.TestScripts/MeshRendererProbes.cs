@@ -99,6 +99,35 @@ public sealed class MeshAccessProbe : ScriptBehaviour
     }
 }
 
+public sealed class MeshSwitchProbe : ScriptBehaviour
+{
+    public int Kept;
+    public int Landed;
+    private AssetRef<MeshAsset> _mesh;
+    private AssetRef<MaterialAsset> _material;
+
+    protected override void OnStart()
+    {
+        MeshRenderer look = new(Entity);
+        AssetRef<MeshAsset> oldMesh = look.Mesh;
+        AssetRef<MaterialAsset> oldMaterial = look.GetMaterial(7);
+        _mesh = AssetRef<MeshAsset>.Find("assets://replacement.mesh");
+        _material = AssetRef<MaterialAsset>.Find("assets://replacement.cmat");
+        look.Mesh = _mesh;
+        look.SetMaterial(7, _material);
+        Kept = look.Mesh == oldMesh && look.GetMaterial(7) == oldMaterial ? 1 : 0;
+    }
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        MeshRenderer look = new(Entity);
+        if (look.Mesh == _mesh && look.GetMaterial(7) == _material && _mesh.IsLoaded && _material.IsLoaded)
+        {
+            Landed = 1;
+        }
+    }
+}
+
 public sealed class ReservedMeshProbe : ScriptBehaviour
 {
     public int Applied;

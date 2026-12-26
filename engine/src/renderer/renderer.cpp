@@ -589,6 +589,14 @@ gpu_environment_id renderer::find_environment(const assets::asset_id &id) const 
     return mImpl->resources->find_environment(id);
 }
 
+upload_state renderer::mesh_upload(const assets::asset_id &id) const noexcept {
+    return mImpl->resources->mesh_upload(id);
+}
+
+upload_state renderer::material_upload(const assets::asset_id &id) const noexcept {
+    return mImpl->resources->material_upload(id);
+}
+
 bool renderer::is_texture_ready(gpu_texture_id id) const noexcept {
     return mImpl->resources->is_texture_ready(id);
 }

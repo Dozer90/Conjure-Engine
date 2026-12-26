@@ -543,6 +543,7 @@ gpu_mesh_id gpu_resource_cache::enqueue_mesh(const assets::asset_id &asset, cons
         }
     }
     upload_record upload = {};
+    ++live_entry(mMeshes, id)->queued;
     upload.payload = mesh;
     upload.index = id.index;
     upload.generation = id.generation;
@@ -566,6 +567,7 @@ gpu_texture_id gpu_resource_cache::enqueue_texture(const assets::asset_id &asset
         }
     }
     upload_record upload = {};
+    ++live_entry(mTextures, id)->queued;
     upload.payload = texture;
     upload.index = id.index;
     upload.generation = id.generation;
@@ -621,6 +623,7 @@ gpu_material_id gpu_resource_cache::enqueue_material(const assets::asset_id &ass
         }
     }
     upload_record upload = {};
+    ++live_entry(mMaterials, id)->queued;
     upload.payload = material;
     upload.index = id.index;
     upload.generation = id.generation;
@@ -803,6 +806,43 @@ gpu_environment_id gpu_resource_cache::find_environment(const assets::asset_id &
     return found == mEnvironmentByAsset.end() ? gpu_environment_id() : found->second;
 }
 
+upload_state gpu_resource_cache::mesh_upload(const assets::asset_id &id) const noexcept {
+    const std::scoped_lock lock(mMutex);
+    const auto found = mMeshByAsset.find(id);
+    const auto *mesh = found == mMeshByAsset.end() ? nullptr : live_entry(mMeshes, found->second);
+    if (mesh == nullptr || mesh->queued != 0) {
+        return upload_state::PENDING;
+    }
+    return mesh->ready ? upload_state::READY : upload_state::FAILED;
+}
+
+upload_state gpu_resource_cache::material_upload(const assets::asset_id &id) const noexcept {
+    const std::scoped_lock lock(mMutex);
+    const auto found = mMaterialByAsset.find(id);
+    const auto *material = found == mMaterialByAsset.end() ? nullptr : live_entry(mMaterials, found->second);
+    if (material == nullptr || material->queued != 0) {
+        return upload_state::PENDING;
+    }
+    if (!material->ready || material->mirror.bindingSet == nullptr) {
+        return upload_state::FAILED;
+    }
+    // A valid binding set can still point at fallbacks. A failed texture wins over a pending sibling.
+    upload_state state = upload_state::READY;
+    for (const auto &texture : material->mirror.textureAssets) {
+        if (texture.is_null()) {
+            continue;
+        }
+        const auto slot = mTextureByAsset.find(texture);
+        const auto *record = slot == mTextureByAsset.end() ? nullptr : live_entry(mTextures, slot->second);
+        if (record == nullptr || record->queued != 0) {
+            state = upload_state::PENDING;
+        } else if (!record->ready) {
+            return upload_state::FAILED;
+        }
+    }
+    return state;
+}
+
 bool gpu_resource_cache::is_mesh_ready(gpu_mesh_id id) const noexcept {
     const std::scoped_lock lock(mMutex);
     const entry<gpu_mesh> *record = live_entry(mMeshes, id);
@@ -900,6 +940,7 @@ upload_report gpu_resource_cache::flush_uploads(nvrhi::ICommandList &commandList
                 bury(record->mirror, frameIndex);
                 record->mirror = gpu_mesh();
                 const std::string name = mesh->name().empty() ? "mesh" : std::string(mesh->name());
+                --record->queued;
                 record->ready = build_mesh(record->mirror, *mesh, commandList, name.c_str());
                 done = true;
                 if (!record->ready) {
@@ -915,6 +956,7 @@ upload_report gpu_resource_cache::flush_uploads(nvrhi::ICommandList &commandList
                 bury(record->mirror, frameIndex);
                 record->mirror = gpu_texture();
                 const std::string name = texture->name().empty() ? "texture" : std::string(texture->name());
+                --record->queued;
                 record->ready = build_texture(record->mirror, *texture, commandList, name.c_str());
                 done = true;
                 if (!record->ready) {
@@ -964,6 +1006,7 @@ upload_report gpu_resource_cache::flush_uploads(nvrhi::ICommandList &commandList
                 bury(record->mirror, frameIndex);
                 record->mirror = gpu_material();
                 const std::string name = material->name().empty() ? "material" : std::string(material->name());
+                --record->queued;
                 record->ready = build_material(record->mirror, *material, commandList, name.c_str());
                 record->buildRefused = !record->ready;
                 done = true;

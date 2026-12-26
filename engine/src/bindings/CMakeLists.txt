@@ -43,6 +43,7 @@ set(CONJURE_BINDINGS_SOURCES
     entry_support.h
     log_category.cpp
     marshal.cpp
+    mesh_assignments.h
     native_api_fill.cpp
 )
 

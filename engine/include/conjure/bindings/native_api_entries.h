@@ -170,6 +170,10 @@ namespace conjure::engine {
 
 namespace conjure::bindings {
 
+    namespace detail {
+        class mesh_assignments;
+    }
+
     /*===========================================================================*/
     /*===========================================================================*/
     // The owned entries
@@ -259,6 +263,7 @@ namespace conjure::bindings {
         ui::ui_runtime *ui = nullptr;
         const engine::project *project = nullptr;
         const engine::engine_config *config = nullptr;
+        detail::mesh_assignments *meshAssignments = nullptr;   // script-owned visual references in this world
 
         /// <summary>
         /// The view of an engine_context (every pointer copied). debugDraw is the engine's drawer, which

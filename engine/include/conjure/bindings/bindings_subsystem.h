@@ -13,6 +13,7 @@
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/engine_subsystem.h"
 
+#include <memory>
 #include <string_view>
 
 // Startup step 16 (docs/design/15_bindings.md 3.1, 4.2, B9): the subsystem that fills the bindings-owned
@@ -71,6 +72,7 @@ namespace conjure::bindings {
         private:
             binding_context mContext = {};
             script_residency mResidency = {};
+            std::unique_ptr<detail::mesh_assignments> mMeshAssignments = nullptr;
             core::event_subscription mUnloadSubscription = {};
             bool mFilled = false;
 

@@ -8,6 +8,9 @@ namespace Conjure;
 /// <summary>
 /// The mesh, material slots, and shadow switches of one object. Setters on an entity reserved in a query
 /// run in call order when the query closes. A wrong asset type raises a ConjureNativeException.
+/// A replacement loads in the background. Getters return the old asset until the latest request for that
+/// slot can draw. Clearing a slot cancels its request immediately. Switching the component off cancels
+/// outstanding requests and keeps the current look.
 /// </summary>
 public readonly unsafe struct MeshRenderer
 {

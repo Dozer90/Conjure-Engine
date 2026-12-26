@@ -6,6 +6,7 @@
 #include "renderer/display_encoding.h"
 
 #include "conjure/renderer/environment_asset.h"
+#include "conjure/renderer/gpu_ids.h"
 #include "conjure/renderer/gltf_importer.h"
 #include "conjure/renderer/imgui_renderer.h"
 #include "conjure/renderer/light.h"
@@ -144,6 +145,43 @@ TEST_SUITE("renderer/renderer") {
         CHECK(anonymous.is_valid());
         CHECK(anonymous != mesh);
         CHECK_FALSE(fixture->find_mesh(assets::asset_id()).is_valid());
+    }
+
+    TEST_CASE("renderer - #445 a replacement waits for its mesh and all referenced textures to be drawable") {
+        headless_renderer fixture = make_headless_renderer();
+        const assets::asset_id mesh = test_asset_id(1);
+        const assets::asset_id material = test_asset_id(2);
+        const assets::asset_id texture = test_asset_id(3);
+        material_asset surface = {};
+        surface.desc().textures.back() = assets::asset_ref<texture_asset>(texture);
+        const auto meshId = fixture->upload_mesh(mesh, mesh_asset::unit_cube());
+        const auto materialId = fixture->upload_material(material, surface);
+        REQUIRE(meshId.is_valid());
+        REQUIRE(materialId.is_valid());
+        CHECK(fixture->mesh_upload(mesh) == upload_state::PENDING);
+        CHECK(fixture->material_upload(material) == upload_state::PENDING);
+        CONJURE_REQUIRE_OK(fixture->render(render_scene()));
+        CHECK(fixture->mesh_upload(mesh) == upload_state::READY);
+        CHECK(fixture->material_upload(material) == upload_state::PENDING);
+        const auto textureId = fixture->upload_texture(
+          texture,
+          texture_asset::checker(core::rgba8{}, core::rgba8{255, 255, 255, 255}, 4, 2)
+        );
+        CHECK(fixture->material_upload(material) == upload_state::PENDING);
+        CONJURE_REQUIRE_OK(fixture->render(render_scene()));
+        CHECK(fixture->material_upload(material) == upload_state::READY);
+        // An existing GPU id may still draw the old contents during a reload.
+        CHECK(fixture->upload_mesh(mesh, mesh_asset::quad()) == meshId);
+        CHECK(fixture->upload_material(material, surface) == materialId);
+        CHECK(fixture->mesh_upload(mesh) == upload_state::PENDING);
+        CHECK(fixture->material_upload(material) == upload_state::PENDING);
+        CONJURE_REQUIRE_OK(fixture->render(render_scene()));
+        CHECK(fixture->mesh_upload(mesh) == upload_state::READY);
+        CHECK(fixture->material_upload(material) == upload_state::READY);
+        fixture->release_texture(textureId);
+        CHECK(fixture->material_upload(material) != upload_state::READY);
+        fixture->release_mesh(meshId);
+        CHECK(fixture->mesh_upload(mesh) != upload_state::READY);
     }
 
     TEST_CASE("renderer - preview leaves two objects sharing one material ready in both views") {

@@ -1,6 +1,7 @@
 #include "conjure/bindings/bindings_subsystem.h"
 
 #include "bindings/entry_support.h"
+#include "bindings/mesh_assignments.h"
 
 #include "conjure/bindings/call_counters.h"
 #include "conjure/bindings/log_category.h"
@@ -13,6 +14,7 @@
 #include "conjure/scripting/native_api.h"
 #include "conjure/scripting/script_runtime.h"
 
+#include <memory>
 #include <span>
 #include <utility>
 #include <vector>
@@ -91,6 +93,12 @@ core::result<void> scripting_bindings_subsystem::startup(engine::engine_context 
     }
 
     mContext = binding_context::from(context);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    if (mContext.world != nullptr && mContext.assets != nullptr) {
+        mMeshAssignments = std::make_unique<detail::mesh_assignments>(mContext);
+        mContext.meshAssignments = mMeshAssignments.get();
+    }
+#endif
     conjure_native_api &api = context.scripting->native_api();
     CONJURE_TRY(fill_native_table(api, mContext));
     wrap_with_counters(api);
@@ -155,6 +163,11 @@ void scripting_bindings_subsystem::begin_frame(engine::engine_context &context) 
     clear_last_error();
     detail::clear_frame_failure_log();
     static_cast<void>(detail::apply_pending_fixups());
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    if (mMeshAssignments != nullptr && mMeshAssignments->queued_count() != 0) {
+        mMeshAssignments->update();
+    }
+#endif
 }
 
 void scripting_bindings_subsystem::shutdown(engine::engine_context &context) {
@@ -162,6 +175,7 @@ void scripting_bindings_subsystem::shutdown(engine::engine_context &context) {
         context.scripting->on_core_entries_filled = {};
     }
     mUnloadSubscription = {};
+    mMeshAssignments.reset();
     mResidency.clear();
     if (sActiveResidency == &mResidency) {
         sActiveResidency = nullptr;

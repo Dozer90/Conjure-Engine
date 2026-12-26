@@ -246,6 +246,26 @@ when it is applied (a cycle, the depth limit) is logged at WARN, and the call it
 A fix-up whose entity died before the flush is skipped with a DEBUG line. The queue and its apply-time scratch
 swap storage, so a steady stream of scopes stops allocating once both have grown.
 
+## Mesh Renderer references
+
+The seven `render_mesh_*` entries use the component's registered name. Only asset writes enter
+`mesh_assignments`. Each slot keeps its own handle until replaced or removed, separately from the
+script's explicit Load and Release calls. An asset can be published on the CPU while its GPU id
+still points at a fallback. The renderer checks upload state under one cache lock, including all
+referenced textures. A headless run without rendering needs only the published asset.
+
+The latest valid request for a slot wins. A ready asset takes effect immediately. Otherwise the
+bindings subsystem checks again at frame start before bounds sync. The old look stays on failure.
+A failed reimport can still supply the last good payload. A changed UUID cancels pending work.
+Removing an enabled component or switching it off cancels the request. Removing an already disabled
+component sends no removal event, so it does not itself cancel a request. If the field is missing
+when checked, the request is dropped.
+
+Only pending slots and one check after each removal event need a lookup. A disabled component
+keeps its current handle. Replacing or clearing the slot releases that hold, and destroying the
+entity releases all its slots before unload collects unused assets. Colour and shadow writes
+edit the component directly without adding an entry.
+
 ## Threading and ownership
 
 Bindings-owned entries assert `core::jobs::is_main_thread()` and fail softly with `WRONG_THREAD`

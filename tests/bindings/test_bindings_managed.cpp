@@ -16,6 +16,7 @@
 #include "conjure/bindings/bindings_error.h"
 #include "conjure/bindings/bindings_subsystem.h"
 #include "conjure/bindings/call_counters.h"
+#include "conjure/bindings/marshal.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
@@ -173,6 +174,36 @@ namespace {
     };
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    void supply_mesh_replacements(assets::asset_manager &manager) {
+        auto source = std::make_unique<assets::memory_asset_source>();
+        assets::cooked_blob_header mesh = {};
+        mesh.type = assets::asset_type_traits<renderer::mesh_asset>::id();
+        mesh.typeVersion = renderer::MESH_BLOB_VERSION;
+        mesh.importerVersion = 1;
+        mesh.id = test_uuid(10);
+        source->add(
+          assets::make_cooked_blob(mesh, {}, renderer::mesh_asset::unit_cube().write_blob()),
+          "assets://replacement.mesh"
+        );
+        mesh.id = test_uuid(11);
+        source->add(
+          assets::make_cooked_blob(mesh, {}, renderer::mesh_asset::quad().write_blob()),
+          "assets://quad.mesh"
+        );
+        assets::cooked_blob_header material = {};
+        material.type = assets::asset_type_traits<renderer::material_asset>::id();
+        material.typeVersion = renderer::MATERIAL_IMPORTER_VERSION;
+        material.importerVersion = 1;
+        material.id = test_uuid(12);
+        source->add(
+          assets::make_cooked_blob(material, {}, renderer::material_asset().write_blob()),
+          "assets://replacement.cmat"
+        );
+        material.id = test_uuid(13);
+        source->add(assets::make_cooked_blob(material, {}, {std::byte{'{'}}), "assets://broken.cmat");
+        manager.add_source(std::move(source));
+    }
+
     constexpr std::string_view NATIVE_STRUCT_HASH_PROBE = "Conjure.TestScripts.NativeStructHashProbe";
     constexpr std::string_view MIRROR_DEFAULTS_PROBE = "Conjure.TestScripts.MirrorDefaultsProbe";
     constexpr std::string_view RENDERING_PROBE = "Conjure.TestScripts.RenderingProbe";
@@ -839,6 +870,170 @@ TEST_SUITE("bindings/bindings_managed") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("bindings_managed - #445 old references survive a load until script replacements land [dotnet]" *
+              doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_fixture fixture = {};
+        auto &context = fixture.app().context();
+        REQUIRE(context.renderer == nullptr);
+        auto &manager = *context.assets;
+        supply_mesh_replacements(manager);
+        const ecs::entity entity = fixture.create("Chest");
+        renderer::mesh_renderer_component initial = {};
+        const auto held = manager.load_blocking(test_uuid(11));
+        CONJURE_REQUIRE_OK(held);
+        initial.mesh = held.value().ref<renderer::mesh_asset>();
+        initial.materials[7] = assets::asset_ref<renderer::material_asset>(test_uuid(14));
+        CONJURE_REQUIRE_OK(context.world->add<renderer::mesh_renderer_component>(entity, initial));
+        const auto probe = fixture.attach(entity, "Conjure.TestScripts.MeshSwitchProbe");
+        CHECK(fixture.field_i64(probe, "Kept") == 1);
+        fixture.step(6);
+        REQUIRE(fixture.field_i64(probe, "Landed") == 1);
+        CONJURE_UNUSED(manager.collect());
+        const auto *mesh = std::as_const(*context.world).get<renderer::mesh_renderer_component>(entity);
+        REQUIRE(mesh != nullptr);
+        CHECK(mesh->mesh.id() == test_uuid(10));
+        CHECK(mesh->mesh.get() != nullptr);
+        CHECK(mesh->materials[7].id() == test_uuid(12));
+        CHECK(mesh->materials[7].get() != nullptr);
+        CHECK(mesh->materials[0].id().is_null());
+        CONJURE_REQUIRE_OK(context.world->remove<renderer::mesh_renderer_component>(entity));
+        fixture.step(1);
+        CONJURE_UNUSED(manager.collect());
+        CHECK(manager.state_of(test_uuid(10)) == assets::asset_state::UNLOADED);
+        CHECK(manager.state_of(test_uuid(12)) == assets::asset_state::UNLOADED);
+    }
+
+    TEST_CASE("bindings_managed - #445 queued writes respect later edits, removals, and entity reuse [dotnet]" *
+              doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_fixture fixture = {};
+        auto &context = fixture.app().context();
+        auto &api = fixture.runtime().native_api();
+        auto &world = *context.world;
+        supply_mesh_replacements(*context.assets);
+        const conjure_uuid cube = marshal::from_uuid(test_uuid(10));
+        const conjure_uuid quad = marshal::from_uuid(test_uuid(11));
+        const conjure_uuid material = marshal::from_uuid(test_uuid(12));
+        const conjure_uuid none = {};
+        const auto request = [&](std::string_view name) {
+            const ecs::entity id = fixture.create(name);
+            CONJURE_REQUIRE_OK(world.add<renderer::mesh_renderer_component>(id));
+            REQUIRE(api.render_mesh_set_asset(id.to_u64(), -1, &cube) == 0);
+            return id;
+        };
+        const ecs::entity latest = request("Latest");
+        REQUIRE(api.render_mesh_set_asset(latest.to_u64(), -1, &quad) == 0);
+        REQUIRE(api.render_mesh_set_asset(latest.to_u64(), -1, &material) ==
+                to_status(bindings_error::ASSET_TYPE_MISMATCH));
+        const ecs::entity cleared = request("Cleared");
+        REQUIRE(api.render_mesh_set_asset(cleared.to_u64(), -1, &none) == 0);
+        const ecs::entity edited = request("Edited");
+        const assets::asset_id other = test_uuid(16);
+        auto &live = CONJURE_REQUIRE_NOT_NULL(world.get<renderer::mesh_renderer_component>(edited));
+        live.mesh = assets::asset_ref<renderer::mesh_asset>(other);
+        const ecs::entity replaced = request("Replaced");
+        CONJURE_REQUIRE_OK(world.remove<renderer::mesh_renderer_component>(replaced));
+        CONJURE_REQUIRE_OK(world.add<renderer::mesh_renderer_component>(replaced));
+        const ecs::entity old = request("Removed");
+        CONJURE_REQUIRE_OK(context.scenes->active().destroy_now(old));
+        const ecs::entity next = fixture.create("Next");
+        CONJURE_REQUIRE_OK(world.add<renderer::mesh_renderer_component>(next));
+        fixture.step(6);
+        const auto current = [&world](ecs::entity id) {
+            const auto *value = std::as_const(world).get<renderer::mesh_renderer_component>(id);
+            REQUIRE(value != nullptr);
+            return value->mesh.id();
+        };
+        CHECK(current(latest) == test_uuid(11));
+        CHECK(current(cleared).is_null());
+        CHECK(current(edited) == other);
+        CHECK(current(replaced).is_null());
+        CHECK(current(next).is_null());
+    }
+
+    TEST_CASE("bindings_managed - #445 a failed material load leaves the previous bound material [dotnet]" *
+              doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        logs.allow_errors();
+        managed_fixture fixture = {};
+        auto &context = fixture.app().context();
+        auto &api = fixture.runtime().native_api();
+        supply_mesh_replacements(*context.assets);
+        const ecs::entity id = fixture.create("Door");
+        CONJURE_REQUIRE_OK(context.world->add<renderer::mesh_renderer_component>(id));
+        const conjure_uuid good = marshal::from_uuid(test_uuid(12));
+        const conjure_uuid broken = marshal::from_uuid(test_uuid(13));
+        REQUIRE(api.render_mesh_set_asset(id.to_u64(), 0, &good) == 0);
+        fixture.step(6);
+        const auto current = [&] {
+            const auto *value = std::as_const(*context.world).get<renderer::mesh_renderer_component>(id);
+            REQUIRE(value != nullptr);
+            return value->materials[0];
+        };
+        REQUIRE(current().get() != nullptr);
+        REQUIRE(api.render_mesh_set_asset(id.to_u64(), 0, &broken) == 0);
+        fixture.step(6);
+        REQUIRE(context.assets->state_of(test_uuid(13)) == assets::asset_state::FAILED);
+        CONJURE_UNUSED(context.assets->collect());
+        CHECK(current().id() == test_uuid(12));
+        CHECK(current().get() != nullptr);
+        const conjure_uuid none = {};
+        REQUIRE(api.render_mesh_set_asset(id.to_u64(), 0, &none) == 0);
+        CONJURE_UNUSED(context.assets->collect());
+        CHECK(context.assets->state_of(test_uuid(12)) == assets::asset_state::UNLOADED);
+    }
+
+    TEST_CASE("bindings_managed - #445 the old mesh and material stay until GPU uploads flush [dotnet]" *
+              doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        const auto assembly = test_scripts_assembly();
+        headless_engine_options options = {};
+        options.jobThreadCount = 0;
+        options.enablePhysics = false;
+        options.enableAudio = false;
+        options.enableScripting = true;
+        options.gameAssembly = &assembly;
+        options.addSubsystems = &add_bindings;
+        headless_engine engine(options);
+        REQUIRE(engine.renderer_enabled());
+        auto &context = engine.context();
+        auto &api = CONJURE_REQUIRE_NOT_NULL(context.scripting).native_api();
+        supply_mesh_replacements(*context.assets);
+        const auto entity = engine.active_scene().create_entity(core::string_id("Lantern"));
+        CONJURE_REQUIRE_OK(entity);
+        const ecs::entity id = entity.value();
+        renderer::mesh_renderer_component initial = {};
+        const auto previous = context.assets->load_blocking(test_uuid(11));
+        CONJURE_REQUIRE_OK(previous);
+        initial.mesh = previous.value().ref<renderer::mesh_asset>();
+        CONJURE_REQUIRE_OK(context.world->add<renderer::mesh_renderer_component>(id, initial));
+        engine.step_frames(2);
+        const auto loadedMesh = context.assets->load_blocking(test_uuid(10));
+        const auto loadedMaterial = context.assets->load_blocking(test_uuid(12));
+        CONJURE_REQUIRE_OK(loadedMesh);
+        CONJURE_REQUIRE_OK(loadedMaterial);
+        const conjure_uuid cube = marshal::from_uuid(test_uuid(10));
+        const conjure_uuid material = marshal::from_uuid(test_uuid(12));
+        REQUIRE(api.render_mesh_set_asset(id.to_u64(), -1, &cube) == 0);
+        REQUIRE(api.render_mesh_set_asset(id.to_u64(), 1, &material) == 0);
+        const auto read = [&] {
+            return CONJURE_REQUIRE_NOT_NULL(std::as_const(*context.world).get<renderer::mesh_renderer_component>(id));
+        };
+        CHECK(read().mesh.id() == test_uuid(11));
+        CHECK(read().materials[1].id().is_null());
+        engine.step_frames(1);
+        CHECK(read().mesh.id() == test_uuid(11));
+        CHECK(read().materials[1].id().is_null());
+        engine.step_frames(2);
+        CHECK(read().mesh.id() == test_uuid(10));
+        CHECK(read().materials[1].id() == test_uuid(12));
+        const conjure_uuid prior = marshal::from_uuid(test_uuid(11));
+        REQUIRE(api.render_mesh_set_asset(id.to_u64(), -1, &prior) == 0);
+        CHECK(read().mesh.id() == test_uuid(11));
+    }
+
     TEST_CASE("bindings_managed - #445 the Mesh Renderer keeps its slots and switches independent [dotnet]" *
               doctest::timeout(120)) {
         CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);

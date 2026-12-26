@@ -10,6 +10,7 @@
 #include "renderer/gpu_types.h"
 
 #include "conjure/renderer/environment_asset.h"
+#include "conjure/renderer/gpu_ids.h"
 #include "conjure/renderer/material_asset.h"
 #include "conjure/renderer/mesh_asset.h"
 #include "conjure/renderer/texture_asset.h"
@@ -922,6 +923,25 @@ TEST_SUITE("renderer/gpu_resource_cache") {
         CHECK(mirror.data.baseColourFactor == math::vec4(0.5f, 0.25f, 1.0f, 1.0f));
         CHECK(fixture.cache->fallbacks_used() == 0);
         CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("gpu_resource_cache - #445 refused uploads stop a mesh or textured material replacement") {
+        log_capture logs = {};
+        logs.allow_errors();
+        cache_fixture fixture(3);
+        material_asset surface = {};
+        surface.desc().textures[0] = assets::asset_ref<texture_asset>(test_asset_id(3));
+        CONJURE_UNUSED(fixture.cache->enqueue_material(test_asset_id(2), surface));
+        CONJURE_UNUSED(fixture.cache->enqueue_mesh(test_asset_id(1), mesh_asset()));
+        CONJURE_UNUSED(fixture.cache->enqueue_texture(test_asset_id(3), texture_asset()));
+        CHECK(fixture.flush().failed == 2);
+        CHECK(fixture.cache->mesh_upload(test_asset_id(1)) == upload_state::FAILED);
+        CHECK(fixture.cache->material_upload(test_asset_id(2)) == upload_state::FAILED);
+        CONJURE_UNUSED(fixture.cache->enqueue_mesh(test_asset_id(1), mesh_asset::unit_cube()));
+        CONJURE_UNUSED(fixture.cache->enqueue_texture(test_asset_id(3), big_texture(2)));
+        CHECK(fixture.flush().failed == 0);
+        CHECK(fixture.cache->mesh_upload(test_asset_id(1)) == upload_state::READY);
+        CHECK(fixture.cache->material_upload(test_asset_id(2)) == upload_state::READY);
     }
 
     TEST_CASE("gpu_resource_cache - a failed device build is logged as an error and counted in the report") {

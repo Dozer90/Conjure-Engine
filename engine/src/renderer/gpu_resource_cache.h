@@ -104,6 +104,7 @@ namespace conjure::renderer {
                 Mirror mirror = {};
                 assets::asset_id asset = {};
                 bool ready = false;             // false until an upload flushed and built
+                u32 queued = 0;                 // newer uploads may still be waiting behind the byte budget
                 bool buildRefused = false;      // material entries: the last flush built it and the device refused
                 bool pendingReported = false;   // the "not ready" DEBUG line was logged
             };
@@ -297,6 +298,12 @@ namespace conjure::renderer {
             [[nodiscard]] bool is_texture_ready(gpu_texture_id id) const noexcept;
             [[nodiscard]] bool is_material_ready(gpu_material_id id) const noexcept;
             [[nodiscard]] bool is_environment_ready(gpu_environment_id id) const noexcept;
+
+            /// <summary>
+            /// The latest upload, including textures still needed by a material, under one cache lock.
+            /// </summary>
+            [[nodiscard]] upload_state mesh_upload(const assets::asset_id &id) const noexcept;
+            [[nodiscard]] upload_state material_upload(const assets::asset_id &id) const noexcept;
 
             /// <summary>
             /// Registers an externally owned texture (a render target's colour texture) so it has a

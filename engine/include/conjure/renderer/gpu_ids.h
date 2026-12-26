@@ -56,6 +56,15 @@ namespace conjure::renderer {
         };
     }
 
+    /// <summary>
+    /// Whether a new reference can draw the latest upload. PENDING includes assets not yet queued.
+    /// </summary>
+    enum class upload_state : u8 {
+        PENDING,
+        READY,
+        FAILED
+    };
+
     struct gpu_mesh_tag {};
     struct gpu_texture_tag {};
     struct gpu_material_tag {};
