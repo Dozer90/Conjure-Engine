@@ -3293,9 +3293,7 @@ namespace conjure::editor::support {
             CONJURE_TRY(prepare(false));
             core::result<void> removed = remove();
             const auto refused_by = [&](const core::error &failure, bool unchanged) {
-                if (invocation.takingBack) {
-                    invocation.errorDetails.set("unchanged", unchanged);
-                }
+                tell_history(invocation, unchanged);
                 return failure;
             };
             if (!removed.has_value()) {
@@ -4367,11 +4365,32 @@ namespace conjure::editor::support {
         return blocked(assets::meta_path_of(parts->relativePath));
     }
 
-    core::result<std::optional<file_history_step>> model_history_member(
+    core::result<std::optional<file_history_step>> batch_history_member(
       editor_context &context,
       file_history_step files,
       usize index
     ) {
+        if (files.edit != nullptr && files.edit->command == "ui.create") {
+            // ui.create records the document, optional new registry and optional project in create
+            // order. Undo visits the same members in reverse. An import callback can change a later
+            // destination after the group's initial check, even when the restore uses inline bytes.
+            const auto &others = files.edit->together;
+            if (index > others.size()) {
+                return internal("UI creation history has no file for this step");
+            }
+            const usize position = files.undo ? others.size() - index : index;
+            const auto &member = position == 0 ? *files.edit : others[position - 1];
+            file_check check = {};
+            CONJURE_TRY_ASSIGN(const bool same, matches_edit(context, member, files.undo, check));
+            if (!same || check.gone) {
+                if (!member.native.empty()) {
+                    return io_error("project.json changed outside Conjure. 'UI registry' was not saved.");
+                }
+                const auto path = check.sidecar ? assets::meta_path_of(member.path) : member.path;
+                return io_error(std::format("Kept '{}'. It changed during UI creation history.", path));
+            }
+            return std::optional<file_history_step>(file_history_step{&member, files.undo});
+        }
         if (files.edit == nullptr || !model_pair(*files.edit)) {
             return std::optional<file_history_step>(file_history_step{});
         }
