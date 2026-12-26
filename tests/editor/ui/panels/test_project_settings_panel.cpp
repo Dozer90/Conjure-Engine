@@ -14,8 +14,11 @@
 #include "editor/kit/widget_look.h"
 #include "editor/ui/copy_name_menu.h"
 
+#include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_pack.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/math.h"
+#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/editor/kit/containers.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/popups.h"
@@ -681,10 +684,10 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
             hover(pointer);
             CHECK(tooltip_text() == text);
         }
-        // A list the panel only shows says where it is changed; a vector of numbers has its fields here.
+        // Only the read-only list sends the user to the project file.
         const std::string_view elsewhere = "To change it, close the project and edit the project file.";
         hover("/assets/always_include");
-        CHECK(tooltip_text() == std::format("{}\n{}", help::setting_text("assets", "always_include"), elsewhere));
+        CHECK(tooltip_text() == help::setting_text("assets", "always_include"));
         hover("/physics/gravity");
         CHECK(tooltip_text() == help::setting_text("physics", "gravity"));
         hover(project_settings_panel::field_pointer("layers", "#none"));
@@ -1557,6 +1560,134 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(edit(RATE, u64{4294967295}));
         CHECK(description(editor).ui.text.dynamicPoolPages == 16383);
         CHECK(description(editor).ui.text.rasterisePerFrame == u32{4294967295});
+    }
+
+    TEST_CASE("regression - #324 include rows preserve missing entries and duplicates through edits and Undo") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("assets":{"always_include":["assets://a.bytes","assets://a.bytes"]})";
+        editor_test::headless_editor editor(options);
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        const auto file = editor.project_directory() / "project.json";
+        const auto original = editor_test::read_text_file(file);
+        const auto before = editor.context().undo().size();
+        frames(editor, panel, scope, 2);
+        CHECK(record().count(kit::widget_kind::ASSET_SLOT) == 3);
+        const auto *missing = field_in("/assets/always_include/0");
+        REQUIRE(missing != nullptr);
+        CHECK(missing->text == kit::colour_token::WARNING);
+        CHECK(editor_test::read_text_file(file) == original);
+        CHECK(panel.edits_sent() == 0);
+
+        const auto type = [&](std::string_view pointer, const char *path) {
+            const auto *field = field_in(pointer);
+            REQUIRE(field != nullptr);
+            REQUIRE(field->kind == kit::widget_kind::TEXT_FIELD);
+            type_into(editor, panel, scope, field->id, path);
+        };
+        const auto menu = [&](std::string_view pointer, std::string_view action) {
+            right_click_at(editor, panel, scope, on_label(pointer));
+            const auto *item = record().find(action);
+            REQUIRE(item != nullptr);
+            ImGui::ActivateItemByID(item->id);
+            frames(editor, panel, scope, 2);
+        };
+        const auto listed = [&]() {
+            return description(editor).alwaysInclude;
+        };
+        const std::string a = "assets://a.bytes";
+        const std::string b = "assets://b.bytes";
+        const std::string c = "assets://c.bytes";
+        CHECK(listed() == std::vector<std::string>{a, a});
+        type("/assets/always_include", "invalid");
+        CHECK_FALSE(panel.last_error().empty());
+        CHECK_FALSE(panel.apply_setting(editor.context(), "assets", "always_include", core::json::array({""})));
+        CHECK_FALSE(panel.apply_setting(editor.context(), "assets", "always_include", core::json::array({1})));
+        CHECK(editor_test::read_text_file(file) == original);
+        CHECK(editor.context().undo().size() == before);
+        type("/assets/always_include", b.c_str());
+        CHECK(listed() == std::vector<std::string>{a, a, b});
+        type("/assets/always_include/1", c.c_str());
+        CHECK(listed() == std::vector<std::string>{a, c, b});
+        menu("/assets/always_include/1", "Move up");
+        CHECK(listed() == std::vector<std::string>{c, a, b});
+        menu("/assets/always_include/1", "Move down");
+        CHECK(listed() == std::vector<std::string>{c, b, a});
+        menu("/assets/always_include/0", "Remove");
+        CHECK(listed() == std::vector<std::string>{b, a});
+        CHECK(editor.context().undo().size() == before + 5);
+        const auto reopened = engine::project::load(editor.project_directory());
+        CONJURE_REQUIRE_OK(reopened);
+        CHECK(reopened.value().description().alwaysInclude == listed());
+        for (int index = 0; index < 5; ++index) {
+            (void) editor.ok("history.undo");
+        }
+        CHECK(editor_test::read_text_file(file) == original);
+        for (int index = 0; index < 5; ++index) {
+            (void) editor.ok("history.redo");
+        }
+        CHECK(listed() == std::vector<std::string>{b, a});
+        frames(editor, panel, scope, 2);
+        menu("/assets/always_include/0", "Remove");
+        menu("/assets/always_include/0", "Remove");
+        CHECK(listed().empty());
+        CHECK(record().count(kit::widget_kind::ASSET_SLOT) == 1);
+    }
+
+    TEST_CASE("regression - #324 a drop adds a code-only export root once and a row drop replaces it") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        (void) editor.ok("scene.save");
+        REQUIRE(panel.apply_setting(
+          editor.context(), "", "startup_scene", core::json::init_value(editor_test::TEST_SCENE).to_document()
+        ));
+        constexpr std::string_view BONUS = "assets://bonus.bytes";
+        CONJURE_REQUIRE_OK(editor.context().filesystem().write_text_file(BONUS, "bonus"));
+        CONJURE_REQUIRE_OK(editor.context().asset_database()->scan());
+        const auto export_has_bonus = [&](std::string_view folder) {
+            const auto directory = editor.project_directory() / folder;
+            (void) editor.ok("project.export", core::json::object({
+              {"directory", directory.generic_string()}, {"copyRuntime", false}, {"publishManaged", false},
+            }));
+            core::vfs::native_file_system files(directory / "cooked", true);
+            assets::pack_reader pack = {};
+            CONJURE_REQUIRE_OK(pack.open(files, "content.cpak"));
+            return pack.find_by_name(BONUS) != nullptr;
+        };
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const auto drop = [&](std::string_view pointer, std::string_view path) {
+            const auto info = editor.ok("asset.info", core::json::object({{"asset", path}}));
+            const auto *field = field_in(pointer);
+            REQUIRE(field != nullptr);
+            const auto point = field->bounds.centre();
+            editor_ui_test::drop_asset(
+              editor, panel, scope, info.root()["uuid"].as_string(), point, math::vec2(700.0f, 4000.0f)
+            );
+        };
+        const auto before = editor.context().undo().size();
+        drop("/assets/always_include", BONUS);
+        REQUIRE(description(editor).alwaysInclude.size() == 1);
+        CHECK(description(editor).alwaysInclude.front() == BONUS);
+        CHECK(editor.context().undo().size() == before + 1);
+        {
+            const testing::log_capture logs = {};
+            drop("/assets/always_include", BONUS);
+            const auto messages = logs.messages();
+            CHECK(std::count_if(messages.begin(), messages.end(), [](const std::string &line) {
+                return line.find("bonus.bytes") != std::string::npos && line.find("already") != std::string::npos;
+            }) == 1);
+        }
+        CHECK(description(editor).alwaysInclude.size() == 1);
+        CHECK(editor.context().undo().size() == before + 1);
+        CHECK(export_has_bonus("with"));
+        drop("/assets/always_include/0", editor_test::TEST_SCENE);
+        REQUIRE(description(editor).alwaysInclude.size() == 1);
+        CHECK(description(editor).alwaysInclude.front() == editor_test::TEST_SCENE);
+        CHECK(editor.context().undo().size() == before + 2);
+        CHECK_FALSE(export_has_bonus("without"));
     }
 
     TEST_CASE("project_settings_panel - the sections run across the panel from edge to edge") {

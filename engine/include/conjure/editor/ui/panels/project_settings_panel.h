@@ -34,7 +34,8 @@
 // was sends nothing. A refused edit keeps the stored value and shows the error, wrapped, under the row it is about.
 // Read only, as text: the project folder, the schema and engine versions, the asset and cooked roots (the editor's file
 // system is mounted on them), "cooked", extensions and lists such as layers, module paths and audio groups.
-// Nested settings such as ui.text have a group with one indented row per member.
+// Nested settings such as ui.text have a group with one indented row per member. The Always include group edits
+// export roots as paths, with asset drops, a blank slot to append and a row menu to reorder or remove.
 //
 // The rendering section's "defaults" (render-settings design 2.4, 5) is no read-only object while the renderer is in
 // the build and publishes its live defaults (engine_context::renderDefaults): after the engine keys a Defaults group
@@ -194,6 +195,11 @@ namespace conjure::editor::ui {
               kit::property_grid &grid,
               std::string_view section,
               const core::json::value &members
+            );
+            void draw_includes(
+              editor_context &context,
+              kit::property_section &section,
+              const core::json::value &stored
             );
             void draw_row(
               editor_context &context,
