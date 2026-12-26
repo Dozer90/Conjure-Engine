@@ -51,6 +51,7 @@ conjure_add_managed_project(
         assets/scripts/ParticleMotion.cs
         assets/scripts/ParticleSpawner.cs
         assets/scripts/PlatformMover.cs
+        assets/scripts/PlatformRide.cs
         assets/scripts/PlayerController.cs
         assets/scripts/PluginCounter.cs
         assets/scripts/PluginProbe.cs

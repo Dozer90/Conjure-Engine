@@ -1,0 +1,442 @@
+[
+  {
+    "id": "hello",
+    "cmd": "session.hello",
+    "args": {
+      "clientName": "moving-platforms"
+    }
+  },
+  {
+    "id": "new",
+    "cmd": "scene.new",
+    "args": {
+      "name": "Moving Platforms",
+      "path": "scenes/moving_platforms"
+    }
+  },
+  {
+    "id": "create-Camera",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Camera",
+      "guid": "f2d47e67-8241-41ce-bfd5-6353dbf90002",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [0, 9, 16],
+          "rotation": [-0.224951, 0, 0, 0.97437],
+          "scale": [1, 1, 1]
+        },
+        "conjure.renderer.camera": {
+          "cameraData": {
+            "projection": "PERSPECTIVE",
+            "verticalFovRadians": 0.89
+          },
+          "isMain": true
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Sun",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Sun",
+      "guid": "f2d47e67-8241-41ce-bfd5-6353dbf90003",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [0, 8, 0],
+          "rotation": [-0.5, 0, 0, 0.8660254],
+          "scale": [1, 1, 1]
+        },
+        "conjure.renderer.light": {
+          "lightData": {
+            "type": "DIRECTIONAL",
+            "intensity": 3,
+            "castsShadows": true,
+            "filter": "PCF"
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Floor",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Floor",
+      "guid": "f2d47e67-8241-41ce-bfd5-6353dbf90004",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [0, -0.25, 0],
+          "rotation": [0, 0, 0, 1],
+          "scale": [23, 0.5, 12]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": ["1165d84b-8c8a-4197-bc2a-45ae7778d306"]
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "STATIC"
+        },
+        "conjure.physics.box_collider": {
+          "halfExtents": [0.5, 0.5, 0.5]
+        },
+        "conjure.physics.physics_material": {
+          "friction": 0.5
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Shuttle",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Shuttle",
+      "guid": "f2d47e67-8241-41ce-bfd5-6353dbf90005",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [-6, 1, -2],
+          "rotation": [0, 0, 0, 1],
+          "scale": [3, 0.4, 2.5]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": ["fe1d0a23-3b18-5d01-8f2a-fbf8a53f3511"]
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "KINEMATIC"
+        },
+        "conjure.physics.box_collider": {
+          "halfExtents": [0.5, 0.5, 0.5]
+        },
+        "conjure.physics.moving_platform": {},
+        "conjure.physics.physics_material": {
+          "friction": 0.5
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Lift",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Lift",
+      "guid": "f2d47e67-8241-41ce-bfd5-6353dbf90006",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [0, 0.45, -2],
+          "rotation": [0, 0, 0, 1],
+          "scale": [3, 0.4, 3]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": ["d628e4d9-67a2-5a29-b598-eb1730237579"]
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "KINEMATIC"
+        },
+        "conjure.physics.box_collider": {
+          "halfExtents": [0.5, 0.5, 0.5]
+        },
+        "conjure.physics.moving_platform": {},
+        "conjure.physics.physics_material": {
+          "friction": 0.5
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Turntable",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Turntable",
+      "guid": "f2d47e67-8241-41ce-bfd5-6353dbf90007",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [6, 1, -2],
+          "rotation": [0, 0, 0, 1],
+          "scale": [4, 0.4, 4]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": ["fe1d0a23-3b18-5d01-8f2a-fbf8a53f3511"]
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "KINEMATIC"
+        },
+        "conjure.physics.box_collider": {
+          "halfExtents": [0.5, 0.5, 0.5]
+        },
+        "conjure.physics.moving_platform": {},
+        "conjure.physics.physics_material": {
+          "friction": 0.5
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Shuttle-Load",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Shuttle Load",
+      "guid": "f2d47e67-8241-41ce-bfd5-6353dbf90008",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [-6, 1.6, -2],
+          "rotation": [0, 0, 0, 1],
+          "scale": [0.8, 0.8, 0.8]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": ["8ac047f4-2906-51aa-91c2-6dd8f89dd1cd"]
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "DYNAMIC",
+          "linearDamping": 0
+        },
+        "conjure.physics.box_collider": {
+          "halfExtents": [0.5, 0.5, 0.5]
+        },
+        "conjure.physics.physics_material": {
+          "friction": 0
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Stack-Base",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Stack Base",
+      "guid": "f2d47e67-8241-41ce-bfd5-6353dbf90009",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [0, 1.05, -2],
+          "rotation": [0, 0, 0, 1],
+          "scale": [0.8, 0.8, 0.8]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": ["8ac047f4-2906-51aa-91c2-6dd8f89dd1cd"]
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "DYNAMIC",
+          "linearDamping": 0
+        },
+        "conjure.physics.box_collider": {
+          "halfExtents": [0.5, 0.5, 0.5]
+        },
+        "conjure.physics.physics_material": {
+          "friction": 0
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Stack-Middle",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Stack Middle",
+      "guid": "f2d47e67-8241-41ce-bfd5-6353dbf90010",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [0, 1.85, -2],
+          "rotation": [0, 0, 0, 1],
+          "scale": [0.8, 0.8, 0.8]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": ["8ac047f4-2906-51aa-91c2-6dd8f89dd1cd"]
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "DYNAMIC",
+          "linearDamping": 0
+        },
+        "conjure.physics.box_collider": {
+          "halfExtents": [0.5, 0.5, 0.5]
+        },
+        "conjure.physics.physics_material": {
+          "friction": 0
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Stack-Top",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Stack Top",
+      "guid": "f2d47e67-8241-41ce-bfd5-6353dbf90011",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [0, 2.65, -2],
+          "rotation": [0, 0, 0, 1],
+          "scale": [0.8, 0.8, 0.8]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": ["8ac047f4-2906-51aa-91c2-6dd8f89dd1cd"]
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "DYNAMIC",
+          "linearDamping": 0
+        },
+        "conjure.physics.box_collider": {
+          "halfExtents": [0.5, 0.5, 0.5]
+        },
+        "conjure.physics.physics_material": {
+          "friction": 0
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Turning-Load",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Turning Load",
+      "guid": "f2d47e67-8241-41ce-bfd5-6353dbf90012",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [7.2, 1.6, -2],
+          "rotation": [0, 0, 0, 1],
+          "scale": [0.8, 0.8, 0.8]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": ["8ac047f4-2906-51aa-91c2-6dd8f89dd1cd"]
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "DYNAMIC",
+          "linearDamping": 0
+        },
+        "conjure.physics.box_collider": {
+          "halfExtents": [0.5, 0.5, 0.5]
+        },
+        "conjure.physics.physics_material": {
+          "friction": 0
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Courier",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Courier",
+      "guid": "f2d47e67-8241-41ce-bfd5-6353dbf90013",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [0, 0, 2.75],
+          "rotation": [0, 0, 0, 1],
+          "scale": [1, 1, 1]
+        },
+        "conjure.physics.character_controller": {
+          "height": 1.8,
+          "radius": 0.4
+        },
+        "conjure.physics.moving_platform": {}
+      }
+    }
+  },
+  {
+    "id": "create-Courier-Coat",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Courier Coat",
+      "guid": "f2d47e67-8241-41ce-bfd5-6353dbf90014",
+      "parent": "f2d47e67-8241-41ce-bfd5-6353dbf90013",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [0, 0.9, 0],
+          "rotation": [0, 0, 0, 1],
+          "scale": [0.8, 0.9, 0.8]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "d99ee5bb-87ef-4a94-af00-d8f71cfd8039",
+          "materials": ["d628e4d9-67a2-5a29-b598-eb1730237579"]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Parcel",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Parcel",
+      "guid": "f2d47e67-8241-41ce-bfd5-6353dbf90015",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [0, 2.23, 2.75],
+          "rotation": [0, 0, 0, 1],
+          "scale": [0.8, 0.8, 0.8]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": ["8ac047f4-2906-51aa-91c2-6dd8f89dd1cd"]
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "DYNAMIC",
+          "linearDamping": 0
+        },
+        "conjure.physics.box_collider": {
+          "halfExtents": [0.5, 0.5, 0.5]
+        },
+        "conjure.physics.physics_material": {
+          "friction": 0
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Left-Marker",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Left Marker",
+      "guid": "f2d47e67-8241-41ce-bfd5-6353dbf90016",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [-4, 0.015, 2.75],
+          "rotation": [0, 0, 0, 1],
+          "scale": [0.12, 0.03, 1.9]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": ["8c82db64-d5ea-50ef-8c5e-f22d725d1b94"]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Right-Marker",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Right Marker",
+      "guid": "f2d47e67-8241-41ce-bfd5-6353dbf90017",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [4, 0.015, 2.75],
+          "rotation": [0, 0, 0, 1],
+          "scale": [0.12, 0.03, 1.9]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": ["8c82db64-d5ea-50ef-8c5e-f22d725d1b94"]
+        }
+      }
+    }
+  },
+  {
+    "id": "drive",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "f2d47e67-8241-41ce-bfd5-6353dbf90013",
+      "className": "Game.PlatformRide"
+    }
+  },
+  {
+    "id": "save",
+    "cmd": "scene.save",
+    "args": {}
+  }
+]
