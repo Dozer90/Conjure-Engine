@@ -5,6 +5,7 @@
 #include "conjure/editor/log_category.h"
 
 #include "conjure/assets/asset_meta.h"
+#include "conjure/core/error.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
@@ -195,11 +196,13 @@ namespace conjure::editor::support {
         std::error_code error = {};
         const std::filesystem::path canonicalRoot = core::canonical_path(project.assets, error);
         if (error) {
-            return io_error(std::format("cannot resolve '{}': {}", shown_path(project.assets), error.message()));
+            return io_error(std::format(
+              "cannot resolve '{}': {}", shown_path(project.assets), core::system_error_message(error)
+            ));
         }
         const std::filesystem::path canonicalFull = core::canonical_path(full, error);
         if (error) {
-            return invalid_args(std::format("'{}' is not a usable path: {}", text, error.message()));
+            return invalid_args(std::format("'{}' is not a usable path: {}", text, core::system_error_message(error)));
         }
         const std::filesystem::path relative = canonicalFull.lexically_relative(canonicalRoot);
         if (relative.empty() || relative == "." || relative.is_absolute() || *relative.begin() == "..") {
@@ -256,7 +259,9 @@ namespace conjure::editor::support {
         std::error_code error = {};
         if (!std::filesystem::exists(core::native_path(file), error)) {
             if (error) {
-                return io_error(std::format("cannot read '{}': {}", shown_path(file), error.message()));
+                return io_error(std::format(
+                  "cannot read '{}': {}", shown_path(file), core::system_error_message(error)
+                ));
             }
             return std::optional<std::string>();
         }
