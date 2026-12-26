@@ -86,6 +86,9 @@ namespace conjure::scripting {
         // took away. A field the loaded class describes follows the class instead. "entityFields" in the JSON form
         // lists these, and the described fields that hold a real id (script_runtime::serialize_entity_scripts).
         std::vector<std::string> entityFields = {};
+        // Present only while a file's unmarked numbers await a class. A later edit can replace an
+        // individual value before that class loads. This comparison copy never goes into the JSON.
+        std::optional<core::json::document> pendingFileFields = {};
         script_entry_flags flags = script_entry_flags::NONE;
 
         /// <summary>

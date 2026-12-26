@@ -1086,7 +1086,8 @@ namespace conjure::scripting {
             );
             [[nodiscard]] bool remap_entry_entities(
               script_entry &entryValue,
-              const std::function<ecs::entity(ecs::entity)> &remap
+              const std::function<ecs::entity(ecs::entity)> &remap,
+              bool fromFile = false
             );
             void keep_what_the_reload_drops(script_entry &entryValue) const;
             [[nodiscard]] script_entry_id add_entry(ecs::entity entity, script_entry entryValue);
