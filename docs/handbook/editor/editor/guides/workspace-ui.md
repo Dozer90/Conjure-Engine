@@ -602,6 +602,21 @@ build, the section lists the entry's own fields under the note **Not in the load
 run scripts (`editor_context::can_run_scripts`: no .NET was found, or it did not start), the note is **Scripting is
 unavailable.**
 
+**Planned changes for Missing Script.** The section will distinguish a lost class from one awaiting a
+build. A file moved within the assets keeps its link by class name. A half-written file, a build error
+or a class known only to the compiler is insufficient evidence of a lost class. Cached class information
+can describe unloaded fields without running the game.
+
+For a confirmed loss, **Missing Script** opens under its own fold key with the lost class as its tag.
+**Locate** and **Remove** sit above the disabled stored values. Locate opens a C# file picker or, without
+one, the project's class list. If a file has several scripts, choose one in **Which script?** An external file
+requires a copy into the assets. A file in the old project `scripts/` folder opens the move question.
+
+Choosing another class repairs every affected object in the open scene and keeps its values. Undo also
+removes any imported copy. Remove takes just this entry, including when the same class occurs twice,
+and takes the component with its last entry. Both buttons wait for Play to stop. Apply a change on an
+instance to update the prefab. See [the planned relink command](ai-protocol.md#repairing-a-missing-script-planned).
+
 A script's fields are not reflected, so the Inspector draws them with `draw_json`, by the shape of each JSON value:
 a number as a number field, a string as a text field, a list of two to four numbers as a vector field. Where the class
 is loaded, the Inspector also says which fields are lists and which hold integers: a list is a group with a row per

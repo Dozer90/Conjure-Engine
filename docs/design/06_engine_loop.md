@@ -1084,6 +1084,11 @@ asset paths, scripts reached through directory links, and source links that leav
    With `publishManaged` set, step 2 records script paths, sizes and write times before the scan. It collects
    the script records after the scan. A script or UI contracts manifest in `always_include` gets a warning.
    Neither belongs in the pack.
+
+   **Planned Missing Script check.** Use the same class-presence decision as the Inspector (04_editor.md
+   3.2). For each missing script in every shipped scene and prefab, warn with the file, object and class.
+   Read the entries and their stored names through `export_script_assets.cpp`. An edit in the open scene
+   cannot repair a separate prefab or scene file.
 3. With scripting enabled and `publishManaged` set, publish the bootstrap or copy the prebuilt SDK into
    `<dir>/managed`. Without either input, warn and skip publication. If a scripts project was selected, build
    it in Release against the staged or installed SDK. For the root `Game.csproj`, write it if missing and use

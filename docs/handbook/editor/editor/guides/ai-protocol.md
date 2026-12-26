@@ -573,6 +573,15 @@ guid answers `INVALID_ARGS`, and a guid no entity carries answers `ENTITY_NOT_FO
 -> {"id":31,"cmd":"script.attach","args":{"entity":"FieldZoo","className":"Game.FieldZoo","fields":{"Link":0,"Links":[0,0]},"entityRefs":[{"pointer":"/Link","guid":"5b0f7a52-3c1e-4d7a-9f20-6a8e1c2d3b4f"},{"pointer":"/Links/0","guid":"5b0f7a52-3c1e-4d7a-9f20-6a8e1c2d3b4f"},{"pointer":"/Links/1","guid":null}]}}
 ```
 
+### Repairing a missing script (planned)
+
+Use `script.relink {from, to}` to replace a class on every matching entry of the open scene. For example,
+relinking `Game.Swing` to `Game.Swinger` keeps each object's values and uses those the new class accepts.
+The reply `{changed, entities}` reports the result. Equal names leave the scene unchanged. The command
+refuses during Play. A change to a prefab instance stays in the scene until applied to its prefab.
+
+`script.attach` adds another entry. Use it only when the object needs an additional script.
+
 ### Play mode
 
 `play.start`, `play.stop`, `play.pause`, `play.resume`, `play.step` and `play.state` answer, and every `play.state`

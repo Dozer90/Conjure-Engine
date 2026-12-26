@@ -388,6 +388,11 @@ lies in it or holds it is not indexed as `modules://<name>/` assets: the files o
 `assets://`, and the report says nothing about such a folder. In the editor the module can still open its files through
 `modules://<name>/`.
 
+**Planned Missing Script warning.** For each missing script on a shipped scene or prefab object, export
+will name the file, the object and the class. Repair those documents individually. A relink in the open
+scene leaves other scenes and the prefab files alone. This warning is separate from a field naming an
+asset that cannot be found.
+
 ### The game UI in an export
 
 `cook_assets` cooks the game's UI from the project's `ui` settings ([project.json](running-the-engine.md#projectjson)):
