@@ -17,7 +17,7 @@
 // call physics_world::character_move); the pull writes the achieved velocity and the ground state back.
 // A character_controller excludes rigid_body (CONFLICTING_BODY_COMPONENTS, the character wins).
 //
-// `velocity` is the character's own velocity (P20, code sweep F421). A step that starts with the character
+// `velocity` is the character's own velocity (P20, code sweep F421). By default a step that starts with the character
 // ON_GROUND adds the horizontal velocity of that ground, so a moving platform carries the character, and the
 // pull takes the same amount out again: on a platform a character that stands still reads zero, and what a
 // script writes is relative to the platform. IN_AIR the step keeps adding what the last ground gave, so a
@@ -38,6 +38,10 @@
 // character teleported off a rising lift keeps the lift's vertical velocity and falls from there, and a
 // character parented to a rising platform it stands on gets that velocity on top of its parent's motion and
 // hops (a parent that moves sideways or sinks moves it once). Let a lift carry the character; do not parent it.
+//
+// KEEP_ALL_SPEED and KEEP_ALL_BUT_DOWNWARD_SPEED keep sideways motion across a rounded edge while it
+// still belongs to the same platform. DROP_SPEED follows a lift even as it stops. For these three options
+// passing back the same upward speed the character already has does not start a jump.
 
 namespace conjure::physics {
 
@@ -64,6 +68,16 @@ namespace conjure::physics {
     CONJURE_ENUM_FLAGS(character_flags);
 
     /// <summary>
+    /// The share of a moving surface's velocity kept on departure.
+    /// </summary>
+    enum class platform_leave : u8 {
+        KEEP_SIDEWAYS_SPEED,
+        KEEP_ALL_SPEED,
+        KEEP_ALL_BUT_DOWNWARD_SPEED,
+        DROP_SPEED
+    };
+
+    /// <summary>
     /// "conjure.physics.character_controller": a capsule of the given radius and total height whose
     /// feet sit at the entity origin. 68 bytes (entity fields are 4-aligned, 01_ecs.md reflection rule).
     /// </summary>
@@ -80,6 +94,8 @@ namespace conjure::physics {
         u8 layer = 0;
         character_flags flags = character_flags::STICK_TO_FLOOR | character_flags::WALK_STAIRS
           | character_flags::APPLY_GRAVITY | character_flags::WALK_UNDER_OBJECTS;
+        bool rideMovingGround = true;
+        platform_leave whenLeavingAPlatform = platform_leave::KEEP_SIDEWAYS_SPEED;
         // input: desired velocity; output: achieved velocity. The character's own: without the horizontal
         // velocity of the ground that carries it (see the file comment)
         math::vec3 velocity = math::vec3(0.0f);
@@ -129,6 +145,9 @@ CONJURE_REFLECT_FLAGS(conjure::physics::character_flags, "conjure.physics.charac
     APPLY_GRAVITY,
     WALK_UNDER_OBJECTS);
 
+CONJURE_REFLECT_ENUM(conjure::physics::platform_leave, "conjure.physics.platform_leave",
+    KEEP_SIDEWAYS_SPEED, KEEP_ALL_SPEED, KEEP_ALL_BUT_DOWNWARD_SPEED, DROP_SPEED);
+
 CONJURE_REFLECT_STRUCT(conjure::physics::character_controller, "conjure.physics.character_controller",
     CONJURE_FIELD(radius, .min = 0.0),
     CONJURE_FIELD(height, .min = 0.0),
@@ -140,6 +159,8 @@ CONJURE_REFLECT_STRUCT(conjure::physics::character_controller, "conjure.physics.
     CONJURE_FIELD(padding, .min = 0.0),
     CONJURE_FIELD(layer, .min = 0.0, .max = 31.0),
     CONJURE_FIELD(flags),
+    CONJURE_FIELD(rideMovingGround),
+    CONJURE_FIELD(whenLeavingAPlatform),
     CONJURE_FIELD(velocity),
     CONJURE_FIELD(ground, .readOnly = true),
     CONJURE_FIELD(groundNormal, .readOnly = true),

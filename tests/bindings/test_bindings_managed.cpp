@@ -1182,6 +1182,7 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(total >= 27);
         CHECK(fixture.field_i64(probe, "LocalTransformRead") == 1);
         CHECK(fixture.field_i64(probe, "RigidBodyAdded") == 1);
+        CHECK(fixture.field_i64(probe, "PlatformDefaults") == 1);
         // The probe entity carries no camera in either build.
         CHECK(fixture.field_i64(probe, "CameraExists") == 0);
         CHECK(logs.count(core::log_level::ERR) == 0);

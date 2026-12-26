@@ -486,6 +486,7 @@ public sealed class BindingMirrorProbe : ScriptBehaviour
     public string Unresolved = "";
     public int LocalTransformRead;
     public int RigidBodyAdded;
+    public int PlatformDefaults;
     public string SpriteRead = "";
     public int CameraExists = -1;
     public string MainRay = "";
@@ -520,6 +521,9 @@ public sealed class BindingMirrorProbe : ScriptBehaviour
         Check<CharacterControllerData>();
         Check<JointData>();
         Check<MovingPlatformData>();
+        CharacterControllerData controller = CharacterControllerData.Default;
+        PlatformDefaults = controller.RideMovingGround
+            && controller.WhenLeavingAPlatform == PlatformLeave.KeepSidewaysSpeed ? 1 : 0;
         Check<AudioSourceData>();
         Check<AudioListenerData>();
         Check<Inactive>();

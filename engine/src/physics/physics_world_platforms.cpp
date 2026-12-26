@@ -295,6 +295,7 @@ void physics_world::state::gather_riders() {
         }
         entry.id = row->bodyId;
         entry.character = row->kind == record_kind::CHARACTER;
+        entry.departed = false;
         entry.start = body->GetCenterOfMassPosition();
         if (!body->IsActive()) {
             entry.linear = body->GetLinearVelocity();
@@ -355,7 +356,7 @@ void physics_world::state::carry_riders(f32 fixedDeltaTime) {
         if (entry.character) {
             const auto &character = *records[entry.id.GetIndex()].character;
             const JPH::Vec3 up = character.GetUp();
-            const f32 vertical = character.GetLinearVelocity().Dot(up);
+            const f32 vertical = entry.departed ? entry.sweepVertical : character.GetLinearVelocity().Dot(up);
             // Stair and floor snaps change height without launching a load. Take the actual sideways
             // movement and at most the vertical motion the character was given, in its own direction.
             const JPH::Vec3 measured = JPH::Vec3(body.GetCenterOfMassPosition() - entry.start) / fixedDeltaTime;

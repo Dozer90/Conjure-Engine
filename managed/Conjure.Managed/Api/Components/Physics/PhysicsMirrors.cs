@@ -472,6 +472,17 @@ public struct PhysicsMaterialData : IComponent
     public static PhysicsMaterialData Default => new PhysicsMaterialData { Friction = 0.5f };
 }
 
+/// <summary>
+/// How much of the ground's speed a character keeps on a jump or a step off the edge.
+/// </summary>
+public enum PlatformLeave : byte
+{
+    KeepSidewaysSpeed,
+    KeepAllSpeed,
+    KeepAllButDownwardSpeed,
+    DropSpeed,
+}
+
 // 68 bytes.
 /// <summary>
 /// A character controller: the capsule a character moves as, with its slope and step limits, and the ground report of
@@ -494,8 +505,10 @@ public struct CharacterControllerData : IComponent
     public float Padding;
     public byte Layer;
     public CharacterFlags Flags;
-    public byte Pad0;
-    public byte Pad1;
+    /// <summary>Follow the ground under the character. On by default.</summary>
+    public NativeBool RideMovingGround;
+    /// <summary>Choose how much of the platform's speed to keep when leaving it.</summary>
+    public PlatformLeave WhenLeavingAPlatform;
     public Vector3 Velocity;
     public GroundState Ground;
     public byte Pad2;
@@ -515,6 +528,8 @@ public struct CharacterControllerData : IComponent
         Padding = 0.02f,
         Flags = CharacterFlags.StickToFloor | CharacterFlags.WalkStairs | CharacterFlags.ApplyGravity
             | CharacterFlags.WalkUnderObjects,
+        RideMovingGround = true,
+        WhenLeavingAPlatform = PlatformLeave.KeepSidewaysSpeed,
         Ground = GroundState.InAir,
         GroundNormal = Vector3.UnitY,
     };

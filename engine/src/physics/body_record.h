@@ -119,12 +119,13 @@ namespace conjure::physics {
         // CHARACTER rows (code sweep F421): the horizontal velocity of the ground, which the step adds to the
         // velocity it gives Jolt and the pull takes out again before it writes character_controller, so the
         // component keeps the character's own velocity. Refreshed by every step that starts ON_GROUND, kept
-        // while the character is IN_AIR (a jump keeps the speed of the platform it left) and cleared by a
-        // step that starts ON_STEEP_GROUND or NOT_SUPPORTED (it touches ground that does not carry it). A
+        // while the character is IN_AIR. By default ON_STEEP_GROUND and NOT_SUPPORTED clear it. The two
+        // full-speed options keep it around a rounded edge only on the same supporting body. A
         // teleport to a new position clears it and sets skipGroundCarry: the step that follows does not
         // refresh it, because the character's ground state still describes the place it was teleported from.
         // A rotation alone written into local_transform does neither.
         math::vec3 carriedVelocity = math::vec3(0.0f);
+        JPH::BodyID carrier = {};                   // Last body to lend its sideways motion.
         // Reload tracking: the assets the shape was built from, or after a build Jolt refused, which keeps the
         // shape, the assets the colliders name now.
         collider_assets sources = {};

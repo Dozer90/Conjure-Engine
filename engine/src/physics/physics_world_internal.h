@@ -315,6 +315,8 @@ namespace conjure::physics {
         JPH::RVec3 start = JPH::RVec3::sZero();
         bool character = false;
         u8 skip = 0;   // Rebase a teleport, plus the following stop for a one-step transform jump.
+        bool departed = false;
+        f32 sweepVertical = 0.0f;   // Speed used before applying the departure policy after the sweep.
         usize first = 0;
         usize end = 0;
     };

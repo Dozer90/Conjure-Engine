@@ -271,10 +271,17 @@ void physics_world::state::step_characters(f32 fixedDeltaTime) {
         const bool grounded = groundState == JPH::CharacterBase::EGroundState::OnGround;
         const JPH::Vec3 up = character.GetUp();
         const bool repositioned = row.skipGroundCarry;
+        const platform_leave policy = controller->whenLeavingAPlatform;
+        const bool keepEdge = policy == platform_leave::KEEP_ALL_SPEED
+          || policy == platform_leave::KEEP_ALL_BUT_DOWNWARD_SPEED;
         if (row.skipGroundCarry) {
             // Moved to a new position since its last step: that ground state describes the place it left, so
             // this step carries nothing (the teleport cleared carriedVelocity) and the next one looks again.
             row.skipGroundCarry = false;
+            row.carrier = {};
+        } else if (!controller->rideMovingGround) {
+            row.carriedVelocity = math::vec3(0.0f);
+            row.carrier = {};
         } else if (grounded) {
             // The ground may have changed its velocity since the last update (a platform the push just
             // moved): ask its body again, as Jolt's own character sample does, and carry the character with
@@ -282,21 +289,42 @@ void physics_world::state::step_characters(f32 fixedDeltaTime) {
             character.UpdateGroundVelocity();
             const JPH::Vec3 groundVelocity = character.GetGroundVelocity();
             row.carriedVelocity = jolt::from_jolt(groundVelocity - groundVelocity.Dot(up) * up);
-        } else if (groundState != JPH::CharacterBase::EGroundState::InAir) {
+            row.carrier = character.GetGroundBodyID();
+        } else if (groundState != JPH::CharacterBase::EGroundState::InAir
+          && (!keepEdge || row.carrier.IsInvalid() || row.carrier != character.GetGroundBodyID())) {
+            // A rounded lip may still be the platform just left. Only the two full-speed policies carry
+            // through it, and never onto a different body's slope.
             // It touches ground that does not carry it (too steep, or under its edge only): what the last
             // ground gave it ends here. Kept, it would push the character along a slope it slides down, and
             // where CancelVelocityTowardsSteepSlopes below takes that push out again, the pull would still
             // subtract it and report a velocity the character does not have. In the air it stays: a jump
             // keeps the speed of the platform it left.
             row.carriedVelocity = math::vec3(0.0f);
+            row.carrier = {};
         }
-        if (has_flag(controller->flags, character_flags::APPLY_GRAVITY)) {
+        // The default keeps the original lift threshold, including the vertical rule after teleport.
+        // For other choices distinguish an upward input from the speed a rising lift wrote last step.
+        const bool choose = grounded && !repositioned && controller->rideMovingGround
+          && policy != platform_leave::KEEP_SIDEWAYS_SPEED;
+        const f32 groundVertical = controller->rideMovingGround ? character.GetGroundVelocity().Dot(up) : 0.0f;
+        const f32 vertical = velocity.Dot(up);
+        const bool jump = choose && vertical > 0.0f && vertical != character.GetLinearVelocity().Dot(up);
+        const bool keepRise = policy == platform_leave::KEEP_ALL_BUT_DOWNWARD_SPEED && groundVertical > 0.0f;
+        const f32 departure = policy == platform_leave::KEEP_ALL_SPEED || keepRise ? groundVertical : 0.0f;
+        const bool applyGravity = has_flag(controller->flags, character_flags::APPLY_GRAVITY);
+        const bool followLift = vertical - groundVertical < 0.1f
+          || (choose && !jump && policy == platform_leave::DROP_SPEED);
+        if (jump) {
+            if (policy == platform_leave::DROP_SPEED) {
+                row.carriedVelocity = math::vec3(0.0f);
+            }
+            velocity += departure * up;
+            extended.mStickToFloorStepDown = JPH::Vec3::sZero();
+        } else if (applyGravity) {
             if (grounded) {
                 // Grounded: the vertical component follows the ground (what Jolt's own character sample
                 // does) unless the script set an upward velocity this step, which is a jump.
-                const f32 vertical = velocity.Dot(up);
-                const f32 groundVertical = character.GetGroundVelocity().Dot(up);
-                if (vertical - groundVertical < 0.1f) {
+                if (followLift) {
                     velocity += (groundVertical - vertical) * up;
                 }
             } else {
@@ -332,6 +360,21 @@ void physics_world::state::step_characters(f32 fixedDeltaTime) {
           *tempAllocator
         );
         character.SetListener(nullptr);
+        if (choose && !jump && character.GetGroundState() != JPH::CharacterBase::EGroundState::OnGround) {
+            // Walking off is known only after the sweep. Keep the character's own part in the pull,
+            // replacing a lift's share once, with no change to the movement already simulated.
+            if (auto *platform = platform_of(row.entity); platform != nullptr) {
+                platform->departed = true;
+                platform->sweepVertical = velocity.Dot(up);
+            }
+            JPH::Vec3 leaving = character.GetLinearVelocity();
+            if (policy == platform_leave::DROP_SPEED) {
+                leaving -= jolt::to_jolt(row.carriedVelocity);
+                row.carriedVelocity = math::vec3(0.0f);
+            }
+            leaving += (departure - (applyGravity && followLift ? groundVertical : 0.0f)) * up;
+            character.SetLinearVelocity(leaving);
+        }
         // Friction follows the motion actually achieved, including what the ground contributed.
         // A character pressing into a wall must not drive a crate forward while standing still.
         const JPH::Vec3 moved = JPH::Vec3(character.GetPosition() - start);
