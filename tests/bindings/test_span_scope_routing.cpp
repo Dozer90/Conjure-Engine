@@ -82,7 +82,7 @@ TEST_SUITE("bindings/span_scope_routing") {
             CHECK(last_error_code() == bindings_error::STRUCTURE_LOCKED);
             CHECK(commands.command_count() == afterPrefab);
             CHECK(api.entity_create_many(3, parent.to_u64(), created.data()) == 3);
-            CHECK(api.transform_set_parent(child.to_u64(), parent.to_u64()) == 0);
+            CHECK(api.transform_set_parent_ex(child.to_u64(), parent.to_u64(), true, -1) == 0);
             CHECK(api.entity_set_enabled(toggled.to_u64(), 0) == 0);
             const utf8_argument tag = utf8("Deferred");
             CHECK(api.entity_set_tag(toggled.to_u64(), tag.data, tag.length) == 0);
@@ -532,11 +532,12 @@ TEST_SUITE("bindings/span_scope_routing") {
         fixture.inside_scope([&](conjure_query_scope &) {
             // Wrong whatever the tree looks like at the flush: refused at the call, nothing queued.
             CHECK(
-              api.transform_set_parent(child.to_u64(), child.to_u64()) == to_status(bindings_error::INVALID_ARGUMENT)
+              api.transform_set_parent_ex(child.to_u64(), child.to_u64(), true, -1) ==
+              to_status(bindings_error::INVALID_ARGUMENT)
             );
             CHECK(bindings::detail::pending_fixup_count() == 0);
             // A cycle depends on the tree at the flush: queued, and refused by the scene when applied.
-            CHECK(api.transform_set_parent(parent.to_u64(), child.to_u64()) == 0);
+            CHECK(api.transform_set_parent_ex(parent.to_u64(), child.to_u64(), true, -1) == 0);
             CHECK(bindings::detail::pending_fixup_count() == 1);
         });
         CHECK(bindings::detail::pending_fixup_count() == 0);
@@ -637,7 +638,8 @@ TEST_SUITE("bindings/span_scope_routing") {
         {
             const ecs::iteration_scope lock = fixture.world.lock_iteration();
             CHECK(
-              api.transform_set_parent(child.to_u64(), parent.to_u64()) == to_status(bindings_error::STRUCTURE_LOCKED)
+              api.transform_set_parent_ex(child.to_u64(), parent.to_u64(), true, -1) ==
+              to_status(bindings_error::STRUCTURE_LOCKED)
             );
             CHECK(api.entity_duplicate(child.to_u64()) == 0);
             CHECK(last_error_code() == bindings_error::STRUCTURE_LOCKED);
@@ -650,6 +652,6 @@ TEST_SUITE("bindings/span_scope_routing") {
             );
             CHECK(api.entity_set_layer(child.to_u64(), 1) == to_status(bindings_error::STRUCTURE_LOCKED));
         }
-        CHECK(api.transform_set_parent(child.to_u64(), parent.to_u64()) == 0);
+        CHECK(api.transform_set_parent_ex(child.to_u64(), parent.to_u64(), true, -1) == 0);
     }
 }
