@@ -1905,6 +1905,57 @@ TEST_SUITE("assets/asset_database") {
         CHECK(file_contents(*fixture.fileSystem) == before);
     }
 
+    TEST_CASE("asset_database - waiting families release a folder only after a successful move") {
+        const conjure::testing::temp_directory project("folder_waiting");
+        core::vfs::native_file_system files(project.path());
+        pipeline_fixture fixture(files);
+        auto &database = *fixture.database;
+        CONJURE_REQUIRE_OK(project.write_text("assets/box/a.ta", "sub Body\nrobot"));
+        fixture.scan_and_import();
+        const auto original = fixture.id_of("box/a.ta");
+        const auto part = database.find_by_path("assets://box/a.ta#Body");
+        REQUIRE(part.has_value());
+        const auto saved = database.capture_folder("assets://box");
+        CONJURE_REQUIRE_OK(saved);
+        const auto take = [&]() {
+            return core::vfs::move_native_entry_below(project.path(), "assets/box", "slot");
+        };
+        CONJURE_REQUIRE_OK(database.move_folder(saved.value(), false, take));
+        CONJURE_REQUIRE_OK(project.write_text("assets/box/a.ta", "sub Body\nother"));
+        fixture.scan_and_import();
+        const auto waiting = fixture.id_of("box/a.ta");
+        REQUIRE(waiting != original);
+        const auto child = database.find_by_path("assets://box/a.ta#Body");
+        REQUIRE(child.has_value());
+        REQUIRE(std::filesystem::remove(project.file("assets/box/a.ta")));
+        REQUIRE(std::filesystem::remove(project.file("assets/box/a.ta.meta")));
+        REQUIRE(std::filesystem::remove(project.file("assets/box")));
+        CONJURE_REQUIRE_OK(database.mark_source_missing(waiting));
+        const auto refuse = []() -> core::result<void> {
+            return core::error(core::error_code::IO_FAILURE, "held");
+        };
+        CONJURE_CHECK_ERROR(database.move_folder(*saved, true, refuse), core::error_code::IO_FAILURE);
+        CHECK(database.contains(waiting));
+        CHECK(database.contains(*child));
+        CONJURE_REQUIRE_OK(database.move_folder(*saved, true, [&]() {
+            return core::vfs::move_native_entry_below(project.path(), "slot", "assets/box");
+        }));
+        CHECK_FALSE(database.contains(waiting));
+        CHECK_FALSE(database.contains(*child));
+        CHECK(database.find_by_path("assets://box/a.ta") == original);
+        CHECK(database.find_by_path("assets://box/a.ta#Body") == part);
+
+        CONJURE_REQUIRE_OK(project.write_text("assets/box/late.ta", "late"));
+        const auto late = database.add_file("assets://box/late.ta");
+        CONJURE_REQUIRE_OK(late);
+        REQUIRE(std::filesystem::remove(project.file("assets/box/late.ta")));
+        REQUIRE(std::filesystem::remove(project.file("assets/box/late.ta.meta")));
+        CONJURE_REQUIRE_OK(database.mark_source_missing(*late));
+        CONJURE_REQUIRE_OK(database.move_folder(*saved, false, take));
+        CHECK_FALSE(database.contains(original));
+        CHECK_FALSE(database.contains(*part));
+    }
+
     TEST_CASE("asset_database - a folder move keeps the cooked family and restores its users in one edit") {
         const conjure::testing::temp_directory project("database_folder");
         core::vfs::native_file_system files(project.path());
