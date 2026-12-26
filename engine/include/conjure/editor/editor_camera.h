@@ -57,6 +57,8 @@ namespace conjure::editor {
             f32 mOrthographicHeight = DEFAULT_ORTHOGRAPHIC_HEIGHT;
             f32 mNearPlane = 0.1f;
             f32 mFarPlane = 1000.0f;
+            f32 mFittedFar = 1000.0f;
+            bool mExplicitFar = false;
             bool mOrthographic = false;
 
             void reset_flight() noexcept;
@@ -117,6 +119,12 @@ namespace conjure::editor {
             void set_orthographic_height(f32 height) noexcept;
             void set_planes(f32 nearPlane, f32 farPlane) noexcept;
 
+            /// <summary>
+            /// Fits the working projection to a forward depth without changing the camera's stored planes.
+            /// A far plane set explicitly always wins. A zero depth restores the ordinary reach.
+            /// </summary>
+            void fit_far(f64 depth) noexcept;
+
             [[nodiscard]] const math::vec3 &position() const noexcept {
                 return mPosition;
             }
@@ -153,7 +161,7 @@ namespace conjure::editor {
             }
 
             [[nodiscard]] f32 far_plane() const noexcept {
-                return mFarPlane;
+                return mExplicitFar ? mFarPlane : mFittedFar;
             }
 
             /// <summary>

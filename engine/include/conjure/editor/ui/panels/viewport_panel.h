@@ -71,6 +71,7 @@
 
 namespace conjure::editor {
     class convex_hull_cache;
+    class scene_view_items;
 }
 
 namespace conjure::editor::ui {
@@ -131,6 +132,7 @@ namespace conjure::editor::ui {
 
             gizmo_controller mGizmo = {};
             std::unique_ptr<scene_navigation> mNavigation{};
+            std::unique_ptr<scene_view_items> mItems{};
             bool mNavigationKeys = false;
             // The off-screen picture (engine/src/editor/ui/scene_picture.h); it dies with the panel, which the
             // editor layer destroys before the renderer goes.

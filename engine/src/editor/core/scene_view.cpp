@@ -1,4 +1,5 @@
 #include "editor/core/scene_view.h"
+#include "editor/core/scene_view_items.h"
 
 #include "conjure/editor/editor_context.h"
 
@@ -408,6 +409,7 @@ namespace conjure::editor {
       renderer::render_target_id target
     ) {
         if (camera == "editor") {
+            fit_editor_view(context);
             const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
             return resolved_camera{make_editor_camera_view(context.camera(), target, !twoD), {}};
         }
@@ -525,6 +527,7 @@ namespace conjure::editor {
         const editor_context::shading_mode mode =
           parse_shading_mode(request.debugView).value_or(editor_context::shading_mode::LIT);
         if (request.camera == "editor") {
+            fit_editor_view(context);
             return scene_panel_view(context, target, mode);
         }
         CONJURE_TRY_ASSIGN(renderer::render_view view, resolve_camera_view(context, request.camera, target));

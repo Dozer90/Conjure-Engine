@@ -135,6 +135,26 @@ TEST_SUITE("editor/editor_camera") {
         CHECK(editor_camera::wheel_speed(7.0f, std::numeric_limits<f32>::infinity()) == 7.0f);
     }
 
+    TEST_CASE("editor_camera - automatic reach is finite, temporary and never overrides explicit planes") {
+        editor_camera camera = {};
+        camera.fit_far(3200.0);
+        CHECK(camera.far_plane() > 3200.0f);
+        CHECK(camera.to_json().root()["far"].as_f32() == 1000.0f);
+        camera.fit_far(1.0e10);
+        CHECK(camera.far_plane() == 65504.0f);
+        camera.fit_far(std::numeric_limits<f64>::infinity());
+        CHECK(camera.far_plane() == 1000.0f);
+        camera.fit_far(-1.0);
+        CHECK(camera.far_plane() == 1000.0f);
+        camera.set_planes(0.5f, 400.0f);
+        camera.fit_far(70000.0);
+        CHECK(camera.far_plane() == 400.0f);
+        CHECK(camera.near_plane() == 0.5f);
+        camera.set_planes(0.5f, 90000.0f);
+        camera.fit_far(0.0);
+        CHECK(camera.far_plane() == 90000.0f);
+    }
+
     TEST_CASE("editor_camera - the centre screen ray follows the forward direction") {
         editor_camera camera = {};
         camera.set_look_at(math::vec3(0.0f, 0.0f, 10.0f), math::vec3(0.0f));

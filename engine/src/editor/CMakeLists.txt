@@ -142,6 +142,8 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/scene_assets.cpp
     core/scene_view.cpp
     core/scene_view.h
+    core/scene_view_items.cpp
+    core/scene_view_items.h
     core/schema_validator.cpp
     core/screenshot_service.cpp
     core/script_build.cpp
