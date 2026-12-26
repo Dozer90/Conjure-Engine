@@ -46,6 +46,20 @@ TEST_SUITE("physics/joints") {
         }
     }
 
+    TEST_CASE("joint - a lift at 0.05 metres per second keeps moving for two seconds") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto lift = f.spawn_box(math::vec3(0.0f));
+        physics::joint motor = {};
+        motor.kind = physics::joint_kind::SLIDER;
+        motor.drive = physics::joint_drive::SPEED;
+        motor.speed = 0.05f;
+        CONJURE_REQUIRE_OK(f.world.add<physics::joint>(lift, motor));
+        f.run_steps(120);
+        CHECK_FALSE(f.physics.is_sleeping(lift));
+        CHECK(f.position_of(lift).y == doctest::Approx(0.1f).epsilon(0.05));
+    }
+
     TEST_CASE("joint - slow speed drives finish their travel and can sleep at the stop") {
         core::jobs::job_system jobs = {};
         for (const bool slider : {false, true}) {
