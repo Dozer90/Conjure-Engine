@@ -3042,6 +3042,47 @@ TEST_SUITE("editor/ui/editor_workspace") {
         }
     }
 
+    TEST_CASE("regression - #436 top bar creation selects the new object and reveals its Hierarchy row") {
+        editor_test::headless_editor editor = {};
+        const auto parent = editor.create_entity("Parent");
+        (void) editor.create_entity("Other");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({parent})}}));
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        auto &tree = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<hierarchy_panel *>(workspace.find_panel("hierarchy")));
+        auto &cache = tree.cache();
+        cache.set_filter("Other");
+        draw_frame(editor, workspace, scope);
+        REQUIRE(cache.filter() == "Other");
+        const u32 before = editor.context().world().entity_count();
+        bool child = false;
+        SUBCASE("Entity > Create empty") {
+            click_menu(editor, workspace, scope, "Entity", "Create empty");
+        }
+        SUBCASE("Entity > Create child") {
+            child = true;
+            click_menu(editor, workspace, scope, "Entity", "Create child");
+        }
+        SUBCASE("Edit > Create entity") {
+            click_menu(editor, workspace, scope, "Edit", "Create entity");
+        }
+        draw_frame(editor, workspace, scope);
+        REQUIRE(editor.context().world().entity_count() == before + 1);
+        const auto made = editor.ok("entity.get", core::json::object({{"entity", child ? "Parent/Entity" : "Entity"}}));
+        REQUIRE(editor.context().selection().size() == 1);
+        const auto selected = editor.context().selection().primary();
+        CHECK(selected.to_string() == made.root()["guid"].as_string());
+        CHECK(cache.filter().empty());
+        CHECK(cache.find_row(editor.scene().find_guid(selected)).has_value());
+        (void) editor.ok("history.undo");
+        CHECK(editor.context().world().entity_count() == before);
+        CHECK(editor.scene().find_guid(selected).is_null());
+    }
+
     TEST_CASE("editor_workspace - the Entity and Edit menus act on the selection") {
         editor_test::headless_editor editor = {};
         const std::string parent = editor.create_entity("Parent");

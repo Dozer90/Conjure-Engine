@@ -295,11 +295,15 @@ namespace conjure::editor::ui {
         } else if (operation == gizmo_operation::SCALE) {
             snap = {mSnapScale, mSnapScale, mSnapScale};
         }
-        // ImGuizmo starts a drag on the press. Paint through a popup as usual but withhold its
-        // dismissing press, without disabling a drag that already owns the pointer.
+        // Disabling ImGuizmo greys the handles. Hide only the dismissing press for this call so
+        // the axes keep their colours and the popup still sees the press. Leave existing drags alone.
         const bool dismissing = !mDragging && kit::any_popup_open() && kit::mouse_clicked(kit::mouse_button::LEFT);
+        ImGuiIO &io = ImGui::GetIO();
+        const bool down = io.MouseDown[ImGuiMouseButton_Left];
+        const bool clicked = io.MouseClicked[ImGuiMouseButton_Left];
         if (dismissing) {
-            ImGuizmo::Enable(false);
+            io.MouseDown[ImGuiMouseButton_Left] = false;
+            io.MouseClicked[ImGuiMouseButton_Left] = false;
         }
         const bool manipulated = ImGuizmo::Manipulate(
           &view[0][0],
@@ -311,7 +315,8 @@ namespace conjure::editor::ui {
           mUseSnap ? snap.data() : nullptr
         );
         if (dismissing) {
-            ImGuizmo::Enable(true);
+            io.MouseDown[ImGuiMouseButton_Left] = down;
+            io.MouseClicked[ImGuiMouseButton_Left] = clicked;
         }
         mOverHandle = ImGuizmo::IsOver();
         const bool inUse = ImGuizmo::IsUsing();

@@ -138,6 +138,8 @@ namespace conjure::editor::ui {
         constexpr menu_command QUIT_ITEM = {"editor.quit", R"({"discard":true})"};
         constexpr menu_command UNDO_ITEM = {"history.undo", "{}"};
         constexpr menu_command REDO_ITEM = {"history.redo", "{}"};
+        // The root request exposed by menu_requests(). Both menus send it through entity_menu::create
+        // so they can select the guid in the reply.
         constexpr menu_command CREATE_ENTITY_ITEM = {"entity.create", R"({"name":"Entity"})"};
         constexpr menu_command FOCUS_ITEM = {"view.focus", "{}"};
         constexpr menu_command PLAY_ITEM = {"play.start", "{}"};
@@ -317,16 +319,6 @@ namespace conjure::editor::ui {
                 kit::draw(scope, dot);
             }
             (void) kit::tooltip(editor_workspace::TITLE_UNSAVED_TIP);
-        }
-
-        /// <summary>
-        /// The primary selection as a guid string, "" when nothing is selected.
-        /// </summary>
-        [[nodiscard]] std::string primary_guid(editor_context &context) {
-            if (context.selection().empty()) {
-                return {};
-            }
-            return context.selection().primary().to_string();
         }
 
         /// <summary>
@@ -1097,8 +1089,8 @@ namespace conjure::editor::ui {
             fire_menu_item(context, REDO_ITEM);
         }
         kit::menu_separator();
-        if (item("Create entity", {}, hasScene)) {
-            fire_menu_item(context, CREATE_ENTITY_ITEM);
+        if (item("Create entity", {}, hasScene) && entity_menu::create(context)) {
+            reveal_created(context);
         }
         if (item("Delete selection", "Del", canDelete)) {
             destroy_selection(context);
@@ -1192,13 +1184,12 @@ namespace conjure::editor::ui {
         if (!menu.open()) {
             return;
         }
-        const std::string primary = primary_guid(context);
-        if (item("Create empty", {}, hasScene)) {
-            fire_menu_item(context, CREATE_ENTITY_ITEM);
+        const core::uuid primary = context.selection().primary();
+        if (item("Create empty", {}, hasScene) && entity_menu::create(context)) {
+            reveal_created(context);
         }
-        if (item("Create child", {}, hasScene && !primary.empty())) {
-            core::json::document args = core::json::object({{"name", "Entity"}, {"parent", primary}});
-            support::fire_command(context, "entity.create", std::move(args));
+        if (item("Create child", {}, hasScene && !primary.is_null()) && entity_menu::create(context, primary)) {
+            reveal_created(context);
         }
         if (item("Duplicate", "Ctrl+D", selected) && entity_menu::duplicate(context)) {
             reveal_created(context);
