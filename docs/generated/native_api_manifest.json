@@ -1,5 +1,5 @@
 {
-  "hash": "0x4326739DF9E42F07",
+  "hash": "0xC33573FF1BDE2DD3",
   "version": 7,
   "entryCount": 153,
   "coreEntryCount": 21,
@@ -3293,7 +3293,8 @@
         "int32_t (*shutdown)(void);",
         "int32_t (*sample_memory)(conjure_managed_memory *out);",
         "int32_t (*set_active)(const int32_t *slots, int32_t count, int32_t active);",
-        "int32_t (*dispatch_ui_events)(conjure_ui_event_record *records, int32_t count, const uint8_t *payload, int32_t payloadSize);"
+        "int32_t (*dispatch_ui_events)(conjure_ui_event_record *records, int32_t count, const uint8_t *payload, int32_t payloadSize);",
+        "int32_t (*game_event)(uint8_t event);"
       ]
     }
   ]

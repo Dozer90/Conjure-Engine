@@ -231,6 +231,10 @@ malformed list").
 
 ## Re-entrancy and sessions
 
+The managed table ends in `game_event`. A runtime starting in Play and each editor transition to Play send
+`BEGIN_PLAY` before scripts run, even in an empty scene. This gives the managed SDK one fresh `Rng` stream per
+game. Script reload and scene changes keep the stream. Seed it with `Rng.Seed` for a repeatable sequence.
+
 Every managed call may run script code that calls back in: `OnCreate` may destroy its own entity,
 `OnDestroy` may spawn scripted entities (the store reallocates), either may open a query scope. The
 runtime therefore never holds a `script_set *` or `script_entry *` across a managed call, destroys the

@@ -32,6 +32,7 @@
     <Compile Include="RenderSettingsProbe.cs" />
     <Compile Include="RenderingProbe.cs" />
     <Compile Include="ReloadProbe.cs" />
+    <Compile Include="ScriptBasics.cs" />
     <Compile Include="SpawnProbes.cs" />
     <Compile Include="Spawner.cs" />
     <Compile Include="Throwers.cs" />

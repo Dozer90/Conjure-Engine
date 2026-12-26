@@ -1035,6 +1035,7 @@ namespace conjure::scripting {
             // Internals (script_runtime.cpp)
 
             [[nodiscard]] bool is_ready() const noexcept;
+            void notify_game_event(script_game_event event);
             [[nodiscard]] core::result<void> reload_internal(const std::filesystem::path &assemblyPath);
 
             /// <summary>

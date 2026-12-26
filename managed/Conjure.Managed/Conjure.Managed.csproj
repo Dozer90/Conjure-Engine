@@ -84,6 +84,7 @@
     <Compile Include="Api/Camera.cs" />
     <Compile Include="Api/Entity.Spawn.cs" />
     <Compile Include="Api/Ray.cs" />
+    <Compile Include="Api/Rng.cs" />
     <Compile Include="Api/Screen.cs" />
     <Compile Include="Api/RenderSettings.cs" />
     <Compile Include="Api/Rendering.cs" />

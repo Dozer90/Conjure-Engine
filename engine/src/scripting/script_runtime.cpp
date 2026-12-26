@@ -402,6 +402,9 @@ core::result<void> script_runtime::initialise(const script_runtime_config &confi
     }
     mStatus = script_host_status::READY;
     mHasManagedMemoryBaseline = false;
+    if (mMode == script_mode::PLAY) {
+        notify_game_event(script_game_event::BEGIN_PLAY);
+    }
 
     if (!config.gameAssemblyPath.empty()) {
         CONJURE_TRY(load_game_assembly(config.gameAssemblyPath));
@@ -579,6 +582,12 @@ core::result<void> script_runtime::reload_game_assembly(const std::filesystem::p
 /*===========================================================================*/
 // Frame flow
 
+void script_runtime::notify_game_event(script_game_event event) {
+    if (is_ready() && mHost->managed_api().game_event(static_cast<u8>(event)) != 0) {
+        CONJURE_LOG_WARN(LOG_SCRIPTING, "Managed game event {} failed", static_cast<u8>(event));
+    }
+}
+
 void script_runtime::set_mode(script_mode mode) {
     if (mode == mMode) {
         return;
@@ -591,6 +600,7 @@ void script_runtime::set_mode(script_mode mode) {
         destroy_all(true);
         return;
     }
+    notify_game_event(script_game_event::BEGIN_PLAY);
     adopt_world_sets(true);
     flush_pending();
 }

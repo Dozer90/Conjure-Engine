@@ -57,8 +57,33 @@ TEST_SUITE("scripting/managed_table") {
         CHECK(complete.sample_memory != nullptr);
         CHECK(complete.set_active != nullptr);
         CHECK(complete.dispatch_ui_events != nullptr);
-        CHECK(sizeof(conjure_managed_api) == 16 + 13 * sizeof(void *));
+        CHECK(complete.game_event != nullptr);
+        CHECK(sizeof(conjure_managed_api) == 16 + 14 * sizeof(void *));
+        CHECK(offsetof(conjure_managed_api, load_game_assembly) == 16);
+        CHECK(offsetof(conjure_managed_api, unload_game_assembly) == 16 + 1 * sizeof(void *));
+        CHECK(offsetof(conjure_managed_api, create_instances) == 16 + 2 * sizeof(void *));
+        CHECK(offsetof(conjure_managed_api, destroy_instances) == 16 + 3 * sizeof(void *));
+        CHECK(offsetof(conjure_managed_api, run_phase) == 16 + 4 * sizeof(void *));
+        CHECK(offsetof(conjure_managed_api, dispatch_collisions) == 16 + 5 * sizeof(void *));
+        CHECK(offsetof(conjure_managed_api, apply_fields) == 16 + 6 * sizeof(void *));
+        CHECK(offsetof(conjure_managed_api, collect_fields) == 16 + 7 * sizeof(void *));
+        CHECK(offsetof(conjure_managed_api, collect_garbage) == 16 + 8 * sizeof(void *));
+        CHECK(offsetof(conjure_managed_api, shutdown) == 16 + 9 * sizeof(void *));
+        CHECK(offsetof(conjure_managed_api, sample_memory) == 16 + 10 * sizeof(void *));
+        CHECK(offsetof(conjure_managed_api, set_active) == 16 + 11 * sizeof(void *));
         CHECK(offsetof(conjure_managed_api, dispatch_ui_events) == 16 + 12 * sizeof(void *));
+        CHECK(offsetof(conjure_managed_api, game_event) == 16 + 13 * sizeof(void *));
+
+        SUBCASE("without game_event") {
+            conjure_managed_api partial = complete;
+            partial.game_event = nullptr;
+            CONJURE_CHECK_ERROR(validate_managed_api(partial), scripting_error::ABI_MISMATCH);
+        }
+        SUBCASE("a table of the previous size") {
+            conjure_managed_api smaller = complete;
+            smaller.size = static_cast<uint32_t>(16 + 13 * sizeof(void *));
+            CONJURE_CHECK_ERROR(validate_managed_api(smaller), scripting_error::ABI_MISMATCH);
+        }
 
         SUBCASE("without sample_memory") {
             conjure_managed_api partial = complete;
