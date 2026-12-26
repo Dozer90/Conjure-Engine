@@ -140,6 +140,13 @@ namespace conjure::editor::kit {
     [[nodiscard]] CONJURE_API bool window_hovered() noexcept;
 
     /// <summary>
+    /// True over the current window even when a non-modal menu blocks hover. A surface can recognize the press
+    /// that dismisses the menu before a drag leaves the window. False over the menu itself, a child or another
+    /// window, while a modal is open or another item blocks hover, and outside a window.
+    /// </summary>
+    [[nodiscard]] CONJURE_API bool window_hovered_for_context_press() noexcept;
+
+    /// <summary>
     /// True when files dropped on the editor window now land on the current window: the pointer is over it, or a
     /// window inside it, and no popup is open anywhere (a menu, a context menu or a dialog takes the drop away). Unlike
     /// window_hovered, an active item elsewhere (a text field still being edited, the Assets filter) does not keep the

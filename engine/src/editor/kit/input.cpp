@@ -187,6 +187,13 @@ namespace conjure::editor::kit {
         return ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
     }
 
+    bool window_hovered_for_context_press() noexcept {
+        if (ImGui::GetCurrentContext() == nullptr || ImGui::GetCurrentWindowRead() == nullptr || any_modal_open()) {
+            return false;
+        }
+        return ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup);
+    }
+
     bool window_takes_drop() noexcept {
         if (ImGui::GetCurrentContext() == nullptr || ImGui::GetCurrentWindowRead() == nullptr) {
             return false;

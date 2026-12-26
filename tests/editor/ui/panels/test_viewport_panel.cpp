@@ -1304,6 +1304,137 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         }
     }
 
+    TEST_CASE("regression - #437 only a picture press dismissing a menu can start a drag beyond the edge") {
+        editor_test::headless_editor editor = {};
+        (void) add_centred_sprite(editor);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        ImGuiIO &io = ImGui::GetIO();
+        bool cover = false;
+        const auto draw = [&] {
+            if (!cover) {
+                draw_pinned(editor, panel, scope);
+                return;
+            }
+            panel.update(editor.context());
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame frame(editor.context());
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+                ImGui::SetNextWindowSize(ImVec2(800.0f, 600.0f));
+                panel.draw(editor.context());
+                ImGui::SetNextWindowPos(ImVec2(60.0f, 200.0f));
+                ImGui::SetNextWindowSize(ImVec2(160.0f, 200.0f));
+                constexpr auto FLAGS = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoFocusOnAppearing;
+                (void) ImGui::Begin("Other panel", nullptr, FLAGS);
+                ImGui::End();
+            }
+            scope.end_frame();
+        };
+        draw();
+        const auto picture = picture_of(panel);
+        const auto centre = picture.centre();
+        const auto edge = math::vec2(picture.min.x + 18.0f, centre.y);
+        const auto press = [&](math::vec2 point) {
+            REQUIRE(picture.contains(point));
+            scope.set_mouse(point, false);
+            draw();
+            if (panel.pick_count() != 0) {
+                REQUIRE(has_recorded("duplicate"));
+                REQUIRE_FALSE(ImGui::GetCurrentContext()->OpenPopupStack.empty());
+            }
+            io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+            draw();
+        };
+        const auto release = [&] {
+            io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+            draw();
+            draw();
+        };
+        press(centre);
+        release();
+        draw();
+        REQUIRE(has_recorded("duplicate"));
+        const auto picks = panel.pick_count();
+        const auto &camera = editor.context().camera();
+        const auto move_outside = [&](bool orbit) {
+            const auto before = camera.position();
+            // No intermediate held frame inside the picture to acquire the drag.
+            scope.set_mouse(edge - math::vec2(50.0f, 0.0f), false);
+            draw();
+            const auto first = camera.position();
+            scope.set_mouse(edge - math::vec2(90.0f, 0.0f), false);
+            draw();
+            const auto second = camera.position();
+            if (orbit) {
+                CHECK(glm::length(first - before) > 1.0e-3f);
+                CHECK(glm::length(second - first) > 1.0e-3f);
+            } else {
+                CHECK(glm::length(first - before) < 1.0e-6f);
+                CHECK(glm::length(second - first) < 1.0e-6f);
+            }
+            release();
+            scope.set_mouse(edge - math::vec2(130.0f, 0.0f), false);
+            draw();
+            CHECK(glm::length(camera.position() - second) < 1.0e-6f);
+        };
+        SUBCASE("first held sample outside and another one farther out") {
+            press(edge);
+            move_outside(true);
+            CHECK_FALSE(has_recorded("duplicate"));
+        }
+        SUBCASE("the menu row itself") {
+            press(recorded("duplicate").bounds.centre());
+            const auto *window = ImGui::GetCurrentContext()->HoveredWindow;
+            REQUIRE(window != nullptr);
+            REQUIRE((window->Flags & ImGuiWindowFlags_Popup) != 0);
+            move_outside(false);
+        }
+        SUBCASE("a floating panel between the picture and the pointer") {
+            cover = true;
+            draw();
+            press(math::vec2(140.0f, 300.0f));
+            REQUIRE(ImGui::GetCurrentContext()->HoveredWindow == ImGui::FindWindowByName("Other panel"));
+            move_outside(false);
+            CHECK_FALSE(has_recorded("duplicate"));
+        }
+        SUBCASE("a short move over the top edge still needs hover on release") {
+            const auto point = math::vec2(centre.x - 100.0f, std::ceil(picture.min.y) + 1.0f);
+            const auto above = point - math::vec2(0.0f, 3.0f);
+            REQUIRE_FALSE(picture.contains(above));
+            REQUIRE(io.MouseDragThreshold > 3.0f);
+            press(point);
+            scope.set_mouse(above, false);
+            draw();
+            release();
+            CHECK_FALSE(has_recorded("duplicate"));
+        }
+        SUBCASE("Escape before motion") {
+            press(edge);
+            draw();
+            io.AddKeyEvent(ImGuiKey_Escape, true);
+            draw();
+            io.AddKeyEvent(ImGuiKey_Escape, false);
+            move_outside(false);
+        }
+        SUBCASE("application focus lost") {
+            press(edge);
+            io.AddFocusEvent(false);
+            draw();
+            io.AddFocusEvent(true);
+            draw();
+            move_outside(false);
+        }
+        SUBCASE("a different scene before motion") {
+            press(edge);
+            (void) editor.ok("scene.new", core::json::object({{"name", "Other"}, {"discard", true}}));
+            move_outside(false);
+        }
+        CHECK(panel.pick_count() == picks);
+        CHECK_FALSE(has_recorded("create_empty"));
+    }
+
     TEST_CASE("regression - #437 right release on empty space offers a selected root at the drop point") {
         editor_test::headless_editor editor = {};
         place_level_camera(editor);

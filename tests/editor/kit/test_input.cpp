@@ -306,6 +306,99 @@ TEST_SUITE("editor/kit/input") {
         CHECK_FALSE(window_focused());
     }
 
+    TEST_CASE("window_hovered_for_context_press - only a non-modal popup may block the uncovered window") {
+        ImGuiContext *previous = ImGui::GetCurrentContext();
+        ImGui::SetCurrentContext(nullptr);
+        CHECK_FALSE(window_hovered_for_context_press());
+        ImGui::SetCurrentContext(previous);
+
+        kit_test::kit_test_frame frame;
+        frame.set_mouse(math::vec2(200.0f), false);
+        (void) probe_frame(frame, [] { return 0; });
+        CHECK(probe_frame(frame, [] { return window_hovered_for_context_press(); }));
+        CHECK_FALSE(window_hovered_for_context_press());
+
+        SUBCASE("an uncovered point beside a menu and a point on its row") {
+            math::vec2 row(0.0f);
+            const auto draw = [&](bool open) {
+                return probe_frame(frame, [&] {
+                    if (open) {
+                        ImGui::OpenPopup("menu");
+                    }
+                    ImGui::SetNextWindowPos(ImVec2(400.0f, 100.0f));
+                    if (ImGui::BeginPopup("menu")) {
+                        (void) ImGui::MenuItem("Duplicate");
+                        const ImVec2 low = ImGui::GetItemRectMin();
+                        const ImVec2 high = ImGui::GetItemRectMax();
+                        row = math::vec2(low.x + high.x, low.y + high.y) * 0.5f;
+                        ImGui::EndPopup();
+                    }
+                    return std::array<bool, 3>{
+                      window_hovered(), window_hovered_for_context_press(), window_takes_drop(),
+                    };
+                });
+            };
+            (void) draw(true);
+            (void) draw(false);
+            CHECK(draw(false) == std::array<bool, 3>{false, true, false});
+            REQUIRE(row.x > 400.0f);
+            frame.set_mouse(row, false);
+            CHECK(draw(false) == std::array<bool, 3>{false, false, false});
+        }
+        SUBCASE("an active item") {
+            CHECK_FALSE(probe_frame(frame, [] {
+                ImGui::SetActiveID(ImGui::GetID("field"), ImGui::GetCurrentWindow());
+                const bool hovered = window_hovered_for_context_press();
+                ImGui::ClearActiveID();
+                return hovered;
+            }));
+        }
+        SUBCASE("a window covering the point") {
+            const auto draw = [&] {
+                return probe_frame(frame, [] {
+                    ImGui::SetNextWindowPos(ImVec2(100.0f, 100.0f));
+                    ImGui::SetNextWindowSize(ImVec2(300.0f, 300.0f));
+                    (void) ImGui::Begin("Cover", nullptr, ImGuiWindowFlags_NoDecoration);
+                    ImGui::End();
+                    return window_hovered_for_context_press();
+                });
+            };
+            (void) draw();
+            CHECK_FALSE(draw());
+        }
+        SUBCASE("a child window holds the pointer instead of its parent") {
+            const auto draw = [&] {
+                return probe_frame(frame, [] {
+                    (void) ImGui::BeginChild("child", ImVec2(400.0f, 400.0f));
+                    ImGui::EndChild();
+                    return std::array<bool, 2>{window_hovered(), window_hovered_for_context_press()};
+                });
+            };
+            (void) draw();
+            CHECK(draw() == std::array<bool, 2>{true, false});
+        }
+        SUBCASE("a modal blocks even the window under the pointer") {
+            const auto draw = [&](bool open) {
+                return probe_frame(frame, [&] {
+                    if (open) {
+                        ImGui::OpenPopup("question");
+                    }
+                    ImGui::SetNextWindowPos(ImVec2(100.0f, 100.0f));
+                    ImGui::SetNextWindowSize(ImVec2(300.0f, 300.0f));
+                    std::array<bool, 2> answer = {};
+                    if (ImGui::BeginPopupModal("question")) {
+                        answer = {window_hovered(), window_hovered_for_context_press()};
+                        ImGui::EndPopup();
+                    }
+                    return answer;
+                });
+            };
+            (void) draw(true);
+            (void) draw(false);
+            CHECK(draw(false) == std::array<bool, 2>{true, false});
+        }
+    }
+
     TEST_CASE("input - window_takes_drop: an active field elsewhere does not block a drop, an open popup does") {
         kit_test::kit_test_frame frame;
         frame.set_mouse(math::vec2(200.0f, 200.0f), false);
