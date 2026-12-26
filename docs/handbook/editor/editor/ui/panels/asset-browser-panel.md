@@ -40,6 +40,12 @@ enum class clip_kind_shown : u8;
 
 ## Forward Declarations
 
+### `ui::asset_browser_panel::folder_delete` {#symbol-ui-asset-browser-panel-folder-delete}
+
+```cpp
+struct folder_delete;
+```
+
 ### `ui::asset_folder_list` {#symbol-ui-asset-folder-list}
 
 ```cpp

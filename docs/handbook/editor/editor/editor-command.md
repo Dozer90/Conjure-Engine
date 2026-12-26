@@ -74,6 +74,14 @@ class command_dispatcher;
 class editor_context;
 ```
 
+### `entity_links` {#symbol-entity-links}
+
+```cpp
+struct entity_links;
+```
+
+Object identities in a private history archive.
+
 ### `undo_payload` {#symbol-undo-payload}
 
 ```cpp

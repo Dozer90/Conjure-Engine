@@ -37,6 +37,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`asset_database`](asset-database/asset-database.md) | The project&#x27;s sources, their identities and their cooked state. |
+| [`asset_database::folder_records`](asset-database/asset-database-folder-records.md) | One folder&#x27;s records for a whole-tree move. Owned by local history, including while the sources are out of the project. No source or cooked file contents are held here. |
 | [`deleted_source_keeper`](asset-database/deleted-source-keeper.md) | Takes the source files that <code>asset_database::delete_assets()</code> would remove, so that a caller can move them away and bring them back later (the editor&#x27;s undo). The files are staged under other names by then, and nothing has been removed of the group&#x27;s sources that come later. |
 
 ## Enumerations
