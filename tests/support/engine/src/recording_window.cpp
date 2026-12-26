@@ -10,6 +10,9 @@ namespace conjure::testing {
     void recording_window::clear() noexcept {
         mCursorShapes.clear();
         mCursorModes.clear();
+        mTitleWrites = 0;
+        mSizeWrites = 0;
+        mFullscreenWrites = 0;
     }
 
     platform::backend_kind recording_window::backend() const noexcept {
@@ -61,6 +64,7 @@ namespace conjure::testing {
     }
 
     void recording_window::set_title(std::string_view title) {
+        ++mTitleWrites;
         mInner.set_title(title);
     }
 
@@ -73,6 +77,7 @@ namespace conjure::testing {
     }
 
     void recording_window::set_size(math::uvec2 logicalSize) {
+        ++mSizeWrites;
         mInner.set_size(logicalSize);
     }
 
@@ -93,6 +98,7 @@ namespace conjure::testing {
     }
 
     core::result<void> recording_window::set_fullscreen(bool fullscreen, u32 monitorIndex) {
+        ++mFullscreenWrites;
         return mInner.set_fullscreen(fullscreen, monitorIndex);
     }
 

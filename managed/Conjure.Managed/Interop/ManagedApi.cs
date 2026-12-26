@@ -37,6 +37,7 @@ internal enum ScriptGameEvent : byte
     BeginPlay,
     EndFrame,
     ForceSave,
+    EndPlay,
 }
 
 /// <summary>
@@ -252,6 +253,10 @@ internal static unsafe class ManagedEntryPoints
                 case ScriptGameEvent.BeginPlay:
                     Rng.BeginPlay();
                     Save.BeginPlay();
+                    GameWindow.Reset();
+                    return 0;
+                case ScriptGameEvent.EndPlay:
+                    GameWindow.Reset();
                     return 0;
                 case ScriptGameEvent.EndFrame:
                     Save.Flush(force: false);

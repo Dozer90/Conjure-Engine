@@ -62,6 +62,7 @@
 #define CONJURE_BINDINGS_OWNS_GROUP_ui 1
 #define CONJURE_BINDINGS_OWNS_GROUP_save 1
 #define CONJURE_BINDINGS_OWNS_GROUP_application 1
+#define CONJURE_BINDINGS_OWNS_GROUP_window 1
 
 /// <summary>
 /// 1 when the module behind a group is part of this build; the physics, audio and camera groups follow
@@ -103,6 +104,7 @@
 #define CONJURE_BINDINGS_GROUP_COMPILED_ui 1
 #define CONJURE_BINDINGS_GROUP_COMPILED_save 1
 #define CONJURE_BINDINGS_GROUP_COMPILED_application 1
+#define CONJURE_BINDINGS_GROUP_COMPILED_window 1
 
 namespace conjure::core::jobs {
     class job_system;
@@ -180,7 +182,7 @@ namespace conjure::bindings {
     /// <summary>
     /// Number of groups the bindings own (R64).
     /// </summary>
-    inline constexpr u32 BINDINGS_GROUP_COUNT = 17;
+    inline constexpr u32 BINDINGS_GROUP_COUNT = 18;
 
     /// <summary>
     /// The real implementations, one per owned entry, with the exact ABI signature of native_api.inl.
@@ -251,7 +253,7 @@ namespace conjure::bindings {
         const engine::engine_time *time = nullptr;            // frame index of diagnostics_check records
         // The live project rendering defaults (render_resolve_settings); null without the renderer.
         const renderer::render_defaults *renderDefaults = nullptr;
-        // The running application: time_set_scale requests its next frame's time scale through it.
+        // The running application receives time scale and quit requests.
         engine::application *app = nullptr;
         // The game UI runtime the ui_* entries act on (its GAME context); null without one.
         ui::ui_runtime *ui = nullptr;
@@ -270,9 +272,10 @@ namespace conjure::bindings {
     /// True when the group's real implementations have what they need in 'context' (the world and the scene manager
     /// for transform, entity, scene, prefab and camera; the physics world; the audio engine and the world; the input
     /// and the window; the asset manager; the module registry; the world for render, whose entry answers
-    /// NOT_SUPPORTED itself while renderDefaults is null; the application for time; the UI runtime for ui); the
-    /// diagnostics group and the rendering group (whose entries answer for a null renderer themselves) are always
-    /// available. Unknown groups are never available.
+    /// NOT_SUPPORTED itself while renderDefaults is null, the application for time and the UI runtime for ui).
+    /// Save, application and window need the configuration and respectively the project, the application and
+    /// a window (optional in the editor). Diagnostics and rendering handle a missing renderer themselves and
+    /// are always available. Unknown groups are never available.
     /// </summary>
     [[nodiscard]] CONJURE_API bool group_available(std::string_view group, const binding_context &context) noexcept;
 

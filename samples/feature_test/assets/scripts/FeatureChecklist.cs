@@ -43,6 +43,19 @@ public sealed class FeatureChecklist : FeatureScript
                 ReportTimeScale();
                 FeatureCheck.Run("FeatureChecklist.save", () => FeatureCheck.Equal(
                     "absent text file", Save.ReadText("missing-feature-probe.txt", "fallback"), "fallback"));
+                FeatureCheck.Run("FeatureChecklist.window", () =>
+                {
+                    var size = GameWindow.Size;
+                    string title = GameWindow.Title;
+                    bool fullscreen = GameWindow.IsFullscreen;
+                    GameWindow.Size = size;
+                    GameWindow.Title = title;
+                    GameWindow.IsFullscreen = fullscreen;
+                    return FeatureCheck.All(
+                        FeatureCheck.Equal("logical window size", GameWindow.Size, size),
+                        FeatureCheck.Equal("window title", GameWindow.Title, title),
+                        FeatureCheck.Equal("fullscreen", GameWindow.IsFullscreen, fullscreen));
+                });
                 break;
             case IdleFrame:
                 ReportMustNotRunIdle();

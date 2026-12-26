@@ -73,9 +73,14 @@ TEST_SUITE("bindings/call_counters") {
         CHECK(static_cast<u32>(native_function_id::ui_is_alive) == 135);
         CHECK(static_cast<u32>(native_function_id::ui_show_screen) == 152);
         CHECK(static_cast<u32>(native_function_id::save_get_directory) == 153);
-        CHECK(static_cast<u32>(native_function_id::application_quit) == NATIVE_FUNCTION_COUNT - 1);
+        CHECK(static_cast<u32>(native_function_id::application_quit) == 154);
+        CHECK(static_cast<u32>(native_function_id::window_get_state) == 155);
+        CHECK(static_cast<u32>(native_function_id::window_get_title) == 156);
+        CHECK(static_cast<u32>(native_function_id::window_set_title) == 157);
+        CHECK(static_cast<u32>(native_function_id::window_set_size) == 158);
+        CHECK(static_cast<u32>(native_function_id::window_set_fullscreen) == NATIVE_FUNCTION_COUNT - 1);
         CHECK(native_entry_descriptors().size() == NATIVE_FUNCTION_COUNT);
-        CHECK(BINDINGS_ENTRY_COUNT == 134);
+        CHECK(BINDINGS_ENTRY_COUNT == 139);
     }
 
     TEST_CASE("call_counters - descriptor order is the .inl order and matches scripting's table") {

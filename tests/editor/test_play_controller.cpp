@@ -22,6 +22,7 @@
 #include "conjure/engine/engine_time.h"
 #include "conjure/engine/layer.h"
 #include "conjure/engine/project.h"
+#include "conjure/platform/window.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
@@ -256,6 +257,40 @@ TEST_SUITE("editor/play_controller") {
         CHECK_FALSE(editor.context().engine().is_quit_requested());
         CHECK_FALSE(editor.scene().find_path("Exit").is_null());
         CHECK(logs.contains(core::log_level::WARN, "QuitProbe destroyed after return"));
+    }
+
+    TEST_CASE("GameWindow - Play reads its own writes without changing the host [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);
+        editor_test::headless_editor editor(editor_test::dotnet_test_scripts_options());
+        (void) editor.ok("entity.create", core::json::object({{"name", "Display"}}));
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", "Display"}, {"className", "Conjure.TestScripts.WindowProbe"}
+        }));
+        editor.pump(1);
+        const auto &host = CONJURE_REQUIRE_NOT_NULL(editor.context().engine().context().window);
+        const auto hostSize = host.window_size();
+        const std::string hostTitle(host.title());
+        const bool fullscreen = host.is_fullscreen();
+        const auto &project = CONJURE_REQUIRE_NOT_NULL(editor.context().project());
+        for (int session = 0; session < 2; ++session) {
+            CAPTURE(session);
+            const testing::log_capture logs = {};
+            (void) editor.ok("play.start");
+            editor.pump(1);
+            auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+            const auto scripts = runtime.scripts_of(editor.scene().find_path("Display"));
+            REQUIRE(scripts.size() == 1);
+            const auto fields = runtime.collect_entry_fields(scripts.front());
+            CONJURE_REQUIRE_OK(fields);
+            CHECK(fields->root()["Before"].as_string() == project.description().window.title);
+            CHECK(fields->root()["Passed"].as_i64() == 1);
+            CHECK(host.window_size() == hostSize);
+            CHECK(host.title() == hostTitle);
+            CHECK(host.is_fullscreen() == fullscreen);
+            CHECK(logs.contains(core::log_level::WARN, "GameWindow"));
+            CHECK(logs.count(core::log_level::WARN) == 1);
+            (void) editor.ok("play.stop");
+        }
     }
 
     TEST_CASE("Application.Quit - manual Stop clears a pending request before the next Play") {

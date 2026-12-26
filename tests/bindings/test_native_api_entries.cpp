@@ -161,7 +161,7 @@ TEST_SUITE("bindings/native_api_entries") {
         const std::set<std::string_view> groups = owned_groups();
         const std::set<std::string_view> expected = {
           "transform", "entity", "scene", "prefab", "physics", "audio", "input", "asset", "diagnostics", "modules",
-          "camera", "render", "rendering", "time", "ui", "save", "application"
+          "camera", "render", "rendering", "time", "ui", "save", "application", "window"
         };
         CHECK(groups == expected);
         CHECK(groups.size() == BINDINGS_GROUP_COUNT);
@@ -307,15 +307,15 @@ TEST_SUITE("bindings/native_api_entries") {
         CHECK(find_function("asset_ref_get") == native_function_id::asset_ref_get);
     }
 
-    TEST_CASE("native_api_entries - version 7 holds 155 entries and appends the application group last") {
+    TEST_CASE("native_api_entries - version 7 holds 160 entries and appends the window group last") {
         CHECK(CONJURE_NATIVE_API_VERSION == 7);
-        CHECK(NATIVE_FUNCTION_COUNT == 155);
+        CHECK(NATIVE_FUNCTION_COUNT == 160);
         CHECK(CONJURE_NATIVE_API_CORE_ENTRY_COUNT == 21);
         CHECK(scripting::compute_native_api_hash() == CONJURE_NATIVE_API_HASH);
 
         // Appended after entity_get_tag_text, in this order; camera, render, rendering, time and ui are bindings
         // groups of their own.
-        constexpr std::array<std::string_view, 31> TAIL = {
+        constexpr std::array<std::string_view, 36> TAIL = {
           "entity_get_tag_text", "entity_spawn", "camera_main", "camera_screen_ray", "camera_screen_to_world",
           "camera_world_to_screen", "render_resolve_settings", "rendering_get_anti_aliasing",
           "rendering_set_anti_aliasing", "rendering_supported_msaa_sample_counts", "time_set_scale", "ui_is_alive",
@@ -323,7 +323,8 @@ TEST_SUITE("bindings/native_api_entries") {
           "ui_set_f32", "ui_get_colour", "ui_set_colour", "ui_get_string", "ui_set_string", "ui_get_asset",
           "ui_set_asset", "ui_subscribe", "ui_unsubscribe", "ui_show_screen",
           "save_get_directory",
-          "application_quit"
+          "application_quit",
+          "window_get_state", "window_get_title", "window_set_title", "window_set_size", "window_set_fullscreen"
         };
         for (usize offset = 0; offset < TAIL.size(); ++offset) {
             CAPTURE(offset);
@@ -344,6 +345,11 @@ TEST_SUITE("bindings/native_api_entries") {
         CHECK(native_entry_descriptor_of(native_function_id::time_set_scale).group == "time");
         CHECK(native_entry_descriptor_of(native_function_id::save_get_directory).group == "save");
         CHECK(native_entry_descriptor_of(native_function_id::application_quit).group == "application");
+        CHECK(native_entry_descriptor_of(native_function_id::window_get_state).group == "window");
+        CHECK(native_entry_descriptor_of(native_function_id::window_get_title).group == "window");
+        CHECK(native_entry_descriptor_of(native_function_id::window_set_title).group == "window");
+        CHECK(native_entry_descriptor_of(native_function_id::window_set_size).group == "window");
+        CHECK(native_entry_descriptor_of(native_function_id::window_set_fullscreen).group == "window");
         for (usize offset = 11; offset < 29; ++offset) {
             CAPTURE(TAIL[offset]);
             CHECK(native_entry_descriptor_of(find_function(TAIL[offset])).group == "ui");

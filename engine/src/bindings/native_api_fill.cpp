@@ -7,6 +7,7 @@
 #include "conjure/core/assert.h"
 #include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/log.h"
+#include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/engine_time.h"
 #include "conjure/modules/module_manager.h"
@@ -300,6 +301,9 @@ namespace {
         if (group == "application") {
             return context.app != nullptr && context.config != nullptr;
         }
+        if (group == "window") {
+            return context.config != nullptr && (context.config->editor || context.window != nullptr);
+        }
         if (group == "ui") {
             return context.ui != nullptr;
         }
@@ -363,7 +367,7 @@ bool conjure::bindings::group_compiled(std::string_view group) noexcept {
     return group == "transform" || group == "entity" || group == "scene" || group == "prefab" || group == "input"
       || group == "asset" || group == "diagnostics" || group == "modules" || group == "render"
       || group == "rendering" || group == "time" || group == "ui" || group == "save"
-      || group == "application";
+      || group == "application" || group == "window";
 }
 
 

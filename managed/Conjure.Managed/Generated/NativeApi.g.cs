@@ -17,8 +17,8 @@ namespace Conjure.Interop;
 public unsafe struct NativeApi
 {
     public const uint ExpectedVersion = 7;
-    public const ulong ExpectedLayoutHash = 0x164384EE815DFC87UL;
-    public const int EntryCount = 155;
+    public const ulong ExpectedLayoutHash = 0x7A7DBC878324A9F5UL;
+    public const int EntryCount = 160;
     public const int CoreEntryCount = 21;
 
     public uint Size;
@@ -181,6 +181,11 @@ public unsafe struct NativeApi
     public delegate* unmanaged<ulong, int> UiShowScreen;
     public delegate* unmanaged<byte*, int, int> SaveGetDirectory;
     public delegate* unmanaged<int> ApplicationQuit;
+    public delegate* unmanaged<int*, int*, int*, int> WindowGetState;
+    public delegate* unmanaged<byte*, int, int> WindowGetTitle;
+    public delegate* unmanaged<byte*, int, int> WindowSetTitle;
+    public delegate* unmanaged<int, int, int> WindowSetSize;
+    public delegate* unmanaged<int, int> WindowSetFullscreen;
 
     /// <summary>
     /// The function pointer of entry 'function' as an untyped pointer (null when native left it unfilled).
@@ -826,6 +831,26 @@ public enum NativeFunction
     /// The quit function of the application group.
     /// </summary>
     ApplicationQuit = 154,
+    /// <summary>
+    /// The get state function of the window group.
+    /// </summary>
+    WindowGetState = 155,
+    /// <summary>
+    /// The get title function of the window group.
+    /// </summary>
+    WindowGetTitle = 156,
+    /// <summary>
+    /// The set title function of the window group.
+    /// </summary>
+    WindowSetTitle = 157,
+    /// <summary>
+    /// The set size function of the window group.
+    /// </summary>
+    WindowSetSize = 158,
+    /// <summary>
+    /// The set fullscreen function of the window group.
+    /// </summary>
+    WindowSetFullscreen = 159,
 }
 
 /// <summary>
@@ -991,6 +1016,11 @@ public static class NativeFunctionNames
         "ui_show_screen",
         "save_get_directory",
         "application_quit",
+        "window_get_state",
+        "window_get_title",
+        "window_set_title",
+        "window_set_size",
+        "window_set_fullscreen",
     };
 
     public static string Of(NativeFunction function)

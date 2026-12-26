@@ -267,3 +267,11 @@ CONJURE_NATIVE_FN(save,      get_directory,        int32_t,   (char *utf8, int32
 
 // End the runtime normally or queue an editor Stop after returning from the script.
 CONJURE_NATIVE_FN(application, quit,               int32_t,   (void))
+
+// Window size in logical units. Editor getters supply project defaults. A setter returns
+// 1 in Play to keep the override in the SDK, 0 for a runtime write or no change.
+CONJURE_NATIVE_FN(window, get_state, int32_t, (int32_t *width, int32_t *height, int32_t *fullscreen))
+CONJURE_NATIVE_FN(window, get_title, int32_t, (char *utf8, int32_t capacity))
+CONJURE_NATIVE_FN(window, set_title, int32_t, (const char *utf8, int32_t length))
+CONJURE_NATIVE_FN(window, set_size, int32_t, (int32_t width, int32_t height))
+CONJURE_NATIVE_FN(window, set_fullscreen, int32_t, (int32_t fullscreen))

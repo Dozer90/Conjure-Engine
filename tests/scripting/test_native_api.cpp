@@ -196,7 +196,12 @@ TEST_SUITE("scripting/native_api") {
         CHECK(find_native_entry("time_set_scale") == lastIndex - 18);
         CHECK(find_native_entry("ui_show_screen") == lastIndex);
         CHECK(find_native_entry("save_get_directory") == 153);
-        CHECK(find_native_entry("application_quit") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 1);
+        CHECK(find_native_entry("application_quit") == 154);
+        CHECK(find_native_entry("window_get_state") == 155);
+        CHECK(find_native_entry("window_get_title") == 156);
+        CHECK(find_native_entry("window_set_title") == 157);
+        CHECK(find_native_entry("window_set_size") == 158);
+        CHECK(find_native_entry("window_set_fullscreen") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 1);
         CHECK(find_native_entry("physics_raycast") > 0);
         CHECK(find_native_entry("no_such_entry") == -1);
         CHECK(find_native_entry("") == -1);

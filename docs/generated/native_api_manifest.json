@@ -1,7 +1,7 @@
 {
-  "hash": "0x164384EE815DFC87",
+  "hash": "0x7A7DBC878324A9F5",
   "version": 7,
-  "entryCount": 155,
+  "entryCount": 160,
   "coreEntryCount": 21,
   "entries": [
     {
@@ -2862,6 +2862,91 @@
       "returns": "int32_t",
       "args": [],
       "signature": "int32_t (void)"
+    },
+    {
+      "index": 155,
+      "group": "window",
+      "name": "get_state",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "int32_t *",
+          "name": "width"
+        },
+        {
+          "type": "int32_t *",
+          "name": "height"
+        },
+        {
+          "type": "int32_t *",
+          "name": "fullscreen"
+        }
+      ],
+      "signature": "int32_t (int32_t *width, int32_t *height, int32_t *fullscreen)"
+    },
+    {
+      "index": 156,
+      "group": "window",
+      "name": "get_title",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "char *",
+          "name": "utf8"
+        },
+        {
+          "type": "int32_t",
+          "name": "capacity"
+        }
+      ],
+      "signature": "int32_t (char *utf8, int32_t capacity)"
+    },
+    {
+      "index": 157,
+      "group": "window",
+      "name": "set_title",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "const char *",
+          "name": "utf8"
+        },
+        {
+          "type": "int32_t",
+          "name": "length"
+        }
+      ],
+      "signature": "int32_t (const char *utf8, int32_t length)"
+    },
+    {
+      "index": 158,
+      "group": "window",
+      "name": "set_size",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "int32_t",
+          "name": "width"
+        },
+        {
+          "type": "int32_t",
+          "name": "height"
+        }
+      ],
+      "signature": "int32_t (int32_t width, int32_t height)"
+    },
+    {
+      "index": 159,
+      "group": "window",
+      "name": "set_fullscreen",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "int32_t",
+          "name": "fullscreen"
+        }
+      ],
+      "signature": "int32_t (int32_t fullscreen)"
     }
   ],
   "records": [

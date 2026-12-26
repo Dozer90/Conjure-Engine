@@ -651,7 +651,8 @@ namespace conjure::scripting {
     enum class script_game_event : uint8_t {
         BEGIN_PLAY,
         END_FRAME,
-        FORCE_SAVE
+        FORCE_SAVE,
+        END_PLAY
     };
 
     /// <summary>
