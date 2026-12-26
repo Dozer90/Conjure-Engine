@@ -196,8 +196,13 @@ namespace conjure::editor::ui {
             if (!path.starts_with(ASSET_PATH_SCHEME) || database == nullptr || context.project() == nullptr) {
                 return "Only a folder in the project's assets can be deleted.";
             }
+            if (const auto reason = editor::support::folder_delete_restriction(context, path); !reason.empty()) {
+                return reason;
+            }
             if (context.has_scene() && context.scene_path().starts_with(path + "/")) {
-                return std::format("Close '{}' before deleting this folder.", context.scene_path());
+                return std::format(
+                  "'{}' is the open scene. Open another scene before deleting this folder.", context.scene_path()
+                );
             }
             const auto relative = std::string_view(path).substr(ASSET_PATH_SCHEME.size());
             for (const auto &mount : database->mounts()) {
@@ -1485,6 +1490,9 @@ namespace conjure::editor::ui {
         const auto count = preview["fileCount"].as_u64();
         const auto used = preview["usedCount"].as_u64();
         kit::label({.text = std::format("{} {}, {} in use", count, count == 1 ? "file" : "files", used)});
+        if (preview["missingInUse"].as_bool()) {
+            support::hint_line("Some files in use are already missing.");
+        }
         if (preview["fileCountWithMeta"].as_u64() != count) {
             support::hint_line("The .meta files go with the folder.");
         }

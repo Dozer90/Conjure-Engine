@@ -3747,6 +3747,64 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK_FALSE(std::filesystem::exists(folder));
     }
 
+    TEST_CASE("asset.delete_folder - the opened assets root may differ in case but children must match") {
+        const testing::temp_directory temp("asset_case");
+        const auto project = temp.path();
+        write_file(project / "assets/Props/file.txt", "keep");
+        const bool insensitive = std::filesystem::is_directory(project / "ASSETS");
+        const auto name = insensitive ? "ASSETS" : "assets";
+        write_file(project / "project.json", std::format(
+          R"({{"schema_version":1,"name":"Spelling","assets_root":"{}"}})", name
+        ));
+        editor_test::headless_editor editor = {};
+        editor.trust_project(project);
+        const auto where = core::json::object({{"path", project.generic_string()}, {"discard", true}});
+        (void) editor.ok("project.open", where);
+        editor.pump(2);
+        REQUIRE(editor.ok("project.info").root()["name"].as_string() == "Spelling");
+        const auto alias = core::json::object({{"path", "props"}});
+        CHECK_FALSE(editor.send("asset.delete_folder", alias).ok);
+        const auto path = core::json::object({{"path", "Props"}});
+        (void) editor.ok("asset.delete_folder", path);
+        CHECK_FALSE(std::filesystem::exists(project / "assets/Props"));
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(project / "assets/Props/file.txt") == "keep");
+    }
+
+    TEST_CASE("asset.delete_folder - a trailing slash identifies the same folder") {
+        editor_test::headless_editor editor = {};
+        const auto folder = editor.project_directory() / "assets/box";
+        write_file(folder / "plain", "saved");
+        const auto dry = core::json::object({{"path", "box/"}, {"dryRun", true}});
+        const auto answer = editor.ok("asset.delete_folder", dry);
+        const auto args = core::json::object({{"path", "assets://box/"}, {"expected", answer.root()["expected"]}});
+        (void) editor.ok("asset.delete_folder", args);
+        CHECK_FALSE(std::filesystem::exists(folder));
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(folder / "plain") == "saved");
+    }
+
+#if CONJURE_PLATFORM_WINDOWS
+    TEST_CASE("asset.delete_folder - a dotted Windows name cannot delete its neighbour") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory() / "assets";
+        write_file(root / "box/logs/keep", "safe");
+        const auto dotted = core::native_walk_root(root) / "box" / "logs.";
+        REQUIRE(std::filesystem::create_directory(dotted));
+        std::string path = "box";
+        SUBCASE("selected") {
+            path = "box/logs.";
+        }
+        SUBCASE("nested") {}
+        const auto refused = editor.send("asset.delete_folder", core::json::object({{"path", path}}));
+        CHECK_FALSE(refused.ok);
+        CHECK(refused.errorMessage.find("logs.") != std::string::npos);
+        CHECK(editor_test::read_text_file(root / "box/logs/keep") == "safe");
+        CHECK(std::filesystem::is_directory(dotted));
+        REQUIRE(std::filesystem::remove(dotted));
+    }
+#endif
+
     TEST_CASE("asset.delete_folder - an unopened startup scene needs force and a warning") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");
