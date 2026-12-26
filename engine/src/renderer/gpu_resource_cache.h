@@ -146,6 +146,11 @@ namespace conjure::renderer {
             core::flat_hash_map<assets::asset_id, gpu_mesh_id> mMeshByAsset = {};
             core::flat_hash_map<assets::asset_id, gpu_texture_id> mTextureByAsset = {};
             core::flat_hash_map<assets::asset_id, gpu_material_id> mMaterialByAsset = {};
+            assets::asset_id mPreviewAsset = {};
+            gpu::material_constants mPreviewValues = {};
+            bool mPreviewChanged = false;
+            gpu_material_id mPreviewed = {};
+            gpu::material_constants mBeforePreview = {};
             core::flat_hash_map<assets::asset_id, gpu_environment_id> mEnvironmentByAsset = {};
             std::vector<upload_record> mPending = {};
             std::vector<upload_record> mDeferred = {};
@@ -227,6 +232,7 @@ namespace conjure::renderer {
             void release_mesh(gpu_mesh_id id);
             void release_texture(gpu_texture_id id);
             void release_material(gpu_material_id id);
+            void preview_material(const assets::asset_id &asset, const material_desc &values);
             void release_environment(gpu_environment_id id);
             [[nodiscard]] u32 pending_count() const;
 

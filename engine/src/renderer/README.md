@@ -516,6 +516,11 @@ cannot fit a submitted shape, the drawer refuses the entire submission, incremen
 without refusals ends with both lists at most half full.
 Empty submissions consume no entries. Expiry and clearing return the space.
 
+One material preview can override the numeric factors of a ready mirror for all views.
+The cache takes the latest sample under its existing lock. At flush it saves the uploaded
+factors and writes the preview through the same dirty buffer as texture flags. Reload replaces
+the saved factors, cancel restores them, and releasing the material forgets its preview.
+
 A stale gpu id draws the fallback (unit cube, white texture, magenta unlit material, grey
 environment) and WARNs once per id (for the first 1024 such ids). An empty material slot is not a
 fallback (#261): extraction leaves it the null id, which draws the default material

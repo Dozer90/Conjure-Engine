@@ -5,6 +5,7 @@
 #include "renderer/culling.h"
 #include "renderer/display_encoding.h"
 #include "renderer/exposure_math.h"
+#include "renderer/gpu_resource_cache.h"
 #include "renderer/import/mip_generator.h"
 #include "renderer/read_back_decode.h"
 #include "renderer/render_target_impl.h"
@@ -521,6 +522,10 @@ gpu_texture_id renderer::upload_texture(const assets::asset_id &id, const textur
 
 gpu_material_id renderer::upload_material(const assets::asset_id &id, const material_asset &material) {
     return mImpl->resources->enqueue_material(id, material);
+}
+
+void renderer::preview_material(const assets::asset_id &id, const material_desc &values) {
+    mImpl->resources->preview_material(id, values);
 }
 
 gpu_environment_id renderer::upload_environment(const assets::asset_id &id, const environment_asset &env) {

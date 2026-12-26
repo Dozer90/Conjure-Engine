@@ -219,6 +219,13 @@ namespace conjure::renderer {
             [[nodiscard]] gpu_mesh_id upload_mesh(const assets::asset_id &id, const mesh_asset &mesh);
             [[nodiscard]] gpu_texture_id upload_texture(const assets::asset_id &id, const texture_asset &texture);
             [[nodiscard]] gpu_material_id upload_material(const assets::asset_id &id, const material_asset &material);
+
+            /// <summary>
+            /// Preview one material's numbers and colours in every view. The next render uses the latest sample,
+            /// keeping texture bindings and draw state. A null asset restores the latest uploaded values.
+            /// </summary>
+            void preview_material(const assets::asset_id &id, const material_desc &values);
+
             [[nodiscard]] gpu_environment_id upload_environment(
               const assets::asset_id &id,
               const environment_asset &env

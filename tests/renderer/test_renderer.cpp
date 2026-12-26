@@ -14,6 +14,7 @@
 #include "conjure/renderer/model_asset.h"
 #include "conjure/renderer/render_scene.h"
 #include "conjure/renderer/render_settings.h"
+#include "conjure/renderer/render_target.h"
 #include "conjure/renderer/renderer.h"
 #include "conjure/renderer/texture_asset.h"
 
@@ -35,6 +36,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -142,6 +144,35 @@ TEST_SUITE("renderer/renderer") {
         CHECK(anonymous.is_valid());
         CHECK(anonymous != mesh);
         CHECK_FALSE(fixture->find_mesh(assets::asset_id()).is_valid());
+    }
+
+    TEST_CASE("renderer - preview leaves two objects sharing one material ready in both views") {
+        headless_renderer fixture = make_headless_renderer();
+        const auto mesh = fixture->upload_mesh(test_asset_id(1), mesh_asset::unit_cube());
+        const auto asset = test_asset_id(2);
+        const auto id = fixture->upload_material(asset, material_asset());
+        render_scene scene = {};
+        for (const f32 x : {-0.75f, 0.75f}) {
+            render_target_desc desc = {};
+            desc.size = math::uvec2(64, 64);
+            const auto target = fixture->create_render_target(desc);
+            CONJURE_REQUIRE_OK(target);
+            scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 5.0f), math::vec3(0.0f), *target));
+            scene.meshes.push_back(instance_at(mesh, id, math::vec3(x, 0.0f, 0.0f), mesh_asset::unit_cube().bounds()));
+        }
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        const auto before = fixture->stats().fallbacksUsed;
+        material_desc paint = {};
+        paint.metallicFactor = 0.0f;
+        fixture->preview_material(asset, paint);
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().instancesDrawn >= 4);
+        CHECK(fixture->stats().fallbacksUsed == before);
+        CHECK(fixture->stats().uploadsCompleted == 0);
+        CHECK(fixture->find_material(asset) == id);
+        fixture->preview_material({}, {});
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().fallbacksUsed == before);
     }
 
     TEST_CASE("renderer - release makes the id stale at once and drawing it uses the fallback with one WARN") {

@@ -1,14 +1,17 @@
 #include "renderer/gpu_resource_cache.h"
+#include "renderer/gpu_types.h"
 #include "conjure/renderer/log_category.h"
 #include "conjure/renderer/renderer_error.h"
 
 #include "rhi/texture_format_mapping.h"
 #include "conjure/core/error.h"
+#include "conjure/core/math.h"
 
 #include <nvrhi/utils.h>
 
 #include <algorithm>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <type_traits>
 #include <unordered_set>
@@ -20,6 +23,24 @@ using namespace conjure::renderer;
 
 namespace {
     constexpr usize MAX_STALE_IDS_REPORTED = 1024;
+
+    void set_material_factors(gpu::material_constants &data, const material_desc &desc) {
+        data.baseColourFactor = desc.baseColourFactor;
+        data.emissive = math::vec4(desc.emissiveFactor, desc.emissiveStrength);
+        data.params = math::vec4(
+          desc.metallicFactor, desc.roughnessFactor, desc.normalScale, desc.occlusionStrength
+        );
+        data.flags.w = gpu::float_as_bits(desc.alphaCutoff);
+    }
+
+    void replace_material_factors(gpu_material &mirror, const gpu::material_constants &values) {
+        // Texture arrivals can change flags.x even while a gesture is active.
+        mirror.data.baseColourFactor = values.baseColourFactor;
+        mirror.data.emissive = values.emissive;
+        mirror.data.params = values.params;
+        mirror.data.flags.w = values.flags.w;
+        mirror.constantsDirty = true;
+    }
 
     // The default material's linear base colour (#261): photographic middle grey (sRGB about 118/255), which the
     // default exposure renders as mid grey under the default sun.
@@ -335,14 +356,7 @@ bool gpu_resource_cache::build_material(
   u32 extraFlags
 ) {
     const material_desc &desc = material.desc();
-    mirror.data.baseColourFactor = desc.baseColourFactor;
-    mirror.data.emissive = math::vec4(desc.emissiveFactor, desc.emissiveStrength);
-    mirror.data.params = math::vec4(
-      desc.metallicFactor,
-      desc.roughnessFactor,
-      desc.normalScale,
-      desc.occlusionStrength
-    );
+    set_material_factors(mirror.data, desc);
     u32 uvSetBits = 0;
     for (usize slot = 0; slot < MATERIAL_TEXTURE_SLOTS; ++slot) {
         if (desc.textureUvSets[slot] != 0) {
@@ -353,7 +367,7 @@ bool gpu_resource_cache::build_material(
     const u32 materialFlags = (
       desc.doubleSided ? gpu::MATERIAL_FLAG_DOUBLE_SIDED : 0u
     ) | (desc.unlit ? gpu::MATERIAL_FLAG_UNLIT : 0u) | extraFlags;
-    mirror.data.flags = math::uvec4(0, materialFlags, uvSetBits, gpu::float_as_bits(desc.alphaCutoff));
+    mirror.data.flags = math::uvec4(0, materialFlags, uvSetBits, mirror.data.flags.w);
     mirror.alphaMode = desc.alphaMode;
     mirror.doubleSided = desc.doubleSided;
     mirror.unlit = desc.unlit;
@@ -673,6 +687,13 @@ void gpu_resource_cache::release_texture(gpu_texture_id id) {
     }
 }
 
+void gpu_resource_cache::preview_material(const assets::asset_id &asset, const material_desc &values) {
+    const std::scoped_lock lock(mMutex);
+    mPreviewAsset = asset;
+    set_material_factors(mPreviewValues, values);
+    mPreviewChanged = true;
+}
+
 void gpu_resource_cache::release_material(gpu_material_id id) {
     const std::scoped_lock lock(mMutex);
     entry_ptr<gpu_material> record = retire_entry(mMaterials, id);
@@ -681,6 +702,12 @@ void gpu_resource_cache::release_material(gpu_material_id id) {
     }
     if (!record->asset.is_null()) {
         mMaterialByAsset.erase(record->asset);
+        if (record->asset == mPreviewAsset) {
+            mPreviewAsset = {};
+        }
+    }
+    if (id == mPreviewed) {
+        mPreviewed = {};
     }
     bury(record->mirror, mFlushedFrame);
     mRetiredMaterials.push_back(std::move(record));
@@ -931,6 +958,9 @@ upload_report gpu_resource_cache::flush_uploads(nvrhi::ICommandList &commandList
             id.generation = upload.generation;
             entry<gpu_material> *record = live_entry(mMaterials, id);
             if (record != nullptr) {
+                if (id == mPreviewed) {
+                    mPreviewed = {};   // Rebase the preview on the new mirror below.
+                }
                 bury(record->mirror, frameIndex);
                 record->mirror = gpu_material();
                 const std::string name = material->name().empty() ? "material" : std::string(material->name());
@@ -965,8 +995,28 @@ upload_report gpu_resource_cache::flush_uploads(nvrhi::ICommandList &commandList
         }
     }
 
-    // Materials whose textures were released since the previous flush bind the fallbacks now, on the
-    // render thread; then only the constant buffers whose texture flags changed are rewritten.
+    // Resolve the latest gesture after uploads. The ordinary dirty-buffer pass combines a change of
+    // texture flags and a new sample into a single write, even if both arrive on this frame.
+    if (mPreviewChanged && mPreviewed.is_valid()) {
+        if (auto *previous = live_entry(mMaterials, mPreviewed)) {
+            replace_material_factors(previous->mirror, mBeforePreview);
+        }
+        mPreviewed = {};
+    }
+    mPreviewChanged = false;
+    if (!mPreviewAsset.is_null() && !mPreviewed.is_valid()) {
+        const auto found = mMaterialByAsset.find(mPreviewAsset);
+        if (found != mMaterialByAsset.end()) {
+            auto *current = live_entry(mMaterials, found->second);
+            if (current != nullptr && current->ready) {
+                mPreviewed = found->second;
+                mBeforePreview = current->mirror.data;
+                replace_material_factors(current->mirror, mPreviewValues);
+            }
+        }
+    }
+
+    // Materials whose textures were released since the previous flush bind the fallbacks now.
     for (auto &[key, record] : mMaterials) {
         if (record == nullptr || !record->ready) {
             continue;
@@ -1025,6 +1075,9 @@ void gpu_resource_cache::drop_all() {
     mMeshByAsset.clear();
     mTextureByAsset.clear();
     mMaterialByAsset.clear();
+    mPreviewAsset = {};
+    mPreviewed = {};
+    mPreviewChanged = false;
     mEnvironmentByAsset.clear();
     mPending.clear();
     mDeferred.clear();

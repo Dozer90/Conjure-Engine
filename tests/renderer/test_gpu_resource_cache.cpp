@@ -7,6 +7,7 @@
 
 #include "renderer/binding_layouts.h"
 #include "renderer/gpu_resource_cache.h"
+#include "renderer/gpu_types.h"
 
 #include "conjure/renderer/environment_asset.h"
 #include "conjure/renderer/material_asset.h"
@@ -251,6 +252,90 @@ TEST_SUITE("renderer/gpu_resource_cache") {
           environmentMirror.irradiance[0].x == doctest::Approx(0.75f * 4.0f * math::PI * 0.282095f).epsilon(1.0e-3)
         );
         CHECK(fixture.cache->fallbacks_used() == 0);
+    }
+
+    TEST_CASE("gpu_resource_cache - material preview coalesces constants and keeps bindings and draw state") {
+        cache_fixture fixture(3);
+        auto &cache = *fixture.cache;
+        const auto asset = test_asset_id(3);
+        material_asset source = {};
+        source.desc().alphaMode = alpha_mode::MASK;
+        source.desc().textures[2] = assets::asset_ref<texture_asset>(test_asset_id(9));
+        source.desc().textureUvSets[2] = 1;
+        const auto id = cache.enqueue_material(asset, source);
+        const auto other = cache.enqueue_material(test_asset_id(4), material_asset());
+        static_cast<void>(fixture.flush());
+        const auto binding = cache.resolve_material(id).bindingSet;
+        material_desc paint = {};
+        paint.unlit = true;
+        paint.doubleSided = true;
+        paint.alphaMode = alpha_mode::BLEND;
+        paint.baseColourFactor = math::vec4(0.1f, 0.2f, 0.3f, 0.4f);
+        paint.emissiveFactor = math::vec3(0.5f, 0.25f, 0.75f);
+        paint.emissiveStrength = 4.0f;
+        paint.normalScale = 2.0f;
+        paint.occlusionStrength = 0.75f;
+        paint.roughnessFactor = 0.25f;
+        paint.alphaCutoff = 0.125f;
+        for (u32 sample = 0; sample < 1000; ++sample) {
+            paint.metallicFactor = static_cast<f32>(sample) / 1000.0f;
+            cache.preview_material(asset, paint);
+        }
+        CHECK(cache.pending_count() == 0);
+        CHECK(cache.material_count() == 2);
+        CHECK(cache.resolve_material(id).data.params.x == 1.0f);
+        const auto report = fixture.flush();
+        CHECK(report.constantWrites == 1);
+        CHECK(report.completed == 0);
+        CHECK(report.materialsRebound == 0);
+        const auto &live = cache.resolve_material(id);
+        CHECK(live.data.baseColourFactor == paint.baseColourFactor);
+        CHECK(live.data.emissive == math::vec4(paint.emissiveFactor, 4.0f));
+        CHECK(live.data.params == math::vec4(paint.metallicFactor, 0.25f, 2.0f, 0.75f));
+        CHECK(live.data.flags.w == gpu::float_as_bits(0.125f));
+        CHECK(live.data.flags.z == 4);
+        CHECK(live.alphaMode == alpha_mode::MASK);
+        CHECK_FALSE(live.doubleSided);
+        CHECK_FALSE(live.unlit);
+        CHECK(live.bindingSet.Get() == binding.Get());
+        CHECK(cache.resolve_material(other).data.params.x == 1.0f);
+        CHECK(fixture.flush().constantWrites == 0);
+        const auto texture = cache.enqueue_texture(test_asset_id(9), big_texture(2));
+        CHECK(fixture.flush().materialsRebound == 1);
+        CHECK(cache.resolve_material(id).data.baseColourFactor == paint.baseColourFactor);
+        cache.preview_material({}, {});
+        CHECK(fixture.flush().constantWrites == 1);
+        CHECK(cache.resolve_material(id).textures[2] == texture);
+        CHECK(cache.resolve_material(id).data.flags.x == 4);
+        CHECK(cache.resolve_material(id).data.flags.w == gpu::float_as_bits(0.5f));
+        CHECK(cache.resolve_material(id).data.baseColourFactor == math::vec4(1.0f));
+    }
+
+    TEST_CASE("gpu_resource_cache - preview follows a delayed upload and cancel restores the newest reload") {
+        cache_fixture fixture(3);
+        auto &cache = *fixture.cache;
+        const auto asset = test_asset_id(3);
+        material_desc paint = {};
+        paint.metallicFactor = 0.25f;
+        cache.preview_material(asset, paint);
+        CHECK(fixture.flush().constantWrites == 0);
+        const auto id = cache.enqueue_material(asset, material_asset());
+        static_cast<void>(fixture.flush());
+        CHECK(cache.resolve_material(id).data.params.x == 0.25f);
+        material_asset newer = {};
+        newer.desc().metallicFactor = 0.75f;
+        CHECK(cache.enqueue_material(asset, newer) == id);
+        static_cast<void>(fixture.flush());
+        CHECK(cache.resolve_material(id).data.params.x == 0.25f);
+        cache.preview_material(test_asset_id(4), paint);
+        static_cast<void>(fixture.flush());
+        CHECK(cache.resolve_material(id).data.params.x == 0.75f);
+        cache.preview_material(asset, paint);
+        static_cast<void>(fixture.flush());
+        cache.release_material(id);
+        const auto replacement = cache.enqueue_material(asset, material_asset());
+        static_cast<void>(fixture.flush());
+        CHECK(cache.resolve_material(replacement).data.params.x == 1.0f);
     }
 
     TEST_CASE("gpu_resource_cache - a material enqueued before its texture is rebound when the texture arrives") {
