@@ -297,6 +297,9 @@ namespace {
         if (group == "save") {
             return context.project != nullptr && context.config != nullptr;
         }
+        if (group == "application") {
+            return context.app != nullptr && context.config != nullptr;
+        }
         if (group == "ui") {
             return context.ui != nullptr;
         }
@@ -359,7 +362,8 @@ bool conjure::bindings::group_compiled(std::string_view group) noexcept {
     }
     return group == "transform" || group == "entity" || group == "scene" || group == "prefab" || group == "input"
       || group == "asset" || group == "diagnostics" || group == "modules" || group == "render"
-      || group == "rendering" || group == "time" || group == "ui" || group == "save";
+      || group == "rendering" || group == "time" || group == "ui" || group == "save"
+      || group == "application";
 }
 
 

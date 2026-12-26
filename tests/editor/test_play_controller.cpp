@@ -1,5 +1,8 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/log_capture.h"
+#include "conjure/testing/test_environment.h"
+
 #include "editor_test_support.h"
 
 #include "editor/core/commands/command_support.h"
@@ -234,6 +237,41 @@ namespace {
 #endif
 
 TEST_SUITE("editor/play_controller") {
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("Application.Quit - Play stops without closing the editor [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);
+        editor_test::headless_editor editor(editor_test::dotnet_test_scripts_options());
+        (void) editor.ok("entity.create", core::json::object({{"name", "Exit"}}));
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", "Exit"}, {"className", "Conjure.TestScripts.QuitProbe"}
+        }));
+        editor.pump(1);
+        const testing::log_capture logs = {};
+        const auto before = editor.context().play().state_changes();
+        (void) editor.ok("play.start");
+        editor.pump(3);
+        CHECK(editor.context().play().is_editing());
+        CHECK(editor.context().play().state_changes() == before + 2);
+        CHECK_FALSE(editor.context().engine().is_quit_requested());
+        CHECK_FALSE(editor.scene().find_path("Exit").is_null());
+        CHECK(logs.contains(core::log_level::WARN, "QuitProbe destroyed after return"));
+    }
+
+    TEST_CASE("Application.Quit - manual Stop clears a pending request before the next Play") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("play.start");
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        REQUIRE(runtime.native_api().application_quit() == 0);
+        CHECK_FALSE(editor.context().play().is_editing());
+        (void) editor.ok("play.stop");
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        CHECK_FALSE(editor.context().play().is_editing());
+        CHECK_FALSE(editor.context().engine().is_quit_requested());
+        (void) editor.ok("play.stop");
+    }
+#endif
 
     TEST_CASE("play_controller - snapshot_component_json reads an unchanged component equal to its live JSON") {
         editor_test::headless_editor editor = {};

@@ -183,3 +183,21 @@ public sealed class SaveProbe : ScriptBehaviour
         Save.Set("stopped", true);
     }
 }
+
+/// <summary>Both calls finish their callback before the game or Play stops.</summary>
+public sealed class QuitProbe : ScriptBehaviour
+{
+    private bool _returned;
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        Application.Quit();
+        Application.Quit();
+        _returned = true;
+    }
+
+    protected override void OnDestroy()
+    {
+        Log.Warn(_returned ? "QuitProbe destroyed after return" : "QuitProbe destroyed inside callback");
+    }
+}

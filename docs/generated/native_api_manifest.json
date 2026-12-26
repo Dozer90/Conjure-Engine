@@ -1,7 +1,7 @@
 {
-  "hash": "0x75C4619B27718031",
+  "hash": "0x164384EE815DFC87",
   "version": 7,
-  "entryCount": 154,
+  "entryCount": 155,
   "coreEntryCount": 21,
   "entries": [
     {
@@ -2854,6 +2854,14 @@
         }
       ],
       "signature": "int32_t (char *utf8, int32_t capacity)"
+    },
+    {
+      "index": 154,
+      "group": "application",
+      "name": "quit",
+      "returns": "int32_t",
+      "args": [],
+      "signature": "int32_t (void)"
     }
   ],
   "records": [

@@ -86,6 +86,7 @@
     <Compile Include="Api/Entity.Spawn.cs" />
     <Compile Include="Api/Ray.cs" />
     <Compile Include="Api/Rng.cs" />
+    <Compile Include="Api/Application.cs" />
     <Compile Include="Api/Save.cs" />
     <Compile Include="Runtime/SaveFiles.cs" />
     <Compile Include="Api/Screen.cs" />

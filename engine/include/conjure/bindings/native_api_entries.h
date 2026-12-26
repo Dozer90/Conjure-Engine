@@ -61,6 +61,7 @@
 #define CONJURE_BINDINGS_OWNS_GROUP_time 1
 #define CONJURE_BINDINGS_OWNS_GROUP_ui 1
 #define CONJURE_BINDINGS_OWNS_GROUP_save 1
+#define CONJURE_BINDINGS_OWNS_GROUP_application 1
 
 /// <summary>
 /// 1 when the module behind a group is part of this build; the physics, audio and camera groups follow
@@ -101,6 +102,7 @@
 #define CONJURE_BINDINGS_GROUP_COMPILED_time 1
 #define CONJURE_BINDINGS_GROUP_COMPILED_ui 1
 #define CONJURE_BINDINGS_GROUP_COMPILED_save 1
+#define CONJURE_BINDINGS_GROUP_COMPILED_application 1
 
 namespace conjure::core::jobs {
     class job_system;
@@ -178,7 +180,7 @@ namespace conjure::bindings {
     /// <summary>
     /// Number of groups the bindings own (R64).
     /// </summary>
-    inline constexpr u32 BINDINGS_GROUP_COUNT = 16;
+    inline constexpr u32 BINDINGS_GROUP_COUNT = 17;
 
     /// <summary>
     /// The real implementations, one per owned entry, with the exact ABI signature of native_api.inl.

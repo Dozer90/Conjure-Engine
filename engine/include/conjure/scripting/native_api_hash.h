@@ -10,8 +10,8 @@
 // CONJURE_NATIVE_API_FOR_EACH_RECORD_LINE(X) invokes X("<line>") per record line in header order:
 // compute_native_api_hash() folds them after the entries.
 
-#define CONJURE_NATIVE_API_HASH 0x75C4619B27718031ull
-#define CONJURE_NATIVE_API_ENTRY_COUNT 154
+#define CONJURE_NATIVE_API_HASH 0x164384EE815DFC87ull
+#define CONJURE_NATIVE_API_ENTRY_COUNT 155
 #define CONJURE_NATIVE_API_CORE_ENTRY_COUNT 21
 #define CONJURE_NATIVE_API_RECORD_LINE_COUNT 301
 
@@ -192,6 +192,7 @@
     X(ui, unsubscribe, "int32_t (uint64_t subscription)") \
     X(ui, show_screen, "int32_t (uint64_t instance)") \
     X(save, get_directory, "int32_t (char *utf8, int32_t capacity)") \
+    X(application, quit, "int32_t (void)") \
     /* end of table */
 
 // X(group, name, return, (arguments)) per entry in table order: the typed form the bindings' filtered
@@ -375,6 +376,7 @@
     X(ui, unsubscribe, int32_t, (uint64_t subscription)) \
     X(ui, show_screen, int32_t, (uint64_t instance)) \
     X(save, get_directory, int32_t, (char *utf8, int32_t capacity)) \
+    X(application, quit, int32_t, (void)) \
     /* end of table */
 
 // The same for the entries after the bindings marker only (the fifteen bindings groups, R26/R64).
@@ -532,6 +534,7 @@
     X(ui, unsubscribe, int32_t, (uint64_t subscription)) \
     X(ui, show_screen, int32_t, (uint64_t instance)) \
     X(save, get_directory, int32_t, (char *utf8, int32_t capacity)) \
+    X(application, quit, int32_t, (void)) \
     /* end of table */
 
 // X("<line>") per hashed line of the conjure_* records and enumerations of native_api.h

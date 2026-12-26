@@ -264,3 +264,6 @@ CONJURE_NATIVE_FN(ui,        show_screen,          int32_t,   (uint64_t instance
 
 // The game-specific data directory, as a needed byte count and a UTF-8 prefix. Does not create it.
 CONJURE_NATIVE_FN(save,      get_directory,        int32_t,   (char *utf8, int32_t capacity))
+
+// End the runtime normally or queue an editor Stop after returning from the script.
+CONJURE_NATIVE_FN(application, quit,               int32_t,   (void))

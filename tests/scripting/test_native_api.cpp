@@ -195,7 +195,8 @@ TEST_SUITE("scripting/native_api") {
         CHECK(find_native_entry("rendering_supported_msaa_sample_counts") == lastIndex - 19);
         CHECK(find_native_entry("time_set_scale") == lastIndex - 18);
         CHECK(find_native_entry("ui_show_screen") == lastIndex);
-        CHECK(find_native_entry("save_get_directory") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 1);
+        CHECK(find_native_entry("save_get_directory") == 153);
+        CHECK(find_native_entry("application_quit") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 1);
         CHECK(find_native_entry("physics_raycast") > 0);
         CHECK(find_native_entry("no_such_entry") == -1);
         CHECK(find_native_entry("") == -1);
