@@ -5160,9 +5160,19 @@ namespace conjure::editor::support {
             return "A folder with # in its name can't be deleted here. Rename it first.";
         }
         if (context.project() != nullptr) {
-            const auto kind = core::vfs::native_kind_of(context.project()->assets_directory());
+            auto assets = context.project()->assets_directory();
+            if (!assets.has_filename() && assets.has_relative_path()) {
+                assets = assets.parent_path();
+            }
+            const auto kind = core::vfs::native_kind_of(assets);
             if (kind.has_value() && kind.value() == core::vfs::native_entry_kind::LINK) {
                 return "The assets folder is a link.";
+            }
+            if (kind.has_value() && kind.value() == core::vfs::native_entry_kind::DIRECTORY && assets.has_filename()) {
+                const auto checked = check_folder_route(assets.parent_path(), assets.filename());
+                if (!checked.has_value()) {
+                    return std::string(checked.get_error().message());
+                }
             }
         }
         return {};

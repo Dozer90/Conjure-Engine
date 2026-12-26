@@ -67,6 +67,8 @@
 
 #if CONJURE_PLATFORM_WINDOWS
     #include <share.h>
+#elif CONJURE_PLATFORM_LINUX
+    #include <sys/stat.h>
 #endif
 
 #include <algorithm>
@@ -4103,6 +4105,28 @@ TEST_SUITE("editor/commands_asset_prefab") {
             CHECK_FALSE(std::filesystem::exists(root / ".conjure/undo"));
         }
     }
+
+#if CONJURE_PLATFORM_LINUX
+    TEST_CASE("asset.delete_folder - the menu and command name a mounted assets root") {
+        struct stat parent = {};
+        struct stat child = {};
+        if (::stat("/dev", &parent) != 0 || ::stat("/dev/shm", &child) != 0 || parent.st_dev == child.st_dev) {
+            MESSAGE("/dev/shm is not available as a separate device here");
+            return;
+        }
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        auto &project = CONJURE_REQUIRE_NOT_NULL(context.project());
+        const auto previous = project.description().assetsRoot;
+        // Ask the menu's read-only guard. Never remount the database or enumerate the device.
+        project.description().assetsRoot = "/dev/shm";
+        const auto reason = editor::support::folder_delete_restriction(context, "assets://box");
+        project.description().assetsRoot = previous;
+        CHECK(reason.find("/dev/shm") != std::string::npos);
+        CHECK(reason.find("mounted") != std::string::npos);
+        CHECK(editor::support::folder_delete_restriction(context, "assets://box").empty());
+    }
+#endif
 
     TEST_CASE("asset.delete_folder - a linked folder preview explains the drive requirement without a move") {
         editor_test::headless_editor editor = {};

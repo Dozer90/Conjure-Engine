@@ -75,7 +75,10 @@ namespace {
         CONJURE_TRY(inspect(target, 0, owner));
 #endif
         if (internal::mount_boundary(entry, owner)) {
-            return io_failure("cross mount at", display, EXDEV);
+            return make_error(
+              error_code::IO_FAILURE,
+              std::format("A drive is mounted at '{}'. This step can't cross it.", display)
+            );
         }
         return result<void>::success();
     }
