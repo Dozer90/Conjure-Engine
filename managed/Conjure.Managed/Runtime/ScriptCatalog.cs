@@ -122,6 +122,11 @@ public sealed class ScriptCatalog
         _componentIds.Clear();
     }
 
+    /// <summary>
+    /// The serialised fields of a script class in the order of its code: base classes first, and in each class by
+    /// MetadataToken, the field's row in the assembly. The compiler writes the rows in the order of the declarations;
+    /// for a class in several files, file after file.
+    /// </summary>
     private static FieldAccessor[] DiscoverFields(Type type)
     {
         List<FieldAccessor> accessors = new List<FieldAccessor>();
@@ -135,6 +140,7 @@ public sealed class ScriptCatalog
         {
             FieldInfo[] declared = current.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
             Array.Sort(declared, (left, right) => left.MetadataToken.CompareTo(right.MetadataToken));
+            int place = 0;
             foreach (FieldInfo field in declared)
             {
                 if (!IsSerialisedField(field))
@@ -149,10 +155,10 @@ public sealed class ScriptCatalog
                         " is hidden by a derived field of the same name; serialised as '" + qualified + "'");
                     qualifiedNames[field] = qualified;
                 }
-                fields.Add(field);
+                // The walk goes up from the class, so each base class's fields go before those found already.
+                fields.Insert(place++, field);
             }
         }
-        fields.Sort((left, right) => left.MetadataToken.CompareTo(right.MetadataToken));
         foreach (FieldInfo field in fields)
         {
             if (!FieldAccessor.TryClassify(field.FieldType, out ScriptFieldKind kind, out ScriptFieldKind elementKind, out Type elementType))
@@ -163,7 +169,6 @@ public sealed class ScriptCatalog
             string name = qualifiedNames.TryGetValue(field, out string? qualified) ? qualified : field.Name;
             accessors.Add(new FieldAccessor(field, name, kind, elementKind, elementType));
         }
-        accessors.Sort((left, right) => left.Hash.CompareTo(right.Hash));
         return accessors.ToArray();
     }
 
@@ -297,7 +302,8 @@ public sealed class ScriptCatalog
             {
                 NativeBridge.Log(LogLevel.Warn, info.FullName + " constructor threw while reading defaults: " + exception.Message);
             }
-            foreach (FieldAccessor accessor in info.Fields)
+            // The native registry keeps the order they arrive in for the Inspector.
+            foreach (FieldAccessor accessor in info.DeclaredFields)
             {
                 bool clamped = false;
                 string defaultJson = defaults == null ? "" : accessor.DefaultJson(defaults, out clamped);

@@ -128,7 +128,7 @@ class CONJURE_API script_class_registry
 <div class="function-declaration" id="function-stage-class-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; stage_class(
     <a href="script-class-info.html">script_class_info</a> info);</code></pre></div>
 
-<p>Adds a class to the staging half. <code>ALREADY_EXISTS</code> for a hash already staged, <code>INVALID_STATE</code> when no staging is open.</p>
+<p>Adds a class to the staging half; the fields it has already are in the order of the C# code. <code>ALREADY_EXISTS</code> for a hash already staged, <code>INVALID_STATE</code> when no staging is open.</p>
 
 #### `stage_field` {#function-stage-field}
 
@@ -136,7 +136,7 @@ class CONJURE_API script_class_registry
     <a href="../../core/types.html#symbol-u64">u64</a> classHash,
     <a href="script-field-info.html">script_field_info</a> field);</code></pre></div>
 
-<p>Adds a field to a staged class. <code>CLASS_NOT_FOUND</code>, <code>ALREADY_EXISTS</code> for a duplicate field hash.</p>
+<p>Adds a field to a staged class, after those it has: fields are staged in the order of the C# code. <code>CLASS_NOT_FOUND</code>, <code>ALREADY_EXISTS</code> for a duplicate field hash.</p>
 
 #### `staged_classes` {#function-staged-classes}
 
