@@ -2422,7 +2422,7 @@ TEST_SUITE("editor/commands_script") {
         CHECK(link() == restored.to_u64());
     }
 
-    TEST_CASE("regression - #439 Revert never transfers a link to another copy of a nested prefab") {
+    TEST_CASE("regression - #439 Revert gives no link to one of two copies of a nested prefab") {
         editor_test::headless_editor editor = {};
         const auto source = editor.create_entity("Wheel");
         (void) editor.create_entity("Rim", source);
@@ -2482,6 +2482,53 @@ TEST_SUITE("editor/commands_script") {
         (void) editor.ok("history.redo");
         CHECK(current().is_null());
         CHECK(link() == back.to_u64());
+    }
+
+    TEST_CASE("regression - #439 Revert takes an added copy with the same prefab link for the prefab's own child") {
+        editor_test::headless_editor editor = {};
+        const auto source = editor.create_entity("Wheel");
+        const auto wheel = editor.ok("prefab.create", core::json::object({{"entity", source}, {"path", "wheel"}}));
+        const auto wheelId = wheel.root()["uuid"].as_string();
+        const auto car = editor.create_entity("Car");
+        const auto add = [&](const std::string &parent) {
+            const auto made = editor.ok("prefab.instantiate", core::json::object({
+              {"prefab", wheelId}, {"parent", parent},
+            }));
+            return std::string(made.root()["guids"][0].as_string());
+        };
+        (void) add(car);
+        const auto asset = editor.ok("prefab.create", core::json::object({{"entity", car}, {"path", "car"}}));
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", asset.root()["uuid"]}}));
+        const std::string root(placed.root()["guids"][0].as_string());
+        const auto only_child = [&]() {
+            const auto info = editor.ok("entity.get", core::json::object({{"entity", root}}));
+            REQUIRE(info.root()["children"].size() == 1);
+            return std::string(info.root()["children"][0].as_string());
+        };
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", only_child()}}));
+        const auto added = add(root);
+        (void) editor.ok("entity.rename", core::json::object({{"entity", added}, {"name", "Added"}}));
+        const auto holder = editor.create_entity("Holder");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", holder}, {"className", "Game.Missing"}, {"fields", core::json::object({{"Link", 0}})},
+          {"entityRefs", core::json::array({core::json::object({{"pointer", "/Link"}, {"guid", added}})})},
+        }));
+        const auto linked = [&](std::string_view name) {
+            const auto child = only_child();
+            const auto info = editor.ok("entity.get", core::json::object({{"entity", child}}));
+            CHECK(info.root()["name"].as_string() == name);
+            const auto link = editor.ok("component.get", core::json::object({
+              {"entity", holder}, {"path", "script.scripts[0].fields.Link"},
+            }));
+            CHECK(link.root()["value"].as_u64() == editor.scene().find_guid(core::uuid::parse(child).value()).to_u64());
+        };
+        linked("Added");
+        (void) editor.ok("prefab.revert", core::json::object({{"entity", root}}));
+        linked("Wheel");
+        (void) editor.ok("history.undo");
+        linked("Added");
+        (void) editor.ok("history.redo");
+        linked("Wheel");
     }
 
     TEST_CASE("regression - #439 Revert reconnects outside script links by prefab identity across Undo and Redo") {
