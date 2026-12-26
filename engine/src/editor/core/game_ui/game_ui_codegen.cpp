@@ -51,10 +51,11 @@ namespace conjure::editor::game_ui {
         // named AssetRef). A test holds this list to docs/generated/csharp_api.json.
         constexpr std::array<std::string_view, 2> SCRIPT_NAMESPACES = {"Conjure", "System"};
         constexpr auto SDK_TYPE_NAMES = std::to_array<std::string_view>({
-            "Conjure.AntiAliasingSettings", "Conjure.AssetId", "Conjure.AssetLoadPriority", "Conjure.AssetState",
-            "Conjure.Audio", "Conjure.AudioClipAsset", "Conjure.AudioSource", "Conjure.ButtonAction", "Conjure.Camera",
-            "Conjure.CharacterController", "Conjure.Collision", "Conjure.CollisionMeshAsset", "Conjure.Color",
-            "Conjure.Components.AgxLook", "Conjure.Components.AttenuationModel", "Conjure.Components.AudioListenerData",
+            "Conjure.AntiAliasingSettings", "Conjure.Application", "Conjure.AssetId", "Conjure.AssetLoadPriority",
+            "Conjure.AssetState", "Conjure.Audio", "Conjure.AudioClipAsset", "Conjure.AudioSource",
+            "Conjure.ButtonAction", "Conjure.Camera", "Conjure.CharacterController", "Conjure.Collision",
+            "Conjure.CollisionMeshAsset", "Conjure.Color", "Conjure.Components.AgxLook",
+            "Conjure.Components.AttenuationModel", "Conjure.Components.AudioListenerData",
             "Conjure.Components.AudioPlaybackRequest", "Conjure.Components.AudioSourceData",
             "Conjure.Components.BoxColliderData", "Conjure.Components.CameraData", "Conjure.Components.CameraSettings",
             "Conjure.Components.CapsuleColliderData", "Conjure.Components.CharacterControllerData",
@@ -73,11 +74,11 @@ namespace conjure::editor::game_ui {
             "Conjure.Components.SsaoSettings", "Conjure.Components.StringId", "Conjure.Components.Tag",
             "Conjure.Components.TonemapOperator", "Conjure.Components.TransformDirty", "Conjure.Components.VoiceId",
             "Conjure.Components.WorldTransform", "Conjure.CursorMode", "Conjure.Diagnostics", "Conjure.Dod.ChunkView",
-            "Conjure.Dod.ComponentQuery", "Conjure.Dod.QueryExclude", "Conjure.Dod.QueryReadOnly",
+            "Conjure.Dod.ComponentQuery", "Conjure.Dod.QueryExclude", "Conjure.Dod.QueryReadOnly", "Conjure.Ease",
             "Conjure.EcsComponentAttribute", "Conjure.EnginePhase", "Conjure.Entity", "Conjure.EnvironmentAsset",
-            "Conjure.FaultCounters", "Conjure.ForceMode", "Conjure.FrameStats", "Conjure.GamepadAxis",
-            "Conjure.GamepadButton", "Conjure.HideInInspectorAttribute", "Conjure.IAssetRef", "Conjure.IAssetType",
-            "Conjure.IComponent", "Conjure.Input", "Conjure.Interop.AssetNotLoadedException",
+            "Conjure.FaultCounters", "Conjure.ForceMode", "Conjure.FrameStats", "Conjure.GameWindow",
+            "Conjure.GamepadAxis", "Conjure.GamepadButton", "Conjure.HideInInspectorAttribute", "Conjure.IAssetRef",
+            "Conjure.IAssetType", "Conjure.IComponent", "Conjure.Input", "Conjure.Interop.AssetNotLoadedException",
             "Conjure.Interop.BindingStatus", "Conjure.Interop.ConjureNativeException",
             "Conjure.Interop.EntityNotAliveException", "Conjure.Interop.NativeFunction", "Conjure.Interop.ScriptPhase",
             "Conjure.Interop.UuidData", "Conjure.Key", "Conjure.LayerMask", "Conjure.Log", "Conjure.MaterialAsset",
@@ -86,12 +87,13 @@ namespace conjure::editor::game_ui {
             "Conjure.NativeStructAttribute", "Conjure.PhaseIndexSet", "Conjure.Physics", "Conjure.PostAntiAliasing",
             "Conjure.Prefab", "Conjure.PrefabAsset", "Conjure.QueryFlags", "Conjure.RangeAttribute", "Conjure.Ray",
             "Conjure.RaycastHit", "Conjure.RenderSettings", "Conjure.RenderSettingsSource", "Conjure.Rendering",
-            "Conjure.ResolvedRenderSettings", "Conjure.Rigidbody", "Conjure.Scene", "Conjure.SceneAsset",
-            "Conjure.Screen", "Conjure.ScriptBehaviour", "Conjure.SerializeFieldAttribute", "Conjure.SpawnOptions",
-            "Conjure.TextureAsset", "Conjure.Time", "Conjure.TooltipAttribute", "Conjure.Transform",
-            "Conjure.TransformData", "Conjure.UI", "Conjure.UiChangeMethod", "Conjure.UiContractMismatchException",
-            "Conjure.UiEventInfo", "Conjure.UiInstance", "Conjure.UiInstanceNotAliveException", "Conjure.UiInstances",
-            "Conjure.UiReadOnlyException", "Conjure.UiSubscription"
+            "Conjure.ResolvedRenderSettings", "Conjure.Rigidbody", "Conjure.Rng", "Conjure.Save", "Conjure.Scene",
+            "Conjure.SceneAsset", "Conjure.Screen", "Conjure.ScriptBehaviour", "Conjure.SerializeFieldAttribute",
+            "Conjure.SpawnOptions", "Conjure.TextureAsset", "Conjure.Time", "Conjure.Timer", "Conjure.TooltipAttribute",
+            "Conjure.Transform", "Conjure.TransformData", "Conjure.UI", "Conjure.UiChangeMethod",
+            "Conjure.UiContractMismatchException", "Conjure.UiEventInfo", "Conjure.UiInstance",
+            "Conjure.UiInstanceNotAliveException", "Conjure.UiInstances", "Conjure.UiReadOnlyException",
+            "Conjure.UiSubscription"
         });
 
         // Names that cannot name the facade's file on Windows, whatever the extension.
