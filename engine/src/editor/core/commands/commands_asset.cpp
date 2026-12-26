@@ -21,6 +21,7 @@
 #include "conjure/core/json/value.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
+#include "conjure/core/string_id.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
 #include "conjure/core/vfs/file_system.h"
@@ -30,6 +31,7 @@
 #include "conjure/ecs/component.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/entity_archive.h"
+#include "conjure/ecs/serialization.h"
 #include "conjure/ecs/world.h"
 #include "conjure/engine/project.h"
 #include "conjure/scene/register.h"
@@ -2384,6 +2386,22 @@ namespace conjure::editor::support {
             }
         }
 
+        void collect_script_value(const core::json::value &value, std::unordered_set<assets::asset_id> &ids) {
+            const auto add = [&ids](const core::json::value &item) {
+                const auto id = core::uuid::parse(item.as_string());
+                if (id.has_value() && !id->is_null()) {
+                    ids.insert(*id);
+                }
+            };
+            if (value.is_array()) {
+                for (const core::json::value element : value) {
+                    add(element);
+                }
+            } else {
+                add(value);
+            }
+        }
+
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         /// <summary>
         /// Script fields live outside the reflected column. Use the same schema and defaults as
@@ -2394,27 +2412,12 @@ namespace conjure::editor::support {
           const scripting::script_class_registry &classes,
           std::unordered_set<assets::asset_id> &ids
         ) {
-            const auto add = [&ids](const core::json::value &value) {
-                const auto id = core::uuid::parse(value.as_string());
-                if (id.has_value() && !id->is_null()) {
-                    ids.insert(*id);
-                }
-            };
-            const auto collect = [&add](const core::json::value &value) {
-                if (value.is_array()) {
-                    for (const core::json::value element : value) {
-                        add(element);
-                    }
-                } else {
-                    add(value);
-                }
-            };
             const auto *schema = classes.find(entry.classHash);
             if (schema == nullptr) {
                 // A missing class keeps its source fields. Without a type, preserve possible asset
                 // references in scalar and list fields until the assembly is available again.
                 for (const core::json::member field : entry.fields.root().members()) {
-                    collect(field.item);
+                    collect_script_value(field.item, ids);
                 }
                 return;
             }
@@ -2426,7 +2429,7 @@ namespace conjure::editor::support {
                 }
                 const auto value = scripting::field_value(field, entry.fields.root()[field.name]);
                 if (scripting::is_value_compatible(field.kind, field.elementKind, value)) {
-                    collect(value);
+                    collect_script_value(value, ids);
                 }
             }
         }
@@ -2683,9 +2686,45 @@ namespace conjure::editor::support {
               (record.importerId == scene::SCENE_IMPORTER_ID || record.importerId == scene::PREFAB_IMPORTER_ID);
         }
 
+        // The archive keeps the component under its saved name even in builds without scripting.
+        constexpr std::string_view SAVED_SCRIPT_COMPONENT = "conjure.scripting.script_component";
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        static_assert(SAVED_SCRIPT_COMPONENT == scripting::SCRIPT_COMPONENT_NAME);
+#endif
+
         /// <summary>
-        /// Read only typed asset_ref fields, including elements of arrays. A name, tag or entity guid
-        /// that happens to spell a missing uuid is not a reference to the asset.
+        /// Without a runtime the archive keeps the scripts as JSON. As for a missing class, a scalar
+        /// or list field may name an asset. Fields explicitly saved as entity links cannot.
+        /// </summary>
+        void collect_unresolved_script_assets(
+          const ecs::unresolved_components &unknown,
+          std::unordered_set<assets::asset_id> &ids
+        ) {
+            for (const auto &entry : unknown.entries) {
+                if (entry.name != SAVED_SCRIPT_COMPONENT) {
+                    continue;
+                }
+                const auto parsed = core::json::document::parse(entry.json);
+                if (!parsed.has_value()) {
+                    continue;
+                }
+                for (const auto script : parsed.value().root()["scripts"]) {
+                    const auto names = script["entityFields"];
+                    for (const auto field : script["fields"].members()) {
+                        const bool entity = std::any_of(names.begin(), names.end(), [&](const auto name) {
+                            return name.as_string() == field.key;
+                        });
+                        if (!entity) {
+                            collect_script_value(field.item, ids);
+                        }
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Read typed asset_ref fields, including elements of arrays, and script fields. A name,
+        /// tag or entity guid that happens to spell a missing uuid is not a reference to the asset.
         /// </summary>
         [[nodiscard]] std::unordered_set<assets::asset_id> document_asset_ids(
           [[maybe_unused]] editor_context &context,
@@ -2695,8 +2734,16 @@ namespace conjure::editor::support {
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
             const auto *runtime = context.scripting();
 #endif
+            const auto unresolved = archive.registry().find(core::string_id(ecs::UNRESOLVED_COMPONENTS_NAME));
             for (const auto &entry : archive.entries()) {
                 for (const auto &component : entry.components) {
+                    if (component.id == unresolved && component.bytes.size() == sizeof(ecs::unresolved_components)) {
+                        const auto *unknown = reinterpret_cast<const ecs::unresolved_components *>(
+                          component.bytes.data()
+                        );
+                        collect_unresolved_script_assets(*unknown, ids);
+                        continue;
+                    }
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
                     if (runtime != nullptr && component.id == runtime->script_component_id() &&
                       component.bytes.size() == sizeof(scripting::script_component)) {
@@ -2744,23 +2791,15 @@ namespace conjure::editor::support {
               record.sourceSize == status.value().size &&
               record.sourceWriteTime == static_cast<i64>(status.value().writeTimeNanoseconds) &&
               !database.is_stale(record.id);
-#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-            // Script fields are absent from the cooked dependency list (05_assets.md 3.8).
-            if (current && context.scripting() == nullptr) {
-#else
-            if (current) {
-#endif
-                return nullptr;
-            }
+            // Script fields are absent from the cooked dependency list (05_assets.md 3.8), even when
+            // the editor has no runtime and preserves the component as unresolved JSON.
             const auto text = files.read_text_file(*file);
             if (!text.has_value()) {
                 return nullptr;
             }
-#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-            if (current && text.value().find(scripting::SCRIPT_COMPONENT_NAME) == std::string::npos) {
+            if (current && text.value().find(SAVED_SCRIPT_COMPONENT) == std::string::npos) {
                 return nullptr;
             }
-#endif
             const auto json = core::json::document::parse(text.value());
             if (!json.has_value()) {
                 return nullptr;
