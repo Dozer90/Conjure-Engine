@@ -61,10 +61,11 @@ test harness - consumes three types: `window`, `event` and `input_state`.
   is held at 0 or more (`workAreaSize`). `glfw_native.cpp` is the only file including `glfw3native.h`;
   `glfw_vulkan.cpp` the only one that sees Vulkan handle types (declared locally, no SDK dependency; 64-bit only,
   asserted, and an ODR caveat once the real `vulkan_core.h` is compiled into the same program - see the file
-  header). A cursor mode the display server lacks (`CAPTURED` outside Win32/Cocoa, `DISABLED` on a Wayland
-  compositor without pointer locking) and unsupported raw mouse motion report `FEATURE_UNAVAILABLE` (WARN once
-  per mode / feature, state unchanged); any other GLFW error from `glfwSetInputMode` is
-  `core::error_code::BACKEND_FAILURE`. On Wayland, where clients have no window position and cannot warp the
+  header). Cocoa on macOS does not implement `CAPTURED`. A Wayland compositor without pointer locking cannot
+  apply `DISABLED`. An unsupported mode or raw mouse motion returns `FEATURE_UNAVAILABLE` and warns once per
+  mode or feature. GLFW stores a mode even when the platform refuses it, so `glfw/cursor_mode.h` reapplies
+  the previous mode, including a pointer hidden by shape. A failed restoration or any other GLFW mode error
+  returns `core::error_code::BACKEND_FAILURE`. On Wayland, where clients have no window position and cannot warp the
   cursor, the backend never asks GLFW: `set_position` returns `FEATURE_UNAVAILABLE`, `position()` returns the
   stored (never set) position and `set_cursor_position` warns once and does nothing, so no ERROR line is logged
   per call. The windowed size restored when leaving fullscreen is the last size the OS *confirmed* through the
