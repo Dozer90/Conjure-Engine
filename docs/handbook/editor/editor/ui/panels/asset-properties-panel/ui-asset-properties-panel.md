@@ -71,6 +71,12 @@ class CONJURE_API asset_properties_panel final : public editor_panel
 
 <p>Name the sources before Apply in the close dialog can hold the main thread.</p>
 
+#### `can_undo_waiting` {#function-can-undo-waiting}
+
+<div class="function-declaration" id="function-can-undo-waiting-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> can_undo_waiting() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Whether the displayed file has a local edit for Undo while this panel is open.</p>
+
 #### `close_question` {#function-close-question}
 
 <div class="function-declaration" id="function-close-question-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string close_question(
@@ -99,6 +105,12 @@ class CONJURE_API asset_properties_panel final : public editor_panel
     <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell) <span class="k">override</span>;</code></pre></div>
 
 <p>Draws the file&#x27;s head, import problems, settings, cooked facts and source details.</p>
+
+#### `focused` {#function-focused}
+
+<div class="function-declaration" id="function-focused-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> focused() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Whether Properties had keyboard focus on its last draw.</p>
 
 #### `locked` {#function-locked}
 
@@ -144,12 +156,25 @@ class CONJURE_API asset_properties_panel final : public editor_panel
 
 <p>Consume the undo shortcut for the focused file&#x27;s last waiting edit, if any.</p>
 
+<div class="function-declaration" id="function-undo-focused-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> undo_focused(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">bool</span> hadFocus);</code></pre></div>
+
+<p>Apply the same local Undo after a menu has temporarily taken keyboard focus.</p>
+
 #### `update` {#function-update}
 
 <div class="function-declaration" id="function-update-1"><pre><code><span class="k">void</span> update(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context) <span class="k">override</span>;</code></pre></div>
 
 <p>Dispatch a requested import after its progress frame, even if the tab has since been covered.</p>
+
+#### `waiting_files` {#function-waiting-files}
+
+<div class="function-declaration" id="function-waiting-files-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string waiting_files(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>All live paths to name when a command would abandon edits, after reconciling outside changes.</p>
 
 <!-- doc-content:notes:start -->
 

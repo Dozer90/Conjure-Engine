@@ -84,10 +84,12 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">m<wbr>Panel<wbr>To<wbr>Front</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPanelToShow</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPending</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="ui-editor-workspace-pending-action.html">pending_<wbr>action</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Import<wbr>Query</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../../editor-context.html#symbol-editor-context-pending-import-query">editor_<wbr>context::<wbr>pending_<wbr>import_<wbr>query</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPinsAdopted</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPinsSeen</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Prefab<wbr>Message<wbr>Waiting</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Prefab<wbr>Request</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-workspace.html">support::<wbr>tracked_<wbr>command</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Properties<wbr>Focused</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSaveAsError</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Save<wbr>As<wbr>Open<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSaveAsPath</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
@@ -459,6 +461,12 @@ class CONJURE_API editor_workspace
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 <p>Makes the module panels of the registry those of the loaded modules. On the first call, and after the context&#x27;s module consumer reported a module that came, went or was reloaded (<code>on_records_changed</code>), every module panel&#x27;s descriptor and instance is removed and made again from the consumer&#x27;s entries, so no panel keeps the draw function of an unloaded binary (a <code>FULL</code> reload detaches and attaches again in one call); otherwise it does nothing. A module panel&#x27;s open state comes from the layout file when it names the panel, otherwise from its openByDefault; a panel whose module leaves or reloads keeps the state it had, for the module&#x27;s next load and for the layout file. Every call also points the property drawers (<code><a href="#function-drawers-1">drawers</a>()</code>) at the consumer, whose modules&#x27; drawers draw their types&#x27; values.</p>
+
+#### `take_asset_properties_request` {#function-take-asset-properties-request}
+
+<div class="function-declaration" id="function-take-asset-properties-request-1"><pre><code><span class="k">void</span> take_asset_properties_request();</code></pre></div>
+
+<p>Follows the Assets selection or opens the requested file after shortcuts have acted on the file displayed in Properties this frame.</p>
 
 #### `take_asset_scene_request` {#function-take-asset-scene-request}
 
@@ -853,6 +861,11 @@ class CONJURE_API editor_workspace
 #### `track_open_states` {#function-track-open-states}
 
 <div class="function-declaration" id="function-track-open-states-1"><pre><code><span class="k">void</span> track_open_states();</code></pre></div>
+
+#### `undo_from_workspace` {#function-undo-from-workspace}
+
+<div class="function-declaration" id="function-undo-from-workspace-1"><pre><code><span class="k">void</span> undo_from_workspace(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 #### `unsaved_prompt_action` {#function-unsaved-prompt-action}
 
