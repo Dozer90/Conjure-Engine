@@ -1,15 +1,20 @@
 #include "editor/ui/clip_kinds.h"
+#include "editor/core/import_facts.h"
 #include "editor/ui/cooked_files.h"
 
 #include "conjure/editor/editor_context.h"
 
+#include "conjure/assets/asset_cache.h"
 #include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_importer.h"
 #include "conjure/assets/asset_meta.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/jobs/job_system.h"
+#include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/vfs/native_file_system.h"
 
 #if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+    #include "conjure/audio/audio_error.h"
     #include "conjure/audio/clip_asset.h"
 #endif
 
@@ -29,23 +34,27 @@ namespace conjure::editor::ui {
         /// where the file cannot be read.
         /// </summary>
         [[nodiscard]] std::optional<bool> is_streamed(
-          const cooked_place &place,
+          const assets::asset_cache &cache,
+          const assets::cooked_fact_reader &reader,
           const assets::asset_id &id,
           u64 payloadHash
         ) {
             if (payloadHash == 0) {
                 return false;
             }
-            const core::result<cooked_file> cooked = open_cooked_file(place, id, payloadHash);
-            if (!cooked.has_value()) {
+            const auto facts = read_import_facts(cache, reader, id, payloadHash);
+            if (!facts.has_value()) {
+                if (facts.get_error().is(audio::audio_error::INVALID_CLIP)) {
+                    return false;
+                }
                 return std::nullopt;
             }
-            const core::result<audio::clip_blob_header> header = audio::read_clip_blob_header(
-              *cooked.value().file,
-              cooked.value().payloadOffset,
-              cooked.value().payloadSize
-            );
-            return header.has_value() && header.value().storage == static_cast<u8>(audio::clip_storage::STREAMED);
+            for (const auto &fact : facts.value()) {
+                if (fact.key == "storage") {
+                    return fact.text == "streamed";
+                }
+            }
+            return std::nullopt;
         }
 
         /// <summary>
@@ -54,10 +63,14 @@ namespace conjure::editor::ui {
         /// </summary>
         [[nodiscard]] clip_kind_shown read_kind(
           const cooked_place &place,
+          const assets::cooked_fact_reader &reader,
           const assets::asset_id &id,
           u64 payloadHash,
           std::string_view metaPath
         ) {
+            if (core::jobs::is_main_thread()) {
+                return clip_kind_shown::UNKNOWN;
+            }
             core::vfs::native_file_system files(place.root, true);
             const core::result<assets::asset_meta> meta = assets::read_asset_meta(files, metaPath);
             if (!meta.has_value()) {
@@ -69,7 +82,8 @@ namespace conjure::editor::ui {
                 return *settings.value().kind == audio::clip_kind::MUSIC ? clip_kind_shown::MUSIC :
                   clip_kind_shown::SOUND;
             }
-            const std::optional<bool> streamed = is_streamed(place, id, payloadHash);
+            const assets::asset_cache cache(files, place.cacheRoot, place.platform);
+            const std::optional<bool> streamed = is_streamed(cache, reader, id, payloadHash);
             if (!streamed.has_value()) {
                 return clip_kind_shown::UNKNOWN;
             }
@@ -78,6 +92,7 @@ namespace conjure::editor::ui {
 #else
         [[nodiscard]] clip_kind_shown read_kind(
           const cooked_place &,
+          const assets::cooked_fact_reader &,
           const assets::asset_id &,
           u64,
           std::string_view
@@ -161,18 +176,25 @@ namespace conjure::editor::ui {
         if (!place.has_value()) {
             return;
         }
+        assets::cooked_fact_reader reader = {};
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        reader = database->importers().fact_reader(audio::CLIP_IMPORTER_ID);
+#endif
         mReading = true;
         // LOW, as the panel's other jobs: a main-thread wait never runs it inside a frame.
-        (void) jobs->schedule([shared = mReads, place = *std::move(place), wanted = std::exchange(mWanted, {})]() {
+        auto read = [
+          shared = mReads, place = *std::move(place), wanted = std::exchange(mWanted, {}), reader = std::move(reader)
+        ]() {
             std::vector<reads::finished> done = {};
             done.reserve(wanted.size());
             for (const wanted_clip &clip : wanted) {
-                const clip_kind_shown kind = read_kind(place, clip.id, clip.payloadHash, clip.metaPath);
+                const clip_kind_shown kind = read_kind(place, reader, clip.id, clip.payloadHash, clip.metaPath);
                 done.push_back({clip.id, {clip.settingsHash, clip.payloadHash, kind, 0.0}});
             }
             const std::scoped_lock lock(shared->mutex);
             shared->done = std::move(done);
             shared->ended = true;
-        }, core::jobs::job_priority::LOW);
+        };
+        (void) jobs->schedule(std::move(read), core::jobs::job_priority::LOW);
     }
 }

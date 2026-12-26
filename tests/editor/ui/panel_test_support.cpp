@@ -29,6 +29,26 @@ namespace editor_ui_test {
         scope.end_frame();
     }
 
+    void draw_kit_panel(
+      editor_test::headless_editor &editor,
+      conjure::editor::ui::editor_panel &panel,
+      conjure::editor::ui::imgui_frame_scope &scope,
+      conjure::u32 activateId
+    ) {
+        if (activateId != 0) {
+            ImGui::ActivateItemByID(activateId);
+        }
+        panel.update(editor.context());
+        scope.begin_frame();
+        {
+            const editor_test::kit_frame frame(editor.context());
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(PANEL_SIZE, ImGuiCond_Always);
+            panel.draw(editor.context());
+        }
+        scope.end_frame();
+    }
+
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     /// <summary>
     /// Register an existing model so the first drag must create the missing prefab.
