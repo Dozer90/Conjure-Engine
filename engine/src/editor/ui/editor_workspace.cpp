@@ -96,7 +96,6 @@ namespace conjure::editor::ui {
         // its title.
         constexpr std::string_view TRUST_DIALOG_KEY = "trust_project";
         constexpr std::string_view IMPORT_WAIT_KEY = "import_wait";
-        constexpr std::string_view SCRIPT_WAIT_KEY = "script_wait";
         constexpr std::string_view TRUST_DIALOG_TITLE = "Trust this project?";
 
         /// <summary>
@@ -710,6 +709,7 @@ namespace conjure::editor::ui {
 
     void editor_workspace::draw_script_wait(editor_context &context) {
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        constexpr std::string_view SCRIPT_WAIT_KEY = "script_wait";     // its key: only this build has the dialog
         const kit::stock_canary_scope canary;
         script_build *scripts = context.scripts();
         if (scripts == nullptr) {

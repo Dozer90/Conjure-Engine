@@ -172,6 +172,7 @@ namespace {
         return editor.project_directory() / "Game.csproj";
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     /// <summary>
     /// Where script.compile leaves the assembly of a configuration.
     /// </summary>
@@ -181,6 +182,7 @@ namespace {
     ) {
         return editor.project_directory() / ".conjure" / "scripts" / "bin" / configuration / "Game.dll";
     }
+#endif
 
     /// <summary>
     /// Finds what was written straight to disk, as the file watcher does in a window.
