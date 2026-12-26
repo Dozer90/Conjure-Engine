@@ -46,7 +46,9 @@
 // managed table's 13th function, one conjure_ui_event_record per delivery; the frame block's pending_time_scale, in its
 // tail padding (the block stays 512 bytes), is the scale the next frame runs at; the ui group, appended last, holds
 // the game UI's instances, values, subscriptions and ShowScreen (8.4).
-#define CONJURE_NATIVE_API_VERSION 6
+// Version 7 (#236): remove transform_set_parent, asset_state_of and asset_type_of. The 21 core slots and the
+// order of the remaining entries stay the same. The ui group starts three slots earlier.
+#define CONJURE_NATIVE_API_VERSION 7
 
 // The X-macro table. It is expanded once per translation unit (the struct below); the descriptor table
 // of native_entry_descriptors() comes from CONJURE_NATIVE_API_FOR_EACH_ENTRY in the generated

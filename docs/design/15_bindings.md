@@ -23,7 +23,7 @@ call counters, marshalling rules and the subsystem that installs it all before `
 | B4 | **Status convention for every bindings-owned `int32_t` entry: `>= 0` success (0, a count, a bool, a needed length), `< 0` failure = `-static_cast<int32_t>(bindings_error)`.** `uint64_t`-returning entries return `0` (`NULL_ENTITY`) on failure. Every failure writes the main-thread last-error buffer read by `diagnostics_last_error`. | One return value per call (no out-status parameter), no allocation, and the message is available only when the caller asks. Core-owned entries keep 03's semantics. |
 | B5 | **Marshalling is blittable or (pointer, length).** Math types memcpy (core guarantees `math::quat` is stored x,y,z,w: glm 1.0.1 default, no define, `static_assert` on `offsetof`; recorded as R58), entity = `uint64_t`, uuid = `conjure_uuid {high, low}`, strings in = UTF-8 pointer + byte length (never NUL-terminated), strings out = caller buffer + capacity, return needed length. No `BSTR`, no `IntPtr` to managed memory held past the call. | D15 of 03; nothing allocates on the hot path; truncation is impossible to miss because the return value says so. |
 | B6 | **Call counters are template thunks, not edits to implementations.** When `!CONJURE_DISTRIBUTION`, `startup` replaces every filled slot (core-owned ones included, through `script_runtime::on_core_entries_filled` inside `initialise`, 3.1) with `counting_thunk<Id, Ret(Args...)>::invoke`, a unique forwarding function per entry that increments `sCounters[Id]` and calls the original. In Distribution the raw pointers are installed and `call_counters()` is an empty span. | Scripting's `native_api_core.cpp` needs no bindings dependency (acyclic graph) and no `CONJURE_BINDING_ENTER` macro; the `.inl` already carries `ret` and `args`, which form a function type the template can decompose. |
-| B7 | **R5 routing lives in one helper.** `structural_guard` checks `world.is_locked()`; when locked, structural requests (`prefab_*` instantiate, `entity_create_many/set_enabled/set_tag/set_layer`, `transform_set_parent*`, component add/remove performed by bindings) are recorded into `script_runtime::deferred_commands()` and flushed at `query_end`; non-structural writes (`transform_set_local`, velocities) go straight to the column. Entries that cannot be expressed as commands return `-STRUCTURE_LOCKED` instead of silently doing nothing: `entity_duplicate`, because capturing the subtree is itself refused on a locked world (`entity_archive::capture`); scripts duplicate outside the scope (sweep F165). | The ECS refuses structural calls while locked (01 D6); scripts should not need to know which API is structural, except for the few that are impossible to defer. |
+| B7 | **R5 routing lives in one helper.** `structural_guard` checks `world.is_locked()`; when locked, structural requests (`prefab_*` instantiate, `entity_create_many/set_enabled/set_tag/set_layer`, `transform_set_parent_ex`, component add/remove performed by bindings) are recorded into `script_runtime::deferred_commands()` and flushed at `query_end`; non-structural writes (`transform_set_local`, velocities) go straight to the column. Entries that cannot be expressed as commands return `-STRUCTURE_LOCKED` instead of silently doing nothing: `entity_duplicate`, because capturing the subtree is itself refused on a locked world (`entity_archive::capture`); scripts duplicate outside the scope (sweep F165). | The ECS refuses structural calls while locked (01 D6); scripts should not need to know which API is structural, except for the few that are impossible to defer. |
 | B8 | **Audio playback is data, not a side channel.** `audio_play/stop/pause/resume` write the `playbackRequest` field of `audio::audio_source` (`12_audio.md` 2.6, R50); `engine.audio_sync` (SYNC) consumes the request, talks to the mixer and writes `isPlaying` back. One-shots with no entity go to `audio_engine::play(clip, play_params{ retain = false })` directly. | Bindings cannot reach the engine's private `audio_subsystem` and must not own an entity -> voice map of its own; the component already is that map (R7). Latency: request in UPDATE, mixer command in SYNC of the same frame. |
 | B9 | **Asset residency from scripts is owned by the subsystem.** `asset_load` stores the returned `asset_handle` in `script_residency` keyed by uuid; `asset_release` erases it; `scene_manager::on_before_unload` clears it only when the unload leaves no entity alive (`scene_manager::unload_leaves_nothing_alive`), and the subsystem's `shutdown` clears it. A hold records no scene, so an additive unload keeps every hold (3.7). The PLAY -> EDIT clear this row once named is not implemented: the editor's play stop restores the scene snapshot without an unload. `asset_ref_get` never loads; `AssetRef<T>.Get`-style payload access does not exist in C# (payloads are native). | Scripts get Unity-like `Load()`/`IsLoaded`, and the engine keeps the invariant "residency is owned by handles" (05 D-section). |
 | B10 | **`[NativeComponent]` mirrors are verified by `core::reflect::type_info::layout_hash()`** (`10_core.md` 2.11: FNV-1a 64 over `(name, kind, offset, size)` per field in order). C# computes the same hash with field names derived by lower-casing the first letter of the C# field (`LinearVelocity` -> `linearVelocity`, R31) and kinds derived from the C# field type. The informal "(offset, size) + total size" of 03 3.9 is superseded by this single definition. | One hash definition, owned by core, already implemented there. |
@@ -109,7 +109,7 @@ status list is append-only and is **not** part of the ABI layout hash.
 
 ### 2.3 Native API entries owned by this module
 
-Exactly these lines are appended to `native_api.inl` under `// --- bindings (R26) ---`. Return rule: B4.
+These entries follow `// --- bindings (R26) ---` in `native_api.inl`. B4 defines the return values.
 "struct." = structural request routed by B7 when the world is locked.
 
 ```cpp
@@ -117,7 +117,6 @@ Exactly these lines are appended to `native_api.inl` under `// --- bindings (R26
 CONJURE_NATIVE_FN(transform, get_local,            int32_t,  (uint64_t entity, conjure_transform *out))
 CONJURE_NATIVE_FN(transform, set_local,            int32_t,  (uint64_t entity, const conjure_transform *value))
 CONJURE_NATIVE_FN(transform, get_world_matrix,     int32_t,  (uint64_t entity, conjure_mat4 *out))
-CONJURE_NATIVE_FN(transform, set_parent,           int32_t,  (uint64_t entity, uint64_t parent))                 // keepWorld = 1, struct.
 CONJURE_NATIVE_FN(transform, get_world,            int32_t,  (uint64_t entity, conjure_transform *out))
 CONJURE_NATIVE_FN(transform, set_world,            int32_t,  (uint64_t entity, const conjure_transform *value))  // local = inverse(parentWorld) * value
 CONJURE_NATIVE_FN(transform, set_parent_ex,        int32_t,  (uint64_t entity, uint64_t parent, int32_t keepWorld, int32_t index))  // struct.
@@ -222,8 +221,6 @@ CONJURE_NATIVE_FN(asset,     path_of,              int32_t,  (const conjure_uuid
 CONJURE_NATIVE_FN(asset,     load,                 int32_t,  (const conjure_uuid *id, uint64_t typeId, uint8_t priority))      // B9 residency
 CONJURE_NATIVE_FN(asset,     load_blocking,        int32_t,  (const conjure_uuid *id, uint64_t typeId))                        // R23: WARN once per frame in Development
 CONJURE_NATIVE_FN(asset,     release,              int32_t,  (const conjure_uuid *id))
-CONJURE_NATIVE_FN(asset,     state_of,             int32_t,  (const conjure_uuid *id))                                         // assets::asset_state
-CONJURE_NATIVE_FN(asset,     type_of,              int32_t,  (const conjure_uuid *id, uint64_t *outTypeId))
 CONJURE_NATIVE_FN(asset,     type_id,              uint64_t, (const char *utf8TypeName, int32_t length))                       // make_asset_type_id; 0 = unknown
 
 // diagnostics_*
@@ -267,13 +264,18 @@ CONJURE_NATIVE_FN(rendering, supported_msaa_sample_counts, uint32_t, (void))    
 CONJURE_NATIVE_FN(time,      set_scale,            int32_t,  (float scale))      // from the next frame on
 ```
 
-117 entries: the wave-4 design held 106 (up to `modules_name`), and the eleven after them were appended later. With
-the 21 core entries the table holds 138 (native API version 5). Version 6 (U1, amended 2026-12-16; `19_ui_system.md`
-8.4, D165) appends the `ui` group's 18 entries: `ui_is_alive`, `ui_matches`, `ui_find_registered`, the get and set pairs
-of bool, i32, f32, colour, string (a caller buffer; the get returns the length needed) and asset, `ui_subscribe`,
-`ui_unsubscribe` and `ui_show_screen`: 135 bindings entries, 156 in all. The four `transform_*` lines already present in
-03 2.1 are the first four above (same signatures; `transform_set_parent` keeps world position, Unity's default).
-Appending only; a signature change bumps `CONJURE_NATIVE_API_VERSION` (03 D3).
+Version 5 held 117 bindings and 21 core entries. Version 6 (U1, `19_ui_system.md` 8.4, D165) appended
+the 18 `ui` entries. They cover instances, values, subscriptions and `ui_show_screen`.
+
+Version 7 (#236) removes `transform_set_parent`, `asset_state_of` and `asset_type_of`. The 21 core entries
+stay in place. The 132 remaining bindings keep their order, with `ui` last, for 153 entries in all.
+`Transform.SetParent` uses `transform_set_parent_ex` (keep the world pose and append by default).
+`asset_ref_get` supplies both state and type. The generated `NativeFunction` enum loses the same three members.
+Recompile scripts that call `Diagnostics.CallCount` because compiled enum values can now name a different entry.
+
+Append within a version. Removing, reordering or changing a signature bumps `CONJURE_NATIVE_API_VERSION`
+(03 D3). The handshake rejects a version 6 SDK with a version 7 runtime and vice versa (`ABI_MISMATCH`).
+An older export keeps its matching binaries. Export again to upgrade the runtime and managed libraries together.
 
 `time_set_scale`, the only entry of the `time` group, the fourteenth the bindings own, never writes `engine_time`
 itself: it asks the application for the scale of the frames from the next one on, so the frame that asked keeps its
@@ -624,7 +626,7 @@ struct structural_guard {               // marshal.h; constructed per structural
 | `prefab_instantiate_many` | `scene::prefab::instantiate_many` | one `instantiate` command per root (same buffer, same flush) |
 | `entity_duplicate` | `scene::duplicate_subtree(entity)` (R55) | `-STRUCTURE_LOCKED`, nothing recorded: capturing a subtree is refused on a locked world (`entity_archive::capture`), so the copy has no command form; scripts duplicate outside the scope (sweep F165; a deferred form is planned, 11) |
 | `entity_create_many` | `scene::create_entities(count, NULL_ENTITY, parent, out)` (R55) | `count` x `commands().create_entity()` + `add<scene::local_transform>` + parent |
-| `transform_set_parent*` | `scene::set_parent(child, parent, keepWorld, index)` | `scene::deferred_set_parent(commands(), child, parent, keepWorld, index)` (`13_scene.md` 3.7/4.3, R55): records `set_raw/add_raw/remove_raw<parent>`, the `keepWorld` local transform and `transform_dirty`; `scene.apply_hierarchy_changes` (TRANSFORM, same frame) rebuilds `children` and depth tags without a WARN |
+| `transform_set_parent_ex` | `scene::set_parent(child, parent, keepWorld, index)` | `scene::deferred_set_parent(commands(), child, parent, keepWorld, index)` (`13_scene.md` 3.7/4.3, R55): records `set_raw/add_raw/remove_raw<parent>`, the `keepWorld` local transform and `transform_dirty`; `scene.apply_hierarchy_changes` (TRANSFORM, same frame) rebuilds `children` and depth tags without a WARN |
 | `entity_set_enabled`, `set_tag`/`set_layer` without the component | `add`/`remove` | `commands().add_raw/remove_raw` |
 | `entity_destroy` (core-owned) | per 03 3.4 | scripting's own entry defers already |
 | `scene_request_*` | request applied at FRAME_BEGIN (never structural now) | identical |
@@ -702,11 +704,12 @@ managed/Conjure.Managed/Generated/NativeApi.g.cs --out-hash engine/include/conju
 them; the `--status engine/include/conjure/bindings/bindings_error.inl` option that emits `BindingStatus.g.cs` is
 the wave-4 extension of step 2 in section 9) (no Python at build time; outputs are committed). It parses the `CONJURE_NATIVE_FN` lines, maps C types to C#
 (`uint64_t -> ulong`, `const char * -> byte*`, `conjure_transform * -> TransformData*`, ...), emits the
-`delegate* unmanaged<...>` fields in order, the `NativeFunction` enum, `BindingStatus.g.cs`, and the manifest
+`delegate* unmanaged<...>` fields in order, the `NativeFunction` enum, `UiNativeApi.g.cs` with its index list and
+layout hash, `BindingStatus.g.cs`, `BindingStatusNames.g.cs`, and the manifest
 `{ "hash", "version", "entries": [{ "index", "group", "name", "returns", "args": [{"type","name"}], "signature" }] }`
 where `signature` is the normalised `"<ret> <args>"` text (single spaces, `*` hugging the name), the same
 normalisation `native_entry_descriptors()` applies to the stringified macro arguments. Checks: CTest
-`conjure_scripting_api_generated_up_to_date` (03) regenerates to a temp dir and diffs all four outputs; doctest
+`conjure_scripting_api_generated_up_to_date` (03) compares all six outputs with the committed files. The doctest
 `test_generated_manifest_matches` compares the committed manifest (via `core::json`) with `native_entry_descriptors()`
 and `CONJURE_NATIVE_API_HASH` on count, order, names, groups, signatures and hash.
 
@@ -1100,18 +1103,14 @@ which shows how a game builds one; `EventSender` sends one event on frame 5 and 
 (`EventBus.send`), and `EventReceiver` checks on the next frame that it arrived once, from the sender, with its text
 (`EventBus.receive`). The bus is plain managed code and calls no native entry.
 
-Five entries are not reached by a clean `feature_test` run, and `tests/binding_exclusions.json` lists them (authored,
-not downloaded; `08_testing.md` 7.2 agrees, R62). Each reason, abridged here, names the test that covers the entry
-instead:
+`tests/binding_exclusions.json` lists the two entries a clean `feature_test` run cannot reach (08 7.2, R62).
+Each reason, abridged here, names the test that covers the entry.
 
 ```json
 {
   "schema": 1,
   "exclusions": [
     { "function": "script_mark_faulted",  "reason": "..." },
-    { "function": "transform_set_parent", "reason": "..." },
-    { "function": "asset_state_of",       "reason": "..." },
-    { "function": "asset_type_of",        "reason": "..." },
     { "function": "query_begin",          "reason": "..." }
   ]
 }
@@ -1121,21 +1120,13 @@ instead:
   every fault logs an ERROR, which a clean run never logs (the scene gate requires zero ERROR, 08 6.1).
   Covered by `tests/scripting/test_script_exceptions.cpp`,
   "a throwing update is disabled after three faults" (`[dotnet]`).
-- `transform_set_parent` (#236): no managed API calls it; `Transform.SetParent` calls `transform_set_parent_ex`.
-  Covered by `tests/bindings/test_transform_bindings.cpp`, "set_parent keeps the world pose by default".
-- `asset_state_of` (#236): managed code reads asset state through `asset_ref_get`. Covered by
-  `tests/bindings/test_asset_bindings.cpp`, "ref_get reports state, version and type without loading".
-- `asset_type_of` (#236): managed code reads asset types through `asset_ref_get`. Covered by
-  `tests/bindings/test_asset_bindings.cpp`, "type_id matches make_asset_type_id for registered types".
 - `query_begin` (a scripting core entry): no managed API reaches it. `ComponentQuery.Begin` opens every query through
   `query_begin_access` with its write mask (native API version 4); `query_begin` stays in the table as that entry with
   every column written. Covered by `tests/scripting/test_dod_query.cpp`, "query_begin passes the exclusion list
   through the native table" (amended 2026-12-11, code sweep F610).
 
-A game script cannot call `transform_set_parent`, `asset_state_of`, `asset_type_of` or `query_begin` through the table
-itself: `NativeBridge.Api` is a pointer, and the game project `Game.csproj` (the template's copy) does not set
-`AllowUnsafeBlocks`. Ticket #236 decides between a managed API for each of the first three, with tests, and removing
-the entry together with its exclusion.
+Game scripts built with the template cannot call `query_begin` directly. `NativeBridge.Api` is a pointer
+and the template's `Game.csproj` does not set `AllowUnsafeBlocks`.
 
 Rules: `schema` is 1; `function` names an entry of the manifest, once; `reason` is mandatory and on one line, and
 names the covering test (and the ticket, when the gap is open work). One shared helper keeps the rules:

@@ -681,7 +681,9 @@ TEST_SUITE("bindings/bindings_managed") {
         ) {
             conjure_asset_info info = {};
             CHECK(api.asset_ref_get(&asset, static_cast<uint64_t>(original.header.type), &info) == (ready ? 0 : 1));
-            CHECK(api.asset_state_of(&asset) == static_cast<int32_t>(state));
+            conjure_asset_info untyped = {};
+            CHECK(api.asset_ref_get(&asset, 0, &untyped) == (ready ? 0 : 1));
+            CHECK(untyped.state == static_cast<uint8_t>(state));
             CHECK(info.state == static_cast<uint8_t>(state));
             CHECK(info.version == expectedVersion);
             CHECK(fixture.field_string(script, "Error") == "none");

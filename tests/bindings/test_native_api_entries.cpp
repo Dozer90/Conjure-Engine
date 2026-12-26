@@ -27,7 +27,7 @@
 // native_api_entries.h (docs/design/15_bindings.md 3.1, B2, B3, 3.6): the table is complete after every
 // fill, stubs answer NOT_SUPPORTED naming the entry, the fifteen groups are exactly the documented ones, core
 // slots are untouched, foreign slots are overridden or kept, the committed manifest matches the table, and the
-// version 6 table holds the wave 3 entries (GAP-CSHARP, GAP-RENDER-SETTINGS, anti-aliasing), the time group's
+// version 7 table holds the wave 3 entries (GAP-CSHARP, GAP-RENDER-SETTINGS, anti-aliasing), the time group's
 // entry (19_ui_system.md 4.6) and the ui group's eighteen (8.4) in their place with their signatures.
 
 using namespace conjure;
@@ -295,9 +295,17 @@ TEST_SUITE("bindings/native_api_entries") {
         clear_last_error();
     }
 
-    TEST_CASE("native_api_entries - version 6 holds 156 entries and appends the ui group last") {
-        CHECK(CONJURE_NATIVE_API_VERSION == 6);
-        CHECK(NATIVE_FUNCTION_COUNT == 156);
+    TEST_CASE("regression - #236 the native table omits three entries unused by the managed API") {
+        CHECK(find_function("transform_set_parent") == native_function_id::COUNT);
+        CHECK(find_function("asset_state_of") == native_function_id::COUNT);
+        CHECK(find_function("asset_type_of") == native_function_id::COUNT);
+        CHECK(find_function("transform_set_parent_ex") == native_function_id::transform_set_parent_ex);
+        CHECK(find_function("asset_ref_get") == native_function_id::asset_ref_get);
+    }
+
+    TEST_CASE("native_api_entries - version 7 holds 153 entries and appends the ui group last") {
+        CHECK(CONJURE_NATIVE_API_VERSION == 7);
+        CHECK(NATIVE_FUNCTION_COUNT == 153);
         CHECK(CONJURE_NATIVE_API_CORE_ENTRY_COUNT == 21);
         CHECK(scripting::compute_native_api_hash() == CONJURE_NATIVE_API_HASH);
 

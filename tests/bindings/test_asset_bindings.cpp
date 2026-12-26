@@ -66,9 +66,11 @@ TEST_SUITE("bindings/asset_bindings") {
         CHECK(api.asset_ref_get(&id, 0, nullptr) == to_status(bindings_error::INVALID_ARGUMENT));
         const conjure_uuid null = {};
         CHECK(api.asset_ref_get(&null, 0, &info) == to_status(bindings_error::INVALID_ARGUMENT));
-        CHECK(api.asset_state_of(&null) == to_status(bindings_error::INVALID_ARGUMENT));
-        CHECK(api.asset_state_of(&id) == static_cast<int32_t>(assets::asset_state::UNLOADED));
-        CHECK(api.asset_state_of(nullptr) == to_status(bindings_error::INVALID_ARGUMENT));
+        conjure_asset_info untyped = {};
+        CHECK(api.asset_ref_get(&null, 0, &untyped) == to_status(bindings_error::INVALID_ARGUMENT));
+        CHECK(api.asset_ref_get(&id, 0, &untyped) == 0);
+        CHECK(untyped.state == static_cast<uint8_t>(assets::asset_state::UNLOADED));
+        CHECK(api.asset_ref_get(nullptr, 0, &untyped) == to_status(bindings_error::INVALID_ARGUMENT));
     }
 
     TEST_CASE("regression - a refused asset_ref_bind creates no slot") {
@@ -118,11 +120,11 @@ TEST_SUITE("bindings/asset_bindings") {
         CHECK(info.type_id == static_cast<uint64_t>(fixture.binaryType));        // the sources know the type
         CHECK(fixture.base.assets.find_slot(fixture.blob) == nullptr);
         CHECK(api.asset_ref_get(&unknown, 0, &info) == to_status(bindings_error::NOT_FOUND));
-        uint64_t typeId = 0;
-        CHECK(api.asset_type_of(&known, &typeId) == 0);
-        CHECK(typeId == static_cast<uint64_t>(fixture.binaryType));
-        CHECK(api.asset_type_of(&unknown, &typeId) == to_status(bindings_error::NOT_FOUND));
-        CHECK(api.asset_state_of(&unknown) == static_cast<int32_t>(assets::asset_state::UNLOADED));
+        conjure_asset_info repeated = {};
+        CHECK(api.asset_ref_get(&known, 0, &repeated) == 0);
+        CHECK(repeated.type_id == static_cast<uint64_t>(fixture.binaryType));
+        CHECK(api.asset_ref_get(&unknown, 0, &repeated) == to_status(bindings_error::NOT_FOUND));
+        CHECK(api.asset_ref_get(&unknown, 0, &info) == to_status(bindings_error::NOT_FOUND));
         CHECK(api.asset_load(&unknown, 0, 1) == to_status(bindings_error::NOT_FOUND));
         CHECK(api.asset_load_blocking(&unknown, 0) == to_status(bindings_error::NOT_FOUND));
         CHECK(api.asset_release(&unknown) == 0);
@@ -151,7 +153,9 @@ TEST_SUITE("bindings/asset_bindings") {
         CHECK(fixture.base.residency.holds(fixture.blob));
         CHECK(fixture.base.residency.size() == 1);
         fixture.base.assets.flush();
-        CHECK(api.asset_state_of(&id) == static_cast<int32_t>(assets::asset_state::LOADED));
+        conjure_asset_info untyped = {};
+        CHECK(api.asset_ref_get(&id, 0, &untyped) == 0);
+        CHECK(untyped.state == static_cast<uint8_t>(assets::asset_state::LOADED));
         conjure_asset_info info = {};
         REQUIRE(api.asset_ref_get(&id, 0, &info) == 0);
         CHECK(info.version == 1);
@@ -160,7 +164,8 @@ TEST_SUITE("bindings/asset_bindings") {
         CHECK(api.asset_release(&id) == 0);
         CHECK(fixture.base.residency.size() == 0);
         CHECK(fixture.base.assets.collect() == 1);                   // nothing holds it any more
-        CHECK(api.asset_state_of(&id) == static_cast<int32_t>(assets::asset_state::UNLOADED));
+        CHECK(api.asset_ref_get(&id, 0, &untyped) == 0);
+        CHECK(untyped.state == static_cast<uint8_t>(assets::asset_state::UNLOADED));
         CHECK(api.asset_release(nullptr) == to_status(bindings_error::INVALID_ARGUMENT));
         CHECK(api.asset_load(&id, 0, 7) == to_status(bindings_error::INVALID_ARGUMENT));
         CHECK(api.asset_load(nullptr, 0, 1) == to_status(bindings_error::INVALID_ARGUMENT));
@@ -294,7 +299,9 @@ TEST_SUITE("bindings/asset_bindings") {
         conjure_native_api &api = fixture.base.api();
         const conjure_uuid id = uuid_of(fixture.blob);
         CHECK(api.asset_load_blocking(&id, static_cast<uint64_t>(fixture.binaryType)) == 0);
-        CHECK(api.asset_state_of(&id) == static_cast<int32_t>(assets::asset_state::LOADED));
+        conjure_asset_info info = {};
+        CHECK(api.asset_ref_get(&id, 0, &info) == 0);
+        CHECK(info.state == static_cast<uint8_t>(assets::asset_state::LOADED));
         CHECK(fixture.base.residency.holds(fixture.blob));
         CHECK(api.asset_load_blocking(&id, 0) == 0);                    // already resident: still held once
         CHECK(fixture.base.residency.size() == 1);
@@ -355,13 +362,13 @@ TEST_SUITE("bindings/asset_bindings") {
         CHECK(last_error_code() == bindings_error::NOT_FOUND);
         CHECK(api.asset_type_id(nullptr, 3) == 0);
         CHECK(last_error_code() == bindings_error::INVALID_ARGUMENT);
-        uint64_t outType = 0;
+        conjure_asset_info info = {};
         const conjure_uuid id = uuid_of(fixture.blob);
-        CHECK(api.asset_type_of(&id, &outType) == 0);
-        CHECK(outType == typeId);
+        CHECK(api.asset_ref_get(&id, 0, &info) == 0);
+        CHECK(info.type_id == typeId);
         const conjure_uuid stranger = uuid_of(test_uuid(97));
-        CHECK(api.asset_type_of(&stranger, &outType) == to_status(bindings_error::NOT_FOUND));
-        CHECK(api.asset_type_of(&id, nullptr) == to_status(bindings_error::INVALID_ARGUMENT));
+        CHECK(api.asset_ref_get(&stranger, 0, &info) == to_status(bindings_error::NOT_FOUND));
+        CHECK(api.asset_ref_get(&id, 0, nullptr) == to_status(bindings_error::INVALID_ARGUMENT));
     }
 
     TEST_CASE("asset - residency releases everything on clear") {

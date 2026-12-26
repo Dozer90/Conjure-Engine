@@ -1,6 +1,6 @@
 namespace Conjure;
 
-// Mirrors assets::asset_state, which the asset_state_of entry reports.
+// Mirrors assets::asset_state, which asset_ref_get reports in conjure_asset_info.
 /// <summary>
 /// Lifecycle state of an asset slot: what AssetRef&lt;T&gt;.State reports.
 /// </summary>
