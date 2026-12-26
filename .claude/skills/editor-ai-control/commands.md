@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `375b5c40393a0fd3`
+- schemaHash: `c9d7156c74be454b`
 - commands: 133
 
 ## `asset.create_folder`
@@ -772,9 +772,10 @@ Result:
 
 Flags: `mutates`, `requires_scene`
 
-Creates an entity (with name, transform and guid) and the given components. A render_settings or post_process
-component given without a value (null or not an object) is seeded as component.add seeds it, from the settings in
-effect when it is added; redo puts back the value it was given.
+Creates an entity. Use kind for a ready-made object at an optional local position, or supply components. A new
+camera is main if no active main camera exists. A render_settings or post_process component given without a value
+(null or not an object) is seeded as component.add seeds it, from the settings in effect when it is added; redo puts
+back the value it was given.
 
 Arguments:
 
@@ -783,6 +784,8 @@ Arguments:
 | `name` | `string` | no | |
 | `parent` | `string \| null` | no | guid or hierarchy path; null = scene root |
 | `guid` | `string` | no | |
+| `kind` | `"cube" \| "sphere" \| "plane" \| "cylinder" \| "capsule" \| "directional" \| "point" \| "spot" \| "camera" \| "sprite" \| "sound"` | no | |
+| `position` | `array<number>` | no | exactly 3 items |
 | `index` | `integer` | no | minimum 0 |
 | `components` | `map<string,any>` | no | |
 
@@ -1726,8 +1729,9 @@ Result:
 
 Flags: `mutates`, `not_in_batch`, `no_undo`
 
-Creates a project directory with project.json and assets/. A project created in a folder that did not exist is
-trusted (result.trust); one created in an existing folder, even an empty one, is not, see project.trust.
+Writes a project without opening it. Set scene to simple (ground, sky and camera) or empty to write
+assets/scenes/main.scene.json as startup. Omit scene for no scene. A project created in a folder that did not exist
+is trusted (result.trust); one created in an existing folder, even an empty one, is not, see project.trust.
 
 Arguments:
 
@@ -1735,6 +1739,7 @@ Arguments:
 |---|---|---|---|
 | `path` | `string` | yes | |
 | `name` | `string` | yes | |
+| `scene` | `"simple" \| "empty"` | no | |
 
 Result:
 
@@ -2162,6 +2167,8 @@ Flags: `mutates`, `requires_scene`, `editing_only`, `no_undo`
 
 Writes the open scene to its path. Editing state only: while playing, the scene holds the play session's state,
 which play.stop discards. A scene whose path is in the engine's or a module's read-only content is READ_ONLY_MOUNT.
+The first saved scene in the project's assets becomes the startup scene if none is set. A project.json failure warns
+and leaves the scene saved.
 
 Arguments:
 
@@ -2176,7 +2183,7 @@ Result:
 Flags: `mutates`, `requires_scene`, `editing_only`, `no_undo`
 
 Writes the open scene to a new path, which becomes its path. Editing state only, like scene.save. A path in the
-engine's or a module's read-only content is READ_ONLY_MOUNT.
+engine's or a module's read-only content is READ_ONLY_MOUNT. The same startup scene rule as scene.save applies.
 
 Arguments:
 
@@ -2757,7 +2764,8 @@ Result:
 Flags: `read_only`
 
 The editor camera (fov in degrees), the view's mode, and in 2d its zoom in percent (100 at the orthographic height
-view.set_mode 2d sets; null in 3d).
+view.set_mode 2d sets; null in 3d). When autoFar is true, far is the default limit. Sending that number fixes it.
+Restore automatic fitting with far set to null.
 
 Arguments:
 
@@ -2772,6 +2780,7 @@ Result:
 - `orthographicHeight`: `number`
 - `near`: `number`
 - `far`: `number`
+- `autoFar`: `boolean`
 - `mode`: `string`
 - `zoom`: `number | null`
 
@@ -2856,7 +2865,8 @@ Result:
 
 Flags: (none)
 
-Moves the editor camera: position, target, vertical fov (degrees, 0 \< fov \< 180), orthographic mode and planes.
+Moves the editor camera: position, target, vertical fov (degrees, 0 \< fov \< 180), orthographic mode and planes. A
+number for far fixes the limit. Send null to fit the scene again.
 
 Arguments:
 
@@ -2868,7 +2878,7 @@ Arguments:
 | `orthographic` | `boolean` | no | |
 | `orthographicHeight` | `number` | no | |
 | `near` | `number` | no | |
-| `far` | `number` | no | |
+| `far` | `number \| null` | no | |
 
 Result:
 
