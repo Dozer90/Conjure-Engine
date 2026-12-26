@@ -743,6 +743,133 @@ result<void> conjure::core::vfs::move_native_entry(
     return internal::move_entry(native_path(from), target, internal::path_to_utf8(from));
 }
 
+namespace {
+    // Walk only real folders below a trusted root. Check the entire spelling first, including
+    // any tail whose folders do not exist yet. Leave the last component to the operation.
+    result<std::filesystem::path> entry_parent_below(
+      const std::filesystem::path &root,
+      const std::filesystem::path &relative,
+      bool allowMissing
+    ) {
+        const auto invalid = [](const std::filesystem::path &path) {
+            return make_error(
+              error_code::INVALID_ARGUMENT,
+              std::format("'{}' must name an entry without going through a link", internal::path_to_utf8(path))
+            );
+        };
+        if (root.empty() || relative.has_root_path() || !relative.has_filename()) {
+            return invalid(relative);
+        }
+        for (const auto &part : relative) {
+            if (part == "." || part == ".." || part.has_root_path()) {
+                return invalid(relative);
+            }
+        }
+        auto parent = root;
+        for (const auto &part : relative.parent_path()) {
+            const auto next = parent / part;
+            const auto kind = native_kind_of(next);
+            if (!kind.has_value()) {
+                if (allowMissing && kind.get_error().generic_code() == error_code::NOT_FOUND) {
+                    break;
+                }
+                return kind.get_error();
+            }
+            if (kind.value() != native_entry_kind::DIRECTORY) {
+                return invalid(next);
+            }
+            parent = next;
+        }
+        return parent;
+    }
+}
+
+result<void> conjure::core::vfs::move_native_entry_below(
+  const std::filesystem::path &root,
+  const std::filesystem::path &from,
+  const std::filesystem::path &to,
+  native_move mode
+) {
+    CONJURE_TRY(entry_parent_below(root, from, false));
+    const bool check = mode == native_move::CHECK;
+    CONJURE_TRY_ASSIGN(const auto parent, entry_parent_below(root, to, check));
+    const auto source = root / from;
+    const auto target = root / to;
+    CONJURE_TRY(native_kind_of(source));
+    const auto present = native_kind_of(target);
+    if (present.has_value()) {
+        return make_error(
+          error_code::ALREADY_EXISTS, std::format("'{}' is already there", internal::path_to_utf8(target))
+        );
+    }
+    if (present.get_error().generic_code() != error_code::NOT_FOUND) {
+        return present.get_error();
+    }
+    const auto policy = mode == native_move::STORE ? internal::move_policy::ALLOW_FALLBACK :
+                                                     internal::move_policy::EXCLUSIVE;
+    return internal::move_entry(
+      native_path(source),
+      native_path(check ? parent : target),
+      internal::path_to_utf8(source),
+      check ? internal::move_policy::CHECK_VOLUME : policy
+    );
+}
+
+result<void> conjure::core::vfs::remove_native_entry_below(
+  const std::filesystem::path &root,
+  const std::filesystem::path &relative,
+  native_cleanup how
+) {
+    const auto parent = entry_parent_below(root, relative, false);
+    if (!parent.has_value()) {
+        if (parent.get_error().generic_code() == error_code::NOT_FOUND) {
+            return result<void>::success();
+        }
+        return parent.get_error();
+    }
+#if CONJURE_PLATFORM_WINDOWS
+    const auto path = root / relative;
+    const auto kind = native_kind_of(path);
+    if (!kind.has_value()) {
+        if (kind.get_error().generic_code() == error_code::NOT_FOUND) {
+            return result<void>::success();
+        }
+        return kind.get_error();
+    }
+    const bool tree = how == native_cleanup::TREE;
+    if (tree && kind.value() == native_entry_kind::DIRECTORY) {
+        CONJURE_TRY_ASSIGN(const auto entries, list_native_directory(path));
+        for (const auto &entry : entries) {
+            CONJURE_TRY(remove_native_entry_below(root, relative / entry.path.filename(), how));
+        }
+    }
+    // Win32 removes by name. Recheck after each descent and before changing a read-only file.
+    std::error_code code = {};
+    CONJURE_TRY(entry_parent_below(root, relative, false));
+    std::filesystem::remove(native_path(root / relative), code);
+    const bool plain = kind.value() == native_entry_kind::REGULAR_FILE || kind.value() == native_entry_kind::DIRECTORY;
+    if (code && tree && plain) {
+        CONJURE_TRY(entry_parent_below(root, relative, false));
+        CONJURE_TRY_ASSIGN(const auto current, native_kind_of(path));
+        if (current == kind.value()) {
+            std::filesystem::permissions(
+              native_path(path), std::filesystem::perms::owner_write, std::filesystem::perm_options::add, code
+            );
+            if (!code) {
+                CONJURE_TRY(entry_parent_below(root, relative, false));
+                std::filesystem::remove(native_path(root / relative), code);
+            }
+        }
+    }
+    if (code) {
+        return internal::io_error("remove", internal::path_to_utf8(path), code);
+    }
+    return result<void>::success();
+#else
+    return internal::remove_kept_entry(root, relative, how == native_cleanup::TREE);
+#endif
+}
+
 result<void> conjure::core::vfs::flush_native_file(const std::filesystem::path &path) {
     return internal::flush_file(native_path(path), internal::path_to_utf8(path));
 }
