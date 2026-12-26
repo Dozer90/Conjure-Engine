@@ -14,6 +14,7 @@
 #include "kit/support/kit_test_support.h"
 #include "kit/text/bundled_font_support.h"
 #include "ui/draw_test_support.h"
+#include "ui/panel_test_support.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_types.h"
@@ -3943,6 +3944,65 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(editor.context().engine().time().fixedStepIndex == before + 1);
         CHECK(menu_item_enabled(editor, workspace, scope, "Play", "Step"));
         (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("editor_workspace - focused Properties leaves Undo free to restore a deleted file with its edit") {
+        editor_test::headless_editor editor = {};
+        const auto path = editor_test::write_tiny_png(editor.project_directory() / "assets/brick.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "brick.png"}}));
+        auto &context = editor.context();
+        auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        const auto brick = database.find_by_path("assets://brick.png");
+        REQUIRE(brick.has_value());
+        (void) editor.ok("history.clear");
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto frame = [&] { draw_frame(editor, workspace, scope); };
+        frame();
+        frame();
+        REQUIRE(workspace.show_panel("asset_properties"));
+        auto &panel = CONJURE_REQUIRE_NOT_NULL(
+          dynamic_cast<asset_properties_panel *>(workspace.find_panel("asset_properties"))
+        );
+        panel.show(*brick, true);
+        REQUIRE(panel.stage(context, "generateMips", core::json::init_value(false).to_document()));
+        for (int index = 0; index < 5; ++index) {
+            frame();
+        }
+        REQUIRE(panel.focused());
+        REQUIRE(uiKit.kit().record().find("apply_import") != nullptr);
+        SUBCASE("the first Undo takes back asset.delete") {
+            (void) editor.ok("asset.delete", core::json::object({{"asset", "brick.png"}}));
+            REQUIRE_FALSE(std::filesystem::exists(path));
+            frame();
+            REQUIRE(panel.focused());
+            CHECK(uiKit.kit().record().find("apply_import") == nullptr);
+            SUBCASE("Edit menu") {
+                click_menu(editor, workspace, scope, "Edit", "Undo");
+            }
+            SUBCASE("Ctrl+Z") {
+                editor_ui_test::undo_shortcut(frame);
+            }
+            CHECK(context.undo().can_redo());
+        }
+        SUBCASE("a missing source has no local Undo even with empty scene history") {
+            REQUIRE(std::filesystem::remove(path));
+            CONJURE_REQUIRE_OK(database.mark_source_missing(*brick));
+            frame();
+            REQUIRE(panel.focused());
+            CHECK(uiKit.kit().record().find("apply_import") == nullptr);
+            CHECK_FALSE(menu_item_enabled(editor, workspace, scope, "Edit", "Undo"));
+            (void) editor_test::write_tiny_png(path);
+            CONJURE_REQUIRE_OK(database.mark_source_present(*brick));
+        }
+        REQUIRE(std::filesystem::exists(path));
+        CHECK(database.find_by_path("assets://brick.png") == brick);
+        CHECK(panel.shown() == *brick);
+        CHECK(panel.close_question(context) == "Import settings of brick.png are not applied");
+        frame();
+        CHECK(uiKit.kit().record().find("apply_import") != nullptr);
     }
 
     TEST_CASE("editor_workspace - Edit Undo remembers Properties focus while its popup takes the keyboard") {
