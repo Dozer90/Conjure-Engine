@@ -1779,7 +1779,8 @@ namespace conjure::editor::support {
         /// </summary>
         [[nodiscard]] core::result<void> check_import_options(
           const assets::asset_importer *importer,
-          const core::json::value &options
+          const core::json::value &options,
+          const core::json::value &current
         ) {
             if (importer == nullptr || options.size() == 0) {
                 return core::status::success();
@@ -1793,6 +1794,10 @@ namespace conjure::editor::support {
                     return item["key"].as_string() == key;
                 });
                 if (field == fields.root().end()) {
+                    // A previous importer may have left this setting behind. A typo in a reset is still an error.
+                    if (value.is_null() && current.contains(key)) {
+                        continue;
+                    }
                     return invalid_args(std::format("args.options.{}: unknown setting for '{}'", key, importer->id()));
                 }
                 if (!accepts_import_value(*field, value)) {
@@ -1842,7 +1847,8 @@ namespace conjure::editor::support {
             if (args.contains("importer")) {
                 importer = registry.find(args["importer"].as_string());
             }
-            return check_import_options(importer, options);
+            const auto current = meta.has_value() ? meta.value().settings.root() : core::json::value{};
+            return check_import_options(importer, options, current);
         }
 
         /// <summary>
@@ -1862,7 +1868,8 @@ namespace conjure::editor::support {
                     return wrap(meta.get_error());
                 }
                 // An external program can change the sidecar during a copy. Check again against what we merge.
-                CONJURE_TRY(check_import_options(database.importers().find(meta.value().importerId), options));
+                const auto *importer = database.importers().find(meta.value().importerId);
+                CONJURE_TRY(check_import_options(importer, options, meta.value().settings.root()));
                 if (!meta.value().settings.merge_patch(options)) {
                     return internal("could not merge the asset import options");
                 }
@@ -4718,8 +4725,9 @@ namespace conjure::editor::support {
           make_command(
             "asset.import",
             "Imports a source file (copied under assets:// when outside) and cooks it; options merge into the .meta "
-            "settings. For described settings, unknown keys and invalid values are refused by name. A null value "
-            "removes the key. expectedUuid and expectedImporter guard an in-place edit against a changed target. "
+            "settings. A null value removes a key, including an unknown key present in the .meta. For described "
+            "settings, other unknown keys and invalid values are refused by name. expectedUuid and expectedImporter "
+            "guard an in-place edit against a changed target. "
             "source is an asset path or a file on disk; a relative one that is no asset is looked up "
             "under the project root. A file that comes back for an asset whose source is missing is that asset again, "
             "with its uuid. importer names the importer to use instead of the one chosen by extension "
