@@ -58,7 +58,8 @@ namespace conjure::ecs {
     /// Capture options.
     /// </summary>
     struct archive_options {
-        bool keepExternalReferences = false;    // true for editor copy/paste inside one world
+        bool keepExternalReferences = false;
+        bool keepSerializerReferences = false;  // session copies that still detach the root and reflected links
     };
 
     /// <summary>
@@ -68,13 +69,17 @@ namespace conjure::ecs {
     class CONJURE_API entity_archive {
         private:
             const component_registry *mRegistry = nullptr;
+            archive_source mSource = archive_source::SESSION;
             std::vector<archive_entry> mEntries = {};
 
         public:
             /// <summary>
             /// An empty archive bound to a registry.
             /// </summary>
-            explicit entity_archive(const component_registry &registry) noexcept;
+            explicit entity_archive(
+              const component_registry &registry,
+              archive_source source = archive_source::SESSION
+            ) noexcept;
 
             ~entity_archive();
 
@@ -95,6 +100,13 @@ namespace conjure::ecs {
               std::span<const entity> entities,
               archive_options options = {}
             );
+
+            /// <summary>
+            /// Where the references came from. Used when instantiating the archive, after a worker read.
+            /// </summary>
+            [[nodiscard]] archive_source source() const noexcept {
+                return mSource;
+            }
 
             /// <summary>
             /// Number of archived entities.

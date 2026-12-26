@@ -147,8 +147,9 @@ core::result<void> world::instantiate_now(const entity_archive &archive, std::sp
     }
 
     // Payloads, then entity field rewiring per copy.
-    entity_remap remap = {};
-    remap.resize(count);
+    const auto policy = archive.source() == archive_source::PERSISTED
+      ? entity_remap::policy::LOAD_LOCAL : entity_remap::policy::PRESERVE;
+    entity_remap remap(std::vector<entity>(count), policy);
     std::vector<std::byte> converted = {};
     for (u32 copy = 0; copy < copies; ++copy) {
         for (u32 entry = 0; entry < count; ++entry) {

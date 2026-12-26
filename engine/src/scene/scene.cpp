@@ -140,7 +140,10 @@ core::result<instantiate_report> scene::create_entities(
     if (!mWorld->is_alive(templateEntity)) {
         return not_alive("create_entities", templateEntity);
     }
-    CONJURE_TRY_ASSIGN(ecs::entity_archive captured, scene_serializer::capture_subtree(*this, templateEntity));
+    CONJURE_TRY_ASSIGN(
+      ecs::entity_archive captured,
+      scene_serializer::capture_subtree(*this, templateEntity, {.keepSerializerReferences = true})
+    );
     const std::shared_ptr<const ecs::entity_archive> archive =
       std::make_shared<const ecs::entity_archive>(std::move(captured));
     instantiate_options options = {};
@@ -157,7 +160,10 @@ core::result<ecs::entity> scene::duplicate_subtree(
     if (!mWorld->is_alive(root)) {
         return not_alive("duplicate_subtree", root);
     }
-    CONJURE_TRY_ASSIGN(ecs::entity_archive captured, scene_serializer::capture_subtree(*this, root));
+    CONJURE_TRY_ASSIGN(
+      ecs::entity_archive captured,
+      scene_serializer::capture_subtree(*this, root, {.keepSerializerReferences = true})
+    );
     const std::shared_ptr<const ecs::entity_archive> archive =
       std::make_shared<const ecs::entity_archive>(std::move(captured));
     instantiate_options options = {};

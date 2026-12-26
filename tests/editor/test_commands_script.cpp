@@ -14,11 +14,14 @@
 #include "conjure/core/file_lock.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/json/writer.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
+#include "conjure/core/string_id.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
 #include "conjure/ecs/entity.h"
+#include "conjure/ecs/world.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/protocol/protocol_message.h"
@@ -29,9 +32,11 @@
 #include "conjure/engine/project.h"
 #include "conjure/engine/project_scripts.h"
 #include "conjure/platform/platform_error.h"
+#include "conjure/scene/components.h"
 #include "conjure/scene/hierarchy.h"
 #include "conjure/scene/prefab.h"
 #include "conjure/scene/scene.h"
+#include "conjure/scene/scene_serializer.h"
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     #include "conjure/scripting/null_script_host.h"
@@ -2067,8 +2072,204 @@ TEST_SUITE("editor/commands_script") {
         const core::json::document value =
           editor.ok("component.get", core::json::object({{"entity", copy}, {"path", "script"}}));
         const core::json::value others = value.root()["value"]["scripts"][0]["fields"]["Others"];
-        CHECK(others[0].as_u64() == entity_of(outside).to_u64());
+        REQUIRE(others[0].is_integer());
+        CHECK(others[0].as_u64() == ecs::NULL_ENTITY.to_u64());
         CHECK(others[1].as_u64() == children.front().to_u64());
+    }
+
+    TEST_CASE("regression - #429 file saves clear outside script targets and editor copies keep them") {
+        editor_test::headless_editor editor = {};
+        const std::string outside = editor.create_entity("Outside");
+        const std::string holder = editor.create_entity("Holder");
+        const auto id = [&editor](const std::string &name) {
+            return editor.scene().find_guid(core::uuid::parse(name).value()).to_u64();
+        };
+        const auto check_copy = [&editor, &id, &outside](const std::string &guid) {
+            const auto value = editor.ok("component.get", core::json::object({{"entity", guid}, {"path", "script"}}));
+            const auto fields = value.root()["value"]["scripts"][0]["fields"];
+            CHECK(fields["Target"].as_u64() == id(outside));
+            CHECK(fields["Others"][0].as_u64() == id(outside));
+            CHECK(fields["Others"][1].as_u64() == id(guid));
+        };
+        set_known_script_classes(editor, {follower_class()});
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", holder},
+          {"className", "Game.Follower"},
+          {"fields", core::json::object({
+            {"Target", id(outside)},
+            {"Others", core::json::array({id(outside), id(holder)})},
+          })},
+        }));
+        const auto args = core::json::object({{"entity", holder}});
+        SUBCASE("duplicate and its redo") {
+            const auto placed = editor.ok("entity.duplicate", args);
+            const std::string copy(placed.root()["guids"][0].as_string());
+            check_copy(copy);
+            (void) editor.ok("history.undo");
+            (void) editor.ok("history.redo");
+            check_copy(copy);
+        }
+        SUBCASE("Play and Stop") {
+            (void) editor.ok("play.start");
+            (void) editor.ok("play.stop");
+            check_copy(holder);
+        }
+        SUBCASE("a deleted scene target") {
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", outside}}));
+            (void) editor.ok("scene.save");
+            const auto text = editor_test::read_text_file(editor_test::test_scene_file(editor));
+            CHECK(text.find(R"("Target":0)") != std::string::npos);
+            CHECK(text.find(R"("Others":[0,)") != std::string::npos);
+        }
+        SUBCASE("an old file is cleaned in memory and written only on save") {
+            (void) editor.ok("scene.save");
+            const auto file = editor_test::test_scene_file(editor);
+            std::string text = editor_test::read_text_file(file);
+            constexpr std::string_view KEY = R"("Target":)";
+            const usize at = text.find(KEY);
+            REQUIRE(at != std::string::npos);
+            const usize start = at + KEY.size();
+            text.replace(start, text.find_first_not_of("0123456789", start) - start, std::to_string(id(outside)));
+            write_file(file, text);
+            (void) editor.ok("scene.open", core::json::object({{"path", "scenes/test"}}));
+            const auto value =
+              editor.ok("component.get", core::json::object({{"entity", holder}, {"path", "script"}}));
+            const auto fields = value.root()["value"]["scripts"][0]["fields"];
+            REQUIRE(fields["Target"].is_integer());
+            CHECK(fields["Target"].as_u64() == 0);
+            CHECK(fields["Others"][0].as_u64() == id(outside));
+            CHECK(editor_test::read_text_file(file) == text);
+            (void) editor.ok("scene.save");
+            CHECK(editor_test::read_text_file(file).find(R"("Target":0)") != std::string::npos);
+        }
+        SUBCASE("a prefab written while the class is missing") {
+            // Loading without the class gives the live entry only the reference marks inferred from the file.
+            (void) editor.ok("scene.save");
+            set_known_script_classes(editor, {});
+            (void) editor.ok("scene.open", core::json::object({{"path", "scenes/test"}}));
+            (void) editor.ok("prefab.create", core::json::object({{"entity", holder}, {"path", "holder"}}));
+            const auto text = editor_test::read_text_file(editor.project_directory() / "assets/holder.prefab.json");
+            CHECK(text.find(R"("Target":0)") != std::string::npos);
+            CHECK(text.find(R"("Others":[0,)") != std::string::npos);
+            check_copy(holder);
+        }
+    }
+
+    TEST_CASE("regression - #429 a legacy prefab script is clean on placement and after Revert") {
+        editor_test::headless_editor editor = {};
+        const auto entity_of = [&editor](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value());
+        };
+        const u64 outside = entity_of(editor.create_entity("Outside")).to_u64();
+        const std::string holder = editor.create_entity("Holder");
+        const ecs::entity child = entity_of(editor.create_entity("Child", holder));
+        set_known_script_classes(editor, {follower_class()});
+        scripting::script_runtime &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        const auto fields = core::json::object({
+          {"Target", outside},
+          {"Others", core::json::array({outside, child.to_u64()})},
+          {"Unknown", outside},
+        });
+        REQUIRE(runtime.add_script(entity_of(holder), "Game.Follower", fields.root()).is_valid());
+
+        // The session payload has the same mix of real and local ids as an old prefab file.
+        core::json::writer out = {};
+        CONJURE_REQUIRE_OK(scene::scene_serializer::save_subtree(editor.scene(), entity_of(holder), out));
+        const std::string text = out.finish();
+        const std::string oldTarget = std::format("\"Target\":{}", outside);
+        REQUIRE(text.find(oldTarget) != std::string::npos);
+        REQUIRE(text.find(R"("entityFields":["Others","Target"])") != std::string::npos);
+        SUBCASE("known class") {
+            REQUIRE(runtime.classes().find(scripting::script_name_hash("Game.Follower")) != nullptr);
+        }
+        SUBCASE("marked Missing Script") {
+            set_known_script_classes(editor, {});
+        }
+
+        const auto session = core::json::document::parse(text);
+        CONJURE_REQUIRE_OK(session);
+        const auto restored = scene::scene_serializer::instantiate_subtree(
+          editor.scene(), session->root(), ecs::NULL_ENTITY, false
+        );
+        CONJURE_REQUIRE_OK(restored);
+        const auto copied = runtime.serialize_entity_scripts(restored.value());
+        CONJURE_REQUIRE_OK(copied);
+        CHECK(copied->root()["scripts"][0]["fields"]["Target"].as_u64() == outside);
+        CHECK(copied->root()["scripts"][0]["fields"]["Others"][0].as_u64() == outside);
+
+        const auto file = editor.project_directory() / "assets/legacy.prefab.json";
+        write_file(file, text);
+        scan_assets(editor);
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto prefab = database.find_by_path("assets://legacy.prefab.json");
+        REQUIRE(prefab.has_value());
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", prefab->to_string()}}));
+        const std::string guid(placed.root()["guids"][0].as_string());
+        const auto &world = editor.scene().world();
+        const auto &instance = CONJURE_REQUIRE_NOT_NULL(world.get<scene::prefab_instance>(entity_of(guid)));
+        const auto &asset = CONJURE_REQUIRE_NOT_NULL(instance.prefab.get());
+        const scene::prefab_document resident{asset.name, asset.archive};
+        const auto written = [](const scene::prefab_document &document) {
+            core::json::writer writer = {};
+            CONJURE_REQUIRE_OK(scene::scene_serializer::write_prefab(document, writer));
+            return writer.finish();
+        };
+        const std::string before = written(resident);
+        REQUIRE(before.find(oldTarget) != std::string::npos);
+        const auto check_clean = [&]() {
+            const ecs::entity root = entity_of(guid);
+            const auto children = editor.scene().tree().children_of(root);
+            REQUIRE(children.size() == 1);
+            const auto scripts = runtime.serialize_entity_scripts(root);
+            CONJURE_REQUIRE_OK(scripts);
+            const auto live = scripts->root()["scripts"][0]["fields"];
+            REQUIRE(live["Target"].is_integer());
+            CHECK(live["Target"].as_u64() == 0);
+            REQUIRE(live["Others"].size() == 2);
+            CHECK(live["Others"][0].as_u64() == 0);
+            CHECK(live["Others"][1].as_u64() == children.front().to_u64());
+            CHECK(live["Unknown"].as_u64() == outside);
+            const auto changes = scene::prefab::diff(editor.scene(), root);
+            CONJURE_REQUIRE_OK(changes);
+            CHECK(changes->empty());
+            const auto applied = scene::prefab::apply(editor.scene(), root);
+            CONJURE_REQUIRE_OK(applied);
+            CHECK(written(applied.value()).find(R"("Target":0)") != std::string::npos);
+            CHECK(written(resident) == before);
+            CHECK(editor_test::read_text_file(file) == text);
+        };
+        check_clean();
+
+        const ecs::entity root = entity_of(guid);
+        auto changed = runtime.serialize_entity_scripts(root);
+        CONJURE_REQUIRE_OK(changed);
+        REQUIRE(changed->set_pointer("/scripts/0/fields/Others/1", root.to_u64()));
+        CONJURE_REQUIRE_OK(runtime.deserialize_entity_scripts(root, changed->root()));
+        const auto changes = scene::prefab::diff(editor.scene(), root);
+        CONJURE_REQUIRE_OK(changes);
+        REQUIRE(changes->entries.size() == 1);
+        const auto &entry = changes->entries.front();
+        CHECK(entry.instanceEntity == root);
+        CHECK(entry.kind == scene::entity_diff_kind::MODIFIED);
+        REQUIRE(entry.components.size() == 1);
+        CHECK(entry.components.front() == core::string_id(scripting::SCRIPT_COMPONENT_NAME));
+        const auto reverted = editor.ok("prefab.revert", core::json::object({{"entity", guid}}));
+        CHECK(reverted.root()["overrides"].as_i64(-1) == 1);
+        check_clean();
+
+        // The same number in an unrelated field is real data. Clearing it is a separate override.
+        const ecs::entity replacement = entity_of(guid);
+        auto unrelated = runtime.serialize_entity_scripts(replacement);
+        CONJURE_REQUIRE_OK(unrelated);
+        REQUIRE(unrelated->set_pointer("/scripts/0/fields/Unknown", 0));
+        CONJURE_REQUIRE_OK(runtime.deserialize_entity_scripts(replacement, unrelated->root()));
+        const auto edited = scene::prefab::diff(editor.scene(), replacement);
+        CONJURE_REQUIRE_OK(edited);
+        REQUIRE(edited->entries.size() == 1);
+        REQUIRE(edited->entries.front().components.size() == 1);
+        CHECK(edited->entries.front().components.front() == core::string_id(scripting::SCRIPT_COMPONENT_NAME));
+        CHECK(written(resident) == before);
+        CHECK(editor_test::read_text_file(file) == text);
     }
 
     TEST_CASE("regression - #424 a prefab instance whose script's class is not loaded is no changed one") {

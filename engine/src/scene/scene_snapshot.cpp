@@ -313,7 +313,10 @@ core::result<scene_snapshot> capture(const scene &source) {
         snapshot.rootOwners.push_back(entry.owner);
         source.tree().collect_subtree(entry.entity, entities);
     }
-    CONJURE_TRY_ASSIGN(snapshot.archive, ecs::entity_archive::capture(source.world(), entities));
+    CONJURE_TRY_ASSIGN(
+      snapshot.archive,
+      ecs::entity_archive::capture(source.world(), entities, {.keepSerializerReferences = true})
+    );
     // restore() would refuse this layer only after it cleared the scene: refuse it now, while nothing is lost.
     CONJURE_TRY(detail::check_layers(snapshot.archive, source.ids(), entities));
     snapshot.settings = source.settings();

@@ -38,8 +38,9 @@ core::result<std::span<const std::byte>> conjure::ecs::current_bytes(
     return std::span<const std::byte>(converted);
 }
 
-entity_archive::entity_archive(const component_registry &registry) noexcept :
-    mRegistry(&registry) {}
+entity_archive::entity_archive(const component_registry &registry, archive_source source) noexcept :
+    mRegistry(&registry),
+    mSource(source) {}
 
 entity_archive::~entity_archive() {
     destroy_payloads();
@@ -47,6 +48,7 @@ entity_archive::~entity_archive() {
 
 entity_archive::entity_archive(entity_archive &&other) noexcept :
     mRegistry(other.mRegistry),
+    mSource(other.mSource),
     mEntries(std::move(other.mEntries)) {
     other.mEntries.clear();
 }
@@ -55,6 +57,7 @@ entity_archive &entity_archive::operator=(entity_archive &&other) noexcept {
     if (this != &other) {
         destroy_payloads();
         mRegistry = other.mRegistry;
+        mSource = other.mSource;
         mEntries = std::move(other.mEntries);
         other.mEntries.clear();
     }
@@ -116,7 +119,11 @@ core::result<entity_archive> entity_archive::capture(
     // that store references of their own (R29 script sets) rewrite them through their hook with the
     // same table world::instantiate applies on the way back. Indexed, so each hook lookup is a binary
     // search instead of a scan over every captured entity.
-    entity_remap table(std::vector<entity>(entities.begin(), entities.end()));
+    const bool keep = options.keepExternalReferences || options.keepSerializerReferences;
+    entity_remap table(
+      std::vector<entity>(entities.begin(), entities.end()),
+      keep ? entity_remap::policy::PRESERVE : entity_remap::policy::SAVE_LOCAL
+    );
     table.index_targets();
     for (archive_entry &entry : archive.mEntries) {
         for (archive_component &component : entry.components) {
@@ -253,7 +260,7 @@ std::optional<entity_archive> entity_archive::without_components(std::span<const
         return std::nullopt;
     }
 
-    entity_archive copy(*mRegistry);
+    entity_archive copy(*mRegistry, mSource);
     copy.mEntries.reserve(mEntries.size());
     for (const archive_entry &entry : mEntries) {
         archive_entry kept = {};

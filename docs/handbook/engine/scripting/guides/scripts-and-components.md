@@ -241,14 +241,20 @@ dropped when the entry is read.
 Without the class's description, marks say which top-level fields hold entity ids. Loading a scene or a prefab sets
 them: a file writes each reference as an archive-local id, a number no other field kind writes, and
 `find_archive_references` finds those before they become live ids. One in a list proves the list, whatever stands beside
-it: a deleted entity, or one outside the prefab, keeps the real id it had. An assembly load that takes a class or a
-field away sets them too, and `add_script`'s `entityFields` argument sets them by hand.
+it. An assembly load that takes a class or a field away sets them too, and `add_script`'s `entityFields` argument
+sets them by hand.
+
+A scene or prefab saves a reference to a deleted entity or one outside the file as null. A copy or Undo in the same
+session keeps outside references. An older file may hold a session id. It loads as null and the next save writes
+null. Without a class, a mark or an archive-local id in the list, an old number could be ordinary data, so it stays
+as it is.
 
 The JSON form names fields as `"entityFields"`, sorted, only when there is at least one: a field with references that no
 loaded class describes, and a described one that holds a real id (not null, not archive-local). Undo, a restore or a
 copy may read a live entry's text back after a reload took the class away, and then nothing else tells such an id from a
-number. A scene file written with its classes loaded names no field, unless one refers to an entity that is not in the
-file. `remap_marked_entity_fields_json` rewrites each one the class does not describe: a number as one entity, an array
+number. A scene file written with its classes loaded needs no mark for a field the class describes.
+`remap_marked_entity_fields_json` rewrites each one the class does not describe. It treats a number as one entity and an
+array
 element by element (an element that is not a number becomes the null entity). On read an empty array marks nothing;
 `null`, any other non-array, or a name that is not a string or is empty fails with `INVALID_ARGUMENT` and leaves the
 marks as they were.
