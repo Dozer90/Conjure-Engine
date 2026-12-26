@@ -1020,9 +1020,10 @@ namespace conjure::editor::support {
           const core::json::value &expected,
           const core::json::value &current,
           const core::json::value &patch,
-          const std::string &path = {}
+          const std::string &path = {},
+          const core::json::value &kept = {}
         ) {
-            if (expected == current) {
+            if (expected == current || (kept.is_valid() && kept == current)) {
                 return {};
             }
             if (!patch.is_object() || !expected.is_object() || !current.is_object()) {
@@ -1030,7 +1031,11 @@ namespace conjure::editor::support {
             }
             for (const auto [key, item] : patch.members()) {
                 const auto conflict = setting_conflict(
-                  expected[key], current[key], item, path.empty() ? std::string(key) : std::format("{}/{}", path, key)
+                  expected[key],
+                  current[key],
+                  item,
+                  path.empty() ? std::string(key) : std::format("{}/{}", path, key),
+                  kept[key]
                 );
                 if (!conflict.empty()) {
                     return conflict;
@@ -1092,10 +1097,44 @@ namespace conjure::editor::support {
               setting
             );
         }
+
+        // Overlay the original members, including nulls. A JSON merge patch would erase those nulls.
+        // At the root the project has already collected unknown keys under extensions and migrated
+        // legacy rendering settings. Do not restore the old spellings of either.
+        void keep_project_members(core::json::document &result, const core::json::value &raw, bool root) {
+            for (const auto [key, item] : raw.members()) {
+                const auto saved = result.root()[key];
+                if (root && (!saved.is_valid() || key == "extensions" ||
+                  (key == "rendering" && item.contains("anti_aliasing")))) {
+                    continue;
+                }
+                if (item.is_object() && saved.is_object()) {
+                    auto section = core::json::document::from_value(saved);
+                    keep_project_members(section, item, false);
+                    result.set(key, section);
+                } else {
+                    result.set(key, item);
+                }
+            }
+        }
     }
 
-    std::string project_setting_label(const core::json::value &patch) {
-        return first_project_setting(patch);
+    core::json::document project_settings_for_write(const engine::project &project, const core::json::value &raw) {
+        auto result = project.to_json();
+        keep_project_members(result, raw, true);
+        return result;
+    }
+
+    std::string project_setting_label(const core::json::value &patch, const core::json::value &before) {
+        if (!before.is_object()) {
+            return first_project_setting(patch);
+        }
+        const auto changed = setting_conflict(before, patch, patch);
+        if (!changed.empty()) {
+            return changed;
+        }
+        const auto removed = setting_conflict(patch, before, before);
+        return removed.empty() ? "Project settings" : removed;
     }
 
     core::result<project_settings_file> read_project_settings(
@@ -1126,21 +1165,39 @@ namespace conjure::editor::support {
         if (!raw.has_value() || !onDisk.has_value()) {
             return project_write_refused(first_project_setting(patch));
         }
-        file.settings = onDisk.value().to_json();
+        file.settings = project_settings_for_write(onDisk.value(), raw.value().root());
         if (!replay) {
-            const auto opened = project.to_json();
-            // fixed_hz is rounded to three decimal places by to_json. A change below that precision
-            // cannot be carried over by merging the serialised settings.
-            if (onDisk.value().description().time.fixedDeltaSeconds != project.description().time.fixedDeltaSeconds &&
-              opened.root()["time"]["fixed_hz"] == file.settings.root()["time"]["fixed_hz"]) {
+            auto opened = project.to_json();
+            const auto normalized = onDisk.value().to_json();
+            // A full save has no patch. A replacement must also account for raw members which the
+            // parsed project cannot represent. A patch keeps all members outside its own keys.
+            if (replace && opened != normalized) {
+                return project_write_refused(project_setting_label(normalized.root(), opened.root()));
+            }
+            const auto time = patch["time"];
+            const bool touchesRate = time.is_valid() && (!time.is_object() || time.contains("fixed_hz"));
+            if ((replace || touchesRate) &&
+              onDisk.value().description().time.fixedDeltaSeconds != project.description().time.fixedDeltaSeconds) {
                 return project_write_refused("Fixed timestep");
             }
-            if (replace && opened != file.settings) {
-                return project_write_refused("Project settings");
+            if (replace && patch.is_object() && file.settings != normalized) {
+                const auto rawConflict = setting_conflict(
+                  normalized.root(), file.settings.root(), file.settings.root(), {}, patch
+                );
+                if (!rawConflict.empty()) {
+                    return project_write_refused(rawConflict);
+                }
             }
-            const auto conflict = setting_conflict(opened.root(), file.settings.root(), patch);
-            if (!conflict.empty()) {
-                return project_write_refused(conflict);
+            if (!replace) {
+                // The rate comparison above has already used the actual step. Compare every other
+                // touched member against the disk document, including keys unknown to this version.
+                if (touchesRate && !opened.set_pointer("/time/fixed_hz", file.settings.root()["time"]["fixed_hz"])) {
+                    return project_write_refused("Fixed timestep");
+                }
+                const auto conflict = setting_conflict(opened.root(), file.settings.root(), patch);
+                if (!conflict.empty()) {
+                    return project_write_refused(conflict);
+                }
             }
         }
         // Preserve exact bytes, including unrounded fixed_hz, unless the legacy key needs migration.
@@ -1167,12 +1224,19 @@ namespace conjure::editor::support {
         const auto expected = normalize(opposite["settings"]);
         const auto target = normalize(args.root()["settings"]);
         auto live = read_project_settings(project, {}, true, true);
-        if (!live.has_value() || !expected.has_value() || !target.has_value()) {
+        if (!expected.has_value() || !target.has_value()) {
             CONJURE_LOG_WARN(LOG_EDITOR, "project.json could not be verified. Project settings were left alone.");
             return false;
         }
-        const auto before = expected.value().to_json();
-        const auto after = target.value().to_json();
+        const auto before = project_settings_for_write(expected.value(), opposite["settings"]);
+        const auto after = project_settings_for_write(target.value(), args.root()["settings"]);
+        if (!live.has_value()) {
+            CONJURE_LOG_WARN(
+              LOG_EDITOR, "project.json could not be verified. '{}' was left alone.",
+              project_setting_label(after.root(), before.root())
+            );
+            return false;
+        }
         const auto &current = live.value().settings;
         auto merged = current;
         const auto conflict = restore_project_keys(before.root(), after.root(), current.root(), merged);

@@ -402,6 +402,36 @@ TEST_SUITE("editor/commands_script") {
         }
     }
 
+    TEST_CASE("regression - #394 a repeated script deletion remembers who removed Game.csproj") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        const auto project = game_project(editor);
+        const auto moved = editor.project_directory() / "Moved.csproj";
+        const auto script = scripts_folder(editor) / "Mover.cs";
+        const auto args = core::json::object({{"path", "Mover.cs"}, {"project", true}});
+        REQUIRE(editor.ok("script.delete", args).root()["projectRemoved"].as_bool());
+        (void) editor.ok("history.undo");
+        REQUIRE(std::filesystem::exists(project));
+        std::error_code error = {};
+        SUBCASE("renamed before redo") {
+            std::filesystem::rename(project, moved, error);
+            REQUIRE_FALSE(error);
+            (void) editor.ok("history.redo");
+        }
+        SUBCASE("customized before redo and renamed afterwards") {
+            write_file(project, "<Project><!-- IDE --></Project>");
+            (void) editor.ok("history.redo");
+            std::filesystem::rename(project, moved, error);
+            REQUIRE_FALSE(error);
+        }
+        const auto kept = editor_test::read_text_file(moved);
+        REQUIRE_FALSE(std::filesystem::exists(script));
+        (void) editor.ok("history.undo");
+        CHECK(std::filesystem::exists(script));
+        CHECK_FALSE(std::filesystem::exists(project));
+        CHECK(editor_test::read_text_file(moved) == kept);
+    }
+
     TEST_CASE("regression - #379 the last script takes back only an unchanged generated project") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
