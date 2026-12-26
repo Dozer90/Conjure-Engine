@@ -286,9 +286,11 @@ Headless, `--exec`, and `--export` sessions do not start automatic builds by def
 doesn't hold up Play for a build. It lets commands attach a class by name without executing its code.
 
 `section(hash, storedName)` says what the Inspector shows for a script entry: its state, name, note, tooltip and last
-known file. It reads the sources and the notes of the last loaded build, so it works without .NET. The Console's
-Missing Script warning uses it, in headless sessions too. The rules are in [Script
-sections](workspace-ui.md#script-sections).
+known file. It uses the sources and the notes of the last loaded build, so it works without .NET. While the list of
+scripts has not been read again after a change, it calls no class missing. The headless null host reads the list when
+`section` is called, so a client can write and attach a script and ask at once. Any other editor reads it at its next
+look, about a second later. The Console's Missing Script warning uses `section` too, also in headless sessions. The
+rules are in [Script sections](workspace-ui.md#script-sections).
 
 ## The command model
 

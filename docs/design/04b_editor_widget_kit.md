@@ -2403,7 +2403,7 @@ the two rows with a build error. The tooltip has the full explanation.
 | No .NET runtime | Scripts can't run: / no .NET found | Install the .NET 10 SDK and start Conjure again. |
 | Compiling | Compiling scripts... | |
 | Error in this file | Swing.cs has an error | The note and the first error of the file |
-| Error elsewhere and the class is not loaded | Not compiled: / Door.cs has an error | The note and the first error |
+| Error elsewhere and the class is not loaded, or no script declares it | Not compiled: / Door.cs has an error, or The build failed. | The note and the first error |
 | Source left out | Left out by Game.csproj, or In a bin or obj folder: / not compiled, or The name must end in .cs | File path |
 | Compiled but unusable | Can't be used as a script | Swing.cs was compiled, but Game.Swing must derive from ScriptBehaviour, not be abstract or generic, and have a public constructor without parameters. |
 | Not loaded for another reason | Not compiled yet | Use Assets > Compile scripts. |

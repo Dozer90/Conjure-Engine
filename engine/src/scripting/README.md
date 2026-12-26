@@ -201,7 +201,7 @@ references. Neither the archive nor an earlier spawn shares the new set.
 
 An entry keeps its class's full name in `script_entry::className`: from the JSON's `"class"` when it fits the `"hash"`,
 or from `add_script`'s form that takes a name. `"class"` is written from it while the class is not loaded, and the
-missing-class warning names it.
+missing-class warning names it, with the first object that has it.
 
 A saved script entry may carry `"entityFields"`: the sorted names of the top-level fields that hold packed entity ids
 and that no loaded class describes (`script_entry::entityFields`), or that hold a real id, neither null nor

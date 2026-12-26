@@ -222,7 +222,9 @@ From the top:
 
 Right-click a component's header for **Remove** (every component except Transform) and **Copy as JSON**, which copies
 the component's values as text. A script's menu also has **Open script**, which opens its file in the program your system
-uses for `.cs` files, and **Show in folder**. A double-click on the script's name opens the file too.
+uses for `.cs` files, and **Show in folder**. A double-click on the script's name opens the file too. A section titled
+**Missing Script** has lost its script, and its two buttons help you get it back or take it off
+([Missing Script](first-csharp-script.md#missing-script)).
 
 <!-- screenshot: editor-tour/inspector-add-component: the Add component list open under its button, "light" typed in Filter components; feature_test sample project with scenes/feature_test.scene.json open, Helmet selected, editing; Midnight theme, 100 % scale -->
 ![The Add component list, filtered to light](images/editor-tour/inspector-add-component.jxl)

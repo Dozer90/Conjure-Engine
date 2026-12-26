@@ -610,18 +610,27 @@ found** while `editor_context::can_run_scripts` is false. `script_build::section
 
 **Missing Script.** When no script in the assets declares the class of an entry, the section is titled **Missing
 Script** with the lost class as its tag. Moving or renaming a file within the assets loses nothing, since the class name
-is the link. The editor waits before it calls a class missing: while a build runs or has failed, while a script cannot
-be read to its end, and until the build after an added or changed script is loaded. A class that only the compiler
-found, such as a generated one, is not called missing.
+is the link. The editor waits until it can be sure:
+
+- After a change it reads the list of scripts again first.
+- While a build runs, and after an added or changed script until its build is loaded, the class may still turn up.
+- A script that cannot be read to its end may hold the class. A file whose `#if` branches leave different namespaces or
+  types counts as such. A current, loaded build without the class settles it all the same.
+- After a failed build the section shows the error instead. But if scripts were only deleted since the last loaded
+  build, it is titled **Missing Script**: the build may have failed because another script uses the lost class, and
+  **Locate** repairs that.
+
+A class that only the compiler found, such as a generated one, is not called missing.
 
 The section has a fold key of its own, so it opens even if the script's section was folded. **Locate** and **Remove**
 sit above the stored values, which are disabled. Both buttons are disabled during Play.
 
 - **Locate** opens a file picker for C# files, or lists the project's script classes in **Which script?** when the
   system has no picker. The same dialog asks which class is meant when the file has several. A file outside the assets
-  is copied into them after a question. A file in the old `scripts/` folder of the project brings up the move question
-  instead. Then every object of the open scene with the missing class gets the chosen one and keeps its values, and the
-  scripts are compiled. One Undo takes back the change and the copy.
+  is copied into them after a question, or refused at once when a file of that name is already there. A file in the old
+  `scripts/` folder of the project brings up the move question instead, if there is something to move. Then every object
+  of the open scene with the missing class gets the chosen one, and the scripts are compiled. Only the class name and
+  its hash change, never the fields. One Undo takes back the change and the copy.
 - **Remove** takes this entry alone, even if the object has the same class twice, and the component with its last entry.
 
 On a prefab instance both buttons change the scene, and Apply takes the change to the prefab. Over the protocol, use

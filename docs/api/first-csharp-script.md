@@ -664,7 +664,10 @@ Fix the code and choose **Compile scripts**, or stop and press Play again: both 
 An entity knows its script by the name of the class, such as `Game.Mover`. When no script under `assets/` declares that
 class any more, the script's section in the Inspector is titled **Missing Script**, with a warning icon and the name of
 the lost class. That happens after you delete the file, move it out of `assets/`, or rename the class or its namespace.
-A script that only has an error, or is not compiled yet, is not missing.
+A script that only has an error, or is not compiled yet, is not missing. The editor makes sure first: after a rename,
+the title changes once your scripts are compiled.
+
+<!-- screenshot: first-csharp-script/missing-script: the Inspector's Missing Script section alone, tagged Game.Mover, with the Locate and Remove buttons side by side above the greyed values Speed and Turn speed; assets/scripts/Mover.cs holding the steering example of this page, compiled and attached to Player, then the file deleted and the build after it finished, Player selected, editing; Midnight theme, 100 % scale -->
 
 Nothing is lost: the section still shows the values you set, greyed, and they stay in your scene. The Console names each
 lost class once:
@@ -678,10 +681,15 @@ Two buttons stand directly beneath the title:
 - **Locate** asks you for the script's file.
     - A file under `assets/` is taken as it is. When it holds several scripts, **Which script?** lets you choose.
     - For a file from anywhere else the editor asks **Copy this script into the project?** **Copy** puts a copy into
-      `assets/` and leaves the original where it is. It never overwrites a file.
+      `assets/` and leaves the original where it is. If a file of that name is there already, the editor says so and
+      copies nothing.
+    - For a file in the `scripts` folder of [an older project](#moving-an-older-project), the editor asks to move those
+      scripts instead.
     - If the class has a new name, every entity in the open scene that lost the old one gets the new one. Their values
       stay, and those that fit the new fields are used.
 - **Remove** takes this one script off this entity, with its values.
+
+After you delete a script, others that use its class no longer compile. Both buttons still work then.
 
 Each is one step for **Undo**, which also takes a copied file away again. Both change the open scene only: open your
 other scenes and do the same there. On an instance of a prefab, choose **Apply** afterwards to change the prefab too.
@@ -694,7 +702,7 @@ section shows your script again.
 
 | What you see | Why | What to do |
 |---|---|---|
-| Nothing moves, and the Console warns that `script class 'Game.Mover' is not in the loaded assembly`, with your class's name | No file under `assets/` holds the class any more, or it was renamed. | Use **Locate** in the script's section ([Missing Script](#missing-script)). |
+| Nothing moves, and the Console warns `On 'Player', script class 'Game.Mover' is not in the loaded assembly`, with the names of your entity and class | No file under `assets/` holds the class any more, or it was renamed. | Use **Locate** in the script's section ([Missing Script](#missing-script)). |
 | The script's section is titled **Missing Script** | No script under `assets/` declares its class. | Use **Locate** or **Remove** ([Missing Script](#missing-script)). |
 | The script's section says **Not compiled yet** | No build holds the script so far. | Choose **Assets** > **Compile scripts**. |
 | The script's section says that a file **has an error** | That file does not compile. | Rest the pointer on the note to read the first error, fix it and save. |
@@ -722,6 +730,8 @@ section shows your script again.
 
 Older versions of Conjure kept the scripts in a `scripts` folder beside `assets`. When you open such a project, the
 editor asks **Move the scripts into assets?** and lists the files.
+
+<!-- screenshot: first-csharp-script/move-scripts: the Move the scripts into assets? dialog naming the scripts Door.cs and Swing.cs, with the buttons Move to assets/scripts and Not now; a project whose folder holds scripts/Door.cs, scripts/Swing.cs and scripts/Game.csproj beside assets, just opened; Midnight theme, 100 % scale -->
 
 - **Move to assets/scripts** moves every script into `assets/scripts`, with its subfolders, and compiles them.
   `Game.csproj` moves to the project's folder, with your packages and settings. **Undo** takes the move back.

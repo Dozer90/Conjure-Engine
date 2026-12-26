@@ -394,7 +394,9 @@ export goes on, and the object ships without that script. Open the named scene o
 changes only the open scene.
 
 The export reads the C# sources and `.conjure/scripts/classes.json` for this and runs no game code. When a script cannot
-be read to its end, it gives no such warnings. A class only the compiler found is not reported.
+be read to its end, it gives no such warnings. If the last known file of a class has changed since the last build in the
+editor, the warning waits until the export has built the project's scripts, and comes only if that build succeeds. A
+class only the compiler found is not reported.
 
 ### The game UI in an export
 

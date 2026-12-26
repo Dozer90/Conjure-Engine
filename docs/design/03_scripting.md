@@ -398,7 +398,7 @@ Scene load in play mode and `enter_play()` push one pending create per entry.
 `ENTRY_STARTED`), then **one** `create_instances` call. Managed per request: `Factory()`, set
 `Entity`/`Slot`, `ApplyFields`, insert into phase lists for overridden callbacks only, `OnCreate` under the
 guard, queue `OnStart` unless `ALREADY_STARTED`. Native stores `out_slot` and the reverse map entry. Missing
-class -> `ENTRY_CLASS_MISSING`, JSON kept, warning once per class.
+class -> `ENTRY_CLASS_MISSING`, JSON kept, one warning per class with the name of the first object.
 
 `Prefab.Instantiate` / `Entity.Create` from C# return a live entity immediately (structural change applied
 directly, D10/3.2); their scripts are created in the `flush_pending` of the current phase, so `OnCreate` runs
@@ -683,7 +683,8 @@ The list keeps excluded sources so callers can explain omissions.
 `conjure/engine/script_source.h` reads the classes those files declare without compiling them. `read_source` scans one
 text, `read_project_source` a listed script, and `find_script_classes` marks the classes that derive from
 `ScriptBehaviour`. `source_file::isComplete` is false for a file that cannot be read, has changed since the asset scan
-or ends inside a comment, string or scope. The editor's script commands, the Inspector and the export share this reader
+or ends inside a comment, string or scope. It is false too when the branches of an `#if` leave different namespaces or
+enclosing types. The editor's script commands, the Inspector and the export share this reader
 (04_editor.md 3.2).
 
 The editor runs the build in the project root with `--artifacts-path .conjure/scripts` and a relative
@@ -1057,7 +1058,7 @@ and exit, and trigger enter and exit.
 | .NET runtime found, but it does not start | `initialise` fails; the editor keeps the `script_runtime`, which stays `DISABLED`, and entries keep their JSON with slot -1. One WARN with the error, again in the Console without it. With `scripting.required` the start fails with `SCRIPT_RUNTIME_INIT_FAILED`. |
 | ABI size/version/hash mismatch (stale `Conjure.Managed.dll`) | `ABI_MISMATCH` logged with both hashes; runtime `DISABLED`. |
 | Managed load fails | `ASSEMBLY_LOAD_FAILED` leaves the previous assembly running. The editor checks for the file and a current build before `script.reload` (04_editor.md 3.2). |
-| Class absent from the active registry at creation | The runtime sets `script_entry_flags::CLASS_MISSING` and keeps the JSON. It warns once per class unless a null host has no assembly. A later load can restore the class. |
+| Class absent from the active registry at creation | The runtime sets `script_entry_flags::CLASS_MISSING` and keeps the JSON. It warns once per class and names the first object that has it, unless a null host has no assembly. A later load can restore the class. |
 | Field JSON unknown / type mismatch / blob corrupt | Default value, WARN naming entity, class, field; `FIELD_BLOB_INVALID` creates the instance with defaults. |
 | Exception in a callback | Logged with stack via `log_write(ERROR)`; third consecutive fault of that callback disables it (`script_mark_faulted` -> `ENTRY_FAULTED`, inspector badge). A success resets the counter. |
 | Exception in `OnCreate` | Instance kept (so `OnDestroy` symmetry holds) and all callbacks disabled. |

@@ -577,7 +577,8 @@ guid answers `INVALID_ARGS`, and a guid no entity carries answers `ENTITY_NOT_FO
 ### Repairing a missing script
 
 `script.relink {from, to}` gives every entry of the class `from` in the open scene the class `to`. Both are full class
-names. Each entry keeps its values, and the new class uses those that fit its fields.
+names. The command writes the class name and its hash and leaves the fields alone, so each entry keeps its values. The
+new class uses those that fit its fields.
 
 ```json
 -> {"id":32,"cmd":"script.relink","args":{"from":"Game.Swing","to":"Game.Swinger"}}

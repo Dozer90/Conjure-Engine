@@ -1089,7 +1089,8 @@ asset paths, scripts reached through directory links, and source links that leav
    the pack. For each entry of a missing class it warns with the class, the object and the file. The decision is the
    Inspector's (04_editor.md 3.2), made from the sources and `classes.json`. When a script cannot be read to its end
    there are no such warnings. A class that is loaded or listed in `classes.json` gets one only if `classes.json`
-   names its file and that file is gone or unchanged.
+   names its file. If that file has changed since, the warning waits until step 3 has built the scripts of the assets
+   and checked them. Without such a build it is not given.
 3. With scripting enabled and `publishManaged` set, publish the bootstrap or copy the prebuilt SDK into
    `<dir>/managed`. Without either input, warn and skip publication. If a scripts project was selected, build
    it in Release against the staged or installed SDK. For the root `Game.csproj`, write it if missing and use
