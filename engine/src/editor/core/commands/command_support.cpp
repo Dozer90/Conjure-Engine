@@ -1098,6 +1098,17 @@ namespace conjure::editor::support {
             );
         }
 
+        [[nodiscard]] core::result<engine::project> parse_project_settings(
+          const engine::project &project,
+          const core::json::value &settings
+        ) {
+            return engine::project::parse(
+              core::json::document::from_value(settings).to_string(),
+              project.root_directory(),
+              engine::project_parse_warnings::QUIET
+            );
+        }
+
         // Overlay the original members, including nulls. A JSON merge patch would erase those nulls.
         // At the root the project has already collected unknown keys under extensions and migrated
         // legacy rendering settings. Do not restore the old spellings of either.
@@ -1206,8 +1217,15 @@ namespace conjure::editor::support {
                 return project_write_refused(project_setting_label(normalized.root(), opened.root()));
             }
             if (replace && patch.is_object() && reading != normalized) {
+                // Arrays are compared as a unit. Supply the same defaults on both sides
+                // while checking that a replacement keeps the group's unknown members.
+                const auto parsed = parse_project_settings(project, patch);
+                if (!parsed.has_value()) {
+                    return core::make_error(protocol_error_code::INVALID_ARGS, parsed.get_error().message());
+                }
+                const auto retained = project_settings_for_comparison(parsed.value(), patch);
                 const auto rawConflict = setting_conflict(
-                  normalized.root(), reading.root(), reading.root(), {}, patch
+                  normalized.root(), reading.root(), reading.root(), {}, retained.root()
                 );
                 if (!rawConflict.empty()) {
                     return project_write_refused(rawConflict);
@@ -1235,15 +1253,8 @@ namespace conjure::editor::support {
       const core::json::value &opposite,
       core::json::document &args
     ) {
-        const auto normalize = [&project](const core::json::value &settings) {
-            return engine::project::parse(
-              core::json::document::from_value(settings).to_string(),
-              project.root_directory(),
-              engine::project_parse_warnings::QUIET
-            );
-        };
-        const auto expected = normalize(opposite["settings"]);
-        const auto target = normalize(args.root()["settings"]);
+        const auto expected = parse_project_settings(project, opposite["settings"]);
+        const auto target = parse_project_settings(project, args.root()["settings"]);
         auto live = read_project_settings(project, {}, true, true);
         if (!live.has_value()) {
             return live.get_error();
