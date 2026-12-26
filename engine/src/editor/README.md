@@ -35,8 +35,9 @@ core/commands/commands_project  project.create writes an optional Simple or Empt
                        before project.json. Both New forms choose Simple by default when supported and call
                        project.open separately through the existing trust and unsaved changes flow.
 core/commands/starting_objects  entity.create expands a kind once, including the active main camera decision.
-                       Entity, Hierarchy and Scene share this list. Scene captures the snapped release position
-                       and lifts solids and sprites half a metre so their lowest point meets the surface.
+                       Entity and the scene row put roots on the ground. Scene keeps the snapped point in
+                       2D and over empty sky. On a 3D surface or the ground, solids and sprites stand on
+                       it and point and spot lights hang two metres above it. Children start at local zero.
 core/component_access  component JSON in protocol form (entity refs as guid strings, aliases, suffix lookup); refuses
                        raw changes the scene would not see (parent, children, prefab marker writes, removing the
                        guid) and routes guid, name, layer and disabled through the scene (code sweep F087).

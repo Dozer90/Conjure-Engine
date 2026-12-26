@@ -323,15 +323,18 @@ namespace conjure::editor::ui::entity_menu {
         return create_and_select(context, create_args(parent, position));
     }
 
-    bool draw_kinds(editor_context &context, core::uuid parent, std::optional<math::vec3> surface) {
+    bool draw_kinds(editor_context &context, core::uuid parent, std::optional<math::vec3> position, bool lift) {
         bool created = false;
         const auto drawItem = [&](const editor::support::starting_object &object) {
             if (kit::menu_item(object.name, {.label = object.name, .enabled = object.unavailable.empty()})) {
                 auto args = core::json::object({{"kind", object.kind}});
-                if (surface.has_value()) {
-                    const auto point = *surface + math::vec3(0.0f, object.lift, 0.0f);
+                if (position.has_value() || parent.is_null()) {
+                    auto point = position.value_or(math::vec3(0.0f));
+                    if (lift) {
+                        point.y += object.lift;
+                    }
                     args.set("position", editor::support::vec3_json(point));
-                } else if (!parent.is_null()) {
+                } else {
                     args.set("parent", parent.to_string());
                 }
                 created = create_and_select(context, std::move(args));
@@ -429,7 +432,7 @@ namespace conjure::editor::ui::entity_menu {
         support::fire_command(context, "entity.destroy_many", core::json::object({{"entities", guids}}));
     }
 
-    menu_result draw(editor_context &context, core::uuid target, std::optional<math::vec3> surface) {
+    menu_result draw(editor_context &context, core::uuid target, std::optional<math::vec3> position, bool lift) {
         const auto &scene = context.scene();
         const ecs::entity entity = scene.find_guid(target);
         if (entity.is_null() || !scene.contains(entity)) {
@@ -447,7 +450,7 @@ namespace conjure::editor::ui::entity_menu {
                 if (kit::menu_item("create_child", {.label = "Child"})) {
                     result.created = create(context, target);
                 }
-                if (draw_kinds(context, target, surface)) {
+                if (draw_kinds(context, target, position, lift)) {
                     result.created = true;
                 }
             }

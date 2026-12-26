@@ -24,15 +24,18 @@ namespace conjure::editor::ui::entity_menu {
         bool created = false;
     };
 
-    // With a Scene view hit the new kind is a root standing there. Else it starts at its parent's origin.
+    // Scene positions make roots. Lift only on a 3D surface or ground. Without a position,
+    // roots stand at the world origin and children start at their parent's origin.
     [[nodiscard]] bool draw_kinds(
       editor_context &context,
       core::uuid parent = {},
-      std::optional<math::vec3> surface = std::nullopt
+      std::optional<math::vec3> position = std::nullopt,
+      bool lift = true
     );
     [[nodiscard]] menu_result draw(
       editor_context &context,
       core::uuid target,
-      std::optional<math::vec3> surface = std::nullopt
+      std::optional<math::vec3> position = std::nullopt,
+      bool lift = true
     );
 }

@@ -38,7 +38,7 @@ namespace conjure::editor::support {
     inline constexpr std::string_view NEEDS_AUDIO = "Requires audio.";
 #endif
 
-    // The menu order and the height of the origin above the lowest visible point, in metres.
+    // Menu order and the lift above a supporting surface in metres, including clearance for lights.
     inline constexpr std::array STARTING_OBJECTS = {
         starting_object{"cube", "Cube", "Shape", 0.5f, NEEDS_SHAPES},
         starting_object{"sphere", "Sphere", "Shape", 0.5f, NEEDS_SHAPES},
@@ -46,8 +46,8 @@ namespace conjure::editor::support {
         starting_object{"cylinder", "Cylinder", "Shape", 0.5f, NEEDS_SHAPES},
         starting_object{"capsule", "Capsule", "Shape", 0.5f, NEEDS_SHAPES},
         starting_object{"directional", "Directional", "Light", 0.0f, NEEDS_RENDERER},
-        starting_object{"point", "Point", "Light", 0.0f, NEEDS_RENDERER},
-        starting_object{"spot", "Spot", "Light", 0.0f, NEEDS_RENDERER},
+        starting_object{"point", "Point", "Light", 2.0f, NEEDS_RENDERER},
+        starting_object{"spot", "Spot", "Light", 2.0f, NEEDS_RENDERER},
         starting_object{"camera", "Camera", {}, 0.0f, NEEDS_RENDERER},
         starting_object{"sprite", "Sprite", {}, 0.5f, NEEDS_RENDERER},
         starting_object{"sound", "Sound", {}, 0.0f, NEEDS_AUDIO},

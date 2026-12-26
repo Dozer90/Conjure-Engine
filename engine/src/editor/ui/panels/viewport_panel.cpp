@@ -464,24 +464,29 @@ namespace conjure::editor::ui {
             return kit::rect::at(axis.tip - math::vec2(layout.ball * 0.5f), math::vec2(layout.ball));
         }
 
+        struct placement {
+            math::vec3 point = math::vec3(0.0f);
+            bool supported = false;
+        };
+
         /// <summary>
         /// Pick before inserting the new object. A ray starts on the near plane, and the far plane limits
         /// forward depth, not the length of an off-centre ray. Empty sky lands at the orbit target's depth.
         /// </summary>
-        [[nodiscard]] math::vec3 drop_position(editor_context &context, const math::vec2 &uv, bool twoD) {
+        [[nodiscard]] placement drop_position(editor_context &context, const math::vec2 &uv, bool twoD) {
             const auto &camera = context.camera();
             const math::ray ray = camera.screen_ray(uv, context.viewport_aspect());
             const math::vec3 forward = camera.forward();
             const auto orbit = ray_plane_point(ray, camera.target(), forward).value_or(camera.target());
             if (twoD || !context.has_scene()) {
-                return orbit;
+                return {orbit, false};
             }
             pick_context options = {};
             options.scene = &context.scene();
             options.jobs = context.engine_context().jobs;
             const f32 along = glm::dot(ray.direction, forward);
             if (!(along > 0.0f)) {
-                return orbit;
+                return {orbit, false};
             }
             options.maxDistance = (camera.far_plane() - camera.near_plane()) / along;
             auto candidates = gather_pick_candidates(*options.scene);
@@ -509,22 +514,23 @@ namespace conjure::editor::ui {
 #endif
             const auto surface = pick(ray, candidates, pick_mode::MESH, options);
             if (surface.hit && surface.distance > 0.0f) {
-                return surface.point;
+                return {surface.point, true};
             }
             const auto ground = ray_plane_point(ray, math::vec3(0.0f), math::vec3(0.0f, 1.0f, 0.0f));
             if (ground.has_value() && glm::dot(*ground - camera.position(), forward) <= camera.far_plane()) {
-                return *ground;
+                return {*ground, true};
             }
-            return orbit;
+            return {orbit, false};
         }
 
-        [[nodiscard]] math::vec3 placement_position(
+        [[nodiscard]] placement placement_position(
           editor_context &context,
           const math::vec2 &uv,
           bool twoD,
           const gizmo_controller &gizmo
         ) {
-            math::vec3 position = drop_position(context, uv, twoD);
+            auto result = drop_position(context, uv, twoD);
+            auto &position = result.point;
             const f32 step = gizmo.snap_translate();
             if (gizmo.snap_enabled() && step > 0.0f && std::isfinite(step)) {
                 // Snap in the grid plane to preserve the surface height in 3D and the prefab depth in 2D.
@@ -532,7 +538,7 @@ namespace conjure::editor::ui {
                 position.x = std::round(position.x / step) * step;
                 secondAxis = std::round(secondAxis / step) * step;
             }
-            return position;
+            return result;
         }
 
         [[nodiscard]] core::json::document vec3_json(const math::vec3 &value) {
@@ -1054,7 +1060,7 @@ namespace conjure::editor::ui {
                 kit::focus_window();        // from Assets, whose Del would delete the file just dropped
                 const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
                 const auto position = placement_position(context, (*mouse - picture.min) / mRectSize, twoD, mGizmo);
-                place_asset(context, *asset, {.position = position, .keepDepth = twoD});
+                place_asset(context, *asset, {.position = position.point, .keepDepth = twoD});
             }
         }
 
@@ -1888,7 +1894,9 @@ namespace conjure::editor::ui {
             if (hit.has_value()) {
                 mMenuTarget = *hit;
                 const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
-                mMenuPosition = placement_position(context, uv, twoD, mGizmo);
+                const auto location = placement_position(context, uv, twoD, mGizmo);
+                mMenuPosition = location.point;
+                mMenuSupported = location.supported;
                 if (!hit->is_null() && !context.selection().contains(*hit)) {
                     context.selection().set(std::array{*hit});
                     context.selection().rebuild(context.scene());
@@ -1910,11 +1918,11 @@ namespace conjure::editor::ui {
             if (kit::menu_item("create_empty", {.label = "Create empty"})) {
                 mRequestReveal = entity_menu::create(context, {}, mMenuPosition);
             }
-            if (entity_menu::draw_kinds(context, {}, mMenuPosition)) {
+            if (entity_menu::draw_kinds(context, {}, mMenuPosition, mMenuSupported)) {
                 mRequestReveal = true;
             }
         } else {
-            const auto result = entity_menu::draw(context, mMenuTarget, mMenuPosition);
+            const auto result = entity_menu::draw(context, mMenuTarget, mMenuPosition, mMenuSupported);
             mRequestRename = result.rename;
             mRequestReveal = result.created;
         }
