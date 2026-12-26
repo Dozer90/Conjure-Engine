@@ -2111,6 +2111,7 @@ nav:
               - "viewport_panel.h":
                   - handbook/editor/editor/ui/panels/viewport-panel.md
                   - "ui::viewport_panel": handbook/editor/editor/ui/panels/viewport-panel/ui-viewport-panel.md
+                  - "ui::viewport_panel::right_press": handbook/editor/editor/ui/panels/viewport-panel/ui-viewport-panel-right-press.md
               - "widget_gallery_panel.h":
                   - handbook/editor/editor/ui/panels/widget-gallery-panel.md
                   - "ui::widget_gallery_panel": handbook/editor/editor/ui/panels/widget-gallery-panel/ui-widget-gallery-panel.md
