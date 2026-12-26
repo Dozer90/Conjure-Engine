@@ -13,7 +13,11 @@ kind: header
 
 <p>The editor viewport camera: lives in core so <code>view.pick</code>, <code>view.set_camera</code> and <code>view.focus</code> work headless. An orbit camera (position, target, up) with perspective or orthographic projection; the reverse-Z convention of the renderer is used for the projection matrix so gizmos and picking agree with what the renderer draws.</p>
 
+## Structs
 
+| File | Description |
+|---|---|
+| [`editor_camera::flight`](editor-camera/editor-camera-flight.md) | One frame of Scene navigation. Look is in radians (right and up positive), axes are right, world up and forward. Speed is in metres per second before the temporary boost. |
 
 ## Classes
 
@@ -82,7 +86,6 @@ kind: header
 <a id="extension-points"></a>
 <a id="functions"></a>
 <a id="internals-and-algorithms"></a>
-<a id="structs"></a>
 <a id="structs-and-types"></a>
 <a id="tests"></a>
 <a id="threading-model"></a>

@@ -88,7 +88,8 @@ class CONJURE_API gizmo_controller
 <div class="function-declaration" id="function-draw-1"><pre><code><span class="k">bool</span> draw(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;rectMin,
-    <span class="k">const</span> <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;rectSize);</code></pre></div>
+    <span class="k">const</span> <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;rectSize,
+    <span class="k">bool</span> navigating = false);</code></pre></div>
 
 <p>Draws the gizmo for the current selection inside the viewport rectangle and applies the user&#x27;s manipulation. Call once per frame between <code>ImGui::Begin</code> and End of the viewport window. Returns <code>true</code> in a frame that moved the selection (ImGuizmo reported a manipulation, or a drag&#x27;s delta was applied). While <code>SELECT</code> is the active operation it draws nothing, reports no hover and starts no drag; a drag begun with another tool before <code>SELECT</code> was chosen finishes with that tool.</p>
 

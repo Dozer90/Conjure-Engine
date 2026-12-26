@@ -59,6 +59,7 @@ class CONJURE_API hierarchy_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mLastPrimary</code></td><td><code class="signature"><a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMenuAnchor</code></td><td><code class="signature"><a href="../../../kit/layout/kit-rect.html">kit::rect</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMenuGuid</code></td><td><code class="signature"><a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mMenuMoment</code></td><td><code class="signature"><a href="../../../protocol/protocol-message/scene-moment.html">scene_moment</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMenuOnScene</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Rename<wbr>Buffer</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Rename<wbr>Rebuild</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -219,6 +220,17 @@ class CONJURE_API hierarchy_panel final : public editor_panel
 #### `renamed_row` {#function-renamed-row}
 
 <div class="function-declaration" id="function-renamed-row-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-usize">usize</a> renamed_row();</code></pre></div>
+
+#### `reveal_created` {#function-reveal-created}
+
+<div class="function-declaration" id="function-reveal-created-1"><pre><code><span class="k">void</span> reveal_created(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `reveal_rows` {#function-reveal-rows}
+
+<div class="function-declaration" id="function-reveal-rows-1"><pre><code><span class="k">void</span> reveal_rows(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../../../engine/ecs/entity/entity.html">ecs::entity</a> rename = {});</code></pre></div>
 
 #### `select_range` {#function-select-range}
 

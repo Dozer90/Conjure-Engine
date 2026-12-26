@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/kit/input.h` |
 | C++ guides | [The editor](../guides/index.md), [The widget kit](../guides/widget-kit.md) |
 
-<p>The pointer and the keyboard as the current ImGui frame sees them, for the surfaces that read more than a <code><a href="widget/kit-widget-scope.html">widget_scope</a></code> reports: a picture that orbits, pans and zooms a camera under a drag or the wheel, picks with a modifier held, and takes single-key tools while the pointer is over it (the Scene view). A <code><a href="widget/kit-widget-scope.html">widget_scope</a></code> still decides who has the pointer (hovered, held, pressed); these say what the pointer and the keys did. Read-only but for <code>focus_window()</code> and <code>leave_input_to_engine()</code>, which gives the next frame&#x27;s events to the engine: nothing here claims a key, an item or a route (<code>kit::shortcut</code> does that).</p>
+<p>The pointer and the keyboard as the current ImGui frame sees them, for the surfaces that read more than a <code><a href="widget/kit-widget-scope.html">widget_scope</a></code> reports: a picture that orbits, pans and zooms a camera under a drag or the wheel, picks with a modifier held, and takes single-key tools while the pointer is over it (the Scene view). A <code><a href="widget/kit-widget-scope.html">widget_scope</a></code> still decides who has the pointer (hovered, held, pressed); these say what the pointer and the keys did. <code>focus_window()</code>, <code>capture_input()</code> and <code>leave_input_to_engine()</code> decide which panel or game gets input: nothing here claims a key, an item or a route (<code>kit::shortcut</code> does that).</p>
 
 ## Enumerations
 
@@ -37,6 +37,24 @@ A mouse button.
 
 <p>True in the frame the application lost the keyboard to another one: every key and button counts as released then, which ends a drag that should be given up instead. False without a context.</p>
 
+#### `kit::capture_input` {#function-kit-capture-input}
+
+<div class="function-declaration" id="function-kit-capture-input-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> capture_input();</code></pre></div>
+
+<p>Keep keys and both wheel axes with the drag while it owns the pointer.</p>
+
+#### `kit::claim_alt_drag` {#function-kit-claim-alt-drag}
+
+<div class="function-declaration" id="function-kit-claim-alt-drag-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> claim_alt_drag();</code></pre></div>
+
+<p>Consume Alt as part of a drag so its release does not activate the menu bar.</p>
+
+#### `kit::finish_text_input` {#function-kit-finish-text-input}
+
+<div class="function-declaration" id="function-kit-finish-text-input-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> finish_text_input();</code></pre></div>
+
+<p>Yield the active text edit to a pointer press in a different panel.</p>
+
 #### `kit::focus_window` {#function-kit-focus-window}
 
 <div class="function-declaration" id="function-kit-focus-window-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> focus_window() <span class="k">noexcept</span>;</code></pre></div>
@@ -49,6 +67,12 @@ A mouse button.
 
 <p>True while an ImGui frame is open on the current context (NewFrame has run and Render or EndFrame has not) and its font atlas is built: the only time a surface may draw, since drawing outside it corrupts ImGui&#x27;s state. False without a context.</p>
 
+#### `kit::frame_seconds` {#function-kit-frame-seconds}
+
+<div class="function-declaration" id="function-kit-frame-seconds-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a> frame_seconds() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The UI frame&#x27;s duration in real seconds, independent of play speed. Zero without a context.</p>
+
 #### `kit::framebuffer_scale` {#function-kit-framebuffer-scale}
 
 <div class="function-declaration" id="function-kit-framebuffer-scale-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> framebuffer_scale() <span class="k">noexcept</span>;</code></pre></div>
@@ -60,6 +84,12 @@ A mouse button.
 <div class="function-declaration" id="function-kit-key-chord-pressed-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> key_chord_pressed( <a href="../../../engine/platform/key.html#symbol-key">platform::key</a> key, <a href="../../../engine/platform/key.html#symbol-key-modifier-flags">platform::key_modifier_flags</a> modifiers = platform::key_modifier_flags::NONE ) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True in the frame the key went down with exactly these modifiers held (<code>CAPS_LOCK</code> and <code>NUM_LOCK</code> are ignored), never at the repeat rate: a single-key tool (W, E, R) that a modifier turns into someone else&#x27;s shortcut. No route is claimed or honoured. False for a key ImGui has none for and without a context.</p>
+
+#### `kit::key_down` {#function-kit-key-down}
+
+<div class="function-declaration" id="function-kit-key-down-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> key_down(<a href="../../../engine/platform/key.html#symbol-key">platform::key</a> key) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True on every frame while the key is held, independent of key repeat.</p>
 
 #### `kit::key_pressed` {#function-kit-key-pressed}
 
@@ -127,6 +157,12 @@ A mouse button.
 
 <p>The vertical wheel this frame, in notches (positive away from the user); zero without a context.</p>
 
+#### `kit::restore_pointer` {#function-kit-restore-pointer}
+
+<div class="function-declaration" id="function-kit-restore-pointer-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> restore_pointer(<a href="../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> position);</code></pre></div>
+
+<p>Queue the visible pointer after the platform releases a relative mouse lock.</p>
+
 #### `kit::text_input_active` {#function-kit-text-input-active}
 
 <div class="function-declaration" id="function-kit-text-input-active-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> text_input_active() <span class="k">noexcept</span>;</code></pre></div>
@@ -150,6 +186,12 @@ A mouse button.
 <div class="function-declaration" id="function-kit-window-hovered-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> window_hovered() <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True while the pointer is over the current window, or a window inside it, and nothing (a popup, a drag of another item) keeps the hover from it; <code>false</code> outside a window.</p>
+
+#### `kit::window_hovered_for_context_press` {#function-kit-window-hovered-for-context-press}
+
+<div class="function-declaration" id="function-kit-window-hovered-for-context-press-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> window_hovered_for_context_press() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True over the current window even when a non-modal menu blocks hover. A surface can recognize the press that dismisses the menu before a drag leaves the window. False over the menu itself, a child or another window, while a modal is open or another item blocks hover, and outside a window.</p>
 
 #### `kit::window_takes_drop` {#function-kit-window-takes-drop}
 
