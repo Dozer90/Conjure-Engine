@@ -578,6 +578,11 @@ namespace conjure::editor::support {
     void expire_undo_files(const command_outcome &outcome) noexcept;
 
     /// <summary>
+    /// A refusal shared by the Assets panel and asset.delete_folder, before interpreting a sub-asset separator.
+    /// </summary>
+    [[nodiscard]] std::string folder_delete_restriction(editor_context &context, std::string_view path);
+
+    /// <summary>
     /// Whether an undo or redo left the files of 'edit' as they were, because something else had changed them.
     /// </summary>
     [[nodiscard]] bool was_left_alone(const std::shared_ptr<asset_edit> &edit);
