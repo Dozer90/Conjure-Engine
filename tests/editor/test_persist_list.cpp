@@ -2634,4 +2634,80 @@ TEST_SUITE("editor/persist_list") {
             CHECK_FALSE(persist_covers(pin, other, "", ""));
         }
     }
+
+    TEST_CASE("regression - #439 reflected entity names containing tilde and slash stay distinct") {
+        editor_test::headless_editor editor = {};
+        const std::array<ecs::dynamic_field_desc, 2> fields = {
+            ecs::dynamic_field_desc{core::string_id::intern("a~1b"), core::reflect::type_id_of<ecs::entity>(), 0},
+            ecs::dynamic_field_desc{core::string_id::intern("a/b"), core::reflect::type_id_of<ecs::entity>(), 8},
+        };
+        ecs::dynamic_component_desc desc = {};
+        desc.name = core::string_id::intern("test.links");
+        desc.fields = fields;
+        desc.size = 16;
+        desc.alignment = 4;
+        auto *components = editor.context().engine_context().components;
+        REQUIRE(components != nullptr);
+        const auto registered = components->register_dynamic(desc);
+        CONJURE_REQUIRE_OK(registered);
+        const auto id = registered.value();
+        const auto holder = editor.create_entity("Holder");
+        const auto target = editor.create_entity("Target");
+        (void) editor.ok("component.add", args({{"entity", holder}, {"type", "test.links"}}));
+
+        // Read and write native values so a matching mistake in the protocol cannot mask the wrong link.
+        const auto write = [&](ecs::entity first, ecs::entity second) {
+            const std::array values = {first, second};
+            auto *data = editor.scene().world().get_raw(entity_of(editor, holder), id, true);
+            REQUIRE(data != nullptr);
+            std::memcpy(data, values.data(), desc.size);
+        };
+        const auto check = [&](ecs::entity first, ecs::entity second) {
+            const ecs::world &world = editor.scene().world();
+            const auto *data = world.get_raw(entity_of(editor, holder), id);
+            REQUIRE(data != nullptr);
+            std::array<ecs::entity, 2> values = {};
+            std::memcpy(values.data(), data, desc.size);
+            CHECK(values[0] == first);
+            CHECK(values[1] == second);
+        };
+
+        SUBCASE("Undo keeps the live reference and leaves the other slot empty") {
+            const auto live = entity_of(editor, target);
+            REQUIRE_FALSE(live.is_null());
+            write(live, ecs::NULL_ENTITY);
+            (void) editor.ok("entity.destroy", args({{"entity", holder}}));
+            (void) editor.ok("history.undo");
+            check(live, ecs::NULL_ENTITY);
+            (void) editor.ok("history.redo");
+            (void) editor.ok("history.undo");
+            check(live, ecs::NULL_ENTITY);
+        }
+        SUBCASE("Stop keeps both swapped links and Undo restores the original pair") {
+            const auto other = editor.create_entity("Other");
+            write(entity_of(editor, target), entity_of(editor, other));
+            (void) editor.ok("play.start");
+            write(entity_of(editor, other), entity_of(editor, target));
+            (void) pin(editor, args({{"entity", holder}, {"component", "test.links"}}));
+            const auto listed = editor.ok("play.persisted");
+            REQUIRE(listed.root()["entries"].size() == 1);
+            const auto entry = listed.root()["entries"][0];
+            CHECK(entry["before"]["a~1b"].as_string() == target);
+            CHECK(entry["before"]["a/b"].as_string() == other);
+            CHECK(entry["current"]["a~1b"].as_string() == other);
+            CHECK(entry["current"]["a/b"].as_string() == target);
+            const auto stopped = editor.ok("play.stop");
+            REQUIRE(stopped.root()["applied"].as_u64() == 1);
+            CHECK(stopped.root()["skipped"].size() == 0);
+            const auto left = entity_of(editor, target);
+            const auto right = entity_of(editor, other);
+            REQUIRE_FALSE(left.is_null());
+            REQUIRE_FALSE(right.is_null());
+            check(right, left);
+            (void) editor.ok("history.undo");
+            check(left, right);
+            (void) editor.ok("history.redo");
+            check(right, left);
+        }
+    }
 }
