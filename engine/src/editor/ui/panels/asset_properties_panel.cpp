@@ -9,7 +9,6 @@
 #include "editor/ui/panels/asset_tile.h"
 #include "editor/ui/panels/import_changes.h"
 #include "editor/ui/ui_common.h"
-#include "editor/ui/ui_forms.h"
 
 #include "conjure/editor/kit/kit.h"
 
@@ -108,7 +107,7 @@ namespace conjure::editor::ui {
                 return text;
             }
             if (value.is_bool()) {
-                return value.as_bool() ? "On" : "Off";
+                return value.as_bool() ? "on" : "off";
             }
             if (value.is_string()) {
                 return std::string(value.as_string());
@@ -349,6 +348,29 @@ namespace conjure::editor::ui {
             block.paint().image(texture, area);
         }
 
+        void property_notice(std::string_view text, kit::colour_token colour) {
+            const auto &kit = kit::require_kit();
+            const f32 width = std::max(1.0f, kit::available_width());
+            const f32 pad = kit.tokens().px(kit::metric::PAD_CONTROL);
+            const f32 room = std::max(1.0f, width - 2.0f * pad);
+            const f32 gap = 4.0f * kit.tokens().scale;
+            const f32 line = kit.metrics().measure(kit::type_role::BODY, "Ag").y;
+            std::vector<std::string_view> lines = {};
+            kit::detail::for_each_wrapped_line(text, room, kit.metrics(), kit::type_role::BODY,
+              [&](std::string_view part) { lines.push_back(part); });
+            const f32 height = static_cast<f32>(lines.size()) * line + 2.0f * gap;
+            const auto area = kit::rect::at(kit::layout_cursor(), math::vec2(width, height));
+            {
+                kit::widget_scope block("notice", area, PROPERTY_BLOCK);
+            }
+            const kit::layout_guard below;
+            f32 y = area.min.y + gap;
+            for (const auto part : lines) {
+                kit::label({part, kit::type_role::BODY, colour}, kit::rect::at({area.min.x + pad, y}, {room, line}));
+                y += line;
+            }
+        }
+
         [[nodiscard]] bool property_problem(std::string_view reason, bool retained, bool retry = true) {
             const auto &kit = kit::require_kit();
             const f32 scale = kit.tokens().scale;
@@ -395,6 +417,7 @@ namespace conjure::editor::ui {
         assets::asset_id id = {};
         bool locked = false;
         asset_pictures pictures{true};
+        assets::asset_id pictureSource = {};
         assets::asset_record requested = {};
         u64 requestedAttempt = 0;
         std::shared_ptr<property_read> read = {};
@@ -417,6 +440,24 @@ namespace conjure::editor::ui {
         assets::asset_id queued = {};
         bool reimport = false;
         bool announced = false;
+
+        void keep_picture(editor_context &context, assets::asset_id source) {
+            if (source != pictureSource || source.is_null()) {
+                pictures.clear(context);
+                pictureSource = source;
+            }
+        }
+
+        // Retain the edits themselves. Undo of a deletion can restore the same source and its waiting settings.
+        [[nodiscard]] std::vector<assets::asset_id> pending_files(editor_context &context) const {
+            const auto *database = context.asset_database();
+            auto files = changes.pending();
+            std::erase_if(files, [database](const auto &source) {
+                const auto file = database != nullptr ? database->find(source) : std::nullopt;
+                return !file || file->status == assets::asset_record_status::MISSING_SOURCE;
+            });
+            return files;
+        }
 
         void forget(assets::asset_id source) {
             changes.revert(source);
@@ -595,8 +636,13 @@ namespace conjure::editor::ui {
             const f32 line = tokens.px(kit::metric::LINE_WIDTH);
             {
                 const auto rule = kit::rect::at({body.min.x, top}, {body.width(), line});
-                kit::widget_scope block("bar_line", rule, PROPERTY_BLOCK);
-                block.paint().fill(rule, kit::colour_token::LINE);
+                const auto area = kit::rect::at({body.min.x, top}, {body.width(), height});
+                kit::widget_scope block("bar_line", area, PROPERTY_BLOCK);
+                constexpr auto FILL = kit::colour_token::HEAD;
+                constexpr auto LINE = kit::colour_token::LINE2;
+                block.paint().fill(area, FILL);
+                block.paint().fill(rule, LINE);
+                block.describe(FILL, LINE, kit::colour_token::CLEAR, kit::type_role::BODY);
             }
             const auto place = [&](f32 x, f32 width) {
                 const f32 high = std::min(height, 26.0f * scale);
@@ -614,7 +660,7 @@ namespace conjure::editor::ui {
             const auto text = std::format("{} change{}", count, count == 1 ? "" : "s");
             const auto space = std::max(0.0f, room - 2.0f * (button + gap));
             if (space > 0.0f) {
-                kit::label({text, kit::type_role::BODY, kit::colour_token::ACCENT}, place(left, space));
+                kit::label({text, kit::type_role::BODY, kit::colour_token::BODY_TEXT}, place(left, space));
             }
             if (kit::button("revert_import", {.label = "Revert"}, place(right - 2.0f * button - gap, button))) {
                 forget(id);
@@ -635,34 +681,43 @@ namespace conjure::editor::ui {
             if (fields.root().size() == 0) {
                 return;
             }
-            const kit::id_scope source(id.to_string());
             kit::property_section section(grid, "settings", {.title = "Import settings"});
             if (!section.open()) {
                 number.editing.clear();
                 return;
             }
+            const kit::id_scope source(id.to_string());
             const auto patch = changes.options(id);
             auto values = base.value_or(core::json::document::object());
             (void) values.merge_patch(patch);
+            // An explicit storage choice tells us nothing about what Automatic would have picked.
+            const property_facts unknown = {};
+            const bool thresholdChanged = patch.root().contains("streamThresholdSeconds");
+            const bool fromAuto = base &&
+              property_value(base->root(), defaults.root(), "storage").as_string() == "auto";
+            const auto &automatic = fromAuto && !thresholdChanged ? facts : unknown;
+            const auto &kindFacts = !patch.root().contains("storage") && !thresholdChanged ? facts : unknown;
             for (const auto field : fields.root()) {
                 const auto key = field["key"].as_string();
                 const auto label = field["label"].as_string();
                 const auto value = property_value(values.root(), defaults.root(), key);
                 const bool changed = patch.root()[key].is_valid();
                 const auto condition = field["onlyWhile"];
-                const bool enabled = property_enabled(condition, values.root(), defaults.root(), facts);
+                const auto &choices = key == "kind" ? kindFacts : key == "storage" ? automatic : facts;
+                const auto &actual = condition["fact"].as_string() == "storage" ? automatic : facts;
+                const bool enabled = property_enabled(condition, values.root(), defaults.root(), actual);
                 std::string hint(field["tooltip"].as_string());
                 if (!enabled && !condition["text"].as_string().empty()) {
                     hint += std::format("\n{}", condition["text"].as_string());
                 }
                 if (changed && base) {
                     const auto original = property_value(base->root(), defaults.root(), key);
-                    hint += std::format("\nWas: {}", property_text(field, original, facts));
+                    hint += std::format("\nNot applied yet. It was {}.", property_text(field, original, choices));
                 }
                 // All import row marks come from here. The accent dot denotes an unapplied edit, independent
                 // of whether the displayed value differs from the importer's default.
                 const kit::property_row_props props = {.label = label, .hint = hint, .marks = {}};
-                const kit::disabled_scope disabled(!enabled || !editable);
+                std::optional<kit::disabled_scope> disabled(std::in_place, !enabled || !editable);
                 const kit::property_row row(section, key, props);
                 if (!base) {
                     kit::label({.text = "…"}, row.line(0));
@@ -672,9 +727,10 @@ namespace conjure::editor::ui {
                     kit::dot({.colour = kit::colour_token::ACCENT}, row.slots().status);
                     (void) kit::tooltip(hint);
                 }
-                if (auto edited = property_control(field, value, facts, number, row.line(0))) {
+                if (auto edited = property_control(field, value, choices, number, row.line(0))) {
                     (void) panel.stage(context, key, *edited);
                 }
+                disabled.reset();
                 if (row.menu_requested()) {
                     kit::open_popup("setting_menu");
                 }
@@ -763,10 +819,10 @@ namespace conjure::editor::ui {
     }
 
     std::string asset_properties_panel::close_question(editor_context &context) {
-        for (const auto &id : mState->changes.pending()) {
+        for (const auto &id : mState->pending_files(context)) {
             mState->reconcile(context, id);
         }
-        const auto files = mState->changes.pending();
+        const auto files = mState->pending_files(context);
         if (files.empty()) {
             return {};
         }
@@ -779,7 +835,7 @@ namespace conjure::editor::ui {
 
     std::string asset_properties_panel::apply_progress(editor_context &context) const {
         std::string names = {};
-        for (const auto &id : mState->changes.pending()) {
+        for (const auto &id : mState->pending_files(context)) {
             if (!names.empty()) {
                 names += ", ";
             }
@@ -790,7 +846,7 @@ namespace conjure::editor::ui {
 
     bool asset_properties_panel::apply_all(editor_context &context) {
         mState->queued = {};
-        for (const auto &id : mState->changes.pending()) {
+        for (const auto &id : mState->pending_files(context)) {
             if (!mState->apply(context, id)) {
                 show(id, true);
                 return false;
@@ -825,6 +881,7 @@ namespace conjure::editor::ui {
 
     void asset_properties_panel::update(editor_context &context) {
         auto &data = *mState;
+        data.keep_picture(context, is_open() ? shown() : assets::asset_id{});
         if (!is_open() && !data.announced) {
             data.queued = {};
             data.focused = false;
@@ -894,6 +951,8 @@ namespace conjure::editor::ui {
         }
         property_head(name, look.icon == MUSIC_TILE_ICON ? "Music" : kind, look, data.locked);
         if (look.icon == TEXTURE_TILE_ICON && file->payloadHash != 0) {
+            // A click in Assets can change the selection between update and this draw.
+            data.keep_picture(context, file->id);
             property_picture(context, data.pictures, *file);
         }
         const auto pending = data.sources.find(file->id);
@@ -913,10 +972,10 @@ namespace conjure::editor::ui {
             data.queue(true);
         }
         if (database->is_import_deferred(file->id)) {
-            support::hint_line("Waiting to import");
+            property_notice("Waiting to import", kit::colour_token::MUTED);
         }
         for (const std::string &warning : messages.warnings) {
-            support::paragraph(warning, kit::type_role::BODY, kit::colour_token::WARNING);
+            property_notice(warning, kit::colour_token::WARNING);
         }
         kit::property_grid grid("properties", {
           .pinColumn = false, .resizable = true, .persistScope = "asset_properties",
