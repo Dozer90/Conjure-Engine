@@ -26,17 +26,20 @@ namespace conjure::editor {
         /// <summary>
         /// Whether a refused command of an undo or redo step left everything as it was. The commands that write files
         /// say so (support::tell_history). Any other is believed after a part of the step was taken back ('halfway');
-        /// one that is refused at once would only be refused again. The details of a batch are those of its child, not
-        /// its own.
+        /// one that is refused at once would only be refused again. A batch reports its own rollback separately
+        /// from the details of the child that failed.
         /// </summary>
         [[nodiscard]] bool changed_nothing(
           const protocol_request &request,
           const protocol_response &response,
           bool halfway
         ) {
+            if (request.command == "editor.batch") {
+                return response.errorDetails.root()["batchUnchanged"].as_bool();
+            }
             const core::json::value unchanged = response.errorDetails.root()["unchanged"];
             const bool mayBeHalfDone = request.command == "asset.restore" || request.command == "prefab.apply";
-            if (request.command != "editor.batch" && unchanged.is_valid()) {
+            if (unchanged.is_valid()) {
                 return unchanged.as_bool();
             }
             return halfway && !mayBeHalfDone;
@@ -473,6 +476,8 @@ namespace conjure::editor {
         }
 
         batch_state batch = {};
+        const bool wasDirty = mContext->scene_dirty();
+        bool canRestore = true;
         batch.entry.label = std::string(label);
         batch.entry.clientId = clientId;
         mBatch = &batch;
@@ -499,6 +504,7 @@ namespace conjure::editor {
                 ++index;
                 continue;
             }
+            const usize inverses = batch.entry.undo.size();
             std::optional<protocol_response> response = dispatch_internal(request, *member.value());
             if (!response.has_value()) {
                 // Cannot happen: NOT_IN_BATCH covers ASYNC, and dispatch_internal answers a SYNC_IN_BATCH child that
@@ -510,10 +516,17 @@ namespace conjure::editor {
             responses.push_back(std::move(*response));
             if (!ok) {
                 if (atomic) {
+                    // Apply the same partial-write rules as for a child of a history step.
+                    canRestore = canRestore && changed_nothing(request, responses.back(), true);
                     failure = core::make_error(responses.back().errorCode, responses.back().errorMessage);
                     outDetails = responses.back().errorDetails;
                     outDetails.set("failedIndex", index);
                     break;
+                }
+            } else if (inverses == batch.entry.undo.size()) {
+                const command_descriptor *descriptor = mRegistry->find(request.command);
+                if (descriptor == nullptr || has_flag(descriptor->flags, command_flags::MUTATES)) {
+                    canRestore = false;
                 }
             }
             ++index;
@@ -535,19 +548,22 @@ namespace conjure::editor {
                 request.clientId = clientId;
                 const auto prepared = step.prepare(*mContext, inverse.fileEdit, true, request);
                 if (!prepared.has_value()) {
+                    canRestore = false;
                     CONJURE_LOG_ERROR(LOG_EDITOR, "Rollback failed: {}", prepared.get_error().message());
                     continue;
                 }
                 if (!prepared.value()) {
+                    canRestore = false;
                     continue;
                 }
                 const auto rolledBack = dispatch_internal(request, {inverse.fileEdit.get(), true});
-                if (rolledBack.has_value() && !rolledBack->ok) {
+                if (!rolledBack.has_value() || !rolledBack->ok) {
+                    canRestore = false;
                     CONJURE_LOG_ERROR(
                       LOG_EDITOR,
                       "editor.batch rollback: '{}' failed: {}",
                       inverse.name,
-                      rolledBack->errorMessage
+                      rolledBack.has_value() ? rolledBack->errorMessage : "asynchronous inverse"
                     );
                 } else {
                     step.complete(*mContext, inverse.fileEdit, true);
@@ -557,6 +573,22 @@ namespace conjure::editor {
                 }
             }
             --mSuppressRecording;
+            outDetails.set("batchUnchanged", canRestore);
+            if (canRestore && std::any_of(
+              batch.fileCommands.begin(), batch.fileCommands.end(), [](const std::string &name) { return name.empty(); }
+            )) {
+                // A rollback can replace entities. Announce the restored scene even during undo or redo, when
+                // individual commands do not advance the revision. A file-only refusal leaves it alone.
+                if (mContext->scene_dirty() != wasDirty) {
+                    mContext->set_scene_dirty(wasDirty);
+                }
+                mContext->events().emit(
+                  editor_event::SCENE_CHANGED,
+                  core::json::object({
+                    {"revision", mContext->bump_revision()}, {"label", "Batch taken back"}, {"cmd", "editor.batch"},
+                  })
+                );
+            }
             return *failure;
         }
 
@@ -707,10 +739,10 @@ namespace conjure::editor {
                 const std::string message = std::format(
                   "{} of '{}' failed: {}", backwards ? "undo" : "redo", request.name, response->errorMessage
                 );
-                // The batch that imports a model with its prefab does not say so. Its two files do.
-                const bool pair = wrapped.command == "editor.batch" && request.fileEdit != nullptr;
-                const bool unchanged = step.model_files_unchanged(*mContext, request.fileEdit, backwards) ||
-                  (!pair && changed_nothing(wrapped, *response, step.applied));
+                // A model and its generated prefab have a stronger check of both files and records.
+                const auto model = step.model_files_unchanged(*mContext, request.fileEdit, backwards);
+                const bool unchanged = wrapped.command == "editor.batch" && model.has_value() ? *model :
+                  model.value_or(false) || changed_nothing(wrapped, *response, step.applied);
                 // Nothing failed when the step only has to wait: the command's own sentence is all there is to say.
                 const bool isNotNow = unchanged && response->errorCode == protocol_error_code::BUSY;
                 return step_failure{

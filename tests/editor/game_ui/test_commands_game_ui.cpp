@@ -10,6 +10,7 @@
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/executable_path.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/types.h"
 #include "conjure/core/vfs/file_system.h"
@@ -22,6 +23,12 @@
 #include "conjure/ui/ui_document.h"
 #include "editor/core/commands/command_support.h"
 #include "editor/core/game_ui/game_ui_codegen.h"
+
+#if CONJURE_PLATFORM_WINDOWS
+    #include <Windows.h>
+
+    #include <AclAPI.h>
+#endif
 
 #include <filesystem>
 #include <fstream>
@@ -37,6 +44,47 @@ using namespace conjure;
 using namespace conjure::editor;
 
 namespace {
+
+#if CONJURE_PLATFORM_WINDOWS
+    // Redo creates a file that no longer exists. Refuse only creation in its private scratch folder,
+    // leaving the directory readable so the ownership check sees that the destination is still free.
+    class block_creation {
+        private:
+            std::wstring mFolder = {};
+            PSECURITY_DESCRIPTOR mDescriptor = nullptr;
+            PACL mOriginal = nullptr;
+            PACL mBlocked = nullptr;
+
+        public:
+            explicit block_creation(const std::filesystem::path &file) :
+                mFolder(file.parent_path().native()) {
+                PSID owner = nullptr;
+                const SECURITY_INFORMATION query = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
+                REQUIRE(GetNamedSecurityInfoW(
+                  mFolder.data(), SE_FILE_OBJECT, query, &owner, nullptr, &mOriginal, nullptr, &mDescriptor
+                ) == ERROR_SUCCESS);
+                EXPLICIT_ACCESSW entry = {};
+                entry.grfAccessPermissions = FILE_ADD_FILE;
+                entry.grfAccessMode = DENY_ACCESS;
+                BuildTrusteeWithSidW(&entry.Trustee, owner);
+                REQUIRE(SetEntriesInAclW(1, &entry, mOriginal, &mBlocked) == ERROR_SUCCESS);
+                REQUIRE(SetNamedSecurityInfoW(
+                  mFolder.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, mBlocked, nullptr
+                ) == ERROR_SUCCESS);
+            }
+
+            ~block_creation() {
+                SetNamedSecurityInfoW(
+                  mFolder.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, mOriginal, nullptr
+                );
+                LocalFree(mBlocked);
+                LocalFree(mDescriptor);
+            }
+
+            block_creation(const block_creation &) = delete;
+            block_creation &operator=(const block_creation &) = delete;
+    };
+#endif
 
     constexpr std::string_view ENGINE_FONT = "engine://fonts/inter/inter.font.json";
     constexpr std::string_view FIRST_REGISTRY = "assets://ui/project.uiregistry.json";
@@ -140,6 +188,59 @@ TEST_SUITE("editor/game_ui/commands") {
         (void) editor.ok("history.redo");
         CHECK(editor_test::read_text_file(root / "assets" / "ui" / "gameplay_hud.ui.json") == text);
         CHECK(editor.context().project()->description().ui.defaultFont == ENGINE_FONT);
+    }
+
+    TEST_CASE("regression - #410 first UI document undo and redo wait for each of the three files") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        const auto root = editor.project_directory();
+        const auto project = root / "project.json";
+        std::filesystem::path held = {};
+        SUBCASE("the document") {
+            held = root / "assets" / "screens" / "score.ui.json";
+        }
+        SUBCASE("the registry") {
+            held = root / "assets" / "ui" / "project.uiregistry.json";
+        }
+        SUBCASE("project.json") {
+            held = project;
+        }
+
+        const auto before = editor_test::capture_snapshot(editor);
+        (void) editor.ok("ui.create", core::json::object({{"path", "screens/score"}, {"kind", "SCREEN"}}));
+        const auto created = editor_test::capture_snapshot(editor);
+        const auto check = [&](const editor_test::editor_snapshot &expected, std::string_view registry) {
+            const auto actual = editor_test::capture_snapshot(editor);
+            CHECK_MESSAGE(actual == expected, editor_test::describe_difference(expected, actual));
+            CHECK(editor.context().project()->description().ui.registry == registry);
+        };
+        {
+            const editor_test::replace_blocker blocker(held);
+            if (!blocker.active()) {
+                return;
+            }
+            editor_test::check_step_stays(editor, "history.undo");
+        }
+        check(created, FIRST_REGISTRY);
+        (void) editor.ok("history.undo");
+        check(before, "");
+        if (held == project) {
+            const editor_test::replace_blocker blocker(project);
+            REQUIRE(blocker.active());
+            editor_test::check_step_stays(editor, "history.redo");
+        } else {
+#if CONJURE_PLATFORM_WINDOWS
+            const block_creation blocker(held);
+#else
+            const editor_test::replace_blocker blocker(held);
+            REQUIRE(blocker.active());
+#endif
+            editor_test::check_step_stays(editor, "history.redo");
+        }
+        check(before, "");
+        (void) editor.ok("history.redo");
+        check(created, FIRST_REGISTRY);
     }
 
     TEST_CASE("ui.create - undo writes project.json's earlier bytes back, also after a redo") {
