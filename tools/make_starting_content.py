@@ -174,7 +174,7 @@ def generate(root):
 
     for name in ("cube", "sphere", "plane", "cylinder", "capsule"):
         vertices, indices = flat(name == "plane") if name in ("cube", "plane") else round_shape(name)
-        save(f"shapes/{name}.glb", glb(name, vertices, indices), "renderer.gltf", 4, parts=("mesh/0",))
+        save(f"shapes/{name}.glb", glb(name, vertices, indices), "renderer.gltf", 5, parts=("mesh/0",))
         if name == "cylinder":
             save("shapes/cylinder-hull.obj", cylinder_hull(vertices, indices), "physics.collision_mesh_importer", 2)
     material = {"name": "Neutral", "baseColourFactor": [.6, .6, .6, 1], "metallicFactor": 0, "roughnessFactor": .8}
