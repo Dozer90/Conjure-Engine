@@ -163,6 +163,7 @@ namespace conjure::editor::ui {
             scene_moment mMenuMoment = {};
             core::uuid mMenuTarget = {};
             math::vec3 mMenuPosition = math::vec3(0.0f);
+            bool mMenuSupported = false;
             kit::rect mMenuAnchor = {};
             bool mMenuOpen = false;
             bool mRequestRename = false;

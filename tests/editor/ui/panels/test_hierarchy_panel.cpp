@@ -2193,6 +2193,48 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("hierarchy_panel - lights hang above the ground or start at their parent's origin") {
+        editor_test::headless_editor editor = {};
+        const auto parent = editor.create_entity("Parent");
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const std::string sceneName(editor.scene().name().empty() ? "Untitled" : editor.scene().name());
+        SUBCASE("local point light") {
+            right_click(editor, panel, scope, row_point("Parent"));
+            choose(editor, panel, scope, "create");
+            choose(editor, panel, scope, "Light");
+            choose(editor, panel, scope, "Point");
+            const auto children = editor.scene().tree().children_of(entity_of(editor, parent));
+            REQUIRE(children.size() == 1);
+            const auto pose = editor.scene().local_transform_of(children.front());
+            REQUIRE(pose.has_value());
+            CHECK(pose->position == math::vec3(0.0f));
+            return;
+        }
+        right_click(editor, panel, scope, row_point(sceneName));
+        f32 height = 0.0f;
+        SUBCASE("sprite") {
+            choose(editor, panel, scope, "Sprite");
+            height = 0.5f;
+        }
+        SUBCASE("point light") {
+            choose(editor, panel, scope, "Light");
+            choose(editor, panel, scope, "Point");
+            height = 2.0f;
+        }
+        SUBCASE("spot light") {
+            choose(editor, panel, scope, "Light");
+            choose(editor, panel, scope, "Spot");
+            height = 2.0f;
+        }
+        REQUIRE(editor.scene().roots().size() == 2);
+        const auto pose = editor.scene().local_transform_of(editor.scene().roots().back().entity);
+        REQUIRE(pose.has_value());
+        CHECK(pose->position == math::vec3(0.0f, height, 0.0f));
+    }
+
     TEST_CASE("hierarchy_panel - Create on a row parents a kind and the scene row makes a root") {
         editor_test::headless_editor editor = {};
         const auto root = editor.create_entity("Root");

@@ -7,6 +7,7 @@
 #include "editor/core/commands/command_support.h"
 
 #include "conjure/core/json/document.h"
+#include "conjure/core/math.h"
 #include "conjure/core/uuid.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/undo_stack.h"
@@ -78,6 +79,15 @@ TEST_SUITE("editor/commands_entity") {
         (void) editor.ok("history.undo");
         (void) editor.ok("history.redo");
         CHECK(isMain(third));
+    }
+
+    TEST_CASE("entity.create - an unpositioned point light starts at zero") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("entity.create", core::json::object({{"kind", "point"}}));
+        REQUIRE(editor.scene().roots().size() == 1);
+        const auto pose = editor.scene().local_transform_of(editor.scene().roots().front().entity);
+        REQUIRE(pose.has_value());
+        CHECK(pose->position == math::vec3(0.0f));
     }
 
     TEST_CASE("entity.create - lights and sprite keep their kinds and local placement in a transaction") {

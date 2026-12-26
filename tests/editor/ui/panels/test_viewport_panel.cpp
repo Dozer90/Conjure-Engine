@@ -1581,6 +1581,41 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("viewport_panel - Create keeps the snapped point in 2D and above the horizon") {
+        editor_test::headless_editor editor = {};
+        auto &camera = editor.context().camera();
+        bool twoD = false;
+        SUBCASE("flat view") {
+            (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+            twoD = true;
+        }
+        SUBCASE("empty sky") {
+            place_level_camera(editor);
+            camera.set_look_at(math::vec3(0.0f, 4.0f, 10.0f), math::vec3(0.0f, 4.0f, 0.0f));
+        }
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        const auto centre = picture_of(panel).centre();
+        const auto offset = math::vec2(1.2f, -1.6f);
+        scope.set_mouse(glm::round(centre + offset / camera.world_units_per_pixel(panel.rect_size().y)), false);
+        draw();
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        panel.gizmo().set_snap(true, 2.0f, 15.0f, 0.1f);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw();
+        draw();
+        click(editor, panel, scope, "Sprite");
+        REQUIRE(editor.scene().roots().size() == 1);
+        const auto pose = editor.scene().local_transform_of(editor.scene().roots().front().entity);
+        REQUIRE(pose.has_value());
+        const auto expected = twoD ? math::vec3(2.0f, 2.0f, camera.target().z) : math::vec3(2.0f, 5.6f, 0.0f);
+        CHECK(glm::length(pose->position - expected) < 0.03f);
+    }
+
     TEST_CASE("viewport_panel - Create lifts a Sprite from the release surface or snapped ground") {
         editor_test::headless_editor editor = {};
         auto &camera = editor.context().camera();
