@@ -8,10 +8,12 @@
 #endif
 
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/temp_directory.h"
 #include "conjure/testing/test_environment.h"
 
 #include "conjure/assets/asset_cache.h"
 #include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_importer.h"
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_meta.h"
 #include "conjure/assets/asset_ref.h"
@@ -28,8 +30,12 @@
 #include "conjure/core/result.h"
 #include "conjure/core/uuid.h"
 #include "conjure/core/native_path.h"
+#include "conjure/core/reflect/reflect.h"
 #include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/memory_file_system.h"
+#include "conjure/ecs/component.h"
+#include "conjure/ecs/component_registry.h"
+#include "conjure/ecs/component_type_desc.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/command_registry.h"
 #include "conjure/editor/editor_command.h"
@@ -86,6 +92,15 @@ using editor_test::TEST_SCENE;
 using editor_test::test_scene_file;
 
 namespace {
+    struct stamp_component {
+        assets::asset_ref<renderer::texture_asset> texture = {};
+    };
+}
+
+CONJURE_REFLECT_STRUCT(stamp_component, "test.stamp", CONJURE_FIELD(texture));
+CONJURE_COMPONENT(stamp_component, "test.stamp");
+
+namespace {
     // One triangle with an embedded buffer: three u16 indices, then three POSITION vectors.
     constexpr std::string_view TRIANGLE_GLTF = R"({
   "asset": {"version": "2.0"},
@@ -126,8 +141,17 @@ namespace {
             core::vfs::file_system &mFiles;
             usize *mMountWalks = nullptr;
             bool mOmit = false;
+            bool mRefuseRecovery = false;
 
         public:
+            // Wrap just the scratch database, refusing the source removal and both sidecar recovery writes.
+            explicit sidecar_lookup(core::vfs::file_system *&databaseFiles) :
+                mSlot(databaseFiles),
+                mFiles(*databaseFiles),
+                mRefuseRecovery(true) {
+                mSlot = this;
+            }
+
             sidecar_lookup(editor_context &context, bool omit, usize *mountWalks = nullptr) :
                 mSlot(context.engine_context().filesystem),
                 mFiles(context.filesystem()),
@@ -176,6 +200,9 @@ namespace {
               std::string_view path,
               std::span<const std::byte> data
             ) override {
+                if (mRefuseRecovery && path.find("guard.bin.meta.tmp-delete-") != std::string_view::npos) {
+                    return core::error(core::error_code::IO_FAILURE, "the disk is full");
+                }
                 return mFiles.write_file_atomic(path, data);
             }
 
@@ -184,6 +211,9 @@ namespace {
             }
 
             [[nodiscard]] core::result<void> remove(std::string_view path) override {
+                if (mRefuseRecovery && path.find("guard.bin.tmp-delete-") != std::string_view::npos) {
+                    return core::error(core::error_code::IO_FAILURE, "the source is held");
+                }
                 return mFiles.remove(path);
             }
 
@@ -7888,6 +7918,46 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(editor.context().scene_dirty());
     }
 
+    TEST_CASE("regression - #392 a returned source without its sidecar is an incomplete batch rollback") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        auto &original = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        auto *files = &original.vfs();
+        sidecar_lookup lookup(files);
+        assets::importer_registry importers = {};
+        assets::asset_database database(*files, importers, original.types());
+        CONJURE_REQUIRE_OK(database.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(database.open(".conjure/test-cache", "test"));
+        const auto file = editor.project_directory() / "assets/guard.bin";
+        write_file(file, "kept");
+        CONJURE_REQUIRE_OK(database.add_file("assets://guard.bin"));
+        REQUIRE(files->exists("assets/guard.bin.meta"));
+        auto args = core::json::document::object();
+        SUBCASE("single source") {
+            args = core::json::object({{"asset", "guard.bin"}});
+        }
+        SUBCASE("selection") {
+            args = core::json::object({{"assets", core::json::array({"guard.bin"})}});
+        }
+        const auto request = core::json::object({{"cmd", "asset.delete"}, {"args", args}});
+        const auto create = core::json::object({
+          {"cmd", "entity.create"}, {"args", core::json::object({{"name", "Reverted"}})}
+        });
+        const auto roots = editor.scene().roots().size();
+        context.engine_context().assetDatabase = &database;
+        const auto response = editor.send(
+          "editor.batch", core::json::object({{"commands", core::json::array({create, request})}})
+        );
+        context.engine_context().assetDatabase = &original;
+        REQUIRE_FALSE(response.ok);
+        CHECK(response.errorMessage.find("Cannot restore 'assets/guard.bin.meta'") != std::string::npos);
+        CHECK_FALSE(response.errorDetails.root()["unchanged"].as_bool(true));
+        CHECK_FALSE(response.errorDetails.root()["batchUnchanged"].as_bool(true));
+        CHECK(editor.scene().roots().size() == roots);
+        CHECK(editor_test::read_text_file(file) == "kept");
+        CHECK_FALSE(files->exists("assets/guard.bin.meta"));
+    }
+
     TEST_CASE("regression - #392 a script alone can protect a missing asset without the script runtime") {
         editor_test::headless_editor_options options = {};
         options.scripting = false;
@@ -7948,6 +8018,89 @@ TEST_SUITE("editor/commands_asset_prefab") {
         write_script(true);
         (void) editor.ok("asset.delete", args);
         CHECK_FALSE(database.contains(*texture));
+    }
+
+    TEST_CASE("regression - #392 script fields supplement cooked module dependencies without opening archives") {
+        const testing::temp_directory scratch("saved_component");
+        editor_test::headless_editor_options options = {};
+        options.scripting = false;
+        options.projectFolder = [&](const testing::temp_directory &) { return scratch.path(); };
+        bool prefab = false;
+        SUBCASE("scene") {}
+        SUBCASE("prefab") {
+            prefab = true;
+        }
+        const std::string_view path = prefab ? "assets://stamp.prefab.json" : TEST_SCENE;
+        const auto root = scratch.path() / "assets";
+        const auto first = root / "module.png";
+        const auto second = root / "script.png";
+        {
+            editor_test::headless_editor editor(options);
+            auto &registry = CONJURE_REQUIRE_NOT_NULL(editor.context().engine_context().components);
+            CONJURE_REQUIRE_OK(registry.register_described(ecs::describe_component<stamp_component>()));
+            const auto image = [&](const std::filesystem::path &source) {
+                (void) editor_test::write_tiny_png(source);
+                const auto imported = editor.ok(
+                  "asset.import", core::json::object({{"source", source.filename().generic_string()}})
+                );
+                return std::string(imported.root()["uuid"].as_string());
+            };
+            const auto moduleImage = image(first);
+            const auto scriptImage = image(second);
+            const auto guid = editor.create_entity("Stamp");
+            auto file = test_scene_file(editor);
+            if (prefab) {
+                (void) editor.ok("prefab.create", core::json::object({{"entity", guid}, {"path", "stamp"}}));
+                file = root / "stamp.prefab.json";
+            } else {
+                (void) editor.ok("scene.save");
+            }
+            (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+            auto saved = core::json::document::parse_file(file);
+            CONJURE_REQUIRE_OK(saved);
+            REQUIRE(saved.value().set_pointer("/archive/entities/0/components/test.stamp", core::json::object({
+              {"texture", moduleImage}
+            })));
+            const auto script = core::json::object({
+              {"class", "Game.Stamp"}, {"fields", core::json::object({{"image", scriptImage}})}
+            });
+            REQUIRE(saved.value().set_pointer(
+              "/archive/entities/0/components/conjure.scripting.script_component",
+              core::json::object({{"scripts", core::json::array({script})}})
+            ));
+            CONJURE_REQUIRE_OK(saved.value().write_file(file, true));
+            (void) editor.ok("asset.reimport", core::json::object({{"asset", path}}));
+        }
+
+        // Reopen the same project without the module. Its cooked edge survives even though
+        // the component is no longer available to an archive reader in this editor.
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        REQUIRE(editor.context().scripting() == nullptr);
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto document = database.find_by_path(path);
+        const auto texture = database.find_by_path("assets://module.png");
+        REQUIRE(document.has_value());
+        REQUIRE(texture.has_value());
+        REQUIRE_FALSE(database.is_stale(*document));
+        REQUIRE(database.dependencies_of(*document) == std::vector<assets::asset_id>{*texture});
+        for (const auto &file : {first, second}) {
+            const auto name = file.filename().generic_string();
+            CAPTURE(name);
+            const auto id = database.find_by_path("assets://" + name);
+            REQUIRE(id.has_value());
+            std::error_code error = {};
+            REQUIRE(std::filesystem::remove(file, error));
+            CONJURE_REQUIRE_OK(database.mark_source_missing(*id));
+            editor.log().clear();
+            const auto refused = editor.send("asset.delete", core::json::object({{"asset", name}}));
+            CHECK_FALSE(editor.log().contains(core::log_level::WARN, "unknown component(s)"));
+            REQUIRE_FALSE(refused.ok);
+            CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(refused.errorDetails.root()["count"].as_u64() == 1);
+            CHECK(refused.errorDetails.root()["references"][0].as_string() == path);
+            CHECK(database.contains(*id));
+        }
     }
 
     TEST_CASE("regression - #392 an escaped script component name still protects a missing asset") {
