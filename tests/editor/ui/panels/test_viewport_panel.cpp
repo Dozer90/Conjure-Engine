@@ -1234,6 +1234,47 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         draw();
     }
 
+    TEST_CASE("regression - #437 the press dismissing a Scene menu keeps both Move axis colours") {
+        editor_test::headless_editor editor = {};
+        const auto guid = add_centred_sprite(editor);
+        use_theme(editor, "Autumn");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        const auto centre = picture_of(panel).centre();
+        scope.set_mouse(centre + math::vec2(36.0f, 0.0f), false);
+        draw();
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw();
+        scope.set_mouse(centre, false);
+        draw();
+        draw();
+        REQUIRE(has_recorded("duplicate"));
+        // The axes disc is outside this box and the menu has its own draw list. Keep the pointer still.
+        const auto around = kit::rect::at(centre - math::vec2(150.0f), math::vec2(300.0f));
+        const auto axisX = token(kit::colour_token::AXIS_X);
+        const auto axisY = token(kit::colour_token::AXIS_Y);
+        const auto red = vertices_in(panel, axisX, around);
+        const auto green = vertices_in(panel, axisY, around);
+        REQUIRE(red > 0);
+        REQUIRE(green > 0);
+        scope.set_mouse(centre, true);
+        draw();
+        CHECK(vertices_in(panel, axisX, around) == red);
+        CHECK(vertices_in(panel, axisY, around) == green);
+        CHECK_FALSE(panel.gizmo().is_dragging());
+        CHECK(io.MouseDown[ImGuiMouseButton_Left]);
+        scope.set_mouse(centre, false);
+        draw();
+        CHECK_FALSE(has_recorded("duplicate"));
+    }
+
     TEST_CASE("regression - #437 another right press through a menu retargets or looks around") {
         editor_test::headless_editor editor = {};
         const auto first = add_centred_sprite(editor);
