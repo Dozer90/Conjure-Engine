@@ -174,6 +174,12 @@ namespace conjure::core::vfs {
     [[nodiscard]] CONJURE_API result<native_entry_kind> native_kind_of(const std::filesystem::path &path);
 
     /// <summary>
+    /// Makes the one folder 'path' names, whose parent must exist. ALREADY_EXISTS when anything has the name, so
+    /// whoever gets success made the folder and may remove it again. The path rules of native_kind_of apply.
+    /// </summary>
+    [[nodiscard]] CONJURE_API result<void> create_native_directory(const std::filesystem::path &path);
+
+    /// <summary>
     /// What remove_native_entry does about a read-only file, and on POSIX about a folder its owner may not change.
     /// </summary>
     enum class read_only_files : u8 {

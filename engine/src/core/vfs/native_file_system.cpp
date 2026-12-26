@@ -640,6 +640,19 @@ result<native_entry_kind> conjure::core::vfs::native_kind_of(const std::filesyst
     return native_entry_kind_of(status);
 }
 
+result<void> conjure::core::vfs::create_native_directory(const std::filesystem::path &path) {
+    std::error_code code = {};
+    if (std::filesystem::create_directory(native_path(path), code)) {
+        return result<void>::success();
+    }
+    const std::string displayPath = internal::path_to_utf8(path);
+    // A folder that is there already is no error to the library, any other entry is one.
+    if (!code || native_kind_of(path).has_value()) {
+        return make_error(error_code::ALREADY_EXISTS, std::format("'{}' is already there", displayPath));
+    }
+    return internal::io_error("create the directory", displayPath, code);
+}
+
 result<std::vector<native_entry>> conjure::core::vfs::list_native_directory(const std::filesystem::path &directory) {
     const std::string displayPath = internal::path_to_utf8(directory);
     std::vector<native_entry> entries = {};

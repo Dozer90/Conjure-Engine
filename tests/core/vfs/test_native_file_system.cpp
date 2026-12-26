@@ -1935,6 +1935,20 @@ TEST_SUITE("core/native_file_system") {
         CONJURE_CHECK_ERROR(identify_native_file(directory.path()), error_code::IO_FAILURE);
     }
 
+    TEST_CASE("create_native_directory - makes one folder and never takes over what is there") {
+        testing::temp_directory directory("core_vfs_native");
+        const std::filesystem::path folder = directory.file("made");
+        CONJURE_CHECK_OK(create_native_directory(folder));
+        CHECK(native_kind_of(folder).value() == native_entry_kind::DIRECTORY);
+        CONJURE_CHECK_ERROR(create_native_directory(folder), error_code::ALREADY_EXISTS);
+        directory.write_file("file", "kept");
+        CONJURE_CHECK_ERROR(create_native_directory(directory.file("file")), error_code::ALREADY_EXISTS);
+        CHECK(read_native(directory.file("file")) == "kept");
+        // One folder only: a missing parent is not made.
+        CONJURE_CHECK_ERROR(create_native_directory(directory.file("missing") / "made"), error_code::IO_FAILURE);
+        CHECK_FALSE(std::filesystem::exists(directory.file("missing")));
+    }
+
     TEST_CASE("native_kind_of - says what an entry is by itself, and NOT_FOUND only for nothing") {
         const testing::temp_directory directory("core_vfs_kind");
         CONJURE_REQUIRE_OK(directory.write_text("folder/file.txt", "file"));
