@@ -8,6 +8,7 @@
 #include "conjure/editor/builtin_commands.h"
 #include "conjure/editor/command_registry.h"
 #include "conjure/editor/protocol/protocol_message.h"
+#include "conjure/editor/schema_validator.h"
 #include "conjure/engine/engine_version.h"
 
 #include <filesystem>
@@ -208,6 +209,58 @@ TEST_SUITE("editor/reflection_commands") {
         }
         CHECK(texture);
         CHECK(result.root()["importers"].size() >= 1);
+    }
+
+    TEST_CASE("editor.schema - three loopback responses match the published result schemas") {
+        const std::filesystem::path path(CONJURE_EDITOR_PROTOCOL_DOCUMENT);
+        REQUIRE_FALSE(path.empty());
+        const auto published = core::json::document::parse(editor_test::read_text_file(path));
+        CONJURE_REQUIRE_OK(published);
+        REQUIRE(published.value().root()["commands"].is_array());
+        const auto check = [&](
+          std::string_view name,
+          const core::json::document &response,
+          const core::json::document &invalid
+        ) {
+            CAPTURE(name);
+            usize matches = 0;
+            for (const core::json::value command : published.value().root()["commands"]) {
+                if (command["name"].as_string() != name) {
+                    continue;
+                }
+                ++matches;
+                REQUIRE(command["result"].is_object());
+                const auto description = core::json::document::from_value(command["result"]);
+                const auto schema = compiled_schema::compile(description.to_string());
+                CONJURE_REQUIRE_OK(schema);
+                CONJURE_CHECK_OK(schema.value().validate(response.root(), "result"));
+                CONJURE_CHECK_ERROR(
+                  schema.value().validate(invalid.root(), "result"), protocol_error_code::INVALID_ARGS
+                );
+            }
+            CHECK(matches == 1);
+        };
+
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Subject");
+        editor_test::loopback_session session(editor);
+        const auto query = session.ok("scene.query");
+        check("scene.query", query, core::json::object({{"rows", false}, {"total", 1}}));
+        REQUIRE(query.root()["rows"].size() == 1);
+        CHECK(query.root()["rows"][0]["guid"].as_string() == guid);
+
+        // The entity schema allows any properties on an object. Also check which entity answered.
+        const auto entity = session.ok("entity.get", core::json::object({{"entity", guid}}));
+        check("entity.get", entity, core::json::document::array());
+        CHECK(entity.root()["guid"].as_string() == guid);
+        CHECK(entity.root()["components"].is_object());
+
+        const auto types = session.ok("reflection.components");
+        check("reflection.components", types, core::json::object({
+          {"components", core::json::document::array()}, {"count", "many"},
+        }));
+        REQUIRE(types.root()["components"].size() > 0);
+        CHECK(types.root()["count"].as_u64() == types.root()["components"].size());
     }
 
     TEST_CASE("editor.schema - every command has a schema and the dump matches docs/generated/editor_protocol.json") {

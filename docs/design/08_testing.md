@@ -995,21 +995,21 @@ each full sentence. (amended 2026-12-11, code sweep F103)
     oversized line and a line split across reads, plus a CRLF ending (`protocol/test_stdio_transport.cpp`).
 13. A client that disconnects during an asynchronous mutation gets no reply, and the mutation records nothing
     and leaves nothing pending (`test_command_dispatcher.cpp`, "a client that disconnected").
+14. `test_command_catalogue.cpp` runs 50 seeded renames, moves and scale changes on four entities (#332).
+    Each command changes the world and records one step. Undo and redo must restore the live `ecs::world_hash`
+    and the editor's hash of the saved scene at every step, including the initial and final states. The test
+    reports the seed on failure. CI uses the default `0x5EED` (D4).
+15. `test_reflection_commands.cpp` sends `scene.query`, `entity.get` and `reflection.components` over loopback.
+    It validates each response's result against that command's `result` schema in
+    `docs/generated/editor_protocol.json` and checks that each schema rejects a malformed result (#332).
+    The `entity.get` schema permits any object, so the test also checks the guid and components.
+16. `test_editor_context.cpp` drives a standard input transport through the editor's normal polling path (#332).
+    Two edits share an open transaction. Disconnect must commit them as one step that another client can undo
+    and redo. The F481 `editor.exec_file` case covers a command file that leaves a transaction open.
 
-**Additional design requirements** (not tested yet; #332). Add a seeded sequence of 50 commands. Undoing the
-entire sequence must restore the initial `world_hash` and redoing it must restore the final hash. The responses
-to `scene.query`, `entity.get` and `reflection.components` must validate against the JSON schemas supplied with
-the editor for agents (R15). Individual command checks alone do not establish either guarantee. A TCP or standard
-input client that disconnects with an open transaction must leave none open. `command_dispatcher::cancel_client`
-ends it, and a test checks that for a command file that leaves one open (`test_editor_context.cpp`, "F481
-editor.exec_file whose file leaves a transaction open records one entry"), but none drives a transport's closed
-client through that path.
-
-Amended 2026-12-21. Items 9 to 13 of Current coverage were in these requirements, where the rewrite of 2026-12-17
-(#239) listed them as missing although the tests named check them. The transaction case is what remains of
-"disconnect during a request with no transaction left open". Amended 2026-12-22: the subscription item cites
-the end-to-end test, since the fixtures do not check delivery, and the transaction case names the one path no test
-reaches.
+Items 9 to 13 moved here on 2026-12-21 after the rewrite of 2026-12-17 (#239) listed those checks as missing.
+The amendment of 2026-12-22 cites the end-to-end subscription test for delivery. Items 14 to 16 cover the
+remaining gaps from #332.
 
 ---
 
