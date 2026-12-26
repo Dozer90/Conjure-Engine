@@ -4,6 +4,8 @@
 #include "model/document.h"
 #include "model/program.h"
 
+#include "conjure/assets/asset_importer.h"
+
 #include <algorithm>
 #include <memory>
 #include <string>
@@ -151,11 +153,19 @@ namespace conjure::ui {
     core::result<contract> parse_ui_contract(
       std::string_view text,
       std::string_view file,
-      std::vector<ui_diagnostic> &diagnostics
+      std::vector<ui_diagnostic> &diagnostics,
+      const assets::asset_path_resolver &resolver
     ) {
         core::result<detail::parsed_document> parsed = detail::parse_document(text, file, diagnostics);
         if (!parsed.has_value()) {
             return std::move(parsed).get_error();
+        }
+        if (resolver) {
+            CONJURE_TRY_ASSIGN(
+              const detail::ui_program program,
+              detail::resolve_document(std::move(parsed).value(), resolver, file, diagnostics)
+            );
+            return ui_document_contract_of(program.contract);
         }
         return ui_document_contract_of(parsed.value().program.contract);
     }
