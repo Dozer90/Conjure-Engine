@@ -136,6 +136,8 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/play_edit_log.cpp
     core/project_trust.cpp
     core/property_help.cpp
+    core/import_facts.h
+    core/import_help.h
     core/property_help.h
     core/property_help_texts.h
     core/reflection_path.cpp

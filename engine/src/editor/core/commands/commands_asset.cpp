@@ -6,6 +6,8 @@
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/undo_stack.h"
 #include "editor/core/commands/asset_undo_files.h"
+#include "editor/core/import_facts.h"
+#include "editor/core/import_help.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_importer.h"
@@ -48,6 +50,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -58,6 +61,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <semaphore>
 #include <span>
 #include <string>
 #include <string_view>
@@ -2336,6 +2340,73 @@ namespace conjure::editor::support {
             return outcome;
         }
 
+        core::result<command_outcome> asset_importers(command_invocation &invocation) {
+            CONJURE_TRY_ASSIGN(assets::asset_database *database, require_database(invocation.context));
+            core::json::document list = core::json::document::array();
+            for (const auto *importer : database->importers().importers()) {
+                core::json::document extensions = core::json::document::array();
+                for (const auto extension : importer->extensions()) {
+                    extensions.push_back(extension);
+                }
+                list.push_back(core::json::object({
+                  {"id", importer->id()},
+                  {"version", importer->version()},
+                  {"extensions", extensions},
+                  {"defaults", importer->default_settings()},
+                  {"settings", describe_import_settings(*importer)},
+                }));
+            }
+            command_outcome outcome = {};
+            outcome.result = core::json::object({{"importers", list}, {"count", list.root().size()}});
+            return outcome;
+        }
+
+        /// <summary>
+        /// asset.info is synchronous, including inside a batch. Give a worker a chance to take the read before
+        /// helping it. If all workers are busy the main thread takes the job and skips the file instead.
+        /// </summary>
+        [[nodiscard]] core::json::document asset_info_facts(
+          core::jobs::job_system *jobs,
+          const assets::asset_database &database,
+          const assets::asset_record &record
+        ) {
+            core::json::document list = core::json::document::array();
+            const auto *cache = database.cache();
+            const auto *importer = database.importers().find(record.importerId);
+            if (cache == nullptr || importer == nullptr || record.payloadHash == 0 || jobs == nullptr ||
+              jobs->worker_count() == 0) {
+                return list;
+            }
+            const auto labels = importer->describe_cooked(nullptr, 0, 0);
+            if (!labels.has_value() || labels.value().empty()) {
+                return list;
+            }
+            const auto reader = database.importers().fact_reader(record.importerId);
+            std::binary_semaphore started(0);
+            std::vector<assets::import_fact> facts = {};
+            const auto job = jobs->schedule([&] {
+                started.release();
+                auto read = read_import_facts(*cache, reader, record.id, record.payloadHash);
+                if (read.has_value()) {
+                    facts = std::move(read).value();
+                }
+            }, core::jobs::job_priority::LOW);
+            // Bound the wait for a free worker: even a job waiting for this command must not block its reply.
+            constexpr auto QUEUE_BUDGET = std::chrono::milliseconds(100);
+            (void) started.try_acquire_for(QUEUE_BUDGET);
+            // Only help this job. wait() could run an unrelated task inside a protocol request.
+            (void) jobs->wait_until(job, std::chrono::steady_clock::time_point::max());
+            for (const auto &fact : facts) {
+                list.push_back(core::json::object({
+                  {"key", fact.key},
+                  {"label", fact.label},
+                  {"text", fact.text},
+                  {"tooltip", import_fact_help(record.importerId, fact.key)},
+                }));
+            }
+            return list;
+        }
+
         core::result<command_outcome> asset_info(command_invocation &invocation) {
             CONJURE_TRY_ASSIGN(assets::asset_database *database, require_database(invocation.context));
             CONJURE_TRY_ASSIGN(const std::string_view reference, require_string(invocation.args, "asset"));
@@ -2348,6 +2419,16 @@ namespace conjure::editor::support {
                 );
             }
             core::json::document result = describe_record(*database, *record);
+            result.set("sourceSize", record->sourceSize);
+            result.set("sourceWriteTime", record->sourceWriteTime);
+            result.set("facts", asset_info_facts(invocation.context.engine_context().jobs, *database, *record));
+            const auto diagnostics = database->last_import(id);
+            result.set("lastFailure", diagnostics.failure);
+            core::json::document warnings = core::json::document::array();
+            for (const auto &warning : diagnostics.warnings) {
+                warnings.push_back(warning);
+            }
+            result.set("warnings", warnings);
             core::json::document dependencies = core::json::document::array();
             for (const assets::asset_id &dependency : database->dependencies_of(id)) {
                 dependencies.push_back(dependency.to_string());
@@ -4580,8 +4661,20 @@ namespace conjure::editor::support {
         add_command(
           registry,
           make_command(
+            "asset.importers",
+            "Registered importers, their extensions, defaults and ordered settings with labels, help and limits.",
+            R"({"type":"object"})",
+            R"({"type":"object","properties":{"importers":{"type":"array"},"count":{"type":"integer"}}})",
+            command_flags::REQUIRES_PROJECT | command_flags::READ_ONLY,
+            &asset_importers
+          )
+        );
+        add_command(
+          registry,
+          make_command(
             "asset.info",
-            "One asset's record, dependencies, sub-assets and importer settings.",
+            "One asset's record, dependencies, sub-assets, settings, sourceSize in bytes, sourceWriteTime, "
+            "lastFailure and warnings. The facts describe the last cooked file when a worker can read it.",
             R"({"type":"object","properties":{"asset":{"type":"string"}},"required":["asset"]})",
             ANY_OBJECT_SCHEMA.data(),
             command_flags::REQUIRES_PROJECT | command_flags::READ_ONLY,
