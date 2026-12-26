@@ -4,6 +4,7 @@
 // P21), the Jolt -> transform sync of 10,000 awake bodies as the engine's FIXED_END phase runs it (the PARALLEL
 // physics.pull_transforms over chunks, then physics.contact_events) and one fixed step over 2,000
 // settling boxes stacked two high. Two more rows cover calm stacks and simultaneous sleep (#361).
+// Four 1,000-body rows isolate the cost of world hinges against the same field without joints.
 // The step scenarios run the pipeline physics.push_transforms /
 // physics.step / physics.pull_transforms / physics.contact_events inline: push, step, pull, collect.
 
@@ -353,6 +354,78 @@ namespace {
         fixture.run_steps(30);
         return fixture.physics.body_count() == count + 1;
     }
+
+    // Both fields use zero gravity and separated boxes, so neither gains contacts or speed.
+    // Report population and the first push separately from the steady-state pipeline.
+    void measure_hinges(bench_context &context, bool asleep, bool connected) {
+        constexpr u32 COUNT = 1000;
+        auto settings = bench_settings(asleep);
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture fixture(context.jobs(), settings);
+        const auto flags = asleep ? physics::rigid_body_flags::ALLOW_SLEEPING |
+          physics::rigid_body_flags::START_ASLEEP : physics::rigid_body_flags::NONE;
+        std::vector<ecs::entity> boxes = {};
+        boxes.reserve(COUNT);
+        const u64 start = core::ticks_now();
+        for (u32 i = 0; i < COUNT; ++i) {
+            const auto box = fixture.spawn_box(
+              math::vec3(GRID_SPACING * static_cast<f32>(i % 40), 0.0f, GRID_SPACING * static_cast<f32>(i / 40)),
+              physics::motion_type::DYNAMIC,
+              math::vec3(0.5f),
+              flags
+            );
+            if (box.is_null() || (connected && !fixture.world.add<physics::joint>(box, physics::joint{}).has_value())) {
+                context.fail("could not create the hinge field");
+                return;
+            }
+            boxes.push_back(box);
+        }
+        fixture.physics.push_transforms(STEP_SECONDS);
+        const f64 setupMs = core::ticks_to_seconds(core::ticks_now() - start) * 1000.0;
+        context.add_phase("physics.setup", std::span(&setupMs, 1));
+
+        const auto valid = [&]() {
+            const auto stats = fixture.physics.stats();
+            if (stats.bodies != COUNT || stats.activeBodies != (asleep ? 0u : COUNT) || stats.contactEvents != 0 ||
+              stats.updateErrors != 0 || stats.jobPoolGrowths != 0 || stats.tempAllocatorOverflows != 0) {
+                return false;
+            }
+            for (const auto box : boxes) {
+                if (fixture.physics.joint_pose(box).has_value() != connected) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        fixture.run_steps(10);
+        if (!valid()) {
+            context.fail("invalid hinge field after warmup");
+            return;
+        }
+        context.set_items(COUNT);
+        context.measure([&]() {
+            fixture.run_step();
+        });
+        if (!valid() || context.max_allocations_per_iteration() != 0) {
+            context.fail("the hinge field changed or allocated in a measured step");
+        }
+    }
+}
+
+CONJURE_BENCHMARK(physics.step_1k_free_awake) {
+    measure_hinges(context, false, false);
+}
+
+CONJURE_BENCHMARK(physics.step_1k_hinges_awake) {
+    measure_hinges(context, false, true);
+}
+
+CONJURE_BENCHMARK(physics.step_1k_free_sleeping) {
+    measure_hinges(context, true, false);
+}
+
+CONJURE_BENCHMARK(physics.step_1k_hinges_sleeping) {
+    measure_hinges(context, true, true);
 }
 
 CONJURE_BENCHMARK(physics.step_10k_active) {

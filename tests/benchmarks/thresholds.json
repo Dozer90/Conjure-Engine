@@ -43,6 +43,10 @@
             "desktop": { "p50_ms": 1000.0 },
             "ci": { "p50_ms": 3000.0 }
         },
+        "physics.step_1k_free_awake": { "allocs": 0 },
+        "physics.step_1k_hinges_awake": { "allocs": 0 },
+        "physics.step_1k_free_sleeping": { "allocs": 0 },
+        "physics.step_1k_hinges_sleeping": { "allocs": 0 },
         "physics.step_10k_active": {
             "desktop": { "p50_ms": 8.00 },
             "ci": { "p50_ms": 24.0 },

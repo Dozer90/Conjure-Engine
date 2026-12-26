@@ -702,6 +702,10 @@ systems (an `ecs::scheduler` with `register_systems`, the PARALLEL pull over chu
 0-versus-4-workers determinism run over `determinism_scenario.h`, the 10,000-body allocation gate) live in
 `tests/physics/slow/` as the second executable `conjure_physics_slow_tests` (labels `physics;slow`), which
 the default test presets skip and the nightly presets run; the default executable keeps the same gate at
-2,000 bodies. Build and run with
+2,000 bodies. The joint tests compare each step of moving and released chains on repeat runs with and
+without workers at one, two and four collision steps. They check warmed allocations on 1,000 hinges.
+The four `physics.step_1k_` benchmarks pair awake and sleeping hinge fields with identical free boxes.
+The `physics.setup` phase covers population and the first push. Steady times include the whole pipeline.
+Build and run with
 `python tools/build.py --build-dir <dir> --target conjure_physics_tests --test -R physics` (add
 `--target conjure_physics_slow_tests -L slow` for the slow cases).

@@ -1,6 +1,9 @@
 #include "conjure/testing/doctest.h"
 #include "physics_test_fixture.h"
 
+#include "conjure/testing/allocation_scope.h"
+
+#include "conjure/core/hash.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/math.h"
@@ -11,7 +14,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 #include <type_traits>
+#include <vector>
 
 using namespace conjure;
 using namespace physics_test;
@@ -438,6 +443,147 @@ TEST_SUITE("physics/joints") {
         CHECK(frame->normal == math::vec3(1.0f, 0.0f, 0.0f));
         CONJURE_REQUIRE_OK(f.world.remove<physics::joint>(load));
         CHECK_FALSE(f.physics.joint_pose(load).has_value());
+    }
+
+    TEST_CASE("joint - driven chains and their release repeat at every collision step count [parallel]") {
+        const auto simulate = [](core::jobs::job_system &jobs, u32 collisionSteps) {
+            auto settings = test_settings();
+            settings.collisionSteps = collisionSteps;
+            physics_fixture f(jobs, settings);
+            const auto floor = f.spawn_ground();
+            REQUIRE_FALSE(floor.is_null());
+            std::vector<ecs::entity> links = {};
+            for (u32 column = 0; column < 6; ++column) {
+                for (u32 tier = 0; tier < 4; ++tier) {
+                    const auto box = f.spawn_box(
+                      math::vec3(3.0f * static_cast<f32>(column), 6.0f - 1.5f * static_cast<f32>(tier), 0.0f)
+                    );
+                    physics::joint link = {};
+                    if (tier == 0) {
+                        link.drive = physics::joint_drive::SPEED;
+                        link.angularSpeed = 2.0f;
+                    } else {
+                        link.toWorld = false;
+                        link.other = links.back();
+                        link.kind = tier == 2 ? physics::joint_kind::FIXED : physics::joint_kind::HINGE;
+                        link.anchor.y = 0.75f;
+                    }
+                    CONJURE_REQUIRE_OK(f.world.add<physics::joint>(box, link));
+                    links.push_back(box);
+                }
+            }
+
+            // Release alternate columns. The free ends hit the floor while the others keep turning.
+            std::vector<u64> frames = {};
+            bool landed = false;
+            for (u32 step = 0; step < 60; ++step) {
+                if (step == 8) {
+                    const auto id = f.registry.id_of<physics::joint>();
+                    for (usize i = 0; i < links.size(); i += 8) {
+                        CONJURE_REQUIRE_OK(f.world.set_component_enabled(links[i], id, false));
+                    }
+                }
+                f.run_step();
+                u64 digest = core::hash::FNV1A64_OFFSET_BASIS;
+                const auto append = [&](const auto &value) {
+                    digest = core::hash::fnv1a64(std::as_bytes(std::span(&value, 1)), digest);
+                };
+                for (usize i = 0; i < links.size(); ++i) {
+                    const auto entity = links[i];
+                    const auto pose = f.physics.body_pose(entity);
+                    REQUIRE(pose.has_value());
+                    const auto &body = CONJURE_REQUIRE_NOT_NULL(f.world.get<const physics::rigid_body>(entity));
+                    append(entity);
+                    append(pose->position);
+                    append(pose->rotation);
+                    append(body.linearVelocity);
+                    append(body.angularVelocity);
+                    append(body.isSleeping);
+                    if (step == 7 && i % 4 == 0) {
+                        CHECK(body.angularVelocity.y > 1.0f);
+                    }
+                    const auto frame = f.physics.joint_pose(entity);
+                    REQUIRE(frame.has_value() == (step < 8 || i % 8 != 0));
+                    append(frame.has_value());
+                    if (frame.has_value()) {
+                        append(frame->pivot);
+                        append(frame->origin);
+                        append(frame->axis);
+                        append(frame->normal);
+                    }
+                }
+                for (const auto &event : f.physics.contact_events()) {
+                    append(event);
+                    landed = landed || event.a == floor || event.b == floor;
+                }
+                frames.push_back(digest);
+            }
+            CHECK(landed);
+            CHECK(f.physics.stats().droppedContactEvents == 0);
+            CHECK(f.physics.stats().updateErrors == 0);
+            return frames;
+        };
+
+        core::jobs::job_system inlineJobs = {};
+        core::jobs::job_system parallelJobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = parallel_worker_count();
+        REQUIRE(parallelJobs.start(desc).has_value());
+        for (const u32 steps : {1u, 2u, 4u}) {
+            CAPTURE(steps);
+            const auto first = simulate(inlineJobs, steps);
+            const auto second = simulate(inlineJobs, steps);
+            const auto workers = simulate(parallelJobs, steps);
+            const auto repeat = simulate(parallelJobs, steps);
+            for (usize frame = 0; frame < first.size(); ++frame) {
+                CAPTURE(frame);
+                CHECK(first[frame] == second[frame]);
+                CHECK(first[frame] == workers[frame]);
+                CHECK(workers[frame] == repeat[frame]);
+            }
+        }
+        parallelJobs.stop();
+    }
+
+    TEST_CASE("joint - a thousand awake or sleeping hinges allocate nothing in warmed steps [parallel]") {
+        for_each_job_mode([](core::jobs::job_system &jobs) {
+            for (const bool asleep : {false, true}) {
+                CAPTURE(asleep);
+                auto settings = test_settings();
+                settings.allowSleeping = asleep;
+                settings.gravity = math::vec3(0.0f);
+                physics_fixture f(jobs, settings);
+                std::vector<ecs::entity> pins = {};
+                for (u32 i = 0; i < 1000; ++i) {
+                    const auto box = f.spawn_box(
+                      math::vec3(2.0f * static_cast<f32>(i % 40), 0.0f, 2.0f * static_cast<f32>(i / 40))
+                    );
+                    if (asleep) {
+                        CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(box)).flags |=
+                          physics::rigid_body_flags::START_ASLEEP;
+                    }
+                    CONJURE_REQUIRE_OK(f.world.add<physics::joint>(box, physics::joint{}));
+                    pins.push_back(box);
+                }
+                f.run_steps(10);
+                REQUIRE(f.physics.active_body_count() == (asleep ? 0u : 1000u));
+                u64 allocations = 0;
+                {
+                    testing::allocation_scope scope = {};
+                    f.run_steps(10);
+                    allocations = scope.allocation_count();
+                }
+                CHECK(allocations == 0);
+                const auto stats = f.physics.stats();
+                CHECK(stats.activeBodies == (asleep ? 0u : 1000u));
+                CHECK(stats.tempAllocatorOverflows == 0);
+                CHECK(stats.jobPoolGrowths == 0);
+                CHECK(stats.updateErrors == 0);
+                for (const auto box : pins) {
+                    REQUIRE(f.physics.joint_pose(box).has_value());
+                }
+            }
+        });
     }
 
     TEST_CASE("joint - world hinge holds its scaled pivot and releases on switch off") {
