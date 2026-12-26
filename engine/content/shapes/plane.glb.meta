@@ -1,6 +1,6 @@
 {
     "importer": "conjure.renderer.gltf",
-    "importerVersion": 4,
+    "importerVersion": 5,
     "schema": 1,
     "settings": {},
     "subAssets": {
