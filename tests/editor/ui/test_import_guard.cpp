@@ -7,6 +7,7 @@
 #include "ui/panel_test_support.h"
 
 #include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_meta.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/vfs/file_system.h"
 #include "conjure/editor/editor_error.h"
@@ -97,6 +98,52 @@ namespace {
 }
 
 TEST_SUITE("editor/ui/import_guard") {
+    TEST_CASE("editor_workspace - a deleted file stops asking on close until Undo restores it") {
+        import_guard_view view = {};
+        auto &panel = view.stage();
+        auto &context = view.editor.context();
+        (void) view.editor.ok("asset.delete", core::json::object({{"asset", "brick.png"}}));
+        CHECK(panel.close_question(context).empty());
+        CHECK(panel.apply_progress(context).empty());
+        CHECK_FALSE(view.workspace.request_close(context));
+        (void) view.editor.ok("history.undo");
+        CHECK(panel.close_question(context) == "Import settings of brick.png are not applied");
+    }
+
+    TEST_CASE("editor_workspace - Apply on quit skips a deleted file staged before a live one") {
+        import_guard_view view = {};
+        auto &panel = view.stage();
+        auto &context = view.editor.context();
+        (void) editor_test::write_tiny_png(view.editor.project_directory() / "assets/slate.png");
+        (void) view.editor.ok("asset.import", core::json::object({{"source", "slate.png"}}));
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        const auto live = database.find_by_path("assets://slate.png");
+        REQUIRE(live.has_value());
+        panel.show(*live, true);
+        REQUIRE(panel.stage(context, "filter", core::json::init_value("point").to_document()));
+        SUBCASE("removed in the editor") {
+            (void) view.editor.ok("asset.delete", core::json::object({{"asset", "brick.png"}}));
+        }
+        SUBCASE("missing outside the editor") {
+            CONJURE_REQUIRE_OK(context.filesystem().remove("assets://brick.png"));
+            CONJURE_REQUIRE_OK(CONJURE_REQUIRE_NOT_NULL(context.asset_database()).scan());
+        }
+        REQUIRE(panel.close_question(context) == "Import settings of slate.png are not applied");
+        REQUIRE(panel.apply_progress(context) == "Importing slate.png...");
+        view.workspace.request_quit(context);
+        view.frame();
+        view.frame();
+        REQUIRE(view.shows("Import settings of slate.png are not applied"));
+        view.press("confirm");
+        view.frame();
+        REQUIRE(view.shows("Importing slate.png..."));
+        view.frame();
+        CHECK(view.editor.application().is_quit_requested());
+        const auto meta = database.read_meta(*live);
+        CONJURE_REQUIRE_OK(meta);
+        CHECK(meta.value().settings.root()["filter"].as_string() == "point");
+    }
+
     TEST_CASE("editor_workspace - closing the window with Properties hidden asks about waiting imports once") {
         import_guard_view view = {};
         auto &panel = view.stage();
