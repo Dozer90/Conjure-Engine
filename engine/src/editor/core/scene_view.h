@@ -11,6 +11,7 @@
     #include "conjure/editor/editor_context.h"
     #include "conjure/renderer/gpu_ids.h"
     #include "conjure/renderer/render_scene.h"
+    #include "conjure/renderer/render_settings.h"
     #include "conjure/rhi/texture_format.h"
 #endif
 
@@ -80,6 +81,24 @@ namespace conjure::editor {
     /// </summary>
     void apply_debug_view(renderer::render_view &view, editor_context::shading_mode mode) noexcept;
 
+    namespace support {
+        // Read the same project and scene layers as render.resolved_settings, before any camera overrides.
+        [[nodiscard]] renderer::post_process_settings scene_post_process(
+          editor_context &context,
+          const renderer::render_settings &defaults
+        );
+    }
+
+    /// <summary>
+    /// The Scene panel and an editor capture share this view. In Lit 3D it can borrow the game camera's
+    /// exposure without borrowing the rest of its post-processing or its layer mask.
+    /// </summary>
+    [[nodiscard]] renderer::render_view scene_panel_view(
+      editor_context &context,
+      renderer::render_target_id target,
+      editor_context::shading_mode mode
+    );
+
     /// <summary>
     /// A camera resolve_camera chose: its view, and the entity carrying it (the null entity for "editor").
     /// </summary>
@@ -99,8 +118,8 @@ namespace conjure::editor {
     /// presents: the camera's own settings, the groups its entity's post_process component overrides
     /// (renderer::make_camera_view) and the debug lines the game draws (DRAW_DEBUG), its local-light shadows shared
     /// with the other scene-camera views the editor submits, as the runtime shares them among the cameras it presents.
-    /// The editor camera's view (make_editor_camera_view) carries no override, the Scene panel never applying a game
-    /// camera's, and isolates its local-light shadows (ISOLATED_SHADOWS).
+    /// The editor camera's base view carries no override and isolates its local-light shadows (ISOLATED_SHADOWS).
+    /// scene_panel_view applies the user's exposure choice once the shading mode is known.
     /// SCENE_NOT_OPEN without a scene, COMPONENT_NOT_FOUND when "game" finds no camera or the entity has none,
     /// ENTITY_NOT_FOUND for a guid that names no live entity.
     /// </summary>
@@ -130,8 +149,8 @@ namespace conjure::editor {
     );
 
     /// <summary>
-    /// The view a screenshot request draws into 'target': resolve_camera_view of its camera with its debugView applied
-    /// (apply_debug_view; a debugView parse_shading_mode does not know counts as "lit"), for every camera. A "game"
+    /// An "editor" capture uses scene_panel_view, including the exposure preference. Other cameras use
+    /// resolve_camera_view with debugView applied. An unknown debugView counts as "lit". A "game"
     /// view lies in the request's size as the project's aspect ratio frames it, between black bars. The
     /// renderer screenshot backend builds every view it submits with it; errors as resolve_camera_view's.
     /// </summary>

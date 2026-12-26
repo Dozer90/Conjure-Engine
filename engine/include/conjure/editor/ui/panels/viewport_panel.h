@@ -149,6 +149,7 @@ namespace conjure::editor::ui {
             u32 mCollidersDrawn = 0;            // collision shapes the last frame drew
             bool mBoundsPartial = false;        // the last frame's Bounds left entities out (overlay_walk::complete)
             bool mCollidersPartial = false;     // the last frame's Physics left shapes out
+            bool mExposureSaveWarned = false;
             bool mWorkspaceShortcuts = false;
             std::optional<math::vec2> mRightPress = std::nullopt;
             scene_moment mMenuMoment = {};

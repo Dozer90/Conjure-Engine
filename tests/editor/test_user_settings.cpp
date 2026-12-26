@@ -456,6 +456,23 @@ TEST_SUITE("editor/user_settings") {
         }
     }
 
+    TEST_CASE("regression - #435 matching the game exposure is on unless explicitly turned off") {
+        const editor_user_settings defaults = {};
+        CHECK(defaults.matchGameExposure);
+        CHECK(serialise_user_settings(defaults).find("matchGameExposure") == std::string::npos);
+        const auto unknown = parse_user_settings(R"({"matchGameExposure": "future", "uiScale": 125})");
+        CONJURE_REQUIRE_OK(unknown);
+        CHECK(unknown.value().matchGameExposure);
+        CHECK(unknown.value().uiScale == 125);
+        const testing::temp_directory directory = {};
+        for (const bool match : {false, true}) {
+            CONJURE_REQUIRE_OK(update_user_settings(directory.path(), [match](editor_user_settings &settings) {
+                settings.matchGameExposure = match;
+            }));
+            CHECK(load_user_settings(directory.path()).settings.matchGameExposure == match);
+        }
+    }
+
     TEST_CASE("user settings - boxSelection is encompass until another is chosen, and written from then on (#381)") {
         testing::log_capture logs = {};
         editor_user_settings settings = {};

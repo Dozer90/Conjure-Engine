@@ -19,6 +19,7 @@ namespace conjure::editor {
 #include "conjure/editor/entity_ref.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/screenshot_service.h"
+#include "conjure/editor/user_settings.h"
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/string_id.h"
@@ -475,14 +476,58 @@ namespace conjure::editor {
         return chosen.view;
     }
 
+    renderer::render_view scene_panel_view(
+      editor_context &context,
+      renderer::render_target_id target,
+      editor_context::shading_mode mode
+    ) {
+        const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
+        auto view = make_editor_camera_view(context.camera(), target, !twoD);
+        apply_debug_view(view, mode);
+        if (twoD || mode != editor_context::shading_mode::LIT || !context.user_settings().matchGameExposure) {
+            return view;
+        }
+        // Without an override both views already inherit the same project and winning scene layer.
+        const auto game = game_camera(context, target);
+        constexpr auto POST = renderer::view_settings_override_flags::POST_PROCESS;
+        if (!game || has_flag(game->view.flags, renderer::view_flags::NO_POST_PROCESS) ||
+          !has_flag(game->view.settingsOverride, POST)) {
+            return view;
+        }
+        const auto *defaults = context.engine_context().renderDefaults;
+        if (defaults == nullptr) {
+            return view;
+        }
+        // The renderer overrides a whole group at a time. Start with the editor's resolved group so
+        // selecting the game's exposure cannot change bloom, tonemapping or the white point.
+        const auto base = support::scene_post_process(context, defaults->get());
+        auto matched = base;
+        const auto &source = game->view.postProcess;
+        matched.exposure = source.exposure;
+        matched.manualEv100 = source.manualEv100;
+        matched.exposureCompensation = source.exposureCompensation;
+        matched.minEv100 = source.minEv100;
+        matched.maxEv100 = source.maxEv100;
+        matched.adaptationSpeedUp = source.adaptationSpeedUp;
+        matched.adaptationSpeedDown = source.adaptationSpeedDown;
+        if (matched != base) {
+            view.postProcess = matched;
+            view.settingsOverride |= POST;
+        }
+        return view;
+    }
+
     core::result<renderer::render_view> screenshot_view(
       editor_context &context,
       const screenshot_request &request,
       renderer::render_target_id target
     ) {
-        CONJURE_TRY_ASSIGN(renderer::render_view view, resolve_camera_view(context, request.camera, target));
         const editor_context::shading_mode mode =
           parse_shading_mode(request.debugView).value_or(editor_context::shading_mode::LIT);
+        if (request.camera == "editor") {
+            return scene_panel_view(context, target, mode);
+        }
+        CONJURE_TRY_ASSIGN(renderer::render_view view, resolve_camera_view(context, request.camera, target));
         apply_debug_view(view, mode);
         if (request.camera == "game") {
             const math::uvec2 size(request.width, request.height);

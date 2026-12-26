@@ -21,7 +21,7 @@
 //    "undoSteps": 1024, "undoSizeMib": 4096, "warnUnrecorded": true,
 //    "recentProjects": [{"root": "C:/Users/Jo/Games/Grid Sweeper", "name": "Grid Sweeper"}],
 //    "columnWidths": {"inspector:Transform": 120, "table:assets/Type": 210}, "assetsView": "tiles",
-//    "boxSelection": "intersect"}
+//    "boxSelection": "intersect", "matchGameExposure": false}
 //
 // Several editors may run at once and share the file, so every change is a read-modify-write of the file at the
 // moment it is made (update_user_settings), never a write-back of what one editor loaded at startup. Writes are
@@ -142,6 +142,7 @@ namespace conjure::editor {
                                                                     // a panel's section or column (kit::width_store)
         assets_view assetsView = assets_view::LIST;                 // the Assets panel's view, as last chosen
         box_selection boxSelection = box_selection::ENCOMPASS;      // what a box in the Scene view selects
+        bool matchGameExposure = true;                            // the lit Scene view follows the game camera
 
         [[nodiscard]] bool operator==(const editor_user_settings &) const = default;
     };
@@ -213,8 +214,8 @@ namespace conjure::editor {
     /// MIN_UI_SCALE to MAX_UI_SCALE, codeLigatures or warnUnrecorded is not a boolean, undoSteps or undoSizeMib is not
     /// an integer in its range, recentProjects is not an array, or an entry is not an object with a string root naming
     /// an absolute folder and a string name. A columnWidths member that is not an object, each entry of it
-    /// set_column_width would not keep, an assetsView that names no view and a boxSelection that names no style are
-    /// dropped on their own, without a message.
+    /// set_column_width would not keep, an assetsView that names no view, a boxSelection that names no style and
+    /// a non-boolean matchGameExposure are dropped on their own, without a message.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<editor_user_settings> parse_user_settings(std::string_view text);
 
