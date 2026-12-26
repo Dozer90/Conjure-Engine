@@ -312,6 +312,89 @@ TEST_SUITE("editor/undo_payload_store") {
         CHECK(text_of(outside.file("private")) == "unrelated");
     }
 
+    TEST_CASE("undo_payload_store - a refused rescue names the only copy through close or a later edit") {
+        const testing::temp_directory project("undo");
+        const testing::temp_directory outside("unrelated");
+        CONJURE_REQUIRE_OK(outside.write_text("private", "not ours"));
+        const testing::log_capture logs = {};
+        std::filesystem::path kept = {};
+        std::filesystem::path note = {};
+        bool away = false;
+        SUBCASE("route stays away until close") {
+            away = true;
+        }
+        SUBCASE("one command after the route comes back") {}
+        {
+            undo_payload_store store(project.path());
+            auto payload = store.reserve(undo_payload_use::UNDO, STONE);
+            CONJURE_REQUIRE_OK(store.store(*payload, bytes_of("irreplaceable")));
+            const auto files = undo_files(project.path());
+            REQUIRE(files.size() == 1);
+            kept = files.front();
+            note = kept.parent_path() / "moving.txt";
+            const auto made = testing::link_folder(outside.path(), note);
+            REQUIRE_MESSAGE(made.empty(), made);
+            payload.reset();
+            CHECK(logs.contains(core::log_level::WARN, STONE));
+            CHECK(logs.contains(core::log_level::WARN, kept.filename().string()));
+            CHECK(text_of(kept) == "irreplaceable");
+            if (!away) {
+                CONJURE_REQUIRE_OK(core::vfs::remove_native_entry(note));
+                {
+                    const undo_move_scope scope(store);
+                }
+                CHECK(text_of(note) == kept.filename().string() + "\tstone.bin\n");
+            }
+        }
+        if (away) {
+            CHECK(logs.contains(core::log_level::WARN, "Closing leaves"));
+            CHECK(text_of(kept) == "irreplaceable");
+            CONJURE_REQUIRE_OK(core::vfs::remove_native_entry(note));
+        } else {
+            CHECK(text_of(recovered_file(project.path(), "stone.bin")) == "irreplaceable");
+        }
+        CHECK(text_of(outside.file("private")) == "not ours");
+    }
+
+    TEST_CASE("undo_payload_store - every stuck file is protected if recovered becomes a link before close") {
+        const testing::temp_directory project("undo");
+        const testing::temp_directory outside("unrelated");
+        CONJURE_REQUIRE_OK(outside.write_text("private", "not ours"));
+        const auto recovery = project.file(".conjure/recovered");
+        const testing::log_capture logs = {};
+        {
+            undo_payload_store store(project.path());
+            auto first = store.reserve(undo_payload_use::UNDO, STONE);
+            auto second = store.reserve(undo_payload_use::UNDO, "assets://leaf.bin");
+            CONJURE_REQUIRE_OK(store.store(*first, bytes_of("stone")));
+            CONJURE_REQUIRE_OK(store.store(*second, bytes_of("leaf")));
+            const auto files = undo_files(project.path());
+            REQUIRE(files.size() == 2);
+            const auto note = files.front().parent_path() / "moving.txt";
+            const auto made = testing::link_folder(outside.path(), note);
+            REQUIRE_MESSAGE(made.empty(), made);
+            first.reset();
+            second.reset();
+            CONJURE_REQUIRE_OK(core::vfs::remove_native_entry(note));
+            const auto redirect = testing::link_folder(outside.path(), recovery);
+            REQUIRE_MESSAGE(redirect.empty(), redirect);
+        }
+        const auto files = undo_files(project.path());
+        REQUIRE(files.size() == 2);
+        for (const auto &file : files) {
+            CHECK(file.filename().string().starts_with("kept-"));
+            CHECK(logs.contains(core::log_level::WARN, file.filename().string()));
+        }
+        CHECK_FALSE(std::filesystem::exists(outside.file("stone.bin")));
+        CHECK_FALSE(std::filesystem::exists(outside.file("leaf.bin")));
+        CHECK(text_of(outside.file("private")) == "not ours");
+        CONJURE_REQUIRE_OK(core::vfs::remove_native_entry(recovery));
+        (void) rename_session(project.path(), files.front().parent_path());
+        const undo_payload_store reopened(project.path());
+        CHECK(text_of(recovered_file(project.path(), "stone.bin")) == "stone");
+        CHECK(text_of(recovered_file(project.path(), "leaf.bin")) == "leaf");
+    }
+
     TEST_CASE("undo_payload_store - a redirected session cannot expire, rescue or clear another folder") {
         const testing::temp_directory project("undo");
         const testing::temp_directory outside("other");
@@ -320,6 +403,7 @@ TEST_SUITE("editor/undo_payload_store") {
         std::filesystem::path route = {};
         std::shared_ptr<undo_payload> payload = {};
         std::string name = {};
+        bool rescue = false;
         {
             undo_payload_store store(project.path());
             payload = store.reserve(undo_payload_use::UNDO, STONE);
@@ -329,7 +413,6 @@ TEST_SUITE("editor/undo_payload_store") {
             const auto session = undo_files(project.path()).front().parent_path();
             route = session;
             bool expire = false;
-            bool rescue = false;
             SUBCASE("closing after the session changed") {}
             SUBCASE("expiry before close") {
                 expire = true;
@@ -356,13 +439,20 @@ TEST_SUITE("editor/undo_payload_store") {
                     payload->expire();
                 }
                 payload.reset();
-                CHECK(logs.count(core::log_level::WARN) == 1);
+                CHECK(logs.count(core::log_level::WARN) == (rescue ? 2u : 1u));
+                if (rescue) {
+                    CHECK(logs.contains(core::log_level::WARN, STONE));
+                    CHECK(logs.contains(core::log_level::WARN, name));
+                }
             } else {
                 CHECK(store.state_of(*payload) == undo_file_state::UNREACHABLE);
             }
             CHECK(text_of(outside.file(name)) == "other");
         }
-        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.count(core::log_level::WARN) == (rescue ? 3u : 1u));
+        if (rescue) {
+            CHECK(logs.contains(core::log_level::WARN, "Closing leaves 'stone.bin'"));
+        }
         CHECK(text_of(outside.file("private/item")) == "unrelated");
         CHECK(text_of(outside.file(name)) == "other");
         CHECK(text_of(project.file("saved") / name) == "stone");
@@ -431,7 +521,8 @@ TEST_SUITE("editor/undo_payload_store") {
             placeLink();
             payload.reset();
         }
-        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.count(core::log_level::WARN) == 2);
+        CHECK(logs.contains(core::log_level::WARN, "Closing leaves 'stone.bin'"));
         CHECK(text_of(outside.file("stone.bin")) == "unrelated");
         CHECK_FALSE(std::filesystem::exists(outside.file("stone (2).bin")));
         REQUIRE(undo_files(project.path()).size() == 1);
