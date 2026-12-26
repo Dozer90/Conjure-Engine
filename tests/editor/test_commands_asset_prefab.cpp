@@ -3568,8 +3568,71 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK_FALSE(database.contains(*id));
     }
 
+    TEST_CASE("asset.delete_folder - watcher records give way only after their source goes") {
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto assetsFolder = editor.project_directory() / "assets";
+        const auto box = assetsFolder / "box";
+        const auto file = editor_test::write_tiny_png(box / "a.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "box/a.png"}}));
+        const auto saved = database.find_by_path("assets://box/a.png");
+        REQUIRE(saved.has_value());
+        const auto metadata = editor_test::read_text_file(box / "a.png.meta");
+        write_file(box / "only-in-undo", "kept");
+        (void) editor.ok("asset.delete_folder", core::json::object({{"path", "box"}}));
+
+        bool same = false;
+        bool elsewhere = false;
+        SUBCASE("a new file at the old place") {}
+        SUBCASE("the old metadata at the old place") {
+            same = true;
+        }
+        SUBCASE("the old metadata at a different place") {
+            same = true;
+            elsewhere = true;
+        }
+        const auto other = elsewhere ? assetsFolder / "backup" : box;
+        const auto occupant = editor_test::write_tiny_png(other / "a.png");
+        if (same) {
+            write_file(other / "a.png.meta", metadata);
+        }
+        const std::string path = elsewhere ? "assets://backup/a.png" : "assets://box/a.png";
+        const auto added = database.add_file(path);
+        CONJURE_REQUIRE_OK(added);
+        CHECK((added.value() == *saved) == same);
+        const testing::log_capture logs = {};
+        (void) editor.ok("history.undo");
+        CHECK(logs.contains(core::log_level::WARN, "Free the path, then Redo, then Undo"));
+        if (elsewhere) {
+            CHECK(logs.contains(core::log_level::WARN, path));
+        }
+        CHECK_FALSE(std::filesystem::exists(box / "only-in-undo"));
+        CHECK(std::filesystem::is_regular_file(occupant));
+        REQUIRE(std::filesystem::remove(occupant));
+        REQUIRE(std::filesystem::remove(other / "a.png.meta"));
+        REQUIRE(std::filesystem::remove(other));
+        CONJURE_REQUIRE_OK(database.mark_source_missing(added.value()));
+        (void) editor.ok("history.redo");
+        CHECK(database.contains(added.value()));
+        (void) editor.ok("history.undo");
+        CHECK(database.find_by_path("assets://box/a.png") == saved);
+        const auto restored = database.find(*saved);
+        REQUIRE(restored.has_value());
+        CHECK(restored->status != assets::asset_record_status::MISSING_SOURCE);
+        CHECK(editor_test::read_text_file(file.parent_path() / "a.png.meta") == metadata);
+        CHECK(editor_test::read_text_file(box / "only-in-undo") == "kept");
+        if (!same) {
+            CHECK_FALSE(database.contains(added.value()));
+        }
+        (void) editor.ok("history.redo");
+        CHECK_FALSE(std::filesystem::exists(box));
+        CHECK_FALSE(database.contains(*saved));
+    }
+
     TEST_CASE("asset.delete_folder - repeated Undo waits for a free path and can rebuild real parents") {
         editor_test::headless_editor editor = {};
+        (void) editor.ok("asset.create_folder", core::json::object({{"path", "earlier"}}));
+        const auto earlier = editor.project_directory() / "assets/earlier";
         const auto parent = editor.project_directory() / "assets/box";
         const auto folder = parent / "inner";
         write_file(folder / "plain", "saved");
@@ -3578,12 +3641,17 @@ TEST_SUITE("editor/commands_asset_prefab") {
         const auto after = history.cursor();
         SUBCASE("a new occupant") {
             write_file(folder, "outside");
-            for (usize attempt = 0; attempt < 3; ++attempt) {
-                CHECK(editor.fail("history.undo") == protocol_error_code::BUSY);
-                CHECK(history.cursor() == after);
-                CHECK(editor_test::read_text_file(folder) == "outside");
-            }
+            (void) editor.ok("history.undo");
+            CHECK(history.cursor() + 1 == after);
+            CHECK(editor_test::read_text_file(folder) == "outside");
+            (void) editor.ok("history.undo");
+            CHECK_FALSE(std::filesystem::exists(earlier));
+            CHECK(history.cursor() + 2 == after);
             REQUIRE(std::filesystem::remove(folder));
+            (void) editor.ok("history.redo");
+            CHECK(std::filesystem::is_directory(earlier));
+            (void) editor.ok("history.redo");
+            CHECK_FALSE(std::filesystem::exists(folder));
         }
         SUBCASE("a missing parent") {
             REQUIRE(std::filesystem::remove(parent));
@@ -3619,11 +3687,13 @@ TEST_SUITE("editor/commands_asset_prefab") {
         const auto &history = editor.context().undo();
         const auto after = history.cursor();
         write_file(folder, "occupied");
-        CHECK_FALSE(editor.send("history.undo").ok);
-        CHECK(history.cursor() == after);
+        (void) editor.ok("history.undo");
+        CHECK(history.cursor() + 1 == after);
         CHECK(editor_test::read_text_file(folder) == "occupied");
         std::error_code error = {};
         REQUIRE(std::filesystem::remove(folder, error));
+        (void) editor.ok("history.redo");
+        CHECK_FALSE(std::filesystem::exists(folder));
         (void) editor.ok("history.undo");
         const auto undone = history.cursor();
         write_file(folder / "plain", "outside edit");

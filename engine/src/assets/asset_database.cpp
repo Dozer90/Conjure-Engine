@@ -3753,6 +3753,39 @@ core::result<asset_database::folder_records> asset_database::capture_folder(std:
     return folder;
 }
 
+core::result<void> asset_database::check_folder_restore(const folder_records &folder) const {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::check_folder_restore is main-thread only");
+    if (folder.mOwner != this) {
+        return core::error(core::error_code::INVALID_STATE, "The folder is from another project");
+    }
+    const std::shared_lock lock(mMutex);
+    const auto occupied = [&](const asset_record &record) {
+        const auto path = make_asset_path(mMounts[record.mountIndex].name, record.relativePath, record.subPath);
+        return core::error(core::error_code::ALREADY_EXISTS, std::format("An asset is now at '{}'", path));
+    };
+    for (const entry &item : mEntries) {
+        const auto &record = item.record;
+        if (record.mountIndex == folder.mMount && record.status != asset_record_status::MISSING_SOURCE &&
+            is_at_or_below(record.relativePath, folder.mFolder)) {
+            return occupied(record);
+        }
+    }
+    const auto check = [&](const asset_id &id) -> core::result<void> {
+        const auto *holder = find_entry_locked(source_of_locked(id));
+        if (holder != nullptr && holder->record.status != asset_record_status::MISSING_SOURCE) {
+            return occupied(holder->record);
+        }
+        return core::status::success();
+    };
+    for (const auto &item : folder.mSaved) {
+        CONJURE_TRY(check(item.record.id));
+    }
+    for (const auto &claim : folder.mClaims) {
+        CONJURE_TRY(check(claim.first));
+    }
+    return core::status::success();
+}
+
 core::result<void> asset_database::move_folder(
   const folder_records &folder,
   bool restore,
@@ -3765,36 +3798,40 @@ core::result<void> asset_database::move_folder(
     CONJURE_TRY(ensure_writable(folder.mMount, folder.mFolder));
     const auto conflict = [&]() {
         return core::error(
-          core::error_code::ALREADY_EXISTS, std::format("Asset ownership changed under '{}'", folder.mFolder)
+          core::error_code::INVALID_STATE, std::format("Asset ownership changed under '{}'", folder.mFolder)
         );
     };
     const auto belongs = [&](const entry &item) {
         return item.record.mountIndex == folder.mMount && is_at_or_below(item.record.relativePath, folder.mFolder);
     };
     core::flat_hash_set<asset_id> ids = {};
-    {
+    for (const entry &item : folder.mSaved) {
+        ids.insert(item.record.id);
+    }
+    if (restore) {
+        CONJURE_TRY(check_folder_restore(folder));
+        for (const auto &claim : folder.mClaims) {
+            ids.insert(claim.first);
+        }
+    } else {
         const std::shared_lock lock(mMutex);
-        const auto count = static_cast<usize>(std::count_if(mEntries.begin(), mEntries.end(), belongs));
-        if (count != (restore ? 0 : folder.mSaved.size())) {
-            return conflict();
+        for (const auto &item : mEntries) {
+            if (belongs(item) && !ids.contains(item.record.id) &&
+                item.record.status != asset_record_status::MISSING_SOURCE) {
+                return conflict();
+            }
         }
         for (const entry &item : folder.mSaved) {
             const auto &record = item.record;
-            ids.insert(record.id);
             const auto *live = find_entry_locked(record.id);
-            if (restore) {
-                if (live != nullptr || mSubAssetClaims.contains(record.id)) {
-                    return conflict();
-                }
-            } else if (live == nullptr || !belongs(*live) || live->record.relativePath != record.relativePath ||
-              live->record.parentId != record.parentId || live->record.subPath != record.subPath) {
+            if (live == nullptr || !belongs(*live) || live->record.relativePath != record.relativePath ||
+                live->record.parentId != record.parentId || live->record.subPath != record.subPath) {
                 return conflict();
             }
         }
         for (const auto &[id, claim] : folder.mClaims) {
             const auto current = mSubAssetClaims.find(id);
-            if (restore ? (current != mSubAssetClaims.end() || find_entry_locked(id) != nullptr) :
-              (current == mSubAssetClaims.end() || current->second.source != claim.source)) {
+            if (current == mSubAssetClaims.end() || current->second.source != claim.source) {
                 return conflict();
             }
         }
@@ -3804,6 +3841,27 @@ core::result<void> asset_database::move_folder(
     {
         const std::unique_lock lock(mMutex);
         if (restore) {
+            // A watcher can leave a missing family in the way, even under another name if a
+            // checkout took a saved id. Retire that family only once the rename has succeeded.
+            std::erase_if(mEntries, [&](const entry &item) {
+                const auto &record = item.record;
+                if (record.status != asset_record_status::MISSING_SOURCE ||
+                    (!belongs(item) && !ids.contains(record.id) && !ids.contains(record.parentId))) {
+                    return false;
+                }
+                ids.insert(record.id);
+                return true;
+            });
+            std::vector<asset_id> released = {};
+            for (const auto &[id, claim] : mSubAssetClaims) {
+                if (ids.contains(id) || ids.contains(claim.source)) {
+                    released.push_back(id);
+                }
+            }
+            for (const auto &id : released) {
+                mSubAssetClaims.erase(id);
+            }
+            std::erase_if(mTaken, [&](const taken_uuid &taken) { return ids.contains(taken.id); });
             mEntries.insert(mEntries.end(), folder.mSaved.begin(), folder.mSaved.end());
             for (const auto &[id, claim] : folder.mClaims) {
                 mSubAssetClaims.try_emplace(id, claim);
@@ -3813,7 +3871,7 @@ core::result<void> asset_database::move_folder(
             }
             mTaken.insert(mTaken.end(), folder.mTaken.begin(), folder.mTaken.end());
         } else {
-            std::erase_if(mEntries, belongs);
+            std::erase_if(mEntries, [&](const entry &item) { return ids.contains(item.record.id); });
             for (const auto &claim : folder.mClaims) {
                 mSubAssetClaims.erase(claim.first);
             }

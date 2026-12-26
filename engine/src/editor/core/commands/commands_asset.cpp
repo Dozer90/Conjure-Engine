@@ -5298,7 +5298,32 @@ namespace conjure::editor::support {
           std::span<const command_inverse> independent,
           const core::json::value &opposite
         ) {
-            if (!edit || edit->tree) {
+            if (!edit) {
+                return true;
+            }
+            if (edit->tree) {
+                if (!undo) {
+                    return !edit->blockedRestore;
+                }
+                CONJURE_TRY_ASSIGN(auto *database, require_database(context));
+                CONJURE_TRY_ASSIGN(const auto file, file_path_for(*database, edit->path));
+                const auto *files = dynamic_cast<const core::vfs::native_file_system *>(&database->vfs());
+                const auto check = database->check_folder_restore(edit->tree->records);
+                const bool taken = !check.has_value() &&
+                  check.get_error().generic_code() == core::error_code::ALREADY_EXISTS;
+                const std::filesystem::path relative(std::u8string(file.begin(), file.end()));
+                // CHECK reaches the leaf without following a redirected parent. A missing or
+                // unreadable route still goes through the normal restore and its error handling.
+                if (taken || (files != nullptr && check_folder_route(files->root(), relative).has_value())) {
+                    edit->blockedRestore = true;
+                    CONJURE_LOG_WARN(
+                      LOG_EDITOR,
+                      "Undo left '{}' alone. {}. Free the path, then Redo, then Undo to restore the folder.",
+                      edit->path,
+                      taken ? check.get_error().message() : "The place is taken"
+                    );
+                    return false;
+                }
                 return true;
             }
             if (edit->kept || (!undo && edit->blockedRestore)) {
@@ -5474,6 +5499,9 @@ namespace conjure::editor::support {
         applied = true;
         if (!edit) {
             return;
+        }
+        if (undo && edit->tree) {
+            edit->blockedRestore = false;
         }
         if (outsideSettings) {
             CONJURE_LOG_WARN(
