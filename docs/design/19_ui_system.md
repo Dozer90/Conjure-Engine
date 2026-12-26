@@ -7638,12 +7638,13 @@ written `ui.default_font`; nothing is built yet.
 | `ui.engine_font_fallback` | `true` or `false` | `false` | When true, the engine font joins the end of every font's fallback chain (12.1.16), and the export cooks it whenever it cooks any other font. Built (amended 2026-12-26): an engine font that the database lacks refuses the export, naming the key |
 | `assets.always_include` | A list of asset paths | `[]` | Assets that only code names, cooked into every export: a font that C# writes into a bound family, for example. The export cooks them beside `export_settings::alwaysInclude`; one that names no asset is a warning. As built (amended 2026-12-23, #242): each entry is `scheme://path` inside its mount, and any other value is refused when the project opens |
 
-`project::to_json` writes every member it knows with its value, so once U1 makes `ui` a known section the Project
-settings panel shows these keys with the rows it already has: a checkbox for the flag, a text field for the path,
-read-only rows for the list (`main:engine/src/editor/ui/panels/project_settings_panel.cpp:304-308,424-430,446-452,501`).
-Each change is one `project.set_settings` merge patch
-(`main:engine/src/editor/core/commands/commands_project.cpp:341-344`). No control is added. Named use: the owner's
-"Users should be able to set a project-specific setting". In U1 the Assets panel lists the `assets` mount only, and
+`project::to_json` writes each known member with its value. Project settings shows a checkbox for the flag and a
+text field for the path. With #324, Assets → Always include has an asset slot for each path. Drop an asset on the
+blank last slot to add it or on an entry to replace it. Dropping an asset already listed leaves the list alone and
+writes one line in the Console. The row menu moves an entry up or down or removes it. Existing duplicates and missing
+paths stay until edited. Missing paths show a warning. Each change is one undoable `project.set_settings` merge patch.
+This follows the owner's request, "Users should be able to set a project-specific setting". In U1 the Assets panel
+lists the `assets` mount only, and
 the Project settings panel originally showed `ui.text` as one read-only row (D167). With #309 the Text group has
 indented number fields for `dynamic_pool_pages` and `rasterise_per_frame`. Their limits, defaults and help come from the
 project loader. Each edit sends only that leaf through `project.set_settings`. Undo restores the previous file bytes
