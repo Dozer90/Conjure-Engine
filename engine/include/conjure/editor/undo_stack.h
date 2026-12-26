@@ -363,6 +363,18 @@ namespace conjure::editor {
             );
 
         private:
+            [[nodiscard]] std::shared_ptr<link_history> retained_links(
+              usize first,
+              std::span<const command_inverse> inverses,
+              std::span<const command_request> replays
+            ) const;
+            [[nodiscard]] undo_size with_links(
+              undo_size size,
+              std::span<const command_inverse> inverses,
+              std::span<const command_request> replays,
+              bool keepTop = false
+            ) const;
+            void trim_links();
             undo_push push_entry(undo_entry entry);
             void append(undo_entry entry);
             void evict(bool byDepth = true, bool bySize = true);

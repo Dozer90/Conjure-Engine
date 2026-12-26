@@ -240,8 +240,11 @@ namespace conjure::editor {
                     return local(part) && part.name == replay.name;
                 };
                 const usize added = memory_of(inverse) + memory_of(replay);
+                const auto combined = with_links(
+                  {top.byteSize + added, top.diskBytes}, std::span(&inverse, 1), std::span(&replay, 1), true
+                );
                 if (local(inverse) && local(replay) && std::ranges::all_of(top.undo, local) &&
-                    std::ranges::all_of(top.redo, matchesReplay) && fits({top.byteSize + added, top.diskBytes})) {
+                    std::ranges::all_of(top.redo, matchesReplay) && fits(combined)) {
                     top.undo.push_back(std::move(inverse));
                     top.redo.push_back(std::move(replay));
                     top.byteSize += added;
@@ -258,7 +261,8 @@ namespace conjure::editor {
                 merged.disk = disk_of(top.undo, std::span(&replay, 1));
             }
             // Asked in this order: merge_file_edits() already changes the entry.
-            if (matches && fits(merged) && support::merge_file_edits(top.redo.front(), replay)) {
+            if (matches && fits(with_links(merged, top.undo, std::span(&replay, 1))) &&
+                support::merge_file_edits(top.redo.front(), replay)) {
                 subtract_size(top);
                 top.redo.front() = std::move(replay);
                 expire_all(inverse.payloads);
@@ -395,7 +399,12 @@ namespace conjure::editor {
         const u64 before = u64{entry.byteSize} + entry.diskBytes;
         subtract_size(entry);
         add_size(entry);
-        if (u64{entry.byteSize} + entry.diskBytes <= before && (mLinks == nullptr || !is_over_size())) {
+        if (mLinks != nullptr && is_over_size()) {
+            trim_links();
+        }
+        // A rollback may have needed a new alias for an older archive at the limit. Only a
+        // growing step, a successful append or a lowered limit may take that history away.
+        if (u64{entry.byteSize} + entry.diskBytes <= before) {
             return 0;
         }
         usize dropped = 0;
@@ -462,7 +471,12 @@ namespace conjure::editor {
         if (frozen) {
             mBeforePlay = std::move(mLinks);
         } else if (mLinks != nullptr) {
-            evict();
+            // Stop refreshes existing identities. Without a new edit, an archive that
+            // needed an extra mapping after rollback still owns its Undo.
+            if (is_over_size()) {
+                trim_links();
+            }
+            release_unused_links();
         }
     }
 
@@ -536,6 +550,34 @@ namespace conjure::editor {
         mSourceOf = std::move(resolver);
     }
 
+    undo_size undo_stack::with_links(
+      undo_size size,
+      std::span<const command_inverse> inverses,
+      std::span<const command_request> replays,
+      bool keepTop
+    ) const {
+        if (mLinks == nullptr || mFrozen) {
+            return size;
+        }
+        // The whole table is a cheap upper bound. Only inspect the actual arguments when
+        // that bound would refuse the edit, split a transaction or prevent a merge.
+        const usize all = support::history_bytes(mLinks);
+        if (fits({size.memory + all, size.disk})) {
+            size.memory += all;
+        } else {
+            const usize first = keepTop ? mEntries.size() - 1 : mEntries.size();
+            size.memory += support::history_bytes(retained_links(first, inverses, replays));
+        }
+        return size;
+    }
+
+    void undo_stack::trim_links() {
+        if (mLinks != nullptr && !mFrozen) {
+            mLinks = retained_links(0, {}, {});
+            release_unused_links();
+        }
+    }
+
     undo_push undo_stack::push_entry(undo_entry entry) {
         mEdited = true;
         // A new record discards the redo tail. A deletion whose undo is blocked stays in effect, so it stays a step.
@@ -549,8 +591,9 @@ namespace conjure::editor {
         } else {
             entry.source = entry.clientId == 0 ? undo_source::EDITOR : undo_source::CLIENT;
         }
-        if (fits(size_of(entry))) {
+        if (fits(with_links(size_of(entry), entry.undo, entry.redo))) {
             append(std::move(entry));
+            evict();
             return undo_push::RECORDED;
         }
         // Too large for one step. As one step per command it loses only what the room is needed for.
@@ -569,7 +612,7 @@ namespace conjure::editor {
             step.clientId = entry.clientId;
             step.source = entry.source;
             step.independent = entry.independent;
-            if (fits(size_of(step))) {
+            if (fits(with_links(size_of(step), step.undo, step.redo))) {
                 append(std::move(step));
             } else {
                 // The limits were lowered after the command ran.
@@ -578,6 +621,8 @@ namespace conjure::editor {
                 outcome = undo_push::TOO_LARGE;
             }
         }
+        // A later part of a split entry can still need an alias. Prune once all parts are visible.
+        evict();
         return outcome;
     }
 
@@ -586,12 +631,22 @@ namespace conjure::editor {
         mEntries.push_back(std::move(entry));
         mCursor = mEntries.size();
         ++mRevision;
-        evict();
     }
 
     void undo_stack::evict(bool byDepth, bool bySize) {
         const auto isOver = [this, byDepth, bySize]() {
-            return (byDepth && mEntries.size() > mMaxDepth) || (bySize && is_over_size());
+            if (byDepth && mEntries.size() > mMaxDepth) {
+                return true;
+            }
+            if (!bySize || !is_over_size()) {
+                return false;
+            }
+            // Once the steps themselves fit, remove obsolete mappings before sacrificing a
+            // further step. In particular the step just admitted must still be undoable.
+            if (mLinks != nullptr && fits({mBytes, mDiskBytes})) {
+                trim_links();
+            }
+            return is_over_size();
         };
         while (!mEntries.empty() && isOver()) {
             if (mCursor > 0) {
