@@ -680,6 +680,12 @@ the configured `assets_root`, which must be a subfolder of the project. New scri
 default glob, `bin` and `obj` at any depth are excluded and the ending must be lower-case outside Windows.
 The list keeps excluded sources so callers can explain omissions.
 
+`conjure/engine/script_source.h` reads the classes those files declare without compiling them. `read_source` scans one
+text, `read_project_source` a listed script, and `find_script_classes` marks the classes that derive from
+`ScriptBehaviour`. `source_file::isComplete` is false for a file that cannot be read, has changed since the asset scan
+or ends inside a comment, string or scope. The editor's script commands, the Inspector and the export share this reader
+(04_editor.md 3.2).
+
 The editor runs the build in the project root with `--artifacts-path .conjure/scripts` and a relative
 `OutDir` of `.conjure/scripts/bin/<configuration>/`. It supplies `ConjureManagedDir` for the SDK assemblies
 and writes `.conjure/scripts/Conjure.props` for an IDE. A manual build can also pass the property explicitly.

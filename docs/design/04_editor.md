@@ -460,51 +460,48 @@ Identical destination bytes allow an interrupted move to resume. A later write f
 Undo skips and names files edited since the move. Redo checks that the move still matches and restores
 script metadata. Either direction returns `BUSY` during compilation and keeps the step available.
 
-#### Missing Script and repair (planned)
+#### Missing Script and repair (amended 2026-12-26, #424)
 
-The script list and `script_build` feed one decision shared by the Inspector, Console and export. Keep
-it independent of the UI. Recompute it when its inputs change so that even an Inspector with twenty
-script sections builds no strings for it each frame. See 04b_editor_widget_kit.md for the order of the
-states and the text of each note.
+`engine::script_section_status` (`conjure/engine/script_source.h`) turns what is known about a class into one state.
+The Inspector and the Console ask it through `script_build::section`, which keeps the answer, the note and the tooltip
+for each class until the sources, the build or the loaded classes change. The export calls it with its own facts
+(06_engine_loop.md 3.6). See 04b_editor_widget_kit.md for the order of the states and the text of each note.
 
-**When a class is missing.** Match the full class name across the assets. A move or rename within the
-assets keeps the link if the declaration survives. For an entry with only a hash, compare the hash with
-the names in the script list and `classes.json`. If none matches, show **unknown class** as the tag.
-Keep the stored values across save, load, Play and prefab operations.
+**When a class is missing.** The full class name counts, wherever in the assets its file lies, so a move or rename of
+the file keeps the link. An entry that stores only a hash is compared with the names in the sources and in
+`classes.json`. When neither has it, the tag says **unknown class**. The entry keeps its values.
 
-Only offer removal as a lost script when the evidence shows that no source in the assets declares its
-class. An unread list, a half-written file or a build in progress or in error cannot establish that.
-A class seen only by the compiler must survive edits to other files. In particular, protect these cases.
+A class is missing only when every script could be read to its end, none declares the class, and no build runs or has
+failed for the files as they are. These classes are never called missing:
 
-- The class is loaded but absent from `classes.json`. It can come from outside the project's sources.
-- The cache knows the class but has no source path for it.
-- The cached file is still in the assets and has changed since the build.
+- One that is loaded but not in `classes.json`, or that `classes.json` lists without a file. Only the compiler found it.
+- Until the current build is loaded, one whose last known file is still in the assets.
+- Until the current build is loaded, any class if a script was added or changed since the last build. The new text
+  could hold the class in a form only the compiler reads. Deleting a file needs no build to show the loss.
 
-The last two protections end when a successful replacement build loads without the class. When a scene
-opens or a class is lost, warn once per lost class in the Console. Name an affected object and count the
-others. Warn again only after the class has returned and been lost again. At Play the runtime warning
-identifies the class and the object.
+While editing, the Console warns once for each missing class of the open scene. The line names the first object and
+counts the others. It comes again only after the class was declared or loaded in between.
 
-**Locate** opens the system picker for C# files in the last known folder or the assets root. Without a
-file dialog, offer **Which script?** with all the project's script classes.
+**Locate** opens the system's file picker for `.cs` files in the folder of the last known file, or in the assets folder
+when that folder is gone. Without a picker, **Which script?** lists the project's script classes.
 
-1. For a file in the old project `scripts/` folder, offer the move described above.
-2. For another file outside the assets, ask **Copy this script into the project?** Show the destination
-   in the old asset folder or `assets://scripts` and offer **Copy** and **Cancel**. Use `add_file` to
-   import a copy with a sidecar and asset record. Leave the original alone. Never overwrite a file.
-   If another file declares the class, identify it and copy nothing.
-3. Read the selected file's script classes. Take the only class, or show **Which script?** with the old
-   name selected if present. If there are none, name the file and explain that a script derives from
-   `ScriptBehaviour`.
-4. With the same class name leave the entries alone. For a different name use `script.relink` to change
-   every entry of the lost class in the open scene. Keep all values and use those that fit. Report both
-   names and the number of objects in the Console. Group a copy and the relink into one undo step. Undo
-   restores the entries and removes the copy. Compile the scripts to refresh the sections.
+1. A file in the project's old `scripts/` folder brings up the move question above, and Locate ends there.
+2. The editor reads the script classes of the chosen file. One is taken as it is. With several, **Which script?**
+   selects the old name if it is among them. A file without a script is refused with a message.
+3. For a file outside the assets, **Copy this script into the project?** names the destination: the folder of the last
+   known file, or `assets://scripts`. **Copy** imports it with `asset.import` and the original stays. Nothing is copied
+   when the destination exists or another script declares a class of the file, unless both declarations are partial.
+4. Every entry of the missing class in the open scene gets the chosen class and keeps its values. With the same class
+   name the entries stay as they are. The files are read again first: if the missing class is back, nothing changes.
+5. The scripts are compiled.
 
-**Remove** takes just the selected entry, even among duplicates. Removing the last entry takes the
-component too. There is no confirmation and one undo step. Both actions are disabled during Play.
-On a prefab instance they edit the scene. Apply the override to change the prefab. Neither action
-rewrites other scenes or prefab files.
+The copy and the changed entries are one undo step, named `Locate` and the chosen class. When that step would not fit
+the undo limit, the editor takes everything back and says so. When entries changed, the Console names both classes and
+the number of objects.
+
+**Remove** takes the selected entry alone, also among entries of the same class, and the component with the last entry.
+It is one undo step and asks nothing. Both buttons are disabled during Play. On a prefab instance they change the scene,
+and Apply takes the change to the prefab. Other scenes and prefab files stay as they are.
 
 ### 3.3 Dispatch
 
@@ -2427,7 +2424,7 @@ in **bold**. Every mutating result includes `revision`. `entity` args accept a g
 | `script.open` | P | Exactly one of `path`, `class`, or `hash`, plus optional `showInFolder` -> `{path}`. Open the source or show it in the file manager (11_platform.md 4.7). The source reader prefers a partial declaration naming the script base. Multiple whole declarations give `INVALID_ARGS` with the paths. No desktop opener gives `NOT_AVAILABLE`. |
 | `script.compile` | P A | `{configuration?}` -> `{succeeded, diagnostics:[{file, line, column, severity, code, message}], durationMs}`. The default is Debug. The editor can create `Game.csproj` or add the UI reference outside undo. It runs the build and any SDK probe off the main thread in the same working directory so both see the same `global.json`. No usable SDK gives `NOT_AVAILABLE` with download guidance. A timeout gives `COMPILE_FAILED`. Check `succeeded` and call `script.reload` to load a current build. See 3.2 for concurrent requests and changed inputs. |
 | `script.reload` / `script.gc` | P / P | `{}` -> `{assembly, reloadCount, classes}` (reloads at once, inside the command, through `script_runtime::reload_game_assembly`, or `load_game_assembly` when no assembly is loaded, and emits `script.reloaded`. It loads the output of the last `script.compile` that succeeded, or the Debug output before any; `project.open` forgets the build. `PATH_NOT_FOUND` when nothing was built yet ("run script.compile first"), `STALE_STATE` naming what changed since the build, `IO_ERROR` when what is there is not a file or the runtime cannot load it; amended 2026-12-11, code sweep L-hands-4, and 2026-12-26, #424: no `assembly` argument) / `{}` -> `{status, zombies}` (`collect_garbage`); names per R15 |
-| `script.relink` (planned) | | `{from, to}` -> `{changed, entities}`. Replace the class on every matching entry in the open scene, preserving field values. Equal names report no change. Refuse during Play. Prefab instances follow ordinary component editing. |
+| `script.relink` | M S E | `{from, to}` -> `{changed, entities, message}`. Gives every entry of the class `from` in the open scene the class `to` and keeps the values. `changed` counts entries, `entities` counts objects. `to` need not exist. Equal names, or no entry of `from`, change nothing: no undo step, and the revision and the unsaved mark stay. `INVALID_ARGS` for an empty name. Added 2026-12-26, #424. |
 | `script.attach` | M S | `{entity, className, fields?, entityRefs?}` -> `{guid, className, entryIndex, scripts}` (sugar for `component.add script`; `entityRefs` `[{pointer, guid\|null}]`: each pointer, relative to `fields` as `component.set`'s, is `/<field>` or `/<field>/<index>` (a decimal index without leading zeros; JSON pointer escapes undone in the field name) and must name a value `fields` holds; it is replaced by the packed id of the entity carrying the guid when the command runs, the null entity for a null guid, and the top-level field it names joins the entry's marked entity fields, which a saved script entry carries as `"entityFields"` while no loaded class describes them or they hold a real id, so the scene writer and reader treat those numbers as entity references even while the class's metadata is not loaded (the null script host). Every element of an array field a pointer marks needs an entry of its own, so no number is taken for an entity id unasked. `INVALID_ARGS` for another pointer, a pointer `fields` does not hold, an element of a field that is not an array, an element left unnamed and a guid string that is malformed or all zeros; `ENTITY_NOT_FOUND` for a guid no entity carries; nothing is attached then. The guids are resolved on every run, so the redo, which replays the request, lands on the entities that exist then, as `component.set`'s do) |
 | `play.start` / `play.stop` / `play.pause` / `play.resume` | | -> `{state, frame, simulationFrame, simulationTime, fixedStepIndex}` (the play session's clocks, 3.7); `play.stop` adds `fileChanges`, the `ON_DISK` commands of the ended session, now one undo entry (D21), and `{applied, skipped:[{entity, component, path, reason, message}], undoLabel}` for the pins (3.13); with the snapshot `play.stop` puts back the scene manager's load records of `play.start`, so scenes loaded during play are forgotten, unloaded or replaced ones come back under their ids and pending loads and unloads are dropped, and the dirty flag of `play.start` (D12; 3.7; amended 2026-12-11, code sweep F043, F473) |
 | `play.step` | A | `{fixedSteps?}` -> same as `play.state` (PAUSED only: the next frame takes `fixedSteps` fixed steps of unscaled time and runs the steps the time scale makes of them: at TimeScale 0.5 four steps run two, a fraction carries to the next `play.step` of the session, and at 0 none run; it answers once that frame ran, however many steps it ran, 3.7; amended 2026-12-11, code sweep F146) |

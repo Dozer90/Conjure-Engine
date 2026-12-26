@@ -1085,10 +1085,11 @@ asset paths, scripts reached through directory links, and source links that leav
    the script records after the scan. A script or UI contracts manifest in `always_include` gets a warning.
    Neither belongs in the pack.
 
-   **Planned Missing Script check.** Use the same class-presence decision as the Inspector (04_editor.md
-   3.2). For each missing script in every shipped scene and prefab, warn with the file, object and class.
-   Read the entries and their stored names through `export_script_assets.cpp`. An edit in the open scene
-   cannot repair a separate prefab or scene file.
+   After the cook, `script_asset_use::warn_missing_scripts` looks at every script entry of the scenes and prefabs in
+   the pack. For each entry of a missing class it warns with the class, the object and the file. The decision is the
+   Inspector's (04_editor.md 3.2), made from the sources and `classes.json`. When a script cannot be read to its end
+   there are no such warnings. A class that is loaded or listed in `classes.json` gets one only if `classes.json`
+   names its file and that file is gone or unchanged.
 3. With scripting enabled and `publishManaged` set, publish the bootstrap or copy the prebuilt SDK into
    `<dir>/managed`. Without either input, warn and skip publication. If a scripts project was selected, build
    it in Release against the staged or installed SDK. For the root `Game.csproj`, write it if missing and use

@@ -285,6 +285,11 @@ Headless, `--exec`, and `--export` sessions do not start automatic builds by def
 [compile and reload explicitly](ai-protocol.md#working-with-script-assets). The default headless null host
 doesn't hold up Play for a build. It lets commands attach a class by name without executing its code.
 
+`section(hash, storedName)` says what the Inspector shows for a script entry: its state, name, note, tooltip and last
+known file. It reads the sources and the notes of the last loaded build, so it works without .NET. The Console's
+Missing Script warning uses it, in headless sessions too. The rules are in [Script
+sections](workspace-ui.md#script-sections).
+
 ## The command model
 
 A `command_descriptor` is `name`, `summary`, `argsSchema` and `resultSchema` (a hand-validated JSON Schema subset:
@@ -292,8 +297,9 @@ A `command_descriptor` is `name`, `summary`, `argsSchema` and `resultSchema` (a 
 `REQUIRES_PROJECT`, `REQUIRES_SCENE`, `EDITING_ONLY`, `PLAYING_ONLY`, `ASYNC`, `UI_ONLY`, `NOT_IN_BATCH`, `NO_UNDO`,
 `ON_DISK`, `READ_ONLY`, `SYNC_IN_BATCH`, `DELETES`), `owner` and the `command_handler`. The handler receives a
 `command_invocation` (context, args, clientId, an `async_reply` for `ASYNC` commands) and returns a `command_outcome`:
-`result`, the `inverse` (mandatory for `MUTATES` without `NO_UNDO`; `skipRecording` when nothing undoable happened), an
-optional normalised `replay` and an undo `label`. `builtin_command_count()` says how many the editor registers (129);
+`result`, the `inverse` (mandatory for `MUTATES` without `NO_UNDO`; `skipRecording` when nothing undoable happened,
+which for a scene command also leaves the revision and the unsaved mark alone), an
+optional normalised `replay` and an undo `label`. `builtin_command_count()` says how many the editor registers (133);
 `command_registry` adds, finds, lists (`names()`, `closest_names(name, count)` for `didYouMean`, empty for a name over
 128 bytes) and describes commands (`describe_all` is `editor.schema`; `schema_hash()` the `schemaHash`, recomputed on
 first use after a change).

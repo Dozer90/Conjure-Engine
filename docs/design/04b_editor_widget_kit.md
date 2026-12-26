@@ -2356,9 +2356,9 @@ date below, and since then the approved editor, not the mockup, is the reference
 - **The inspector on the kit (phase 3b, decided):**
   - the panel begins flush (`panel_shell::set_flush`, no window padding), so its sections fill across it; a row is keyed
     by its JSON pointer and a nested struct or list is a group of rows, a list closed at first ("2 items");
-  - each script entry has a section of its own. A known class supplies the title and its namespace the tag.
-    The rows show the fields, omitting the class, hash and started flag. The planned states below replace
-    the generic "Script" title for a lost class and the notes for an unloaded build or an unavailable runtime;
+  - each script entry has a section of its own, titled by its class with the namespace as the tag, also while
+    the class is not loaded. "Script" stands for an entry whose name is unknown. The class, hash and started flag
+    are no rows. The states below say what the title and the note above the rows show;
   - a script section's pin keeps that script's values (`scripts[i].fields`) and its Remove that script alone
     (`component.set`, `component.remove` for the last), its Copy as JSON that script alone (a one-script component): the
     whole script component's pin has no place in the panel;
@@ -2392,33 +2392,32 @@ date below, and since then the approved editor, not the mockup, is the reference
     (`persist_panel::take_go_to_request`, which the workspace passes to `reveal_pin`), and a pin of the entity's
     settings goes to the Entity section (3.16.11).
 
-**Script sections and Missing Script (planned).** Use the first matching row. The state comes from
-04_editor.md 3.2. Only a confirmed loss gets the warning icon `asset.problem` and **Missing Script**
-with the lost class as the tag. All other rows keep the class title. Fit the note above the values in at
-most two short lines at the default width. Keep the full explanation in the tooltip.
+**Script sections and Missing Script (amended 2026-12-26, #424).** The first matching row decides
+(`engine::script_section_status`, 04_editor.md 3.2). Only a missing class has the icon `asset.problem`, the title
+**Missing Script** and its full class name as the tag. The note has at most two short lines, in the error colour for
+the two rows with a build error. The tooltip has the full explanation.
 
 | State, in priority order | Note or actions | Tooltip |
 |---|---|---|
 | Missing | **Locate** and **Remove** | No script in assets/ declares Game.Swing. |
-| No .NET runtime | Scripts can't run: no .NET found | Install the .NET 10 SDK and start Conjure again. |
+| No .NET runtime | Scripts can't run: / no .NET found | Install the .NET 10 SDK and start Conjure again. |
 | Compiling | Compiling scripts... | |
-| Build failed in this file | Swing.cs has an error | First error |
-| Build failed elsewhere and the class is unloaded | Not compiled: Door.cs has an error | First error |
-| Source left out | Left out by Game.csproj / In a bin or obj folder: not compiled / The name must end in .cs | File path |
+| Error in this file | Swing.cs has an error | The note and the first error of the file |
+| Error elsewhere and the class is not loaded | Not compiled: / Door.cs has an error | The note and the first error |
+| Source left out | Left out by Game.csproj, or In a bin or obj folder: / not compiled, or The name must end in .cs | File path |
 | Compiled but unusable | Can't be used as a script | Swing.cs was compiled, but Game.Swing must derive from ScriptBehaviour, not be abstract or generic, and have a public constructor without parameters. |
-| Loaded and its file changed | Changed since it was compiled | Swing.cs changed. |
-| Loaded during Play without an instance | Not running. / Only its own values are listed. | |
+| Not loaded for another reason | Not compiled yet | Use Assets > Compile scripts. |
+| Loaded and its file changed | Changed since it / was compiled | Swing.cs changed. |
+| Loaded, without an instance in Play | Not running. / Only its own values are listed. | The same text |
 | Loaded | | |
-| Otherwise | Not compiled yet | Use Assets > Compile scripts. |
 
-Use `script_build::class_info` to look up fields in the registry, then in `classes.json`. A class can
-be known without being loaded. Keep `[HideInInspector]` fields hidden in either case. A missing section
-has its own fold key so that folding the original section cannot hide its actions. Draw the stored
-values disabled below the two buttons. Keep both buttons side by side at the default width from 100%
-to 200% scale. Keep labels on one line with `...` for overflow and leave the title's right side free.
-During Play disable both buttons with **Stop the game first**. For a prefab instance explain
-**Changes this scene. Use Apply to change the prefab.**
-
+`script_build::class_info` finds the fields in the registry, then in `classes.json`, so a class that is not loaded can
+still list them, and its `[HideInInspector]` fields stay hidden. A missing section folds under a key of its own, so a
+section that was folded before the loss opens with its buttons. The buttons share one row. The stored values follow
+below them, disabled. Open script and Show in folder are disabled in its menu. During Play so are both buttons and the
+menu's Remove, and the buttons say **Stop the game first**. On a prefab instance they say **Changes this scene. Use
+Apply to change the prefab.** `property_section_props::keepTitle` cuts the tag before the title, which gets at least
+half of their space, and `hint` is the tooltip of both.
 
 - **Integration of phase 3b (decided):**
   - the inspector draws the components an entity was given first, then its own (name, guid, parent, disabled, prefab

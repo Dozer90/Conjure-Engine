@@ -233,7 +233,7 @@ old file whole, and the answer is `IO_ERROR` naming the file and the cause. The 
 
 ## The catalogue
 
-129 commands in 21 groups (`editor.schema` lists each with its summary, flags and the JSON schemas of its arguments and
+133 commands in 21 groups (`editor.schema` lists each with its summary, flags and the JSON schemas of its arguments and
 result): `session.*`, `editor.*` (`schema`, `state`, `batch`, `begin_transaction`, `end_transaction`, `wait_frames`,
 `exec_file`, `quit`, `layout.reset`, `theme.list`, `theme.get`, `theme.set`, `theme.save`, `theme.delete`,
 `preferences.get`, `preferences.set`), `history.*`, `project.*` (incl. `export`, `trust`, `revoke_trust`,
@@ -241,10 +241,11 @@ result): `session.*`, `editor.*` (`schema`, `state`, `batch`, `begin_transaction
 `rename`, `set_parent`, `set_transform`, `set_enabled`, `get`, `find`, `bounds`), `component.*` (`add`, `remove`, `set`,
 `set_many`, `get`, `list`), `selection.*`, `asset.*`, `prefab.*` (`create`, `instantiate`, `apply`, `revert`, `unpack`),
 `ui.*` (`create`, `get`, `edit`, `generate`),
-`script.*` (`create`, `read`, `write`, `delete`, `list`, `compile`, `reload`, `gc`, `attach`), `play.*` (`start`,
-`stop`, `pause`, `resume`, `step`, `state`, `persist`, `unpersist`, `persisted`), `input.*`, `render.resolved_settings`,
-`view.*` (`screenshot`, `set_camera`, `get_camera`, `focus`, `pick`, `mode`, `set_mode`, `debug_draw`, `set_debug_view`,
-`debug_view`), `physics.*`, `reflection.*`, `module.*`, `profiler.frame_stats`, `console.*`.
+`script.*` (`create`, `read`, `write`, `delete`, `list`, `open`, `compile`, `reload`, `gc`, `attach`, `relink`),
+`play.*` (`start`, `stop`, `pause`, `resume`, `step`, `state`, `persist`, `unpersist`, `persisted`), `input.*`,
+`render.resolved_settings`, `view.*` (`screenshot`, `set_camera`, `get_camera`, `focus`, `pick`, `mode`, `set_mode`,
+`debug_draw`, `set_debug_view`, `debug_view`), `physics.*`, `reflection.*`, `module.*`, `profiler.frame_stats`,
+`console.*`.
 
 Flags: `mutates`, `no_undo`, `async`, `sync_in_batch` (an `async` command that answers at once inside a batch),
 `requires_project`, `requires_scene`, `editing_only`, `playing_only`, `not_in_batch`, `on_disk` (an undoable
@@ -573,12 +574,19 @@ guid answers `INVALID_ARGS`, and a guid no entity carries answers `ENTITY_NOT_FO
 -> {"id":31,"cmd":"script.attach","args":{"entity":"FieldZoo","className":"Game.FieldZoo","fields":{"Link":0,"Links":[0,0]},"entityRefs":[{"pointer":"/Link","guid":"5b0f7a52-3c1e-4d7a-9f20-6a8e1c2d3b4f"},{"pointer":"/Links/0","guid":"5b0f7a52-3c1e-4d7a-9f20-6a8e1c2d3b4f"},{"pointer":"/Links/1","guid":null}]}}
 ```
 
-### Repairing a missing script (planned)
+### Repairing a missing script
 
-Use `script.relink {from, to}` to replace a class on every matching entry of the open scene. For example,
-relinking `Game.Swing` to `Game.Swinger` keeps each object's values and uses those the new class accepts.
-The reply `{changed, entities}` reports the result. Equal names leave the scene unchanged. The command
-refuses during Play. A change to a prefab instance stays in the scene until applied to its prefab.
+`script.relink {from, to}` gives every entry of the class `from` in the open scene the class `to`. Both are full class
+names. Each entry keeps its values, and the new class uses those that fit its fields.
+
+```json
+-> {"id":32,"cmd":"script.relink","args":{"from":"Game.Swing","to":"Game.Swinger"}}
+```
+
+The reply has `changed` (entries), `entities` (objects) and `message`, a sentence with both. The command does not check
+that a script declares `to`: look it up with `script.list` first. When both names are equal, or no entry has the class
+`from`, the scene, its revision and the undo history stay as they are. While playing or paused it answers
+`WRONG_PLAY_STATE`. On a prefab instance the change is an override until `prefab.apply`.
 
 `script.attach` adds another entry. Use it only when the object needs an additional script.
 
@@ -662,6 +670,7 @@ decides how many fixed steps that frame runs, rounded down: at a time scale of 0
 | Scene edits: `entity.*`, `component.*`, `prefab.instantiate`, `prefab.revert`, `prefab.unpack`, `script.attach`, `scene.set_settings` | gone with the snapshot restore, and never recorded for undo, unless a pin keeps the value ([Keeping values from play](#keeping-values-from-play)) |
 | File edits, the commands flagged `on_disk`: `asset.import`, `asset.reimport`, `asset.create_folder`, `asset.delete`, `asset.create_material`, `asset.set`, `asset.restore`, `prefab.apply`, `project.set_settings`, `project.move_scripts`, `script.create`, `script.write`, `script.delete`, `ui.create`, `ui.edit`, `ui.generate` | still on disk; all of them together are one undo entry, `File changes during play` |
 | `prefab.create`, `scene.save`, `scene.save_as` | refused with `WRONG_PLAY_STATE`: they would tie a file to scene state that the restore removes |
+| `script.relink` | refused with `WRONG_PLAY_STATE`: a repair belongs in the edited scene |
 
 `play.stop` answers `fileChanges`, the number of file edits in that entry, and pushes no entry when it is 0.
 One `history.undo` afterwards takes all of them back, newest first, and `history.redo` applies them again. When they are

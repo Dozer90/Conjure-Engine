@@ -243,7 +243,7 @@ space is a warning.
 ### The game assembly
 
 With managed publication requested and scripting enabled in the engine or project, the pipeline checks for
-old sources before creating the output directory. Files left under the former `<project>/scripts` can stop
+old sources before creating the output directory. C# files left in the older `<project>/scripts` folder stop
 the export. Move them with `project.move_scripts`. A stray C# file directly in the project root produces
 a warning. If no `scriptsProject` is set, eligible sources in the assets select the root `Game.csproj`.
 
@@ -388,10 +388,13 @@ lies in it or holds it is not indexed as `modules://<name>/` assets: the files o
 `assets://`, and the report says nothing about such a folder. In the editor the module can still open its files through
 `modules://<name>/`.
 
-**Planned Missing Script warning.** For each missing script on a shipped scene or prefab object, export
-will name the file, the object and the class. Repair those documents individually. A relink in the open
-scene leaves other scenes and the prefab files alone. This warning is separate from a field naming an
-asset that cannot be found.
+**Missing scripts.** After the cook, the export warns about every script entry in a shipped scene or prefab whose class
+no script in the assets declares: `Missing Script: Game.Swing on 'Door' in 'assets://scenes/main.scene.json'.` The
+export goes on, and the object ships without that script. Open the named scene or prefab to repair it, since a repair
+changes only the open scene.
+
+The export reads the C# sources and `.conjure/scripts/classes.json` for this and runs no game code. When a script cannot
+be read to its end, it gives no such warnings. A class only the compiler found is not reported.
 
 ### The game UI in an export
 

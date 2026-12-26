@@ -327,14 +327,13 @@ class CONJURE_API inspector_panel final : public editor_panel
 ## Implementation Notes
 
 <!-- doc-content:notes:start -->
-The planned **Missing Script** section uses a separate fold key so the repair buttons appear even when
-the old section was folded. Show **Locate** and **Remove** above the disabled stored values. Locate can
-repair all entries of that class in the open scene. Remove affects only the selected entry. Disable both
-during Play.
+A script's section asks `script_build::section` for its state and draws the note or, for a missing class, the buttons
+**Locate** and **Remove** above the disabled values. A missing section folds under a key of its own, so the buttons show
+even when the script's section was folded.
 
-Use the shared script state to distinguish a lost class from a pending or failed build. A cached class
-can describe the fields without a live instance. See [the Inspector's script
-sections](../../../guides/workspace-ui.md#property-drawers-gizmo-hierarchy-cache).
+Remove is handled here and takes the selected entry alone. For Locate the panel only keeps the class hash, and
+`editor_workspace` takes it with `take_locate_request` after the panels are drawn. See [Script
+sections](../../../guides/workspace-ui.md#script-sections).
 <!-- doc-content:notes:end -->
 
 <!-- doc-legacy-anchors:start -->

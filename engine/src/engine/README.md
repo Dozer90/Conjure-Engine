@@ -334,7 +334,7 @@ compares what steps 3 to 5 copy with the free space, in `begin` and after the co
 steps that did work and `skippedSteps` the rest. After managed publication, step 6 rebases a named
 `scripting.assembly` to `managed/` or fills an empty setting when the expected DLL was published.
 
-For a managed export with scripting, `find_game_scripts` refuses scripts stranded in the former
+For a managed export with scripting, `find_game_scripts` refuses scripts left in the older
 `<project>/scripts` and warns about loose sources beside `project.json`. It selects the root `Game.csproj`
 for eligible sources in the assets unless the caller supplied another project. Step 3 can create that file.
 The standard game build and the editor share `managed_build.targets`. It checks sources before and after
