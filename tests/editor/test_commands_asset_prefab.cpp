@@ -4001,6 +4001,39 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK_FALSE(std::filesystem::exists(link.parent_path()));
     }
 
+    TEST_CASE("asset.delete_folder - a changed parent stops preview and confirmation at that boundary") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory();
+        const auto vendor = root / "assets/vendor";
+        write_file(vendor / "nested/box/private", "safe");
+        const auto args = core::json::object({{"path", "vendor/nested/box"}, {"dryRun", true}});
+        const auto preview = editor.ok("asset.delete_folder", args);
+        const auto elsewhere = root / "original";
+        std::error_code error = {};
+        std::filesystem::rename(vendor, elsewhere, error);
+        REQUIRE_FALSE(error);
+        const auto made = testing::link_folder(elsewhere, vendor);
+        REQUIRE_MESSAGE(made.empty(), made);
+        for (const bool dry : {true, false}) {
+            CAPTURE(dry);
+            protocol_request request = {};
+            request.id = make_id(dry ? 1 : 2);
+            request.clientId = editor.client_id();
+            request.command = "asset.delete_folder";
+            request.args = core::json::object({
+              {"path", "vendor/nested/box"}, {"dryRun", dry}, {"force", true}, {"expected", preview.root()["expected"]}
+            });
+            request.allowUnrecorded = true;
+            const auto refused = editor.context().dispatcher().dispatch(request);
+            REQUIRE(refused.has_value());
+            REQUIRE_FALSE(refused->ok);
+            CHECK(refused->errorMessage.find("vendor") != std::string::npos);
+            CHECK(refused->errorMessage.find("link") != std::string::npos);
+            CHECK(editor_test::read_text_file(elsewhere / "nested/box/private") == "safe");
+            CHECK_FALSE(std::filesystem::exists(root / ".conjure/undo"));
+        }
+    }
+
     TEST_CASE("asset.delete_folder - redirect ancestors are refused and only the link moves") {
         editor_test::headless_editor editor = {};
         const auto root = editor.project_directory();

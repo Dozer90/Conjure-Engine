@@ -3451,6 +3451,28 @@ namespace conjure::editor::support {
             return CONJURE_PLATFORM_WINDOWS == 0 || core::vfs::path_utils::is_portable_name(folder_text(name));
         }
 
+        // Check the same route as staging and removal, including mounts between the trusted
+        // project root and a selected directory. No name is reserved or written by CHECK.
+        [[nodiscard]] core::result<void> check_folder_route(
+          const std::filesystem::path &root,
+          const std::filesystem::path &relative
+        ) {
+            const auto beside = relative.parent_path() / core::uuid::generate().to_string();
+            const auto check = core::vfs::move_native_entry_below(
+              root, relative, beside, core::vfs::native_move::CHECK
+            );
+            if (!check.has_value()) {
+                if (check.get_error().generic_code() == core::error_code::INVALID_ARGUMENT) {
+                    return invalid_args(check.get_error().message());
+                }
+                if (check.get_error().generic_code() == core::error_code::NOT_FOUND) {
+                    return invalid_args(std::format("Cannot find the folder '{}'", folder_text(relative)));
+                }
+                return io_error(check.get_error().message());
+            }
+            return core::status::success();
+        }
+
         // The project chose the spelling of the mount. Below it require exact names even on a
         // case-insensitive volume, so a short name or alias cannot leave the actual records behind.
         [[nodiscard]] core::result<core::vfs::native_entry> folder_entry(
@@ -3459,14 +3481,17 @@ namespace conjure::editor::support {
           const std::filesystem::path &relative
         ) {
             using kind = core::vfs::native_entry_kind;
+            for (const auto &name : relative) {
+                if (!supported_folder_name(name)) {
+                    return invalid_args(std::format("Windows cannot use '{}'. Rename it first.", folder_text(name)));
+                }
+            }
+            CONJURE_TRY(check_folder_route(root, relative));
             core::vfs::native_entry found = {root, kind::DIRECTORY};
             auto prefix = mount.begin();
             for (const auto &name : relative) {
                 if (found.kind != kind::DIRECTORY || name.empty() || name == "." || name == "..") {
                     return invalid_args(std::format("Cannot traverse '{}'", folder_text(found.path)));
-                }
-                if (!supported_folder_name(name)) {
-                    return invalid_args(std::format("Windows cannot use '{}'. Rename it first.", folder_text(name)));
                 }
                 if (prefix != mount.end()) {
                     if (name != *prefix) {
@@ -3541,14 +3566,9 @@ namespace conjure::editor::support {
                 }
                 u64 size = 0;
                 if (entry.kind == kind::DIRECTORY) {
-                    // Check every directory before descent so a nested mount cannot enter an undo payload.
-                    const auto from = entry.path.lexically_relative(root);
-                    const auto beside = from.parent_path() / core::uuid::generate().to_string();
-                    const auto check = core::vfs::move_native_entry_below(
-                      root, from, beside, core::vfs::native_move::CHECK
-                    );
-                    if (!check.has_value()) {
-                        return io_error(check.get_error().message());
+                    // The first entry was checked before looking up its spelling.
+                    if (entry.path != first.path) {
+                        CONJURE_TRY(check_folder_route(root, entry.path.lexically_relative(root)));
                     }
                     CONJURE_TRY_ASSIGN(auto children, core::vfs::list_native_directory(entry.path));
                     for (auto &child : children) {
