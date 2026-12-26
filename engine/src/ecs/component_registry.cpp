@@ -719,11 +719,14 @@ component_id component_registry::find(core::string_id name) const noexcept {
 }
 
 const component_info &component_registry::info(component_id id) const noexcept {
+    // Through data(), as types() reads: a checked build's operator[] also reads the vector's end, which a registration
+    // on another thread moves.
+    const component_info *const registered = mTypes.data();
     if (!is_registered(id)) {
         CONJURE_ASSERT(false, "component_registry::info with an unregistered id {}", id.value);
-        return mTypes[0];
+        return registered[0];
     }
-    return mTypes[id.value];
+    return registered[id.value];
 }
 
 std::span<const component_info> component_registry::types() const noexcept {
