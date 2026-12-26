@@ -560,14 +560,19 @@ class PickerTests(unittest.TestCase):
                                    ("assets:rows", "Copy UUID"), ("assets:rows", "Copy UUID (scene and prefab rows)")})
 
     def test_a_row_s_menu_holds_only_the_items_every_row_s_menu_has_in_the_same_place(self) -> None:
-        # hierarchy_panel.cpp: Create child alone on the scene's row, Move to root above Delete on a child's;
+        # The scene row offers Create empty. A child adds Move to root above Delete in entity_menu.cpp.
         # asset_browser_panel.cpp: Open scene or Instantiate before Copy UUID on a scene's or a prefab's row.
         by_name = {target["name"]: target for target in self.targets}
         self.assertEqual([entry["label"] for entry in by_name["hierarchy:rows"]["context"]],
-                         ["Create child", "Duplicate", "Rename", "Disable", "Focus"])
+                         ["Create", "Duplicate", "Rename", "Focus"])
         assets = by_name["assets:rows"]["context"]
         self.assertEqual([entry["label"] for entry in assets if not entry.get("avoid")], ["Reimport"])
         self.assertEqual([entry["offset"][1] for entry in assets if entry.get("avoid")], [37, 59])
+
+    def test_hierarchy_focus_is_on_the_fourth_row_before_move_or_delete(self) -> None:
+        hierarchy = next(target for target in self.targets if target["name"] == "hierarchy:rows")
+        self.assertEqual([entry["offset"] for entry in hierarchy["context"]],
+                         [[47, 14], [47, 36], [47, 58], [47, 80]])
 
     def test_each_action_says_how_it_was_made_and_a_replay_builds_it_again(self) -> None:
         folder = tempfile.TemporaryDirectory()
