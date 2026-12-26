@@ -22,6 +22,7 @@ kind: header
 | [`ui::asset_browser_panel::listed_asset`](asset-browser-panel/ui-asset-browser-panel-listed-asset.md) | An asset the panel may list: its path below assets://, its record&#x27;s index, and whether its file is gone. |
 | [`ui::asset_browser_panel::missing_delete`](asset-browser-panel/ui-asset-browser-panel-missing-delete.md) | A Delete on an asset whose file is gone, waiting for its answer: <code>asset.delete</code> refused it, as scenes or prefabs still use the asset. |
 | [`ui::asset_browser_panel::worded_title`](asset-browser-panel/ui-asset-browser-panel-worded-title.md) | A type&#x27;s registered name or a status&#x27;s name and its title as the Type or Status column shows it (<code>display::asset_type_title</code>, <code>display::asset_status_title</code>). |
+| [`ui::properties_request`](asset-browser-panel/ui-properties-request.md) | A file selection for Properties. Explicit opens bring the tab forward even while it is locked. |
 
 ## Classes
 

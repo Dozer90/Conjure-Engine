@@ -65,6 +65,21 @@ class CONJURE_API asset_importer
 
 <p>Settings written into a new .meta. The default is an empty object.</p>
 
+#### `describe_cooked` {#function-describe-cooked}
+
+<div class="function-declaration" id="function-describe-cooked-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <a href="../../core/result/result.html">core::result</a>&lt;std::vector&lt;<a href="import-fact.html">import_fact</a>&gt;&gt; describe_cooked(
+    <a href="../../core/vfs/file-system/vfs-file.html">core::vfs::file</a> *file,
+    <a href="../../core/types.html#symbol-u64">u64</a> offset,
+    <a href="../../core/types.html#symbol-u64">u64</a> size) <span class="k">const</span>;</code></pre></div>
+
+<p>Facts from the header of a cooked payload, read on a worker. With a <code>null</code> file, return the same keys and labels with empty text immediately, without I/O. The default gives no facts.</p>
+
+#### `describe_settings` {#function-describe-settings}
+
+<div class="function-declaration" id="function-describe-settings-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <a href="../../core/json/document/json-document.html">core::json::document</a> describe_settings() <span class="k">const</span>;</code></pre></div>
+
+<p>Ordered array of settings with key, label and kind (switch, integer, number or choice). Numbers can give min, max, step and unit. Choices pair a JSON value with a title and can also supply presets for a number. An onlyWhile condition accepts values of another key, optionally substituting a named fact for its automatic value. The default describes no settings.</p>
+
 #### `extensions` {#function-extensions}
 
 <div class="function-declaration" id="function-extensions-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> std::span&lt;<span class="k">const</span> std::string_view&gt; extensions() <span class="k">const</span> <span class="k">noexcept</span> = <span class="mi">0</span>;</code></pre></div>
