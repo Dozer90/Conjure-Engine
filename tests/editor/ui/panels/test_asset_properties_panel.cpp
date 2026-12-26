@@ -398,6 +398,71 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
         CHECK(view.meta() == before);
     }
 
+    TEST_CASE("asset_properties_panel - a deletion between Apply and progress needs a fresh click after Undo") {
+        properties_view view = {};
+        const auto id = view.add("brick.png");
+        view.panel.show(id, true);
+        view.change("generateMips", false);
+        view.wait_for("1 change");
+        auto &context = view.editor.context();
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        const auto deleteFile = [&] {
+            (void) view.editor.ok("asset.delete", core::json::object({{"asset", "brick.png"}}));
+            REQUIRE_FALSE(database.contains(id));
+        };
+        std::string restored = {};
+        const auto restore = [&] {
+            (void) view.editor.ok("history.undo");
+            REQUIRE(database.find_by_path("assets://brick.png") == id);
+            // Undo reimports the restored file. Only a second import would come from the old Apply.
+            restored = view.meta();
+            view.editor.clear_events();
+        };
+        // The workspace can dispatch menu commands between the panel update and draw.
+        const auto draw = [&] {
+            view.scope.begin_frame();
+            {
+                const editor_test::kit_frame kitFrame(context);
+                view.panel.draw(context);
+            }
+            view.scope.end_frame();
+        };
+        view.activate("apply_import");
+        SUBCASE("absent at update and restored before draw") {
+            deleteFile();
+            view.panel.update(context);
+            restore();
+            draw();
+            CHECK_FALSE(view.shows("Importing brick.png..."));
+            CHECK(view.shows("1 change"));
+        }
+        SUBCASE("deleted after update and restored after draw") {
+            view.panel.update(context);
+            deleteFile();
+            draw();
+            CHECK(view.shows("Choose a file in Assets to see its properties"));
+            CHECK(view.uiKit.kit().record().find("bar_line") == nullptr);
+            restore();
+        }
+        for (int frame = 0; frame < 2; ++frame) {
+            view.frame();
+            CHECK_FALSE(view.shows("Importing brick.png..."));
+            CHECK_FALSE(view.editor.saw_event("asset.imported"));
+            CHECK(view.meta() == restored);
+            CHECK(view.shows("1 change"));
+        }
+        REQUIRE(view.panel.close_question(context) == "Import settings of brick.png are not applied");
+        view.activate("apply_import");
+        view.frame();
+        REQUIRE(view.shows("Importing brick.png..."));
+        view.frame();
+        CHECK(view.editor.saw_event("asset.imported"));
+        const auto meta = assets::parse_asset_meta(view.meta());
+        CONJURE_REQUIRE_OK(meta);
+        CHECK_FALSE(meta.value().settings.root()["generateMips"].as_bool(true));
+        CHECK(view.panel.close_question(context).empty());
+    }
+
     TEST_CASE("asset_properties_panel - a vanished source cancels the queued Apply and keeps its edit") {
         properties_view view = {};
         const auto id = view.add("brick.png");
