@@ -11,7 +11,6 @@
 #include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/jobs/parallel_for.h"
 #include "conjure/core/log.h"
-#include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/core/vfs/path_utils.h"
@@ -29,7 +28,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -568,12 +566,7 @@ namespace {
         const auto &root = files.root();
         CONJURE_TRY(core::vfs::remove_native_entry_below(root, folder / "entry", core::vfs::native_cleanup::TREE));
         CONJURE_TRY(core::vfs::remove_native_entry_below(root, folder / "remove.tmp"));
-        std::error_code error = {};
-        std::filesystem::remove(core::native_path(root / folder), error);
-        if (error) {
-            return core::make_error(assets_error::IO_ERROR, "remove '{}': {}", path, core::system_error_message(error));
-        }
-        return core::status::success();
+        return core::vfs::remove_native_entry_below(root, folder, core::vfs::native_cleanup::ENTRY);
     }
 
     void resume_folder_removal(core::vfs::native_file_system &files, const std::string &path) {
@@ -3904,22 +3897,22 @@ core::result<std::string> asset_database::discard_folder(const folder_records &f
     const auto &root = files->root();
     const auto move = [&]() -> core::result<void> {
         CONJURE_TRY(core::vfs::move_native_entry_below(root, from, envelope, core::vfs::native_move::CHECK));
-        std::error_code error = {};
-        if (!std::filesystem::create_directory(core::native_path(root / envelope), error)) {
+        const auto made = core::vfs::create_native_directory(root / envelope);
+        if (!made.has_value()) {
             return core::make_error(
-              assets_error::IO_ERROR, "Cannot stage '{}' at '{}': {}", source, stage, core::system_error_message(error)
+              assets_error::IO_ERROR, "Cannot stage '{}' at '{}': {}", source, stage, made.get_error().message()
             );
         }
         const auto marked = files->write_text_file(path_utils::join(stage, "remove.tmp"), path_utils::filename(stage));
         if (!marked.has_value()) {
-            std::filesystem::remove(core::native_path(root / envelope), error);
+            (void) core::vfs::remove_native_entry_below(root, envelope, core::vfs::native_cleanup::ENTRY);
             return marked.get_error();
         }
         const auto moved = core::vfs::move_native_entry_below(root, from, envelope / "entry");
         if (!moved.has_value()) {
             // Nothing was put in 'entry'. Never clear an occupant that made the rename fail.
             (void) core::vfs::remove_native_entry_below(root, envelope / "remove.tmp");
-            std::filesystem::remove(core::native_path(root / envelope), error);
+            (void) core::vfs::remove_native_entry_below(root, envelope, core::vfs::native_cleanup::ENTRY);
             return moved.get_error();
         }
         return core::status::success();
