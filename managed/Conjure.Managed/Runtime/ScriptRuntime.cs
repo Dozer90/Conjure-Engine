@@ -37,6 +37,7 @@ public static unsafe class ScriptRuntime
             if (AssemblyLoader.HasPrevious)
             {
                 Timer.Clear(reload: true);
+                Save.Flush(force: true);
             }
             return ScriptStatus.Ok;
         }
@@ -473,6 +474,7 @@ public static unsafe class ScriptRuntime
         }
         UiDispatcher.DropAll();
         Timer.Clear(reload: false);
+        Save.Flush(force: true);
         _instances.Clear();
         _pendingStart.Clear();
         ReservedWrites.Reset();

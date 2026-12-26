@@ -29,6 +29,7 @@ set(CONJURE_BINDINGS_SOURCES
     entries_asset.cpp
     entries_diagnostics.cpp
     entries_entity.cpp
+    entries_game.cpp
     entries_input.cpp
     entries_modules.cpp
     entries_prefab.cpp

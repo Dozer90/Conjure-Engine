@@ -35,6 +35,8 @@ public unsafe struct ManagedApi
 internal enum ScriptGameEvent : byte
 {
     BeginPlay,
+    EndFrame,
+    ForceSave,
 }
 
 /// <summary>
@@ -249,6 +251,13 @@ internal static unsafe class ManagedEntryPoints
             {
                 case ScriptGameEvent.BeginPlay:
                     Rng.BeginPlay();
+                    Save.BeginPlay();
+                    return 0;
+                case ScriptGameEvent.EndFrame:
+                    Save.Flush(force: false);
+                    return 0;
+                case ScriptGameEvent.ForceSave:
+                    Save.Flush(force: true);
                     return 0;
                 default:
                     return StatusFailure;

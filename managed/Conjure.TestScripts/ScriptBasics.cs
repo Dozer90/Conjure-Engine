@@ -135,3 +135,51 @@ public sealed class DelayedProbe : ScriptBehaviour
         After(0.5f, () => ++Calls);
     }
 }
+
+/// <summary>Runs only against the isolated directory provided by the native test.</summary>
+public sealed class SaveProbe : ScriptBehaviour
+{
+    public int Before;
+    public int Passed;
+    public int Text;
+    public int Frame;
+    public string Stored = "";
+
+    protected override void OnCreate()
+    {
+        Before = Save.GetInt("score", -1);
+        Stored = Save.GetString("player", "new");
+        Save.Set("score", 41);
+        Save.Set("score", 42);
+        Save.Set("sound", true);
+        Save.Set("speed", 1.25f);
+        Save.Set("player", "Río");
+        Save.Set("old", 1);
+        Save.Delete("old");
+        Save.Set("bad", float.NaN);
+        if (Save.Has("score") && !Save.Has("old") && !Save.Has("bad") &&
+            Save.GetInt("score") == 42 && Save.GetBool("sound") && Save.GetFloat("speed") == 1.25f &&
+            Save.GetString("player") == "Río" && Save.GetString("speed", "wrong type") == "wrong type")
+        {
+            Passed = 1;
+        }
+
+        if (!Save.WriteText("../outside", "changed") && !Save.WriteText("NUL.txt", "blocked") &&
+            !Save.WriteText("end.", "blocked") && Save.ReadText("absent", "default") == "default" &&
+            Save.WriteText("level.json", "{}") && Save.WriteText("level.json", "[\"λ\"]") &&
+            Save.ReadText("level.json") == "[\"λ\"]")
+        {
+            Text = 1;
+        }
+    }
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        Save.Set("score", 42 + ++Frame);
+    }
+
+    protected override void OnDestroy()
+    {
+        Save.Set("stopped", true);
+    }
+}

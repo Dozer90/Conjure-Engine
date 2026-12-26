@@ -194,7 +194,7 @@ core::result<void> null_script_host::initialise(const script_host_config &config
     mManagedApi.set_active = &trampoline_set_active;
     mManagedApi.dispatch_ui_events = &trampoline_dispatch_ui_events;
     mManagedApi.game_event = [](uint8_t event) -> i32 {
-        return event == static_cast<uint8_t>(script_game_event::BEGIN_PLAY) ? 0 : -1;
+        return event <= static_cast<uint8_t>(script_game_event::FORCE_SAVE) ? 0 : -1;
     };
     mStatus = script_host_status::READY;
     mRecorder.record_call("initialise");

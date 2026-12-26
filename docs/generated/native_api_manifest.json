@@ -1,7 +1,7 @@
 {
-  "hash": "0xC33573FF1BDE2DD3",
+  "hash": "0x75C4619B27718031",
   "version": 7,
-  "entryCount": 153,
+  "entryCount": 154,
   "coreEntryCount": 21,
   "entries": [
     {
@@ -2837,6 +2837,23 @@
         }
       ],
       "signature": "int32_t (uint64_t instance)"
+    },
+    {
+      "index": 153,
+      "group": "save",
+      "name": "get_directory",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "char *",
+          "name": "utf8"
+        },
+        {
+          "type": "int32_t",
+          "name": "capacity"
+        }
+      ],
+      "signature": "int32_t (char *utf8, int32_t capacity)"
     }
   ],
   "records": [

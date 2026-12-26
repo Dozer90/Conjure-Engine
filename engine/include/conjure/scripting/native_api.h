@@ -649,7 +649,9 @@ namespace conjure::scripting {
     /// Game-wide boundaries for the managed SDK, independent of the lifetime of an individual scene or script.
     /// </summary>
     enum class script_game_event : uint8_t {
-        BEGIN_PLAY
+        BEGIN_PLAY,
+        END_FRAME,
+        FORCE_SAVE
     };
 
     /// <summary>

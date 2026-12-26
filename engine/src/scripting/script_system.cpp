@@ -98,6 +98,7 @@ core::result<void> conjure::scripting::register_script_systems(
     ecs::system_desc frameEnd = exclusive_system(SYSTEM_FRAME_END, ecs::system_phase::FRAME_END);
     frameEnd.run = [target](ecs::system_context &) {
         target->flush_pending();
+        target->flush_saved_data(false);
     };
     CONJURE_TRY(scheduler.add_system(std::move(frameEnd)));
     return core::result<void>::success();

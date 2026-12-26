@@ -480,6 +480,12 @@ namespace conjure::scripting {
             void set_mode(script_mode mode);
 
             /// <summary>
+            /// Give the SDK a chance to commit dirty game settings. At frame end the SDK rate-limits
+            /// writes. A scene transition or end of Play forces a write even within that interval.
+            /// </summary>
+            void flush_saved_data(bool force);
+
+            /// <summary>
             /// The recorded activity changes take effect first (set_activity_tags; their OnDisable and OnEnable run
             /// in the phase), then one managed call for the phase, then the open query scopes are force-closed
             /// (WARN), the deferred commands flushed and flush_pending() run while the phase is still current (so
