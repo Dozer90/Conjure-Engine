@@ -26,7 +26,7 @@ hot reload with dependency propagation and a deterministic export pack. The bind
 | `asset_cache.h` | `cache_expectation`, `asset_cache` | `<cacheRoot>/<platform>/blobs/<xx>/<uuid>.cab`, tmp + rename |
 | `asset_source.h` | `asset_source`, `memory_asset_source`, `cache_asset_source`, `pack_asset_source`, `composite_asset_source` | blob providers behind one interface |
 | `asset_pack.h` | `pack_header`, `pack_toc_entry`, `pack_stats`, `pack_writer`, `pack_reader` | `content.cpak` + `manifest.json` |
-| `asset_database.h` | `asset_record`, `asset_record_status`, `asset_mount`, `split_asset_path`, `make_asset_path`, `scan_report`, `import_report`, `asset_database` | mounts, scan, import, graphs, snapshot, editing |
+| `asset_database.h` | `asset_record`, `asset_record_status`, `asset_mount`, `split_asset_path`, `make_asset_path`, `scan_report`, `import_report`, `import_diagnostics`, `asset_database` | mounts, scan, import, graphs, snapshot, editing |
 | `asset_manager.h` | `asset_manager_desc`, `asset_event*`, `asset_subscription`, `asset_load_batch`, `asset_manager_stats`, `asset_manager` | the runtime manager |
 | `file_watcher.h` | `file_change`, `file_watcher`, `polling_file_watcher` | debounced change detection |
 | `hot_reload.h` | `hot_reload_report`, `hot_reload_controller` | watcher -> re-import -> reload dependents |
@@ -122,6 +122,11 @@ It stays set through a failed reload until the manager replaces or withdraws the
 only discarded intermediate values leaves the published version usable. Known gap (a
 LATER item): a job that has left its loader's registry read scope but not yet queued its completion escapes the drain,
 so its output can still hold the closing binary's values when it lands.
+
+`asset_database::last_import(id)` gives Properties the failure and warnings of a source's latest import.
+Sub-assets read their primary's messages. A scan keeps them with the source uuid, even when a file moves.
+The next import of that source replaces them, including clearing them on a clean import. They live only in
+memory and stay out of `db.bin`. The import report and log retain their path and error prefixes.
 
 Cache validity is content based: `sourceHash` (source bytes plus side files, sorted by path),
 `settingsHash` (canonical JSON), importer version, type version and blob format version are all
