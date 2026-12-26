@@ -21,6 +21,7 @@
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/engine/project.h"
+#include "conjure/scene/scene.h"
 #include "conjure/ui/ui_document.h"
 #include "editor/core/commands/command_support.h"
 #include "editor/core/game_ui/game_ui_codegen.h"
@@ -963,6 +964,39 @@ TEST_SUITE("editor/game_ui/commands") {
             CHECK_FALSE(std::filesystem::exists(root / "assets/ui/score.ui.json"));
             CHECK_FALSE(std::filesystem::exists(root / "assets/ui/project.uiregistry.json"));
         }
+    }
+
+    TEST_CASE("regression - #410 an atomic batch never replays the files a failed ui.create took back") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory();
+        const auto project = root / "project.json";
+        const auto original = editor_test::read_text_file(project);
+        auto disk = editor.context().project()->to_json();
+        REQUIRE(disk.set_pointer("/ui/registry", "assets://ui/other.uiregistry.json"));
+        write_file(project, disk.to_string());
+        const auto args = core::json::object({{"path", "ui/score"}, {"kind", "SCREEN"}});
+        const auto create = core::json::object({{"cmd", "ui.create"}, {"args", args}});
+        const auto first = core::json::object({
+          {"cmd", "entity.create"}, {"args", core::json::object({{"name", "A"}})}
+        });
+        const auto response = editor.send("editor.batch", core::json::object({
+          {"commands", core::json::array({first, create})}
+        }));
+        REQUIRE_FALSE(response.ok);
+        CHECK(response.errorDetails.root()["failedIndex"].as_i64() == 1);
+        CHECK(response.errorDetails.root()["batchUnchanged"].as_bool());
+        CHECK(editor_test::read_text_file(project) == disk.to_string());
+        CHECK(editor.context().undo().size() == 0);
+        CHECK(editor.scene().world().entity_count() == 0);
+        for (const char *name : {"score.ui.json", "project.uiregistry.json"}) {
+            const auto path = root / "assets/ui" / name;
+            CHECK_FALSE(std::filesystem::exists(path));
+            CHECK_FALSE(std::filesystem::exists(root / "assets/ui" / (std::string(name) + ".meta")));
+        }
+        write_file(project, original);
+        (void) editor.ok("ui.create", args);
+        CHECK(std::filesystem::is_regular_file(root / "assets/ui/score.ui.json"));
+        CHECK(std::filesystem::is_regular_file(root / "assets/ui/project.uiregistry.json"));
     }
 
     TEST_CASE("regression - #394 first UI document saves raw project values and replays them") {
