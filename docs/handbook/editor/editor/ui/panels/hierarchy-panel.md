@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/panels/hierarchy_panel.h` |
 | C++ guides | [The editor](../../guides/index.md), [The workspace UI](../../guides/workspace-ui.md) |
 
-<p>The scene tree, drawn with the widget kit alone: the header&#x27;s Add action (a child of the live primary or a new selected root, disabled without a scene), a filter field in a band of its own as the mockup draws it (28 px tall, 8 below the header and 6 above the tree, no rule under it), a keyed <code><a href="../../kit/views/kit-tree-view.html">kit::tree_view</a></code> of <code><a href="../hierarchy-cache/ui-hierarchy-cache.html">hierarchy_cache</a></code>&#x27;s rows under the scene&#x27;s own heading row, and a footer counting the scene&#x27;s entities and the selection.</p>
+<p>The scene tree, drawn with the widget kit alone: the header&#x27;s Add action (select its new child of the live primary, or its new root without one), a filter field in a band of its own as the mockup draws it (28 px tall, 8 below the header and 6 above the tree, no rule under it), a keyed <code><a href="../../kit/views/kit-tree-view.html">kit::tree_view</a></code> of <code><a href="../hierarchy-cache/ui-hierarchy-cache.html">hierarchy_cache</a></code>&#x27;s rows under the scene&#x27;s own heading row, and a footer counting the scene&#x27;s entities and the selection.</p>
 
 ## Structs
 

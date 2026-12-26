@@ -48,12 +48,20 @@ class CONJURE_API editor_camera
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature">DEFAULT_<wbr>ORTHOGRAPHIC_<wbr>HEIGHT</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">10.0</span>f</code></td><td>The orthographic height the 2D view starts at, which <code>view.set_mode</code> 2d sets: the 2D view&#x27;s zoom of 100 % (<code>orthographic_zoom</code>). The camera&#x27;s own orthographic height starts there too.</td></tr>
+<tr><td>public</td><td><code class="signature">DEFAULT_<wbr>SPEED</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">5.0</span>f</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">MAX_<wbr>ORTHOGRAPHIC_<wbr>HEIGHT</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">1.0</span>e7f</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">MAX_SPEED</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">5000.0</span>f</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mExplicitFar</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFarPlane</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">1000.0</span>f</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mFittedFar</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">1000.0</span>f</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mFlightAim</code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a></code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a>(<span class="mi">0.0</span>f)</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Flight<wbr>Remainder</code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a></code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a>(<span class="mi">0.0</span>f)</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">MIN_<wbr>ORTHOGRAPHIC_<wbr>HEIGHT</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.01</span>f</code></td><td>The range an orthographic height is held to, by every way it is set (zoom, frame, <code>view.set_camera</code>): a zoom of 1000 times at most and a millionth of it at least, so <code>orthographic_zoom()</code> stays a finite number (a height near 0 made it infinite, which a JSON document cannot hold).</td></tr>
+<tr><td>public</td><td><code class="signature">MIN_SPEED</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.05</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mNearPlane</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.1</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Orthographic</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Orthographic<wbr>Height</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature">DEFAULT_<wbr>ORTHOGRAPHIC_<wbr>HEIGHT</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mPlaneDepth</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPosition</code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a></code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::<wbr>vec3</a>(<span class="mi">10.0</span>f,<wbr> <span class="mi">10.0</span>f,<wbr> <span class="mi">10.0</span>f)</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTarget</code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a></code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a>(<span class="mi">0.0</span>f)</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mUp</code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a></code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::<wbr>vec3</a>(<span class="mi">0.0</span>f,<wbr> <span class="mi">1.0</span>f,<wbr> <span class="mi">0.0</span>f)</code></td><td></td></tr>
@@ -70,11 +78,31 @@ class CONJURE_API editor_camera
 <div class="function-declaration" id="function-apply-json-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; apply_json(
     <span class="k">const</span> <a href="../../../engine/core/json/value/json-value.html">core::json::value</a> &amp;value);</code></pre></div>
 
-<p>Applies the members present in the object (<code>view.set_camera</code>); fov in degrees, 0 &lt; fov &lt; 180. <code>INVALID_ARGS</code> for a malformed member.</p>
+<p>Applies the members present in the object (<code>view.set_camera</code>); fov in degrees, 0 &lt; fov &lt; 180. A numeric far fixes the plane. Null returns it to automatic. <code>INVALID_ARGS</code> for a malformed member.</p>
+
+#### `automatic_far` {#function-automatic-far}
+
+<div class="function-declaration" id="function-automatic-far-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> automatic_far() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Whether the Scene view fits its far plane to current content.</p>
 
 #### `far_plane` {#function-far-plane}
 
 <div class="function-declaration" id="function-far-plane-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-f32">f32</a> far_plane() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `fit_far` {#function-fit-far}
+
+<div class="function-declaration" id="function-fit-far-1"><pre><code><span class="k">void</span> fit_far(
+    <a href="../../../engine/core/types.html#symbol-f64">f64</a> depth) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Fits the working projection to a forward depth without changing the camera&#x27;s stored planes. A far plane set explicitly always wins. A zero depth restores the ordinary reach.</p>
+
+#### `fly` {#function-fly}
+
+<div class="function-declaration" id="function-fly-1"><pre><code><span class="k">void</span> fly(
+    <span class="k">const</span> <a href="editor-camera-flight.html">flight</a> &amp;motion);</code></pre></div>
+
+<p>Turns in place and moves the eye and target together, taking at most a tenth of a second.</p>
 
 #### `focus` {#function-focus}
 
@@ -174,6 +202,12 @@ class CONJURE_API editor_camera
 
 <div class="function-declaration" id="function-target-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a> &amp;target() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `target_2d` {#function-target-2d}
+
+<div class="function-declaration" id="function-target-2d-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a> target_2d() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Centre the 2D view at the current X and Y on its remembered editing plane.</p>
+
 #### `to_json` {#function-to-json}
 
 <div class="function-declaration" id="function-to-json-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/json/document/json-document.html">core::json::document</a> to_json() <span class="k">const</span>;</code></pre></div>
@@ -189,6 +223,14 @@ class CONJURE_API editor_camera
 <div class="function-declaration" id="function-view-matrix-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/math/glm-types.html#symbol-mat4">math::mat4</a> view_matrix() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>View matrix (world to view).</p>
+
+#### `wheel_speed` {#function-wheel-speed}
+
+<div class="function-declaration" id="function-wheel-speed-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a> wheel_speed(
+    <a href="../../../engine/core/types.html#symbol-f32">f32</a> speed,
+    <a href="../../../engine/core/types.html#symbol-f32">f32</a> notches) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Applies a wheel delta, including fractions of a notch, to the unboosted speed.</p>
 
 #### `world_from_view` {#function-world-from-view}
 
@@ -209,6 +251,16 @@ class CONJURE_API editor_camera
     <a href="../../../engine/core/types.html#symbol-f32">f32</a> factor);</code></pre></div>
 
 <p>Scales the distance to the target (factor &gt; 1 moves away); orthographic scales the height.</p>
+
+### Private
+
+#### `reset_flight` {#function-reset-flight}
+
+<div class="function-declaration" id="function-reset-flight-1"><pre><code><span class="k">void</span> reset_flight() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `update_flight_target` {#function-update-flight-target}
+
+<div class="function-declaration" id="function-update-flight-target-1"><pre><code><span class="k">void</span> update_flight_target() <span class="k">noexcept</span>;</code></pre></div>
 
 ## Operator Overloads
 

@@ -1975,6 +1975,7 @@ nav:
               - "editor_camera.h":
                   - handbook/editor/editor/editor-camera.md
                   - "editor_camera": handbook/editor/editor/editor-camera/editor-camera.md
+                  - "editor_camera::flight": handbook/editor/editor/editor-camera/editor-camera-flight.md
               - "editor_icon.h": handbook/editor/editor/ui/editor-icon.md
               - "editor_layer.h":
                   - handbook/editor/editor/ui/editor-layer.md

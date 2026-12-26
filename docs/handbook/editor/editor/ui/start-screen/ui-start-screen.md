@@ -48,6 +48,7 @@ class CONJURE_API start_screen final
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature">CREATE_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"create_project"</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mEmptyScene</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEntries</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="ui-start-screen-entry.html">start_<wbr>screen_<wbr>entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mListed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mListedFrom</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../../user-settings/recent-project.html">recent_<wbr>project</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>

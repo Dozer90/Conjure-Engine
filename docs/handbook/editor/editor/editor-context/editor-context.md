@@ -91,6 +91,7 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">m<wbr>Scene<wbr>Assets<wbr>Subscription</code></td><td><code class="signature"><a href="../../../engine/core/event/event-subscription.html">core::event_subscription</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSceneDirty</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSceneEdits</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSceneFlying</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Scene<wbr>Generation</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSceneOpen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mScenePath</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
@@ -560,6 +561,12 @@ class CONJURE_API editor_context
 
 <p>Advances whenever the scene is marked dirty, also when it was dirty before: a request that waits compares it to tell whether the unsaved changes are still the ones its client knew of.</p>
 
+#### `scene_flying` {#function-scene-flying}
+
+<div class="function-declaration" id="function-scene-flying-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> scene_flying() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True while Scene owns the flight gesture, including a pointer lock in Play.</p>
+
 #### `scene_generation` {#function-scene-generation}
 
 <div class="function-declaration" id="function-scene-generation-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u64">u64</a> scene_generation() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -677,6 +684,13 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-set-scene-dirty-1"><pre><code><span class="k">void</span> set_scene_dirty(
     <span class="k">bool</span> dirty) <span class="k">noexcept</span>;</code></pre></div>
+
+#### `set_scene_flying` {#function-set-scene-flying}
+
+<div class="function-declaration" id="function-set-scene-flying-1"><pre><code><span class="k">void</span> set_scene_flying(
+    <span class="k">bool</span> flying) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Reserve or release the Scene pointer so Game never releases Scene&#x27;s capture.</p>
 
 #### `set_scene_path` {#function-set-scene-path}
 
