@@ -572,6 +572,53 @@ TEST_SUITE("editor/persist_list") {
     }
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("joint - unrelated edits keep a missing frame available for Undo") {
+        editor_test::headless_editor editor = {};
+        const auto frame = editor.create_entity("Frame");
+        const auto door = editor.create_entity("Door");
+        (void) editor.ok("component.add", args({
+          {"entity", door}, {"type", "joint"}, {"value", args({{"other", frame}})},
+        }));
+        const auto old = entity_of(editor, frame);
+        const auto &world = std::as_const(editor.scene().world());
+        const auto check = [&](ecs::entity expected) {
+            const auto &link = CONJURE_REQUIRE_NOT_NULL(world.get<physics::joint>(entity_of(editor, door)));
+            CHECK(link.other == expected);
+            CHECK_FALSE(link.toWorld);
+        };
+        (void) editor.ok("entity.destroy", args({{"entity", frame}}));
+        REQUIRE_FALSE(world.is_alive(old));
+        const auto edit = args({{"entity", door}, {"path", "joint.frequency"}, {"value", 4.0}});
+        SUBCASE("frequency") {
+            (void) editor.ok("component.set", edit);
+        }
+        SUBCASE("a sparse whole patch") {
+            (void) editor.ok("component.set", args({
+              {"entity", door}, {"path", "joint"}, {"value", args({{"frequency", 4.0}})},
+            }));
+        }
+        SUBCASE("a batch") {
+            (void) editor.ok("component.set_many", args({{"sets", core::json::array({edit})}}));
+        }
+        SUBCASE("an explicit clear stays cleared") {
+            (void) editor.ok("component.set", args({
+              {"entity", door}, {"path", "joint.other"}, {"value", nullptr},
+            }));
+            (void) editor.ok("history.undo");
+            (void) editor.ok("history.undo");
+            check(ecs::NULL_ENTITY);
+            return;
+        }
+        check(old);
+        (void) editor.ok("history.undo");
+        check(old);
+        (void) editor.ok("history.undo");
+        const auto restored = entity_of(editor, frame);
+        REQUIRE(world.is_alive(restored));
+        REQUIRE(restored != old);
+        check(restored);
+    }
+
     TEST_CASE("joint - history restores the door's actual frame without changing the world setting") {
         editor_test::headless_editor editor = {};
         const auto frame = editor.create_entity("Frame");

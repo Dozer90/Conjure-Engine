@@ -216,6 +216,21 @@ namespace conjure::editor::support {
             (void) previousScript;
 #endif
             CONJURE_TRY(write_at(current, resolved.reference, value));
+            // A missing partner reads as null. Writing that null on a different edit destroys
+            // the old handle that Undo uses when the partner returns. Omission keeps it intact.
+            const field_ref &edited = resolved.reference;
+            if (!edited.is_whole_component() && edited.type != nullptr) {
+                for (const auto &field : edited.type->fields) {
+                    if (field.kind == core::reflect::field_kind::ENTITY && &field != edited.field &&
+                      current.root()[field.name].is_null()) {
+                        if (resolved.typeName == "conjure.physics.joint" && edited.pointer == "/toWorld" &&
+                          value.as_bool()) {
+                            continue; // Explicitly attaching to the world also clears a missing partner.
+                        }
+                        current.erase(field.name);
+                    }
+                }
+            }
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
             if (previousScript != nullptr) {
                 CONJURE_TRY_ASSIGN(
@@ -343,6 +358,18 @@ namespace conjure::editor::support {
             return path.typeName == "conjure.physics.joint" && path.reference.pointer == "/other";
         }
 
+        // A sparse patch never touched Other. Its inverse must leave a missing handle alone too.
+        void keep_missing_partner(
+          const resolved_path &path,
+          const core::json::value &patch,
+          core::json::document &inverse
+        ) {
+            if (path.typeName == "conjure.physics.joint" && path.reference.is_whole_component() &&
+              !patch.contains("other") && inverse.root()["other"].is_null()) {
+                inverse.erase("other");
+            }
+        }
+
         core::result<command_outcome> component_set(command_invocation &invocation) {
             CONJURE_TRY_ASSIGN(const ecs::entity entity, resolve_entity(invocation, invocation.args["entity"]));
             CONJURE_TRY_ASSIGN(const std::string_view pathText, require_string(invocation.args, "path"));
@@ -384,6 +411,7 @@ namespace conjure::editor::support {
             command_outcome outcome = {};
             outcome.label = std::format("Set {}", path);
             outcome.result = core::json::object({{"guid", guid}, {"path", path}, {"previous", previous}});
+            keep_missing_partner(resolved, written.root(), previous);
             const std::string savedPath = rotation ? std::format("{}.rotation", resolved.path.component()) : path;
             outcome.inverse = command_inverse{"component.set", core::json::object({
               {"entity", guid}, {"path", partner ? resolved.typeName : savedPath},
@@ -626,6 +654,7 @@ namespace conjure::editor::support {
                     return core::error(result.get_error());
                 }
                 previous.push_back(std::move(result).value());
+                keep_missing_partner(item.resolved, item.value.root(), previous.back());
             }
             // Undo also resolves every target up front. Use each entity's final guid for all its writes, even
             // when it held another guid halfway through a swap. Redo uses the original request.
