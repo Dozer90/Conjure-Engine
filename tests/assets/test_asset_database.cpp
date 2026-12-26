@@ -1216,6 +1216,72 @@ TEST_SUITE("assets/asset_database") {
         CHECK(stale == expected);
     }
 
+    TEST_CASE("asset_database - last import messages follow the source until its next import") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        fixture.write_source("robot.ta", "sub Body\nwarn first\nwarn second\nrobot");
+        fixture.write_source("other.ta", "other");
+        fixture.scan_and_import();
+        const asset_id robot = fixture.id_of("robot.ta");
+        const asset_id body = fixture.id_of("robot.ta#Body");
+        const asset_id other = fixture.id_of("other.ta");
+        const std::vector<std::string> warnings = {"first", "second"};
+        CHECK(fixture.database->last_import(body).warnings == warnings);
+        CHECK(fixture.database->last_import(robot).warnings == warnings);
+        CHECK(fixture.database->last_import(other).warnings.empty());
+        CHECK(fixture.database->last_import(test_id(99)).failure.empty());
+
+        fixture.write_source("robot.ta", "fail");
+        const auto failed = fixture.database->import(std::array{robot}, fixture.jobs);
+        CONJURE_REQUIRE_OK(failed);
+        CHECK(failed.value().sourcesFailed == 1);
+        const import_diagnostics problem = fixture.database->last_import(body);
+        CHECK(problem.failure == "source asked to fail");
+        CHECK(problem.warnings.empty());
+
+        // A scan rebuilds the records. Another import replaces the log, but the problem still belongs to robot.
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        CONJURE_REQUIRE_OK(fixture.database->import(std::array{other}, fixture.jobs));
+        CHECK(fixture.database->last_import(robot).failure == "source asked to fail");
+        CHECK(fixture.database->last_import(other).failure.empty());
+
+        fixture.write_source("robot.ta", "sub Body\nwarn repaired\nrobot");
+        CONJURE_REQUIRE_OK(fixture.database->import(std::array{robot}, fixture.jobs));
+        CHECK(fixture.database->last_import(robot).failure.empty());
+        CHECK(fixture.database->last_import(body).warnings == std::vector<std::string>{"repaired"});
+        CHECK(problem.failure == "source asked to fail");
+
+        asset_database reopened(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        CONJURE_REQUIRE_OK(reopened.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(reopened.add_mount("engine", "engine"));
+        CONJURE_REQUIRE_OK(reopened.open(".conjure/cache", "test"));
+        CHECK(reopened.contains(robot));
+        CHECK(reopened.last_import(robot).warnings.empty());
+
+        fixture.write_source("robot.ta", "sub Body\nrobot");
+        CONJURE_REQUIRE_OK(fixture.database->import(std::array{robot}, fixture.jobs));
+        CHECK(fixture.database->last_import(body).warnings.empty());
+    }
+
+    TEST_CASE("asset_database - a cache failure keeps the reason alongside the importer's warnings") {
+        pipeline_fixture fixture(PROBED_DATABASE);
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        fixture.write_source("bad.ta", "warn light missing\nbad");
+        fixture.probe.fail_call(probe_file_system::operation::WRITE_FILE, ".cab.tmp", 1);
+        fixture.scan_and_import();
+        const asset_id id = fixture.id_of("bad.ta");
+        const import_diagnostics problem = fixture.database->last_import(id);
+        CHECK(problem.failure.find("nothing was replaced") != std::string::npos);
+        CHECK(problem.warnings == std::vector<std::string>{"light missing"});
+        fixture.probe.clear_failures();
+        fixture.write_source("bad.ta", "good");
+        CONJURE_REQUIRE_OK(fixture.database->import(std::array{id}, fixture.jobs));
+        CHECK(fixture.database->last_import(id).failure.empty());
+        CHECK(fixture.database->last_import(id).warnings.empty());
+    }
+
     TEST_CASE("asset_database - the snapshot round-trips the in-memory records") {
         pipeline_fixture fixture = {};
         fixture.write_source("leaf.ta", "leaf");
