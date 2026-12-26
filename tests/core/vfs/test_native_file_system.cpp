@@ -1525,6 +1525,59 @@ TEST_SUITE("core/native_file_system") {
         CHECK_FALSE(internal::mount_boundary(unknown, unknown));
     }
 
+    TEST_CASE("remove_native_entry_below - a dead session on another device stops before its payload") {
+        using info = internal::mount_info;
+        const info parent = {.device = 3};
+        const info session = {.device = 4};
+        CHECK_FALSE(internal::mount_boundary(parent, parent));
+        CHECK(internal::mount_boundary(session, parent));
+        CHECK(internal::mount_boundary(session, {.device = 3, .id = 1, .known = true}));
+        const std::filesystem::path root("project");
+        std::filesystem::path last = {};
+        const auto inspected = internal::walk_entry_parents(
+          root, ".conjure/undo/dead/payload.tmp",
+          [&](const auto &owner, const auto &entry) -> result<bool> {
+              last = entry;
+              CHECK(entry.parent_path() == owner);
+              const auto facts = entry.filename() == "dead" ? session : parent;
+              if (internal::mount_boundary(facts, parent)) {
+                  return make_error(error_code::IO_FAILURE, "crossed a device");
+              }
+              return true;
+          }
+        );
+        CONJURE_CHECK_ERROR(inspected, error_code::IO_FAILURE);
+        CHECK(last == root / ".conjure/undo/dead");
+    }
+
+    TEST_CASE("move_native_entry_below - a bind mount above the selected folder stops the route there") {
+        using info = internal::mount_info;
+        const info project = {.device = 8, .id = 10, .known = true};
+        const info vendor = {.device = 8, .id = 11, .known = true};
+        const std::filesystem::path root("project");
+        for (const auto &boundary : {root / "assets", root / "assets/vendor"}) {
+            CAPTURE(boundary.string());
+            std::vector<std::filesystem::path> visited = {};
+            const auto checked = internal::walk_entry_parents(
+              root, "assets/vendor/nested/box",
+              [&](const auto &owner, const auto &entry) -> result<bool> {
+                  visited.push_back(entry);
+                  CHECK(entry.parent_path() == owner);
+                  if (internal::mount_boundary(entry == boundary ? vendor : project, project)) {
+                      return make_error(error_code::IO_FAILURE, entry.generic_string());
+                  }
+                  return true;
+              }
+            );
+            CONJURE_CHECK_ERROR(checked, error_code::IO_FAILURE);
+            REQUIRE_FALSE(visited.empty());
+            CHECK(visited.front() == root / "assets");
+            CHECK(visited.back() == boundary);
+            REQUIRE_FALSE(checked.has_value());
+            CHECK(checked.get_error().message() == boundary.generic_string());
+        }
+    }
+
     TEST_CASE("move_native_entry_below - checked store names and real folders allow a plain rename") {
         using policy = internal::move_policy;
         CHECK(internal::may_rename_after_check(policy::ALLOW_FALLBACK, false));

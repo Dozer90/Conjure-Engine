@@ -245,6 +245,14 @@ namespace conjure::editor {
                     // Let a plain obstruction report the original recovery diagnostic.
                     return path == session.recovered;
                 }
+                // Junctions were links above. A POSIX mount looks like a directory. Check it
+                // against the parent just inspected before opening a lock or reading a note.
+                const auto checked = core::vfs::move_native_entry_below(
+                  path.parent_path(), part, core::uuid::generate().to_string(), core::vfs::native_move::CHECK
+                );
+                if (!checked.has_value()) {
+                    return refuse_route(session, path);
+                }
             }
             return true;
         }
