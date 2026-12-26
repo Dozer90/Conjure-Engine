@@ -3351,6 +3351,118 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(std::filesystem::exists(meta));
     }
 
+    TEST_CASE("asset_browser_panel - a dry run is read only and later loss of Undo cannot upgrade consent") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory();
+        const auto item = root / "assets/box/item";
+        const auto undo = root / ".conjure/undo";
+        REQUIRE(write_bytes(item, {std::byte{1}}));
+        REQUIRE_FALSE(std::filesystem::exists(undo));
+        const auto dry = editor.ok("asset.delete_folder", core::json::object({{"path", "box"}, {"dryRun", true}}));
+        CHECK_FALSE(dry.root()["permanent"].as_bool(true));
+        CHECK_FALSE(std::filesystem::exists(undo));
+        const auto steps = editor.context().undo().size();
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 3);
+        const auto ask = [&] {
+            const auto row = listed_row("box");
+            REQUIRE(row.has_value());
+            click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
+            frames(scope, panel, editor, 2);
+            const auto &confirm = CONJURE_REQUIRE_NOT_NULL(record().find("confirm"));
+            CHECK(record().text_of(confirm) == "Delete");
+        };
+        ask();
+        REQUIRE(std::filesystem::is_directory(undo));
+        const auto session = std::filesystem::directory_iterator(undo);
+        REQUIRE(session != std::filesystem::directory_iterator());
+        const auto occupied = session->path() / "check.tmp";
+        REQUIRE(write_bytes(occupied, {std::byte{2}}));
+        ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).id);
+        frames(scope, panel, editor, 3);
+        CHECK(record().find("confirm") == nullptr);
+        CHECK(std::filesystem::exists(item));
+        CHECK(std::filesystem::exists(occupied));
+        CHECK(editor.context().undo().size() == steps);
+        REQUIRE(std::filesystem::remove(occupied));
+        ask();
+        ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).id);
+        frames(scope, panel, editor, 3);
+        CHECK_FALSE(std::filesystem::exists(item));
+        CHECK(editor.context().undo().size() == steps + 1);
+        (void) editor.ok("history.undo");
+        CHECK(std::filesystem::exists(item));
+    }
+
+#if !CONJURE_PLATFORM_WINDOWS
+    TEST_CASE("asset_browser_panel - a readable undo root refusing new sessions offers permanent deletion once") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory();
+        const auto item = root / "assets/box/item";
+        const auto marker = root / ".conjure/undo/kept";
+        REQUIRE(write_bytes(item, {std::byte{1}}));
+        REQUIRE(write_bytes(marker, {}));
+        const editor_test::replace_blocker blocked(marker);
+        if (!blocked.active()) {
+            return;
+        }
+        const auto dry = editor.ok("asset.delete_folder", core::json::object({{"path", "box"}, {"dryRun", true}}));
+        CHECK_FALSE(dry.root()["permanent"].as_bool(true));
+        const auto steps = editor.context().undo().size();
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 3);
+        const auto ask = [&] {
+            const auto row = listed_row("box");
+            REQUIRE(row.has_value());
+            click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
+            frames(scope, panel, editor, 2);
+            REQUIRE(record().find("confirm") != nullptr);
+            CHECK(record().text_of(*record().find("confirm")) == "Delete permanently");
+            CHECK(label_holds("cannot make"));
+            CHECK(label_holds("Undo history will be cleared."));
+        };
+        ask();
+        ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("cancel")).id);
+        frames(scope, panel, editor, 3);
+        CHECK(record().find("confirm") == nullptr);
+        CHECK(std::filesystem::exists(item));
+        CHECK(editor.context().undo().size() == steps);
+        ask();
+        ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).id);
+        frames(scope, panel, editor, 3);
+        CHECK(record().find("confirm") == nullptr);
+        CHECK_FALSE(std::filesystem::exists(item.parent_path()));
+        CHECK(std::filesystem::exists(marker));
+        CHECK(editor.context().undo().size() == 0);
+    }
+#endif
+
+    TEST_CASE("asset_browser_panel - Del names the open scene that prevents deleting its folder") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 3);
+        const auto row = listed_row("scenes");
+        REQUIRE(row.has_value());
+        click(editor, panel, scope, *row);
+        const testing::log_capture logs = {};
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Delete, true);
+        draw_frame(scope, panel, editor);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Delete, false);
+        frames(scope, panel, editor, 3);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.contains(core::log_level::WARN, TEST_SCENE));
+        CHECK(record().find("confirm") == nullptr);
+        CHECK(std::filesystem::is_regular_file(test_scene_file(editor)));
+    }
+
     TEST_CASE("asset_browser_panel - the root and the folder of the open scene disable Delete") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");
