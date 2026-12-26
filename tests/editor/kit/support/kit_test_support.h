@@ -184,8 +184,16 @@ namespace kit_test {
     [[nodiscard]] conjure::editor::kit::rect vertex_bounds_from(const ImDrawList &drawList, conjure::usize first);
 
     /// <summary>
-    /// True when every edge of 'actual' lies within 'tolerance' of the same edge of 'expected': a rounded fill's
-    /// opaque vertices sit half a pixel inside its rectangle, anti-aliasing's fringe (transparent) outside it.
+    /// How far a painted edge may lie from its place on another processor, in pixels. ImGui moves an anti-aliased
+    /// edge along a normal it scales with the processor's approximate reciprocal square root, which is right to 1 part
+    /// in 2,700 and whose last digits differ between makers. Two such steps over the 2 px of a stroke stay below it.
+    /// </summary>
+    inline constexpr conjure::f32 EDGE_ROUNDING = 0.002f;
+
+    /// <summary>
+    /// True when every edge of 'actual' lies within 'tolerance' (and EDGE_ROUNDING) of the same edge of 'expected': a
+    /// rounded fill's opaque vertices sit half a pixel inside its rectangle, anti-aliasing's fringe (transparent)
+    /// outside it.
     /// </summary>
     [[nodiscard]] bool near(
       const conjure::editor::kit::rect &actual,

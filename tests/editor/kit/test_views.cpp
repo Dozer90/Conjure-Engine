@@ -5850,10 +5850,11 @@ TEST_SUITE("editor/kit/views") {
         const std::optional<rect> painted = bounds_in(list, grab, rect{math::vec2(255.0f, 0.0f),
           math::vec2(263.0f, 220.0f)});
         REQUIRE(painted.has_value());
-        CHECK(painted->min.x >= 256.0f - 0.5f);
-        CHECK(painted->min.x <= 256.0f + 0.5f);
-        CHECK(painted->max.x <= 262.0f + 0.5f);
-        CHECK(painted->max.x >= 262.0f - 0.5f);
+        constexpr f32 EDGE = 0.5f + kit_test::EDGE_ROUNDING;
+        CHECK(painted->min.x >= 256.0f - EDGE);
+        CHECK(painted->min.x <= 256.0f + EDGE);
+        CHECK(painted->max.x <= 262.0f + EDGE);
+        CHECK(painted->max.x >= 262.0f - EDGE);
         CHECK(painted->min.y >= 0.0f);
         // Over the rows: its vertices come after every row's icon.
         const ImU32 ink = packed(colour_of(frame, colour_token::BODY_TEXT));

@@ -114,7 +114,7 @@ namespace {
           kit.tokens().colour(kit::colour_token::ACCENT)
         );
         // Its anti-aliased edge takes half a pixel off each side.
-        CHECK(std::abs(filled.width() - parts.done.width()) <= 1.0f);
+        CHECK(std::abs(filled.width() - parts.done.width()) <= 1.0f + kit_test::EDGE_ROUNDING);
     }
 
     /// <summary>

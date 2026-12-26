@@ -170,7 +170,7 @@ namespace kit_test {
 
     bool near(const editor::kit::rect &actual, const editor::kit::rect &expected, f32 tolerance) noexcept {
         const auto close = [tolerance](f32 left, f32 right) noexcept {
-            return std::abs(left - right) <= tolerance;
+            return std::abs(left - right) <= tolerance + EDGE_ROUNDING;
         };
         return close(actual.min.x, expected.min.x) && close(actual.min.y, expected.min.y) &&
           close(actual.max.x, expected.max.x) && close(actual.max.y, expected.max.y);

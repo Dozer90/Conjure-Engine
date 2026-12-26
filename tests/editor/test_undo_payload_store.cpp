@@ -14,6 +14,7 @@
 #include "conjure/editor/editor_error.h"
 #include "editor/core/undo_payload_store.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <filesystem>
@@ -567,9 +568,13 @@ TEST_SUITE("editor/undo_payload_store") {
         const std::shared_ptr<undo_payload> second = store.reserve(undo_payload_use::UNDO, STONE);
         CONJURE_REQUIRE_OK(store.store(*second, bytes_of("second")));
         const std::vector<std::filesystem::path> files = undo_files(project.path());
-        REQUIRE_FALSE(files.empty());
-        CHECK(text_of(files.back()) == "second");
-        CHECK(std::filesystem::exists(files.back().parent_path() / "session.lock"));
+        // A folder lists its files in any order, and the first one is still there without its lock file.
+        const auto kept = std::ranges::find_if(files, [&](const std::filesystem::path &file) {
+            return file.filename() == second->name();
+        });
+        REQUIRE(kept != files.end());
+        CHECK(text_of(*kept) == "second");
+        CHECK(std::filesystem::exists(kept->parent_path() / "session.lock"));
     }
 
     TEST_CASE("undo_payload_store - state_of tells a file that is gone from a drive that does not answer") {
