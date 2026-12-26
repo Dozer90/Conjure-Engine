@@ -16,10 +16,12 @@
 #include "editor/core/property_help.h"
 #include "editor/kit/typography.h"
 #include "editor/ui/copy_name_menu.h"
+#include "editor/ui/panels/asset_parts.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_meta.h"
+#include "conjure/assets/asset_types.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/reflect/reflect.h"
 #include "conjure/core/string_id.h"
@@ -4837,6 +4839,154 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
           editor.ok("component.get", core::json::object({{"entity", guid}, {"path", MESH}}));
         CHECK(got.root()["value"]["materials"][1].as_string() == material);
         CHECK(got.root()["value"]["materials"][0].as_string() != material);
+    }
+
+    TEST_CASE("asset_parts - #431 a model's meshes in the order of its file, without the pieces cut from one, a "
+      "repeated name with a number") {
+        const core::uuid model = core::uuid::generate();
+        const core::uuid other = core::uuid::generate();
+        constexpr assets::asset_type_id MESH = assets::make_asset_type_id("conjure.renderer.mesh");
+        constexpr assets::asset_type_id MATERIAL = assets::make_asset_type_id("conjure.renderer.material");
+        std::vector<assets::asset_record> records = {};
+        const auto add = [&](const core::uuid &parent, std::string_view path, std::string_view name,
+          assets::asset_type_id type) {
+            assets::asset_record record = {};
+            record.id = core::uuid::generate();
+            record.parentId = parent;
+            record.type = type;
+            record.subPath = std::string(path);
+            record.displayName = std::string(name);
+            records.push_back(record);
+            return record.id.to_string();
+        };
+        const std::string door = add(model, "mesh/10", "Door", MESH);
+        const std::string wheel = add(model, "mesh/2", "Wheel", MESH);
+        const std::string body = add(model, "mesh/1", "Wheel", MESH);
+        (void) add(model, "mesh/1/part/1", "Wheel part 1", MESH);
+        (void) add(model, "mesh/1/part/2", "Wheel part 2", MESH);
+        (void) add(model, "material/0", "Paint", MATERIAL);
+        (void) add(other, "mesh/0", "Tree", MESH);
+        const std::vector<asset_part> parts = parts_of_asset(records, model, MESH);
+        REQUIRE(parts.size() == 3);
+        CHECK(parts[0].guid == body);
+        CHECK(parts[0].name == "Wheel");
+        CHECK(parts[1].guid == wheel);
+        CHECK(parts[1].name == "Wheel (2)");
+        CHECK(parts[2].guid == door);
+        CHECK(parts[2].name == "Door");
+        CHECK(parts_of_asset(records, core::uuid::generate(), MESH).empty());
+    }
+
+    TEST_CASE("inspector_panel - #431 a model dropped on Mesh fills it with its mesh or lists several") {
+        // Models of one triangle: an embedded buffer of three u16 indices, then three positions.
+        const auto model_of = [](std::string_view meshes) {
+            constexpr std::string_view REST = R"(
+  "buffers": [{
+    "uri": "data:application/octet-stream;base64,AAABAAIAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAACAPwAAAAA=",
+    "byteLength": 44
+  }],
+  "bufferViews": [
+    {"buffer": 0, "byteOffset": 0, "byteLength": 6, "target": 34963},
+    {"buffer": 0, "byteOffset": 8, "byteLength": 36, "target": 34962}
+  ],
+  "accessors": [
+    {"bufferView": 0, "componentType": 5123, "count": 3, "type": "SCALAR", "max": [2], "min": [0]},
+    {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3", "max": [1, 1, 0], "min": [0, 0, 0]}
+  ]
+})";
+            return std::format(
+              R"({{"asset": {{"version": "2.0"}}, "scene": 0, "scenes": [{{"nodes": [0]}}], )"
+              R"("nodes": [{{"mesh": 0, "name": "root"}}], "meshes": [{}],{})",
+              meshes,
+              REST
+            );
+        };
+        const auto mesh_of = [](std::string_view name) {
+            return std::format(
+              R"({{"name": "{}", "primitives": [{{"attributes": {{"POSITION": 1}}, "indices": 0}}]}})",
+              name
+            );
+        };
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path folder = editor.project_directory() / "assets";
+        editor_test::write_file_with_folders(folder / "rock.gltf", model_of(mesh_of("Rock")));
+        editor_test::write_file_with_folders(
+          folder / "cart.gltf",
+          model_of(mesh_of("Body") + ", " + mesh_of("Wheel"))
+        );
+        const auto import = [&](std::string_view source) {
+            const core::json::document done = editor.ok("asset.import", core::json::object({{"source", source}}));
+            return std::string(done.root()["uuid"].as_string());
+        };
+        const std::string rock = import("rock.gltf");
+        const std::string cart = import("cart.gltf");
+        const assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto mesh_at = [&](std::string_view path) {
+            const std::optional<assets::asset_id> id = database.find_by_path(path);
+            REQUIRE_MESSAGE(id.has_value(), path);
+            return id->to_string();
+        };
+        const std::string rockMesh = mesh_at("assets://rock.gltf#mesh/0");
+        const std::string wheelMesh = mesh_at("assets://cart.gltf#mesh/1");
+        constexpr std::string_view RENDERER = "conjure.renderer.mesh_renderer";
+        const std::string guid = editor.create_entity("Thing");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", RENDERER}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(math::vec2(1100.0f, PANEL_SIZE.y + 200.0f));
+        editor_test::ui_kit uiKit;
+        const auto mesh = [&] {
+            const core::json::document got =
+              editor.ok("component.get", core::json::object({{"entity", guid}, {"path", RENDERER}}));
+            return std::string(got.root()["value"]["mesh"].as_string());
+        };
+        const auto drop = [&](std::string_view asset) {
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            const kit::record_item *row = row_in(RENDERER, "/mesh");
+            REQUIRE(row != nullptr);
+            const kit::record_item *slot = inside(kit::widget_kind::ASSET_SLOT, row->bounds);
+            REQUIRE(slot != nullptr);
+            const math::vec2 size(PANEL_SIZE.x, PANEL_SIZE.y);
+            editor_ui_test::drop_asset(editor, panel, scope, asset, slot->bounds.centre(), size);
+            draw(editor, panel, scope);
+        };
+        const auto listed = [&] {
+            std::vector<kit::record_item> rows = {};
+            for (const kit::record_item &item : record().items()) {
+                if (item.kind == kit::widget_kind::LIST_ROW) {
+                    rows.push_back(item);
+                }
+            }
+            return rows;
+        };
+        const std::string before = mesh();
+        const usize steps = editor.context().undo().size();
+        drop(rock);
+        CHECK(mesh() == rockMesh);
+        CHECK(listed().empty());
+        CHECK(editor.context().undo().size() == steps + 1);
+        (void) editor.ok("history.undo");
+        CHECK(mesh() == before);
+        (void) editor.ok("history.redo");
+        drop(cart);
+        CHECK(mesh() == rockMesh);
+        REQUIRE(listed().size() == 2);
+        CHECK(text_of(listed()[0]) == "Body");
+        CHECK(text_of(listed()[1]) == "Wheel");
+        close_menu(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(listed().empty());
+        CHECK(mesh() == rockMesh);
+        CHECK(editor.context().undo().size() == steps + 1);
+        drop(cart);
+        REQUIRE(listed().size() == 2);
+        activate(editor, panel, scope, listed()[1].id);
+        CHECK(mesh() == wheelMesh);
+        CHECK(editor.context().undo().size() == steps + 2);
+        (void) editor.ok("history.undo");
+        CHECK(mesh() == rockMesh);
     }
 
     TEST_CASE("inspector_panel - #417 the read-only Prefab row takes no dropped prefab") {

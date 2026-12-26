@@ -2540,6 +2540,13 @@ half of their space, and `hint` is the tooltip of both.
     `DROP_LINE` (`asset_slot_props::takesDrop`); over another there is no outline, and the dragged name says why not on
     a line below it ("Clip takes a sound file", `asset_slot_props::refusal`). The Scene view and the Hierarchy keep
     the rule above. A read-only or disabled slot takes nothing and says nothing;
+  - a model on a mesh slot (2026-12-26, #431) was refused ("Mesh takes one mesh, not a whole model"), and a model's
+    meshes have no tiles to drag. A model with one mesh now fills the slot with it. One with several opens a list of
+    their names at the pointer (`popup_list`), and the one chosen is the edit, one undo step; Escape or a click
+    elsewhere leaves the slot as it was. One without a mesh, or whose import failed, is refused: "No mesh was found in
+    this model". The list shows the meshes as the file has them, in its order, a repeated name with a number
+    ("Wheel (2)"); a piece an importer cuts from a mesh (a sub path below the mesh's own, "mesh/0/part/1", #373) is
+    left out, since a person means the whole;
   - an asset slot's icon (2026-12-26, #417): its square was empty, since no preview colour was ever given. It holds the
     icon the asset's tile has, at `ASSET_SLOT_ICON` (16 px, a third of the 48 the icons are drawn on, so their edges
     stay sharp): `strong` for an asset, `faint` for the kind an empty slot takes. A clip shows the sound icon until it

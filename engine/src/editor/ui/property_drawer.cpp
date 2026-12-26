@@ -8,7 +8,9 @@
 #include "conjure/editor/editor_module_consumer.h"
 #include "conjure/editor/kit/controls.h"
 #include "conjure/editor/kit/fields.h"
+#include "conjure/editor/kit/input.h"
 #include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/popups.h"
 #include "conjure/editor/kit/views.h"
 
 #include "conjure/core/math.h"
@@ -469,6 +471,35 @@ namespace conjure::editor::ui {
             return std::format("{} takes assets of the type {}", label, display::asset_type_title(wanted));
         }
 
+        constexpr std::string_view MESH_TYPE = "conjure.renderer.mesh";
+        constexpr std::string_view MODEL_TYPE = "conjure.renderer.model";
+
+        // Why a mesh slot takes no model that holds no mesh, also one whose import failed.
+        constexpr std::string_view NO_MESH_FOUND = "No mesh was found in this model";
+
+        // The key of the list of a dropped model's meshes, in its slot's row.
+        constexpr std::string_view PARTS_LIST_KEY = "asset_parts";
+
+        /// <summary>
+        /// The list of the meshes of the model dropped on this slot, at the pointer while it is open; the guid of the
+        /// one chosen this frame.
+        /// </summary>
+        [[nodiscard]] std::optional<std::string> chosen_part(asset_part_source &source, std::string_view type) {
+            if (!kit::is_popup_open(PARTS_LIST_KEY)) {
+                return std::nullopt;
+            }
+            const std::span<const asset_part> parts = source.find(source.listed, type);
+            const std::string_view icon = look_of_asset(type).icon;
+            std::vector<kit::list_row> rows = {};
+            rows.reserve(parts.size());
+            for (const asset_part &part : parts) {
+                rows.push_back({.text = part.name, .icon = icon});
+            }
+            const kit::popup_list_props props = {.anchor = kit::rect{source.at, source.at}, .empty = NO_MESH_FOUND};
+            const std::optional<usize> chosen = kit::popup_list(PARTS_LIST_KEY, rows, props);
+            return chosen.has_value() ? std::optional(parts[*chosen].guid) : std::nullopt;
+        }
+
         // The tooltip of an asset slot whose asset is missing (asset_kind::missing).
         constexpr std::string_view MISSING_ASSET_HINT =
           "The file of this asset is gone or was replaced. Choose the asset again.";
@@ -494,8 +525,10 @@ namespace conjure::editor::ui {
         /// ids follow the guid, shown in Advanced; the slot's display); an edit starts from the guid and writes the
         /// guid typed. A text that is no guid is marked invalid and shown as it is. The slot's icon is the asset's
         /// kind, or the kind an empty one takes; an asset of the field's type dropped on it becomes the value, and
-        /// another says why not while it is over the slot (property_draw_context::assetKind). An asset whose file is
-        /// gone or was replaced shows the problem icon and its name in the warning colour (draw_row says why).
+        /// another says why not while it is over the slot (property_draw_context::assetKind). A model dropped on a mesh
+        /// slot gives it its mesh, or opens a list of its meshes at the pointer; until one is chosen the value stays
+        /// (assetParts). An asset whose file is gone or was replaced shows the problem icon and its name in the warning
+        /// colour (draw_row says why).
         /// </summary>
         bool draw_asset(const property_draw_context &context, core::json::document &value) {
             const std::string stored = std::string(value.root().as_string(""));
@@ -521,10 +554,19 @@ namespace conjure::editor::ui {
             }
             const std::optional<std::string_view> dragged = kinds ? kit::dragged_tile() : std::nullopt;
             std::string refusal = "";
+            std::span<const asset_part> parts = {};
+            bool holder = false;
             if (dragged.has_value()) {
                 const asset_kind kind = (*context.assetKind)(*dragged);
-                props.takesDrop = context.assetType.empty() || kind.type == context.assetType;
-                if (!props.takesDrop) {
+                holder = context.assetParts != nullptr && context.assetParts->find && kind.type == MODEL_TYPE &&
+                  context.assetType == MESH_TYPE;
+                if (holder) {
+                    parts = context.assetParts->find(*dragged, context.assetType);
+                }
+                props.takesDrop = context.assetType.empty() || kind.type == context.assetType || !parts.empty();
+                if (holder) {
+                    props.refusal = NO_MESH_FOUND;
+                } else if (!props.takesDrop) {
                     // An element of a list is refused in the list's name.
                     const std::string &label = context.listLabel.empty() ? context.label : context.listLabel;
                     refusal = refused_asset(label, context.assetType, kind.type);
@@ -532,7 +574,24 @@ namespace conjure::editor::ui {
                 }
             }
             const bool committed = kit::asset_slot(VALUE_KEY, current, props, bounds).committed;
-            if (!committed) {
+            if (context.assetParts != nullptr && context.assetType == MESH_TYPE) {
+                if (committed && holder && current == *dragged) {
+                    if (parts.size() > 1) {
+                        context.assetParts->listed.assign(*dragged);
+                        context.assetParts->at = kit::mouse_position().value_or(math::vec2(0.0f));
+                        kit::open_popup(PARTS_LIST_KEY);
+                        return false;
+                    }
+                    current = parts.front().guid;
+                } else if (const std::optional<std::string> part = chosen_part(*context.assetParts, MESH_TYPE)) {
+                    current = *part;
+                } else if (!committed) {
+                    return false;
+                }
+                if (current == stored) {
+                    return false;
+                }
+            } else if (!committed) {
                 return false;
             }
             const std::optional<std::string> guid = typed_guid(current);
@@ -1202,6 +1261,7 @@ namespace conjure::editor::ui {
         entityName(walk.entityName),
         assetName(walk.assetName),
         assetKind(walk.assetKind),
+        assetParts(walk.assetParts),
         section(&target),
         valueScope(walk.valueScope),
         nameStart(walk.nameBase.empty() ? walk.basePath.size() : walk.nameBase.size()),
@@ -1523,6 +1583,7 @@ namespace conjure::editor::ui {
         context.entityName = walk.entityName;
         context.assetName = walk.assetName;
         context.assetKind = walk.assetKind;
+        context.assetParts = walk.assetParts;
         const field_kind kind = json_leaf_kind(value.root()).value_or(field_kind::COUNT);
         const std::string_view key = state.pointer.empty() ? label : std::string_view(state.pointer);
         return draw_row(section, key, kind, context, value, {}, walk.valueScope).changed;
@@ -1548,6 +1609,7 @@ namespace conjure::editor::ui {
             context.entityName = walk.entityName;
             context.assetName = walk.assetName;
             context.assetKind = walk.assetKind;
+            context.assetParts = walk.assetParts;
             const core::json::value member = object.root()[field.name];
             core::json::document value = core::json::document::from_value(member);
             if (!member.is_valid() && (field.kind == field_kind::F32 || field.kind == field_kind::F64)) {
@@ -1708,6 +1770,7 @@ namespace conjure::editor::ui {
         context.entityName = walk.entityName;
         context.assetName = walk.assetName;
         context.assetKind = walk.assetKind;
+        context.assetParts = walk.assetParts;
         context.assetType = known.assetType;
         if (!container) {
             // A null (or anything else without a field) shows its short text, read only.
