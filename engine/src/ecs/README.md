@@ -267,7 +267,8 @@ reused, so a stale id can never alias another type and every world on the same r
   `NULL_ENTITY` unless `keepExternalReferences`. A reflection-less type with a `serializer.remapEntities`
   hook (the script set, R29) rewrites its own references through `entity_remap::remap_reference`. Session
   captures can keep those outside links with `keepSerializerReferences`. A comparison can filter them by
-  generation with the table's optional delegate. Files keep only local indices. The table's
+  generation with the table's optional delegate. `COMPARE_LIVE` and `COMPARE_FILE` let a serializer
+  normalise private copies for comparison without changing a scene or file. Files keep only local indices. The table's
   targets are the captured entities; capture calls `index_targets()` on that table, so each lookup of a
   hook is a binary search instead of a scan over the captured set. `instantiate_batch` hands the same
   hook the table of the copy, so one symmetric call serves both directions. `instantiate_batch` refuses a

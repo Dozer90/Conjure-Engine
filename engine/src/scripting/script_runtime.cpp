@@ -1638,7 +1638,22 @@ void script_runtime::remap_set_entities(u32 handle, const ecs::entity_remap &map
         return map.remap_reference(value);
     };
     for (script_entry &entryValue : set->entries) {
-        if (!remap_entry_entities(entryValue, remap, map.loads_file_references()) || !entryValue.is_live()) {
+        if (!remap_entry_entities(entryValue, remap, map.loads_file_references())) {
+            continue;
+        }
+        if (map.comparing()) {
+            // Losing a class marks its live links. Once the target dies, the copy holds zero just
+            // like a prefab that never needed a mark. Keep all marks in the actual script and file.
+            const auto zero = [](const core::json::value &item) {
+                return item.is_integer() && item.as_u64(1) == ecs::NULL_ENTITY.to_u64();
+            };
+            std::erase_if(entryValue.entityFields, [&](const std::string &name) {
+                const auto value = entryValue.fields.root()[name];
+                return zero(value) || (value.is_array() && value.size() != 0 &&
+                  std::all_of(value.begin(), value.end(), zero));
+            });
+        }
+        if (!entryValue.is_live()) {
             continue;
         }
         const core::result<void> applied = apply_entry_fields(entryValue, entryValue.fields.root());

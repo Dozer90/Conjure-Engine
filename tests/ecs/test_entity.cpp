@@ -113,6 +113,22 @@ TEST_SUITE("ecs/entity") {
         CHECK(map.remap_reference(NULL_ENTITY) == NULL_ENTITY);
     }
 
+    TEST_CASE("entity_remap - comparison copies follow link policy without loading a script") {
+        const entity outside{7, 4};
+        const auto local = entity::archive_local(0);
+        const entity_remap live({local}, entity_remap::policy::COMPARE_LIVE);
+        const entity_remap file({local}, entity_remap::policy::COMPARE_FILE);
+        CHECK(live.comparing());
+        CHECK(file.comparing());
+        CHECK_FALSE(file.loads_file_references());
+        CHECK_FALSE(entity_remap{}.comparing());
+        CHECK_FALSE(entity_remap({}, entity_remap::policy::LOAD_LOCAL).comparing());
+        CHECK(live.remap_reference(outside) == outside);
+        CHECK(file.remap_reference(outside) == NULL_ENTITY);
+        CHECK(live.remap_reference(local) == local);
+        CHECK(file.remap_reference(local) == local);
+    }
+
     TEST_CASE("entity_remap - indexed remap matches the linear lookup") {
         // index_targets() replaces the linear scan of remap() by a binary search; every answer must stay
         // the same, a duplicate target included (its first local index wins, as in the scan).

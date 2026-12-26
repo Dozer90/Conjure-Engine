@@ -113,7 +113,9 @@ namespace conjure::ecs {
             enum class policy : u8 {
                 PRESERVE,
                 SAVE_LOCAL,
-                LOAD_LOCAL
+                LOAD_LOCAL,
+                COMPARE_LIVE,   // preserve links in a private copy of the session
+                COMPARE_FILE    // resolve local indices in a private copy of a file
             };
 
         private:
@@ -127,7 +129,7 @@ namespace conjure::ecs {
 
             /// <summary>
             /// Takes ownership of a local -> real table. A comparison can filter real outside
-            /// references in PRESERVE mode. The delegate's target must outlive the table.
+            /// references in PRESERVE or COMPARE_LIVE mode. The delegate's target must outlive the table.
             /// </summary>
             explicit entity_remap(
               std::vector<entity> targets,
@@ -267,17 +269,24 @@ namespace conjure::ecs {
             }
 
             /// <summary>
+            /// Whether the serializer is preparing a private image for comparison only.
+            /// </summary>
+            [[nodiscard]] bool comparing() const noexcept {
+                return mPolicy == policy::COMPARE_LIVE || mPolicy == policy::COMPARE_FILE;
+            }
+
+            /// <summary>
             /// Rewrites an entity reference owned by a serializer. A session keeps outside references. A file
             /// stores only local indices, and only a local index can resolve to an entity when loaded. A stale
             /// real id might even match a newly created target, so never reverse-map it on a file load.
             /// </summary>
             [[nodiscard]] entity remap_reference(entity value) const noexcept {
-                if (mPolicy == policy::LOAD_LOCAL) {
+                if (mPolicy == policy::LOAD_LOCAL || mPolicy == policy::COMPARE_FILE) {
                     return value.is_archive_local() ? target(value.index) : NULL_ENTITY;
                 }
                 const entity mapped = remap(value);
-                if (mPolicy == policy::PRESERVE && mKeepExternal.is_bound() && !value.is_archive_local() &&
-                  !value.is_null() && mapped == value && !mKeepExternal(value)) {
+                if ((mPolicy == policy::PRESERVE || mPolicy == policy::COMPARE_LIVE) && mKeepExternal.is_bound() &&
+                  !value.is_archive_local() && !value.is_null() && mapped == value && !mKeepExternal(value)) {
                     return NULL_ENTITY;
                 }
                 return mPolicy == policy::SAVE_LOCAL && !mapped.is_archive_local() ? NULL_ENTITY : mapped;

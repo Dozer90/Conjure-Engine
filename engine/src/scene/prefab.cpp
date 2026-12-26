@@ -326,7 +326,7 @@ core::result<prefab_diff> diff(const scene &source, ecs::entity root) {
     std::vector<bool> assetSeen(assetArchive.entity_count(), false);
     ecs::entity_remap remap(
       {},
-      ecs::entity_remap::policy::PRESERVE,
+      ecs::entity_remap::policy::COMPARE_LIVE,
       core::delegate<bool(ecs::entity)>::bind<&ecs::world::is_alive>(&world)
     );
     remap.resize(instanceCount);
@@ -349,7 +349,11 @@ core::result<prefab_diff> diff(const scene &source, ecs::entity root) {
     const ecs::component_registry &registry = world.registry();
     const std::span<const ecs::archive_entry> instanceEntries = instanceArchive.entries();
     const std::span<const ecs::archive_entry> assetEntries = assetArchive.entries();
-    ecs::entity_remap assetRemap({}, ecs::entity_remap::policy::LOAD_LOCAL);
+    const bool persisted = assetArchive.source() == ecs::archive_source::PERSISTED;
+    ecs::entity_remap assetRemap(
+      {},
+      persisted ? ecs::entity_remap::policy::COMPARE_FILE : ecs::entity_remap::policy::COMPARE_LIVE
+    );
     prefab_diff result = {};
     for (u32 entry = 0; entry < instanceCount; ++entry) {
         if (matched[entry] == detail::NO_ENTRY) {
@@ -395,10 +399,9 @@ core::result<prefab_diff> diff(const scene &source, ecs::entity root) {
             const detail::component_image image = remapped_image(info, mine->bytes, remap);
             const std::optional<std::string> myText = component_text(info, image.data());
             std::optional<std::string> theirText = {};
-            if (assetArchive.source() == ecs::archive_source::PERSISTED && info.reflection == nullptr &&
-                info.serializer.remapEntities != nullptr) {
-                // Placement clears stale script ids in a copy. Do the same for comparison, keeping each valid
-                // local index. Build the table once, and only if a serializer needs it.
+            if (info.reflection == nullptr && info.serializer.remapEntities != nullptr) {
+                // Both images can carry redundant marks for empty links. Let the serializer compare
+                // private copies in the asset's index space, applying file rules only to a saved asset.
                 if (assetRemap.size() == 0) {
                     assetRemap.resize(assetArchive.entity_count());
                     for (u32 index = 0; index < assetRemap.size(); ++index) {
