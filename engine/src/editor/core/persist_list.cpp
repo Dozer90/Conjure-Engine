@@ -1425,9 +1425,10 @@ namespace conjure::editor {
     std::shared_ptr<entity_links> support::capture_links(
       editor_context &context,
       std::span<const ecs::entity> roots,
-      std::span<command_inverse> archives
+      std::span<command_inverse> archives,
+      bool reverting
     ) {
-        if (context.undo().frozen() && !context.dispatcher().in_batch()) {
+        if (!reverting && context.undo().frozen() && !context.dispatcher().in_batch()) {
             return {};
         }
         const auto &scene = context.scene();
@@ -1446,6 +1447,28 @@ namespace conjure::editor {
             });
         }
         return links;
+    }
+
+    void support::remember_revert(
+      editor_context &context,
+      const std::shared_ptr<entity_links> &links,
+      ecs::entity root
+    ) {
+        // Only the root and uniquely matched children retain their guids. A member that was
+        // absent before Revert starts a new identity, also used on a later Redo.
+        std::unordered_map<core::uuid, ecs::entity> previous = {};
+        for (const auto &member : links->before) {
+            previous.emplace(member.guid, member.identity);
+        }
+        const auto &scene = context.scene();
+        scene.tree().for_each_in_subtree(root, [&](ecs::entity member) {
+            if (const auto guid = scene.guid_of(member)) {
+                const auto old = previous.find(*guid);
+                links->after.push_back({*guid, old == previous.end() ? member : old->second});
+            }
+        });
+        restore_links(context, links, false);
+        repair_links(context);
     }
 
     void support::remember_creation(editor_context &context, command_inverse &inverse) {
