@@ -24,6 +24,7 @@
 #include "conjure/editor/protocol/loopback_transport.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/protocol/protocol_server.h"
+#include "conjure/editor/undo_stack.h"
 #include "conjure/editor/user_settings.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_config.h"
@@ -1312,6 +1313,40 @@ TEST_SUITE("editor/editor_context") {
             CAPTURE(text);
             CHECK_FALSE(parse_shading_mode(text).has_value());
         }
+    }
+
+    TEST_CASE("editor_context - a standard input client disconnecting commits its open transaction once") {
+        // The unthreaded transport reports EOF on the poll after the last lines. Keep both streams alive
+        // until the editor has released the transport.
+        std::istringstream input(
+          R"({"id":1,"cmd":"editor.begin_transaction","args":{"label":"Piped edits"}})" "\n"
+          R"({"id":2,"cmd":"entity.create","args":{"name":"First"}})" "\n"
+          R"({"id":3,"cmd":"entity.create","args":{"name":"Second"}})" "\n"
+        );
+        std::ostringstream output = {};
+        editor_test::headless_editor editor = {};
+        protocol_server &server = editor.application().server();
+        const undo_stack &history = editor.context().undo();
+        CONJURE_REQUIRE_OK(server.add_transport(std::make_unique<stdio_transport>(input, output, false)));
+        editor.pump(1);
+        REQUIRE_FALSE(server.stdio_closed());
+        REQUIRE(answered_ids(output.str()) == std::vector<i64>{1, 2, 3});
+        REQUIRE(history.has_open_transaction());
+        REQUIRE(history.size() == 0);
+        REQUIRE(editor.context().world().entity_count() == 2);
+
+        (void) pump_until_stdio_closed(editor, 64);
+        REQUIRE(server.stdio_closed());
+        REQUIRE_FALSE(history.has_open_transaction());
+        REQUIRE(history.size() == 1);
+        CHECK(history.entries().front()->label == "Piped edits");
+        CHECK(history.entries().front()->undo.size() == 2);
+        CHECK(history.entries().front()->redo.size() == 2);
+        (void) editor.ok("history.undo");
+        CHECK(editor.context().world().entity_count() == 0);
+        (void) editor.ok("history.redo");
+        CHECK(editor.context().world().entity_count() == 2);
+        CHECK(history.size() == 1);
     }
 
     TEST_CASE("regression - #356 every request piped into standard input is answered before its client is closed") {
