@@ -62,7 +62,13 @@ namespace conjure::editor::access {
         template <typename Visitor>
         void visit_entity_fields(const type_info &type, const std::string &prefix, Visitor &&visit) {
             for (const field_info &field : type.fields) {
-                const std::string pointer = prefix + "/" + field.name;
+                // Escape only this token. A literal "a~1b" must not address the field "a/b".
+                std::string pointer = prefix + "/";
+                if (field.name.find_first_of("~/") == std::string::npos) {
+                    pointer += field.name;
+                } else {
+                    pointer += core::str::replace_all(core::str::replace_all(field.name, "~", "~0"), "/", "~1");
+                }
                 if (field.kind == field_kind::ENTITY) {
                     visit(pointer);
                 } else if (field.kind == field_kind::STRUCT && field.structType != nullptr) {
