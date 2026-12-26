@@ -350,8 +350,8 @@ content, such as the engine font, is not listed: you name it by its `engine://` 
 - The wide field takes a file to import. Type its path, or press **...** at its end to choose the file in your
   system's file dialog. Choosing a file only fills the field: press **Import** to copy it into the open folder, or Enter
   while you are typing in the field.
-- Double-click a file, or select it and press Enter, to open it. A scene opens in place of the current one, and a prefab
-  is added to the scene. Other files do not open.
+- Double-click a file, or select it and press Enter, to open it. A scene opens in place of the current one, a prefab is
+  added to the scene, and a script opens in the program your system uses for `.cs` files. Other files do not open.
 - To give the tree more room, drag the line beside it; a double click on that line gives the tree its width back. To
   resize **Type** or **Status** in the list, drag the line just before its name. In a narrow panel the tree is hidden.
 
@@ -359,6 +359,8 @@ Right-click a file for its menu:
 
 | Item | What it does |
 |---|---|
+| **Open script** | opens the script, as a double-click does (scripts only) |
+| **Show in folder** | shows the script's file in your file manager (scripts only) |
 | **Reimport** | imports the asset again from its source file. What uses it picks up the new version once that has loaded, and an asset that had failed to load is tried again; prefab copies already placed in a scene stay as they are (**Revert** on one rebuilds it from the prefab). For a model it also renews [its prefab](#models-and-their-prefabs) |
 | **Change to music** or **Change to sound** | changes what an audio file is ([Music and sounds](#music-and-sounds)) |
 | **Open scene** | opens it (scenes only) |

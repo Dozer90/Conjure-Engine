@@ -66,10 +66,10 @@ After a refused build your scripts stay as they were at the last build that work
 ### A code editor
 
 You write scripts in a code editor of your choice. The Conjure editor creates script files, builds them and opens them
-for you: once a script is attached to an entity, double-click the script's name in the Inspector, or right-click it and
-choose **Open script**. The file opens in the program your system uses for `.cs` files. **Show in folder**, in the same
-menu, shows where the file is. Before that, open the file from your project's `assets/scripts` folder. When no
-program is set, Windows asks you to choose one; on Linux and macOS, set one in your system.
+for you: double-click a script in the Assets panel, or right-click it and choose **Open script**. The file opens in the
+program your system uses for `.cs` files. **Show in folder**, in the same menu, shows where the file is. Once a script
+is attached to an entity, its name in the Inspector has the same double-click and the same menu items. When no program
+is set, Windows asks you to choose one; on Linux and macOS, set one in your system.
 
 > [!NOTE]
 > Your code editor learns where Conjure's C# libraries are when the Conjure editor compiles the project for the first
