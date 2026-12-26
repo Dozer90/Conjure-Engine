@@ -662,10 +662,12 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(record().text_of(*vsync).find("Vsync") != std::string_view::npos);
         // Resting on a row says what the setting does, never its name in the file: a number, a flag, a choice, a path
         // and a value the panel only reads.
-        const auto hover = [&](std::string_view pointer) {
-            const kit::rect row = record().items()[row_index(pointer)].bounds;
-            scope.set_mouse(math::vec2(row.min.x + 30.0f, row.centre().y), false);
+        const auto hover_at = [&](const kit::rect &row, f32 across) {
+            scope.set_mouse(math::vec2(row.min.x + across, row.centre().y), false);
             frames(editor, panel, scope, 40);
+        };
+        const auto hover = [&](std::string_view pointer) {
+            hover_at(record().items()[row_index(pointer)].bounds, 30.0f);
         };
         constexpr std::array<std::pair<std::string_view, std::string_view>, 7> SETTINGS = {{
             {"window", "width"},
@@ -684,10 +686,21 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
             hover(pointer);
             CHECK(tooltip_text() == text);
         }
+        // The include list is a group: its title says it, and so does its row for one more asset, whose label moves in
+        // under the title. The row spans the panel from its left edge, so the pointer goes further across.
+        const std::string_view includes = help::setting_text("assets", "always_include");
+        REQUIRE_FALSE(includes.empty());
+        const kit::record_item *group = record().find("always_include");
+        REQUIRE(group != nullptr);
+        REQUIRE(group->kind == kit::widget_kind::PROPERTY_GROUP);
+        hover_at(group->bounds, 60.0f);
+        CHECK(tooltip_text() == includes);
+        hover("/physics/gravity");
+        CHECK(tooltip_text() != includes);
+        hover_at(record().items()[row_index("/assets/always_include")].bounds, 60.0f);
+        CHECK(tooltip_text() == includes);
         // Only the read-only list sends the user to the project file.
         const std::string_view elsewhere = "To change it, close the project and edit the project file.";
-        hover("/assets/always_include");
-        CHECK(tooltip_text() == help::setting_text("assets", "always_include"));
         hover("/physics/gravity");
         CHECK(tooltip_text() == help::setting_text("physics", "gravity"));
         hover(project_settings_panel::field_pointer("layers", "#none"));
