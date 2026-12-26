@@ -256,6 +256,7 @@ namespace conjure::editor::ui {
             std::vector<asset_row> mRows = {};          // folders, then assets, each by path, kept between draws
                                                         // (collect_rows)
             std::vector<folder_row> mFolders = {};      // the tree: the top first, each folder before those in it
+            std::set<std::string, std::less<>> mLinkedFiles = {};    // listed as assets only
             std::vector<usize> mShownFolders = {};      // the tree's rows this frame: indices into mFolders
             std::vector<usize> mFolderRows = {};        // each folder's row in mShownFolders (NO_VIEW_ROW: hidden)
             std::set<std::string, std::less<>> mExpanded = {""};    // the folders whose folders the tree shows

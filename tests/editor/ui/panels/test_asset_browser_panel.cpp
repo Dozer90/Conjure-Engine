@@ -3377,6 +3377,77 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(std::filesystem::exists(test_scene_file(editor)));
     }
 
+    TEST_CASE("asset_browser_panel - a used missing asset asks even when its folder is empty on disk") {
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto box = editor.project_directory() / "assets/box";
+        const auto image = editor_test::write_tiny_png(box / "lost.png");
+        const auto imported = editor.ok("asset.import", core::json::object({{"source", "box/lost.png"}}));
+        const auto id = database.find_by_path("assets://box/lost.png");
+        REQUIRE(id.has_value());
+        (void) editor.ok("scene.save");
+        const auto sprite = core::json::object({{"texture", imported.root()["uuid"]}});
+        const auto components = core::json::object({{"conjure.renderer.sprite", sprite}});
+        (void) editor.ok("entity.create", core::json::object({{"name", "Sky"}, {"components", components}}));
+        REQUIRE(std::filesystem::remove(image));
+        REQUIRE(std::filesystem::remove(box / "lost.png.meta"));
+        CONJURE_REQUIRE_OK(database.mark_source_missing(*id));
+        const auto steps = editor.context().undo().size();
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 3);
+        const auto row = listed_row("box");
+        REQUIRE(row.has_value());
+        click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
+        frames(scope, panel, editor, 3);
+        CHECK(label_holds("0 files, 1 in use"));
+        CHECK(label_holds("assets://box/lost.png"));
+        CHECK(label_holds(TEST_SCENE));
+        CHECK(std::filesystem::is_directory(box));
+        CHECK(database.contains(*id));
+        ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("cancel")).id);
+        frames(scope, panel, editor, 3);
+        CHECK(record().find("confirm") == nullptr);
+        CHECK(database.contains(*id));
+        CHECK(editor.context().undo().size() == steps);
+    }
+
+    TEST_CASE("asset_browser_panel - a registered file link has one asset row and no folder route") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory();
+        const auto target = editor_test::write_tiny_png(root / "outside/original.png");
+        const auto link = root / "assets/linked.png";
+        std::error_code error = {};
+        std::filesystem::create_symlink(target, link, error);
+        if (error && CONJURE_PLATFORM_WINDOWS != 0) {
+            MESSAGE("A file symlink requires Windows developer mode or privilege.");
+            return;
+        }
+        REQUIRE_FALSE(error);
+        (void) editor.ok("asset.import", core::json::object({{"source", "linked.png"}}));
+        const auto metadata = editor_test::read_text_file(root / "assets/linked.png.meta");
+        REQUIRE_FALSE(metadata.empty());
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 4);
+        const auto named = [](const kit::record_item &item) {
+            return record().text_of(item).starts_with("linked.png");
+        };
+        const auto rows = items_of(kit::widget_kind::TABLE_ROW);
+        CHECK(std::count_if(rows.begin(), rows.end(), named) == 1);
+        const auto tree = items_of(kit::widget_kind::TREE_ROW);
+        CHECK(std::none_of(tree.begin(), tree.end(), named));
+        const auto row = listed_row("linked.png");
+        REQUIRE(row.has_value());
+        right_click(editor, panel, scope, *row);
+        CHECK(menu_labels().size() > 1);
+        CHECK(std::filesystem::is_symlink(link));
+        CHECK(std::filesystem::is_regular_file(target));
+        CHECK(editor_test::read_text_file(root / "assets/linked.png.meta") == metadata);
+    }
+
     TEST_CASE("asset_browser_panel - a link offers to remove just the link, never its target") {
         editor_test::headless_editor editor = {};
         const auto root = editor.project_directory();
