@@ -722,12 +722,13 @@ namespace conjure::editor::kit {
             {"anchor", RECORD, "none", {}, FIXED_NULLABLE, "Over a picture at a corner; none: in the flow."},
         }};
 
-        constexpr std::array<prop_desc, 6> PICTURE_PROPS = {{
+        constexpr std::array<prop_desc, 7> PICTURE_PROPS = {{
             {"texture", INTEGER, "0", {}, BOUND, "A renderer texture; 0: the backdrop alone."},
             {"uvMin", VECTOR, "(0, 0)", {}, FIXED, "The top left texture coordinate."},
             {"uvMax", VECTOR, "(1, 1)", {}, FIXED, "The bottom right texture coordinate."},
             {"backdrop", ENUM, "viewport", PICTURE_BACKDROPS, FIXED, "What shows behind the texture."},
             {"input", ENUM, "none", PICTURE_INPUTS, FIXED, "None, or a surface that takes the pointer."},
+            {"takesPress", BOOL, "false", {}, BOUND, "A surface takes a press in the frame it is drawn first."},
             {"playBorder", BOOL, "false", {}, BOUND, "The play border inside its edge."},
         }};
 
