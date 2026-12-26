@@ -3808,7 +3808,7 @@ namespace conjure::editor::support {
                 return invalid_args(std::format("Files in '{}' are in use. Check the references before force.", path));
             }
             if (previous == nullptr && reason.empty()) {
-                const auto ready = store.prepare();
+                const auto ready = store.prepare_folder();
                 if (!ready.has_value()) {
                     reason = ready.get_error().message();
                     outcome.result.set("permanent", true);

@@ -292,6 +292,12 @@ namespace conjure::editor {
             [[nodiscard]] core::result<void> check_folder(std::string_view path) const;
 
             /// <summary>
+            /// Checks that the actual session can still receive a folder. Creates and removes an
+            /// empty directory without reserving a slot. Only for the question and first execution.
+            /// </summary>
+            [[nodiscard]] core::result<void> prepare_folder();
+
+            /// <summary>
             /// Moves a whole folder to one reserved slot, or returns it to its free name.
             /// 'path' is relative to the project. Never copies and never replaces an occupant.
             /// </summary>

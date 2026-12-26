@@ -128,8 +128,9 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    even when no source bytes travel. A registered file link has only its asset row. Confirmation and Redo
    compare the sorted entry metadata and uses. Links move without their targets. An open scene or
    pending import settings in Properties block removal of their parent folders. The tree, List and
-   Tiles send the same preview on Del or Delete. The dry command writes nothing. The panel prepares
-   the Undo session before offering a reversible choice. A later refusal never upgrades that choice
+   Tiles send the same preview on Del or Delete. The dry command writes nothing. Before offering Undo
+   and again on first execution, the editor checks that it can create and remove an empty directory
+   in the actual Undo session. A later refusal never upgrades a reversible choice
    to permanent removal. An unused empty folder with Undo available goes immediately. The one question
    for a nonempty folder names uses and warns about Missing Script. The panel opens the parent if
    the open folder goes. Undo needs a free name and restores the records without scanning or importing. When Undo

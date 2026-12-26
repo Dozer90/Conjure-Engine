@@ -153,6 +153,22 @@ namespace {
 
 TEST_SUITE("editor/undo_payload_store") {
 
+    TEST_CASE("undo_payload_store - checking folder creation removes only the empty directory it created") {
+        const testing::temp_directory project("undo");
+        undo_payload_store store(project.path());
+        CONJURE_REQUIRE_OK(store.prepare());
+        const auto session = std::filesystem::directory_iterator(undo_root(project.path()));
+        REQUIRE(session != std::filesystem::directory_iterator());
+        const auto probe = session->path() / "check.tmp";
+        REQUIRE(std::filesystem::create_directory(probe));
+        CHECK_FALSE(store.prepare_folder().has_value());
+        CHECK(std::filesystem::is_directory(probe));
+        REQUIRE(std::filesystem::remove(probe));
+        CONJURE_REQUIRE_OK(store.prepare_folder());
+        CHECK_FALSE(std::filesystem::exists(probe));
+        CHECK(undo_files(project.path()).empty());
+    }
+
     TEST_CASE("undo_payload_store - a single folder slot moves both ways and expires as a whole") {
         const testing::temp_directory project("undo_tree");
         undo_payload_store store(project.path());
