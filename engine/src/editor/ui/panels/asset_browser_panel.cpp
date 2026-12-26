@@ -1417,10 +1417,9 @@ namespace conjure::editor::ui {
         if (!answer.has_value() || !answer.value().root()["dryRun"].as_bool()) {
             return;
         }
-        // A dry command must not create anything. Before offering Undo here, check that this
-        // editor can actually create its session in a readable but possibly unwritable folder.
+        // The dry command creates nothing. Check creation in the actual session before offering Undo.
         if (!answer.value().root()["permanent"].as_bool()) {
-            const auto ready = context.undo_payloads().prepare();
+            const auto ready = context.undo_payloads().prepare_folder();
             if (!ready.has_value()) {
                 answer.value().set("permanent", true);
                 answer.value().set("reason", ready.get_error().message());
