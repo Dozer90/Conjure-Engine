@@ -97,6 +97,26 @@ namespace {
         total.warnings.insert(total.warnings.end(), part.warnings.begin(), part.warnings.end());
     }
 
+    // A sidecar can have come from another version of an importer. Keep its bytes and let the importer use
+    // what it knows. With no descriptions there is no closed list of keys to check.
+    void warn_unknown_import_settings(
+      core::json::value settings,
+      core::json::value descriptions,
+      import_diagnostics &diagnostics
+    ) {
+        if (!descriptions.is_array() || descriptions.size() == 0) {
+            return;
+        }
+        for (const core::json::member setting : settings.members()) {
+            const auto matches = [key = setting.key](core::json::value description) {
+                return description["key"].as_string() == key;
+            };
+            if (std::none_of(descriptions.begin(), descriptions.end(), matches)) {
+                diagnostics.warnings.push_back(std::format("Unknown import setting '{}' in the .meta", setting.key));
+            }
+        }
+    }
+
     bool status_from_previous_import(asset_record_status status) noexcept {
         return status == asset_record_status::IMPORT_FAILED || status == asset_record_status::CYCLIC_DEPENDENCY;
     }
@@ -1604,6 +1624,7 @@ core::result<import_report> asset_database::run_import(
     // Metas are read on the main thread: a write_meta() after the merge must see the same table.
     // The importer named in the meta is authoritative (design 3.7: an importer change in the meta
     // marks the owner dirty), so it is resolved here rather than taken from the record.
+    core::flat_hash_map<std::string, core::json::document> schemas = {};
     for (source_job &job : sourceJobs) {
         core::result<asset_meta> meta =
           read_asset_meta(file_system_of(job.mountIndex), meta_path_of(job.filePath));
@@ -1622,6 +1643,14 @@ core::result<import_report> asset_database::run_import(
             continue;
         }
         job.importerVersion = job.importer->version();
+        if (job.meta.settings.root().size() != 0) {
+            // A whole folder can share one importer. Build the description once for the batch.
+            const auto [schema, inserted] = schemas.try_emplace(job.meta.importerId);
+            if (inserted) {
+                schema->second = job.importer->describe_settings();
+            }
+            warn_unknown_import_settings(job.meta.settings.root(), schema->second.root(), job.diagnostics);
+        }
     }
 
     // A uuid names one asset (D1). A meta can give a sub-asset a uuid another asset has: a copied .meta whose
@@ -1758,7 +1787,8 @@ core::result<import_report> asset_database::run_import(
           resolver
         );
         core::result<import_output> output = job.importer->import(context);
-        job.diagnostics.warnings.assign(context.warnings().begin(), context.warnings().end());
+        auto &warnings = job.diagnostics.warnings;
+        warnings.insert(warnings.end(), context.warnings().begin(), context.warnings().end());
         job.sideFiles.assign(context.side_files().begin(), context.side_files().end());
         if (!output.has_value()) {
             job.diagnostics.failure = output.get_error().message();

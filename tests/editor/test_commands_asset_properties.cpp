@@ -8,6 +8,7 @@
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_importer.h"
+#include "conjure/assets/asset_meta.h"
 #include "conjure/core/error.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
@@ -17,6 +18,7 @@
 #include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
+#include "conjure/editor/undo_stack.h"
 #include "conjure/engine/engine_context.h"
 
 #include <atomic>
@@ -131,6 +133,113 @@ TEST_SUITE("editor/commands_asset_properties") {
     }
 
 #if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+    TEST_CASE("asset.import - accepts the rate limits and refuses bad options by name before any edit") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor_test::write_silent_wav(editor.project_directory() / "assets/tone.wav", 0.1);
+        const auto meta = file.parent_path() / "tone.wav.meta";
+        const auto args = [](const core::json::document &options) {
+            return core::json::object({{"source", "tone.wav"}, {"options", options}});
+        };
+        const auto refused = [&](const core::json::document &options, std::string_view key) {
+            const auto reply = editor.send("asset.import", args(options));
+            CHECK_FALSE(reply.ok);
+            CHECK(reply.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(reply.errorMessage.find(key) != std::string::npos);
+        };
+        refused(core::json::object({{"sampleRat", 44100}}), "sampleRat");
+        CHECK_FALSE(editor.context().filesystem().exists("assets://tone.wav.meta"));
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        CHECK_FALSE(database.find_by_path("assets://tone.wav").has_value());
+
+        for (const auto rate : {8000, 192000, 12345, 0}) {
+            CAPTURE(rate);
+            (void) editor.ok("asset.import", args(core::json::object({{"sampleRate", rate}})));
+            const auto info = editor.ok("asset.info", core::json::object({{"asset", "tone.wav"}}));
+            CHECK(info.root()["settings"]["sampleRate"].as_i64(-1) == rate);
+        }
+        const auto before = editor_test::read_text_file(meta);
+        const auto steps = editor.context().undo().size();
+        const auto revision = database.revision();
+        editor.clear_events();
+        refused(core::json::object({{"sampleRate", 7999}}), "sampleRate");
+        refused(core::json::object({{"sampleRate", 192001}}), "sampleRate");
+        refused(core::json::object({{"sampleRate", 44100.5}}), "sampleRate");
+        refused(core::json::object({{"streamThresholdSeconds", -1}}), "streamThresholdSeconds");
+        refused(core::json::object({{"forceMono", 1}}), "forceMono");
+        refused(core::json::object({{"kind", "Song"}}), "kind");
+        refused(core::json::object({{"forceMono", true}, {"unknown", nullptr}}), "unknown");
+        CHECK(editor_test::read_text_file(meta) == before);
+        CHECK(database.revision() == revision);
+        CHECK(editor.context().undo().size() == steps);
+        CHECK_FALSE(editor.saw_event("asset.imported"));
+    }
+
+    TEST_CASE("asset.import - guarded settings use the current sidecar, preserve unknown keys and undo exact bytes") {
+        editor_test::headless_editor editor = {};
+        (void) editor_test::write_silent_wav(editor.project_directory() / "assets/tone.wav", 0.1);
+        const auto imported = editor.ok("asset.import", core::json::object({{"source", "tone.wav"}}));
+        const auto path = editor.project_directory() / "assets/tone.wav.meta";
+        auto meta = assets::parse_asset_meta(editor_test::read_text_file(path));
+        CONJURE_REQUIRE_OK(meta);
+        meta.value().settings.set("normalize", true);
+        meta.value().settings.set("futureOption", 7);
+        const auto before = "\xEF\xBB\xBF \n" + assets::serialize_asset_meta(meta.value()) + " \n";
+        auto &files = editor.context().filesystem();
+        CONJURE_REQUIRE_OK(files.write_text_file("assets://tone.wav.meta", before));
+        const auto options = core::json::object({{"kind", "music"}});
+        const auto args = core::json::object({
+          {"source", "assets://tone.wav"}, {"expectedUuid", imported.root()["uuid"]},
+          {"expectedImporter", "conjure.audio.clip"}, {"options", options}
+        });
+        (void) editor.ok("history.clear");
+        SUBCASE("Apply after a checkout") {
+            (void) editor.ok("asset.import", args);
+            const auto info = editor.ok("asset.info", core::json::object({{"asset", "tone.wav"}}));
+            CHECK(info.root()["settings"]["kind"].as_string() == "music");
+            CHECK(info.root()["settings"]["normalize"].as_bool());
+            CHECK(info.root()["settings"]["futureOption"].as_i64() == 7);
+            CHECK(info.root()["warnings"][0].as_string().find("futureOption") != std::string_view::npos);
+            const auto &undo = editor.context().undo();
+            REQUIRE(undo.size() == 1);
+            CHECK(undo.entries().back()->label == "Change import settings of 'tone.wav'");
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(path) == before);
+            (void) editor.ok("history.redo");
+            (void) editor.ok("history.undo");
+        }
+        SUBCASE("an invalid source makes Apply fail") {
+            editor.log().allow_errors();
+            CONJURE_REQUIRE_OK(files.write_text_file("assets://tone.wav", "not a wave"));
+            CHECK(editor.fail("asset.import", args) == protocol_error_code::INVALID_ARGS);
+            CHECK(editor.context().undo().size() == 0);
+        }
+        SUBCASE("the file vanished before dispatch") {
+            CONJURE_REQUIRE_OK(files.remove("assets://tone.wav"));
+            CHECK(editor.fail("asset.import", args) == protocol_error_code::PATH_NOT_FOUND);
+            (void) editor_test::write_silent_wav(editor.project_directory() / "tone.wav", 0.1);
+            auto relative = args;
+            relative.set("source", "tone.wav");
+            CHECK(editor.fail("asset.import", relative) == protocol_error_code::PATH_NOT_FOUND);
+            CHECK_FALSE(files.exists("assets://tone.wav"));
+        }
+        SUBCASE("the asset at the path changed") {
+            auto stale = args;
+            stale.set("expectedUuid", core::uuid::generate().to_string());
+            CHECK(editor.fail("asset.import", stale) == protocol_error_code::INVALID_ARGS);
+        }
+        SUBCASE("the importer on disk changed before the database saw it") {
+            meta.value().importerId = "module.new";
+            const auto changed = assets::serialize_asset_meta(meta.value());
+            CONJURE_REQUIRE_OK(files.write_text_file("assets://tone.wav.meta", changed));
+            const auto reply = editor.send("asset.import", args);
+            CHECK_FALSE(reply.ok);
+            CHECK(reply.errorMessage.find("expectedImporter") != std::string::npos);
+            CHECK(editor_test::read_text_file(path) == changed);
+            return;
+        }
+        CHECK(editor_test::read_text_file(path) == before);
+    }
+
     TEST_CASE("asset.info - warnings belong to the last import of the sound") {
         editor_test::headless_editor editor(editor_test::one_worker_options());
         (void) editor_test::write_silent_wav(editor.project_directory() / "assets/tone.wav", 0.1);
@@ -147,6 +256,24 @@ TEST_SUITE("editor/commands_asset_properties") {
 #endif
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("asset.import - a copied texture with a misspelt option never reaches its destination") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor_test::write_tiny_png(editor.project_directory() / "incoming/brick.png");
+        const auto options = core::json::object({{"colourSpace", "sRGB"}});
+        const auto args = core::json::object({
+          {"source", file.generic_string()}, {"destination", "copy.png"}, {"options", options}
+        });
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto revision = database.revision();
+        const auto reply = editor.send("asset.import", args);
+        CHECK_FALSE(reply.ok);
+        CHECK(reply.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(reply.errorMessage.find("colourSpace") != std::string::npos);
+        CHECK(database.revision() == revision);
+        CHECK_FALSE(editor.context().filesystem().exists("assets://copy.png"));
+        CHECK_FALSE(editor.context().filesystem().exists("assets://copy.png.meta"));
+    }
+
     TEST_CASE("asset.info - source stamps, worker facts and the last failure follow the file") {
         editor_test::headless_editor editor(editor_test::one_worker_options());
         const auto file = editor_test::write_tiny_png(editor.project_directory() / "assets/brick.png");
