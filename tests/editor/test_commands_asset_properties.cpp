@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/log_capture.h"
 #include "editor_test_support.h"
 
 #include "editor/core/import_facts.h"
@@ -133,6 +134,94 @@ TEST_SUITE("editor/commands_asset_properties") {
     }
 
 #if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+    TEST_CASE("asset.import - the first in-place registration protects a sidecar that arrived before the scan") {
+        editor_test::headless_editor editor = {};
+        const auto path = editor.project_directory() / "assets/tone.wav.meta";
+        auto &context = editor.context();
+        auto &files = context.filesystem();
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        const auto &clip = CONJURE_REQUIRE_NOT_NULL(database.importers().find("conjure.audio.clip"));
+        assets::asset_meta meta = {};
+        meta.id = core::uuid::generate();
+        meta.importerId = clip.id();
+        meta.importerVersion = clip.version();
+        meta.settings = core::json::object({{"normalize", true}, {"futureOption", 7}});
+        const auto before = "  " + assets::serialize_asset_meta(meta) + " \n";
+        (void) editor_test::write_silent_wav(editor.project_directory() / "assets/tone.wav", 0.1);
+        CONJURE_REQUIRE_OK(files.write_text_file("assets://tone.wav.meta", before));
+        REQUIRE_FALSE(database.find_by_path("assets://tone.wav").has_value());
+        const auto args = core::json::object({
+          {"source", "tone.wav"}, {"options", core::json::object({{"futureOption", nullptr}})}
+        });
+        (void) editor.ok("history.clear");
+        editor.clear_events();
+        SUBCASE("even when the broken file cannot be cooked again") {
+            editor.log().allow_errors();
+            CONJURE_REQUIRE_OK(files.write_text_file("assets://tone.wav", "broken wave"));
+            CHECK(editor.fail("asset.import", args) == protocol_error_code::INVALID_ARGS);
+            CHECK(editor_test::read_text_file(path) == before);
+            CHECK_FALSE(editor.saw_event("asset.imported"));
+            CHECK(context.undo().size() == 0);
+        }
+        SUBCASE("a successful edit has one undo step") {
+            (void) editor.ok("asset.import", args);
+            REQUIRE(context.undo().size() == 1);
+            auto current = database.read_meta(meta.id);
+            CONJURE_REQUIRE_OK(current);
+            CHECK_FALSE(current.value().settings.root().contains("futureOption"));
+            CHECK(current.value().settings.root()["normalize"].as_bool());
+            SUBCASE("restore the exact sidecar") {
+                (void) editor.ok("history.undo");
+                CHECK(editor_test::read_text_file(path) == before);
+                CHECK(files.exists("assets://tone.wav"));
+            }
+            SUBCASE("the usual settings Undo warns about an intervening checkout") {
+                current.value().settings.set("normalize", false);
+                const auto outside = assets::serialize_asset_meta(current.value());
+                CONJURE_REQUIRE_OK(files.write_text_file("assets://tone.wav.meta", outside));
+                const testing::log_capture logs = {};
+                (void) editor.ok("history.undo");
+                CHECK(logs.contains(core::log_level::WARN, "tone.wav.meta"));
+                CHECK(editor_test::read_text_file(path) == before);
+            }
+        }
+    }
+
+    TEST_CASE("asset.import - switching importers counts an obsolete key removed by the new defaults") {
+        editor_test::headless_editor editor = {};
+        const auto path = editor.project_directory() / "assets/tone.wav.meta";
+        (void) editor_test::write_silent_wav(editor.project_directory() / "assets/tone.wav", 0.1);
+        // An unassigned source has its own settings but no old importer required to cook it on Undo.
+        assets::asset_meta meta = {};
+        meta.id = core::uuid::generate();
+        meta.settings = core::json::object({{"futureOption", 7}});
+        const auto before = "  " + assets::serialize_asset_meta(meta) + " \n";
+        CONJURE_REQUIRE_OK(editor.context().filesystem().write_text_file("assets://tone.wav.meta", before));
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        CONJURE_REQUIRE_OK(database.add_file("assets://tone.wav"));
+        const auto revision = database.revision();
+        (void) editor.ok("history.clear");
+        const auto args = [](std::string_view key) {
+            return core::json::object({
+              {"source", "tone.wav"}, {"importer", "conjure.audio.clip"},
+              {"options", core::json::object({{key, nullptr}, {"normalize", true}})}
+            });
+        };
+        CHECK(editor.fail("asset.import", args("futureTypo")) == protocol_error_code::INVALID_ARGS);
+        CHECK(editor_test::read_text_file(path) == before);
+        CHECK(database.revision() == revision);
+        CHECK(editor.context().undo().size() == 0);
+        (void) editor.ok("asset.import", args("futureOption"));
+        const auto after = database.read_meta(meta.id);
+        CONJURE_REQUIRE_OK(after);
+        CHECK(after.value().importerId == "conjure.audio.clip");
+        CHECK_FALSE(after.value().settings.root().contains("futureOption"));
+        CHECK(after.value().settings.root()["normalize"].as_bool());
+        REQUIRE(editor.context().undo().size() == 1);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(path) == before);
+    }
+
     TEST_CASE("asset.import - accepts the rate limits and refuses bad options by name before any edit") {
         editor_test::headless_editor editor = {};
         const auto file = editor_test::write_silent_wav(editor.project_directory() / "assets/tone.wav", 0.1);

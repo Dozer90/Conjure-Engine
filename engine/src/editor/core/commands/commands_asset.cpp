@@ -1780,7 +1780,8 @@ namespace conjure::editor::support {
         [[nodiscard]] core::result<void> check_import_options(
           const assets::asset_importer *importer,
           const core::json::value &options,
-          const core::json::value &current
+          const core::json::value &current,
+          core::json::document *afterSwitch = nullptr
         ) {
             if (importer == nullptr || options.size() == 0) {
                 return core::status::success();
@@ -1796,6 +1797,10 @@ namespace conjure::editor::support {
                 if (field == fields.root().end()) {
                     // A previous importer may have left this setting behind. A typo in a reset is still an error.
                     if (value.is_null() && current.contains(key)) {
+                        if (afterSwitch != nullptr) {
+                            // set_importer replaces the settings with defaults, fulfilling this reset.
+                            (void) afterSwitch->erase(key);
+                        }
                         continue;
                     }
                     return invalid_args(std::format("args.options.{}: unknown setting for '{}'", key, importer->id()));
@@ -1860,8 +1865,23 @@ namespace conjure::editor::support {
           const assets::asset_id &id,
           const core::json::value &args
         ) {
+            const auto requested = args["importer"].as_string();
+            const auto patch = args["options"];
+            std::optional<core::json::document> afterSwitch = std::nullopt;
+            if (!requested.empty() && patch.is_object() && patch.size() != 0) {
+                const auto previous = database.read_meta(id);
+                if (!previous.has_value()) {
+                    return wrap(previous.get_error());
+                }
+                if (requested != previous.value().importerId) {
+                    afterSwitch = core::json::document::from_value(patch);
+                    CONJURE_TRY(check_import_options(
+                      database.importers().find(requested), patch, previous.value().settings.root(), &*afterSwitch
+                    ));
+                }
+            }
             CONJURE_TRY(apply_importer_argument(database, id, args));
-            const core::json::value options = args["options"];
+            const auto options = afterSwitch ? afterSwitch->root() : patch;
             if (options.is_object()) {
                 auto meta = database.read_meta(id);
                 if (!meta.has_value()) {
@@ -1947,8 +1967,8 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
-        /// Registers a new file if necessary. Copies have their own whole-file backup and first registrations
-        /// have no previous importer to restore. Only an in-place edit of an existing file needs metadata history.
+        /// Registers a new file if necessary. Copies have their own whole-file backup. In place, the sidecar
+        /// may have arrived with the source before the next scan. Its settings need the usual rollback and Undo.
         /// With 'keepUnclaimed', a file whose record names no importer (and no args.importer names one) is left
         /// as that NO_IMPORTER record, as register_and_import leaves one, instead of failing the import.
         /// </summary>
@@ -1962,12 +1982,22 @@ namespace conjure::editor::support {
         ) {
             std::optional<assets::asset_id> existing = database.find_by_path(assetPath);
             if (!existing.has_value()) {
+                if (history != nullptr && (args.contains("importer") || args["options"].is_object())) {
+                    CONJURE_TRY_ASSIGN(const auto file, file_path_for(database, assetPath));
+                    const auto metaPath = assets::meta_path_of(file);
+                    const auto sidecar = database.vfs().stat(metaPath);
+                    if (!sidecar.has_value()) {
+                        if (sidecar.get_error().generic_code() != core::error_code::NOT_FOUND) {
+                            return read_failure(metaPath, sidecar.get_error());
+                        }
+                        history = nullptr;    // add_file creates the first settings for this source
+                    }
+                }
                 core::result<assets::asset_id> added = database.add_file(assetPath);
                 if (!added.has_value()) {
                     return wrap(added.get_error());
                 }
                 existing = added.value();
-                history = nullptr;
             }
             const assets::asset_id id = *existing;
             CONJURE_TRY(take_up_returned_source(database, id));
