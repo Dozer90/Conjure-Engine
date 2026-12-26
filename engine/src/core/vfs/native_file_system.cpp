@@ -765,22 +765,23 @@ namespace {
                 return invalid(relative);
             }
         }
-        auto parent = root;
-        for (const auto &part : relative.parent_path()) {
-            const auto next = parent / part;
+        const auto inspect = [&](const auto &parent, const auto &next) -> result<bool> {
             const auto kind = native_kind_of(next);
             if (!kind.has_value()) {
                 if (allowMissing && kind.get_error().generic_code() == error_code::NOT_FOUND) {
-                    break;
+                    return false;
                 }
                 return kind.get_error();
             }
             if (kind.value() != native_entry_kind::DIRECTORY) {
                 return invalid(next);
             }
-            parent = next;
-        }
-        return parent;
+            CONJURE_TRY(internal::move_entry(
+              native_path(next), native_path(parent), internal::path_to_utf8(next), internal::move_policy::CHECK_VOLUME
+            ));
+            return true;
+        };
+        return internal::walk_entry_parents(root, relative, inspect);
     }
 }
 

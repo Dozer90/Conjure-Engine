@@ -9,6 +9,7 @@
 #include <span>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 // The pieces of the native backend that need operating system calls: replacing a file in a single
 // step, writing a file so that it has reached the storage device, creating a file only its owner may
@@ -207,14 +208,38 @@ namespace conjure::core::vfs::internal {
         CHECK_VOLUME,     // 'target' is the nearest existing parent, never the leaf.
     };
 
+    // The same order for preview, staging and descriptor-relative cleanup. The visitor checks each
+    // directory before we touch its child. False ends the walk at a permitted missing component.
+    template <typename Visitor>
+    [[nodiscard]] result<std::filesystem::path> walk_entry_parents(
+      const std::filesystem::path &root,
+      const std::filesystem::path &relative,
+      Visitor visit
+    ) {
+        auto parent = root;
+        for (const auto &part : relative.parent_path()) {
+            auto next = parent / part;
+            CONJURE_TRY_ASSIGN(const bool present, visit(parent, next));
+            if (!present) {
+                break;
+            }
+            parent = std::move(next);
+        }
+        return parent;
+    }
+
     // A Linux bind mount can share its device with its parent. Older kernels expose neither extra field.
     struct mount_info {
+        u64 device = 0;
         u64 id = 0;
         bool known = false;
         bool root = false;
     };
 
     [[nodiscard]] constexpr bool mount_boundary(mount_info entry, mount_info parent) noexcept {
+        if (entry.device != parent.device) {
+            return true;
+        }
         return entry.root || (entry.known && parent.known && entry.id != parent.id);
     }
 

@@ -236,6 +236,7 @@ namespace conjure::core::vfs {
     /// Moves one entry between relative names below the trusted folder 'root'. No copy.
     /// The leaf may be a link. An absolute name, an empty name, "." or ".." or a parent link
     /// (including a junction) is INVALID_ARGUMENT. ALREADY_EXISTS at an occupied target.
+    /// Parents below the trusted root must not cross a detectable mount boundary.
     /// CHECK allows missing destination parents and checks the nearest existing folder
     /// without creating anything. COMMIT and STORE require both parents. On systems without
     /// exclusive rename, only real directories and STORE may fall back to rename after checking
