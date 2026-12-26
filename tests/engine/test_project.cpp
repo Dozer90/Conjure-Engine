@@ -1179,6 +1179,24 @@ TEST_SUITE("engine/project") {
         }
     }
 
+    TEST_CASE("project - the UI text field descriptions agree with a fresh project's settings") {
+        const auto fields = ui_text_fields();
+        REQUIRE(fields.size() == 2);
+        const auto bare = project::parse(R"({"schema_version":1,"name":"bare"})", ".");
+        CONJURE_REQUIRE_OK(bare);
+        const auto document = bare.value().to_json();
+        const ui_text_settings defaults = {};
+        for (const auto &field : fields) {
+            CAPTURE(field.key);
+            REQUIRE(field.member != nullptr);
+            const u32 initial = defaults.*field.member;
+            CHECK(field.minimum <= initial);
+            CHECK(field.maximum >= initial);
+            CHECK_FALSE(field.help.empty());
+            CHECK(document.root()["ui"]["text"][field.key].as_u64() == initial);
+        }
+    }
+
     TEST_CASE("project - without a ui section to_json writes it with no registry, no default font and the budgets") {
         const ui_text_settings defaults = {};
         CHECK(defaults.dynamicPoolPages == 16);
