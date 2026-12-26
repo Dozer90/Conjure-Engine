@@ -2998,6 +2998,7 @@ TEST_SUITE("editor/commands_script") {
         );
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("script.compile - a copy with the .meta of another script doesn't take up the record of a deleted one") {
         editor_test::headless_editor editor = {};
         editor.context().set_dotnet_executable(editor_test::missing_dotnet_executable());
@@ -3037,6 +3038,7 @@ TEST_SUITE("editor/commands_script") {
         CHECK(database->status_of(*slime) == std::optional(PRESENT_SCRIPT));
         CHECK(database->find_by_path("assets://scripts/Slime.cs") == slime);
     }
+#endif
 
     TEST_CASE("script.read / write / delete - a script below a folder with # in its name, which has no record") {
         editor_test::headless_editor editor = {};
