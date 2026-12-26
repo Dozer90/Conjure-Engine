@@ -359,6 +359,9 @@ dispatcher sorts what a handler returned by the command's flags while the stack 
   session), and `play_controller::stop` pushes them as one undo entry, `File changes during play`; `play.stop`
   answers the count as `fileChanges`. A batch marks its `ON_DISK` children in `batch_state::fileCommands` and
   hands them over only when it did not roll back.
+- After `scene.save` or `scene.save_as` writes an asset, the editor sets an empty `startup_scene` through the
+  settings writer without a history step. A settings failure leaves the scene saved, warns and retries on the next
+  save. A scene outside the project's assets does not change this setting.
 - `prefab.create`, `scene.save` and `scene.save_as` are `EDITING_ONLY`: they tie a file to scene state the
   restore removes.
 

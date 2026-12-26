@@ -149,6 +149,7 @@ namespace conjure::editor::support {
                 return io_error(std::format("cannot save '{}': {}", path, saved.get_error().message()));
             }
             register_scene_file(context, path);
+            set_first_startup_scene(context, path);
             release_unreferenced_assets(context);
             return core::result<void>::success();
         }
@@ -417,7 +418,8 @@ namespace conjure::editor::support {
             "scene.save",
             "Writes the open scene to its path. Editing state only: while playing, the scene holds the play "
             "session's state, which play.stop discards. A scene whose path is in the engine's or a module's "
-            "read-only content is READ_ONLY_MOUNT.",
+            "read-only content is READ_ONLY_MOUNT. The first saved scene in the project's assets becomes the "
+            "startup scene if none is set. A project.json failure warns and leaves the scene saved.",
             R"({"type":"object"})",
             R"({"type":"object","properties":{"path":{"type":"string"}}})",
             command_flags::MUTATES | command_flags::NO_UNDO | command_flags::REQUIRES_SCENE |
@@ -430,7 +432,8 @@ namespace conjure::editor::support {
           make_command(
             "scene.save_as",
             "Writes the open scene to a new path, which becomes its path. Editing state only, like scene.save. A "
-            "path in the engine's or a module's read-only content is READ_ONLY_MOUNT.",
+            "path in the engine's or a module's read-only content is READ_ONLY_MOUNT. The same startup scene "
+            "rule as scene.save applies.",
             R"({"type":"object","properties":{"path":{"type":"string"}},"required":["path"]})",
             R"({"type":"object","properties":{"path":{"type":"string"}}})",
             command_flags::MUTATES | command_flags::NO_UNDO | command_flags::REQUIRES_SCENE |

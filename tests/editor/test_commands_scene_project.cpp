@@ -379,6 +379,111 @@ namespace {
 
 TEST_SUITE("editor/commands_scene_project") {
 
+    TEST_CASE("scene.save - the first saved asset becomes startup once without an Undo step") {
+        const testing::log_capture logs = {};
+        editor_test::headless_editor editor = {};
+        const editor_test::info_log_scope infoLogging = {};
+        (void) editor.create_entity("Mine");
+        const auto steps = editor.context().undo().size();
+        const auto file = editor.project_directory() / "project.json";
+        const auto before = editor_test::read_text_file(file);
+        std::string relative = "scenes/test.scene.json";
+        SUBCASE("Save") {
+            (void) editor.ok("scene.save");
+        }
+        SUBCASE("Save As with the normalised spelling") {
+            relative = "scenes/nested/first.scene.json";
+            (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes\\nested//./first"}}));
+        }
+        SUBCASE("a project path inside the asset directory") {
+            relative = "scenes/inside.scene.json";
+            (void) editor.ok("scene.save_as", core::json::object({{"path", "project://assets/scenes/inside"}}));
+        }
+        SUBCASE("a project path outside the asset directory") {
+            (void) editor.ok("scene.save_as", core::json::object({{"path", "project://outside"}}));
+            CHECK(editor_test::read_text_file(file) == before);
+            CHECK(editor.context().project()->description().startupScene.empty());
+            (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/test"}}));
+        }
+        CHECK_FALSE(editor.context().scene_dirty());
+        CHECK(editor.context().project()->description().startupScene.generic_string() == relative);
+        const auto loaded = engine::project::load(editor.project_directory());
+        CONJURE_REQUIRE_OK(loaded);
+        CHECK(loaded.value().description().startupScene.generic_string() == relative);
+        const auto first = editor_test::read_text_file(file);
+        (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/later"}}));
+        CHECK(editor_test::read_text_file(file) == first);
+        CHECK(editor.context().project()->description().startupScene.generic_string() == relative);
+        const auto lines = logs.messages(core::log_level::INFO);
+        const auto announces = [&](const std::string &line) {
+            return line.find("startup scene") != std::string::npos && line.find(relative) != std::string::npos;
+        };
+        CHECK(std::count_if(lines.begin(), lines.end(), announces) == 1);
+        CHECK(editor.context().undo().size() == steps);
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().world().entity_count() == 0);
+        CHECK(editor_test::read_text_file(file) == first);
+    }
+
+    TEST_CASE("scene.save - a failed scene write or an existing startup path leaves project.json alone") {
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("New");
+        const auto file = editor.project_directory() / "project.json";
+        SUBCASE("failed scene") {
+            const auto before = editor_test::read_text_file(file);
+            editor_test::write_file_with_folders(editor.project_directory() / "assets/blocked", "mine");
+            const auto result = editor.send("scene.save_as", core::json::object({{"path", "blocked/new"}}));
+            CHECK_FALSE(result.ok);
+            CHECK(editor.context().scene_dirty());
+            CHECK(editor.context().project()->description().startupScene.empty());
+            CHECK(editor_test::read_text_file(file) == before);
+        }
+        SUBCASE("selected startup") {
+            (void) editor.ok("project.set_settings", startup_scene_patch("scenes/other.scene.json"));
+            const auto before = editor_test::read_text_file(file);
+            (void) editor.ok("scene.save");
+            CHECK(editor.context().project()->description().startupScene == "scenes/other.scene.json");
+            CHECK(editor_test::read_text_file(file) == before);
+        }
+    }
+
+    TEST_CASE("scene.save_as - a project write failure warns once, keeps the save and retries on Save") {
+        const testing::log_capture logs = {};
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Saved");
+        const auto steps = editor.context().undo().size();
+        const auto root = editor.project_directory();
+        const auto file = root / "project.json";
+        const auto original = root / "held.json";
+        // Refuse atomic replacement on every backend, including accounts that can bypass permissions.
+        std::error_code error = {};
+        std::filesystem::rename(file, original, error);
+        REQUIRE_FALSE(error);
+        REQUIRE(std::filesystem::create_directory(file, error));
+        const auto result = editor.ok("scene.save_as", core::json::object({{"path", "scenes/first"}}));
+        CHECK(result.root()["path"].as_string() == "assets://scenes/first.scene.json");
+        CHECK(editor.context().scene_path() == result.root()["path"].as_string());
+        CHECK_FALSE(editor.context().scene_dirty());
+        CHECK(editor.context().project()->description().startupScene.empty());
+        const auto scene = root / "assets/scenes/first.scene.json";
+        REQUIRE(std::filesystem::is_regular_file(scene));
+        CHECK(editor_test::read_text_file(scene).find("Saved") != std::string::npos);
+        const auto lines = logs.messages(core::log_level::WARN);
+        const auto names = [](const std::string &line) {
+            return line.find("project.json") != std::string::npos && line.find("startup_scene") != std::string::npos;
+        };
+        CHECK(std::count_if(lines.begin(), lines.end(), names) == 1);
+        REQUIRE(std::filesystem::remove(file, error));
+        std::filesystem::rename(original, file, error);
+        REQUIRE_FALSE(error);
+        (void) editor.ok("scene.save");
+        const auto loaded = engine::project::load(root);
+        CONJURE_REQUIRE_OK(loaded);
+        CHECK(loaded.value().description().startupScene == "scenes/first.scene.json");
+        CHECK(editor.context().project()->description().startupScene == "scenes/first.scene.json");
+        CHECK(editor.context().undo().size() == steps);
+    }
+
     TEST_CASE("scene.new / save / open - round trip through the project's assets") {
         editor_test::headless_editor editor = {};
         (void) editor.create_entity("Kept");
