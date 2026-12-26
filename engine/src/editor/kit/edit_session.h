@@ -78,6 +78,8 @@ namespace conjure::editor::kit {
             i32 mEscapedUnchangedFrame = -1;    // the ImGui frame in which Escape ended an edit with nothing to revert
             f64 mDragStart = 0.0;
             i64 mIntegerDragStart = 0;
+            u32 mPasteRow = 0;                  // the row the last Shift + left press on a row's values was on
+            f64 mPastePressed = 0.0;            // when ImGui saw that press (ImGuiIO::MouseClickedTime)
             bool mCut = false;                  // the owner's text did not fit the buffer: its edit is read-only
             bool mPendingCut = false;
             bool mUnbounded = false;            // the owner's edit grows the buffer as its text does
@@ -252,6 +254,18 @@ namespace conjure::editor::kit {
             /// The number of the drag that wrote a value in this frame; 0 when none did (kit::drag_of_frame).
             /// </summary>
             [[nodiscard]] u64 drag_of_frame() const noexcept;
+
+            /// <summary>
+            /// Notes that the left press of this frame, with Shift held, is on the row 'row': released in place it
+            /// pastes there (property_row::paste_requested), so no number field takes it for a click that edits.
+            /// </summary>
+            void press_to_paste(u32 row) noexcept;
+
+            /// <summary>
+            /// The row the left button's latest press asks to paste on, through the frame of its release; 0 when that
+            /// press was an ordinary one.
+            /// </summary>
+            [[nodiscard]] u32 paste_row() const noexcept;
 
             /// <summary>
             /// Forgets the session, the pending slot and the drag; it still follows the same ImGui context. The session

@@ -666,7 +666,7 @@ namespace conjure::editor::kit {
             {"pinned", "The header's pin pressed."},
         }};
 
-        constexpr std::array<prop_desc, 9> PROPERTY_ROW_PROPS = {{
+        constexpr std::array<prop_desc, 10> PROPERTY_ROW_PROPS = {{
             {"label", STRING, "", {}, BOUND, "The label slot's text."},
             {"hint", STRING, "", {}, BOUND, "The row's tooltip."},
             {"valuesHint", STRING, "", {}, BOUND, "The tooltip over the values, where it is another."},
@@ -678,13 +678,16 @@ namespace conjure::editor::kit {
             {"lines", INTEGER, "1", {}, FIXED, "Value lines (a matrix's four)."},
             {"readOnly", BOOL, "false", {}, BOUND, "The values take the read-only mark."},
             {"mixed", BOOL, "false", {}, BOUND, "The values take the mixed mark."},
+            {"valueClicks", BOOL, "false", {}, FIXED, "Shift+right click copies the value, Shift+click pastes."},
         }};
 
-        constexpr std::array<event_desc, 1> PINNED = {{
+        constexpr std::array<event_desc, 3> ROW_EVENTS = {{
             {"pinned", "The row's pin pressed (it shows under the pointer), or the row Alt+clicked."},
+            {"copied", "Shift+right click on the row: copy its value."},
+            {"pasted", "Shift+click on the row: paste over its value."},
         }};
 
-        constexpr std::array<prop_desc, 7> PROPERTY_GROUP_PROPS = {{
+        constexpr std::array<prop_desc, 8> PROPERTY_GROUP_PROPS = {{
             {"label", STRING, "", {}, BOUND, "The group row's label."},
             {"detail", STRING, "", {}, BOUND, "A muted summary in the values (\"3 items\")."},
             {"hint", STRING, "", {}, BOUND, "The row's tooltip."},
@@ -692,11 +695,14 @@ namespace conjure::editor::kit {
             {"pinLabel", STRING, "", {}, FIXED, "The pin's accessible name and tooltip."},
             {"changeLabel", STRING, "", {}, FIXED, "The change dot's tooltip."},
             {"defaultOpen", BOOL, "false", {}, FIXED, "The open state of a group never toggled."},
+            {"valueClicks", BOOL, "false", {}, FIXED, "Shift+right click copies the value, Shift+click pastes."},
         }};
 
-        constexpr std::array<event_desc, 2> GROUP_EVENTS = {{
+        constexpr std::array<event_desc, 4> GROUP_EVENTS = {{
             {"toggled", "The row's chevron clicked: the group opens or closes."},
             {"pinned", "The row's pin pressed (it shows under the pointer), or the row Alt+clicked."},
+            {"copied", "Shift+right click on the row: copy its value."},
+            {"pasted", "Shift+click on the row: paste over its value."},
         }};
 
         constexpr std::array<prop_desc, 6> OVERLAY_SPAN_PROPS = {{
@@ -917,7 +923,7 @@ namespace conjure::editor::kit {
               "A collapsible section with a header: a chevron, an icon, the title, a pin and a checkbox.",
               "kit::property_section section(grid, \"transform\", {.title = \"Transform\"}); ..."},
             {"property_row", 1, widget_kind::PROPERTY_ROW, {}, CONTAINERS_H, "property_row_props",
-              PROPERTY_ROW_PROPS, PINNED, WIDGETS, {},
+              PROPERTY_ROW_PROPS, ROW_EVENTS, WIDGETS, {},
               "A property's row: a status column (pin or change dot), the label, the values.",
               "kit::property_row row(section, \"position\", {.label = \"Position\"}); ..."},
             {"property_group", 1, widget_kind::PROPERTY_GROUP, {}, CONTAINERS_H, "property_group_props",

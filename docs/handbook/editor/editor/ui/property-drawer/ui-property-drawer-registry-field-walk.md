@@ -22,7 +22,16 @@ struct CONJURE_API field_walk
 
 
 
+## Constructors
 
+<table class="member-table">
+<thead><tr><th>Access</th><th>Signature</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td>public</td><td><code class="signature">field_walk(
+    <a href="../../kit/containers/kit-property-section.html">kit::property_section</a> &amp;target,
+    <span class="k">const</span> <a href="ui-property-walk.html">property_walk</a> &amp;walk);</code></td><td>The walk&#x27;s start, as its caller described it.</td></tr>
+</tbody>
+</table>
 
 
 
@@ -33,12 +42,15 @@ struct CONJURE_API field_walk
 <tbody>
 <tr><td>public</td><td><code class="signature">assetKind</code></td><td><code class="signature"><span class="k">const</span> <a href="../property-drawer.html#symbol-ui-asset-kind-fn">asset_kind_fn</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">assetName</code></td><td><code class="signature"><span class="k">const</span> <a href="../property-drawer.html#symbol-ui-asset-name-fn">asset_name_fn</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">basePath</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">basePointer</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">entityName</code></td><td><code class="signature"><span class="k">const</span> <a href="../property-drawer.html#symbol-ui-entity-name-fn">entity_name_fn</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">marks</code></td><td><code class="signature"><span class="k">const</span> <a href="ui-property-marks.html">property_marks</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">nameStart</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">path</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">pointer</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">section</code></td><td><code class="signature"><a href="../../kit/containers/kit-property-section.html">kit::property_section</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">values</code></td><td><code class="signature"><span class="k">const</span> <a href="ui-property-values.html">property_values</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">valueScope</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
@@ -46,6 +58,19 @@ struct CONJURE_API field_walk
 ## Functions
 
 ### Public
+
+#### `answer_menu` {#function-answer-menu}
+
+<div class="function-declaration" id="function-answer-menu-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="ui-property-drawer-registry-field-walk-menu-answer.html">menu_answer</a> answer_menu(
+    <span class="k">const</span> <a href="../property-drawer.html">row_clicks</a> &amp;clicks,
+    <span class="k">const</span> <a href="ui-property-field.html">property_field</a> &amp;field,
+    <span class="k">const</span> <a href="ui-property-field-marks.html">property_field_marks</a> &amp;fieldMarks,
+    <span class="k">const</span> <a href="../../../../engine/core/json/value/json-value.html">core::json::value</a> &amp;value,
+    <span class="k">bool</span> readOnly,
+    std::span&lt;<span class="k">const</span> <a href="ui-value-form.html">value_form</a>&gt; forms = {},
+    std::string_view form = {}) <span class="k">const</span>;</code></pre></div>
+
+<p>Draws the menu of the row the walk is at, does what is chosen there or by a Shift + click, and answers what is left to the row: its pin and its new value. <code>forms</code> are the ones its type has and <code>form</code> the one it shows.</p>
 
 #### `enter_element` {#function-enter-element}
 
@@ -66,6 +91,20 @@ struct CONJURE_API field_walk
 <div class="function-declaration" id="function-field-name-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string_view field_name() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The name of the value the walk is at, which its row&#x27;s menu copies: the path from <code>nameStart</code> on, in its component when that is the whole base. Valid until the walk moves.</p>
+
+#### `form_key` {#function-form-key}
+
+<div class="function-declaration" id="function-form-key-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string form_key() <span class="k">const</span>;</code></pre></div>
+
+<p>What the form of the walk&#x27;s place is kept for: its form scope and its path below the base, without list indices.</p>
+
+#### `here` {#function-here}
+
+<div class="function-declaration" id="function-here-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="ui-property-field.html">property_field</a> here(
+    <span class="k">const</span> <a href="../../../../engine/core/reflect/field-info/reflect-field-info.html">core::reflect::field_info</a> *field,
+    <span class="k">bool</span> container) <span class="k">const</span>;</code></pre></div>
+
+<p>The field the walk is at, as its caller sees it.</p>
 
 #### `leave` {#function-leave}
 
@@ -88,6 +127,14 @@ struct CONJURE_API field_walk
     std::optional&lt;<a href="../../../../engine/core/types.html#symbol-u8">u8</a>&gt; component = std::nullopt) <span class="k">const</span>;</code></pre></div>
 
 <p>Tells the caller the pin of the field the walk is at was pressed (<code>component</code>: the vector component an Alt + left click landed on, nullopt for the whole value).</p>
+
+#### `resets` {#function-resets}
+
+<div class="function-declaration" id="function-resets-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> resets(
+    <span class="k">const</span> <a href="../../../../engine/core/json/value/json-value.html">core::json::value</a> &amp;value,
+    <span class="k">bool</span> readOnly) <span class="k">const</span>;</code></pre></div>
+
+<p>True when <code>value</code>, the walk&#x27;s place now, differs from its default and may be edited: Reset to default would change it.</p>
 
 <!-- doc-content:notes:start -->
 

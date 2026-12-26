@@ -10,10 +10,12 @@
 #include "conjure/editor/kit/fields.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/views.h"
+#include "conjure/editor/play_edit_log.h"
 
 #include "conjure/core/math.h"
 #include "conjure/core/reflect/type_info.h"
 #include "conjure/core/uuid.h"
+#include "conjure/scene/components.h"
 
 #include <algorithm>
 #include <array>
@@ -75,6 +77,11 @@ namespace conjure::editor::ui {
         /// no step attribute.
         /// </summary>
         constexpr f64 ANGLE_SPEED = 0.5;
+
+        /// <summary>
+        /// What a number of a quaternion drags by per pixel: it goes from -1 to 1.
+        /// </summary>
+        constexpr f64 QUATERNION_SPEED = 0.005;
 
         /// <summary>
         /// The placeholder of an empty reference (an entity, an asset).
@@ -809,8 +816,99 @@ namespace conjure::editor::ui {
             return true;
         }
 
+        /// <summary>
+        /// The state keys of the numbers a drag of a quaternion's component has reached, in its id scope, and whether
+        /// one is under way. The value holds their unit quaternion, which would move the other numbers under the drag
+        /// and leave Escape nothing to go back to.
+        /// </summary>
+        constexpr std::array<std::string_view, 4> QUATERNION_DRAG_KEYS = {
+          "quaternion.x", "quaternion.y", "quaternion.z", "quaternion.w",
+        };
+        constexpr std::string_view QUATERNION_DRAGGED_KEY = "quaternion.dragged";
+
+        /// <summary>
+        /// The rotation these numbers are stored as, x y z w, one that is no number taken as 0: their unit quaternion;
+        /// nullopt when all are 0.
+        /// </summary>
+        [[nodiscard]] std::optional<math::quat> stored_rotation(const std::array<f32, 4> &numbers) noexcept {
+            const auto part = [&numbers](usize index) {
+                return std::isfinite(numbers[index]) ? numbers[index] : 0.0f;
+            };
+            return scene::storable_rotation(math::quat(part(3), part(0), part(1), part(2)));
+        }
+
+        /// <summary>
+        /// A rotation as the four numbers of its quaternion, X Y Z W. What is typed or dragged is written as the unit
+        /// quaternion along it, and four zeros, which are no rotation, are not written.
+        /// </summary>
+        bool draw_quaternion(
+          const property_draw_context &context,
+          core::json::document &value,
+          const std::optional<kit::rect> &bounds
+        ) {
+            std::array<f32, 4> numbers = {0.0f, 0.0f, 0.0f, 1.0f};
+            (void) read_floats(value.root(), numbers);
+            if (kit::stored_bool(QUATERNION_DRAGGED_KEY)) {
+                std::array<f32, 4> dragged = {};
+                for (usize index = 0; index < dragged.size(); ++index) {
+                    dragged[index] = kit::stored_f32(QUATERNION_DRAG_KEYS[index]);
+                }
+                const std::optional<math::quat> written = stored_rotation(dragged);
+                const math::quat now(numbers[3], numbers[0], numbers[1], numbers[2]);
+                // A rotation changed elsewhere since is shown, not the drag's numbers.
+                if (!written.has_value() || math::same_rotation(*written, now, EULER_CACHE_TOLERANCE)) {
+                    numbers = dragged;
+                }
+            }
+            const std::array<f32, 4> before = numbers;
+            kit::vector_field_props props = {};
+            props.number.speed = drag_speed(context, QUATERNION_SPEED);
+            props.marks = context.marks;
+            const kit::edit_result result = kit::vector_field(VALUE_KEY, numbers, props, bounds);
+            const bool ended = result.committed || result.cancelled;
+            if (ended) {
+                kit::store_bool(QUATERNION_DRAGGED_KEY, false);
+            }
+            if (!accept_float_edit(before, numbers)) {
+                return false;
+            }
+            if (!ended) {
+                for (usize index = 0; index < numbers.size(); ++index) {
+                    kit::store_f32(QUATERNION_DRAG_KEYS[index], numbers[index]);
+                }
+                kit::store_bool(QUATERNION_DRAGGED_KEY, true);
+            }
+            const std::optional<math::quat> rotation = stored_rotation(numbers);
+            if (!rotation.has_value()) {
+                return false;
+            }
+            value = floats_to_json(std::array<f32, 4>{rotation->x, rotation->y, rotation->z, rotation->w});
+            return true;
+        }
+
         bool draw_quat(const property_draw_context &context, core::json::document &value) {
+            if (context.form == VALUE_FORM_QUATERNION) {
+                return draw_quaternion(context, value, line_of(context, 0));
+            }
             return draw_rotation(context, value, line_of(context, 0));
+        }
+
+        constexpr std::array<value_form, 2> ROTATION_FORMS = {{
+            {VALUE_FORM_ANGLES, "As angles"},
+            {VALUE_FORM_QUATERNION, "As quaternion"},
+        }};
+
+        /// <summary>
+        /// The forms the built-in drawer of a kind can show its value in, the one it shows by itself first; none for a
+        /// kind with one form only.
+        /// </summary>
+        [[nodiscard]] std::span<const value_form> forms_of(field_kind kind) noexcept {
+            switch (kind) {
+                case field_kind::QUAT:
+                    return ROTATION_FORMS;
+                default:
+                    return {};
+            }
         }
 
         bool draw_mat4(const property_draw_context &context, core::json::document &value) {
@@ -1098,6 +1196,20 @@ namespace conjure::editor::ui {
     /*===========================================================================*/
     // field_walk
 
+    property_drawer_registry::field_walk::field_walk(kit::property_section &target, const property_walk &walk) :
+        path(walk.basePath),
+        pointer(walk.basePointer),
+        marks(walk.marks),
+        entityName(walk.entityName),
+        assetName(walk.assetName),
+        assetKind(walk.assetKind),
+        section(&target),
+        valueScope(walk.valueScope),
+        nameStart(walk.nameBase.empty() ? walk.basePath.size() : walk.nameBase.size()),
+        values(walk.values),
+        basePath(walk.basePath.size()),
+        basePointer(walk.basePointer.size()) {}
+
     std::string_view property_drawer_registry::field_walk::field_name() const noexcept {
         std::string_view inner = std::string_view(path).substr(std::min(nameStart, path.size()));
         if (inner.starts_with('.')) {
@@ -1145,12 +1257,83 @@ namespace conjure::editor::ui {
         if (marks == nullptr || !marks->marks) {
             return {};
         }
+        return marks->marks(here(field, container));
+    }
+
+    property_field property_drawer_registry::field_walk::here(
+      const core::reflect::field_info *field,
+      bool container
+    ) const {
         property_field current = {};
         current.field = field;
         current.path = path;
         current.pointer = pointer;
         current.container = container;
-        return marks->marks(current);
+        return current;
+    }
+
+    bool property_drawer_registry::field_walk::resets(const core::json::value &value, bool readOnly) const {
+        if (readOnly || values == nullptr || values->defaults == nullptr) {
+            return false;
+        }
+        const core::json::value start = values->defaults->at_pointer(std::string_view(pointer).substr(basePointer));
+        return start.is_valid() && !same_json_value(value, start);
+    }
+
+    std::string property_drawer_registry::field_walk::form_key() const {
+        std::string key = values != nullptr ? std::string(values->formScope) : std::string();
+        bool index = false;
+        for (const char character : std::string_view(path).substr(basePath)) {
+            index = index || character == '[';
+            if (!index) {
+                key += character;
+            }
+            index = index && character != ']';
+        }
+        return key;
+    }
+
+    property_drawer_registry::field_walk::menu_answer property_drawer_registry::field_walk::answer_menu(
+      const row_clicks &clicks,
+      const property_field &field,
+      const property_field_marks &fieldMarks,
+      const core::json::value &value,
+      bool readOnly,
+      std::span<const value_form> forms,
+      std::string_view form
+    ) const {
+        std::function<bool(const core::json::value &)> fits = {};
+        if (!readOnly && values != nullptr && values->fits) {
+            fits = [this, &field](const core::json::value &pasted) {
+                return values->fits(field, pasted);
+            };
+        }
+        const field_menu menu = {
+            .name = field_name(),
+            .marks = fieldMarks,
+            .value = value,
+            .resets = resets(value, readOnly),
+            .fits = fits,
+            .forms = forms,
+            .form = form,
+        };
+        field_menu_reply reply = draw_field_menu(clicks, menu);
+        menu_answer answer = {};
+        answer.pinChosen = reply.pin;
+        if (!reply.form.empty()) {
+            values->chooseForm(form_key(), reply.form);
+        }
+        if (reply.reset && menu.resets) {
+            answer.value = core::json::document::from_value(
+              values->defaults->at_pointer(std::string_view(pointer).substr(basePointer))
+            );
+            if (values->reset) {
+                values->reset(field);
+            }
+        } else if (reply.pasted.has_value()) {
+            answer.value = std::move(reply.pasted);
+        }
+        return answer;
     }
 
     void property_drawer_registry::field_walk::pin_pressed(
@@ -1161,11 +1344,7 @@ namespace conjure::editor::ui {
         if (marks == nullptr || !marks->pinPressed) {
             return;
         }
-        property_field current = {};
-        current.field = field;
-        current.path = path;
-        current.pointer = pointer;
-        current.container = container;
+        property_field current = here(field, container);
         current.component = component;
         marks->pinPressed(current);
     }
@@ -1219,7 +1398,7 @@ namespace conjure::editor::ui {
       const property_field_marks &marks,
       std::string_view valueScope
     ) const {
-        return draw_row_with(section, key, kind, context, value, marks, valueScope, nullptr);
+        return draw_row_with(section, key, kind, context, value, marks, valueScope, nullptr, nullptr);
     }
 
     const module_drawer_entry *property_drawer_registry::module_drawer_of(const core::reflect::type_info *type) const {
@@ -1237,8 +1416,10 @@ namespace conjure::editor::ui {
       core::json::document &value,
       const property_field_marks &marks,
       std::string_view valueScope,
-      const module_drawer_entry *module
+      const module_drawer_entry *module,
+      const field_walk *walk
     ) const {
+        const bool hasMenu = walk != nullptr && !context.name.empty();
         kit::property_row_props props = {};
         props.label = context.label;
         props.hint = context.help;
@@ -1254,6 +1435,7 @@ namespace conjure::editor::ui {
         props.changeLabel = marks.changeLabel;
         props.lines = value_lines(kind, context.field);
         props.readOnly = context.readOnly;
+        props.valueClicks = hasMenu;
         kit::property_row row(section, key, props);
         std::optional<kit::id_scope> values = std::nullopt;
         if (!valueScope.empty()) {
@@ -1264,8 +1446,23 @@ namespace conjure::editor::ui {
         inner.row = &row;
         inner.marks = context.marks | row.field_marks();
         inner.persistedComponents = static_cast<u8>(context.persistedComponents | marks.persistedComponents);
+        const usize kindIndex = static_cast<usize>(kind);
+        const bool builtIn = module == nullptr && kindIndex < static_cast<usize>(field_kind::COUNT) &&
+          !mReplaced[kindIndex];
+        // The form a person chose, where the built-in drawer has more than one and the caller keeps the choice.
+        std::span<const value_form> forms = {};
+        if (hasMenu && builtIn && walk->values != nullptr && walk->values->form && walk->values->chooseForm) {
+            forms = forms_of(kind);
+        }
+        if (!forms.empty()) {
+            const std::string_view chosen = walk->values->form(walk->form_key());
+            const auto known = std::ranges::find(forms, chosen, &value_form::id);
+            inner.form = known != forms.end() ? known->id : forms.front().id;
+        }
         property_row_reply reply = {};
         if (module == nullptr) {
+            const bool disabled = walk != nullptr && walk->values != nullptr && walk->values->disableFields;
+            const kit::disabled_scope controls(disabled);
             reply.changed = draw(kind, inner, value);
         } else if (module->draw != nullptr && !context.readOnly) {
             reply.changed = module->draw(&row, &value, module->userData);
@@ -1275,13 +1472,17 @@ namespace conjure::editor::ui {
             (void) module->draw(&row, &shown, module->userData);
         }
         reply.pinPressed = row.pin_pressed();
-        if (!context.name.empty() && draw_field_menu(row.menu_requested(), context.name, marks)) {
-            reply.pinPressed = true;
+        if (hasMenu) {
+            const property_field field = walk->here(context.field, false);
+            field_walk::menu_answer answer =
+              walk->answer_menu(clicks_of(row), field, marks, value.root(), context.readOnly, forms, inner.form);
+            reply.pinPressed = reply.pinPressed || answer.pinChosen;
+            if (answer.value.has_value()) {
+                value = std::move(*answer.value);
+                reply.changed = true;
+            }
         }
         // An Alt + left click on one component of a plain vector the built-in drawer drew pins that component alone.
-        const usize kindIndex = static_cast<usize>(kind);
-        const bool builtIn = module == nullptr && kindIndex < static_cast<usize>(field_kind::COUNT) &&
-          !mReplaced[kindIndex];
         if (const std::optional<math::vec2> at = row.alt_pin_at(); reply.pinPressed && at.has_value() && builtIn) {
             reply.pinComponent = vector_component_at(
               plain_vector_components(kind, inner, value),
@@ -1300,16 +1501,7 @@ namespace conjure::editor::ui {
       kit::property_section &section,
       const property_walk &walk
     ) const {
-        field_walk state = {};
-        state.path = std::string(walk.basePath);
-        state.nameStart = walk.nameBase.empty() ? state.path.size() : walk.nameBase.size();
-        state.pointer = std::string(walk.basePointer);
-        state.marks = walk.marks;
-        state.entityName = walk.entityName;
-        state.assetName = walk.assetName;
-        state.assetKind = walk.assetKind;
-        state.section = &section;
-        state.valueScope = walk.valueScope;
+        field_walk state(section, walk);
         return draw_fields(type, object, readOnly, state);
     }
 
@@ -1320,16 +1512,7 @@ namespace conjure::editor::ui {
       kit::property_section &section,
       const property_walk &walk
     ) const {
-        field_walk state = {};
-        state.path = std::string(walk.basePath);
-        state.nameStart = walk.nameBase.empty() ? state.path.size() : walk.nameBase.size();
-        state.pointer = std::string(walk.basePointer);
-        state.marks = walk.marks;
-        state.entityName = walk.entityName;
-        state.assetName = walk.assetName;
-        state.assetKind = walk.assetKind;
-        state.section = &section;
-        state.valueScope = walk.valueScope;
+        field_walk state(section, walk);
         if (value.root().is_object() || (value.root().is_array() && !json_leaf_kind(value.root()).has_value())) {
             return draw_json_members(label, value, json_member_info{.readOnly = readOnly}, state, walk.member);
         }
@@ -1383,47 +1566,29 @@ namespace conjure::editor::ui {
                 }
                 fieldChanged = draw_leaf(field.kind, std::move(context), value, walk, &field, module);
             } else if (field.kind == field_kind::STRUCT && field.structType != nullptr) {
-                const property_field_marks marks = walk.marks_of(&field, true);
                 kit::property_group_props props = {};
                 props.label = context.label;
                 props.hint = context.help;
-                props.marks = marks.marks;
-                props.pinLabel = marks.pinLabel;
-                props.changeLabel = marks.changeLabel;
                 props.defaultOpen = true;
-                const kit::property_group group(*walk.section, walk.pointer, props);
-                const bool pinChosen = draw_field_menu(group.menu_requested(), walk.field_name(), marks);
-                if (group.pin_pressed() || pinChosen) {
-                    walk.pin_pressed(&field, true);
-                }
-                if (group.open()) {
+                fieldChanged = draw_group(&field, props, value, context.readOnly, walk, [&]() {
                     if (!value.root().is_object()) {
                         value = core::json::document::object();
                     }
-                    fieldChanged = draw_fields(*field.structType, value, context.readOnly, walk);
-                }
+                    return draw_fields(*field.structType, value, context.readOnly, walk);
+                });
             } else if (field.kind == field_kind::ARRAY) {
                 if (!value.root().is_array()) {
                     value = core::json::document::array();
                 }
-                const property_field_marks marks = walk.marks_of(&field, true);
                 const std::string detail = items_text(value.root().size());
                 kit::property_group_props props = {};
                 props.label = context.label;
                 props.detail = detail;
                 props.hint = context.help;
-                props.marks = marks.marks;
-                props.pinLabel = marks.pinLabel;
-                props.changeLabel = marks.changeLabel;
                 props.defaultOpen = false;
-                const kit::property_group group(*walk.section, walk.pointer, props);
-                const bool pinChosen = draw_field_menu(group.menu_requested(), walk.field_name(), marks);
-                if (group.pin_pressed() || pinChosen) {
-                    walk.pin_pressed(&field, true);
-                }
-                if (group.open()) {
-                    fieldChanged = draw_elements(field, context, value, walk);
-                }
+                fieldChanged = draw_group(&field, props, value, context.readOnly, walk, [&]() {
+                    return draw_elements(field, context, value, walk);
+                });
             } else {
                 fieldChanged = draw_leaf(field.kind, std::move(context), value, walk, &field);
             }
@@ -1460,25 +1625,16 @@ namespace conjure::editor::ui {
                 }
                 itemChanged = draw_leaf(field.elementKind, std::move(element), item, walk, &field, module);
             } else if (structs) {
-                const property_field_marks marks = walk.marks_of(&field, true);
                 kit::property_group_props props = {};
                 props.label = element.label;
                 props.hint = element.help;
-                props.marks = marks.marks;
-                props.pinLabel = marks.pinLabel;
-                props.changeLabel = marks.changeLabel;
                 props.defaultOpen = true;
-                const kit::property_group group(*walk.section, walk.pointer, props);
-                const bool pinChosen = draw_field_menu(group.menu_requested(), walk.field_name(), marks);
-                if (group.pin_pressed() || pinChosen) {
-                    walk.pin_pressed(&field, true);
-                }
-                if (group.open()) {
+                itemChanged = draw_group(&field, props, item, context.readOnly, walk, [&]() {
                     if (!item.root().is_object()) {
                         item = core::json::document::object();
                     }
-                    itemChanged = draw_fields(*field.structType, item, context.readOnly, walk);
-                }
+                    return draw_fields(*field.structType, item, context.readOnly, walk);
+                });
             } else {
                 itemChanged = draw_leaf(field.elementKind, std::move(element), item, walk, &field);
             }
@@ -1557,24 +1713,41 @@ namespace conjure::editor::ui {
             // A null (or anything else without a field) shows its short text, read only.
             return draw_leaf(leafKind.value_or(field_kind::COUNT), std::move(context), value, walk, nullptr);
         }
-        const property_field_marks marks = walk.marks_of(nullptr, true);
         const std::string detail = value.root().is_array() ? items_text(value.root().size()) : std::string();
         kit::property_group_props props = {};
         props.label = label;
         props.detail = detail;
+        props.defaultOpen = true;
+        return draw_group(nullptr, props, value, known.readOnly, walk, [&]() {
+            return draw_json_members(label, value, known, walk);
+        });
+    }
+
+    bool property_drawer_registry::draw_group(
+      const core::reflect::field_info *field,
+      kit::property_group_props props,
+      core::json::document &value,
+      bool readOnly,
+      field_walk &walk,
+      const std::function<bool()> &body
+    ) const {
+        const property_field_marks marks = walk.marks_of(field, true);
         props.marks = marks.marks;
         props.pinLabel = marks.pinLabel;
         props.changeLabel = marks.changeLabel;
-        props.defaultOpen = true;
+        props.valueClicks = true;
         const kit::property_group group(*walk.section, walk.pointer, props);
-        const bool pinChosen = draw_field_menu(group.menu_requested(), walk.field_name(), marks);
-        if (group.pin_pressed() || pinChosen) {
-            walk.pin_pressed(nullptr, true);
+        field_walk::menu_answer answer =
+          walk.answer_menu(clicks_of(group), walk.here(field, true), marks, value.root(), readOnly);
+        if (group.pin_pressed() || answer.pinChosen) {
+            walk.pin_pressed(field, true);
         }
-        if (!group.open()) {
-            return false;
+        bool changed = group.open() && body();
+        if (answer.value.has_value()) {
+            value = std::move(*answer.value);
+            changed = true;
         }
-        return draw_json_members(label, value, known, walk);
+        return changed;
     }
 
     bool property_drawer_registry::draw_leaf(
@@ -1590,7 +1763,7 @@ namespace conjure::editor::ui {
         const std::string_view key = walk.pointer.empty() ? std::string_view(context.label) : walk.pointer;
         context.name = walk.field_name();
         const property_row_reply reply =
-          draw_row_with(*walk.section, key, kind, context, value, marks, walk.valueScope, module);
+          draw_row_with(*walk.section, key, kind, context, value, marks, walk.valueScope, module, &walk);
         if (reply.pinPressed) {
             walk.pin_pressed(field, false, reply.pinComponent);
         }

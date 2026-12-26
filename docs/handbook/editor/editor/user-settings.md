@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/user_settings.h` |
 | C++ guides | [Fonts and code ligatures](guides/fonts.md), [Headless mode and the command model](guides/headless-and-commands.md), [The editor](guides/index.md), [Themes](guides/themes.md) |
 
-<p>Per-user editor preferences: the active theme, the recent projects, the UI scale, the code ligatures switch, the limits of the undo history, the question before a change that cannot be undone, the dragged column widths, the Assets panel&#x27;s view and how a box in the Scene view selects, kept in &lt;user config&gt;/editor_settings.json, never in a project. The file is UTF-8 JSON:</p>
+<p>Per-user editor preferences: the active theme, the recent projects, the UI scale, the code ligatures switch, the limits of the undo history, the question before a change that cannot be undone, the dragged column widths, the forms values are shown in, the Assets panel&#x27;s view and how a box in the Scene view selects, kept in &lt;user config&gt;/editor_settings.json, never in a project. The file is UTF-8 JSON:</p>
 
 ## Structs
 
@@ -83,6 +83,8 @@ Changes the settings in place (<code>update_user_settings</code> hands them to i
 | <a id="variable-MAX_UI_SCALE"></a><code>MAX_UI_SCALE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../engine/core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">300</span></code> |  |
 | <a id="variable-MAX_UNDO_SIZE_MIB"></a><code>MAX_UNDO_SIZE_MIB</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../engine/core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">65536</span></code> |  |
 | <a id="variable-MAX_UNDO_STEPS"></a><code>MAX_UNDO_STEPS</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../engine/core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">10000</span></code> |  |
+| <a id="variable-MAX_VALUE_FORM"></a><code>MAX_VALUE_FORM</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../engine/core/types.html#symbol-usize">usize</a></code> | <code class="signature"><span class="mi">64</span></code> |  |
+| <a id="variable-MAX_VALUE_FORM_KEY"></a><code>MAX_VALUE_FORM_KEY</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../engine/core/types.html#symbol-usize">usize</a></code> | <code class="signature"><span class="mi">256</span></code> | The longest key and form of a value&#x27;s form kept, in bytes. |
 | <a id="variable-MIN_UI_SCALE"></a><code>MIN_UI_SCALE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../engine/core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">50</span></code> |  |
 | <a id="variable-MIN_UNDO_SIZE_MIB"></a><code>MIN_UNDO_SIZE_MIB</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../engine/core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">64</span></code> |  |
 | <a id="variable-MIN_UNDO_STEPS"></a><code>MIN_UNDO_STEPS</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../engine/core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">16</span></code> |  |
@@ -129,7 +131,7 @@ Changes the settings in place (<code>update_user_settings</code> hands them to i
 <div class="function-declaration" id="function-parse-user-settings-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../engine/core/result/result.html">core::result</a>&lt;<a href="user-settings/editor-user-settings.html">editor_user_settings</a>&gt; parse_user_settings(
     std::string_view text);</code></pre></div>
 
-<p>Reads settings from the text of a settings file. Members may be missing (their defaults apply) and unknown members are ignored; the recent list is put in canonical form (normalised roots, entries spelled like a more recent one dropped, cut to <code>MAX_RECENT_PROJECTS</code>) without touching the disk. <code>PARSE_FAILURE</code> when the text is not JSON; <code>INVALID_ARGUMENT</code> naming the member when the root is not an object, <code>schema_version</code> is not <code>USER_SETTINGS_SCHEMA_VERSION</code>, <code>activeTheme</code> is not a non-empty string, <code>uiScale</code> is not an integer from <code>MIN_UI_SCALE</code> to <code>MAX_UI_SCALE</code>, <code>codeLigatures</code> or <code>warnUnrecorded</code> is not a boolean, <code>undoSteps</code> or <code>undoSizeMib</code> is not an integer in its range, <code>recentProjects</code> is not an array, or an entry is not an object with a string root naming an absolute folder and a string name. A <code>columnWidths</code> member that is not an object, each entry of it <code>set_column_width</code> would not keep, an <code>assetsView</code> that names no view, a <code>boxSelection</code> that names no style and a non-boolean <code>matchGameExposure</code> are dropped on their own, without a message.</p>
+<p>Reads settings from the text of a settings file. Members may be missing (their defaults apply) and unknown members are ignored; the recent list is put in canonical form (normalised roots, entries spelled like a more recent one dropped, cut to <code>MAX_RECENT_PROJECTS</code>) without touching the disk. <code>PARSE_FAILURE</code> when the text is not JSON; <code>INVALID_ARGUMENT</code> naming the member when the root is not an object, <code>schema_version</code> is not <code>USER_SETTINGS_SCHEMA_VERSION</code>, <code>activeTheme</code> is not a non-empty string, <code>uiScale</code> is not an integer from <code>MIN_UI_SCALE</code> to <code>MAX_UI_SCALE</code>, <code>codeLigatures</code> or <code>warnUnrecorded</code> is not a boolean, <code>undoSteps</code> or <code>undoSizeMib</code> is not an integer in its range, <code>recentProjects</code> is not an array, or an entry is not an object with a string root naming an absolute folder and a string name. A <code>columnWidths</code> or <code>valueForms</code> member that is not an object, each entry of them <code>set_column_width</code> or <code>set_value_form</code> would not keep, an <code>assetsView</code> that names no view and a <code>boxSelection</code> that names no style are dropped on their own, without a message.</p>
 
 #### `record_recent_project` {#function-record-recent-project}
 
@@ -171,6 +173,15 @@ Changes the settings in place (<code>update_user_settings</code> hands them to i
     std::optional&lt;<a href="../../engine/core/types.html#symbol-f32">f32</a>&gt; width);</code></pre></div>
 
 <p>Keeps a dragged column width for <code>key</code> (pixels at 100 %), or forgets the key for nullopt (a double click put the column back). A key that is empty or longer than <code>MAX_COLUMN_WIDTH_KEY</code>, or a width that is not finite, not above 0 or above <code>MAX_COLUMN_WIDTH</code>, forgets it too.</p>
+
+#### `set_value_form` {#function-set-value-form}
+
+<div class="function-declaration" id="function-set-value-form-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> set_value_form(
+    <a href="user-settings/editor-user-settings.html">editor_user_settings</a> &amp;settings,
+    std::string_view key,
+    std::string_view form);</code></pre></div>
+
+<p>Keeps the form a value is shown in for <code>key</code> (&quot;&lt;component&gt;.&lt;field&gt;&quot;), or forgets the key for an empty form (its type&#x27;s first one). A key that is empty or longer than <code>MAX_VALUE_FORM_KEY</code>, or a form longer than <code>MAX_VALUE_FORM</code>, forgets it too.</p>
 
 #### `to_string` {#function-to-string}
 

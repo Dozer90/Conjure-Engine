@@ -35,6 +35,7 @@
 #include "conjure/editor/theme.h"
 #include "conjure/editor/theme_library.h"
 #include "conjure/editor/undo_stack.h"
+#include "conjure/editor/user_settings.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/inspector_panel.h"
 #include "conjure/editor/ui/property_drawer.h"
@@ -53,6 +54,7 @@
 #include <algorithm>
 #include <array>
 #include <cfloat>
+#include <cmath>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -600,15 +602,106 @@ namespace {
     }
 
     /// <summary>
-    /// The text ImGui's clipboard hook last received in this context (installed per test).
+    /// The text ImGui's clipboard hooks hold in this context (installed per test), and how often it was read.
     /// </summary>
     std::string gClipboard = {};
+    int gClipboardReads = 0;
 
     void capture_clipboard() {
         gClipboard.clear();
+        gClipboardReads = 0;
         ImGui::GetPlatformIO().Platform_SetClipboardTextFn = [](ImGuiContext *, const char *text) {
             gClipboard = text != nullptr ? text : "";
         };
+        ImGui::GetPlatformIO().Platform_GetClipboardTextFn = [](ImGuiContext *) {
+            ++gClipboardReads;
+            return gClipboard.c_str();
+        };
+    }
+
+    /// <summary>
+    /// What the clipboard holds as JSON (null for a text that is none).
+    /// </summary>
+    [[nodiscard]] core::json::document clipboard_json() {
+        core::result<core::json::document> parsed = core::json::document::parse(gClipboard);
+        return parsed.has_value() ? std::move(parsed).value() : core::json::document{};
+    }
+
+    /// <summary>
+    /// A click with Shift held at a point: the pointer there and Shift down for a frame, the button down for one and
+    /// up for one, then Shift up and the pointer away.
+    /// </summary>
+    void shift_click(
+      editor_test::headless_editor &editor,
+      inspector_panel &panel,
+      imgui_frame_scope &scope,
+      const math::vec2 &at,
+      ImGuiMouseButton button
+    ) {
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMousePosEvent(at.x, at.y);
+        kit_test::key(ImGuiMod_Shift, true);
+        draw(editor, panel, scope);
+        io.AddMouseButtonEvent(button, true);
+        draw(editor, panel, scope);
+        io.AddMouseButtonEvent(button, false);
+        draw(editor, panel, scope);
+        kit_test::key(ImGuiMod_Shift, false);
+        io.AddMousePosEvent(-1000.0f, -1000.0f);
+        draw(editor, panel, scope);
+    }
+
+    /// <summary>
+    /// The label of a row or a group, where its menu opens and no value is.
+    /// </summary>
+    [[nodiscard]] math::vec2 label_at(std::string_view section, kit::widget_kind kind, std::string_view key) {
+        const kit::record_item *item = in_section(section, kind, key);
+        REQUIRE_MESSAGE(item != nullptr, key);
+        return math::vec2(item->bounds.min.x + 60.0f, item->bounds.min.y + 11.0f);
+    }
+
+    /// <summary>
+    /// Opens a field's menu with a right click on its label.
+    /// </summary>
+    void open_field_menu(
+      editor_test::headless_editor &editor,
+      inspector_panel &panel,
+      imgui_frame_scope &scope,
+      std::string_view section,
+      kit::widget_kind kind,
+      std::string_view key
+    ) {
+        right_click(editor, panel, scope, label_at(section, kind, key));
+        REQUIRE_MESSAGE(menu_item(COPY_FIELD_NAME_ITEM) != nullptr, key);
+    }
+
+    void close_menu(editor_test::headless_editor &editor, inspector_panel &panel, imgui_frame_scope &scope) {
+        kit_test::key(ImGuiKey_Escape, true);
+        draw(editor, panel, scope);
+        kit_test::key(ImGuiKey_Escape, false);
+        draw(editor, panel, scope);
+    }
+
+    /// <summary>
+    /// Whether an entry of the open menu can be chosen.
+    /// </summary>
+    [[nodiscard]] bool can_choose(std::string_view label) {
+        const kit::record_item *item = menu_item(label);
+        REQUIRE_MESSAGE(item != nullptr, label);
+        return !item->has(kit::item_state_flags::DISABLED);
+    }
+
+    /// <summary>
+    /// A value by its property path, as component.get answers it.
+    /// </summary>
+    [[nodiscard]] core::json::document value_of(
+      editor_test::headless_editor &editor,
+      const std::string &guid,
+      std::string_view path
+    ) {
+        const core::json::document got =
+          editor.ok("component.get", core::json::object({{"entity", guid}, {"path", path}}));
+        return core::json::document::from_value(got.root()["value"]);
     }
 
     /// <summary>
@@ -2339,6 +2432,76 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         (void) editor.ok("play.stop");
     }
 
+    TEST_CASE("inspector_panel - #430 a script's field reset holds no value of its own and follows the code again") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        load_script_classes(editor, {declared_class("Game.Swing", {
+          {"Steps", kind::INT32, "3"},
+          {"Title", kind::STRING, "\"Swing\""},
+          {"Path", kind::LIST, "[1,2]", false, kind::INT32},
+        })});
+        const std::string guid = editor.create_entity("Swinging");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", guid},
+          {"className", "Game.Swing"},
+          {"fields", core::json::object({{"Steps", 8}, {"Title", "Mine"}})},
+        }));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        capture_clipboard();
+        const kit::widget_kind row = kit::widget_kind::PROPERTY_ROW;
+        constexpr std::string_view STEPS = "/scripts/0/fields/Steps";
+        open_field_menu(editor, panel, scope, SCRIPT_SECTION, row, STEPS);
+        REQUIRE(can_choose(RESET_VALUE_ITEM));
+        click_menu_item(editor, panel, scope, RESET_VALUE_ITEM);
+        CHECK_FALSE(own_fields(editor, guid).root().contains("Steps"));
+        CHECK(own_fields(editor, guid).root()["Title"].as_string() == "Mine");
+        open_field_menu(editor, panel, scope, SCRIPT_SECTION, row, STEPS);
+        CHECK_FALSE(can_choose(RESET_VALUE_ITEM));
+        close_menu(editor, panel, scope);
+        // What a script would not read as the field's value does not fit.
+        for (const std::string_view text : {"\"8\"", "2.5", "3000000000", "[1]"}) {
+            CAPTURE(text);
+            gClipboard = text;
+            open_field_menu(editor, panel, scope, SCRIPT_SECTION, row, STEPS);
+            CHECK_FALSE(can_choose(PASTE_VALUE_ITEM));
+            close_menu(editor, panel, scope);
+        }
+        gClipboard = "12";
+        shift_click(editor, panel, scope, label_at(SCRIPT_SECTION, row, STEPS), ImGuiMouseButton_Left);
+        CHECK(own_fields(editor, guid).root()["Steps"].as_i64() == 12);
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(own_fields(editor, guid).root().contains("Steps"));
+        (void) editor.ok("history.undo");
+        CHECK(own_fields(editor, guid).root()["Steps"].as_i64() == 8);
+        // A list as a whole.
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        gClipboard = "[5,6,7]";
+        const kit::widget_kind group = kit::widget_kind::PROPERTY_GROUP;
+        const math::vec2 path = label_at(SCRIPT_SECTION, group, "/scripts/0/fields/Path");
+        shift_click(editor, panel, scope, path, ImGuiMouseButton_Left);
+        CHECK(own_fields(editor, guid).root()["Path"].size() == 3);
+        // While the game runs the script holds every field, so the code's value is written.
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        open_field_menu(editor, panel, scope, SCRIPT_SECTION, row, STEPS);
+        REQUIRE(can_choose(RESET_VALUE_ITEM));
+        click_menu_item(editor, panel, scope, RESET_VALUE_ITEM);
+        REQUIRE(own_fields(editor, guid).root().contains("Steps"));
+        CHECK(own_fields(editor, guid).root()["Steps"].as_i64() == 3);
+        CHECK_FALSE(label_shown("Not running."));
+        (void) editor.ok("play.stop");
+        CHECK(own_fields(editor, guid).root()["Steps"].as_i64() == 8);
+    }
+
     TEST_CASE("regression - #421 a script's unset fields follow the code after a compile, its own values stay") {
         using kind = scripting::script_field_kind;
         editor_test::headless_editor editor = {};
@@ -2426,6 +2589,47 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         REQUIRE(section_of(SCRIPT_SECTION) != nullptr);
         CHECK(text_of(*section_of(SCRIPT_SECTION)) == "Missing Script");
         CHECK_FALSE(label_shown("Not compiled yet"));
+    }
+
+    TEST_CASE("inspector_panel - #430 a Missing Script allows copying its values but refuses edits") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Lost");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", guid},
+          {"className", "Game.Gone"},
+          {"fields", core::json::object({{"Speed", 7}, {"Path", core::json::array({1, 2, 3, 4, 5})}})},
+        }));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        REQUIRE(section_of(SCRIPT_SECTION) != nullptr);
+        REQUIRE(text_of(*section_of(SCRIPT_SECTION)) == "Missing Script");
+        const auto before = own_fields(editor, guid);
+        const auto count = editor.context().undo().size();
+        capture_clipboard();
+        const auto check = [&](kit::widget_kind kind, std::string_view name, std::string_view replacement) {
+            const std::string key = std::format("/scripts/0/fields/{}", name);
+            const math::vec2 place = label_at(SCRIPT_SECTION, kind, key);
+            gClipboard.clear();
+            shift_click(editor, panel, scope, place, ImGuiMouseButton_Right);
+            CHECK(clipboard_json().root() == before.root()[name]);
+            gClipboard = replacement;
+            shift_click(editor, panel, scope, place, ImGuiMouseButton_Left);
+            open_field_menu(editor, panel, scope, SCRIPT_SECTION, kind, key);
+            CHECK(can_choose(COPY_VALUE_ITEM));
+            CHECK_FALSE(can_choose(RESET_VALUE_ITEM));
+            CHECK_FALSE(can_choose(PASTE_VALUE_ITEM));
+            close_menu(editor, panel, scope);
+            CHECK(own_fields(editor, guid) == before);
+            CHECK(editor.context().undo().size() == count);
+        };
+        check(kit::widget_kind::PROPERTY_ROW, "Speed", "8");
+        check(kit::widget_kind::PROPERTY_GROUP, "Path", "[2,3,4,5,6]");
+        CHECK(gClipboardReads == 0);
     }
 
     TEST_CASE("regression - #424 an editor without .NET says that scripting is unavailable, not to compile") {
@@ -5406,6 +5610,317 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         REQUIRE(pins(editor).size() == 1);
         CHECK(pins(editor)[0].scope == persist_scope::COMPONENT);
         (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("inspector_panel - #430 a row's menu resets, copies and pastes its value, each one undo step") {
+        editor_test::headless_editor editor = {};
+        register_mixer(editor);
+        const std::string guid = editor.create_entity("Mixer");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", std::string(MIXER)}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        activate(editor, panel, scope, in_section(MIXER, kit::widget_kind::PROPERTY_GROUP, "/stages")->id);
+        capture_clipboard();
+        const kit::widget_kind row = kit::widget_kind::PROPERTY_ROW;
+        const kit::widget_kind group = kit::widget_kind::PROPERTY_GROUP;
+
+        // At the default, with nothing on the clipboard: only the copies can be chosen, and nothing pins outside play.
+        open_field_menu(editor, panel, scope, MIXER, row, "/volume");
+        CHECK_FALSE(can_choose(RESET_VALUE_ITEM));
+        CHECK(can_choose(COPY_VALUE_ITEM));
+        CHECK_FALSE(can_choose(PASTE_VALUE_ITEM));
+        CHECK(menu_item(PIN_VALUE_ITEM) == nullptr);
+        close_menu(editor, panel, scope);
+
+        struct target {
+            kit::widget_kind kind = kit::widget_kind::PROPERTY_ROW;
+            std::string_view key = {};
+            std::string_view path = {};
+            std::string_view text = {};
+        };
+        const std::array<target, 4> targets = {{
+            {row, "/volume", "volume", "0.5"},
+            {group, "/tone", "tone", R"({"low":2.0,"high":3.0})"},
+            {row, "/stages/1/high", "stages[1].high", "8.0"},
+            {group, "/stages", "stages", R"([{"low":4.0,"high":5.0},{"low":6.0,"high":7.0}])"},
+        }};
+        for (const target &each : targets) {
+            CAPTURE(each.key);
+            const std::string path = std::string(MIXER) + "." + std::string(each.path);
+            const core::json::document start = value_of(editor, guid, path);
+            const core::json::document pasted = core::json::document::parse(each.text).value();
+            gClipboard = each.text;
+            open_field_menu(editor, panel, scope, MIXER, each.kind, each.key);
+            REQUIRE(can_choose(PASTE_VALUE_ITEM));
+            click_menu_item(editor, panel, scope, PASTE_VALUE_ITEM);
+            CHECK(same_json_value(value_of(editor, guid, path).root(), pasted.root()));
+
+            gClipboard.clear();
+            open_field_menu(editor, panel, scope, MIXER, each.kind, each.key);
+            click_menu_item(editor, panel, scope, COPY_VALUE_ITEM);
+            const core::result<core::json::document> copied = core::json::document::parse(gClipboard);
+            CONJURE_REQUIRE_OK(copied);
+            CHECK(same_json_value(copied.value().root(), pasted.root()));
+
+            open_field_menu(editor, panel, scope, MIXER, each.kind, each.key);
+            REQUIRE(can_choose(RESET_VALUE_ITEM));
+            click_menu_item(editor, panel, scope, RESET_VALUE_ITEM);
+            CHECK(same_json_value(value_of(editor, guid, path).root(), start.root()));
+            // One step each: the reset, then the paste.
+            (void) editor.ok("history.undo");
+            CHECK(same_json_value(value_of(editor, guid, path).root(), pasted.root()));
+            (void) editor.ok("history.undo");
+            CHECK(same_json_value(value_of(editor, guid, path).root(), start.root()));
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+        }
+    }
+
+    TEST_CASE("inspector_panel - #430 a paste that does not fit changes nothing, and the clipboard is read only for a "
+      "menu or a paste") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Cell");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "sprite"}}));
+        move_to(editor, guid, 1.0f, 2.0f, 3.0f);
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        capture_clipboard();
+        const kit::widget_kind row = kit::widget_kind::PROPERTY_ROW;
+        const math::vec2 position = label_at(TRANSFORM, row, "/position");
+        const u64 revision = editor.context().revision();
+        for (const std::string_view text : {"", "hello", "[1,2", "[1,2]", "true", R"({"x":1})", "[1,\"two\",3]"}) {
+            CAPTURE(text);
+            gClipboard = text;
+            open_field_menu(editor, panel, scope, TRANSFORM, row, "/position");
+            CHECK_FALSE(can_choose(PASTE_VALUE_ITEM));
+            close_menu(editor, panel, scope);
+            shift_click(editor, panel, scope, position, ImGuiMouseButton_Left);
+            CHECK(editor.context().revision() == revision);
+        }
+        // Four zeros are no rotation, as component.set says.
+        gClipboard = "[0,0,0,0]";
+        shift_click(editor, panel, scope, label_at(TRANSFORM, row, "/rotation"), ImGuiMouseButton_Left);
+        CHECK(editor.context().revision() == revision);
+        // Neither a drawn row, nor a copy, nor a plain click reads it.
+        gClipboardReads = 0;
+        draw(editor, panel, scope);
+        shift_click(editor, panel, scope, position, ImGuiMouseButton_Right);
+        CHECK(gClipboardReads == 0);
+        CHECK(same_json_value(clipboard_json().root(), core::json::array({1, 2, 3}).root()));
+        CHECK(menu_item(COPY_FIELD_NAME_ITEM) == nullptr);
+        gClipboard = "[4,5,6]";
+        open_field_menu(editor, panel, scope, TRANSFORM, row, "/position");
+        CHECK(gClipboardReads == 1);
+        draw(editor, panel, scope);
+        CHECK(gClipboardReads == 1);
+        close_menu(editor, panel, scope);
+    }
+
+    TEST_CASE("inspector_panel - #430 Shift+right click copies a row's value and Shift+click pastes it, on its fields "
+      "too, and in play") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Cell");
+        move_to(editor, guid, 1.0f, 2.0f, 3.0f);
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        capture_clipboard();
+        shift_click(editor, panel, scope, centre_of(number_in(TRANSFORM, "/position", 1)), ImGuiMouseButton_Right);
+        CHECK(same_json_value(clipboard_json().root(), core::json::array({1, 2, 3}).root()));
+        // The whole value, wherever on the row: over a number field, which then edits no text.
+        shift_click(editor, panel, scope, centre_of(number_in(TRANSFORM, "/scale", 2)), ImGuiMouseButton_Left);
+        const core::json::document pasted = core::json::document::parse("[1,2,3]").value();
+        CHECK(same_json_value(value_of(editor, guid, "transform.scale").root(), pasted.root()));
+        CHECK_FALSE(ImGui::GetIO().WantTextInput);
+        (void) editor.ok("history.undo");
+        CHECK(value_of(editor, guid, "transform.scale").root()[2].as_f64() == 1.0);
+        // In play it is an edit of the running game, which Stop takes back.
+        (void) editor.ok("play.start");
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        shift_click(
+          editor,
+          panel,
+          scope,
+          label_at(TRANSFORM, kit::widget_kind::PROPERTY_ROW, "/scale"),
+          ImGuiMouseButton_Left
+        );
+        CHECK(same_json_value(value_of(editor, guid, "transform.scale").root(), pasted.root()));
+        (void) editor.ok("play.stop");
+        CHECK(value_of(editor, guid, "transform.scale").root()[2].as_f64() == 1.0);
+    }
+
+    TEST_CASE("inspector_panel - #430 the Layer row resets and pastes a layer, one past the last does not fit") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Cell");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        capture_clipboard();
+        const auto layer = [&]() {
+            scene::scene &scene = editor.context().scene();
+            return static_cast<u32>(scene.layer_of(scene.find_guid(uuid_of(guid))));
+        };
+        const kit::widget_kind row = kit::widget_kind::PROPERTY_ROW;
+        open_field_menu(editor, panel, scope, ENTITY_SECTION, row, inspector_panel::LAYER_KEY);
+        CHECK_FALSE(can_choose(RESET_VALUE_ITEM));
+        close_menu(editor, panel, scope);
+        for (const std::string_view text : {"32", "-1", "1.5", "\"UI\""}) {
+            CAPTURE(text);
+            gClipboard = text;
+            open_field_menu(editor, panel, scope, ENTITY_SECTION, row, inspector_panel::LAYER_KEY);
+            CHECK_FALSE(can_choose(PASTE_VALUE_ITEM));
+            close_menu(editor, panel, scope);
+        }
+        gClipboard = "3";
+        open_field_menu(editor, panel, scope, ENTITY_SECTION, row, inspector_panel::LAYER_KEY);
+        click_menu_item(editor, panel, scope, PASTE_VALUE_ITEM);
+        CHECK(layer() == 3);
+        gClipboard.clear();
+        shift_click(
+          editor,
+          panel,
+          scope,
+          label_at(ENTITY_SECTION, row, inspector_panel::LAYER_KEY),
+          ImGuiMouseButton_Right
+        );
+        CHECK(gClipboard == "3");
+        open_field_menu(editor, panel, scope, ENTITY_SECTION, row, inspector_panel::LAYER_KEY);
+        REQUIRE(can_choose(RESET_VALUE_ITEM));
+        click_menu_item(editor, panel, scope, RESET_VALUE_ITEM);
+        CHECK(layer() == 0);
+        (void) editor.ok("history.undo");
+        CHECK(layer() == 3);
+    }
+
+    TEST_CASE("inspector_panel - #430 a rotation shows as a quaternion once chosen, for every entity, and the scene is "
+      "not touched") {
+        editor_test::headless_editor editor = {};
+        const std::string first = editor.create_entity("First");
+        const std::string second = editor.create_entity("Second");
+        (void) editor.ok("scene.save");
+        select(editor, first);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        editor.context().set_keeps_column_widths(true);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        constexpr std::string_view KEY = "conjure.scene.local_transform.rotation";
+        const kit::widget_kind row = kit::widget_kind::PROPERTY_ROW;
+        const auto fields = []() {
+            const kit::record_item *found = row_in(TRANSFORM, "/rotation");
+            REQUIRE(found != nullptr);
+            usize count = 0;
+            while (inside(kit::widget_kind::NUMBER_FIELD, found->bounds, count) != nullptr) {
+                ++count;
+            }
+            return count;
+        };
+        CHECK(fields() == 3);
+        // Only a rotation has a second form, and the menu names the one it does not show.
+        open_field_menu(editor, panel, scope, TRANSFORM, row, "/position");
+        CHECK(menu_item("As quaternion") == nullptr);
+        close_menu(editor, panel, scope);
+        open_field_menu(editor, panel, scope, TRANSFORM, row, "/rotation");
+        CHECK(menu_item("As angles") == nullptr);
+        click_menu_item(editor, panel, scope, "As quaternion");
+        draw(editor, panel, scope);
+        CHECK(fields() == 4);
+        CHECK(text_of(number_in(TRANSFORM, "/rotation", 3)) == "1");
+        select(editor, second);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(fields() == 4);
+        CHECK_FALSE(editor.context().scene_dirty());
+        const std::filesystem::path &config = editor.context().user_config_directory();
+        const editor_user_settings saved = load_user_settings(config).settings;
+        REQUIRE(saved.valueForms.contains(KEY));
+        CHECK(saved.valueForms.find(KEY)->second == VALUE_FORM_QUATERNION);
+        // Back to its angles: the choice is forgotten.
+        open_field_menu(editor, panel, scope, TRANSFORM, row, "/rotation");
+        click_menu_item(editor, panel, scope, "As angles");
+        draw(editor, panel, scope);
+        CHECK(fields() == 3);
+        CHECK(load_user_settings(config).settings.valueForms.empty());
+    }
+
+    TEST_CASE("inspector_panel - #430 a typed quaternion is stored as a unit one, four zeros are refused, and Escape "
+      "gives a drag's start back") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Cell");
+        select(editor, guid);
+        set_value_form(
+          editor.context().user_settings(),
+          "conjure.scene.local_transform.rotation",
+          VALUE_FORM_QUATERNION
+        );
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto stored = [&](usize part) {
+            return value_of(editor, guid, "transform.rotation").root()[part].as_f64();
+        };
+        const u64 before = editor.context().revision();
+        type_into(editor, panel, scope, number_in(TRANSFORM, "/rotation", 3).id, "0");
+        CHECK(editor.context().revision() == before);
+        CHECK(stored(3) == 1.0);
+        CHECK(text_of(number_in(TRANSFORM, "/rotation", 3)) == "1");
+        type_into(editor, panel, scope, number_in(TRANSFORM, "/rotation", 0).id, "1");
+        const f64 half = std::sqrt(0.5);
+        CHECK(stored(0) == doctest::Approx(half));
+        CHECK(stored(3) == doctest::Approx(half));
+        CHECK(text_of(number_in(TRANSFORM, "/rotation", 0)) != "1");
+        // One step.
+        (void) editor.ok("history.undo");
+        CHECK(stored(0) == 0.0);
+        CHECK(stored(3) == 1.0);
+        draw(editor, panel, scope);
+        // While dragged, the field follows the pointer and the other three stand still; Escape puts all of it back.
+        const math::vec2 from = centre_of(number_in(TRANSFORM, "/rotation", 1));
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMousePosEvent(from.x, from.y);
+        draw(editor, panel, scope);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        draw(editor, panel, scope);
+        for (const f32 moved : {20.0f, 40.0f, 60.0f}) {
+            io.AddMousePosEvent(from.x + moved, from.y);
+            draw(editor, panel, scope);
+        }
+        CHECK(stored(1) > 0.0);
+        CHECK(stored(3) < 1.0);
+        draw(editor, panel, scope);
+        CHECK(text_of(number_in(TRANSFORM, "/rotation", 3)) == "1");
+        kit_test::key(ImGuiKey_Escape, true);
+        draw(editor, panel, scope);
+        kit_test::key(ImGuiKey_Escape, false);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(stored(1) == 0.0);
+        CHECK(stored(3) == 1.0);
     }
 
     TEST_CASE("inspector_panel - Alt+click on Position's Y pins only position.y, the row shows the partial pin and Y "
