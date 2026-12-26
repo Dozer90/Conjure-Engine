@@ -1562,6 +1562,125 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(description(editor).ui.text.rasterisePerFrame == u32{4294967295});
     }
 
+    TEST_CASE("regression - #324 include commits preserve the next edit and invalidate shifted rows") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("assets":{"always_include":["assets://a.bytes","assets://b.bytes"]})";
+        editor_test::headless_editor editor(options);
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        ImGuiIO &io = ImGui::GetIO();
+        const u32 first = field_id("assets/always_include", "0");
+        const u32 second = field_id("assets/always_include", "1");
+        const u32 blank = field_id("assets", "always_include");
+        const auto before = editor.context().undo().size();
+        const std::string a = "assets://a.bytes";
+        const std::string b = "assets://b.bytes";
+        const std::string c = "assets://c.bytes";
+        const std::string d = "assets://d.bytes";
+        const auto type = [&](const std::string &path) {
+            io.AddKeyEvent(ImGuiMod_Ctrl, true);
+            io.AddKeyEvent(ImGuiKey_A, true);
+            draw_pinned(editor, panel, scope);
+            io.AddKeyEvent(ImGuiKey_A, false);
+            io.AddKeyEvent(ImGuiMod_Ctrl, false);
+            io.AddInputCharactersUTF8(path.c_str());
+            draw_pinned(editor, panel, scope);
+        };
+        const auto begin = [&](u32 id) {
+            ImGui::ActivateItemByID(id);
+            ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+            frames(editor, panel, scope, 2);
+            REQUIRE(ImGui::GetActiveID() == id);
+            type(c);
+        };
+        const auto submit = [&]() {
+            io.AddKeyEvent(ImGuiKey_Enter, true);
+            draw_pinned(editor, panel, scope);
+            io.AddKeyEvent(ImGuiKey_Enter, false);
+            frames(editor, panel, scope, 2);
+        };
+        const auto client = [&]() {
+            (void) editor.ok("project.set_settings", core::json::object({
+              {"settings", core::json::object({{"assets", core::json::object({
+                {"always_include", core::json::array({b, a})}
+              })}})}
+            }));
+            frames(editor, panel, scope, 2);
+        };
+        SUBCASE("a click commits the first field and edits the second on that same click") {
+            begin(first);
+            const auto *field = field_in("/assets/always_include/1");
+            REQUIRE(field != nullptr);
+            const auto at = field->bounds.centre();
+            scope.set_mouse(at, false);
+            draw_pinned(editor, panel, scope);
+            scope.set_mouse(at, true);
+            draw_pinned(editor, panel, scope);
+            scope.set_mouse(at, false);
+            frames(editor, panel, scope, 2);
+            CHECK(description(editor).alwaysInclude == std::vector<std::string>{c, b});
+            REQUIRE(field_id("assets/always_include", "1") == second);
+            REQUIRE(ImGui::GetActiveID() == second);
+            type(d);
+            submit();
+            CHECK(description(editor).alwaysInclude == std::vector<std::string>{c, d});
+        }
+        SUBCASE("the menu opened on the next row survives a commit and a move invalidates its index") {
+            begin(first);
+            right_click_at(editor, panel, scope, on_label("/assets/always_include/1"));
+            CHECK(description(editor).alwaysInclude == std::vector<std::string>{c, b});
+            const auto *item = record().find("Move up");
+            REQUIRE(item != nullptr);
+            ImGui::ActivateItemByID(item->id);
+            frames(editor, panel, scope, 2);
+            CHECK(description(editor).alwaysInclude == std::vector<std::string>{b, c});
+            CHECK(field_id("assets/always_include", "0") != first);
+        }
+        SUBCASE("removing an entry retires its index and keeps the blank slot") {
+            right_click_at(editor, panel, scope, on_label("/assets/always_include/0"));
+            const auto *item = record().find("Remove");
+            REQUIRE(item != nullptr);
+            ImGui::ActivateItemByID(item->id);
+            frames(editor, panel, scope, 2);
+            CHECK(description(editor).alwaysInclude == std::vector<std::string>{b});
+            CHECK(field_id("assets/always_include", "0") != first);
+            CHECK(field_id("assets", "always_include") == blank);
+            CHECK(editor.context().undo().size() == before + 1);
+            return;
+        }
+        SUBCASE("Enter leaves the same Add asset slot ready for the next path") {
+            begin(blank);
+            submit();
+            REQUIRE(field_id("assets", "always_include") == blank);
+            CHECK(field_id("assets/always_include", "0") == first);
+            type_into(editor, panel, scope, blank, d.c_str());
+            CHECK(description(editor).alwaysInclude == std::vector<std::string>{a, b, c, d});
+        }
+        SUBCASE("a client changes the list while Add asset holds uncommitted text") {
+            begin(blank);
+            client();
+            REQUIRE(field_id("assets/always_include", "0") != first);
+            REQUIRE(field_id("assets", "always_include") == blank);
+            REQUIRE(ImGui::GetActiveID() == blank);
+            submit();
+            CHECK(description(editor).alwaysInclude == std::vector<std::string>{b, a, c});
+        }
+        SUBCASE("a client changes the edited row and the old text cannot replace it") {
+            begin(first);
+            client();
+            REQUIRE(field_id("assets/always_include", "0") != first);
+            submit();
+            CHECK(description(editor).alwaysInclude == std::vector<std::string>{b, a});
+            CHECK(panel.edits_sent() == 0);
+            CHECK(editor.context().undo().size() == before + 1);
+            return;
+        }
+        CHECK(field_id("assets", "always_include") == blank);
+        CHECK(editor.context().undo().size() == before + 2);
+    }
+
     TEST_CASE("regression - #324 include rows preserve missing entries and duplicates through edits and Undo") {
         editor_test::headless_editor_options options = {};
         options.extraProjectJson = R"("assets":{"always_include":["assets://a.bytes","assets://a.bytes"]})";
