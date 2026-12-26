@@ -31,6 +31,7 @@
 #include <format>
 #include <functional>
 #include <memory>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -701,9 +702,8 @@ namespace conjure::editor::support {
         /// Gives every member of the instance below 'root' except the root itself the guid free_member_guid derives
         /// from 'rootGuid' and the member's prefab_link (a member without one keeps its guid). Called for a root whose
         /// guid the request pinned, so a command file replays into the same guids throughout the instance, nested
-        /// instances included. Only prefab.instantiate pins them: prefab.revert keeps the root's guid but still gives
-        /// the members fresh random guids, as its protocol description says. DUPLICATE_GUID only when two derived
-        /// candidates collide as hashes (free_member_guid).
+        /// instances included. Revert separately retains the guids of uniquely matched members.
+        /// DUPLICATE_GUID only when two derived candidates collide as hashes (free_member_guid).
         /// </summary>
         [[nodiscard]] core::result<void> pin_member_guids(
           scene::scene &scene,
@@ -995,19 +995,53 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(const u32 overrides, prefab_override_count(scene, root));
             CONJURE_TRY_ASSIGN(const std::string guid, guid_string(scene, root));
             const std::string name = scene.name_of(root).to_string();
-            // The instance as it is, to put back on undo; revert keeps the root's guid, name, transform and place, and
-            // gives every other entity a fresh guid.
+            // Keep the pre-Revert archive and the identities of members about to be removed.
             const u32 position = tree_position(scene, root);
-            CONJURE_TRY_ASSIGN(const command_inverse before, restore_inverse(scene, root, position));
+            CONJURE_TRY_ASSIGN(command_inverse before, restore_inverse(scene, root, position));
+            auto links = capture_links(context, std::span(&root, 1), std::span(&before, 1), true);
+            // A nested prefab placed twice can repeat the same link. A match by first occurrence
+            // could give one wheel the other wheel's links after a deletion or a reorder.
+            const auto members = [&](ecs::entity instanceRoot) {
+                std::unordered_map<core::uuid, ecs::entity> unique = {};
+                const ecs::world &world = scene.world();
+                scene.tree().for_each_in_subtree(instanceRoot, [&](ecs::entity member) {
+                    const auto *link = world.get<scene::prefab_link>(member);
+                    if (link != nullptr && !link->assetGuid.is_null()) {
+                        auto [row, first] = unique.emplace(link->assetGuid, member);
+                        if (!first) {
+                            row->second = ecs::NULL_ENTITY;
+                        }
+                    }
+                });
+                return unique;
+            };
+            std::unordered_map<core::uuid, core::uuid> prior = {};
+            for (const auto &[key, member] : members(root)) {
+                if (!member.is_null() && member != root) {
+                    if (const auto identity = scene.guid_of(member)) {
+                        prior.emplace(key, *identity);
+                    }
+                }
+            }
             const core::result<void> reverted = scene::prefab::revert(scene, root);
             if (!reverted.has_value()) {
                 // scene::prefab::revert checks what it could refuse while the instance still exists: nothing changed.
                 return wrap(reverted.get_error());
             }
             const ecs::entity created = scene.find_guid(core::uuid::parse(guid).value_or(core::uuid()));
-            core::result<command_inverse> after = created.is_null() ?
-              core::result<command_inverse>(internal("the reverted instance lost its root's guid")) :
-              restore_inverse(scene, created, position);
+            const auto archive = [&]() -> core::result<command_inverse> {
+                if (created.is_null()) {
+                    return internal("the reverted instance lost its root's guid");
+                }
+                for (const auto &[key, member] : members(created)) {
+                    const auto original = prior.find(key);
+                    if (!member.is_null() && member != created && original != prior.end()) {
+                        CONJURE_TRY(scene.set_guid(member, original->second));
+                    }
+                }
+                return restore_inverse(scene, created, position);
+            };
+            auto after = archive();
             if (!after.has_value()) {
                 // D4: a failed command leaves nothing behind, so the instance as it was comes back.
                 if (!created.is_null()) {
@@ -1021,9 +1055,13 @@ namespace conjure::editor::support {
                       name,
                       restored.get_error().message()
                     );
+                } else {
+                    restore_links(context, links, true);
+                    repair_links(context);
                 }
                 return after.get_error();
             }
+            remember_revert(context, links, created);
             // The undo destroys the reverted instance and restores the old one with every guid it had; the redo does
             // the same with the reverted one, so it lands on the guids this run gave it.
             const command_inverse destroy = {"entity.destroy", core::json::object({{"entity", guid}})};
@@ -1037,6 +1075,7 @@ namespace conjure::editor::support {
               {"overrides", overrides},
             });
             outcome.inverse = command_inverse{"editor.batch", batch_args(undo, "Undo revert")};
+            outcome.inverse->links = std::move(links);
             command_request replay = {};
             replay.name = "editor.batch";
             replay.args = batch_args(redo, "Revert prefab");
@@ -1202,8 +1241,7 @@ namespace conjure::editor::support {
                 options.rootTransform = scene::local_transform::from_transform(transform);
             }
             // Optional root guids (one per instance): a command file replays deterministically with them, as the
-            // members' guids are derived from them (pin_member_guids; a later prefab.revert gives the members fresh
-            // guids).
+            // members' guids are derived from them (pin_member_guids).
             std::vector<core::uuid> wantedGuids = {};
             const core::json::value wanted = invocation.args["guids"];
             if (wanted.is_valid()) {

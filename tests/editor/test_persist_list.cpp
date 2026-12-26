@@ -12,10 +12,12 @@
 #include "conjure/ecs/entity.h"
 #include "conjure/ecs/serialization.h"
 #include "conjure/ecs/world.h"
+#include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/editor_application.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/persist_list.h"
 #include "conjure/editor/play_controller.h"
+#include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/project.h"
@@ -516,6 +518,199 @@ TEST_SUITE("editor/persist_list") {
         CHECK(value_of(editor, holder, "test.follow.target").root().as_string() == original);
         (void) editor.ok("history.redo");
         CHECK(value_of(editor, holder, "test.follow.target").root().as_string() == copy);
+    }
+
+    TEST_CASE("regression - #439 a batch can remove the holder before reverting the target") {
+        editor_test::headless_editor editor = {};
+        register_follow(editor);
+        const auto holder = editor.create_entity("Holder");
+        const auto root = editor.create_entity("Root");
+        const auto child = editor.create_entity("Child", root);
+        (void) editor.ok("prefab.create", args({{"entity", root}, {"path", "original"}}));
+        (void) editor.ok("component.add", args({{"entity", holder}, {"type", "test.follow"}}));
+        set_target(editor, holder, child);
+        const auto original = entity_of(editor, child);
+        const auto destroy = args({{"cmd", "entity.destroy"}, {"args", args({{"entity", holder}})}});
+        const auto revert = args({{"cmd", "prefab.revert"}, {"args", args({{"entity", root}})}});
+        const auto result = editor.send("editor.batch", args({
+          {"commands", core::json::array({destroy, revert, destroy})},
+        }));
+        REQUIRE_FALSE(result.ok);
+        REQUIRE(result.errorDetails.root()["failedIndex"].as_i64() == 2);
+        REQUIRE_FALSE(entity_of(editor, child).is_null());
+        REQUIRE(entity_of(editor, child) != original);
+        CHECK(value_of(editor, holder, "test.follow.target").root().as_string() == child);
+    }
+
+    TEST_CASE("regression - #439 a separately deleted holder follows each replay of a reverted root") {
+        editor_test::headless_editor editor = {};
+        register_follow(editor);
+        const auto holder = editor.create_entity("Holder");
+        const auto root = editor.create_entity("Root");
+        (void) editor.ok("prefab.create", args({{"entity", root}, {"path", "returning"}}));
+        (void) editor.ok("component.add", args({{"entity", holder}, {"type", "test.follow"}}));
+        set_target(editor, holder, root);
+        auto prior = entity_of(editor, root);
+        const auto check = [&]() {
+            REQUIRE_FALSE(entity_of(editor, holder).is_null());
+            REQUIRE_FALSE(entity_of(editor, root).is_null());
+            CHECK(value_of(editor, holder, "test.follow.target").root().as_string() == root);
+        };
+        for (u32 pass = 0; pass < 3; ++pass) {
+            if (pass == 0) {
+                (void) editor.ok("prefab.revert", args({{"entity", root}}));
+            } else {
+                (void) editor.ok("history.redo");
+            }
+            check();
+            const auto reverted = entity_of(editor, root);
+            REQUIRE(reverted != prior);
+            if (pass == 0) {
+                (void) editor.ok("entity.destroy", args({{"entity", holder}}));
+            } else {
+                (void) editor.ok("history.redo");
+            }
+            REQUIRE(entity_of(editor, holder).is_null());
+            (void) editor.ok("history.undo");
+            REQUIRE(entity_of(editor, root) == reverted);
+            check();
+            (void) editor.ok("history.undo");
+            check();
+            prior = entity_of(editor, root);
+            REQUIRE(prior != reverted);
+        }
+    }
+
+    TEST_CASE("regression - #439 same-key Reverts keep each child identity and charge both pairs in one step") {
+        editor_test::headless_editor editor = {};
+        editor_test::parked_client client(editor);
+        register_follow(editor);
+        const auto holder = editor.create_entity("Holder");
+        const auto root = editor.create_entity("Root");
+        const auto child = editor.create_entity("Child", root);
+        (void) editor.ok("prefab.create", args({{"entity", root}, {"path", "twice"}}));
+        (void) editor.ok("component.add", args({{"entity", holder}, {"type", "test.follow"}}));
+        set_target(editor, holder, child);
+        const auto target = args({{"entity", root}});
+        auto &history = editor.context().undo();
+        const auto count = history.size();
+        bool grouped = false;
+        SUBCASE("a client's open transaction") {
+            const auto begin = client.dispatch("editor.begin_transaction", args({{"label", "Revert twice"}}));
+            REQUIRE(begin.has_value());
+            REQUIRE(begin->ok);
+            grouped = true;
+        }
+        SUBCASE("consecutive top-level requests") {
+            REQUIRE_FALSE(history.has_transaction(client.client_id()));
+        }
+        auto latest = entity_of(editor, child);
+        const auto checkChild = [&]() {
+            const auto now = entity_of(editor, child);
+            REQUIRE_FALSE(now.is_null());
+            REQUIRE(now != latest);
+            latest = now;
+        };
+        for (i64 pass = 0; pass < 2; ++pass) {
+            // Each synchronous query also clears this client's previous parked reply.
+            const auto query = client.dispatch("entity.get", target);
+            REQUIRE(query.has_value());
+            REQUIRE(query->ok);
+            protocol_request request = {};
+            request.id = make_id(800 + pass);
+            request.command = "prefab.revert";
+            request.args = target;
+            request.clientId = client.client_id();
+            request.coalesceKey = 42;
+            const auto result = editor.context().dispatcher().dispatch(request);
+            REQUIRE((result.has_value() ? result->ok : client.wait().ok));
+            const auto info = editor.ok("entity.get", target);
+            const std::string fresh(info.root()["children"][0].as_string());
+            REQUIRE(fresh == child);
+            CHECK(value_of(editor, holder, "test.follow.target").root().as_string() == fresh);
+            checkChild();
+        }
+        if (grouped) {
+            const auto end = client.dispatch("editor.end_transaction");
+            REQUIRE(end.has_value());
+            REQUIRE(end->ok);
+        }
+        REQUIRE(history.size() == count + 1);
+        const auto &recorded = *history.entries().back();
+        CHECK(recorded.byteSize == undo_stack::size_of(recorded).memory);
+        (void) editor.ok("history.undo");
+        checkChild();
+        CHECK(value_of(editor, holder, "test.follow.target").root().as_string() == child);
+        (void) editor.ok("history.redo");
+        checkChild();
+        CHECK(value_of(editor, holder, "test.follow.target").root().as_string() == child);
+
+        const auto &step = *history.entries().back();
+        REQUIRE(step.undo.size() == 2);
+        REQUIRE(step.redo.size() == 2);
+        REQUIRE(step.undo[0].links != step.undo[1].links);
+        REQUIRE(step.byteSize == undo_stack::size_of(step).memory);
+        for (usize index = 0; index < 2; ++index) {
+            REQUIRE(step.undo[index].links != nullptr);
+            REQUIRE(step.undo[index].links == step.redo[index].links);
+            auto less = step;
+            less.undo[index].links.reset();
+            less.redo[index].links.reset();
+            CHECK(undo_stack::size_of(less).memory < step.byteSize);
+        }
+        undo_stack limited = {};
+        limited.set_byte_budget(step.byteSize - 1);
+        CHECK(limited.push(step) == undo_push::SPLIT);
+    }
+
+    TEST_CASE("regression - #439 a reflected link follows Revert and a refused Revert") {
+        editor_test::headless_editor editor = {};
+        register_follow(editor);
+        const std::string holder = editor.create_entity("Holder");
+        const std::string root = editor.create_entity("Root");
+        const std::string child = editor.create_entity("Child", root);
+        (void) editor.ok("prefab.create", args({{"entity", root}, {"path", "pair"}}));
+        (void) editor.ok("component.add", args({{"entity", holder}, {"type", "test.follow"}}));
+        set_target(editor, holder, child);
+        const auto target = args({{"entity", root}});
+        SUBCASE("an atomic rollback of two Reverts reads the generation restored by the first inverse") {
+            const auto revert = args({{"cmd", "prefab.revert"}, {"args", target}});
+            const auto missing = args({
+              {"cmd", "entity.destroy"}, {"args", args({{"entity", "Nobody/Here"}})},
+            });
+            const auto result = editor.send("editor.batch", args({
+              {"commands", core::json::array({revert, revert, missing})},
+            }));
+            REQUIRE_FALSE(result.ok);
+            REQUIRE(result.errorDetails.root()["failedIndex"].as_i64() == 2);
+            CHECK(value_of(editor, holder, "test.follow.target").root().as_string() == child);
+        }
+        SUBCASE("the history budget refuses the change") {
+            editor.context().undo().set_byte_budget(1);
+            REQUIRE(editor.fail("prefab.revert", target) == protocol_error_code::UNDO_TOO_LARGE);
+            CHECK(value_of(editor, holder, "test.follow.target").root().as_string() == child);
+        }
+        SUBCASE("the child keeps its guid under a fresh id on each Revert and replay") {
+            auto previous = entity_of(editor, child);
+            const auto checkChild = [&]() {
+                const auto now = entity_of(editor, child);
+                REQUIRE_FALSE(now.is_null());
+                REQUIRE(now != previous);
+                previous = now;
+            };
+            (void) editor.ok("prefab.revert", target);
+            const auto info = editor.ok("entity.get", target);
+            const std::string fresh(info.root()["children"][0].as_string());
+            REQUIRE(fresh == child);
+            checkChild();
+            CHECK(value_of(editor, holder, "test.follow.target").root().as_string() == fresh);
+            (void) editor.ok("history.undo");
+            checkChild();
+            CHECK(value_of(editor, holder, "test.follow.target").root().as_string() == child);
+            (void) editor.ok("history.redo");
+            checkChild();
+            CHECK(value_of(editor, holder, "test.follow.target").root().as_string() == fresh);
+        }
     }
 
     TEST_CASE("persist_list - pinning needs the playing or paused state") {

@@ -276,6 +276,10 @@ from history or the Play snapshot gives it a new ID. Passing a guid to another o
 Clearing a field leaves it empty. While the target is gone, editing another field of the same reflected
 component or running Play and Stop can empty its link for good, including on C# `[EcsComponent]` structs.
 
+Prefab Revert keeps the root guid and each child's guid when its prefab link occurs once on both sides.
+Repeated nested links and a nested member whose link changes after creating the outer prefab stay
+unmatched until #395. Incoming links to them can stay dead until Undo brings those members back.
+
 A change too large to undo (F756): when even an empty history could not hold its record (`undo_stack::fits`), the
 command answers `UNDO_TOO_LARGE`, and nothing is changed. `details` holds `label`, `reason`, `neededBytes`,
 `limitBytes`, `limit` (`size`: the size limit; `memory`: the most one step may hold in memory; `copy`: the undo folder
