@@ -210,6 +210,10 @@ and that no loaded class describes (`script_entry::entityFields`), or that hold 
 archive-local (`listed_entity_fields`), so that undo and copies stay right when the class goes. It is written only when
 there is at least one name.
 
+When a file loads before its class, `script_entry::pendingFileFields` keeps unmarked numbers until the first
+successful load of that class. At that point the runtime clears unchanged old entity ids before creating instances.
+The check follows copies in memory and compares list elements by position. It adds no field to the saved data.
+
 `add_script`'s `entityFields` argument marks a field, and so do `remap_set_entities`, for the archive-local references
 of a loaded file (`find_archive_references`: one in a list proves the list), and `reload_internal`, for the references
 of a class or a field the new assembly no longer has. The marks keep those references right while the class's metadata
