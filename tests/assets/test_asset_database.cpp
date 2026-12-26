@@ -122,6 +122,11 @@ namespace {
             [[nodiscard]] core::json::document default_settings() const override {
                 return core::json::object({{"upper", true}});
             }
+            [[nodiscard]] core::json::document describe_settings() const override {
+                return core::json::array({
+                  core::json::object({{"key", "upper"}, {"label", "Upper case"}, {"kind", "switch"}})
+                });
+            }
             [[nodiscard]] core::result<import_output> import(import_context &context) const override {
                 return mInner.import(context);
             }
@@ -1967,6 +1972,44 @@ TEST_SUITE("assets/asset_database") {
         CHECK(text_of(fixture.cache().read(id).value().payload) == "LOWER");
         CONJURE_CHECK_ERROR(fixture.database->write_meta(test_id(9), edited), assets_error::NOT_FOUND);
         CONJURE_CHECK_ERROR(fixture.database->read_meta(test_id(9)), assets_error::NOT_FOUND);
+    }
+
+    TEST_CASE("asset_database - an unknown setting already on disk imports with a warning naming the key") {
+        pipeline_fixture fixture = {};
+        CONJURE_REQUIRE_OK(fixture.importers.register_importer(std::make_unique<shout_importer>()));
+        fixture.write_source("text.ta", "warn soft\nquiet");
+        CONJURE_REQUIRE_OK(fixture.database->scan());
+        const asset_id id = fixture.id_of("text.ta");
+        auto meta = fixture.database->read_meta(id);
+        CONJURE_REQUIRE_OK(meta);
+        meta.value().importerId = std::string(shout_importer::ID);
+        meta.value().settings = core::json::object({{"upper", true}, {"uppper", true}});
+        CONJURE_REQUIRE_OK(write_asset_meta(*fixture.fileSystem, "assets/text.ta.meta", meta.value()));
+        const auto before = fixture.fileSystem->read_file("assets/text.ta.meta");
+        CONJURE_REQUIRE_OK(before);
+
+        const auto result = fixture.database->import(std::array{id}, fixture.jobs);
+        CONJURE_REQUIRE_OK(result);
+        CHECK(result.value().sourcesImported == 1);
+        const auto cooked = fixture.cache().read(id);
+        CONJURE_REQUIRE_OK(cooked);
+        CHECK(text_of(cooked.value().payload) == "QUIET");
+        const auto after = fixture.fileSystem->read_file("assets/text.ta.meta");
+        CONJURE_REQUIRE_OK(after);
+        CHECK(after.value() == before.value());
+        REQUIRE(result.value().warnings.size() == 2);
+        CHECK(result.value().warnings.front().find("assets://text.ta") != std::string::npos);
+        CHECK(result.value().warnings.front().find("uppper") != std::string::npos);
+        const import_diagnostics messages = fixture.database->last_import(id);
+        REQUIRE(messages.warnings.size() == 2);
+        CHECK(messages.warnings.front().find("uppper") != std::string::npos);
+        CHECK(messages.warnings.back() == "soft");
+
+        // Importers that do not publish a list have no closed set of keys to check against.
+        meta.value().importerId = std::string(test_importer::ID);
+        CONJURE_REQUIRE_OK(write_asset_meta(*fixture.fileSystem, "assets/text.ta.meta", meta.value()));
+        CONJURE_REQUIRE_OK(fixture.database->import(std::array{id}, fixture.jobs));
+        CHECK(fixture.database->last_import(id).warnings == std::vector<std::string>{"soft"});
     }
 
     TEST_CASE("asset_database - set_importer imports a source with an importer that does not claim its extension") {
