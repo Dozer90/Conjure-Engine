@@ -1515,6 +1515,8 @@ namespace conjure::editor::ui {
         if (permanent) {
             support::problem_line(preview["reason"].as_string());
             support::problem_line("This cannot be undone. Undo history will be cleared.");
+        } else if (!preview["reason"].as_string().empty()) {
+            support::hint_line(preview["reason"].as_string());
         } else {
             support::hint_line("One Undo restores the whole folder.");
         }
