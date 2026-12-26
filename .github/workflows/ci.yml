@@ -1,128 +1,31 @@
-# Pull-request matrix (docs/design/08_testing.md 7.3 and D15, docs/handbook/development/continuous-integration.md):
-# four build-and-test legs with the presets developers use locally plus the style-and-headers job. Expensive and
-# noisy checks (TSan, GPU golden images, benchmarks, the Distribution export) run in nightly.yml; the CPU goldens
-# of the widget kit and the game UI run here, on the Windows legs.
-#
-# Where the jobs run: a push to main, a pull request from a branch of this repository and a manual run use the
-# self-hosted runners (labels self-hosted, Windows, X64 and self-hosted, Linux, X64); a pull request from a fork,
-# and a manual run with runners: github-hosted, run the same jobs on GitHub-hosted runners: windows-2025 (Visual
-# Studio 2026) and ubuntu-26.04, the systems of the self-hosted runners, named so that no image migration moves them.
-# Every job's runs-on holds the same rule, an allowlist: the self-hosted labels for a push, for a manual run that does
-# not ask for GitHub-hosted runners and for a pull request whose head repository is this one, a GitHub-hosted image
-# for every other event. A change to the rule is made in every job.
-#
-# A push to main that changes only documentation leaves the two build-test jobs out: the changes job compares it with
-# the last green full round (tools/ci_changes.py, which holds the list of documentation paths). Everything else builds,
-# a push the job cannot judge included. style-and-headers always runs, with the checks of the documentation in it.
-#
-# build-test and style-and-headers run on Windows, where steps use PowerShell or cmd, never bash. build-test-linux runs
-# on Linux, where every step uses bash. The self-hosted Linux runner's user has no sudo, so no step installs a package
-# there: the compilers, CMake, Ninja, git-lfs and the libraries are on the machine; on GitHub's image one step installs
-# the libraries. Its builds and tests run 12 jobs wide on the self-hosted runner (CMAKE_BUILD_PARALLEL_LEVEL, ctest -j),
-# which fits that runner's memory, and 4 on GitHub's, which has 4 cores. The two build-test jobs run the same steps in
-# the same order, each written for its shell, except Set up MSVC and the Development leg's Export smoke, which only
-# build-test has (the Linux job has no Development leg), the sanitizer options the Linux test steps set and the Linux
-# job's package step: a step changed in one is changed in the other. The macOS leg (macos-debug) was removed until a
-# macOS runner exists; it is restored from git history (commit 2189d97 removed it) with runs-on set to that runner's
-# labels. A job reuses no build state from an earlier one: checkout cleans the workspace. Each self-hosted runner runs
-# its jobs one after another, each from a clean checkout, hence the 120-minute timeouts.
-
+# A throwaway branch: proves that the tests hold the rules of the change, one prepared fault at a time.
 name: CI
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-  # A manual run picks its runners: github-hosted runs the jobs a pull request from a fork gets.
   workflow_dispatch:
     inputs:
       runners:
-        description: "self-hosted, or github-hosted (the runners of pull requests from forks)"
-        type: choice
-        options: [self-hosted, github-hosted]
-        default: self-hosted
+        description: "unused here"
+        type: string
+        default: github-hosted
 
-# Nothing here writes to the repository: checkout, the caches and the artefact uploads need read access only.
 permissions:
   contents: read
 
-# A manual run has a group of its own, so it neither waits behind the runs of pushes nor cancels one of them. A newer
-# push to a pull request cancels the running check. A push to main never cancels a running check, but a group holds
-# one pending run, so a newer push to main replaces a pending one.
-concurrency:
-  group: >-
-    ${{ github.event_name == 'workflow_dispatch' && format('ci-dispatch-{0}', github.run_id)
-    || format('ci-{0}', github.ref) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 env:
-  # Skips of these labels are expected on pull requests (GPU golden images are nightly only). Skips by case-name
-  # tag are allowed per leg through skip-tags below (08_testing.md D12): [window] and [downloaded] everywhere,
-  # [audio_device] everywhere (the Linux runner runs as a systemd service and the Windows runner may run as a
-  # Windows service; neither is guaranteed a playback endpoint), [gpu]
-  # on the Linux legs only: the [gpu] cases need the D3D12 WARP adapter, which exists on Windows alone, so a [gpu]
-  # skip on a Windows leg means WARP is missing and fails the leg.
-  CONJURE_TEST_ALLOWED_SKIPS: golden
-  # No .NET CLI usage data leaves the runners (#227): every dotnet command of every step (dotnet format, the
-  # setup-dotnet action, the dotnet commands the tests start) inherits these. The CMake build sets them on its own
-  # dotnet commands too (CONJURE_DOTNET_COMMAND, cmake/ConjureManaged.cmake); tools/check_dotnet_telemetry.py
-  # fails the style-and-headers job when a workflow that runs dotnet lacks the opt-out.
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
   DOTNET_NOLOGO: "1"
+  CMAKE_BUILD_PARALLEL_LEVEL: "4"
 
 jobs:
-  # Runs for a push only: for every other event it is skipped, its output is empty and the builds run. It runs on Linux,
-  # so the Windows runner starts with style-and-headers meanwhile.
-  changes:
-    name: changes
-    if: ${{ github.event_name == 'push' }}
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' && inputs.runners != 'github-hosted' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "Linux", "X64"]') || 'ubuntu-26.04' }}
-    timeout-minutes: 10
-    # The one job that reads the earlier rounds.
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      builds: ${{ steps.decide.outputs.builds }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      # The machine's own python3 is enough: the script uses the standard library only.
-      - name: Decide
-        id: decide
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python3 -I tools/ci_changes.py
-
-      # A link whose letters differ from the file's name only in case works on Windows, where style-and-headers runs,
-      # and breaks here. With the builds, the Linux legs run this check.
-      - name: Documentation links on Linux
-        if: ${{ steps.decide.outputs.builds == 'skip' }}
-        shell: bash
-        run: python3 -I tools/check_docs.py
-
-  build-test:
-    name: ${{ matrix.name }}
-    needs: changes
-    # A changes job that failed or was skipped does not leave the builds out; only its answer does.
-    if: ${{ !cancelled() && needs.changes.outputs.builds != 'skip' }}
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' && inputs.runners != 'github-hosted' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "Windows", "X64"]') || 'windows-2025' }}
-    timeout-minutes: 120
+  prove:
+    name: prove ${{ matrix.shard }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: windows-msvc-debug
-            preset: windows-msvc-debug
-            requires-scripting: true
-            skip-tags: --allow-tag window --allow-tag downloaded --allow-tag audio_device
-          - name: windows-msvc-dev
-            preset: windows-msvc-dev
-            requires-scripting: true
-            skip-tags: --allow-tag window --allow-tag downloaded --allow-tag audio_device
-            export-smoke: true
-
+        shard: [1]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -132,401 +35,31 @@ jobs:
         with:
           dotnet-version: "10.0.x"
         env:
-          # A newer 10.0.x than the machine has is installed here: the runner's user cannot write
-          # C:\Program Files\dotnet, and the tool cache persists between jobs.
-          DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}\dotnet
-
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: "3.12"
-
-      - name: Set up MSVC
-        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
-        with:
-          arch: x64
-
-      - name: Cache dependency sources
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: build/${{ matrix.preset }}/_deps
-          # The FetchContent sub-builds under _deps record the absolute workspace path, which holds the
-          # repository name and differs between self-hosted and GitHub-hosted runners: a renamed repository or the
-          # other kind of runner must not restore another path's sub-builds.
-          key: deps-${{ matrix.name }}-${{ runner.environment }}-${{ github.repository }}-${{ hashFiles('third_party/CMakeLists.txt', 'third_party/*.cmake') }}
-
-      - name: Cache downloaded test assets
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            tests/.downloaded
-            tests/.assets_ready
-          key: test-assets-${{ hashFiles('tools/test_assets.json', 'tools/test_assets.lock') }}
-
-      - name: Download test assets
-        run: python tools/download_test_assets.py --locked
-
-      # A configure that finds no .NET host pack only warns and turns scripting and the managed build off
-      # (CMakeLists.txt). The [dotnet] cases are then never registered, so the skip check cannot notice: a leg that
-      # requires scripting fails unless the configuration summary reports both on.
-      - name: Configure
-        shell: powershell
-        run: |
-          $log = Join-Path $env:RUNNER_TEMP 'configure.log'
-          cmake --preset ${{ matrix.preset }} | Tee-Object -FilePath $log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $scriptingOn = Select-String -LiteralPath $log -Quiet -Pattern 'Scripting \.+ ON \(managed build=ON\)'
-          if ('${{ matrix.requires-scripting }}' -eq 'true' -and -not $scriptingOn) {
-            Write-Output '::error::the configure turned scripting off (no .NET host pack was found)'
-            exit 1
-          }
-
-      - name: Build
-        run: cmake --build --preset ${{ matrix.preset }} --parallel
-
-      - name: Test
-        run: ctest --preset ${{ matrix.preset }} --output-junit junit.xml
-
-      # --no-tests=error: a label run that matches nothing is a broken registration, not a pass. The report of this
-      # run goes through the skip check as well, so a [process] or [downloaded] case that exits 77 is examined.
-      - name: Downloaded-asset and process tests
-        run: >
-          ctest --test-dir build/${{ matrix.preset }} --output-on-failure -L "downloaded|process"
-          --no-tests=error --output-junit junit_labels.xml
-
-      # The CPU goldens: the widget kit's (docs/design/04b_editor_widget_kit.md 3.16.10 item 5), renders of the
-      # Widget gallery and the default layout compared with tests/editor/data/kit_golden, and the game UI's
-      # (docs/design/19_ui_system.md 21.4), each element kind compared with tests/ui/data/ui_golden. They need no
-      # GPU; the test presets leave their labels, kit_visual and ui_visual, out by name and their references were
-      # made with MSVC, so they gate the Windows legs. A failure leaves actual.png and diff.png under
-      # test_output/conjure_editor_tests/kit_golden or test_output/conjure_ui_visual_tests/ui_golden, uploaded with
-      # the reports.
-      # A missing UI executable would otherwise go unnoticed while the kit cases still match the combined run.
-      - name: Check UI golden registration
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: |
-          $listed = ctest --test-dir build/${{ matrix.preset }} -N -L '^ui_visual$'
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not ($listed -match '^Total Tests: [1-9][0-9]*\s*$')) {
-            $listed
-            throw 'No ui_visual tests were registered'
-          }
-
-      - name: Kit and UI goldens
-        if: runner.os == 'Windows'
-        run: >
-          ctest --test-dir build/${{ matrix.preset }} --output-on-failure -L "kit_visual|ui_visual"
-          --no-tests=error --output-junit junit_kit_golden.xml
-
-      - name: Check skips
-        run: >
-          python tools/ctest_check_skips.py --build-dir build/${{ matrix.preset }}
-          --junit build/${{ matrix.preset }}/junit.xml --junit build/${{ matrix.preset }}/junit_labels.xml
-          ${{ runner.os == 'Windows' && format('--junit build/{0}/junit_kit_golden.xml', matrix.preset) || '' }}
-          ${{ matrix.skip-tags }}
-
-      # The Development leg exports samples/feature_test with the editor and boots the result with the runtime for
-      # 120 frames (ARCHITECTURE.md 11 "Wave 4 exit", 08_testing.md 7.2). The sample is copied first, because opening
-      # a project writes .meta sidecars and .conjure/ into it, and the copy gets the downloaded assets
-      # its downloaded_assets.json lists: each source from tests/.downloaded below the copy's assets root, with its
-      # committed .meta from the sample beside it. sample_plugin is not staged (it is a test fixture), so PluginProbe
-      # records only its informational PluginProbe.sample_plugin_not_loaded. Nobody on the runner answered for the
-      # copy, so the export needs --trust-project or it exits with 2 (PROJECT_NOT_TRUSTED, 04_editor.md D27); it
-      # publishes the sample's scripts into managed/Game.dll through dotnet. It is given no distribution directory,
-      # so the build tree's conjure_runtime runs the export; it has no trust question, and --scripting turns on what a
-      # headless run leaves off, so the 120 frames run the exported Game.dll on the CLR, not the scene alone. The
-      # step gates on the two exit codes only. The export runs through conjure_editor_cli.exe, the editor's console
-      # twin: PowerShell waits for a console program and sets $LASTEXITCODE, where it returns at once from
-      # conjure_editor.exe, a GUI program (04_editor.md D29).
-      - name: Export smoke
-        if: matrix.export-smoke
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $sample = 'samples/feature_test'
-          $project = 'build/export_smoke_project'
-          Copy-Item -Recurse -LiteralPath $sample -Destination $project
-          $projectJson = Get-Content -Raw -LiteralPath (Join-Path $project 'project.json') | ConvertFrom-Json
-          $assetsRoot = Join-Path $project $projectJson.assets_root
-          $downloaded = Get-Content -Raw -LiteralPath (Join-Path $sample 'downloaded_assets.json') | ConvertFrom-Json
-          foreach ($asset in $downloaded.assets) {
-            $target = Join-Path $assetsRoot $asset.destination
-            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
-            Copy-Item -LiteralPath (Join-Path 'tests/.downloaded' $asset.source) -Destination $target
-            Copy-Item -LiteralPath (Join-Path $sample $asset.meta) -Destination "$target.meta"
-          }
-          build/${{ matrix.preset }}/bin/conjure_editor_cli.exe --headless --project $project `
-            --trust-project --export build/export_smoke_out
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          build/${{ matrix.preset }}/bin/conjure_runtime.exe --project build/export_smoke_out --headless --scripting `
-            --frames 120
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Upload test reports
-        if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: test-reports-${{ matrix.name }}
-          path: |
-            build/${{ matrix.preset }}/junit.xml
-            build/${{ matrix.preset }}/junit_labels.xml
-            build/${{ matrix.preset }}/junit_kit_golden.xml
-            build/${{ matrix.preset }}/test_output
-          if-no-files-found: ignore
-
-  # The Linux twin of build-test (the header comment says what differs and why).
-  build-test-linux:
-    name: ${{ matrix.name }}
-    needs: changes
-    # A changes job that failed or was skipped does not leave the builds out; only its answer does.
-    if: ${{ !cancelled() && needs.changes.outputs.builds != 'skip' }}
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' && inputs.runners != 'github-hosted' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "Linux", "X64"]') || 'ubuntu-26.04' }}
-    timeout-minutes: 120
-    defaults:
-      run:
-        shell: bash
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: linux-gcc-debug
-            preset: linux-gcc-debug
-            configure-args: ""
-            requires-scripting: true
-            skip-tags: --allow-tag window --allow-tag downloaded --allow-tag audio_device --allow-tag gpu
-          - name: linux-clang-sanitize
-            preset: linux-clang-sanitize
-            # D13: CoreCLR is not sanitizer-clean; scripting is covered by the other legs.
-            configure-args: -DCONJURE_WITH_SCRIPTING=OFF
-            requires-scripting: false
-            skip-tags: --allow-tag window --allow-tag downloaded --allow-tag audio_device --allow-tag gpu
-
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          lfs: true
-
-      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
-        with:
-          dotnet-version: "10.0.x"
-        env:
-          # The action installs into /usr/share/dotnet by default, which the runner's user cannot write (no sudo);
-          # the tool cache persists between jobs. The SDK in /usr/lib/dotnet stays the machine's own.
           DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}/dotnet
 
-      # actions/python-versions publishes 3.12 builds for Ubuntu 26.04; the machine's python3 has no "python".
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
 
-      # GitHub's image lacks libraries the self-hosted runner has, and its user may use sudo. mesa-vulkan-drivers is
-      # lavapipe, the software Vulkan driver.
       - name: Install packages
-        if: runner.environment == 'github-hosted'
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build xorg-dev libwayland-dev libxkbcommon-dev libgl1-mesa-dev \
             libasound2-dev libpulse-dev libvulkan-dev mesa-vulkan-drivers
 
-      # cmake --build reads CMAKE_BUILD_PARALLEL_LEVEL only when no --parallel is given, so the Build step passes
-      # none; the test steps pass it to ctest -j.
-      - name: Job count
-        run: echo "CMAKE_BUILD_PARALLEL_LEVEL=${{ runner.environment == 'github-hosted' && 4 || 12 }}" >> "$GITHUB_ENV"
-
-      - name: Cache dependency sources
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: build/${{ matrix.preset }}/_deps
-          # The FetchContent sub-builds under _deps record the absolute workspace path, which holds the
-          # repository name and differs between self-hosted and GitHub-hosted runners: a renamed repository or the
-          # other kind of runner must not restore another path's sub-builds.
-          key: deps-${{ matrix.name }}-${{ runner.environment }}-${{ github.repository }}-${{ hashFiles('third_party/CMakeLists.txt', 'third_party/*.cmake') }}
-
-      - name: Cache downloaded test assets
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            tests/.downloaded
-            tests/.assets_ready
-          key: test-assets-${{ hashFiles('tools/test_assets.json', 'tools/test_assets.lock') }}
-
       - name: Download test assets
         run: python tools/download_test_assets.py --locked
 
-      # A configure that finds no .NET host pack only warns and turns scripting and the managed build off
-      # (CMakeLists.txt). The [dotnet] cases are then never registered, so the skip check cannot notice: a leg that
-      # requires scripting fails unless the configuration summary reports both on. pipefail keeps cmake's exit code.
       - name: Configure
-        run: |
-          cmake --preset ${{ matrix.preset }} ${{ matrix.configure-args }} | tee "$RUNNER_TEMP/configure.log"
-          if [ '${{ matrix.requires-scripting }}' = true ] \
-              && ! grep -Eq 'Scripting \.+ ON \(managed build=ON\)' "$RUNNER_TEMP/configure.log"; then
-            echo '::error::the configure turned scripting off (no .NET host pack was found)'
-            exit 1
-          fi
+        run: cmake --preset linux-gcc-debug -DCMAKE_CXX_FLAGS_DEBUG=-O0 -DCMAKE_C_FLAGS_DEBUG=-O0
 
-      - name: Build
-        run: cmake --build --preset ${{ matrix.preset }}
+      - name: Prove
+        run: python -I .proofs/prove.py build/linux-gcc-debug ${{ matrix.shard }} 1
 
-      # Works around a leak in Mesa's lavapipe Vulkan driver (mesa-vulkan-drivers 26.0.8): a pthread_once
-      # initialisation reallocs 128 bytes into a driver static during vkEnumeratePhysicalDevices, and the Vulkan
-      # loader dlcloses the driver at vkDestroyInstance, so LeakSanitizer reports the block at exit. With lavapipe as
-      # the only driver the loader keeps it loaded and the block stays reachable. The engine frees what it owns; a
-      # program with no engine code reproduces the leak. Only this leg, whose LeakSanitizer sees it, sets the
-      # variable (owner's decision, 2026-12-01). Upstream: https://gitlab.freedesktop.org/mesa/mesa/-/work_items/17087.
-      - name: Vulkan driver (Mesa lavapipe leak workaround)
-        if: matrix.preset == 'linux-clang-sanitize'
-        run: echo "VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json" >> "$GITHUB_ENV"
-
-      # -j on the command line replaces the preset's 4 jobs.
-      - name: Test
-        env:
-          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
-        run: ctest --preset ${{ matrix.preset }} -j "$CMAKE_BUILD_PARALLEL_LEVEL" --output-junit junit.xml
-
-      # --no-tests=error: a label run that matches nothing is a broken registration, not a pass. The report of this
-      # run goes through the skip check as well, so a [process] or [downloaded] case that exits 77 is examined.
-      - name: Downloaded-asset and process tests
-        env:
-          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
-        run: >
-          ctest --test-dir build/${{ matrix.preset }} --output-on-failure -j "$CMAKE_BUILD_PARALLEL_LEVEL" -L "downloaded|process"
-          --no-tests=error --output-junit junit_labels.xml
-
-      - name: Check skips
-        run: >
-          python tools/ctest_check_skips.py --build-dir build/${{ matrix.preset }}
-          --junit build/${{ matrix.preset }}/junit.xml --junit build/${{ matrix.preset }}/junit_labels.xml
-          ${{ matrix.skip-tags }}
-
-      - name: Upload test reports
-        if: failure()
+      - name: Upload the results
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: test-reports-${{ matrix.name }}
-          path: |
-            build/${{ matrix.preset }}/junit.xml
-            build/${{ matrix.preset }}/junit_labels.xml
-            build/${{ matrix.preset }}/test_output
+          name: proofs-${{ matrix.shard }}
+          path: .proofs/results-*.json
           if-no-files-found: ignore
-
-  style-and-headers:
-    name: style-and-headers
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' && inputs.runners != 'github-hosted' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "Windows", "X64"]') || 'windows-2025' }}
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
-        with:
-          dotnet-version: "10.0.x"
-        env:
-          # A newer 10.0.x than the machine has is installed here: the runner's user cannot write
-          # C:\Program Files\dotnet, and the tool cache persists between jobs.
-          DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}\dotnet
-
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: "3.12"
-
-      # First, because the Visual Studio environment it sets up carries the cmake and ctest of this runner: the
-      # Distribution path check tests, the ctest_check_skips.py self-test and the header check below call them.
-      - name: Set up MSVC
-        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
-        with:
-          arch: x64
-
-      - name: Style
-        run: python tools/check_style.py --tests-mirror-headers
-
-      # Distribution binaries must not name the checkout that built them (code sweep F613). The check itself needs
-      # a Distribution build and runs in nightly.yml; its tests run here on every change, with the probe of the
-      # compile options (cmake/ConjureDistributionPathsProbe.cmake, through the cmake that Set up MSVC provides).
-      - name: Distribution path check tests
-        run: python -I tools/tests/test_check_distribution_paths.py
-
-      - name: Export annotations
-        shell: cmd
-        run: |
-          python tools/check_exports.py || exit /b 1
-          python tools/check_exports.py --self-test || exit /b 1
-
-      - name: Tool self-tests
-        shell: cmd
-        run: |
-          python tools/check_distribution_symbols.py --self-test || exit /b 1
-          python tools/ctest_check_skips.py --self-test || exit /b 1
-          python -I tools/check_dotnet_telemetry.py || exit /b 1
-          python -I tools/check_dotnet_telemetry.py --self-test || exit /b 1
-          python -I tools/check_portability.py || exit /b 1
-          python -I tools/check_portability.py --self-test || exit /b 1
-          python -I tools/tests/test_editor_soak.py || exit /b 1
-          python -I tools/tests/test_desktop_idle.py || exit /b 1
-          python -I tools/tests/test_ci_changes.py || exit /b 1
-
-      - name: Documentation
-        shell: cmd
-        run: |
-          python tools/check_docs.py || exit /b 1
-          python tools/tests/test_check_docs.py || exit /b 1
-          python tools/tests/test_docs.py || exit /b 1
-          python tools/tests/test_regenerate_docs.py || exit /b 1
-          python tools/tests/test_docs_policy.py || exit /b 1
-          python tools/tests/test_docs_cpp.py || exit /b 1
-          python tools/tests/test_docs_engineering.py || exit /b 1
-          python tools/tests/test_docs_redirects.py || exit /b 1
-          python tools/tests/test_docs_components.py || exit /b 1
-          python tools/tests/test_docs_csharp.py || exit /b 1
-          python tools/tests/test_docs_screenshots.py || exit /b 1
-          python tools/tests/test_docs_window.py || exit /b 1
-          python tools/tests/test_docs_pictures.py || exit /b 1
-          python tools/regenerate_docs.py --check || exit /b 1
-          rem Reads the skills, AGENTS.md and the pages they name: a push without builds checks them here alone.
-          python -I tools/generate_agent_skills.py --check || exit /b 1
-          python -m pip install -r tools/docs_requirements.txt || exit /b 1
-          python tools/tests/test_docs_site.py || exit /b 1
-          rem Checked, never published: no djxl here, so the .jxl pictures get no PNG copies (tools/docs_pictures.py).
-          set CONJURE_DOCS_CHECK_ONLY=1
-          python -m mkdocs build --strict || exit /b 1
-
-      - name: Cache dependency sources
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: build/windows-msvc-debug/_deps
-          # The FetchContent sub-builds under _deps record the absolute workspace path, which holds the
-          # repository name and differs between self-hosted and GitHub-hosted runners: a renamed repository or the
-          # other kind of runner must not restore another path's sub-builds.
-          key: deps-style-and-headers-${{ runner.environment }}-${{ github.repository }}-${{ hashFiles('third_party/CMakeLists.txt', 'third_party/*.cmake') }}
-
-      - name: Header check
-        shell: cmd
-        run: |
-          cmake --preset windows-msvc-debug || exit /b 1
-          cmake --build --preset windows-msvc-debug --parallel --target conjure_header_check || exit /b 1
-
-      # The C# layout gate (08_testing.md D17, code sweep F784): the formatter reads the rules from .editorconfig
-      # and a difference in any of the four managed projects fails the job. C++ has no formatter step:
-      # tools/check_style.py above is its only style gate, because .clang-format cannot express
-      # docs/CODE_STYLE.cpp (the two-space continuation indent) and stays an optional local aid.
-      #
-      # Which formatter judges: the repository's global.json (code sweep F778: SDK 10.0.100, rollForward
-      # latestFeature) selects it, the newest installed 10.0 SDK, which is the one the setup-dotnet step installs
-      # (10.0.x, the newest release). The step prints global.json and the SDK version in use.
-      #
-      # The step is the last of the job and runs after a failed step too, so a C# difference cannot hide the
-      # header check or the other way round; the loop lets all four projects report before the step fails.
-      - name: dotnet format
-        if: ${{ !cancelled() }}
-        shell: powershell
-        run: |
-          Get-Content -LiteralPath global.json
-          dotnet --version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $status = 0
-          foreach ($project in 'Conjure.Managed', 'Conjure.Bootstrap', 'Conjure.TestScripts', 'Conjure.Ui') {
-            dotnet format --verify-no-changes "managed/$project/$project.csproj"
-            if ($LASTEXITCODE -ne 0) { $status = 1 }
-          }
-          exit $status
