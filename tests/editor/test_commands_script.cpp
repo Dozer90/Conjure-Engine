@@ -3391,6 +3391,8 @@ TEST_SUITE("editor/commands_script") {
         const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
         const auto prefab = database.find_by_path("assets://legacy.prefab.json");
         REQUIRE(prefab.has_value());
+        // The scan only finds the file. Placing needs what its import makes.
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", prefab->to_string()}}));
         const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", prefab->to_string()}}));
         const std::string guid(placed.root()["guids"][0].as_string());
         const auto &world = editor.scene().world();

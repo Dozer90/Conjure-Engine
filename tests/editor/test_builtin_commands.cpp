@@ -70,7 +70,7 @@ namespace {
         "entity.get", "entity.find", "entity.bounds",
         "component.add", "component.remove", "component.set", "component.set_many", "component.get", "component.list",
         "asset.import", "asset.importers", "asset.list", "asset.info", "asset.create_folder", "asset.delete",
-        "asset.reimport",
+        "asset.delete_folder", "asset.reimport",
         "asset.create_material", "asset.set", "asset.restore", "asset.unload_unused",
         "prefab.create", "prefab.instantiate", "prefab.apply", "prefab.revert", "prefab.unpack",
         "ui.create", "ui.get", "ui.edit", "ui.generate",
@@ -198,8 +198,9 @@ TEST_SUITE("editor/builtin_commands") {
     TEST_CASE("register_builtin_commands - the commands that delete are flagged, and no other one") {
         command_registry registry = {};
         register_builtin_commands(registry);
-        const std::array<std::string_view, 5> deleting = {
-            "asset.delete", "component.remove", "entity.destroy", "entity.destroy_many", "script.delete",
+        const std::array<std::string_view, 6> deleting = {
+            "asset.delete", "asset.delete_folder", "component.remove", "entity.destroy", "entity.destroy_many",
+            "script.delete",
         };
         usize found = 0;
         for (const command_descriptor *descriptor : registry.descriptors()) {
@@ -215,10 +216,10 @@ TEST_SUITE("editor/builtin_commands") {
         register_builtin_commands(registry);
         // Every undoable command whose effect lives in the project's files and whose inverse and replay touch no
         // scene state. prefab.create is not one: its inverse unpacks an entity (it is editing-only instead).
-        const std::array<std::string_view, 16> onDisk = {
-            "asset.import", "asset.create_folder", "asset.delete", "asset.create_material", "asset.set",
-            "asset.restore", "asset.reimport", "prefab.apply", "project.set_settings", "script.create", "script.write",
-            "script.delete", "ui.create", "ui.edit", "ui.generate", "project.move_scripts",
+        const std::array<std::string_view, 17> onDisk = {
+            "asset.import", "asset.create_folder", "asset.delete", "asset.delete_folder", "asset.create_material",
+            "asset.set", "asset.restore", "asset.reimport", "prefab.apply", "project.set_settings", "script.create",
+            "script.write", "script.delete", "ui.create", "ui.edit", "ui.generate", "project.move_scripts",
         };
         for (const command_descriptor *descriptor : registry.descriptors()) {
             bool expected = false;
