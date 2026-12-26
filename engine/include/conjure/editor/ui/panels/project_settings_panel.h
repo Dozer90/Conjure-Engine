@@ -104,6 +104,8 @@ namespace conjure::editor::ui {
             u32 mEditsSent = 0;
             u32 mFieldsDrawn = 0;
             bool mEditSeen = false;                         // the dragged field was drawn this frame
+            std::vector<std::string> mIncludeRows = {};     // the last list drawn or accepted from this panel
+            u64 mIncludeGeneration = 0;                     // retires stale row edits and menus together
             std::string mDefaultsSource = "";               // the file's rendering.defaults, serialised ("": absent)
             std::vector<defaults_problem> mDefaultsProblems = {};   // read from mDefaultsSource
 

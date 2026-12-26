@@ -12,7 +12,6 @@
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/core/assert.h"
-#include "conjure/core/hash.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/log.h"
 #include "conjure/core/string_utils.h"
@@ -847,13 +846,20 @@ namespace conjure::editor::ui {
             return;
         }
 
-        // An Undo or another client can replace the list while a field or menu is open. Its old index must
-        // never address a different row. Give every revision of the list its own edit and popup identities.
-        u64 revision = core::hash::FNV1A64_OFFSET_BASIS;
-        for (const auto value : stored) {
-            revision = core::hash::fnv1a64_step(core::hash::fnv1a64(value.as_string(), revision), 0);
+        // Only an outside change or a shift in indices invalidates an open row menu or edit.
+        // Committing the previous field must leave the field just clicked in the same session.
+        const bool sameRows = std::equal(
+          stored.begin(), stored.end(), mIncludeRows.begin(), mIncludeRows.end(),
+          [](const core::json::value &value, const std::string &path) { return value.as_string() == path; }
+        );
+        if (!sameRows) {
+            ++mIncludeGeneration;
+            mIncludeRows.clear();
+            mIncludeRows.reserve(stored.size());
+            for (const auto value : stored) {
+                mIncludeRows.emplace_back(value.as_string());
+            }
         }
-        const kit::id_scope rows(revision);
         const auto *database = context.asset_database();
         const auto dragged = kit::dragged_tile();
         std::optional<std::string> dropPath = {};
@@ -879,6 +885,11 @@ namespace conjure::editor::ui {
         const usize count = stored.size();
         for (usize index = 0; index <= count; ++index) {
             const bool append = index == count;
+            // The blank slot always means append to the current list. It never holds a stale index.
+            std::optional<kit::id_scope> rows = {};
+            if (!append) {
+                rows.emplace(mIncludeGeneration);
+            }
             const std::string pointer = append ? std::string(POINTER) : std::format("{}/{}", POINTER, index);
             const std::string label = append ? "Add asset" : std::format("Asset {}", index + 1);
             std::string path = append ? std::string() : std::string(stored[index].as_string());
@@ -954,7 +965,13 @@ namespace conjure::editor::ui {
                 for (const auto &path : paths) {
                     list.push_back(path);
                 }
-                (void) apply_setting(context, "assets", "always_include", list);
+                if (apply_setting(context, "assets", "always_include", list)) {
+                    // Keep the paths as the loader normalized them, including a newly typed path.
+                    mIncludeRows = context.project()->description().alwaysInclude;
+                    if (change != action::SET) {
+                        ++mIncludeGeneration;
+                    }
+                }
             }
         }
         if (mErrorPointer == POINTER && !mLastError.empty()) {
