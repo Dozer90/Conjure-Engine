@@ -1,5 +1,6 @@
 #pragma once
 
+#include "conjure/core/json/document.h"
 #include "conjure/core/math.h"
 #include "conjure/core/uuid.h"
 
@@ -9,10 +10,17 @@ namespace conjure::editor {
 
 namespace conjure::editor::ui::entity_menu {
 
-    void create(editor_context &context, core::uuid parent = {}, math::vec3 position = math::vec3(0.0f));
-    void duplicate(editor_context &context);
+    // True only when the command has finished and its new objects are selected.
+    [[nodiscard]] bool create(editor_context &context, core::uuid parent = {}, math::vec3 position = math::vec3(0.0f));
+    [[nodiscard]] bool duplicate(editor_context &context);
+    [[nodiscard]] bool select_copy(editor_context &context, const core::json::document &answer);
     void destroy_selection(editor_context &context, core::uuid menuTarget = {});
 
-    // The caller owns the popup. True requests inline rename in the Hierarchy.
-    [[nodiscard]] bool draw(editor_context &context, core::uuid target);
+    // The caller owns the popup and passes the request on to the Hierarchy.
+    struct menu_result {
+        bool rename = false;
+        bool created = false;
+    };
+
+    [[nodiscard]] menu_result draw(editor_context &context, core::uuid target);
 }

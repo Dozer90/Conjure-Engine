@@ -735,7 +735,9 @@ The shell after editor UX round 2 (2026-12-09):
   the press position. Dismissal leaves the selection in place. Rename opens the Hierarchy.
 - Hierarchy Add selects the child it creates under the live primary selection, or a new root if there is
   no live primary. Both Delete actions skip missing members of the selection. The row menu and Ctrl+D
-  duplicate topmost selected subtrees in hierarchy order and select the copies. Create > Parent inserts
+  duplicate topmost selected subtrees in hierarchy order and select the copies. A single copy still
+  offers to continue without Undo when too large. Several must fit together. Creation anchors the next
+  Shift range and, like Rename, clears a filter only when it hides a needed row. Create > Parent inserts
   at the first such row and centres on the roots. It checks every world matrix for a representable local
   transform before grouping in one history step. Ctrl+D and F wait while Game owns the keyboard. Scene F2
   and Del rename and delete the selection when no handle or box drag is active. All four wait for text

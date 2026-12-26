@@ -159,6 +159,7 @@ namespace conjure::editor::ui {
             kit::rect mMenuAnchor = {};
             bool mMenuOpen = false;
             bool mRequestRename = false;
+            bool mRequestReveal = false;
             camera_drag mCameraDrag = camera_drag::NONE;    // pressed over the picture, held until released
             std::optional<math::vec3> mCursorPoint = std::nullopt;     // the world point under the pointer, last frame
             // The camera frame's label and the rectangle around the frame, written where the frame is drawn (under the

@@ -5,6 +5,7 @@
 #include "editor/core/script_source.h"
 #include "editor/core/script_move.h"
 #include "editor/ui/display_text.h"
+#include "editor/ui/panels/entity_menu.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 
@@ -661,6 +662,9 @@ namespace conjure::editor::ui {
             const std::optional<protocol_response> answer = mUnrecordedRequest->take();
             if (answer.has_value()) {
                 mUnrecordedMessageWaiting = unrecorded_refusal(mUnrecordedLabel, *answer);
+                if (mUnrecordedDuplicate && answer->ok && entity_menu::select_copy(context, answer->result)) {
+                    reveal_created(context);
+                }
             }
         }
         // What an answer opens waits until no other dialog is up: replacing one would drop what the user typed in

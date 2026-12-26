@@ -1478,6 +1478,75 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(tree.is_renaming());
     }
 
+    TEST_CASE("regression - #437 Scene creation reveals the new row without clearing a filter on pick") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Target");
+        (void) editor.create_entity("Other");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", guid}, {"type", "sprite"}, {"value", core::json::object({{"size", core::json::array({4, 4})}})},
+        }));
+        (void) editor.ok("view.set_camera", core::json::object({
+          {"position", core::json::array({0, 0, 10})}, {"target", core::json::array({0, 0, 0})},
+        }));
+        editor.pump(2);
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        imgui_frame_scope scope(math::vec2(1600.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_frame(editor, workspace, scope); };
+        draw();
+        draw();
+        auto &tree = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<hierarchy_panel *>(workspace.find_panel("hierarchy")));
+        auto &cache = tree.cache();
+        cache.set_filter("Other");
+        REQUIRE(workspace.show_panel("viewport"));
+        draw();
+        draw();
+        auto &view = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<viewport_panel *>(workspace.find_panel("viewport")));
+        const auto choose = [&](std::string_view key) {
+            const auto &item = CONJURE_REQUIRE_NOT_NULL(uiKit.kit().record().find(key));
+            ImGui::ActivateItemByID(item.id);
+            draw();
+            draw();
+        };
+        const auto menu = [&](math::vec2 uv) {
+            scope.set_mouse(view.rect_min() + view.rect_size() * uv, false);
+            draw();
+            ImGuiIO &io = ImGui::GetIO();
+            io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+            draw();
+            io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+            draw();
+            draw();
+            CHECK(cache.filter() == "Other");
+        };
+        SUBCASE("new empty root") {
+            menu(math::vec2(0.2f, 0.75f));
+            choose("create_empty");
+        }
+        SUBCASE("new parent") {
+            menu(math::vec2(0.5f));
+            choose("create");
+            choose("create_parent");
+        }
+        SUBCASE("new child") {
+            menu(math::vec2(0.5f));
+            choose("create");
+            choose("create_child");
+        }
+        SUBCASE("new copy") {
+            menu(math::vec2(0.5f));
+            choose("duplicate");
+        }
+        draw();
+        draw();
+        const auto made = editor.context().selection().primary();
+        REQUIRE_FALSE(made.is_null());
+        CHECK(made.to_string() != guid);
+        CHECK(cache.filter().empty());
+        CHECK(cache.find_row(editor.scene().find_guid(made)).has_value());
+    }
+
     TEST_CASE("regression - #437 Scene Rename reveals the picked row through a Hierarchy filter") {
         editor_test::headless_editor editor = {};
         const auto guid = editor.create_entity("Target");
@@ -8728,6 +8797,61 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(warnings == 1);
         CHECK(editor.log().contains(core::log_level::WARN, "the code ligatures setting could not be saved"));
         CHECK(std::filesystem::is_directory(file));
+    }
+
+    TEST_CASE("regression - #436 one oversized Duplicate asks before copying and selects the copy") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Large");
+        select_only(editor, guid);
+        auto &context = editor.context();
+        context.set_unrecorded_prompt_enabled(true);
+        context.undo().set_size_limit(64);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_frame(editor, workspace, scope); };
+        draw();
+        draw();
+        auto &tree = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<hierarchy_panel *>(workspace.find_panel("hierarchy")));
+        tree.cache().set_filter("Absent");
+        bool cancel = false;
+        SUBCASE("ask then cancel") {
+            cancel = true;
+        }
+        SUBCASE("ask then continue") {
+            REQUIRE(context.user_settings().warnUnrecorded);
+        }
+        SUBCASE("warning switched off") {
+            context.user_settings().warnUnrecorded = false;
+        }
+        draw();
+        ImGui::GetIO().AddKeyEvent(shortcut_modifier(), true);
+        press_key(editor, workspace, scope, ImGuiKey_D);
+        ImGui::GetIO().AddKeyEvent(shortcut_modifier(), false);
+        draw();
+        if (context.user_settings().warnUnrecorded) {
+            show_unrecorded_question(editor, workspace, scope);
+            REQUIRE(editor.scene().roots().size() == 1);
+            CHECK(context.selection().primary().to_string() == guid);
+            CHECK(tree.cache().filter() == "Absent");
+            click_dialog_button(editor, workspace, scope, UNRECORDED_DIALOG, cancel ? "cancel" : "confirm");
+        }
+        draw();
+        draw();
+        CHECK_FALSE(context.unrecorded_prompt().has_value());
+        const auto selected = context.selection().primary();
+        if (cancel) {
+            CHECK(editor.scene().roots().size() == 1);
+            CHECK(selected.to_string() == guid);
+            CHECK(tree.cache().filter() == "Absent");
+            return;
+        }
+        REQUIRE(editor.scene().roots().size() == 2);
+        CHECK(selected.to_string() != guid);
+        CHECK(tree.cache().filter().empty());
+        CHECK(tree.cache().find_row(editor.scene().find_guid(selected)).has_value());
+        CHECK_FALSE(context.undo().can_undo());
     }
 
     TEST_CASE("editor_workspace - a change too large to undo asks, and only its button continues") {

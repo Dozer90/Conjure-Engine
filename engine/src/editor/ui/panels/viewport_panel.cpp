@@ -756,6 +756,7 @@ namespace conjure::editor::ui {
 
     void viewport_panel::update(editor_context &context) {
         mSceneKeys = false;
+        mRequestReveal = false;
         mShown = mDrawnSinceUpdate;
         mDrawnSinceUpdate = false;
         if (!mShown && mGizmo.is_dragging()) {
@@ -1755,10 +1756,12 @@ namespace conjure::editor::ui {
             kit::close_current_popup();
         } else if (mMenuTarget.is_null()) {
             if (kit::menu_item("create_empty", {.label = "Create empty"})) {
-                entity_menu::create(context, {}, mMenuPosition);
+                mRequestReveal = entity_menu::create(context, {}, mMenuPosition);
             }
-        } else if (entity_menu::draw(context, mMenuTarget)) {
-            mRequestRename = true;
+        } else {
+            const auto result = entity_menu::draw(context, mMenuTarget);
+            mRequestRename = result.rename;
+            mRequestReveal = result.created;
         }
     }
 

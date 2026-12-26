@@ -6,6 +6,7 @@
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/editor_command.h"
 #include "conjure/editor/editor_context.h"
+#include "conjure/editor/editor_error.h"
 #include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/kit/popups.h"
 #include "conjure/editor/log_category.h"
@@ -107,13 +108,26 @@ namespace conjure::editor::ui::entity_menu {
             return result;
         }
 
-        [[nodiscard]] bool same_pose(const math::mat4 &a, const math::mat4 &b) {
+        [[nodiscard]] bool same_pose(
+          const math::mat4 &basis,
+          const math::mat4 &local,
+          const math::mat4 &world
+        ) {
+            const math::mat4 moved = basis * local;
             for (int column = 0; column < 4; ++column) {
+                // Turning a long axis can leave roundoff even in entries that should be zero.
+                const f32 length = column < 3 ? glm::length(math::vec3(world[column])) : 0.0f;
                 for (int row = 0; row < 4; ++row) {
-                    const f32 value = a[column][row];
-                    const f32 expected = b[column][row];
-                    if (!std::isfinite(value) || !std::isfinite(expected) ||
-                      std::abs(value - expected) > 1.0e-5f * std::max(1.0f, std::abs(expected))) {
+                    f32 magnitude = length;
+                    if (column == 3) {
+                        // A small world position can be the difference of large parent and child offsets.
+                        for (int term = 0; term < 4; ++term) {
+                            magnitude += std::abs(basis[term][row] * local[3][term]);
+                        }
+                    }
+                    const f32 error = std::abs(moved[column][row] - world[column][row]);
+                    if (!std::isfinite(error) || !std::isfinite(magnitude) ||
+                      error > 1.0e-5f * std::max(1.0f, magnitude)) {
                         return false;
                     }
                 }
@@ -179,7 +193,7 @@ namespace conjure::editor::ui::entity_menu {
             const math::mat4 grouped = *basis * offset.to_matrix();
             for (auto &child : children) {
                 child.local.position -= centre;
-                if (!same_pose(grouped * child.local.to_matrix(), child.world)) {
+                if (!same_pose(grouped, child.local.to_matrix(), child.world)) {
                     return editor::support::invalid_args(
                       "Cannot keep the world pose. Check for shear or an extreme scale in the selected branches."
                     );
@@ -251,7 +265,7 @@ namespace conjure::editor::ui::entity_menu {
             );
         }
 
-        void finish(
+        [[nodiscard]] bool finish(
           editor_context &context,
           command_dispatcher::batch_state &batch,
           const scene_start &before,
@@ -259,17 +273,22 @@ namespace conjure::editor::ui::entity_menu {
         ) {
             if (!context.undo().frozen() && !context.undo().fits(undo_stack::size_of(batch.entry))) {
                 roll_back(context, batch.entry, before);
-                CONJURE_LOG_WARN(LOG_EDITOR, "Cannot {}. The change exceeds the Undo budget.", batch.entry.label);
-                return;
+                if (created.size() > 1) {
+                    CONJURE_LOG_WARN(LOG_EDITOR, "These copies exceed the Undo budget. Duplicate fewer at a time.");
+                } else {
+                    CONJURE_LOG_WARN(LOG_EDITOR, "Cannot {}. The change exceeds the Undo budget.", batch.entry.label);
+                }
+                return false;
             }
             context.dispatcher().commit_steps(std::move(batch));
             select_created(context, created);
+            return true;
         }
 
-        void create_parent(editor_context &context) {
+        [[nodiscard]] bool create_parent(editor_context &context) {
             const auto selected = selected_roots(context);
             if (selected.empty()) {
-                return;
+                return false;
             }
             const editor_context::editing_work work(context);
             const scene_start before(context);
@@ -279,26 +298,45 @@ namespace conjure::editor::ui::entity_menu {
             if (!result.has_value()) {
                 roll_back(context, batch.entry, before);
                 CONJURE_LOG_WARN(LOG_EDITOR, "Cannot create parent. {}", result.get_error().message());
-                return;
+                return false;
             }
-            finish(context, batch, before, std::array{result.value()});
+            return finish(context, batch, before, std::array{result.value()});
         }
     }
 
-    void create(editor_context &context, core::uuid parent, math::vec3 position) {
+    bool create(editor_context &context, core::uuid parent, math::vec3 position) {
         const auto made = support::run_command(context, "entity.create", create_args(parent, position));
         if (made.has_value()) {
             const auto guid = core::uuid::parse(made.value().root()["guid"].as_string());
             if (guid.has_value()) {
                 select_created(context, std::array{*guid});
+                return true;
             }
         }
+        return false;
     }
 
-    void duplicate(editor_context &context) {
+    bool select_copy(editor_context &context, const core::json::document &answer) {
+        const auto copy = core::uuid::parse(answer.root()["guids"][0].as_string());
+        if (!copy.has_value() || !context.has_scene() || context.scene().find_guid(*copy).is_null()) {
+            return false;
+        }
+        select_created(context, std::array{*copy});
+        return true;
+    }
+
+    bool duplicate(editor_context &context) {
         const auto selected = selected_roots(context);
         if (selected.empty()) {
-            return;
+            return false;
+        }
+        // The ordinary dispatcher can ask before a copy too large to undo. A batch cannot continue
+        // unrecorded: undoing its earlier copies may still be necessary if a later one fails.
+        if (selected.size() == 1) {
+            const auto guid = editor::support::guid_or_empty(context.scene(), selected.front());
+            auto args = core::json::object({{"entity", guid}});
+            const auto result = support::run_command(context, "entity.duplicate", std::move(args));
+            return result.has_value() && select_copy(context, result.value());
         }
         const editor_context::editing_work work(context);
         const scene_start before(context);
@@ -310,18 +348,24 @@ namespace conjure::editor::ui::entity_menu {
             const auto result = context.dispatcher().run_step({"entity.duplicate", std::move(args)}, batch);
             if (!result.has_value()) {
                 roll_back(context, batch.entry, before);
-                CONJURE_LOG_WARN(LOG_EDITOR, "Cannot duplicate. {}", result.get_error().message());
-                return;
+                if (result.get_error().is(protocol_error_code::UNDO_TOO_LARGE)) {
+                    CONJURE_LOG_WARN(
+                      LOG_EDITOR, "A copy is too large to undo. Duplicate one object at a time to see your options."
+                    );
+                } else {
+                    CONJURE_LOG_WARN(LOG_EDITOR, "Cannot duplicate. {}", result.get_error().message());
+                }
+                return false;
             }
             const auto copy = core::uuid::parse(result.value().root()["guids"][0].as_string());
             if (!copy.has_value()) {
                 roll_back(context, batch.entry, before);
                 CONJURE_LOG_WARN(LOG_EDITOR, "The copy has no identity.");
-                return;
+                return false;
             }
             copies.push_back(*copy);
         }
-        finish(context, batch, before, copies);
+        return finish(context, batch, before, copies);
     }
 
     void destroy_selection(editor_context &context, core::uuid menuTarget) {
@@ -343,29 +387,30 @@ namespace conjure::editor::ui::entity_menu {
         support::fire_command(context, "entity.destroy_many", core::json::object({{"entities", guids}}));
     }
 
-    bool draw(editor_context &context, core::uuid target) {
+    menu_result draw(editor_context &context, core::uuid target) {
         const auto &scene = context.scene();
         const ecs::entity entity = scene.find_guid(target);
         if (entity.is_null() || !scene.contains(entity)) {
             kit::close_current_popup();
-            return false;
+            return {};
         }
         const std::string guid = target.to_string();
+        menu_result result = {};
         {
             const kit::menu menu("create", {.label = "Create"});
             if (menu.open()) {
                 if (kit::menu_item("create_parent", {.label = "Parent"})) {
-                    create_parent(context);
+                    result.created = create_parent(context);
                 }
                 if (kit::menu_item("create_child", {.label = "Child"})) {
-                    create(context, target);
+                    result.created = create(context, target);
                 }
             }
         }
         if (kit::menu_item("duplicate", {.label = "Duplicate", .shortcut = "Ctrl+D"})) {
-            duplicate(context);
+            result.created = duplicate(context);
         }
-        const bool rename = kit::menu_item("rename", {.label = "Rename", .shortcut = "F2"});
+        result.rename = kit::menu_item("rename", {.label = "Rename", .shortcut = "F2"});
         if (kit::menu_item("focus", {.label = "Focus", .shortcut = "F"})) {
             support::fire_command(context, "view.focus", core::json::object({{"entity", guid}}));
         }
@@ -380,6 +425,6 @@ namespace conjure::editor::ui::entity_menu {
         if (kit::menu_item("delete", {.label = "Delete", .shortcut = "Del"})) {
             destroy_selection(context, target);
         }
-        return rename;
+        return result;
     }
 }

@@ -1603,6 +1603,158 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         CHECK(editor.log().count(core::log_level::WARN) == warnings);
     }
 
+    TEST_CASE("regression - #436 new rows show through a filter and start the next Shift range") {
+        editor_test::headless_editor editor = {};
+        const auto lamp = editor.create_entity("Lamp");
+        (void) editor.create_entity("Middle");
+        const auto tail = editor.create_entity("Tail");
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        click(editor, panel, scope, row_point("Lamp"));
+        const auto &selection = editor.context().selection();
+        REQUIRE(selection.primary().to_string() == lamp);
+        const std::string sceneName(editor.scene().name().empty() ? "Untitled" : editor.scene().name());
+        auto &cache = panel.cache();
+        cache.set_filter("Lamp");
+        frames(editor, panel, scope, 2);
+        bool keep = false;
+        SUBCASE("Add a child") {
+            choose(editor, panel, scope, hierarchy_panel::ADD_KEY);
+        }
+        SUBCASE("Add a root when there are no matches") {
+            click(editor, panel, scope, row_point(sceneName));
+            REQUIRE(selection.empty());
+            cache.set_filter("Absent");
+            frames(editor, panel, scope, 2);
+            choose(editor, panel, scope, hierarchy_panel::ADD_KEY);
+        }
+        SUBCASE("Create empty") {
+            right_click(editor, panel, scope, row_point(sceneName));
+            choose(editor, panel, scope, "create_empty");
+        }
+        SUBCASE("Create Child") {
+            right_click(editor, panel, scope, row_point("Lamp"));
+            choose(editor, panel, scope, "create");
+            choose(editor, panel, scope, "create_child");
+        }
+        SUBCASE("Create Parent keeps a filter matching its child") {
+            keep = true;
+            right_click(editor, panel, scope, row_point("Lamp"));
+            choose(editor, panel, scope, "create");
+            choose(editor, panel, scope, "create_parent");
+        }
+        SUBCASE("Duplicate keeps a matching filter") {
+            keep = true;
+            right_click(editor, panel, scope, row_point("Lamp"));
+            choose(editor, panel, scope, "duplicate");
+        }
+        frames(editor, panel, scope, 2);
+        REQUIRE(selection.size() == 1);
+        const auto made = selection.primary();
+        REQUIRE(made.to_string() != lamp);
+        const auto entity = editor.scene().find_guid(made);
+        REQUIRE_FALSE(entity.is_null());
+        REQUIRE(cache.find_row(entity).has_value());
+        CHECK(cache.filter() == (keep ? "Lamp" : ""));
+        cache.set_filter({});
+        frames(editor, panel, scope, 2);
+        const auto start = cache.find_row(entity);
+        const auto end = cache.find_row(entity_of(editor, tail));
+        REQUIRE(start.has_value());
+        REQUIRE(end.has_value());
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, true);
+        click(editor, panel, scope, row_point("Tail"));
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+        draw(editor, panel, scope);
+        CHECK(selection.contains(made));
+        CHECK(selection.size() == (*start < *end ? *end - *start : *start - *end) + 1);
+        CHECK(selection.primary().to_string() == tail);
+    }
+
+    TEST_CASE("regression - #436 a visible primary copy still reveals all other copies") {
+        editor_test::headless_editor editor = {};
+        const auto hidden = editor.create_entity("Table");
+        const auto lamp = editor.create_entity("Lamp");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({hidden, lamp})}}));
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        auto &cache = panel.cache();
+        cache.set_filter("Lamp");
+        frames(editor, panel, scope, 2);
+        REQUIRE(cache.rows().size() == 1);
+        right_click(editor, panel, scope, row_point("Lamp"));
+        choose(editor, panel, scope, "duplicate");
+        frames(editor, panel, scope, 2);
+        CHECK(cache.filter().empty());
+        const auto &selection = editor.context().selection();
+        REQUIRE(selection.size() == 2);
+        for (const auto &guid : selection.guids()) {
+            CHECK(cache.find_row(editor.scene().find_guid(guid)).has_value());
+        }
+    }
+
+    TEST_CASE("regression - #436 Parent accepts large axes across rotated branches") {
+        const auto check = [](f32 yaw, f32 scale, bool model) {
+            CAPTURE(yaw);
+            CAPTURE(scale);
+            CAPTURE(model);
+            editor_test::headless_editor editor = {};
+            const auto branch = editor.create_entity("Branch");
+            const auto prop = editor.create_entity("Prop", branch);
+            const auto plane = editor.create_entity("Plane");
+            const f32 half = glm::radians(yaw) * 0.5f;
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", branch}, {"rotation", core::json::array({0, std::sin(half), 0, std::cos(half)})},
+            }));
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", prop}, {"position", core::json::array({3100, 4000, 1200})},
+            }));
+            (void) editor.ok("entity.set_transform", core::json::object({
+              // The world Y of 0.1 is recovered by subtracting about 2000 from the group's position.
+              {"entity", plane}, {"position", core::json::array({0, 0.1, 0})},
+              {"scale", core::json::array({scale, model ? scale : 1.0f, scale})},
+              {"rotation", model ? core::json::array({-0.70710678, 0, 0, 0.70710678}) :
+                                   core::json::array({0, 0, 0, 1})},
+            }));
+            const auto local = [&](ecs::entity entity) {
+                const auto transform = editor.scene().local_transform_of(entity);
+                REQUIRE(transform.has_value());
+                return transform->to_matrix();
+            };
+            const auto basis = local(entity_of(editor, branch));
+            const auto oldProp = basis * local(entity_of(editor, prop));
+            const auto oldPlane = local(entity_of(editor, plane));
+            (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({plane, prop})}}));
+            hierarchy_panel panel = {};
+            imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+            editor_test::ui_kit uiKit;
+            frames(editor, panel, scope, 2);
+            right_click(editor, panel, scope, row_point("Prop"));
+            choose(editor, panel, scope, "create");
+            choose(editor, panel, scope, "create_parent");
+            REQUIRE(editor.context().selection().size() == 1);
+            const auto group = editor.scene().find_guid(editor.context().selection().primary());
+            REQUIRE(editor.scene().tree().parent_of(entity_of(editor, plane)) == group);
+            const auto world = basis * local(group);
+            const auto movedProp = world * local(entity_of(editor, prop));
+            const auto movedPlane = world * local(entity_of(editor, plane));
+            for (int axis = 0; axis < 3; ++axis) {
+                CHECK(glm::length(movedPlane[axis] - oldPlane[axis]) < 1.0e-5f * glm::length(oldPlane[axis]));
+                CHECK(glm::length(movedProp[axis] - oldProp[axis]) < 1.0e-5f);
+            }
+            CHECK(glm::length(movedProp[3] - oldProp[3]) < 1.0e-3f);
+            CHECK(glm::length(movedPlane[3] - oldPlane[3]) < 1.0e-3f);
+        };
+        for (const f32 yaw : {30.0f, 60.0f, 90.0f}) {
+            check(yaw, 100.0f, false);
+            check(yaw, 1000.0f, false);
+        }
+        check(0.0f, 100.0f, true);
+    }
+
     TEST_CASE("regression - #436 Parent preserves poses and order across branches in one step") {
         editor_test::headless_editor editor = {};
         const std::string first = editor.create_entity("First");
@@ -1848,6 +2000,28 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         CHECK(editor.scene().tree().parent_of(entity_of(editor, other)).is_null());
         (void) editor.ok("history.redo");
         check_group();
+    }
+
+    TEST_CASE("regression - #436 several oversized copies suggest duplicating separately") {
+        editor_test::headless_editor editor = {};
+        const auto first = editor.create_entity("First");
+        const auto next = editor.create_entity("Next");
+        auto &context = editor.context();
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({next, first})}}));
+        context.set_unrecorded_prompt_enabled(true);
+        context.undo().set_size_limit(64);
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        testing::log_capture logs;
+        right_click(editor, panel, scope, row_point("First"));
+        choose(editor, panel, scope, "duplicate");
+        CHECK(logs.contains(core::log_level::WARN, "Duplicate one object at a time"));
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "batch"));
+        CHECK_FALSE(context.unrecorded_prompt().has_value());
+        CHECK(editor.scene().roots().size() == 2);
+        CHECK(context.selection().size() == 2);
     }
 
     TEST_CASE("regression - #436 a late Duplicate refusal restores the scene and leaves Redo usable") {
