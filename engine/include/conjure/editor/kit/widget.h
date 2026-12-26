@@ -12,6 +12,7 @@
 #include "conjure/core/types.h"
 #include "conjure/platform/key.h"
 
+#include <string>
 #include <string_view>
 
 // The widget authoring API (docs/design/04b_editor_widget_kit.md 3.16.1, 3.16.4), used by the kit's own widgets and by
@@ -510,6 +511,12 @@ namespace conjure::editor::kit {
     /// window's clipboard (the Inspector's Copy as JSON). Nothing outside an ImGui frame.
     /// </summary>
     CONJURE_API void set_clipboard_text(std::string_view text);
+
+    /// <summary>
+    /// The clipboard's text (UTF-8) through the same hook; empty where it holds none, and outside an ImGui frame. It
+    /// asks the system, so read it when a person pastes or opens a menu that offers it, never every frame.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string clipboard_text();
 
     /// <summary>
     /// A value the current window keeps across frames under 'key' in the current id stack (ImGui's per-window state

@@ -72,6 +72,13 @@ namespace conjure::editor {
               width <= static_cast<f64>(MAX_COLUMN_WIDTH);
         }
 
+        /// <summary>
+        /// Whether set_value_form keeps this key and form.
+        /// </summary>
+        [[nodiscard]] bool usable_value_form(std::string_view key, std::string_view form) noexcept {
+            return !key.empty() && key.size() <= MAX_VALUE_FORM_KEY && !form.empty() && form.size() <= MAX_VALUE_FORM;
+        }
+
         [[nodiscard]] core::error invalid_settings(std::string message) {
             return core::error(core::error_code::INVALID_ARGUMENT, std::move(message));
         }
@@ -192,6 +199,11 @@ namespace conjure::editor {
                     settings.columnWidths.emplace(std::string(entry.key), entry.item.as_f32());
                 }
             }
+            for (const core::json::member entry : root["valueForms"].members()) {
+                if (entry.item.is_string() && usable_value_form(entry.key, entry.item.as_string())) {
+                    settings.valueForms.emplace(std::string(entry.key), std::string(entry.item.as_string()));
+                }
+            }
             // A view this version does not know leaves the default, for the same reason.
             for (const assets_view view : {assets_view::LIST, assets_view::TILES}) {
                 if (root["assetsView"].is_string() && root["assetsView"].as_string() == to_string(view)) {
@@ -264,6 +276,15 @@ namespace conjure::editor {
             }
             if (!settings.columnWidths.empty() || document.root().contains("columnWidths")) {
                 document.set("columnWidths", widths);
+            }
+            core::json::document forms = core::json::document::object();
+            for (const auto &[key, form] : settings.valueForms) {
+                if (usable_value_form(key, form)) {
+                    forms.set(key, std::string_view(form));
+                }
+            }
+            if (!settings.valueForms.empty() || document.root().contains("valueForms")) {
+                document.set("valueForms", forms);
             }
             // Written once a person chose another view than the default, and from then on.
             if (settings.assetsView != assets_view::LIST || document.root().contains("assetsView")) {
@@ -456,6 +477,15 @@ namespace conjure::editor {
         }
         if (width.has_value() && usable_column_width(key, static_cast<f64>(*width))) {
             settings.columnWidths.emplace(std::string(key), *width);
+        }
+    }
+
+    void set_value_form(editor_user_settings &settings, std::string_view key, std::string_view form) {
+        if (const auto found = settings.valueForms.find(key); found != settings.valueForms.end()) {
+            settings.valueForms.erase(found);
+        }
+        if (usable_value_form(key, form)) {
+            settings.valueForms.emplace(std::string(key), std::string(form));
         }
     }
 

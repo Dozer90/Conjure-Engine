@@ -21,11 +21,14 @@ kind: header
 | [`ui::json_member_info`](property-drawer/ui-json-member-info.md) | What the caller of <code>draw_json</code> knows about a member that its value&#x27;s shape does not say. |
 | [`ui::property_draw_context`](property-drawer/ui-property-draw-context.md) | What a drawer receives: the field description (attributes drive limits, steps and units), how the row reads, the marks its fields take and where it draws. The texts must outlive the draw. |
 | [`ui::property_drawer_registry::field_walk`](property-drawer/ui-property-drawer-registry-field-walk.md) | Where a path-aware draw is: the path and the pointer of the value being drawn, extended and cut back as the walk goes down and up, and what the caller gave it. |
+| [`ui::property_drawer_registry::field_walk::menu_answer`](property-drawer/ui-property-drawer-registry-field-walk-menu-answer.md) | What the menu or a Shift + click of the row did: its pin&#x27;s entry was chosen, and the value to write. |
 | [`ui::property_field`](property-drawer/ui-property-field.md) | A field a path-aware <code>draw_object</code> or <code>draw_json</code> draws, as its caller&#x27;s marks see it. The views are valid during the call only. |
 | [`ui::property_field_marks`](property-drawer/ui-property-field-marks.md) | What a field&#x27;s row shows during play: its marks (the change dot, the persisted mark of its values, its pin), the pin&#x27;s and the dot&#x27;s tooltips, the menu entry that pins and, for a vector kept in part, the components a pin keeps (bit k: component k shows the persisted mark alone). The texts must outlive the draw. |
 | [`ui::property_marks`](property-drawer/ui-property-marks.md) | What a path-aware draw asks its caller about each field and tells it: the <code><a href="../kit/containers/kit-row-marks.html">row_marks</a></code> of the field&#x27;s row (the inspector&#x27;s pins and change dots during play; they replace the stock drawers&#x27; field hooks) and the press of its pin. Either may be empty: no marks, no pin. |
 | [`ui::property_row_reply`](property-drawer/ui-property-row-reply.md) | What one property row reported: its value changed, its pin was pressed and, for an Alt + left click on one component of a plain vector (see the header comment), which component (nullopt: the whole value). |
+| [`ui::property_values`](property-drawer/ui-property-values.md) | What a path-aware draw needs of its caller to reset, paste and reformat the values it draws. What is left empty is not offered. |
 | [`ui::property_walk`](property-drawer/ui-property-walk.md) | Where a path-aware draw starts and what it shows around the fields. |
+| [`ui::value_form`](property-drawer/ui-value-form.md) | A form a kind&#x27;s value can be shown and typed in: its name in the user settings, and the menu entry that chooses it. |
 
 ## Classes
 
@@ -105,6 +108,19 @@ class editor_module_consumer;
 struct module_drawer_entry;
 ```
 
+### `ui::row_clicks` {#symbol-ui-row-clicks}
+
+```cpp
+struct row_clicks;
+```
+
+## Constants
+
+| Name | Type | Value | Description |
+|---|---|---|---|
+| <a id="variable-ui::VALUE_FORM_ANGLES"></a><code>ui::VALUE_FORM_ANGLES</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"angles"</span></code> | The forms of a <code>QUAT</code> (<code>property_draw_context::form</code>, <code>property_values::form</code>): its Euler angles in degrees, and its four numbers, X Y Z W. |
+| <a id="variable-ui::VALUE_FORM_QUATERNION"></a><code>ui::VALUE_FORM_QUATERNION</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"quaternion"</span></code> |  |
+
 ## Functions
 
 ### Public
@@ -158,6 +174,7 @@ struct module_drawer_entry;
 <a id="property_drawer_registryproperty_drawer_registry_1"></a>
 <a id="property_drawer_registryset"></a>
 <a id="structs-and-types"></a>
+<a id="symbol-ui-value-form"></a>
 <a id="tests"></a>
 <a id="threading-model"></a>
 <a id="uidraw_fn"></a>

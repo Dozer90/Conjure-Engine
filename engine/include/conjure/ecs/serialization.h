@@ -234,4 +234,16 @@ namespace conjure::ecs {
       component_id id,
       const core::json::value &in
     );
+
+    /// <summary>
+    /// The error component_from_json would answer for this JSON, with nothing written: the component and its column
+    /// version stay as they are. A component read in place (a type without a reflection description, one that cannot be
+    /// copied) is not tried: only the lookup errors are answered for it, as for a tag and a TRANSIENT component.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<void> check_component_json(
+      const world &source,
+      entity owner,
+      component_id id,
+      const core::json::value &in
+    );
 }

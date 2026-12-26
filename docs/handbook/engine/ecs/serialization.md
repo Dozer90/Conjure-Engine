@@ -50,6 +50,16 @@ class world;
 
 ### Public
 
+#### `check_component_json` {#function-check-component-json}
+
+<div class="function-declaration" id="function-check-component-json-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; check_component_json(
+    <span class="k">const</span> <a href="world/world.html">world</a> &amp;source,
+    <a href="entity/entity.html">entity</a> owner,
+    <a href="component/component-id.html">component_id</a> id,
+    <span class="k">const</span> <a href="../core/json/value/json-value.html">core::json::value</a> &amp;in);</code></pre></div>
+
+<p>The error <code>component_from_json</code> would answer for this JSON, with nothing written: the component and its column version stay as they are. A component read in place (a type without a reflection description, one that cannot be copied) is not tried: only the lookup errors are answered for it, as for a tag and a <code>TRANSIENT</code> component.</p>
+
 #### `component_from_json` {#function-component-from-json}
 
 <div class="function-declaration" id="function-component-from-json-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; component_from_json(

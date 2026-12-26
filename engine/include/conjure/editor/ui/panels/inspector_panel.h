@@ -170,6 +170,7 @@ namespace conjure::editor::ui {
             u32 mFieldsMarked = 0;
             u32 mMarkerReads = 0;
             bool mFilterFocus = false;                          // the filter takes the keyboard as its menu appears
+            bool mFormsWarned = false;                          // a value's form could not be saved, said once
             bool mAdvanced = false;                             // the settings menu's Advanced: off at every launch
 
         public:
@@ -314,6 +315,13 @@ namespace conjure::editor::ui {
               std::string_view typeName,
               core::json::document &value
             );
+
+            /// <summary>
+            /// Keeps the form a value is shown in: for this editor, and in the user's settings where it keeps the
+            /// widths a person drags.
+            /// </summary>
+            void choose_value_form(editor_context &context, std::string_view key, std::string_view form);
+
             [[nodiscard]] bool draw_component_menu(
               editor_context &context,
               const kit::property_section &section,

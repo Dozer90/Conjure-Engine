@@ -118,6 +118,27 @@ namespace conjure::editor::access {
     );
 
     /// <summary>
+    /// The error write_component would answer for this edit, with nothing written. The scene's own refusals of a value
+    /// it can read (a layer past the last one, a name the scene does not take) are not looked for, and a type without a
+    /// reflection description answers no field error.
+    /// </summary>
+    [[nodiscard]] core::result<void> check_component(
+      const scene::scene &scene,
+      ecs::entity entity,
+      ecs::component_id id,
+      const core::json::value &external
+    );
+
+    /// <summary>
+    /// The component's JSON, in protocol form, as one starts that is added without a value. TYPE_NOT_FOUND while the
+    /// module that registered it is not loaded.
+    /// </summary>
+    [[nodiscard]] core::result<core::json::document> default_component(
+      const scene::scene &scene,
+      ecs::component_id id
+    );
+
+    /// <summary>
     /// Adds a component with its default value, then writes 'initial' when it is an object. INVALID_ARGS when
     /// the entity already carries it, and for parent and children (use entity.set_parent). Routed through the
     /// scene (code sweep F087): disabled -> scene::set_enabled (the descendants' inactive tags follow), guid ->
