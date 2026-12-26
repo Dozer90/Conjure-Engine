@@ -651,7 +651,7 @@ namespace conjure::editor::kit {
             {"checked", BOOL, "none", {}, prop_flags::BINDABLE | prop_flags::TWO_WAY | prop_flags::NULLABLE,
               "The header's checkbox; none: no checkbox."},
             {"checkLabel", STRING, "", {}, FIXED, "The checkbox's accessible name and tooltip."},
-            {"marks", RECORD, "{}", {}, BOUND, "The change dot and the pin (row_marks)."},
+            {"marks", RECORD, "{}", {}, BOUND, "The change dot, the pin and the label lit (row_marks)."},
             {"pinLabel", STRING, "", {}, FIXED, "The pin's accessible name and tooltip."},
             {"changeLabel", STRING, "", {}, FIXED, "The change dot's tooltip."},
             {"defaultOpen", BOOL, "true", {}, FIXED, "The open state of a section never toggled."},
