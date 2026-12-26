@@ -1606,6 +1606,9 @@ namespace conjure::editor::kit {
         u32 lines = 1;                          // value lines (a matrix's four), ROW each, GAP_SECTION_ROW apart
         bool readOnly = false;                  // the values take READ_ONLY (field_marks())
         bool mixed = false;                     // the values take MIXED (field_marks())
+        bool valueClicks = false;               // Shift + right click asks to copy the value (copy_requested())
+                                                // instead of the menu, Shift + left click to paste over it
+                                                // (paste_requested()); off, both stay the values' own
     };
 
     /// <summary>
@@ -1661,6 +1664,8 @@ namespace conjure::editor::kit {
             field_mark_flags mFieldMarks = field_mark_flags::NONE;
             std::optional<math::vec2> mAltPinAt = std::nullopt;
             bool mPinPressed = false;
+            bool mValueClicks = false;
+            bool mPasteRequested = false;
 
         public:
             /// <summary>
@@ -1731,9 +1736,26 @@ namespace conjure::editor::kit {
             /// text being typed and nothing opened over the row by a value of it: open the row's context menu
             /// (open_popup() and a context_menu of the same key whose target is NONE), which ends the typing as a
             /// click elsewhere does. Ask after the row's values are submitted, so a value with a menu of its own keeps
-            /// the click.
+            /// the click. With property_row_props::valueClicks a click with Shift held is copy_requested() instead.
             /// </summary>
             [[nodiscard]] bool menu_requested() const;
+
+            /// <summary>
+            /// True in the frame a right click with Shift held asks to copy the row's value (valueClicks): where
+            /// menu_requested() would report it without Shift, but not in the field being typed in, which keeps the
+            /// menu. Ask after the row's values are submitted.
+            /// </summary>
+            [[nodiscard]] bool copy_requested() const;
+
+            /// <summary>
+            /// True in the frame the left button is released over the row, right of its status column, after it went
+            /// down there with Shift alone held and did not move past the drag threshold (valueClicks): paste over the
+            /// row's value. No value acts on such a click, but a drag from a number field scrubs it as ever. Never for
+            /// a press in the field being typed in, nor in a disabled scope.
+            /// </summary>
+            [[nodiscard]] bool paste_requested() const noexcept {
+                return mPasteRequested;
+            }
 
             /// <summary>
             /// The next value's rectangle on the first value line: after GAP_ROW (from the second value on), 'size.x'
@@ -1746,6 +1768,12 @@ namespace conjure::editor::kit {
             /// the first value line, ellipsised.
             /// </summary>
             void note(std::string_view text, colour_token colour = colour_token::FAINT);
+
+        private:
+            /// <summary>
+            /// The right click menu_requested() and copy_requested() share.
+            /// </summary>
+            [[nodiscard]] bool right_clicked() const;
     };
 
     /// <summary>
@@ -1759,6 +1787,7 @@ namespace conjure::editor::kit {
         std::string_view pinLabel = {};         // the status pin's accessible name and tooltip
         std::string_view changeLabel = {};      // the change dot's tooltip
         bool defaultOpen = false;
+        bool valueClicks = false;               // as a property_row's, for the whole group
     };
 
     /// <summary>
@@ -1781,6 +1810,8 @@ namespace conjure::editor::kit {
             bool mOpen = false;
             bool mPinPressed = false;
             bool mMenuRequested = false;
+            bool mCopyRequested = false;
+            bool mPasteRequested = false;
 
         public:
             /// <summary>
@@ -1829,6 +1860,20 @@ namespace conjure::editor::kit {
             /// </summary>
             [[nodiscard]] bool menu_requested() const noexcept {
                 return mMenuRequested;
+            }
+
+            /// <summary>
+            /// property_row::copy_requested() for the whole group.
+            /// </summary>
+            [[nodiscard]] bool copy_requested() const noexcept {
+                return mCopyRequested;
+            }
+
+            /// <summary>
+            /// property_row::paste_requested() for the whole group; the click does not open or close it.
+            /// </summary>
+            [[nodiscard]] bool paste_requested() const noexcept {
+                return mPasteRequested;
             }
     };
 

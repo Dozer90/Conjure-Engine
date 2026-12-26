@@ -2065,11 +2065,14 @@ nav:
                   - "ui::property_draw_context": handbook/editor/editor/ui/property-drawer/ui-property-draw-context.md
                   - "ui::property_drawer_registry": handbook/editor/editor/ui/property-drawer/ui-property-drawer-registry.md
                   - "ui::property_drawer_registry::field_walk": handbook/editor/editor/ui/property-drawer/ui-property-drawer-registry-field-walk.md
+                  - "ui::property_drawer_registry::field_walk::menu_answer": handbook/editor/editor/ui/property-drawer/ui-property-drawer-registry-field-walk-menu-answer.md
                   - "ui::property_field": handbook/editor/editor/ui/property-drawer/ui-property-field.md
                   - "ui::property_field_marks": handbook/editor/editor/ui/property-drawer/ui-property-field-marks.md
                   - "ui::property_marks": handbook/editor/editor/ui/property-drawer/ui-property-marks.md
                   - "ui::property_row_reply": handbook/editor/editor/ui/property-drawer/ui-property-row-reply.md
+                  - "ui::property_values": handbook/editor/editor/ui/property-drawer/ui-property-values.md
                   - "ui::property_walk": handbook/editor/editor/ui/property-drawer/ui-property-walk.md
+                  - "ui::value_form": handbook/editor/editor/ui/property-drawer/ui-value-form.md
               - "screenshot_service.h":
                   - handbook/editor/editor/screenshot-service.md
                   - "memory_screenshot_backend": handbook/editor/editor/screenshot-service/memory-screenshot-backend.md

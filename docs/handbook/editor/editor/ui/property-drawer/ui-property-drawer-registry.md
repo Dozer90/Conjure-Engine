@@ -149,6 +149,18 @@ class CONJURE_API property_drawer_registry
     <span class="k">bool</span> readOnly,
     <a href="ui-property-drawer-registry-field-walk.html">field_walk</a> &amp;walk) <span class="k">const</span>;</code></pre></div>
 
+#### `draw_group` {#function-draw-group}
+
+<div class="function-declaration" id="function-draw-group-1"><pre><code><span class="k">bool</span> draw_group(
+    <span class="k">const</span> <a href="../../../../engine/core/reflect/field-info/reflect-field-info.html">core::reflect::field_info</a> *field,
+    <a href="../../kit/containers/kit-property-group-props.html">kit::property_group_props</a> props,
+    <a href="../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;value,
+    <span class="k">bool</span> readOnly,
+    <a href="ui-property-drawer-registry-field-walk.html">field_walk</a> &amp;walk,
+    <span class="k">const</span> std::function&lt;<span class="k">bool</span>()&gt; &amp;body) <span class="k">const</span>;</code></pre></div>
+
+<p>The group of rows of the container the walk is at, with its marks, its pin and its menu: <code>body</code> draws the rows while it is open and answers whether they changed <code>value</code>. True when <code>value</code> changed.</p>
+
 #### `draw_json_members` {#function-draw-json-members}
 
 <div class="function-declaration" id="function-draw-json-members-1"><pre><code><span class="k">bool</span> draw_json_members(
@@ -187,9 +199,10 @@ class CONJURE_API property_drawer_registry
     <a href="../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;value,
     <span class="k">const</span> <a href="ui-property-field-marks.html">property_field_marks</a> &amp;marks,
     std::string_view valueScope,
-    <span class="k">const</span> <a href="../../editor-module-consumer/module-drawer-entry.html">module_drawer_entry</a> *module) <span class="k">const</span>;</code></pre></div>
+    <span class="k">const</span> <a href="../../editor-module-consumer/module-drawer-entry.html">module_drawer_entry</a> *module,
+    <span class="k">const</span> <a href="ui-property-drawer-registry-field-walk.html">field_walk</a> *walk) <span class="k">const</span>;</code></pre></div>
 
-<p><code>draw_row</code> with the value drawn by <code>module</code> (a module&#x27;s drawer) when it is not <code>null</code>, else by the drawer of <code>kind</code>.</p>
+<p><code>draw_row</code> with the value drawn by <code>module</code> (a module&#x27;s drawer) when it is not <code>null</code>, else by the drawer of <code>kind</code>. <code>walk</code> is at the value, for its menu; without one the row has none.</p>
 
 #### `install_defaults` {#function-install-defaults}
 

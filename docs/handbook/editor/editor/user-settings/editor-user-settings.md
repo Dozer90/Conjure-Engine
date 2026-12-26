@@ -41,6 +41,7 @@ struct editor_user_settings
 <tr><td>public</td><td><code class="signature">uiScale</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature">DEFAULT_UI_SCALE</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">undoSizeMib</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature">DEFAULT_<wbr>UNDO_<wbr>SIZE_<wbr>MIB</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">undoSteps</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature">DEFAULT_<wbr>UNDO_<wbr>STEPS</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">valueForms</code></td><td><code class="signature">std::<wbr>map&lt;<wbr>std::<wbr>string,<wbr> std::<wbr>string,<wbr> std::<wbr>less&lt;<wbr>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">warn<wbr>Unrecorded</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 </tbody>
 </table>

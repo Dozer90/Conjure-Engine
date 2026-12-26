@@ -2811,10 +2811,30 @@ half of their space, and `hint` is the tooltip of both.
     field of a game's own module shows its tooltip attribute. A script's fields have no text;
   - the exact name is in the row's context menu: "Copy field name" in the Inspector ("cameraData.nearPlane"), "Copy name
     in project.json" in the Project settings ("window.width"). While the game runs the Inspector's menu also has "Pin
-    value" or "Unpin value" with "Alt+click" beside it (#420, 2026-12-26), greyed where a wider pin keeps the value;
+    value" or "Unpin value" with "Alt+click" beside it (#420, 2026-12-26), greyed where a wider pin keeps the value.
+    Above them stand "Reset to default", "Copy value" and "Paste value" (#430, below);
   - a right click anywhere on a row or a group right of its status column opens the menu
     (`menu_requested()`), the indent of a nested row included, also while a text is typed, whose edit then ends as at a
     click elsewhere. A value with a menu of its own (a colour swatch) keeps the click, and a drag asks for none.
+
+- **A row resets, copies and pastes its value (2026-12-26, #430).** "keyboard/mouse shortcut: hold shift + left click:
+  paste; hold shift + right click: copy". In the Inspector, on a row and on a group as a whole:
+  - "Reset to default" writes what a new component starts with. A script's field drops the value the object holds, so
+    the object follows the code again; while the game runs the code's value is written instead, as a running script
+    holds every field. It is greyed while the value equals the default, one the object holds itself included;
+  - "Copy value" puts the value on the clipboard as the JSON the commands use, a read-only row's too. "Paste value"
+    takes JSON that `component.set` would take for the property, and is greyed otherwise. A script's field takes what
+    a script reads as its kind, a whole number only within its range. The clipboard is read when the menu opens and
+    when a value is pasted, never while a row is only drawn;
+  - Shift + right click copies without the menu and Shift + click pastes, anywhere right of the status column
+    (`property_row_props::valueClicks`, `copy_requested()`, `paste_requested()`). In the field being typed in both stay
+    the text's. A Shift + drag on a number still scrubs ten times as fast: only a press released in place pastes;
+  - each is one undo step, and an edit like a typed one while the game runs;
+  - "As quaternion" and "As angles" on a rotation change what its row shows and takes: X Y Z W, or degrees. A table
+    in `property_drawer.cpp` (`forms_of`) lists the forms of a kind, so another kind needs a drawer and an entry. A
+    typed quaternion is stored as its unit one and four zeros are refused; during a drag the numbers stand as dragged.
+    The choice holds for that component's field on every entity and is kept in the user settings (`valueForms`), never
+    in the scene.
 
 ## 3.16.13 Risks
 

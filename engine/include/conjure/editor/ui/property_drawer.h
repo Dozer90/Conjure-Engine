@@ -11,6 +11,7 @@
 
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -53,6 +54,11 @@
 // components are kept one by one shows the persisted mark on each such component alone
 // (property_field_marks::persistedComponents).
 //
+// A row or group with a name in its component also has a menu for its value (property_values): Reset to default, Copy
+// value and Paste value (Shift + right click and Shift + click on the row do the last two), and the forms its type has
+// besides the one shown: a rotation as its angles or as its quaternion, X Y Z W. A paste is an edit like a typed one,
+// of JSON the field takes; one that does not fit changes nothing.
+//
 // A module's drawer (kit_drawer_desc, 04b 3.16.9) draws the values of one reflected type: given the module consumer
 // (set_module_drawers), the path-aware draw shows a struct member or a list's struct element of a type an attached
 // module draws as one row whose values the module's callback draws, instead of a group of its fields. Its changes are
@@ -64,6 +70,7 @@ namespace conjure::editor {
 }
 
 namespace conjure::editor::ui {
+    struct row_clicks;
 
     /// <summary>
     /// Names the entity a reference value points at: its name for a guid that names an entity of the scene, nullopt
@@ -118,6 +125,24 @@ namespace conjure::editor::ui {
                                                             // field's own tooltip attribute
         std::string_view name = {};                         // the property's exact name in its component, which the
                                                             // row's context menu copies; empty: no menu
+        std::string_view form = {};                         // the form a person chose for the value (VALUE_FORM_*);
+                                                            // empty: its type's first one
+    };
+
+    /// <summary>
+    /// The forms of a QUAT (property_draw_context::form, property_values::form): its Euler angles in degrees, and its
+    /// four numbers, X Y Z W.
+    /// </summary>
+    inline constexpr std::string_view VALUE_FORM_ANGLES = "angles";
+    inline constexpr std::string_view VALUE_FORM_QUATERNION = "quaternion";
+
+    /// <summary>
+    /// A form a kind's value can be shown and typed in: its name in the user settings, and the menu entry that chooses
+    /// it.
+    /// </summary>
+    struct value_form {
+        std::string_view id = {};
+        std::string_view item = {};
     };
 
     /// <summary>
@@ -185,6 +210,25 @@ namespace conjure::editor::ui {
     };
 
     /// <summary>
+    /// What a path-aware draw needs of its caller to reset, paste and reformat the values it draws. What is left empty
+    /// is not offered.
+    /// </summary>
+    struct property_values {
+        // The value the drawn one starts with, in its shape: a row's default is what this holds at the row's place, and
+        // a row without one there has none. nullptr: no default is known.
+        const core::json::document *defaults = nullptr;
+        // Whether the field takes this value, as component.set would.
+        std::function<bool(const property_field &field, const core::json::value &value)> fits = {};
+        // Told that the field was reset, in the draw that then reports the change.
+        std::function<void(const property_field &field)> reset = {};
+        // Whose values these are: a form is kept for "<formScope>.<field>", whichever entity or list element shows it.
+        std::string_view formScope = {};
+        std::function<std::string_view(std::string_view key)> form = {};    // the form kept; empty: none
+        std::function<void(std::string_view key, std::string_view form)> chooseForm = {};
+        bool disableFields = false;   // keep the value controls disabled while a row can still offer Copy
+    };
+
+    /// <summary>
     /// What the caller of draw_json knows about a member that its value's shape does not say.
     /// </summary>
     struct json_member_info {
@@ -221,6 +265,8 @@ namespace conjure::editor::ui {
         std::string_view nameBase = {};         // the start of basePath the names the rows' menus copy leave out;
                                                 // empty: all of basePath ("conjure.scene": "parent.value")
         const json_member_fn *member = nullptr; // draw_json: what is known of an object's members; nullptr: nothing
+        const property_values *values = nullptr;    // the rows' defaults, pastes and forms; nullptr: a row's value can
+                                                    // only be copied
     };
 
     /// <summary>
@@ -249,6 +295,22 @@ namespace conjure::editor::ui {
                 kit::property_section *section = nullptr;
                 std::string_view valueScope = {};
                 usize nameStart = 0;                // the length of the part of 'path' the copied names leave out
+                const property_values *values = nullptr;
+                usize basePath = 0;                 // the lengths of the walk's base path and base pointer
+                usize basePointer = 0;
+
+                /// <summary>
+                /// What the menu or a Shift + click of the row did: its pin's entry was chosen, and the value to write.
+                /// </summary>
+                struct menu_answer {
+                    bool pinChosen = false;
+                    std::optional<core::json::document> value = std::nullopt;
+                };
+
+                /// <summary>
+                /// The walk's start, as its caller described it.
+                /// </summary>
+                field_walk(kit::property_section &target, const property_walk &walk);
 
                 /// <summary>
                 /// The name of the value the walk is at, which its row's menu copies: the path from nameStart on, in
@@ -267,6 +329,38 @@ namespace conjure::editor::ui {
                 [[nodiscard]] std::pair<usize, usize> enter_element(usize index);
 
                 void leave(std::pair<usize, usize> mark) noexcept;
+
+                /// <summary>
+                /// The field the walk is at, as its caller sees it.
+                /// </summary>
+                [[nodiscard]] property_field here(const core::reflect::field_info *field, bool container) const;
+
+                /// <summary>
+                /// True when 'value', the walk's place now, differs from its default and may be edited: Reset to
+                /// default would change it.
+                /// </summary>
+                [[nodiscard]] bool resets(const core::json::value &value, bool readOnly) const;
+
+                /// <summary>
+                /// What the form of the walk's place is kept for: its form scope and its path below the base, without
+                /// list indices.
+                /// </summary>
+                [[nodiscard]] std::string form_key() const;
+
+                /// <summary>
+                /// Draws the menu of the row the walk is at, does what is chosen there or by a Shift + click, and
+                /// answers what is left to the row: its pin and its new value. 'forms' are the ones its type has and
+                /// 'form' the one it shows.
+                /// </summary>
+                [[nodiscard]] menu_answer answer_menu(
+                  const row_clicks &clicks,
+                  const property_field &field,
+                  const property_field_marks &fieldMarks,
+                  const core::json::value &value,
+                  bool readOnly,
+                  std::span<const value_form> forms = {},
+                  std::string_view form = {}
+                ) const;
 
                 /// <summary>
                 /// The marks of the field the walk is at (none without the caller's marks).
@@ -405,7 +499,7 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// draw_row with the value drawn by 'module' (a module's drawer) when it is not null, else by the drawer of
-            /// 'kind'.
+            /// 'kind'. 'walk' is at the value, for its menu; without one the row has none.
             /// </summary>
             property_row_reply draw_row_with(
               kit::property_section &section,
@@ -415,7 +509,21 @@ namespace conjure::editor::ui {
               core::json::document &value,
               const property_field_marks &marks,
               std::string_view valueScope,
-              const module_drawer_entry *module
+              const module_drawer_entry *module,
+              const field_walk *walk
+            ) const;
+
+            /// <summary>
+            /// The group of rows of the container the walk is at, with its marks, its pin and its menu: 'body' draws
+            /// the rows while it is open and answers whether they changed 'value'. True when 'value' changed.
+            /// </summary>
+            bool draw_group(
+              const core::reflect::field_info *field,
+              kit::property_group_props props,
+              core::json::document &value,
+              bool readOnly,
+              field_walk &walk,
+              const std::function<bool()> &body
             ) const;
 
             bool draw_fields(

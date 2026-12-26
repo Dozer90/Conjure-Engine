@@ -252,6 +252,12 @@ namespace editor_test {
         mKit.apply_theme(*midnight);
         mKit.set_canary_enabled(true);
         mKit.set_metrics(&mMetrics);
+        // A field's menu reads the clipboard: a test sees an empty one, never the computer's, until it installs one.
+        if (ImGui::GetCurrentContext() != nullptr) {
+            ImGui::GetPlatformIO().Platform_GetClipboardTextFn = [](ImGuiContext *) {
+                return "";
+            };
+        }
     }
 
     ui_kit::~ui_kit() = default;
