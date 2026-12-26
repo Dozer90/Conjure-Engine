@@ -3,14 +3,20 @@
 #include "editor/core/property_help.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
+#include "editor/ui/panels/asset_tile.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 
 #include "conjure/editor/kit/kit.h"
+#include "conjure/editor/log_category.h"
 
+#include "conjure/assets/asset_database.h"
 #include "conjure/core/assert.h"
+#include "conjure/core/hash.h"
 #include "conjure/core/json/value.h"
+#include "conjure/core/log.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/core/uuid.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/project.h"
@@ -30,6 +36,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <cstddef>
 #include <format>
 #include <limits>
 #include <optional>
@@ -811,10 +818,147 @@ namespace conjure::editor::ui {
             if (renderDefaults && key == DEFAULTS_KEY) {
                 continue;
             }
+            if (section == "assets" && key == "always_include") {
+                draw_includes(context, body, item);
+                continue;
+            }
             draw_row(context, body, section, key, item, editable);
         }
         if (renderDefaults) {
             draw_render_defaults(context, body, members[DEFAULTS_KEY]);
+        }
+    }
+
+    void project_settings_panel::draw_includes(
+      editor_context &context,
+      kit::property_section &section,
+      const core::json::value &stored
+    ) {
+        constexpr std::string_view POINTER = "/assets/always_include";
+        constexpr std::string_view NAME = "assets.always_include";
+        const std::string_view hint = help::setting_text("assets", "always_include");
+        const kit::property_group group(section, "always_include", {
+          .label = "Always include",
+          .hint = hint,
+          .defaultOpen = true,
+        });
+        draw_copy_name_menu(group.menu_requested(), COPY_SETTING_NAME_ITEM, NAME);
+        if (!group.open()) {
+            return;
+        }
+
+        // An Undo or another client can replace the list while a field or menu is open. Its old index must
+        // never address a different row. Give every revision of the list its own edit and popup identities.
+        u64 revision = core::hash::FNV1A64_OFFSET_BASIS;
+        for (const auto value : stored) {
+            revision = core::hash::fnv1a64_step(core::hash::fnv1a64(value.as_string(), revision), 0);
+        }
+        const kit::id_scope rows(revision);
+        const auto *database = context.asset_database();
+        const auto dragged = kit::dragged_tile();
+        std::optional<std::string> dropPath = {};
+        if (database != nullptr && dragged.has_value()) {
+            const auto id = core::uuid::parse(*dragged);
+            if (id.has_value() && database->status_of(*id) != assets::asset_record_status::MISSING_SOURCE) {
+                dropPath = database->asset_path_of(*id);
+            }
+        }
+
+        // The blank last slot is also the drop target for an empty list. Draw from the frame's snapshot and
+        // apply at most one change, after all rows have finished using it.
+        enum class action : u8 {
+            NONE,
+            SET,
+            UP,
+            DOWN,
+            REMOVE
+        };
+        action change = action::NONE;
+        usize position = 0;
+        std::string replacement = {};
+        const usize count = stored.size();
+        for (usize index = 0; index <= count; ++index) {
+            const bool append = index == count;
+            const std::string pointer = append ? std::string(POINTER) : std::format("{}/{}", POINTER, index);
+            const std::string label = append ? "Add asset" : std::format("Asset {}", index + 1);
+            std::string path = append ? std::string() : std::string(stored[index].as_string());
+            kit::asset_slot_props props = {};
+            props.icon = look_of_asset({}).icon;
+            props.placeholder = "Drop an asset or type its path";
+            props.takesDrop = dropPath.has_value();
+            props.refusal = "Choose an asset with a file.";
+            if (!append && database != nullptr) {
+                const auto id = database->find_by_path(path);
+                props.missing =
+                  !id.has_value() || database->status_of(*id) == assets::asset_record_status::MISSING_SOURCE;
+            }
+            const std::string_view prefix = props.missing ? "Missing file " : "";
+            const std::string rowHint = append ? std::string(hint)
+              : std::format("{}{}\nRight-click to move or remove this entry.", prefix, path);
+            const kit::property_row row(section, pointer, {.label = label, .hint = rowHint});
+            ++mFieldsDrawn;
+            if (kit::asset_slot(VALUE_KEY, path, props, row.line(0)).committed) {
+                const bool dropped = dragged.has_value() && dropPath.has_value() && path == *dragged;
+                if (dropped && std::any_of(stored.begin(), stored.end(), [&](const core::json::value &item) {
+                    return item.as_string() == *dropPath;
+                })) {
+                    CONJURE_LOG_WARN(LOG_EDITOR, "'{}' is already in Always include.", *dropPath);
+                } else {
+                    change = action::SET;
+                    position = index;
+                    replacement = dropped ? *dropPath : path;
+                }
+            }
+            if (append) {
+                draw_copy_name_menu(row.menu_requested(), COPY_SETTING_NAME_ITEM, NAME);
+                continue;
+            }
+            constexpr std::string_view MENU = "include_menu";
+            if (row.menu_requested()) {
+                kit::open_popup(MENU);
+            }
+            const kit::context_menu menu(MENU, {.target = kit::context_target::NONE});
+            if (menu.open()) {
+                if (kit::menu_item("Move up", {.label = "Move up", .enabled = index > 0})) {
+                    change = action::UP;
+                    position = index;
+                }
+                if (kit::menu_item("Move down", {.label = "Move down", .enabled = index + 1 < count})) {
+                    change = action::DOWN;
+                    position = index;
+                }
+                if (kit::menu_item("Remove", {.label = "Remove"})) {
+                    change = action::REMOVE;
+                    position = index;
+                }
+                copy_name_item(COPY_SETTING_NAME_ITEM, std::format("{}[{}]", NAME, index));
+            }
+        }
+        if (change != action::NONE) {
+            const auto current = context.project()->to_json();
+            if (current.at_pointer(POINTER) != stored) {
+                mErrorPointer = POINTER;
+                mLastError = "Always include changed. Make the edit again on the current list.";
+            } else {
+                auto paths = context.project()->description().alwaysInclude;
+                if (change == action::REMOVE) {
+                    paths.erase(paths.begin() + static_cast<std::ptrdiff_t>(position));
+                } else if (change == action::UP || change == action::DOWN) {
+                    std::swap(paths[position], paths[change == action::UP ? position - 1 : position + 1]);
+                } else if (position == count) {
+                    paths.push_back(std::move(replacement));
+                } else {
+                    paths[position] = std::move(replacement);
+                }
+                auto list = core::json::document::array();
+                for (const auto &path : paths) {
+                    list.push_back(path);
+                }
+                (void) apply_setting(context, "assets", "always_include", list);
+            }
+        }
+        if (mErrorPointer == POINTER && !mLastError.empty()) {
+            support::section_note(section, mLastError, kit::colour_token::ERR);
         }
     }
 
