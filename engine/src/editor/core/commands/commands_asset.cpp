@@ -2821,7 +2821,12 @@ namespace conjure::editor::support {
                 // No class information to consult. Reading the fields directly avoids the warnings
                 // an archive reader would issue for every unknown component in every document.
                 for (const auto entity : json.value().root()["archive"]["entities"]) {
-                    collect_saved_script_assets(entity["components"][SAVED_SCRIPT_COMPONENT], ids);
+                    // The archive preserves every occurrence of an unresolved component.
+                    for (const auto component : entity["components"].members()) {
+                        if (component.key == SAVED_SCRIPT_COMPONENT) {
+                            collect_saved_script_assets(component.item, ids);
+                        }
+                    }
                 }
                 return false;
             }
