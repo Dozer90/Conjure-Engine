@@ -985,31 +985,200 @@ namespace conjure::editor::support {
     /*===========================================================================*/
     // Project settings
 
-    core::json::document project_settings_inverse_args(const engine::project &project) {
-        core::json::document current = project.to_json();
-        core::json::document args = core::json::object({{"settings", current}, {"replace", true}});
+    namespace {
+        // Display the setting in one line even for a key supplied by an extension.
+        [[nodiscard]] std::string project_setting_name(std::string path) {
+            if (path.empty()) {
+                return "Project settings";
+            }
+            for (char &letter : path) {
+                if (letter == '_' || letter == '/' || letter == '\n' || letter == '\r') {
+                    letter = ' ';
+                }
+            }
+            path.front() = core::str::to_upper(path.front());
+            return path;
+        }
+
+        [[nodiscard]] std::string first_project_setting(core::json::value patch) {
+            std::string path = {};
+            while (patch.is_object() && patch.size() > 0) {
+                const auto first = *patch.members().begin();
+                if (!path.empty()) {
+                    path.push_back('/');
+                }
+                path += first.key;
+                patch = first.item;
+            }
+            return project_setting_name(std::move(path));
+        }
+
+        [[nodiscard]] std::string setting_conflict(
+          const core::json::value &expected,
+          const core::json::value &current,
+          const core::json::value &patch,
+          const std::string &path = {}
+        ) {
+            if (expected == current) {
+                return {};
+            }
+            if (!patch.is_object() || !expected.is_object() || !current.is_object()) {
+                return project_setting_name(path);
+            }
+            for (const auto [key, item] : patch.members()) {
+                const auto conflict = setting_conflict(
+                  expected[key], current[key], item, path.empty() ? std::string(key) : std::format("{}/{}", path, key)
+                );
+                if (!conflict.empty()) {
+                    return conflict;
+                }
+            }
+            return {};
+        }
+
+        /// <summary>
+        /// Restore only the changes this pair made. Arrays and changes of type are single settings.
+        /// Work in a separate document so a late conflict discards earlier changes too.
+        /// </summary>
+        [[nodiscard]] std::string restore_project_keys(
+          const core::json::value &expected,
+          const core::json::value &target,
+          const core::json::value &current,
+          core::json::document &result,
+          const std::string &path = {}
+        ) {
+            for (const auto [key, before] : expected.members()) {
+                const auto after = target[key];
+                if (before == after) {
+                    continue;
+                }
+                const auto live = current[key];
+                const auto child = path.empty() ? std::string(key) : std::format("{}/{}", path, key);
+                if (live == before) {
+                    if (after.is_valid()) {
+                        result.set(key, after);
+                    } else {
+                        (void) result.erase(key);
+                    }
+                } else if (before.is_object() && after.is_object() && live.is_object()) {
+                    auto nested = core::json::document::from_value(live);
+                    auto conflict = restore_project_keys(before, after, live, nested, child);
+                    if (!conflict.empty()) {
+                        return conflict;
+                    }
+                    result.set(key, nested);
+                } else {
+                    return project_setting_name(child);
+                }
+            }
+            for (const auto [key, after] : target.members()) {
+                if (!expected.contains(key)) {
+                    if (current.contains(key)) {
+                        return project_setting_name(std::format("{}/{}", path, key));
+                    }
+                    result.set(key, after);
+                }
+            }
+            return {};
+        }
+
+        [[nodiscard]] core::error project_write_refused(std::string_view setting) {
+            return core::make_error(
+              protocol_error_code::STALE_STATE,
+              "project.json was changed outside Conjure. '{}' was not saved.",
+              setting
+            );
+        }
+    }
+
+    std::string project_setting_label(const core::json::value &patch) {
+        return first_project_setting(patch);
+    }
+
+    core::result<project_settings_file> read_project_settings(
+      const engine::project &project,
+      const core::json::value &patch,
+      bool replace,
+      bool replay
+    ) {
+        const auto kind = core::vfs::native_kind_of(project.file_path());
         core::vfs::native_file_system files(project.root_directory(), true);
-        const core::result<std::vector<std::byte>> bytes = files.read_file(engine::PROJECT_FILE_NAME);
+        if (!kind.has_value() || kind.value() != core::vfs::native_entry_kind::REGULAR_FILE) {
+            return io_error(std::format(
+              "project.json is missing or inaccessible. '{}' was not saved.", first_project_setting(patch)
+            ));
+        }
+        const auto bytes = files.read_file(engine::PROJECT_FILE_NAME);
         if (!bytes.has_value() || bytes.value().empty()) {
-            return args;
+            return io_error(std::format(
+              "project.json could not be read. '{}' was not saved.", first_project_setting(patch)
+            ));
         }
-        const std::string_view text(reinterpret_cast<const char *>(bytes.value().data()), bytes.value().size());
-        const core::result<core::json::document> raw = core::json::document::parse(text);
-        if (!raw.has_value() || raw.value().root()["rendering"].contains("anti_aliasing")) {
-            return args;
+        project_settings_file file = {};
+        file.text.assign(reinterpret_cast<const char *>(bytes.value().data()), bytes.value().size());
+        const auto raw = core::json::document::parse(file.text);
+        const auto onDisk = engine::project::parse(
+          file.text, project.root_directory(), engine::project_parse_warnings::QUIET
+        );
+        if (!raw.has_value() || !onDisk.has_value()) {
+            return project_write_refused(first_project_setting(patch));
         }
-        // Quiet: this file's warnings (an unknown top-level key, a source project's runtime_components) are logged
-        // when the project is opened, and this comparison runs on every edit and undo.
-        const core::result<engine::project> onDisk =
-          engine::project::parse(text, project.root_directory(), engine::project_parse_warnings::QUIET);
-        // to_json rounds fixed_hz. Compare the actual step as well and keep the unrounded input in the inverse.
-        if (!onDisk.has_value() || onDisk.value().description().time != project.description().time ||
-            onDisk.value().to_json() != current) {
-            return args;
+        file.settings = onDisk.value().to_json();
+        if (!replay) {
+            const auto opened = project.to_json();
+            // fixed_hz is rounded to three decimal places by to_json. A change below that precision
+            // cannot be carried over by merging the serialised settings.
+            if (onDisk.value().description().time.fixedDeltaSeconds != project.description().time.fixedDeltaSeconds &&
+              opened.root()["time"]["fixed_hz"] == file.settings.root()["time"]["fixed_hz"]) {
+                return project_write_refused("Fixed timestep");
+            }
+            if (replace && opened != file.settings) {
+                return project_write_refused("Project settings");
+            }
+            const auto conflict = setting_conflict(opened.root(), file.settings.root(), patch);
+            if (!conflict.empty()) {
+                return project_write_refused(conflict);
+            }
         }
-        args.set("settings", raw.value());
-        args.set("text", text);
-        return args;
+        // Preserve exact bytes, including unrounded fixed_hz, unless the legacy key needs migration.
+        file.inverse = core::json::object({{"settings", file.settings}, {"replace", true}});
+        if (!raw.value().root()["rendering"].contains("anti_aliasing")) {
+            file.inverse.set("settings", raw.value());
+            file.inverse.set("text", file.text);
+        }
+        return file;
+    }
+
+    core::result<bool> prepare_project_settings(
+      const engine::project &project,
+      const core::json::value &opposite,
+      core::json::document &args
+    ) {
+        const auto normalize = [&project](const core::json::value &settings) {
+            return engine::project::parse(
+              core::json::document::from_value(settings).to_string(),
+              project.root_directory(),
+              engine::project_parse_warnings::QUIET
+            );
+        };
+        const auto expected = normalize(opposite["settings"]);
+        const auto target = normalize(args.root()["settings"]);
+        auto live = read_project_settings(project, {}, true, true);
+        if (!live.has_value() || !expected.has_value() || !target.has_value()) {
+            CONJURE_LOG_WARN(LOG_EDITOR, "project.json could not be verified. Project settings were left alone.");
+            return false;
+        }
+        const auto before = expected.value().to_json();
+        const auto after = target.value().to_json();
+        const auto &current = live.value().settings;
+        auto merged = current;
+        const auto conflict = restore_project_keys(before.root(), after.root(), current.root(), merged);
+        if (!conflict.empty()) {
+            CONJURE_LOG_WARN(LOG_EDITOR, "{}", project_write_refused(conflict).message());
+            return false;
+        }
+        args = core::json::object({{"settings", merged}, {"replace", true}});
+        return true;
     }
 
     /*===========================================================================*/

@@ -360,6 +360,48 @@ TEST_SUITE("editor/commands_script") {
         CHECK(logs.contains(core::log_level::WARN, "Mover.cs"));
     }
 
+    TEST_CASE("regression - #394 deleting the last script never substitutes a template for an outside project") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        const auto project = game_project(editor);
+        const auto script = scripts_folder(editor) / "Mover.cs";
+        const auto original = editor_test::read_text_file(script);
+        const auto args = core::json::object({{"path", "Mover.cs"}, {"project", true}});
+        constexpr std::string_view OUTSIDE = "<Project><!-- IDE --></Project>";
+        SUBCASE("a custom project is moved after deleting the script") {
+            write_file(project, OUTSIDE);
+            CHECK_FALSE(editor.ok("script.delete", args).root()["projectRemoved"].as_bool());
+            const auto moved = editor.project_directory() / "Edited.csproj";
+            std::error_code error = {};
+            std::filesystem::rename(project, moved, error);
+            REQUIRE_FALSE(error);
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(script) == original);
+            CHECK_FALSE(std::filesystem::exists(project));
+            (void) editor.ok("history.redo");
+            CHECK_FALSE(std::filesystem::exists(project));
+            CHECK(editor_test::read_text_file(moved) == OUTSIDE);
+        }
+        SUBCASE("a project returns before undo") {
+            REQUIRE(editor.ok("script.delete", args).root()["projectRemoved"].as_bool());
+            write_file(project, OUTSIDE);
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(script) == original);
+            CHECK(editor_test::read_text_file(project) == OUTSIDE);
+            (void) editor.ok("history.redo");
+            CHECK(editor_test::read_text_file(project) == OUTSIDE);
+        }
+        SUBCASE("an IDE adds a reference before redo") {
+            const auto generated = editor_test::read_text_file(project);
+            REQUIRE(editor.ok("script.delete", args).root()["projectRemoved"].as_bool());
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(project) == generated);
+            write_file(project, OUTSIDE);
+            (void) editor.ok("history.redo");
+            CHECK(editor_test::read_text_file(project) == OUTSIDE);
+        }
+    }
+
     TEST_CASE("regression - #379 the last script takes back only an unchanged generated project") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));

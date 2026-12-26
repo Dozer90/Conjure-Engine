@@ -290,7 +290,10 @@ namespace conjure::editor::support {
                 }
                 previous = std::move(text).value();
             }
-            CONJURE_TRY_ASSIGN(const bool createdProject, ensure_game_project(invocation, project));
+            bool createdProject = false;
+            if (restores_script_project(invocation.files)) {
+                CONJURE_TRY_ASSIGN(createdProject, ensure_game_project(invocation, project));
+            }
             // The undo of script.delete and the redo of a new script bring its .meta back; the record is made from it.
             const std::string_view meta = string_or(invocation.args, "meta", "");
             const std::string metaPath = assets::meta_path_of(assetPath);
@@ -368,7 +371,8 @@ namespace conjure::editor::support {
                 restore.set("meta", std::string_view(meta.value()));
             }
             outcome.inverse = command_inverse{"script.write", std::move(restore)};
-            guard_native_file(*outcome.inverse, place.file, previous, std::nullopt, true);
+            const bool restoreProject = projectRemoved || !bool_or(invocation.args, "project", false);
+            guard_native_file(*outcome.inverse, place.file, previous, std::nullopt, true, restoreProject);
             outcome.replay = command_request{"script.delete", core::json::object({
               {"path", place.assetPath},
               {"project", projectRemoved},

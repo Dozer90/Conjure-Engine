@@ -859,8 +859,12 @@ ends with the engine (`export_task::release_engine`), so taking the action back 
 
 The export runs with the current editor project and its managed publish options. Changes to `assets_root` or
 `modules` need a reopen first, as the asset database and module manager belong to the running application.
-`project.set_settings` and `ui.create` keep the original project file in the undo command when the parsed settings
-still match. A different, unreadable or legacy file falls back to the editor's serialised settings (04 4.4).
+`project.set_settings` and the first `ui.create` check the settings they write against the current project.json.
+A patch keeps outside edits to other keys. A conflicting edit or a stale whole-project save leaves the file alone.
+Undo restores the earlier bytes when possible. After an outside edit, settings history compares the two recorded
+versions and restores just the changed keys. The UI document, registry and project are still guarded together.
+A script deletion that asked to remove Game.csproj restores the template only if it removed it. The generation
+step checks the project file it updated in both directions.
 
 `core/commands/commands_game_ui.cpp` holds the authoring commands (19 20.1): `ui.create` (a SCREEN document; the one
 made while `ui.registry` is empty also writes `assets://ui/project.uiregistry.json` and fills `ui.registry`, and

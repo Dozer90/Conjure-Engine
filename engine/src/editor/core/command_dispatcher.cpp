@@ -682,14 +682,20 @@ namespace conjure::editor {
     ) {
         ++mSuppressRecording;
         ++mSuppressRevision;
-        const auto run = [&](const auto &request, support::history_step &step, bool backwards, bool &outRan) {
+        const auto run = [&](
+          const auto &request,
+          support::history_step &step,
+          bool backwards,
+          bool &outRan,
+          const core::json::value &opposite
+        ) {
             protocol_request wrapped = {};
             wrapped.id = null_id();
             wrapped.command = request.name;
             wrapped.args = request.args;
             wrapped.clientId = clientId;
             outRan = false;
-            const core::result<bool> prepared = step.prepare(*mContext, request.fileEdit, backwards, wrapped);
+            const auto prepared = step.prepare(*mContext, request.fileEdit, backwards, wrapped, {}, opposite);
             if (!prepared.has_value()) {
                 return step_failure{core::error(prepared.get_error()), true};
             }
@@ -727,7 +733,9 @@ namespace conjure::editor {
         for (usize count = 0; count < requests.size() && !failure.cause.has_value(); ++count) {
             const usize index = undo ? requests.size() - 1 - count : count;
             bool ran = false;
-            failure = run(requests[index], step, undo, ran);
+            const auto opposite = opposites.size() == requests.size() ? opposites[index].args.root() :
+              core::json::value{};
+            failure = run(requests[index], step, undo, ran, opposite);
             if (ran) {
                 applied.push_back(index);
             }
@@ -741,7 +749,7 @@ namespace conjure::editor {
             for (auto index = applied.rbegin(); index != applied.rend(); ++index) {
                 support::history_step back = {};
                 bool ran = false;
-                const step_failure stuck = run(opposites[*index], back, !undo, ran);
+                const step_failure stuck = run(opposites[*index], back, !undo, ran, requests[*index].args.root());
                 if (stuck.cause.has_value()) {
                     CONJURE_LOG_ERROR(LOG_EDITOR, "Taking back a part of the step: {}", stuck.cause->message());
                 }
