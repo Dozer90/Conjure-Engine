@@ -90,6 +90,7 @@ set(CONJURE_MANAGED_SDK_SOURCES
     Conjure.Managed/Api/Camera.cs
     Conjure.Managed/Api/Entity.Spawn.cs
     Conjure.Managed/Api/Ray.cs
+    Conjure.Managed/Api/Rng.cs
     Conjure.Managed/Api/Screen.cs
     Conjure.Managed/Api/RenderSettings.cs
     Conjure.Managed/Api/Rendering.cs
@@ -359,6 +360,7 @@ set(CONJURE_TEST_SCRIPT_SOURCES
     Conjure.TestScripts/RenderSettingsProbe.cs
     Conjure.TestScripts/RenderingProbe.cs
     Conjure.TestScripts/ReloadProbe.cs
+    Conjure.TestScripts/ScriptBasics.cs
     Conjure.TestScripts/SpawnProbes.cs
     Conjure.TestScripts/Spawner.cs
     Conjure.TestScripts/Throwers.cs

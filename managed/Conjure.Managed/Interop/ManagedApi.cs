@@ -29,6 +29,12 @@ public unsafe struct ManagedApi
     public delegate* unmanaged<ManagedMemory*, int> SampleMemory;
     public delegate* unmanaged<int*, int, int, int> SetActive;
     public delegate* unmanaged<UiEventRecord*, int, byte*, int, int> DispatchUiEvents;
+    public delegate* unmanaged<byte, int> GameEvent;
+}
+
+internal enum ScriptGameEvent : byte
+{
+    BeginPlay,
 }
 
 /// <summary>
@@ -234,6 +240,27 @@ internal static unsafe class ManagedEntryPoints
         }
     }
 
+    [UnmanagedCallersOnly]
+    public static int GameEvent(byte kind)
+    {
+        try
+        {
+            switch ((ScriptGameEvent)kind)
+            {
+                case ScriptGameEvent.BeginPlay:
+                    Rng.BeginPlay();
+                    return 0;
+                default:
+                    return StatusFailure;
+            }
+        }
+        catch (Exception exception)
+        {
+            NativeBridge.Log(LogLevel.Error, "GameEvent failed: " + exception);
+            return StatusFailure;
+        }
+    }
+
     /// <summary>
     /// Fills the table native reads.
     /// </summary>
@@ -255,5 +282,6 @@ internal static unsafe class ManagedEntryPoints
         api->SampleMemory = &SampleMemory;
         api->SetActive = &SetActive;
         api->DispatchUiEvents = &DispatchUiEvents;
+        api->GameEvent = &GameEvent;
     }
 }

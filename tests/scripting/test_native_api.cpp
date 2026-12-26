@@ -29,7 +29,7 @@ TEST_SUITE("scripting/native_api") {
         CHECK(offsetof(conjure_native_api, frame) == 16);
         CHECK(offsetof(conjure_native_api, log_write) == 24);
         CHECK(sizeof(conjure_native_api) == 24 + NATIVE_API_ENTRY_COUNT * sizeof(void *));
-        CHECK(sizeof(conjure_managed_api) == 16 + 13 * sizeof(void *));
+        CHECK(sizeof(conjure_managed_api) == 16 + 14 * sizeof(void *));
     }
 
     TEST_CASE("native_entry_descriptors - entry count matches the table and the manifest") {

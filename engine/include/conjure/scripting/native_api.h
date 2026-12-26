@@ -48,6 +48,7 @@
 // the game UI's instances, values, subscriptions and ShowScreen (8.4).
 // Version 7 (#236): remove transform_set_parent, asset_state_of and asset_type_of. The 21 core slots and the
 // order of the remaining entries stay the same. The ui group starts three slots earlier.
+// Within version 7 (#446), game_event becomes the managed table's 14th function.
 #define CONJURE_NATIVE_API_VERSION 7
 
 // The X-macro table. It is expanded once per translation unit (the struct below); the descriptor table
@@ -518,7 +519,8 @@ struct conjure_native_api {
 /// count, payload, payloadSize) runs the handlers of one frame's game UI events in record order, writes each record's
 /// status and returns how many handlers returned (DELIVERED), a negative status when it cannot run; 'payload' is the
 /// blob every record's payload_offset points into (null when payloadSize is 0). script_runtime::dispatch_ui_events
-/// calls it once per frame, from scripting.ui_dispatch.
+/// calls it once per frame, from scripting.ui_dispatch. game_event receives a script_game_event even when the
+/// world has no scripts and returns zero on success.
 /// </summary>
 struct conjure_managed_api {
     uint32_t size = 0;
@@ -542,6 +544,7 @@ struct conjure_managed_api {
       const uint8_t *payload,
       int32_t payloadSize
     ) = nullptr;
+    int32_t (*game_event)(uint8_t event) = nullptr;
 };
 
 /*===========================================================================*/
@@ -610,7 +613,7 @@ static_assert(static_cast<uint32_t>(conjure_query_flags::INCLUDE_TRIGGERS) == 1,
 static_assert(static_cast<uint32_t>(conjure_query_flags::EXCLUDE_STATIC) == 2, "query flag bits are ABI");
 static_assert(sizeof(conjure_spawn_flags) == 4);
 static_assert(static_cast<uint32_t>(conjure_spawn_flags::SCENE_ENTITIES) == 1, "spawn flag bits are ABI");
-static_assert(sizeof(conjure_managed_api) == 16 + 13 * sizeof(void *), "the managed table holds 13 functions");
+static_assert(sizeof(conjure_managed_api) == 16 + 14 * sizeof(void *), "the managed table holds 14 functions");
 static_assert(offsetof(conjure_native_api, frame) == 16);
 static_assert(offsetof(conjure_native_api, log_write) == 24, "the function table starts right after the header");
 static_assert(
@@ -640,6 +643,13 @@ namespace conjure::scripting {
         ENUM,
         LIST,
         COUNT
+    };
+
+    /// <summary>
+    /// Game-wide boundaries for the managed SDK, independent of the lifetime of an individual scene or script.
+    /// </summary>
+    enum class script_game_event : uint8_t {
+        BEGIN_PLAY
     };
 
     /// <summary>

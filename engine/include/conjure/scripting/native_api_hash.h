@@ -10,10 +10,10 @@
 // CONJURE_NATIVE_API_FOR_EACH_RECORD_LINE(X) invokes X("<line>") per record line in header order:
 // compute_native_api_hash() folds them after the entries.
 
-#define CONJURE_NATIVE_API_HASH 0x4326739DF9E42F07ull
+#define CONJURE_NATIVE_API_HASH 0xC33573FF1BDE2DD3ull
 #define CONJURE_NATIVE_API_ENTRY_COUNT 153
 #define CONJURE_NATIVE_API_CORE_ENTRY_COUNT 21
-#define CONJURE_NATIVE_API_RECORD_LINE_COUNT 300
+#define CONJURE_NATIVE_API_RECORD_LINE_COUNT 301
 
 // clang-format off
 #define CONJURE_NATIVE_API_FOR_EACH_ENTRY(X) \
@@ -834,6 +834,7 @@
     X("int32_t (*set_active)(const int32_t *slots, int32_t count, int32_t active);") \
     X("int32_t (*dispatch_ui_events)(conjure_ui_event_record *records, int32_t count, const uint8_t *payload, " \
       "int32_t payloadSize);") \
+    X("int32_t (*game_event)(uint8_t event);") \
     X("};") \
     /* end of records */
 // clang-format on
