@@ -196,6 +196,25 @@ TEST_SUITE("editor/asset_resolution") {
         CHECK_FALSE(std::filesystem::exists(test.assets / "box"));
     }
 
+    TEST_CASE("asset.delete - a returning source and sidecar both invalidate missing consent") {
+        resolution_fixture test;
+        const auto path = test.assets / "box/sky.png";
+        const auto meta = test.assets / "box/sky.png.meta";
+        REQUIRE(std::filesystem::remove(path));
+        REQUIRE(std::filesystem::remove(meta));
+        const auto request = test.confirm(test.ask("clear"));
+        SUBCASE("the source returned") {
+            editor_test::write_file_with_folders(path, "new");
+        }
+        SUBCASE("another owner supplied metadata") {
+            editor_test::write_file_with_folders(meta, "new");
+        }
+        CHECK_FALSE(test.editor.send("asset.delete", request).ok);
+        CHECK(test.current() == test.sky);
+        const auto &returned = std::filesystem::exists(path) ? path : meta;
+        CHECK(editor_test::read_text_file(returned) == "new");
+    }
+
     TEST_CASE("asset.delete - clearing a missing record never recreates the missing source") {
         resolution_fixture test;
         const auto path = test.assets / "box/sky.png";

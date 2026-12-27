@@ -108,6 +108,18 @@ namespace conjure::editor::resolving {
         size.disk = saved->bytes;
         CONJURE_TRY_ASSIGN(const auto keeping, context.dispatcher().reserve_undo(invocation, outcome.label, size));
         CONJURE_TRY(exchange(invocation, *saved, false, true));
+        if (saved->closeScene) {
+            // Close only after the journal has retired. A failed write must leave the open scene alone.
+            command_request close = {};
+            close.name = "scene.close";
+            close.args = core::json::object({{"discard", true}});
+            close.clientId = invocation.clientId;
+            const auto closed = context.dispatcher().execute(close);
+            if (!closed.has_value()) {
+                CONJURE_TRY(exchange(invocation, *saved, true, false));
+                return closed.get_error();
+            }
+        }
         release_removed(context, *saved);
         outcome.result.set("closedScene", saved->closeScene);
         outcome.result.set("retained", work.retained.size() > work.moves.paths.size());

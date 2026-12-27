@@ -449,7 +449,8 @@ namespace conjure::editor::ui {
                     kit::open_popup("actions");
                 }
                 bool move = false;
-                        {
+                bool replace = false;
+                {
                     const kit::popup_menu menu("actions", {.anchor = area});
                     if (menu.open()) {
                         if (folder()) {
@@ -545,7 +546,6 @@ namespace conjure::editor::ui {
         std::vector<std::string> users = {};
         bool taken = false;
         bool closesScene = false;
-        bool replace = false;
         reference_choices choices = {};
     };
 

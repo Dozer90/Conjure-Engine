@@ -87,10 +87,14 @@ namespace conjure::editor::resolving {
             if (!moving::valid_name(name.substr(9))) {
                 return invalid_args("Choose a file under Assets.");
             }
-            CONJURE_TRY(core::vfs::move_native_entry_below(root.assets, relative,
-              relative.parent_path() / core::uuid::generate().to_string(), core::vfs::native_move::CHECK));
-            const auto type = core::vfs::native_kind_of(file);
-            if (!type.has_value() && !required && type.get_error().generic_code() == core::error_code::NOT_FOUND) {
+            // CHECK validates the parents and requires a source. A missing primary or .meta is a fact
+            // about this deletion, not permission to skip the route check.
+            const auto checked = core::vfs::move_native_entry_below(root.assets, relative,
+              relative.parent_path() / core::uuid::generate().to_string(), core::vfs::native_move::CHECK);
+            if (!checked.has_value()) {
+                if (required || checked.get_error().generic_code() != core::error_code::NOT_FOUND) {
+                    return checked.get_error();
+                }
                 facts.emplace_back(std::format("missing {}", name));
                 return core::status::success();
             }

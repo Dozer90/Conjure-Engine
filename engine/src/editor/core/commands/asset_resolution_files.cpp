@@ -118,7 +118,7 @@ namespace conjure::editor::resolving {
 
         [[nodiscard]] core::result<void> run_batch(
           command_invocation &invocation, const history &saved, const std::filesystem::path &stage,
-          bool undo, bool first
+          bool undo
         ) {
             auto &context = invocation.context;
             auto &store = context.undo_payloads();
@@ -200,13 +200,6 @@ namespace conjure::editor::resolving {
                     }
                     CONJURE_TRY(apply_live(context, saved, undo));
                     live = true;
-                    if (first && saved.closeScene) {
-                        command_request close = {};
-                        close.name = "scene.close";
-                        close.args = core::json::object({{"discard", true}});
-                        close.clientId = invocation.clientId;
-                        CONJURE_TRY(context.dispatcher().execute(close));
-                    }
                     return core::status::success();
                 },
                 true
@@ -275,7 +268,6 @@ namespace conjure::editor::resolving {
         }
         for (const auto &path : work.removed) {
             const auto name = path.substr(9);
-            CONJURE_TRY(route(saved, name));
             const auto id = database.find_by_path(path);
             if (id && !work.items.contains(id->to_string())) {
                 return changed(path);
@@ -283,10 +275,16 @@ namespace conjure::editor::resolving {
             CONJURE_TRY_ASSIGN(auto record, database.capture_folder(path));
             saved.records.push_back(std::move(record));
             for (const auto &leaf : {name + ".meta", name}) {
-                const auto kind = vfs::native_kind_of(root.assets / native(leaf));
-                if (!kind.has_value() && kind.get_error().generic_code() == core::error_code::NOT_FOUND) {
+                const auto checked = route(saved, leaf);
+                if (!checked.has_value()) {
+                    if (checked.get_error().generic_code() != core::error_code::NOT_FOUND) {
+                        return checked.get_error();
+                    }
                     saved.absent.insert(leaf);
-                } else if (!kind.has_value() || kind.value() != vfs::native_entry_kind::REGULAR_FILE) {
+                    continue;
+                }
+                CONJURE_TRY_ASSIGN(const auto kind, vfs::native_kind_of(root.assets / native(leaf)));
+                if (kind != vfs::native_entry_kind::REGULAR_FILE) {
                     return changed(leaf);
                 } else if (work.folder.empty()) {
                     CONJURE_TRY(select_roots(saved, keep, leaf));
@@ -317,13 +315,19 @@ namespace conjure::editor::resolving {
             return changed(root.projectFile);
         }
         if (!first && !undo) {
+            // A prior close never gives permission to discard a scene opened after Undo.
+            for (const auto &id : saved.ids) {
+                if (context.is_open_scene(id)) {
+                    return changed(context.scene_path());
+                }
+            }
             const auto now = inspect(context, saved.ids, saved.names);
             if (references(now, saved.closeScene ? saved.scene : "") != saved.uses) {
                 return changed(saved.folder.empty() ? *saved.names.begin() : saved.folder);
             }
         }
         for (const auto &name : saved.absent) {
-            const auto state = vfs::native_kind_of(root.assets / native(name));
+            const auto state = route(saved, name);
             if (state.has_value() || state.get_error().generic_code() != core::error_code::NOT_FOUND) {
                 return changed(name);
             }
@@ -340,7 +344,7 @@ namespace conjure::editor::resolving {
         if (!undo) {
             CONJURE_TRY(vfs::create_native_directory(stage));
         }
-        const auto applied = run_batch(invocation, saved, stage, undo, first);
+        const auto applied = run_batch(invocation, saved, stage, undo);
         if (undo == applied.has_value()) {
             duplicating::clean_stage(root.project, stage, false);
         }
