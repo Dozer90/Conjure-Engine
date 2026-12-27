@@ -50,6 +50,7 @@ class CONJURE_API project
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>private</td><td><code class="signature">mDescription</code></td><td><code class="signature"><a href="project-description.html">project_description</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Inherited<wbr>Window<wbr>Title</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr>std::<wbr>string&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Root<wbr>Directory</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
@@ -88,6 +89,12 @@ class CONJURE_API project
 <div class="function-declaration" id="function-file-path-1"><pre><code>[[<span class="na">nodiscard</span>]] std::filesystem::path file_path() <span class="k">const</span>;</code></pre></div>
 
 <p>&lt;root&gt;/project.json.</p>
+
+#### `game_name` {#function-game-name}
+
+<div class="function-declaration" id="function-game-name-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;game_name() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The game&#x27;s display name, before any adjustments to make a filename.</p>
 
 #### `load` {#function-load}
 
@@ -131,7 +138,13 @@ class CONJURE_API project
 
 <div class="function-declaration" id="function-to-json-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/json/document/json-document.html">core::json::document</a> to_json() <span class="k">const</span>;</code></pre></div>
 
-<p>The document <code><a href="#function-save-1">save</a>()</code> writes: every section in schema order, &quot;<code>fixed_hz</code>&quot; instead of the delta, unknown keys inside &quot;extensions&quot;. &quot;physics&quot; and &quot;rendering&quot; are the raw sections the file had (<code>physicsSection</code>, <code>renderingSection</code>) with the engine&#x27;s own keys written over them, so keys the engine does not read, <code>rendering.defaults</code> among them, are kept as they were; a legacy <code>rendering.anti_aliasing</code> is written as <code>rendering.defaults.anti_aliasing</code>, dropped when <code>rendering.defaults.anti_aliasing</code> is already there, and kept beside a <code>rendering.defaults</code> that is present and not an object (<code>renderingSection</code>). Logs nothing.</p>
+<p>The document <code><a href="#function-save-1">save</a>()</code> writes: an inherited window title stays omitted. Every section in schema order, &quot;<code>fixed_hz</code>&quot; instead of the delta, unknown keys inside &quot;extensions&quot;. &quot;physics&quot; and &quot;rendering&quot; are the raw sections the file had (<code>physicsSection</code>, <code>renderingSection</code>) with the engine&#x27;s own keys written over them, so keys the engine does not read, <code>rendering.defaults</code> among them, are kept as they were; a legacy <code>rendering.anti_aliasing</code> is written as <code>rendering.defaults.anti_aliasing</code>, dropped when <code>rendering.defaults.anti_aliasing</code> is already there, and kept beside a <code>rendering.defaults</code> that is present and not an object (<code>renderingSection</code>). Logs nothing.</p>
+
+### Private
+
+#### `inherits_window_title` {#function-inherits-window-title}
+
+<div class="function-declaration" id="function-inherits-window-title-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> inherits_window_title() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 ## Operator Overloads
 

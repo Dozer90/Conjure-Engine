@@ -78,6 +78,13 @@ The checks of a start that <code>project::startup_problems()</code> makes, in it
 
 <p>The asset path the engine loads a startup scene from: a scheme-qualified path as <code>generic_path_text()</code> spells it, anything else lexically normal and relative to the assets root (&quot;levels/main.scene.json&quot; and &quot;/levels/main.scene.json&quot; both give &quot;assets://levels/main.scene.json&quot;).</p>
 
+#### `game_file_stem` {#function-game-file-stem}
+
+<div class="function-declaration" id="function-game-file-stem-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string game_file_stem(
+    std::string_view name);</code></pre></div>
+
+<p>One portable filename stem for the game, in UTF-8. Two display names can give the same stem.</p>
+
 #### `ui_text_fields` {#function-ui-text-fields}
 
 <div class="function-declaration" id="function-ui-text-fields-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::span&lt;<span class="k">const</span> <a href="project/ui-text-field.html">ui_text_field</a>&gt; ui_text_fields() <span class="k">noexcept</span>;</code></pre></div>
