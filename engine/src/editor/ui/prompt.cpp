@@ -141,9 +141,8 @@ namespace conjure::editor::ui {
             const auto &tokens = kit.tokens();
             const auto id = text.text();
             kit::widget_scope scope("text", area, kit::detail::frame_options(kit::widget_kind::LABEL));
-            scope.describe(
-              kit::colour_token::CLEAR, kit::colour_token::CLEAR, kit::colour_token::BODY_TEXT, kit::type_role::BODY
-            );
+            const auto colour = text.empty() ? kit::colour_token::BODY_TEXT : text.pieces().front().colour;
+            scope.describe(kit::colour_token::CLEAR, kit::colour_token::CLEAR, colour, kit::type_role::BODY);
             kit.record().append_text(scope.record_index(), id);
             if (!scope.visible() || scope.paint().draw_list() == nullptr) {
                 return;
