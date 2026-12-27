@@ -18,6 +18,7 @@
     #include "conjure/physics/physics_world.h"
 #endif
 
+#include <filesystem>
 #include <format>
 #include <string>
 
@@ -132,7 +133,8 @@ TEST_SUITE("editor/project_lists") {
             const auto file = root / "project.json";
             const auto before = editor_test::read_text_file(file);
             const auto cursor = editor.context().undo().cursor();
-            auto locked = core::file_lock::try_acquire(root / "project.json.lock", core::file_lock_open::CREATE);
+            const auto path = root / ".conjure" / "project.json.lock";
+            auto locked = core::file_lock::try_acquire(path, core::file_lock_open::CREATE);
             CONJURE_REQUIRE_OK(locked);
             REQUIRE(locked.value().held());
             const auto args = std::string_view(command) == "project.set_settings"
@@ -143,6 +145,7 @@ TEST_SUITE("editor/project_lists") {
             locked.value().release();
             (void)editor.ok(command, args);
             CHECK(editor_test::read_text_file(file) != before);
+            CHECK_FALSE(std::filesystem::exists(root / "project.json.lock"));
         }
     }
 

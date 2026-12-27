@@ -1194,8 +1194,16 @@ namespace conjure::editor::support {
     }
 
     core::result<core::file_lock> lock_project_settings(const std::filesystem::path &root) {
-        // Never unlink an existing sibling. The OS releases the lock even on an unclean shutdown.
-        const auto path = root / "project.json.lock";
+        // Keep the persistent lock beside the other editor state. It must not become project content after
+        // Undo or a refused save. Never unlink an existing file, even after an unclean shutdown.
+        const auto folder = root / ".conjure";
+        std::error_code error = {};
+        std::filesystem::create_directory(core::native_path(folder), error);
+        const auto directory = core::vfs::native_kind_of(folder);
+        if (error || !directory.has_value() || directory.value() != core::vfs::native_entry_kind::DIRECTORY) {
+            return io_error("Cannot lock project.json. Check the project's .conjure folder.");
+        }
+        const auto path = folder / "project.json.lock";
         const auto kind = core::vfs::native_kind_of(path);
         if (kind.has_value() && kind.value() != core::vfs::native_entry_kind::REGULAR_FILE) {
             return io_error("Cannot lock project.json. The lock path is not a regular file.");
