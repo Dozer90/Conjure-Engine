@@ -800,6 +800,41 @@ TEST_SUITE("engine/export") {
         CHECK(result.frames == 1);
     }
 
+    TEST_CASE("startup_check - a scanner hold and game inactivity have separate deadlines and explanations") {
+        startup_watch watch = {};
+        watch.held(4.0);
+        watch.held(25.0);
+        CHECK_FALSE(watch.expired(33.9));
+        CHECK(watch.expired(34.0));
+        const auto held = watch.timeout();
+        CHECK(held.is(core::error_code::TIMEOUT));
+        CHECK(held.message().find("security scan") != std::string::npos);
+        CHECK(held.message().find("no progress") == std::string::npos);
+
+        // A successful launch after 25 seconds of waiting still has the full time to boot.
+        startup_watch released = {};
+        released.held(0.0);
+        released.launched(25.0);
+        CHECK_FALSE(released.expired(54.9));
+        CHECK(released.expired(55.0));
+        const auto idle = released.timeout();
+        CHECK(idle.is(core::error_code::TIMEOUT));
+        CHECK(idle.message().find("no progress") != std::string::npos);
+        CHECK(idle.message().find("security scan") == std::string::npos);
+    }
+
+    TEST_CASE("startup_check - a crash names the exit code unless the runtime reported a cause") {
+        CHECK(startup_failure("warning: missing texture\n", -9) == "The game exited with code -9.");
+        const std::string tail(4096, 'x');
+        CHECK(startup_failure(tail, 5) == "The game exited with code 5.");
+        CHECK(startup_failure("note: conjure_runtime: not the cause\n", 2) == "The game exited with code 2.");
+        CHECK(startup_failure("warning\r\nconjure_runtime: scene missing\r\ntrace", 2)
+          == "conjure_runtime: scene missing");
+        CHECK(startup_failure("conjure_runtime: failed\n", 1) == "conjure_runtime: failed");
+        CHECK(startup_failure("conjure_runtime: failed\ntrace conjure_runtime: earlier\n", 1)
+          == "conjure_runtime: failed");
+    }
+
     TEST_CASE("startup_check - exit zero still needs a final report for this scene and script setting") {
         startup_watch watch = {};
         export_startup_check result = {};

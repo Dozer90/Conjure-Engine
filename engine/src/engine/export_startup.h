@@ -2,6 +2,7 @@
 
 #include "conjure/engine/export.h"
 
+#include "conjure/core/error.h"
 #include "conjure/core/jobs/dedicated_thread.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/process.h"
@@ -13,14 +14,21 @@
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <string_view>
 
 namespace conjure::engine {
+
+    [[nodiscard]] std::string startup_failure(std::string_view text, i32 code);
 
     // A fresh report file belongs to this one attempt. Only new milestones buy time.
     struct startup_watch {
         u64 progress = 0;
         f64 last = 0.0;
+        bool waitingForFile = false;
 
+        void held(f64 seconds) noexcept;
+        void launched(f64 seconds) noexcept;
+        [[nodiscard]] core::error timeout() const;
         void observe(core::json::value update, f64 seconds, export_startup_check &check);
         [[nodiscard]] bool expired(f64 seconds) const noexcept;
         [[nodiscard]] bool confirms(core::json::value report, bool scene, bool scripts) const;

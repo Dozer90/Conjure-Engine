@@ -76,18 +76,46 @@ namespace {
             tail.erase(0, tail.size() - MAX_BYTES);
         }
     }
+}
 
-    [[nodiscard]] std::string startup_failure(std::string_view text, i32 code) {
-        const auto marker = text.rfind("conjure_runtime: ");
-        if (marker != std::string_view::npos) {
-            text.remove_prefix(marker);
+std::string conjure::engine::startup_failure(std::string_view text, i32 code) {
+    // A crash can leave only unrelated warnings or the tail of a line in the error pipe.
+    constexpr std::string_view PREFIX = "conjure_runtime: ";
+    while (!text.empty()) {
+        const auto end = text.find_last_of("\r\n");
+        const auto line = end == std::string_view::npos ? text : text.substr(end + 1);
+        if (line.starts_with(PREFIX) && line.size() > PREFIX.size() && core::str::is_valid_utf8(line)) {
+            return std::string(line);
         }
-        text = text.substr(0, text.find_first_of("\r\n"));
-        if (text.empty() || !core::str::is_valid_utf8(text)) {
-            return std::format("The game exited with code {}.", code);
+        if (end == std::string_view::npos) {
+            break;
         }
-        return std::string(text);
+        text = text.substr(0, end);
     }
+    return std::format("The game exited with code {}.", code);
+}
+
+void startup_watch::held(f64 seconds) noexcept {
+    if (!waitingForFile) {
+        waitingForFile = true;
+        last = seconds;
+    }
+}
+
+void startup_watch::launched(f64 seconds) noexcept {
+    waitingForFile = false;
+    last = seconds;
+}
+
+core::error startup_watch::timeout() const {
+    if (waitingForFile) {
+        return core::error(
+          core::error_code::TIMEOUT,
+          "The game could not start within 30 seconds because another program, often a security scan, "
+          "is using its file."
+        );
+    }
+    return core::error(core::error_code::TIMEOUT, "The game made no progress for 30 seconds.");
 }
 
 void startup_watch::observe(core::json::value update, f64 seconds, export_startup_check &check) {
@@ -255,12 +283,14 @@ core::status export_startup::launch(std::stop_token stop, const std::filesystem:
     core::steady_clock clock = {};
     const core::stopwatch elapsed = {};
     startup_watch watch = {};
-    desc.cancelLaunch = [&]() { return stop.stop_requested() || watch.expired(elapsed.elapsed_seconds()); };
+    desc.cancelLaunch = [&]() {
+        return stop.stop_requested() || (watch.waitingForFile && watch.expired(elapsed.elapsed_seconds()));
+    };
     const auto stopped = [&]() -> core::status {
         if (stop.stop_requested()) {
             return core::error(core::error_code::CANCELLED, "The startup check was cancelled.");
         }
-        return core::error(core::error_code::TIMEOUT, "The game made no progress for 30 seconds.");
+        return watch.timeout();
     };
     std::optional<core::process> player = {};
     while (!player) {
@@ -276,6 +306,7 @@ core::status export_startup::launch(std::stop_token stop, const std::filesystem:
             auto started = core::process::start(desc);
             if (started.has_value()) {
                 player.emplace(std::move(started).value());
+                watch.launched(elapsed.elapsed_seconds());
                 break;
             }
             if (desc.cancelLaunch()) {
@@ -285,13 +316,14 @@ core::status export_startup::launch(std::stop_token stop, const std::filesystem:
                 return started.get_error();
             }
         }
+        watch.held(elapsed.elapsed_seconds());
         mWaiting.store(true);
         clock.sleep_until(clock.now_seconds() + 0.10);
     }
     mWaiting.store(false);
     std::string diagnostic = {};
     while (player->is_running()) {
-        if (desc.cancelLaunch()) {
+        if (stop.stop_requested() || watch.expired(elapsed.elapsed_seconds())) {
             player->kill();
             CONJURE_TRY(player->wait());
             return stopped();
