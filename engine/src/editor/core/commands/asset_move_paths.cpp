@@ -100,6 +100,9 @@ namespace conjure::editor::moving {
             }
             const auto decoded = decode_uri(uri);
             const auto resource = paths::normalize(paths::join(paths::parent(owner), decoded));
+            if (plan.observe) {
+                plan.observe(resource, {});
+            }
             const auto next = side_destination(plan, resource);
             const auto moved = destination(plan, owner);
             if (paths::normalize(paths::join(paths::parent(moved), decoded)) == next) {
@@ -200,6 +203,9 @@ namespace conjure::editor::moving {
             const auto update = [&](std::string_view pointer, bool uri = false) -> core::result<void> {
                 const auto old = root.at_pointer(pointer).as_string();
                 if (!old.empty()) {
+                    if (plan.observe && !uri) {
+                        plan.observe(old, pointer);
+                    }
                     const auto value = uri ? uri_after_move(plan, name, old) : translate(plan, old);
                     if (value != old) {
                         if (!next.set_pointer(pointer, value)) {
@@ -407,6 +413,9 @@ namespace conjure::editor::moving {
                         }
                     }
                 }
+                if (plan.observe && !path.empty() && path_call(prefix)) {
+                    plan.observe(path, {});
+                }
                 const auto next = path.empty() || !path_call(prefix) ? path : translate(plan, path);
                 if (next != path) {
                     const auto tail = skip_trivia(source, i);
@@ -520,6 +529,14 @@ namespace conjure::editor::moving {
     std::string destination(const changes &plan, std::string_view relative) {
         const auto found = plan.names.find(std::string(relative));
         return found == plan.names.end() ? std::string(relative) : found->second;
+    }
+
+    void visit_paths(changes &plan, const std::string &name, const std::string &source) {
+        if (core::str::iends_with(name, ".cs")) {
+            inspect_script(plan, name, source, {});
+        } else {
+            (void) patch_document(plan, name, source);
+        }
     }
 
     core::result<void> gather_references(editor_context &context, changes &plan) {

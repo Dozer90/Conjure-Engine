@@ -317,7 +317,9 @@ namespace conjure::editor::moving {
 
     core::result<std::string> read_document(const location &root, std::string_view name) {
         if (!name.empty()) {
-            if (!valid_name(name) || (!editable(name) && !core::str::iends_with(name, ".cs"))) {
+            if (!valid_name(name) || (!editable(name) && !core::str::iends_with(name, ".cs") &&
+                !core::str::iends_with(name, ".scene.json") && !core::str::iends_with(name, ".prefab.json") &&
+                !core::str::iends_with(name, ".cmat"))) {
                 return changed(name);
             }
             const auto relative = native(name);

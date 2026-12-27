@@ -5,6 +5,7 @@
 
 #include "conjure/core/containers/flat_hash_map.h"
 
+#include <functional>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -42,6 +43,8 @@ namespace conjure::editor::moving {
         std::vector<replacement> documents = {};
         // Scripts whose literal paths can follow the move. They join the documents only when asked for.
         std::vector<replacement> scripts = {};
+        // Optional reader of the same literal paths as Move. A side file is relative to its document.
+        std::function<void(std::string_view, std::string_view)> observe = {};
         usize scriptPaths = 0;
         bool updateScripts = false;
         std::vector<std::string> warnings = {};
@@ -54,6 +57,7 @@ namespace conjure::editor::moving {
     [[nodiscard]] std::string stem(const assets::asset_database &database, std::string_view name);
     [[nodiscard]] std::string destination(const changes &plan, std::string_view relative);
     [[nodiscard]] core::result<void> gather_references(editor_context &context, changes &plan);
+    void visit_paths(changes &plan, const std::string &name, const std::string &source);
     void keep_move(command_inverse &inverse, std::shared_ptr<history> saved);
     [[nodiscard]] core::result<command_outcome> move_assets(
       command_invocation &invocation,

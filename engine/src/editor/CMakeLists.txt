@@ -186,6 +186,8 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/commands/asset_duplicate_plan.cpp
     core/commands/asset_move.cpp
     core/commands/asset_move.h
+    core/commands/asset_usage.cpp
+    core/commands/asset_usage.h
     core/commands/asset_move_paths.cpp
     core/commands/commands_asset.cpp
     core/commands/material_edit.cpp

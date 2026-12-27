@@ -1,0 +1,345 @@
+#include "editor/core/commands/asset_usage.h"
+
+#include "editor/core/commands/asset_move.h"
+#include "editor/core/component_access.h"
+#include "editor/core/script_source.h"
+#include "conjure/editor/editor_context.h"
+
+#include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_type_registry.h"
+#include "conjure/core/hash.h"
+#include "conjure/core/string_utils.h"
+#include "conjure/core/vfs/path_utils.h"
+#include "conjure/ecs/serialization.h"
+#include "conjure/engine/project.h"
+#include "conjure/scene/scene_serializer.h"
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/script_class_registry.h"
+    #include "conjure/scripting/script_runtime.h"
+#endif
+
+#include <algorithm>
+#include <format>
+#include <utility>
+
+namespace conjure::editor::resolving {
+
+    namespace {
+
+        constexpr std::string_view SCRIPT_TYPE = "conjure.scripting.script_component";
+        constexpr std::string_view UNVERIFIED = "The field type is unknown. Keep this file or move it safely.";
+
+        [[nodiscard]] std::string token(std::string_view name) {
+            return core::str::replace_all(core::str::replace_all(name, "~", "~0"), "/", "~1");
+        }
+
+        struct reader {
+            editor_context &context;
+            inventory items = {};
+            std::map<std::string, std::string, std::less<>> keys = {};
+            std::multimap<u64, std::string> classes = {};
+            site here = {};
+
+            void add(item &asset, const std::string &pointer, storage kind, std::string_view reason = {}) const {
+                auto &entry = asset.sites.emplace_back(here);
+                entry.pointer = pointer;
+                entry.kind = kind;
+                entry.reason = reason;
+            }
+
+            void scalar(const core::json::value &value, const std::string &pointer, storage kind) {
+                const auto id = core::uuid::parse(value.as_string());
+                if (!id || id->is_null()) {
+                    return;
+                }
+                const auto found = items.find(id->to_string());
+                if (found != items.end()) {
+                    add(found->second, pointer, kind, kind == storage::UNCERTAIN ? UNVERIFIED : std::string_view{});
+                }
+            }
+
+            void script(const core::json::value &value, const std::string &prefix, bool editable) {
+                const auto hash = value["hash"].as_u64(core::hash::fnv1a64(value["class"].as_string()));
+                const auto [first, last] = classes.equal_range(hash);
+                for (auto it = first; it != last; ++it) {
+                    add(items.at(it->second), prefix, storage::UNCERTAIN,
+                      "Deleting the class would leave a Missing Script.");
+                }
+                const auto entities = value["entityFields"];
+                for (const auto member : value["fields"].members()) {
+                    if (std::any_of(entities.begin(), entities.end(), [&](const auto field) {
+                        return field.as_string() == member.key;
+                    })) {
+                        continue;
+                    }
+                    auto kind = storage::UNCERTAIN;
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+                    const auto *runtime = context.scripting();
+                    const auto *schema = runtime ? runtime->classes().find(hash) : nullptr;
+                    if (const auto *field = schema ? schema->find_field(member.key) : nullptr) {
+                        using type = scripting::script_field_kind;
+                        if (field->kind != type::ASSET &&
+                            !(field->kind == type::LIST && field->elementKind == type::ASSET)) {
+                            continue;
+                        }
+                        if (editable) {
+                            kind = storage::SCRIPT;
+                        }
+                    }
+#else
+                    (void) editable;
+#endif
+                    const auto pointer = prefix + "/fields/" + token(member.key);
+                    if (member.item.is_array()) {
+                        usize index = 0;
+                        for (const auto element : member.item) {
+                            scalar(element, std::format("{}/{}", pointer, index++), kind);
+                        }
+                    } else {
+                        scalar(member.item, pointer, kind);
+                    }
+                }
+            }
+
+            void reflected(
+              const core::json::value &value, const core::reflect::type_info &type, const std::string &prefix
+            ) {
+                using kind = core::reflect::field_kind;
+                for (const auto &field : type.fields) {
+                    const auto child = value[field.name];
+                    if (!child.is_valid()) {
+                        continue;
+                    }
+                    const auto fieldPath = prefix + "/" + token(field.name);
+                    const auto read = [&](const core::json::value &element, const std::string &path) {
+                        if (field.value_kind() == kind::ASSET_REF) {
+                            scalar(element, path, storage::ASSET);
+                        } else if (field.value_kind() == kind::STRUCT && field.structType != nullptr) {
+                            reflected(element, *field.structType, path);
+                        }
+                    };
+                    if (field.kind == kind::ARRAY) {
+                        for (u32 index = 0; index < field.arrayCount; ++index) {
+                            read(child[index], std::format("{}/{}", fieldPath, index));
+                        }
+                    } else {
+                        read(child, fieldPath);
+                    }
+                }
+            }
+
+            void component(std::string_view name, const core::json::value &value, const std::string &prefix) {
+                if (name == SCRIPT_TYPE) {
+                    usize index = 0;
+                    for (const auto entry : value["scripts"]) {
+                        script(entry, std::format("{}/scripts/{}", prefix, index++), true);
+                    }
+                    return;
+                }
+                const auto &registry = context.components();
+                const auto id = registry.find(core::string_id(name));
+                if (id.is_valid()) {
+                    if (const auto *type = access::reflection_of(registry, id)) {
+                        reflected(value, *type, prefix);
+                    }
+                }
+            }
+
+            void document(const std::string &name, const std::string &source) {
+                here.stamp = core::hash::fnv1a64(source);
+                if (name.empty() || moving::editable(name) || core::str::iends_with(name, ".cs")) {
+                    moving::changes probe = {};
+                    probe.root.projectFile = context.project()->file_name();
+                    probe.observe = [&](std::string_view path, std::string_view pointer) {
+                        if (path.starts_with("assets://")) {
+                            path.remove_prefix(9);
+                        }
+                        const auto found = keys.find("assets://" + core::vfs::path_utils::normalize(path));
+                        if (found != keys.end()) {
+                            const bool known = !pointer.empty();
+                            add(items.at(found->second), std::string(pointer),
+                              known ? storage::PATH : storage::UNCERTAIN,
+                              known ? "" : "A source file needs this path. Keep it or move it safely.");
+                        }
+                    };
+                    moving::visit_paths(probe, name, source);
+                    return;
+                }
+                std::string_view json = source;
+                if (json.starts_with("\xEF\xBB\xBF")) {
+                    json.remove_prefix(3);
+                }
+                const auto parsed = core::json::document::parse(json);
+                if (!parsed.has_value()) {
+                    return;
+                }
+                const auto root = parsed.value().root();
+                if (core::str::iends_with(name, ".cmat")) {
+                    for (const auto *slot : {"baseColour", "metallicRoughness", "normal", "occlusion", "emissive"}) {
+                        scalar(root["textures"][slot], std::string("/textures/") + slot, storage::ASSET);
+                    }
+                    return;
+                }
+                usize index = 0;
+                for (const auto entity : root["archive"]["entities"]) {
+                    const auto prefix = std::format("/archive/entities/{}/components/", index++);
+                    for (const auto member : entity["components"].members()) {
+                        component(member.key, member.item, prefix + token(member.key));
+                    }
+                }
+            }
+
+            void live() {
+                const auto &scene = context.scene();
+                std::vector<ecs::entity> entities = {};
+                scene::scene_serializer::collect_hierarchy_order(scene, entities);
+                const auto unresolved = context.components().find(core::string_id(ecs::UNRESOLVED_COMPONENTS_NAME));
+                here = {.owner = context.scene_path().empty() ? std::string(scene.name()) :
+                  std::string(context.scene_path())};
+                for (const auto entity : entities) {
+                    here.entity = scene.guid_of(entity).value_or(core::uuid::null()).to_string();
+                    if (unresolved.is_valid()) {
+                        const auto *unknown = static_cast<const ecs::unresolved_components *>(
+                          scene.world().get_raw(entity, unresolved)
+                        );
+                        if (unknown != nullptr) {
+                            for (const auto &entry : unknown->entries) {
+                                if (entry.name == SCRIPT_TYPE) {
+                                    const auto parsed = core::json::document::parse(entry.json);
+                                    if (parsed.has_value()) {
+                                        for (const auto saved : parsed.value().root()["scripts"]) {
+                                            script(saved, "", false);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    for (const auto id : access::components_of(scene.world(), entity)) {
+                        const auto &info = context.components().info(id);
+                        const auto name = access::component_name(context.components(), id);
+                        if (info.assetRefFieldOffsets.empty() && name != SCRIPT_TYPE) {
+                            continue;
+                        }
+                        const auto json = access::read_component(scene, entity, id);
+                        if (json.has_value()) {
+                            here.component = name;
+                            here.stamp = core::hash::fnv1a64(json.value().to_string());
+                            component(name, json.value().root(), "");
+                        }
+                    }
+                }
+            }
+        };
+
+    }   // namespace
+
+    inventory inspect(
+      editor_context &context, std::span<const assets::asset_id> ids, const std::set<std::string> &files
+    ) {
+        reader scan{context};
+        const auto &database = *context.asset_database();
+        const auto &project = *context.project();
+        const moving::location root{project.root_directory(), project.assets_directory(), project.file_name()};
+        for (const auto &id : ids) {
+            const auto record = database.find(id);
+            if (!record || database.mounts()[record->mountIndex].name != "assets") {
+                continue;
+            }
+            const auto key = id.to_string();
+            const auto path = "assets://" + record->relativePath;
+            const auto *type = database.types().find(record->type);
+            auto &entry = scan.items[key];
+            entry.key = key;
+            entry.path = path;
+            entry.type = type ? type->name : "";
+            entry.part = record->subPath;
+            entry.missing = record->status == assets::asset_record_status::MISSING_SOURCE;
+            scan.keys[database.asset_path_of(id).value_or(path)] = key;
+        }
+        for (const auto &path : files) {
+            if (!scan.keys.contains(path) && !core::str::iends_with(path, ".meta")) {
+                scan.keys[path] = path;
+                scan.items[path] = {.key = path, .path = path};
+            }
+        }
+        if (scan.items.empty()) {
+            return {};
+        }
+        for (auto &[key, entry] : scan.items) {
+            if (!entry.part.empty()) {
+                continue;
+            }
+            if (core::str::iends_with(entry.path, ".cs")) {
+                const auto text = moving::read_document(root, std::string_view(entry.path).substr(9));
+                if (text.has_value()) {
+                    for (const auto &type : csharp::read_source(text.value()).classes) {
+                        if (!type.isFileLocal) {
+                            scan.classes.emplace(core::hash::fnv1a64(type.fullName), key);
+                        }
+                    }
+                }
+            }
+            for (const auto &owner : database.owners_of_side_file(entry.path)) {
+                if (const auto path = database.asset_path_of(owner)) {
+                    scan.here = {.owner = *path};
+                    scan.add(entry, "", storage::UNCERTAIN, "Another source file needs this file.");
+                }
+            }
+        }
+        const auto projectText = moving::read_document(root, "");
+        if (projectText.has_value()) {
+            scan.here = {.owner = project.file_name()};
+            scan.document("", projectText.value());
+        }
+        for (const auto &record : database.records()) {
+            const auto &name = record.relativePath;
+            if (database.mounts()[record.mountIndex].name != "assets") {
+                continue;
+            }
+            scan.here = {.owner = "assets://" + name};
+            if (!record.is_sub_asset() && (core::str::iends_with(name, ".scene.json") ||
+                core::str::iends_with(name, ".prefab.json") || core::str::iends_with(name, ".cmat") ||
+                core::str::iends_with(name, ".cs") || moving::editable(name))) {
+                const auto text = moving::read_document(root, name);
+                if (text.has_value()) {
+                    scan.document(name, text.value());
+                }
+            }
+            for (const auto &id : database.dependencies_of(record.id)) {
+                const auto found = scan.items.find(id.to_string());
+                if (found != scan.items.end() && !std::ranges::any_of(found->second.sites, [&](const site &use) {
+                    return use.owner == scan.here.owner;
+                })) {
+                    scan.add(found->second, "", storage::UNCERTAIN, "The importer needs this file.");
+                }
+            }
+        }
+        if (context.has_scene()) {
+            scan.live();
+        }
+        return std::move(scan.items);
+    }
+
+    core::json::document broken_users(const inventory &items) {
+        std::set<std::string> removed = {};
+        std::set<std::string> users = {};
+        for (const auto &[key, entry] : items) {
+            removed.insert(entry.path);
+        }
+        for (const auto &[key, entry] : items) {
+            for (const auto &use : entry.sites) {
+                if (!removed.contains(use.owner)) {
+                    users.insert(use.owner);
+                }
+            }
+        }
+        auto answer = core::json::document::array();
+        for (const auto &user : users) {
+            answer.push_back(user);
+        }
+        return answer;
+    }
+
+}   // namespace conjure::editor::resolving

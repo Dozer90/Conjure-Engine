@@ -9,6 +9,7 @@
 #include "editor/core/commands/asset_duplicate.h"
 #include "editor/core/commands/asset_move.h"
 #include "editor/core/commands/asset_undo_files.h"
+#include "editor/core/commands/asset_usage.h"
 #include "editor/core/import_facts.h"
 #include "editor/core/import_help.h"
 #include "editor/core/script_source.h"
@@ -74,6 +75,7 @@
 #include <memory>
 #include <optional>
 #include <semaphore>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -3294,6 +3296,8 @@ namespace conjure::editor::support {
                   invocation, *database, records, missingIds, selected
                 ));
             }
+            const auto users = invocation.takingBack ? core::json::document::array() :
+              resolving::broken_users(resolving::inspect(context, removedIds));
             const std::string label = group ? std::format("Delete {} assets", targets.size()) :
               std::format("Delete '{}'", targets.front().path);
             const undo_size files = deletion_size(context, *database, targets);
@@ -3439,6 +3443,7 @@ namespace conjure::editor::support {
             if (group) {
                 outcome.result = core::json::object({{"assets", results}, {"count", targets.size()}});
             }
+            outcome.result.set("brokenReferences", users);
             outcome.label = label;
             if (!needs_asset_history(invocation)) {
                 outcome.skipRecording = true;
@@ -3934,6 +3939,12 @@ namespace conjure::editor::support {
                 outcome.replay.reset();
                 outcome.skipRecording = true;
                 return outcome;
+            }
+            if (!invocation.takingBack) {
+                const std::set<std::string> names(listing.files.begin(), listing.files.end());
+                outcome.result.set("brokenReferences", resolving::broken_users(
+                  resolving::inspect(context, uses.removed, names)
+                ));
             }
             if (previous == nullptr && !uses.used.empty() && !bool_or(invocation.args, "force", false)) {
                 invocation.errorDetails = outcome.result;

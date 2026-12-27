@@ -9124,6 +9124,43 @@ TEST_SUITE("editor/commands_asset_prefab") {
         }
     }
 
+    TEST_CASE("asset.delete - the legacy result names every direct user without a twenty file limit") {
+        editor_test::headless_editor editor = {};
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "sky.png");
+        const auto image = editor.ok("asset.import", core::json::object({{"source", "sky.png"}}));
+        const std::string id(image.root()["uuid"].as_string());
+        const auto sprite = editor.create_entity("Sky");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", sprite}, {"type", "sprite"}, {"value", core::json::object({{"texture", id}})}
+        }));
+        for (u32 i = 0; i < 21; ++i) {
+            (void) editor.ok("scene.save_as", core::json::object({{"path", std::format("scenes/day{:02}", i)}}));
+        }
+        const auto answer = editor.ok("asset.delete", core::json::object({{"asset", id}}));
+        const auto users = answer.root()["brokenReferences"];
+        REQUIRE(users.size() == 21);
+        for (usize i = 0; i < users.size(); ++i) {
+            CHECK(users[i].as_string() == std::format("assets://scenes/day{:02}.scene.json", i));
+        }
+        (void) editor.ok("history.undo");
+        CHECK(std::filesystem::exists(editor.project_directory() / "assets/sky.png"));
+    }
+
+    TEST_CASE("asset.delete_folder - the legacy result names a dirty scene using a deleted file") {
+        editor_test::headless_editor editor = {};
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "maps/stone.png");
+        const auto image = editor.ok("asset.import", core::json::object({{"source", "maps/stone.png"}}));
+        (void) editor.ok("scene.save");
+        const auto sprite = editor.create_entity("Stone");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", sprite}, {"type", "sprite"}, {"value", core::json::object({{"texture", image.root()["uuid"]}})}
+        }));
+        const auto answer = editor.ok("asset.delete_folder", core::json::object({{"path", "maps"}, {"force", true}}));
+        const auto users = answer.root()["brokenReferences"];
+        REQUIRE(users.size() == 1);
+        CHECK(users[0].as_string() == editor.context().scene_path());
+    }
+
     TEST_CASE("regression - #382 a missing texture reports the full count and the first twenty paths in order") {
         editor_test::headless_editor editor = {};
         auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
