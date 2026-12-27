@@ -523,7 +523,12 @@ namespace conjure::editor::kit {
             return math::vec2(box, box);
         }
         const math::vec2 text = metrics.measure(type_role::BODY, props.label);
-        return math::vec2(box + tokens.px(metric::GAP_CHECK) + text.x, std::max(tokens.px(metric::ROW), text.y));
+        const f32 height = std::max(tokens.px(metric::ROW), text.y);
+        if (props.menuRow) {
+            const f32 width = 2.0f * tokens.px(metric::PAD_CONTROL) + box + tokens.px(metric::GAP_HEADER) + text.x;
+            return math::vec2(std::max(width, (120.0f - 2.0f * POPUP_PADDING) * tokens.scale), height);
+        }
+        return math::vec2(box + tokens.px(metric::GAP_CHECK) + text.x, height);
     }
 
     bool draw(widget_scope &scope, const checkbox_props &props) {
@@ -551,7 +556,8 @@ namespace conjure::editor::kit {
         const bool invalid = has_flag(props.marks, field_mark_flags::INVALID);
         const bool persisted = has_flag(props.marks, field_mark_flags::PERSISTED);
         const f32 size = tokens.px(metric::CHECKBOX);
-        const math::vec2 corner(bounds.min.x, centre_in(bounds.min.y, bounds.height(), size));
+        const f32 insetX = props.menuRow ? tokens.px(metric::PAD_CONTROL) : 0.0f;
+        const math::vec2 corner(bounds.min.x + insetX, centre_in(bounds.min.y, bounds.height(), size));
         const rect box = rect::at(corner, math::vec2(size, size));
 
         // Ticked: the accent fill and edge in its states, the tick in its ink. Clear: a sunken box, the edge faint
@@ -583,7 +589,7 @@ namespace conjure::editor::kit {
         } else if (!disabled && persisted) {
             line = colour_token::PERSIST;
         }
-        const colour_token text = disabled ? colour_token::DISABLED_TEXT : colour_token::BODY_TEXT;
+        const colour_token text = disabled ? colour_token::DISABLED_TEXT : props.labelColour;
 
         const f32 radius = tokens.px(metric::RADIUS_CHECKBOX);
         paint.fill(box, fill, radius);
@@ -604,7 +610,7 @@ namespace conjure::editor::kit {
             paint_mixed_mark(paint, inner, content);
         }
         if (!props.label.empty()) {
-            const f32 start = box.max.x + tokens.px(metric::GAP_CHECK);
+            const f32 start = box.max.x + tokens.px(props.menuRow ? metric::GAP_HEADER : metric::GAP_CHECK);
             paint.text_in(type_role::BODY, rect{math::vec2(start, bounds.min.y), bounds.max}, text, props.label);
         }
         detail::focus_ring(paint, look, box, radius);

@@ -300,6 +300,8 @@ namespace conjure::editor::kit {
         std::string_view name = {};             // the accessible name of a checkbox without a label, recorded and never
                                                 // drawn (a section header's "Enabled")
         field_mark_flags marks = field_mark_flags::NONE;
+        colour_token labelColour = colour_token::BODY_TEXT;
+        bool menuRow = false;                   // inset the box and extend the hit area across a popup row
     };
 
     /// <summary>

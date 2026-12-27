@@ -298,8 +298,13 @@ namespace conjure::editor::ui {
             if (menu.open()) {
                 for (usize index = 0; index < LEVELS.size(); ++index) {
                     const u32 bit = level_bit(LEVELS[index]);
-                    const kit::menu_item_props props = {.label = LEVEL_NAMES[index], .checked = (mLevels & bit) != 0};
-                    if (kit::menu_item(LEVEL_NAMES[index], props)) {
+                    const kit::checkbox_props props = {
+                      .label = LEVEL_NAMES[index],
+                      .checked = (mLevels & bit) != 0,
+                      .labelColour = kit::colours_of(LEVELS[index]).level,
+                      .menuRow = true,
+                    };
+                    if (kit::checkbox(LEVEL_NAMES[index], props)) {
                         mLevels ^= bit;
                         mLevelOverride = false;
                         context.user_settings().consoleLevels = mLevels;

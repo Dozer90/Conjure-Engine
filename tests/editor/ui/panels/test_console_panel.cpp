@@ -418,12 +418,13 @@ TEST_SUITE("editor/ui/panels/console_panel") {
         CHECK(record().text_of(*level).starts_with("Levels"));
         editor.context().set_keeps_column_widths(true);
         choose(editor, panel, scope, level->id);
-        const auto rows = items_of(kit::widget_kind::MENU_ITEM);
-        REQUIRE(rows.size() == 6);
+        const auto rows = items_of(kit::widget_kind::CHECKBOX);
+        REQUIRE(rows.size() == 8);  // Six levels, Group duplicates, and Auto-scroll.
         const std::array<std::string_view, 6> names = {"Trace", "Debug", "Info", "Warning", "Error", "Fatal"};
         for (usize index = 0; index < names.size(); ++index) {
             CAPTURE(index);
             CHECK(record().text_of(rows[index]) == names[index]);
+            CHECK((rows[index].fill == kit::colour_token::SUNKEN) == (index < 2));
         }
         // Trace and Debug start off. Turning off Error leaves Info and Warning alone.
         CHECK(editor.context().user_settings().consoleLevels == 0b111100u);
@@ -433,9 +434,9 @@ TEST_SUITE("editor/ui/panels/console_panel") {
         CHECK(record().text_of(*record().find(console_panel::LEVEL_KEY)).starts_with("Levels"));
         CHECK(load_user_settings(editor.user_config_directory()).settings.consoleLevels == 0b101100u);
         console.push(core::log_level::TRACE, "test", "trace");
-        choose(editor, panel, scope, id_of(console_panel::LEVEL_KEY));
-        const auto again = items_of(kit::widget_kind::MENU_ITEM);
-        REQUIRE(again.size() == 6);
+        const auto again = items_of(kit::widget_kind::CHECKBOX);
+        REQUIRE(again.size() == 8);
+        CHECK(again[4].fill == kit::colour_token::SUNKEN);
         choose(editor, panel, scope, again[0].id);
         CHECK(panel.min_level() == core::log_level::TRACE);
         CHECK(panel.lines_listed() == 2);
@@ -444,6 +445,44 @@ TEST_SUITE("editor/ui/panels/console_panel") {
         REQUIRE(lines.size() == 2);
         CHECK(record().text_of(lines[0]).ends_with("info"));
         CHECK(record().text_of(lines[1]).ends_with("trace"));
+    }
+
+    TEST_CASE("console_panel - #276 Levels paints each label in its log colour and stays up on mouse clicks") {
+        editor_test::headless_editor editor = {};
+        console_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        testing::temp_directory fonts;
+        uiKit.load_fonts(fonts.path());
+        frames(editor, panel, scope, 3);
+        choose(editor, panel, scope, id_of(console_panel::LEVEL_KEY));
+        using colour = kit::colour_token;
+        const std::array tones = {colour::MUTED, colour::MUTED, colour::ACCENT, colour::PLAY, colour::ERR, colour::ERR};
+        const auto rows = items_of(kit::widget_kind::CHECKBOX);
+        REQUIRE(rows.size() == 8);
+        const auto &stack = ImGui::GetCurrentContext()->OpenPopupStack;
+        REQUIRE(stack.Size == 1);
+        const auto *popup = stack.back().Window;
+        REQUIRE(popup != nullptr);
+        const auto &tokens = uiKit.kit().tokens();
+        for (usize i = 0; i < tones.size(); ++i) {
+            CAPTURE(i);
+            auto label = rows[i].bounds;
+            label.min.x += tokens.px(kit::metric::PAD_CONTROL) + tokens.px(kit::metric::CHECKBOX);
+            CHECK_FALSE(editor_test::drawn_in(popup, tokens.colour(tones[i]), label).empty());
+        }
+        for (const usize i : {0u, 1u, 2u}) {
+            const auto hit = rows[i].bounds.centre();
+            scope.set_mouse(hit, false);
+            draw(editor, panel, scope);
+            scope.set_mouse(hit, true);
+            draw(editor, panel, scope);
+            scope.set_mouse(hit, false);
+            frames(editor, panel, scope, 2);
+            REQUIRE(stack.Size == 1);
+            REQUIRE(items_of(kit::widget_kind::CHECKBOX).size() == 8);
+        }
+        CHECK(editor.context().user_settings().consoleLevels == 0b111011u);
     }
 
     TEST_CASE("console_panel - the category filter lists the matching categories' lines, applied as it is typed") {
@@ -754,7 +793,7 @@ TEST_SUITE("editor/ui/panels/console_panel") {
         frames(editor, panel, scope, 2);
         // The level list open over the strip.
         choose(editor, panel, scope, id_of(console_panel::LEVEL_KEY));
-        REQUIRE(items_of(kit::widget_kind::MENU_ITEM).size() == 6);
+        REQUIRE(items_of(kit::widget_kind::CHECKBOX).size() == 8);
         kit_test::kit_probe_scope probe;
         for (const std::string_view name : kit_test::builtin_theme_names()) {
             editor.context().user_settings().activeTheme = std::string(name);
