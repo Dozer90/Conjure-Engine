@@ -5,6 +5,7 @@
 #include "conjure/core/types.h"
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <stop_token>
 #include <string>
@@ -106,6 +107,18 @@ namespace conjure::core {
         /// process::MAX_TIMEOUT_SECONDS are clamped.
         /// </summary>
         f64 timeoutSeconds = 0;
+
+        /// <summary>
+        /// Require a private job or process group. Stop its remaining members on normal exit too,
+        /// and bound the final drain even if a detached writer keeps a pipe open.
+        /// </summary>
+        bool superviseTree = false;
+
+        /// <summary>
+        /// Optional launch guard called synchronously by start(). True refuses launch with CANCELLED.
+        /// Windows checks again while the new process is still suspended.
+        /// </summary>
+        std::function<bool()> cancelLaunch = {};
     };
 
     /// <summary>

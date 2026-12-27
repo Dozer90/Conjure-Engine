@@ -366,6 +366,7 @@ namespace {
         unique_fd wakeRead = {};
         unique_fd wakeWrite = {};
         conjure::f64 timeoutSeconds = 0;
+        bool superviseTree = false;
     };
 }
 
@@ -388,6 +389,7 @@ class process::state {
         detail::pipe_reader mReader = {};
         steady_clock::time_point mStartTime = {};
         f64 mTimeoutSeconds = 0;
+        bool mSuperviseTree = false;
         // Read by is_running() and kill() from other threads while wait() runs.
         std::atomic<bool> mHasReader = false;
         std::atomic<bool> mFinished = false;
@@ -426,7 +428,8 @@ process::state::state(launch &&launched) :
     mStandardErrorRead(std::move(launched.standardErrorRead)),
     mWakeRead(std::move(launched.wakeRead)),
     mWakeWrite(std::move(launched.wakeWrite)),
-    mTimeoutSeconds(detail::clamp_timeout(launched.timeoutSeconds)) {
+    mTimeoutSeconds(detail::clamp_timeout(launched.timeoutSeconds)),
+    mSuperviseTree(launched.superviseTree) {
     if (mStandardOutputRead.is_valid() || mStandardErrorRead.is_valid()) {
         mHasReader.store(true);
         mReader.start(detail::COMBINED_READER_NAME, mReaderDone, [this] {
@@ -493,7 +496,11 @@ result<process_result> process::state::wait() {
     }
 
     // A descendant can keep a pipe open after the child has exited.
-    if (hasDeadline) {
+    if (mSuperviseTree) {
+        if (!mReaderDone.wait_until(steady_clock::now() + std::chrono::milliseconds(250))) {
+            cancel_reader();
+        }
+    } else if (hasDeadline) {
         if (!mReaderDone.wait_until(deadline)) {
             timedOut = true;
             terminate();
@@ -530,7 +537,7 @@ void process::state::terminate() noexcept {
     // that reused it.
     const bool childAlive = !mExited.load();
     const bool pipesOpen = mHasReader.load() && !mReaderDone.is_complete();
-    if (!childAlive && !pipesOpen) {
+    if (!childAlive && (mSuperviseTree || !pipesOpen)) {
         return;
     }
     if (::kill(-mProcessId, SIGKILL) != 0 && childAlive) {
@@ -569,6 +576,19 @@ bool process::state::poll_exit() noexcept {
         return true;
     }
 
+    // Stop the group before reaping its leader. While the zombie exists the kernel cannot
+    // recycle its pid, even when a descendant has closed both output pipes.
+    if (mSuperviseTree) {
+        siginfo_t info = {};
+        if (::waitid(P_PID, static_cast<id_t>(mProcessId), &info, WEXITED | WNOWAIT | WNOHANG) == 0) {
+            if (info.si_pid == 0) {
+                return false;
+            }
+            ::kill(-mProcessId, SIGKILL);
+        } else if (errno == EINTR) {
+            return false;
+        }
+    }
     int status = 0;
     const pid_t reaped = ::waitpid(mProcessId, &status, WNOHANG);
     if (reaped == mProcessId) {
@@ -583,6 +603,12 @@ bool process::state::poll_exit() noexcept {
 }
 
 void process::state::wait_exit() noexcept {
+    if (mSuperviseTree) {
+        while (!poll_exit()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return;
+    }
     const std::scoped_lock lock(mExitMutex);
     while (!mExited.load()) {
         int status = 0;
@@ -664,6 +690,10 @@ result<process> process::start(const process_desc &desc) {
     unique_fd childStandardError = {};
     launch launched = {};
     launched.timeoutSeconds = desc.timeoutSeconds;
+    launched.superviseTree = desc.superviseTree;
+    if (desc.cancelLaunch && desc.cancelLaunch()) {
+        return error(error_code::CANCELLED, "process launch cancelled");
+    }
     if (desc.captureStdout) {
         CONJURE_TRY(create_pipe(launched.standardOutputRead, childStandardOutput));
     }
@@ -725,8 +755,13 @@ result<process> process::start(const process_desc &desc) {
 #if CONJURE_PLATFORM_MACOS
     spawnFlags = static_cast<short>(spawnFlags | POSIX_SPAWN_CLOEXEC_DEFAULT);
 #endif
-    posix_spawnattr_setflags(&attributes, spawnFlags);
-    posix_spawnattr_setpgroup(&attributes, 0);
+    const int flagsError = posix_spawnattr_setflags(&attributes, spawnFlags);
+    const int groupError = posix_spawnattr_setpgroup(&attributes, 0);
+    if (desc.superviseTree && (flagsError != 0 || groupError != 0)) {
+        posix_spawnattr_destroy(&attributes);
+        posix_spawn_file_actions_destroy(&fileActions);
+        return error(error_code::UNSUPPORTED, "cannot create the supervised process group");
+    }
 
     sigset_t emptySet = {};
     sigemptyset(&emptySet);

@@ -470,6 +470,7 @@ namespace {
         unique_handle standardErrorRead = {};
         conjure::u32 processId = 0;
         conjure::f64 timeoutSeconds = 0;
+        bool superviseTree = false;
     };
 }
 
@@ -493,6 +494,7 @@ class process::state {
         detail::pipe_reader mStandardErrorReader = {};
         steady_clock::time_point mStartTime = {};
         f64 mTimeoutSeconds = 0;
+        bool mSuperviseTree = false;
         u32 mProcessId = 0;
         // Read by is_running() and kill() from other threads while wait() runs.
         std::atomic<bool> mFinished = false;
@@ -523,6 +525,7 @@ process::state::state(launch &&launched) :
     mStandardOutputRead(std::move(launched.standardOutputRead)),
     mStandardErrorRead(std::move(launched.standardErrorRead)),
     mTimeoutSeconds(detail::clamp_timeout(launched.timeoutSeconds)),
+    mSuperviseTree(launched.superviseTree),
     mProcessId(launched.processId) {
     if (mStandardOutputRead.is_valid()) {
         start_reader(mStandardOutputReader, detail::STANDARD_OUTPUT_READER_NAME, mStandardOutputRead.get(), false);
@@ -590,7 +593,12 @@ result<process_result> process::state::wait() {
     }
 
     // A descendant can keep a pipe open after the child has exited.
-    if (hasDeadline) {
+    if (mSuperviseTree) {
+        terminate();
+        if (!mReadersDone.wait_until(steady_clock::now() + std::chrono::milliseconds(250))) {
+            cancel_readers();
+        }
+    } else if (hasDeadline) {
         if (!mReadersDone.wait_until(deadline)) {
             timedOut = true;
             terminate();
@@ -710,6 +718,10 @@ result<process> process::start(const process_desc &desc) {
     unique_handle childStandardErrorOwned = {};
     launch launched = {};
     launched.timeoutSeconds = desc.timeoutSeconds;
+    launched.superviseTree = desc.superviseTree;
+    if (desc.cancelLaunch && desc.cancelLaunch()) {
+        return error(error_code::CANCELLED, "process launch cancelled");
+    }
 
     if (desc.captureStdout) {
         CONJURE_TRY(create_pipe(launched.standardOutputRead, childStandardOutput));
@@ -825,6 +837,16 @@ result<process> process::start(const process_desc &desc) {
     }
     if (inJob) {
         launched.jobHandle = std::move(job);
+    } else if (desc.superviseTree) {
+        const DWORD jobError = GetLastError();
+        TerminateProcess(launched.processHandle.get(), static_cast<UINT>(KILLED_EXIT_CODE));
+        WaitForSingleObject(launched.processHandle.get(), INFINITE);
+        return make_error(
+          detail::error_code_from_win32(jobError),
+          "cannot supervise '{}': {}",
+          desc.executable,
+          detail::win32_error_message(jobError)
+        );
     } else {
         CONJURE_LOG_WARN(
           LOG_CORE,
@@ -843,7 +865,13 @@ result<process> process::start(const process_desc &desc) {
     // The state starts the readers and the clock; only then does the child get to run.
     process started = {};
     started.mState = std::make_unique<state>(std::move(launched));
-    ResumeThread(mainThread.get());
+    // The OS can hold CreateProcessW for scanning. A late start must never run the program.
+    if (desc.cancelLaunch && desc.cancelLaunch()) {
+        return error(error_code::CANCELLED, "process launch cancelled");
+    }
+    if (ResumeThread(mainThread.get()) == static_cast<DWORD>(-1)) {
+        return last_error("process::start: resuming the child failed");
+    }
     return started;
 }
 

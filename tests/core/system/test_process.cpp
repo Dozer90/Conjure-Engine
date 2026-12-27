@@ -1470,6 +1470,24 @@ TEST_SUITE("core/process") {
     }
 #endif
 
+    TEST_CASE("process - a supervised launch can be cancelled before the child runs") {
+        process_desc desc = child({"echo", "cancelled"});
+        desc.superviseTree = true;
+        desc.cancelLaunch = [] { return true; };
+        CONJURE_CHECK_ERROR(process::start(desc), error_code::CANCELLED);
+    }
+
+    TEST_CASE("process - a supervised tree ends when its leader exits even with a pipe open") {
+        process_desc desc = child({"spawn-sleeper", "60000"});
+        desc.superviseTree = true;
+        desc.timeoutSeconds = 10.0;
+        const result<process_result> finished = process::run(desc);
+        CONJURE_REQUIRE_OK(finished);
+        CHECK_FALSE(finished->timedOut);
+        CHECK(finished->exitCode == 0);
+        CHECK(without_carriage_returns(finished->standardOutput) == "spawned\n");
+    }
+
     TEST_CASE("process - a grandchild holding the output does not stall wait past the timeout") {
         process_desc desc = child({"spawn-sleeper", "60000"});
         desc.timeoutSeconds = 1.0;
