@@ -703,6 +703,7 @@ namespace conjure::editor::kit {
                     props.number.decimals = 0;
                 } else {
                     props.number.speed = COLOUR_CHANNEL_SPEED;
+                    props.number.rounded = true;
                     if (!model.hdr) {
                         props.number.minimum = 0.0;
                         props.number.maximum = 1.0;

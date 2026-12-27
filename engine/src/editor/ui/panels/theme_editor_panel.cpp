@@ -199,15 +199,16 @@ namespace conjure::editor::ui {
 
         /// <summary>
         /// A colour row labelled 'label', its tooltip 'hint' (none when empty; a cut label shows whole in place): the
-        /// kit's swatch keyed 'swatchKey' in the row's values, which opens the kit's colour picker (the hex, the
-        /// channels, and the alpha only when 'alpha' allows; Escape puts back the colour it opened on). True when the
+        /// kit's colour field keyed 'fieldKey' in the row's values: its channels, 0 to 1, and its swatch, which opens
+        /// the kit's colour picker (the hex, the channels; Escape puts back the colour it opened on). Both show the
+        /// alpha only when 'alpha' allows. The theme keeps whole steps of 255, the nearest to a number. True when the
         /// colour changed; a colour that may not be translucent is made opaque by an edit, as the readability rules
         /// read it.
         /// </summary>
         bool colour_row(
           kit::property_section &section,
           std::string_view key,
-          std::string_view swatchKey,
+          std::string_view fieldKey,
           std::string_view label,
           std::string_view hint,
           theme_colour &colour,
@@ -216,10 +217,13 @@ namespace conjure::editor::ui {
         ) {
             const kit::property_row row(section, key, {.label = label, .hint = hint});
             const theme_colour before = colour;
-            kit::colour_swatch_props props = {};
+            kit::colour_field_props props = {};
             props.alpha = alpha;
             props.marks = marks;
-            (void) kit::colour_swatch(swatchKey, colour, props, row.line(0));
+            constexpr f32 STEPS = 255.0f;
+            std::array<f32, 4> channels = {colour.r / STEPS, colour.g / STEPS, colour.b / STEPS, colour.a / STEPS};
+            (void) kit::colour_field(fieldKey, std::span<f32>(channels), props, row.line(0));
+            colour = kit::shown_colour(channels);
             if (colour == before) {
                 return false;
             }
