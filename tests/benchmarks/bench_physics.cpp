@@ -412,6 +412,87 @@ namespace {
         }
     }
 
+    // Time just the push. Run the rest of the fixed step between samples so the moving case
+    // includes a fresh pull of every owner's transform and velocity before each measured call.
+    void measure_child_push(bench_context &context, bool moving) {
+        constexpr u32 COUNT = 1000;
+        auto settings = bench_settings(true);
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture fixture(context.jobs(), settings);
+        auto &world = fixture.world;
+        const auto motion = moving ? physics::motion_type::DYNAMIC : physics::motion_type::KINEMATIC;
+        std::vector<ecs::entity> owners = {};
+        owners.reserve(COUNT);
+        for (u32 i = 0; i < COUNT; ++i) {
+            const math::vec3 position(4.0f * static_cast<f32>(i % 40), 0.0f, 4.0f * static_cast<f32>(i / 40));
+            const auto owner = fixture.spawn_box(
+              position, motion, math::vec3(0.5f), physics::rigid_body_flags::ALLOW_SLEEPING
+            );
+            if (owner.is_null()) {
+                context.fail("could not create the child collider field");
+                return;
+            }
+            owners.push_back(owner);
+            if (moving) {
+                auto *body = world.get<physics::rigid_body>(owner);
+                body->linearVelocity.y = 1.0f;
+                body->linearDamping = 0.0f;
+            }
+            for (u32 leg = 0; leg < 4; ++leg) {
+                scene::local_transform local = {};
+                local.position = math::vec3((leg & 1u) != 0 ? 0.8f : -0.8f, -0.7f, (leg & 2u) != 0 ? 0.8f : -0.8f);
+                physics::box_collider box = {};
+                box.halfExtents = math::vec3(0.2f);
+                const auto part = world.create_entity();
+                if (!part.has_value() || !world.add<scene::local_transform>(part.value(), local).has_value()
+                  || !world.add<scene::parent>(part.value(), scene::parent{owner}).has_value()
+                  || !world.add<physics::box_collider>(part.value(), box).has_value()) {
+                    context.fail("could not create a child leg");
+                    return;
+                }
+            }
+        }
+        fixture.run_steps(30);
+        const auto valid = [&]() {
+            const auto stats = fixture.physics.stats();
+            if (stats.bodies != COUNT || stats.contactEvents != 0 || stats.updateErrors != 0
+              || stats.bodiesWithoutShape != 0 || (moving && stats.activeBodies != COUNT)) {
+                return false;
+            }
+            for (const auto owner : owners) {
+                const auto pose = fixture.physics.body_pose(owner);
+                if (!pose || (moving ? pose->position.y <= 0.0f : pose->position.y != 0.0f)) {
+                    return false;
+                }
+                const math::ray ray = {pose->position + math::vec3(0.8f, 1.0f, 0.8f), math::vec3(0.0f, -1.0f, 0.0f)};
+                const auto leg = fixture.physics.raycast(ray, 2.0f);
+                if (!leg || leg->entity != owner || leg->part == owner) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        if (!valid()) {
+            context.fail("invalid child collider field after warmup");
+            return;
+        }
+        context.set_items(COUNT);
+        const u32 measured = context.options().measuredIterations;
+        context.measure_fastest(
+          measured,
+          measured,
+          [&]() { fixture.physics.push_transforms(STEP_SECONDS); },
+          [&]() {
+              fixture.physics.step(STEP_SECONDS);
+              fixture.physics.pull_transforms();
+              fixture.physics.collect_contact_events();
+          }
+        );
+        if (!valid() || context.max_allocations_per_iteration() != 0) {
+            context.fail("the child collider field changed or allocated during a measured push");
+        }
+    }
+
     // Ten frictionless riders on each deck, with a velocity change in every measured step. 'carried' gives the
     // decks their Moving Platform: the difference of the two rows is what the component costs.
     void measure_platforms(bench_context &context, bool carried) {
@@ -497,6 +578,14 @@ CONJURE_BENCHMARK(physics.step_1k_free_sleeping) {
 
 CONJURE_BENCHMARK(physics.step_1k_hinges_sleeping) {
     measure_hinges(context, true, true);
+}
+
+CONJURE_BENCHMARK(physics.push_1k_children_resting) {
+    measure_child_push(context, false);
+}
+
+CONJURE_BENCHMARK(physics.push_1k_children_moving) {
+    measure_child_push(context, true);
 }
 
 CONJURE_BENCHMARK(physics.step_1k_platform_riders) {

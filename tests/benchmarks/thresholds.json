@@ -47,6 +47,8 @@
         "physics.step_1k_hinges_awake": { "allocs": 0 },
         "physics.step_1k_free_sleeping": { "allocs": 0 },
         "physics.step_1k_hinges_sleeping": { "allocs": 0 },
+        "physics.push_1k_children_resting": { "allocs": 0 },
+        "physics.push_1k_children_moving": { "allocs": 0 },
         "physics.step_1k_platform_riders": { "allocs": 2 },
         "physics.step_1k_plain_platform_riders": { "allocs": 2 },
         "physics.step_10k_active": {

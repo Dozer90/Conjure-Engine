@@ -242,6 +242,10 @@ these rows 4 to 30 times slower. The configure now refuses such a tree and print
   (code sweep F408, 14_physics.md P21): the measured step is the cost of a level full of trigger volumes. The
   scenario skips unless every box is asleep after the 600 settle steps and the volumes reported exactly one
   `TRIGGER_ENTER` per box with no dropped contact event.
+- `physics.push_1k_children_resting` and `physics.push_1k_children_moving` measure one push of 1,000
+  bodies with four solid child boxes each. The first uses stationary kinematic bodies. In the second,
+  dynamic bodies travel upwards at one metre per second without gravity. The step, pull, and contact
+  collection run between measured pushes. Both rows require zero allocations during the push.
 - `physics.sync_10k`: the engine's FIXED_END over the awake field through an `ecs::scheduler` with
   `physics::register_systems` (stages inline, chunks parallel), i.e. the PARALLEL `physics.pull_transforms`
   fanned out over the benchmark job system exactly as `engine::application` runs it (14_physics.md 3.7),
