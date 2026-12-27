@@ -115,6 +115,89 @@ namespace conjure::editor::ui {
             const kit::property_row row(section, key, {.label = label});
             kit::label({.text = text, .role = kit::type_role::MONO}, row.line(0));
         }
+
+        /// <summary>The board at 946 px leaves 346 px for three columns. Shrink the plot first.</summary>
+        void wide_frame(
+          kit::property_section &section,
+          const kit::sparkline_props &plot,
+          const engine::frame_stats &stats,
+          f32 scale
+        ) {
+            const kit::rect area = section.place(math::vec2(0.0f, 80.0f * scale));
+            const f32 graph = std::min(area.width() - 366.0f * scale, std::round(area.width() * 560.0f / 926.0f));
+            const math::vec2 corner(area.min.x, area.min.y + 2.0f * scale);
+            kit::sparkline(
+              profiler_panel::FRAME_PLOT_KEY,
+              plot,
+              kit::rect::at(corner, math::vec2(graph, 78.0f * scale))
+            );
+            const f32 start = area.min.x + graph + 20.0f * scale;
+            const f32 gap = 14.0f * scale;
+            const f32 width = (area.max.x - start - 2.0f * gap) / 3.0f;
+            const auto cell = [&](usize index, std::string_view name, std::string_view value) {
+                const f32 x = start + std::round(static_cast<f32>(index % 3) * (width + gap));
+                const f32 y = area.min.y + (index < 3 ? 2.0f : 44.0f) * scale;
+                const kit::rect top = kit::rect::at(math::vec2(x, y), math::vec2(width, 16.0f * scale));
+                const math::vec2 below(x, y + 18.0f * scale);
+                const kit::rect bottom = kit::rect::at(below, math::vec2(width, 18.0f * scale));
+                kit::label({name, kit::type_role::CAPTION, kit::colour_token::MUTED}, top);
+                kit::label({value, kit::type_role::MONO, kit::colour_token::STRONG}, bottom);
+            };
+            const auto &sample = stats.latest();
+            const f32 working = std::max(sample.frameMilliseconds - sample.pacerSleepMilliseconds, 0.0f);
+            const f32 mean = stats.average_frame_milliseconds(profiler_panel::AVERAGE_FRAMES);
+            value_text text = {};
+            cell(0, TIME_LABEL, write_value(text, "{:.2f} ms", sample.frameMilliseconds));
+            cell(1, AVERAGE_LABEL, write_value(text, "{:.2f} ms", mean));
+            cell(2, "Working", write_value(text, "{:.2f} ms", working));
+            cell(3, FIXED_STEPS_LABEL, write_value(text, "{}", sample.fixedSteps));
+            cell(4, JOBS_LABEL, write_value(text, "{}", sample.jobsExecuted));
+            cell(5, DROPPED_LABEL, sample.droppedFixedTime ? "Yes" : "No");
+        }
+
+        void wide_phases(kit::property_section &section, const engine::frame_sample &sample, f32 scale) {
+            const auto &kit = kit::require_kit();
+            const kit::rect header = section.header();
+            value_text text = {};
+            const auto sleep = write_value(text, "{:.3f} ms", sample.pacerSleepMilliseconds);
+            const f32 end = header.max.x - kit.tokens().px(kit::metric::PAD_CONTROL);
+            const f32 begin = end - kit.metrics().measure(kit::type_role::MONO, sleep).x;
+            const kit::rect caption{header.min, math::vec2(begin - 4.0f * scale, header.max.y)};
+            const kit::rect value{math::vec2(begin, header.min.y), math::vec2(end, header.max.y)};
+            kit::label({PACER_LABEL, kit::type_role::BODY, kit::colour_token::MUTED, kit::text_align::RIGHT}, caption);
+            kit::label({sleep, kit::type_role::MONO, kit::colour_token::MUTED}, value);
+            if (!section.open()) {
+                return;
+            }
+            // Pacing is idle time. Only work (including Submit) sets the scale for comparison.
+            const f32 longest = std::max(sample.submitMilliseconds, std::ranges::max(sample.phaseMilliseconds));
+            constexpr usize COUNT = PHASE_LABELS.size() + 1;
+            constexpr usize ROWS = (COUNT + 1) / 2;
+            const f32 height = 20.0f * scale;
+            const kit::rect area = section.place(math::vec2(0.0f, static_cast<f32>(ROWS) * height));
+            const f32 gap = 28.0f * scale;
+            const f32 width = std::floor((area.width() - gap) * 0.5f);
+            for (usize index = 0; index < COUNT; ++index) {
+                const bool submit = index == PHASE_LABELS.size();
+                const f32 amount = submit ? sample.submitMilliseconds : sample.phaseMilliseconds[index];
+                const auto name = submit ? SUBMIT_LABEL : PHASE_LABELS[index];
+                const f32 x = index < ROWS ? area.min.x : area.max.x - width;
+                const f32 y = area.min.y + static_cast<f32>(index % ROWS) * height;
+                const kit::rect label = kit::rect::at(math::vec2(x, y), math::vec2(86.0f * scale, height));
+                const kit::rect time = kit::rect::at(
+                  math::vec2(x + width - 66.0f * scale, y), math::vec2(66.0f * scale, height)
+                );
+                const kit::rect bar{
+                  math::vec2(label.max.x + 10.0f * scale, y + 6.0f * scale),
+                  math::vec2(time.min.x - 10.0f * scale, y + 14.0f * scale)
+                };
+                const f32 share = longest > 0.0f ? std::max(0.01f, amount / longest) : 0.0f;
+                kit::label({name, kit::type_role::BODY, kit::colour_token::MUTED}, label);
+                kit::progress({.fraction = share}, bar);
+                const auto ms = write_value(text, "{:.3f} ms", amount);
+                kit::label({ms, kit::type_role::MONO, kit::colour_token::BODY_TEXT, kit::text_align::RIGHT}, time);
+            }
+        }
     }
 
     profiler_panel::profiler_panel() :
@@ -167,12 +250,13 @@ namespace conjure::editor::ui {
           .resizable = true,
           .persistScope = "profiler",
         };
+        const f32 scale = kit.tokens().scale;
+        const bool wide = kit::available_width() >= 720.0f * scale;
         kit::property_grid grid(GRID_KEY, props);
         {
             kit::property_section section(grid, FRAME_SECTION, {.title = "Frame"});
             if (section.open()) {
-                // The frame times as the kit's sparkline (3.16.4, replacing ImGui's PlotLines), 80 px tall across the
-                // section; its tooltip reads the sample under the pointer.
+                // The sparkline keeps its sample tooltip in both layouts.
                 const kit::sparkline_props plot = {
                   .values = std::span<const f32>(mHistory.data(), mSamplesPlotted),
                   .minimum = 0.0f,
@@ -180,24 +264,30 @@ namespace conjure::editor::ui {
                   .label = "frame ms",
                   .unit = "ms",
                 };
-                kit::sparkline(FRAME_PLOT_KEY, plot);
-                stat_row(section, "time", TIME_LABEL, write_value(text, "{:.2f} ms", latest.frameMilliseconds));
-                const usize averaged = std::min<usize>(AVERAGE_FRAMES, stats.sample_count());
-                stat_row(section, "average", AVERAGE_LABEL, write_value(
-                  text,
-                  "{:.2f} ms over {} {}",
-                  stats.average_frame_milliseconds(AVERAGE_FRAMES),
-                  averaged,
-                  display::noun_for(averaged, "frame", "frames")
-                ));
-                stat_row(section, "fixed_steps", FIXED_STEPS_LABEL, write_value(text, "{}", latest.fixedSteps));
-                stat_row(section, "jobs", JOBS_LABEL, write_value(text, "{}", latest.jobsExecuted));
-                stat_row(section, "dropped", DROPPED_LABEL, latest.droppedFixedTime ? "Yes" : "No");
+                if (wide) {
+                    wide_frame(section, plot, stats, scale);
+                } else {
+                    kit::sparkline(FRAME_PLOT_KEY, plot);
+                    stat_row(section, "time", TIME_LABEL, write_value(text, "{:.2f} ms", latest.frameMilliseconds));
+                    const usize averaged = std::min<usize>(AVERAGE_FRAMES, stats.sample_count());
+                    stat_row(section, "average", AVERAGE_LABEL, write_value(
+                      text,
+                      "{:.2f} ms over {} {}",
+                      stats.average_frame_milliseconds(AVERAGE_FRAMES),
+                      averaged,
+                      display::noun_for(averaged, "frame", "frames")
+                    ));
+                    stat_row(section, "fixed_steps", FIXED_STEPS_LABEL, write_value(text, "{}", latest.fixedSteps));
+                    stat_row(section, "jobs", JOBS_LABEL, write_value(text, "{}", latest.jobsExecuted));
+                    stat_row(section, "dropped", DROPPED_LABEL, latest.droppedFixedTime ? "Yes" : "No");
+                }
             }
         }
         {
             kit::property_section section(grid, PHASES_SECTION, {.title = "Phases"});
-            if (section.open()) {
+            if (wide) {
+                wide_phases(section, latest, scale);
+            } else if (section.open()) {
                 for (u32 phase = 0; phase < ecs::SYSTEM_PHASE_COUNT; ++phase) {
                     const std::string_view key = ecs::to_string(static_cast<ecs::system_phase>(phase));
                     stat_row(section, key, phase_label(phase), write_value(

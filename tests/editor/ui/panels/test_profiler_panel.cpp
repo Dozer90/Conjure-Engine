@@ -163,6 +163,55 @@ TEST_SUITE("editor/ui/panels/profiler_panel") {
         CHECK(panel.samples_plotted() >= 5);
     }
 
+    TEST_CASE("profiler_panel - #495 wide frames put six figures beside the graph and split working phases") {
+        editor_test::headless_editor editor = {};
+        editor.pump(5);
+        profiler_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        for (int frame = 0; frame < 3; ++frame) {
+            panel.update(editor.context());
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame kitFrame(editor.context());
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(946.0f, 900.0f), ImGuiCond_Always);
+                panel.draw(editor.context());
+            }
+            scope.end_frame();
+        }
+        const auto &plot = CONJURE_REQUIRE_NOT_NULL(record().find(profiler_panel::FRAME_PLOT_KEY));
+        CHECK(plot.bounds.width() == doctest::Approx(560.0f));
+        CHECK(plot.bounds.height() == doctest::Approx(78.0f));
+        const auto label = [](std::string_view name) {
+            for (const auto &item : record().items()) {
+                if (item.kind == kit::widget_kind::LABEL && record().text_of(item) == name) {
+                    return item.bounds;
+                }
+            }
+            FAIL("Missing " << name);
+            return kit::rect{};
+        };
+        CHECK(label("Time").min.x == plot.bounds.max.x + 20.0f);
+        CHECK(label("Fixed steps").min.x == label("Time").min.x);
+        CHECK(label("Jobs").min.x == label("Average").min.x);
+        CHECK(label("Dropped time").min.x == label("Working").min.x);
+        CHECK(label("Dropped time").min.y > label("Working").min.y);
+        CHECK(label("Pacer sleep").max.y <= label("Frame begin").min.y);
+        CHECK(label("Transform").min.y == label("Frame begin").min.y);
+        CHECK(label("Submit").min.x == label("Transform").min.x);
+        CHECK(label("Submit").min.x > label("Late update").min.x);
+        usize bars = 0;
+        for (const auto &item : record().items()) {
+            if (item.kind == kit::widget_kind::PROGRESS) {
+                CHECK(item.bounds.height() == 8.0f);
+                ++bars;
+            }
+        }
+        CHECK(bars == ecs::SYSTEM_PHASE_COUNT + 1);
+    }
+
     TEST_CASE("profiler_panel - Pause holds the plot on its frames while the numbers stay live") {
         editor_test::headless_editor editor = {};
         editor.pump(5);
