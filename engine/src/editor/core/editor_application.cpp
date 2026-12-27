@@ -2,6 +2,7 @@
 
 #include "editor/core/export_note.h"
 #include "editor/core/project_rename.h"
+#include "editor/core/scene_autosave.h"
 #include "editor/core/script_build.h"
 #include "editor/core/undo_payload_store.h"
 
@@ -480,6 +481,10 @@ namespace conjure::editor {
                 // engine tears it down.
                 (void) mContext->play().stop();
             }
+            auto autosave = scene_autosave::detach(*mContext);
+            if (autosave && mQuitRequested && mExitCode == static_cast<int>(engine::exit_code::OK)) {
+                autosave->retire();
+            }
         }
         if (mEngine != nullptr) {
             // The context's module consumer must outlive the engine's module manager shutdown.
@@ -714,6 +719,9 @@ namespace conjure::editor {
             mContext->rebind(*engine);
             mContext->look_for_old_scripts();
         }
+        if (run_by_a_person(mOptions)) {
+            scene_autosave::begin(*mContext);
+        }
         for (const auto &warning : mMoveWarnings) {
             CONJURE_LOG_WARN(LOG_EDITOR, "{}", warning);
         }
@@ -788,6 +796,8 @@ namespace conjure::editor {
             // rebind keeps the play controller, so no play session may cross the restart.
             (void) mContext->play().stop();
         }
+        // Hold the old copy until the switch succeeds. On failure the fallback can offer it.
+        auto autosave = mContext ? scene_autosave::detach(*mContext) : nullptr;
         mEngine->shutdown();
         // Opening the same project or falling back to it repairs pending moves before rebind().
         // End the old history now so that repair can acquire this editor's own session lock.
@@ -799,6 +809,7 @@ namespace conjure::editor {
         std::unique_ptr<engine::application> old = std::move(mEngine);
         core::result<void> started = start_engine(next);
         if (!started.has_value()) {
+            autosave.reset();
             CONJURE_LOG_ERROR(
               LOG_EDITOR,
               "project.open '{}' failed: {}",
@@ -857,6 +868,9 @@ namespace conjure::editor {
                   )
             );
         } else {
+            if (autosave) {
+                autosave->retire();
+            }
             mOptions.projectPath = next.parent_path();
             remember_open_project();
         }

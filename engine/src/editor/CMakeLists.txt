@@ -166,6 +166,8 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/theme_library.cpp
     core/asset_move_files.cpp
     core/asset_move_files.h
+    core/scene_autosave.cpp
+    core/scene_autosave.h
     core/undo_payload_store.cpp
     core/undo_payload_store.h
     core/undo_stack.cpp

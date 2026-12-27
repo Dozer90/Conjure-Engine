@@ -1,0 +1,100 @@
+#pragma once
+
+#include "conjure/core/file_lock.h"
+#include "conjure/core/jobs/job_handle.h"
+#include "conjure/core/result.h"
+#include "conjure/core/types.h"
+
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace conjure::editor {
+
+    class editor_context;
+
+    // One writer per interactive project session. The job owns bytes, never a live scene.
+    class scene_autosave {
+        public:
+            struct recovery {
+                std::string name = "";
+                std::string path = "";
+                std::string time = "";
+                std::string sourceHash = "";
+            };
+
+        private:
+            struct slot {
+                recovery details = {};
+                std::filesystem::path file = {};
+                core::file_lock lock = {};
+                std::string checksum = {};
+            };
+
+            struct write_result {
+                std::string error = "";
+                std::string checksum = "";
+            };
+
+            std::filesystem::path mProject = {};
+            std::filesystem::path mFolder = {};
+            std::string mProjectFile = "";
+            std::string mComputer = "";
+            slot mActive = {};
+            std::vector<slot> mOffers = {};
+            std::shared_ptr<write_result> mWrite = {};
+            core::jobs::job_handle mHandle = {};
+            std::string mSourceHash = "";
+            std::string mOriginal = "";
+            std::string mCapturedPath = "";
+            u64 mCaptured = 0;
+            f64 mDue = 0.0;
+            bool mScheduled = false;
+            bool mDragging = false;
+            bool mWarned = false;
+            bool mRecovered = false;
+
+        public:
+            explicit scene_autosave(editor_context &context);
+            ~scene_autosave();
+
+            scene_autosave(const scene_autosave &) = delete;
+            scene_autosave &operator=(const scene_autosave &) = delete;
+
+        public:
+            static void begin(editor_context &context);
+            [[nodiscard]] static scene_autosave *get(editor_context &context);
+            [[nodiscard]] static std::unique_ptr<scene_autosave> detach(editor_context &context);
+
+            void tick(editor_context &context, bool beforePlay = false);
+            void reset_scene(editor_context &context);
+            void retire();
+            void set_dragging(bool dragging) noexcept {
+                mDragging = dragging;
+            }
+
+            [[nodiscard]] bool recovered() const noexcept {
+                return mRecovered;
+            }
+
+            [[nodiscard]] core::result<void> save_recovered(editor_context &context, std::string &path);
+
+            [[nodiscard]] const recovery *offer() const noexcept {
+                return mOffers.empty() ? nullptr : &mOffers.back().details;
+            }
+
+            [[nodiscard]] core::result<void> open_copy(editor_context &context);
+            [[nodiscard]] core::result<void> discard_copy();
+            void later();
+
+        private:
+            void discover();
+            void finish(editor_context &context);
+            void warn(std::string_view problem);
+            [[nodiscard]] core::result<void> capture(editor_context &context);
+            [[nodiscard]] core::result<void> remove(slot &record);
+    };
+
+}   // namespace conjure::editor

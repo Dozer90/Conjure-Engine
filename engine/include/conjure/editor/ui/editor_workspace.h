@@ -282,6 +282,8 @@ namespace conjure::editor::ui {
             std::string mTrustPromptError = "";         // why the last "Trust and open" recorded no answer
             std::weak_ptr<const project_rename> mConfirmedRename = {};
             std::vector<std::string> mRecentPaths = {}; // the File menu resolves each folder once per opening
+            std::string mRecoveryError = "";
+            bool mConfirmDiscardCopy = false;
             std::string mDialogField = "";
             std::string mDialogSecondField = "";
             bool mEmptyScene = false;
@@ -758,6 +760,7 @@ namespace conjure::editor::ui {
             void draw_panel(editor_context &context, panel_instance &entry);
             void draw_tab_menu(editor_context &context);
             void draw_trust_prompt(editor_context &context);
+            void draw_recovery(editor_context &context);
 
             /// <summary>
             /// The question about a change too large to undo ("Continue without undo?").

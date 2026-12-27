@@ -1,0 +1,491 @@
+#include "editor/core/scene_autosave.h"
+
+#include "editor/core/asset_move_files.h"
+#include "editor/core/commands/command_support.h"
+#include "editor/core/undo_payload_store.h"
+
+#include "conjure/editor/background_imports.h"
+#include "conjure/editor/editor_context.h"
+#include "conjure/editor/log_category.h"
+#include "conjure/editor/play_controller.h"
+#include "conjure/editor/protocol/audit_log.h"
+#include "conjure/editor/selection_set.h"
+#include "conjure/editor/undo_stack.h"
+
+#include "conjure/core/clock.h"
+#include "conjure/core/hash.h"
+#include "conjure/core/jobs/job_system.h"
+#include "conjure/core/json/document.h"
+#include "conjure/core/json/writer.h"
+#include "conjure/core/log.h"
+#include "conjure/core/platform_detect.h"
+#include "conjure/core/process.h"
+#include "conjure/core/string_utils.h"
+#include "conjure/core/uuid.h"
+#include "conjure/core/vfs/memory_file_system.h"
+#include "conjure/core/vfs/native_file_system.h"
+#include "conjure/engine/project.h"
+#include "conjure/scene/scene_manager.h"
+#include "conjure/scene/scene_serializer.h"
+
+#include <algorithm>
+#include <chrono>
+#include <format>
+#include <span>
+#include <utility>
+
+namespace conjure::editor {
+
+    namespace {
+
+        namespace vfs = core::vfs;
+        using kind = vfs::native_entry_kind;
+        using moving::native;
+        using moving::text;
+        using support::io_error;
+
+        constexpr f64 INTERVAL_SECONDS = 60.0;
+        constexpr std::string_view EXTENSION = ".snapshot";
+        constexpr std::string_view PREFIX = "assets://";
+
+        [[nodiscard]] std::string digest(std::string_view data) {
+            return std::format("{}-{:016x}", data.size(), core::hash::fnv1a64(data));
+        }
+
+        [[nodiscard]] bool regular(const std::filesystem::path &path, kind expected) {
+            const auto entry = vfs::native_kind_of(path);
+            return entry.has_value() && entry.value() == expected;
+        }
+
+        [[nodiscard]] bool absent(const std::filesystem::path &path) {
+            const auto state = vfs::native_kind_of(path);
+            return !state.has_value() && state.get_error().generic_code() == core::error_code::NOT_FOUND;
+        }
+
+        [[nodiscard]] bool safe_folder(const std::filesystem::path &folder) {
+            return regular(folder.parent_path(), kind::DIRECTORY) && regular(folder, kind::DIRECTORY);
+        }
+
+        [[nodiscard]] core::result<std::string> read_copy(const std::filesystem::path &file) {
+            if (!safe_folder(file.parent_path()) || !regular(file, kind::REGULAR_FILE)) {
+                return io_error("The recovery copy is missing or its location changed.");
+            }
+            vfs::native_file_system store(file.parent_path(), true);
+            return store.read_text_file(text(file.filename()));
+        }
+
+        [[nodiscard]] bool scene_path(std::string_view path) {
+            return path.starts_with(PREFIX) && moving::valid_name(path.substr(PREFIX.size())) &&
+              core::str::iends_with(path, ".scene.json") && editor_context::normalise_scene_path(path) == path;
+        }
+
+        [[nodiscard]] bool safe_parents(const std::filesystem::path &root, std::string_view name, bool fresh) {
+            auto folder = root;
+            for (;;) {
+                if (!regular(folder, kind::DIRECTORY)) {
+                    return fresh && absent(folder);
+                }
+                const auto slash = name.find('/');
+                if (slash == std::string_view::npos) {
+                    return true;
+                }
+                folder /= native(name.substr(0, slash));
+                name.remove_prefix(slash + 1);
+            }
+        }
+
+        // Capture the hash at open or successful Save. Reading it for the first time at
+        // autosave would silently bless another program's changes since the scene opened.
+        [[nodiscard]] std::string source_hash(editor_context &context, std::string_view path) {
+            if (!scene_path(path)) {
+                return {};
+            }
+            const auto &root = context.project()->assets_directory();
+            const auto name = path.substr(PREFIX.size());
+            if (!safe_parents(root, name, false) || !regular(root / native(name), kind::REGULAR_FILE)) {
+                return {};
+            }
+            const auto bytes = context.filesystem().read_file(path);
+            if (!bytes.has_value()) {
+                return {};
+            }
+            return digest({reinterpret_cast<const char *>(bytes.value().data()), bytes.value().size()});
+        }
+
+        // A compact JSON line and a verbatim scene share one atomic replacement. The
+        // checksum covers both the origin information and the scene, including whitespace.
+        [[nodiscard]] std::string_view payload(std::string_view record) {
+            return record.substr(record.find('\n', record.find('\n') + 1) + 1);
+        }
+
+        [[nodiscard]] core::result<core::json::document> header(std::string_view record) {
+            const auto split = record.find('\n');
+            if (split == std::string_view::npos || digest(record.substr(split + 1)) != record.substr(0, split)) {
+                return io_error("The recovery copy is incomplete or damaged.");
+            }
+            record.remove_prefix(split + 1);
+            const auto end = record.find('\n');
+            if (end == std::string_view::npos || end + 1 == record.size()) {
+                return io_error("The recovery copy is empty.");
+            }
+            CONJURE_TRY_ASSIGN(auto data, core::json::document::parse(record.substr(0, end)));
+            if (data.root()["version"].as_u64() != 1 || !data.root()["path"].is_string() ||
+                data.root()["project"].as_string().empty() ||
+                !data.root()["source"].is_string() || !data.root()["name"].is_string() ||
+                data.root()["computer"].as_string().empty() || data.root()["time"].as_string().empty()) {
+                return io_error("This editor cannot read the recovery copy.");
+            }
+            return data;
+        }
+
+        [[nodiscard]] core::result<void> verify_copy(const std::filesystem::path &file, std::string_view checksum) {
+            if (!safe_folder(file.parent_path())) {
+                return io_error("The folder for recovery copies changed.");
+            }
+            if (checksum.empty() && absent(file)) {
+                return core::status::success();
+            }
+            CONJURE_TRY_ASSIGN(const auto content, read_copy(file));
+            if (digest(content) != checksum) {
+                return io_error("The recovery copy changed outside Conjure.");
+            }
+            return core::status::success();
+        }
+
+        [[nodiscard]] core::result<void> write_copy(
+          const std::filesystem::path &file, std::string_view prior, std::string_view data
+        ) {
+            CONJURE_TRY(verify_copy(file, prior));
+            return vfs::write_native_file_atomic(file, std::as_bytes(std::span(data)));
+        }
+
+    }   // namespace
+
+    scene_autosave::scene_autosave(editor_context &context) :
+        mProject(context.project()->root_directory()),
+        mFolder(mProject / ".conjure/autosave"),
+        mProjectFile(context.project()->file_name()) {
+        const auto computer = core::computer_name();
+        if (!computer.empty()) {
+            mComputer = std::format("{} {}", CONJURE_PLATFORM_NAME, computer);
+        }
+        reset_scene(context);
+        discover();
+    }
+
+    scene_autosave::~scene_autosave() = default;
+
+    void scene_autosave::begin(editor_context &context) {
+        if (context.project()) {
+            context.mAutosave = std::make_unique<scene_autosave>(context);
+        }
+    }
+
+    scene_autosave *scene_autosave::get(editor_context &context) {
+        return context.mAutosave.get();
+    }
+
+    std::unique_ptr<scene_autosave> scene_autosave::detach(editor_context &context) {
+        if (context.mAutosave) {
+            context.mAutosave->finish(context);
+        }
+        return std::move(context.mAutosave);
+    }
+
+    void scene_autosave::discover() {
+        if (mComputer.empty() || !safe_folder(mFolder)) {
+            return;
+        }
+        const auto entries = vfs::list_native_directory(mFolder);
+        if (!entries.has_value()) {
+            CONJURE_LOG_WARN(LOG_EDITOR, "Cannot look for recovery copies. {}", entries.get_error().message());
+            return;
+        }
+        for (const auto &entry : entries.value()) {
+            const auto stem = text(entry.path.stem());
+            if (entry.kind != kind::REGULAR_FILE || text(entry.path.extension()) != EXTENSION ||
+                !core::uuid::parse(stem)) {
+                continue;
+            }
+            const auto lock = mFolder / native(stem + ".lock");
+            if (!regular(lock, kind::REGULAR_FILE)) {
+                continue;
+            }
+            auto held = core::file_lock::try_acquire(lock, core::file_lock_open::EXISTING);
+            if (!held.has_value() || !held.value().held()) {
+                continue;
+            }
+            const auto record = read_copy(entry.path);
+            if (!record.has_value()) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "Cannot read '{}'. {}", text(entry.path), record.get_error().message());
+                continue;
+            }
+            const auto data = header(record.value());
+            if (!data.has_value()) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "Keeping '{}'. {}", text(entry.path), data.get_error().message());
+                continue;
+            }
+            const auto info = data.value().root();
+            if (info["computer"].as_string() != mComputer || info["project"].as_string() != mProjectFile) {
+                continue;
+            }
+            slot item = {};
+            item.file = entry.path;
+            item.lock = std::move(held).value();
+            item.checksum = digest(record.value());
+            item.details.name = info["name"].as_string();
+            item.details.path = info["path"].as_string();
+            item.details.time = info["time"].as_string();
+            item.details.sourceHash = info["source"].as_string();
+            mOffers.push_back(std::move(item));
+        }
+        std::ranges::sort(mOffers, {}, [](const slot &item) { return item.details.time; });
+    }
+
+    void scene_autosave::warn(std::string_view problem) {
+        if (!mWarned) {
+            CONJURE_LOG_WARN(LOG_EDITOR, "Could not update the recovery copy. {} Use Save to keep your work.", problem);
+            mWarned = true;
+        }
+    }
+
+    void scene_autosave::finish(editor_context &context) {
+        if (!mWrite) {
+            return;
+        }
+        if (mHandle.is_valid()) {
+            context.engine_context().jobs->wait(mHandle);
+            mHandle = {};
+        }
+        if (mWrite->error.empty()) {
+            mActive.checksum = std::move(mWrite->checksum);
+            mWarned = false;
+        } else {
+            warn(mWrite->error);
+            mCaptured = 0;
+        }
+        mWrite.reset();
+    }
+
+    void scene_autosave::tick(editor_context &context, bool beforePlay) {
+        if (mWrite) {
+            if (!beforePlay && mHandle.is_valid() && !mHandle.is_complete()) {
+                return;
+            }
+            finish(context);
+        }
+        if (!context.has_scene() || !context.scene_dirty() || !context.play().is_editing() ||
+            context.undo().has_open_transaction() || (!beforePlay && mDragging)) {
+            return;
+        }
+        if (mCaptured == context.scene_edits() && mCapturedPath == context.scene_path() &&
+            !mActive.checksum.empty()) {
+            return;
+        }
+        const auto now = context.imports().clock().now_seconds();
+        if (!mScheduled) {
+            mDue = now + INTERVAL_SECONDS;
+            mScheduled = true;
+        }
+        if (!beforePlay && now < mDue) {
+            return;
+        }
+        mDue = now + INTERVAL_SECONDS;
+        const auto result = capture(context);
+        if (!result.has_value()) {
+            warn(result.get_error().message());
+        }
+    }
+
+    core::result<void> scene_autosave::capture(editor_context &context) {
+        if (mComputer.empty()) {
+            return io_error("This computer could not be identified.");
+        }
+        core::json::writer writer = {};
+        CONJURE_TRY(scene::scene_serializer::save_scene(context.scene(), writer));
+        if (!mActive.lock.held()) {
+            const auto parent = mFolder.parent_path();
+            if (absent(parent)) {
+                CONJURE_TRY(make_state_folder(mProject));
+            }
+            if (!regular(parent, kind::DIRECTORY)) {
+                return io_error("The project's .conjure folder is unavailable.");
+            }
+            if (absent(mFolder)) {
+                CONJURE_TRY(vfs::create_native_directory(mFolder));
+            }
+            if (!safe_folder(mFolder)) {
+                return io_error("The autosave folder is unavailable.");
+            }
+            const auto id = core::uuid::generate().to_string();
+            const auto lock = mFolder / native(id + ".lock");
+            if (!absent(lock)) {
+                return io_error("The recovery name is already taken.");
+            }
+            CONJURE_TRY_ASSIGN(auto held, core::file_lock::try_acquire(lock, core::file_lock_open::CREATE));
+            if (!held.held()) {
+                return io_error("The recovery file is in use.");
+            }
+            mActive.file = mFolder / native(id + std::string(EXTENSION));
+            mActive.lock = std::move(held);
+        }
+        const auto info = core::json::object({
+          {"version", 1}, {"computer", mComputer}, {"project", mProjectFile},
+          {"time", audit_log::format_time(std::chrono::system_clock::now())},
+          {"name", context.scene().name()}, {"source", mSourceHash},
+          {"path", context.scene_path().empty() ? mOriginal : context.scene_path()}
+        });
+        mWrite = std::make_shared<write_result>();
+        auto write = [file = mActive.file, prior = mActive.checksum, result = mWrite,
+                      metadata = info.to_string(), scene = writer.finish()]() {
+            auto record = metadata + "\n" + scene;
+            record.insert(0, digest(record) + "\n");
+            const auto saved = write_copy(file, prior, record);
+            if (!saved.has_value()) {
+                result->error = saved.get_error().message();
+            } else {
+                result->checksum = digest(record);
+            }
+        };
+        mCaptured = context.scene_edits();
+        mCapturedPath = context.scene_path();
+        if (auto *jobs = context.engine_context().jobs) {
+            mHandle = jobs->schedule(std::move(write), core::jobs::job_priority::LOW);
+        } else {
+            write();
+        }
+        return core::status::success();
+    }
+
+    core::result<void> scene_autosave::remove(slot &record) {
+        if (!record.lock.held()) {
+            return core::status::success();
+        }
+        if (!safe_folder(mFolder)) {
+            return io_error("The folder for recovery copies changed.");
+        }
+        if (!record.checksum.empty()) {
+            CONJURE_TRY(verify_copy(record.file, record.checksum));
+            CONJURE_TRY(vfs::remove_native_entry_below(
+              mProject, record.file.lexically_relative(mProject), vfs::native_cleanup::ENTRY
+            ));
+        }
+        return record.lock.release_and_remove();
+    }
+
+    void scene_autosave::retire() {
+        const auto removed = remove(mActive);
+        if (!removed.has_value()) {
+            CONJURE_LOG_WARN(
+              LOG_EDITOR, "Could not retire '{}'. {}", text(mActive.file), removed.get_error().message()
+            );
+        }
+        mActive = {};
+        mScheduled = false;
+        mWarned = false;
+        mRecovered = false;
+        mCaptured = 0;
+        mCapturedPath.clear();
+    }
+
+    void scene_autosave::reset_scene(editor_context &context) {
+        finish(context);
+        retire();
+        mOriginal = context.scene_path();
+        mSourceHash = source_hash(context, mOriginal);
+    }
+
+    void scene_autosave::later() {
+        if (!mOffers.empty()) {
+            mOffers.pop_back();
+        }
+    }
+
+    core::result<void> scene_autosave::discard_copy() {
+        if (!mOffers.empty()) {
+            CONJURE_TRY(remove(mOffers.back()));
+            later();
+        }
+        return core::status::success();
+    }
+
+    core::result<void> scene_autosave::open_copy(editor_context &context) {
+        if (mOffers.empty() || context.scene_dirty() || !context.play().is_editing() ||
+            context.undo().has_open_transaction() || !context.pending_import_files().empty() ||
+            !context.pending_list_question().empty() || context.imports().running() ||
+            (context.host() && context.host()->has_pending_project_open())) {
+            return support::invalid_args("Finish the current edit before opening the recovery copy.");
+        }
+        auto &item = mOffers.back();
+        CONJURE_TRY_ASSIGN(const auto record, read_copy(item.file));
+        if (digest(record) != item.checksum) {
+            return io_error("The recovery copy changed outside Conjure.");
+        }
+        const auto &details = item.details;
+        const bool matches = !details.sourceHash.empty() && source_hash(context, details.path) == details.sourceHash;
+        vfs::memory_file_system files;
+        CONJURE_TRY(files.write_text_file("copy.scene.json", payload(record)));
+        CONJURE_TRY(context.scene_manager().load_file(files, "copy.scene.json", scene::load_mode::REPLACE));
+        context.undo().clear();
+        context.selection().clear();
+        context.set_scene_state(true, matches ? details.path : "");
+        context.set_scene_dirty(true);
+        mOriginal = details.path;
+        mSourceHash = matches ? details.sourceHash : "";
+        mRecovered = true;
+        mCaptured = context.scene_edits();
+        mCapturedPath = context.scene_path();
+        mActive = std::move(item);
+        mOffers.pop_back();
+        context.events().emit(editor_event::SCENE_LOADED, core::json::object({
+          {"path", context.scene_path()}, {"name", std::string(context.scene().name())}
+        }));
+        return core::status::success();
+    }
+
+    core::result<void> scene_autosave::save_recovered(editor_context &context, std::string &path) {
+        if (!scene_path(path)) {
+            return support::invalid_args("Choose a scene name under Assets.");
+        }
+        const bool original = path == context.scene_path();
+        if (!original && core::str::iequals(path, mOriginal)) {
+            return support::invalid_args("The original scene changed. Choose a new name for the recovered scene.");
+        }
+        CONJURE_TRY(support::prepare_asset_write(
+          context, path, original ? support::asset_write_target::SOURCE : support::asset_write_target::NEW_SOURCE
+        ));
+        core::json::writer writer = {};
+        CONJURE_TRY(scene::scene_serializer::save_scene(context.scene(), writer));
+        const auto scene = writer.finish();
+        const auto bytes = std::as_bytes(std::span(scene));
+        if (original) {
+            if (mSourceHash.empty() || source_hash(context, path) != mSourceHash) {
+                mOriginal = path;
+                mSourceHash.clear();
+                context.set_scene_path({});
+                context.set_scene_dirty(true);
+                return io_error("The original changed. Use Save As to keep the recovered scene under a new name.");
+            }
+            return context.filesystem().write_file_atomic(path, bytes);
+        }
+
+        // A racing writer may have taken the name since the Save As dialog checked it.
+        const auto &root = context.project()->assets_directory();
+        const auto name = std::string_view(path).substr(PREFIX.size());
+        const auto relative = native(name);
+        if (!safe_parents(root, name, true) || !absent(root / relative) ||
+            !absent(root / native(std::string(name) + ".meta"))) {
+            return support::invalid_args("Choose an unused file name in a folder under Assets.");
+        }
+        const auto stage = relative.parent_path() / native(".tmp-" + core::uuid::generate().to_string());
+        vfs::native_file_system files(root);
+        CONJURE_TRY(files.write_file_atomic(text(stage), bytes));
+        const auto moved = vfs::move_native_entry_below(root, stage, relative);
+        if (!moved.has_value()) {
+            (void) vfs::remove_native_entry_below(root, stage, vfs::native_cleanup::ENTRY);
+            return moved.get_error();
+        }
+        return core::status::success();
+    }
+
+}   // namespace conjure::editor

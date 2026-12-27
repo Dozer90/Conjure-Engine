@@ -1,15 +1,18 @@
 #include "conjure/editor/ui/editor_workspace.h"
 
 #include "editor/core/project_rename.h"
+#include "editor/core/scene_autosave.h"
 #include "editor/core/script_build.h"
 #include "editor/ui/asset_picker.h"
 #include "editor/ui/folder_picker.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 
+#include "conjure/editor/background_imports.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_module_consumer.h"
 #include "conjure/editor/kit/controls.h"
+#include "conjure/editor/kit/input.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/popups.h"
 #include "conjure/editor/kit/tokens.h"
@@ -32,6 +35,7 @@
 #include "conjure/editor/ui/panels/theme_editor_panel.h"
 #include "conjure/editor/ui/panels/viewport_panel.h"
 #include "conjure/editor/ui/panels/widget_gallery_panel.h"
+#include "conjure/editor/undo_stack.h"
 #include "conjure/editor/user_settings.h"
 
 #include "conjure/core/string_utils.h"
@@ -408,6 +412,7 @@ namespace conjure::editor::ui {
         draw_unrecorded_prompt(context);
         draw_import_wait(context);
         draw_script_wait(context);
+        draw_recovery(context);
         // Last, over everything ImGui drew in the tab bars this frame (3.16.8).
         paint_dock_chrome();
         // Then, with this frame decorated, the tabs of the panels hidden in it leave their bars, so the next frame
@@ -617,6 +622,84 @@ namespace conjure::editor::ui {
         // Without a project there is no layout to reset (the start screen's Themes panel).
         if (kit::menu_item(RESET_LAYOUT_ITEM, {.label = "Reset layout", .enabled = context.has_project()})) {
             request_layout_reset();
+        }
+    }
+
+    void editor_workspace::draw_recovery(editor_context &context) {
+        constexpr std::string_view KEY = "scene-recovery";
+        auto *autosave = scene_autosave::get(context);
+        if (autosave) {
+            autosave->set_dragging(kit::mouse_dragging(kit::mouse_button::LEFT));
+        }
+        const auto *copy = autosave ? autosave->offer() : nullptr;
+        const bool asked = copy && !mPending && !mSaveAsPending && mDialog == dialog_kind::NONE &&
+          !asks_person(context) && !context.rename_prompt() && !assets_importing() &&
+          !context.imports().running() && !context.imports().has_waiting_action() &&
+          !context.script_compile_pending() && context.play().is_editing() && !context.scene_dirty() &&
+          !context.undo().has_open_transaction() &&
+          (!context.host() || !context.host()->has_pending_project_open()) &&
+          context.pending_import_files().empty() && context.pending_list_question().empty();
+        if (!kit::is_popup_open(KEY)) {
+            if (!asked || kit::any_popup_open()) {
+                return;
+            }
+            mConfirmDiscardCopy = false;
+            mRecoveryError.clear();
+            kit::open_popup(KEY);
+        }
+        const kit::stock_canary_scope canary;
+        kit::modal_dialog dialog(KEY);
+        if (!dialog.open()) {
+            return;
+        }
+        if (!asked) {
+            dialog.close();
+            return;
+        }
+
+        const auto name = copy->name.empty() ? std::string_view("Untitled") : std::string_view(copy->name);
+        auto time = copy->time;
+        if (time.size() == 20 && time[10] == 'T' && time.back() == 'Z') {
+            time = std::format("{} at {} UTC", time.substr(0, 10), time.substr(11, 5));
+        }
+        if (mConfirmDiscardCopy) {
+            dialog.headline(
+              "Discard Recovery Copy?", "This permanently removes the copy.", kit::prompt_sign::WARNING
+            );
+        } else {
+            dialog.headline("Recover Unsaved Scene?", "Opening the copy leaves the saved scene untouched.");
+        }
+        const auto path = copy->path.empty() ? std::string_view("Untitled") : std::string_view(copy->path);
+        dialog.facts({{"Scene", name}, {"File", path, !copy->path.empty()}, {"Last copy", time}});
+        support::problem_line(mRecoveryError);
+        const kit::dialog_buttons row = mConfirmDiscardCopy ?
+          kit::dialog_buttons{.confirm = "Discard Copy", .cancel = "Cancel", .destructive = true} :
+          kit::dialog_buttons{.confirm = "Open Copy", .alternative = "Discard Copy", .cancel = "Later"};
+        switch (dialog.buttons(row)) {
+            case kit::dialog_choice::CONFIRM: {
+                const auto result = mConfirmDiscardCopy ? autosave->discard_copy() : autosave->open_copy(context);
+                if (result.has_value()) {
+                    dialog.close();
+                } else {
+                    mRecoveryError = result.get_error().message();
+                }
+                break;
+            }
+            case kit::dialog_choice::ALTERNATIVE:
+                mConfirmDiscardCopy = true;
+                mRecoveryError.clear();
+                break;
+            case kit::dialog_choice::CANCEL:
+                if (mConfirmDiscardCopy) {
+                    mConfirmDiscardCopy = false;
+                    mRecoveryError.clear();
+                } else {
+                    autosave->later();
+                    dialog.close();
+                }
+                break;
+            case kit::dialog_choice::NONE:
+                break;
         }
     }
 

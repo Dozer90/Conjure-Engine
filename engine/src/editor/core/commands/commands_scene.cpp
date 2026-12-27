@@ -1,5 +1,6 @@
 #include "editor/core/commands/command_support.h"
 #include "editor/core/component_access.h"
+#include "editor/core/scene_autosave.h"
 
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/reflection_path.h"
@@ -139,18 +140,27 @@ namespace conjure::editor::support {
         }
 
         core::result<void> save_to(editor_context &context, std::string &path) {
-            CONJURE_TRY(prepare_asset_write(context, path));
-            const core::result<void> saved = scene::scene_serializer::save_scene_file(
-              context.scene(),
-              context.filesystem(),
-              path
-            );
-            if (!saved.has_value()) {
-                return io_error(std::format("cannot save '{}': {}", path, saved.get_error().message()));
+            auto *autosave = scene_autosave::get(context);
+            if (autosave && autosave->recovered()) {
+                CONJURE_TRY(autosave->save_recovered(context, path));
+            } else {
+                CONJURE_TRY(prepare_asset_write(context, path));
+                const core::result<void> saved = scene::scene_serializer::save_scene_file(
+                  context.scene(),
+                  context.filesystem(),
+                  path
+                );
+                if (!saved.has_value()) {
+                    return io_error(std::format("cannot save '{}': {}", path, saved.get_error().message()));
+                }
             }
             register_scene_file(context, path);
             set_first_startup_scene(context, path);
             release_unreferenced_assets(context);
+            context.set_scene_path(path);
+            if (autosave) {
+                autosave->reset_scene(context);
+            }
             return core::result<void>::success();
         }
 
@@ -161,7 +171,6 @@ namespace conjure::editor::support {
             }
             std::string path = context.scene_path();
             CONJURE_TRY(save_to(context, path));
-            context.set_scene_path(path);
             command_outcome outcome = {};
             outcome.label = "Save scene";
             outcome.result = core::json::object({{"path", path}});
@@ -176,7 +185,6 @@ namespace conjure::editor::support {
                 return not_a_scene_path(pathText);
             }
             CONJURE_TRY(save_to(context, path));
-            context.set_scene_path(path);
             command_outcome outcome = {};
             outcome.label = "Save scene as";
             outcome.result = core::json::object({{"path", path}});

@@ -1,6 +1,7 @@
 #include "conjure/editor/play_controller.h"
 
 #include "editor/core/component_access.h"
+#include "editor/core/scene_autosave.h"
 #include "editor/core/script_build.h"
 
 #include "conjure/editor/command_registry.h"
@@ -161,6 +162,9 @@ namespace conjure::editor {
         // allow_play() can unload the assembly when the last source was just deleted.
         if (check) {
             CONJURE_TRY(check());
+        }
+        if (auto *autosave = scene_autosave::get(*mContext)) {
+            autosave->tick(*mContext, true);
         }
         core::result<scene::scene_snapshot> snapshot = scene::capture(mContext->scene());
         if (!snapshot.has_value()) {

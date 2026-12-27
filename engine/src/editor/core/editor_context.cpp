@@ -2,6 +2,7 @@
 
 #include "editor/core/project_rename.h"
 
+#include "editor/core/scene_autosave.h"
 #include "editor/core/scene_view.h"
 #include "editor/core/script_build.h"
 
@@ -626,6 +627,9 @@ namespace conjure::editor {
         mScenePath = std::move(path);
         mSceneDirty = false;
         ++mSceneGeneration;
+        if (mAutosave) {
+            mAutosave->reset_scene(*this);
+        }
         // The new scene's load batch holds what its file names. What only the edits of the previous one held outlived
         // the collect() of its unloading.
         if (mSceneAssets.clear() && assets() != nullptr) {
@@ -916,6 +920,10 @@ namespace conjure::editor {
         ++mTicksSinceThemeScan;
         if (mTicksSinceThemeScan >= THEME_WATCH_INTERVAL_TICKS) {
             (void) rescan_themes();
+        }
+
+        if (mAutosave) {
+            mAutosave->tick(*this);
         }
 
         // 7. Events and outbound bytes.

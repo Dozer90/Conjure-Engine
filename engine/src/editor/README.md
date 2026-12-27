@@ -477,6 +477,19 @@ transports, cancel the requests of disconnected clients, resolve completions, di
 records as `log` events and flush. The UI layer (`editor-ui`) only draws; it is pushed after the engine's
 `imgui_layer`, which owns the single ImGui context.
 
+## Scene recovery
+
+In a windowed editing session, `scene_autosave` copies the dirty edit scene after 60 seconds and
+at most once a minute while it changes. Entering Play also captures outstanding changes first.
+The editor thread serializes the scene. One job replaces a checksummed record below
+`.conjure/autosave`, independent of import, Startup Scene and Undo. Save and intentional discard
+wait for that writer before removing the copy. Closing an offer with Later keeps it for another launch.
+
+A session lock excludes active writers. Each abandoned copy from this computer can open as a dirty
+scene. Only a matching original file keeps its path, with a second check before saving over it.
+Otherwise the first save needs a fresh name. Draft text, pending panel options, Undo and simulation
+state stay out of the copy. Headless, command file and export runs skip recovery.
+
 ## Headless
 
 The runner expands `${project}` in argument strings in member order. Each occurrence of a repeated
