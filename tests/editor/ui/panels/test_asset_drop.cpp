@@ -177,6 +177,30 @@ TEST_SUITE("editor/ui/panels/asset_drop") {
         CHECK(said.lines[3] == "1 folder link is left out: links are not followed.");
     }
 
+    TEST_CASE("question_for - a small mixed drop asks before importing the remaining files") {
+        drop_plan plan = made_up_plan(3, 1024);
+        CHECK_FALSE(question_for(plan, 100).needed);
+        SUBCASE("occupied") {
+            plan.taken = 1;
+            plan.takenNames = {"assets://cell_glow.png"};
+        }
+        SUBCASE("unavailable") {
+            plan.unavailable = {"absent.png"};
+        }
+        SUBCASE("invalid path") {
+            plan.unnamable = {"tile#1.png"};
+        }
+        SUBCASE("unreadable folder") {
+            plan.unreadable = {"textures: access denied"};
+        }
+        SUBCASE("folder link") {
+            plan.folderLinks = {"textures"};
+        }
+        const auto mixed = question_for(plan, 100);
+        CHECK(mixed.needed);
+        CHECK(mixed.canImport);
+    }
+
     TEST_CASE("question_for - past the cap, or without the disk space, there is no Import") {
         drop_plan stopped = made_up_plan(3, 1);
         stopped.stopped = true;

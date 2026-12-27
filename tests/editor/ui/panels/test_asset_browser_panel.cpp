@@ -2198,6 +2198,22 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         // Two files: two.png imports and one.png is left out, never overwritten.
         const std::array<std::string, 2> drop = {dropped_path(taken), dropped_path(fresh)};
         panel.import_files(editor.context(), drop);
+        REQUIRE(panel.has_pending_import());
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        frames(scope, panel, editor, 4);
+        const auto &title = CONJURE_REQUIRE_NOT_NULL(record().find(asset_browser_panel::IMPORT_DIALOG_KEY));
+        CHECK(record().text_of(title) == "Import 1 of 2 Files?");
+        CHECK(label_holds("one.png"));
+        CHECK(label_holds("This name is already taken"));
+        CHECK_FALSE(std::filesystem::exists(assets / "two.png"));
+        REQUIRE(ImGui::GetCurrentContext()->NavId == CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).id);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
+        draw_frame(scope, panel, editor);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
+        frames(scope, panel, editor, 2);
+        CHECK_FALSE(panel.has_pending_import());
         finish_import(editor, panel);
         CHECK(logs.contains(core::log_level::WARN, "already exist"));
         CHECK(std::filesystem::file_size(assets / "one.png") == editor_test::tiny_png_bytes().size());

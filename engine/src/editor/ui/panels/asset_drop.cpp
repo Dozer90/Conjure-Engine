@@ -605,7 +605,10 @@ namespace conjure::editor::ui {
 
     drop_question question_for(const drop_plan &plan, usize fileCap) {
         drop_question question = {};
-        question.needed = plan.stopped || !fits_on_disk(plan) ||
+        const bool partial = (!plan.files.empty() || !plan.newFolders.empty()) &&
+          (plan.taken > 0 || !plan.unavailable.empty() || !plan.unnamable.empty() || !plan.unreadable.empty() ||
+            !plan.folderLinks.empty());
+        question.needed = partial || plan.stopped || !fits_on_disk(plan) ||
           plan.files.size() > asset_browser_panel::IMPORT_QUESTION_THRESHOLD ||
           plan.bytes > asset_browser_panel::IMPORT_QUESTION_BYTES;
         if (plan.stopped) {
