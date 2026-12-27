@@ -489,6 +489,15 @@ namespace conjure::editor::ui {
                 std::set<std::string> warnings = {};
                 // A choice replaces the preview while its row is still drawn.
                 const auto shown = std::make_shared<const core::json::document>(preview);
+                const auto name_of = [](const core::json::value &row) {
+                    const auto part = row["part"].as_string();
+                    const auto path = part.empty() ? row["path"].as_string() : part;
+                    return path.substr(path.find_last_of('/') + 1);
+                };
+                std::map<std::string_view, usize> counts = {};
+                for (const auto item : shown->root()["referenceRows"]) {
+                    ++counts[name_of(item)];
+                }
                 usize index = 0;
                 for (const auto item : shown->root()["referenceRows"]) {
                     const auto path = item["path"].as_string();
@@ -501,6 +510,11 @@ namespace conjure::editor::ui {
                     ++index;
                     const auto users = item["users"];
                     string_builder used = {};
+                    // Files of one name are told apart by their folders.
+                    if (const auto where = parent_folder(path.substr(path.starts_with(ASSET_PATH_SCHEME) ?
+                          ASSET_PATH_SCHEME.size() : 0)); counts[name_of(item)] > 1 && !where.empty()) {
+                        used.append_note(std::format("In {}. ", where));
+                    }
                     used.append_note("Used by ");
                     const usize named = std::min<usize>(users.size(), 2);
                     for (usize i = 0; i < named; ++i) {

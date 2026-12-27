@@ -17,6 +17,7 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <map>
 #include <span>
 
 namespace conjure::editor::ui {
@@ -175,6 +176,35 @@ namespace conjure::editor::ui {
                 if (pointer && cell.contains(*pointer) && scope.hovered() && kit::tooltip_due() &&
                     piece.path != piece.text) {
                     kit::show_tooltip(piece.path);
+                }
+            }
+        }
+
+        [[nodiscard]] std::string_view folder_of(std::string_view path) noexcept {
+            constexpr std::string_view ASSETS = "assets://";
+            if (path.starts_with(ASSETS)) {
+                path.remove_prefix(ASSETS.size());
+            }
+            const auto slash = path.find_last_of("/\\");
+            return slash == std::string_view::npos ? std::string_view{} : path.substr(0, slash);
+        }
+
+        // Lines that each hold one reference: files of one name are told apart by their folders.
+        void name_folders_of_doubles(std::span<string_builder> lines) {
+            std::map<std::string_view, usize> counts = {};
+            for (const auto &text : lines) {
+                ++counts[text.pieces().front().text];
+            }
+            std::vector<usize> doubles = {};
+            for (usize i = 0; i < lines.size(); ++i) {
+                if (counts[lines[i].pieces().front().text] > 1) {
+                    doubles.push_back(i);
+                }
+            }
+            for (const usize i : doubles) {
+                const std::string folder(folder_of(lines[i].pieces().front().path));
+                if (!folder.empty()) {
+                    lines[i].append_note("   " + folder);
                 }
             }
         }
@@ -625,9 +655,14 @@ namespace conjure::editor::ui {
     void prompt::add_asset_lines(const std::vector<std::string> &paths) {
         // The prompt is laid out again in every frame, so a list of thousands stops where nobody reads on.
         const usize shown = std::min(paths.size(), MAX_ASSET_LINES);
-        mLines.reserve(mLines.size() + shown + 1);
+        std::vector<string_builder> names(shown);
         for (usize i = 0; i < shown; ++i) {
-            append_line(line_kind::WORDS).text.append_asset_ref(paths[i]);
+            names[i].append_asset_ref(paths[i]);
+        }
+        name_folders_of_doubles(names);
+        mLines.reserve(mLines.size() + shown + 1);
+        for (auto &name : names) {
+            append_line(line_kind::WORDS).text = std::move(name);
         }
         if (shown < paths.size()) {
             append_line(line_kind::WORDS).text.append_note(std::format("and {} more", paths.size() - shown));
@@ -820,9 +855,12 @@ namespace conjure::editor::ui {
 
         void add_names(prompt &question, const std::vector<std::string> &names, const subject_words &words) {
             question.begin_content_box();
-            for (const auto &name : names) {
-                string_builder line = {};
-                append_name(line, name, words);
+            std::vector<string_builder> lines(names.size());
+            for (usize i = 0; i < names.size(); ++i) {
+                append_name(lines[i], names[i], words);
+            }
+            name_folders_of_doubles(lines);
+            for (auto &line : lines) {
                 question.add_text_line(std::move(line));
             }
             question.end_content_box();

@@ -916,12 +916,16 @@ namespace conjure::editor::ui {
         }
         prompt question(asked.deletes ? "Permanently Delete" : "Continue Without Undo", icons::IMPORTANT);
         string_builder line = {};
-        if (name.empty()) {
-            line.append(std::format("{} can't be undone.", asked.label));
+        constexpr std::string_view DELETING = "Delete";
+        if (asked.deletes && action.starts_with(DELETING)) {
+            line.append("Deleting").append(action.substr(DELETING.size()));
         } else {
-            line.append(action).append(" ").append_asset_ref(name).append(" can't be undone.");
+            line.append("The change ").append_strong(action);
         }
-        question.add_text_line(std::move(line.append(" It also clears your undo history.")));
+        if (!name.empty()) {
+            line.append(" ").append_asset_ref(name);
+        }
+        question.add_text_line(std::move(line.append(" can't be undone. It also clears your undo history.")));
         if (asked.neededBytes != 0) {
             question.begin_content_box();
             question.add_label_line("Needs", core::str::format_short_bytes(asked.neededBytes));
