@@ -358,7 +358,7 @@ void physics_world::state::resolve_children(ecs::command_buffer &deferred) {
         const auto solids = set.matching(false);
         const auto signature = plan.joined ? collider_signature(with_set({}, solids)) : 0;
         if (previous.owner != plan.owner || previous.sensor != plan.sensor) {
-            disconnect_sensor(child);
+            disconnect_sensor(target.to_u64(), child);
         }
         if (!platforms.empty() && previous.joined && plan.joined && previous.owner != plan.owner) {
             reset_platform(previous.owner);
@@ -582,7 +582,7 @@ void physics_world::state::retire_child(
         child.plan = {};
     }
     if (!child.plan.sensor) {
-        disconnect_sensor(child);
+        disconnect_sensor(target.to_u64(), child);
     }
     if (!plan.joined) {
         return;
@@ -653,7 +653,7 @@ void physics_world::state::flush_retired() {
     wake_resting_bodies();
 }
 
-void physics_world::state::disconnect_sensor(child_collider &child) {
+void physics_world::state::disconnect_sensor(u64 key, child_collider &child) {
     if (child.sensorId.IsInvalid()) {
         return;
     }
@@ -663,17 +663,24 @@ void physics_world::state::disconnect_sensor(child_collider &child) {
     if (sensor != nullptr && owner != nullptr) {
         connections->exclude(*sensor, *owner, false);
     }
-    --connectedSensors;
+    sensorsByOwner.erase({child.ownerId.GetIndexAndSequenceNumber(), key});
     child.sensorId = {};
     child.ownerId = {};
 }
 
-void physics_world::state::disconnect_sensors(JPH::BodyID id) {
-    for (auto &entry : childColliders) {
-        auto &child = entry.second;
-        if (child.sensorId == id || child.ownerId == id) {
-            disconnect_sensor(child);
-        }
+void physics_world::state::disconnect_sensors(const body_record &row) {
+    const auto key = row.entity.to_u64();
+    const auto sensor = childColliders.find(key);
+    if (sensor != childColliders.end() && sensor->second.sensorId == row.bodyId) {
+        disconnect_sensor(key, sensor->second);
+    }
+    const u32 owner = row.bodyId.GetIndexAndSequenceNumber();
+    auto it = sensorsByOwner.lower_bound({owner, 0});
+    while (it != sensorsByOwner.end() && it->first == owner) {
+        // Disconnect erases this pair, so take the next one first.
+        const auto child = childColliders.find(it->second);
+        ++it;
+        disconnect_sensor(child->first, child->second);
     }
 }
 
@@ -691,7 +698,7 @@ void physics_world::state::connect_sensors() {
         if (connections == nullptr) {
             connections = jolt::make_jolt_ref<joint_filter>();
         }
-        ++connectedSensors;
+        sensorsByOwner.emplace(owner->bodyId.GetIndexAndSequenceNumber(), key);
         child.sensorId = sensor->bodyId;
         child.ownerId = owner->bodyId;
         connections->exclude(*locks.TryGetBody(child.sensorId), *locks.TryGetBody(child.ownerId), true);

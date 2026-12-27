@@ -446,6 +446,50 @@ TEST_SUITE("physics/child_colliders") {
         CONJURE_CHECK_OK(f.physics.validate());
     }
 
+    TEST_CASE("child colliders - owner recreation reconnects only its own surviving sensors") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto owner = f.create_at(math::vec3(0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<physics::rigid_body>(owner));
+        const auto solid = add_part(f, owner, 0.0f);
+        const auto left = add_part(f, owner, -0.3f, true);
+        const auto right = add_part(f, owner, 0.3f, true);
+        for (const auto sensor : {left, right}) {
+            f.world.get<physics::box_collider>(sensor)->halfExtents = math::vec3(0.1f);
+        }
+        const auto other = f.spawn_box(math::vec3(10.0f, 0.0f, 0.0f));
+        const auto otherSensor = add_part(f, other, 0.0f, true);
+        std::array<ecs::entity, 64> unrelated = {};
+        std::array<ecs::entity, 64> parts = {};
+        for (usize i = 0; i < unrelated.size(); ++i) {
+            const auto pos = math::vec3(20.0f + 5.0f * static_cast<f32>(i), 0.0f, 0.0f);
+            unrelated[i] = f.spawn_box(pos, physics::motion_type::STATIC);
+            parts[i] = add_part(f, unrelated[i], 2.0f);
+        }
+        f.run_step();
+        REQUIRE(f.physics.contact_events().empty());
+        for (usize i = 0; i < unrelated.size(); ++i) {
+            CONJURE_REQUIRE_OK(f.world.destroy_entity(unrelated[i]));
+            CONJURE_REQUIRE_OK(f.world.destroy_entity(parts[i]));
+        }
+        CONJURE_REQUIRE_OK(f.world.destroy_entity(solid));
+        REQUIRE_FALSE(f.physics.has_body(owner));
+        (void)add_part(f, owner, 0.0f);
+        f.run_step();
+        REQUIRE(f.physics.has_body(owner));
+        CHECK(f.physics.contact_events().empty());
+        CHECK(f.physics.has_body(left));
+        CHECK(f.physics.has_body(right));
+        CHECK(f.physics.has_body(otherSensor));
+        CONJURE_REQUIRE_OK(f.world.destroy_entity(right));
+        CONJURE_REQUIRE_OK(f.world.destroy_entity(owner));
+        f.run_step();
+        CHECK(f.physics.has_body(left));
+        CHECK(f.physics.has_body(otherSensor));
+        CHECK(f.physics.contact_events().empty());
+        CONJURE_CHECK_OK(f.physics.validate());
+    }
+
     TEST_CASE("child colliders - a sensor never touches its owner and keeps its own identity with outsiders") {
         core::jobs::job_system jobs = {};
         physics_fixture f(jobs, still_world());

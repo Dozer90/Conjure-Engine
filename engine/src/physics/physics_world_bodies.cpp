@@ -1001,8 +1001,8 @@ void physics_world::state::destroy_body(u32 rowIndex, ecs::command_buffer *defer
     if (row.is_free()) {
         return;
     }
-    if (connectedSensors != 0) {
-        disconnect_sensors(row.bodyId);
+    if (!sensorsByOwner.empty()) {
+        disconnect_sensors(row);
     }
     if (!joints.empty()) {
         release_joints(row.entity, false);

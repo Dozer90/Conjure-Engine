@@ -123,7 +123,9 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   `dirty` flags are the truth; `body_count()` is a counter kept by `claim_row` / `destroy_body`.
   Solid child colliders join their nearest active rigid body (#448). An active character stops the search.
   The owner supplies mass, layer, and surface. A child trigger stays a separate sensor excluded from its
-  owner. An all-trigger owner leaves solid children separate with a warning. Existing mixed flags on one
+  owner. A reverse index keyed by the live body ID lists only that owner's connected sensors, so
+  removing an unrelated body need not walk the scene's child colliders.
+  An all-trigger owner leaves solid children separate with a warning. Existing mixed flags on one
   independent body still warn and resolve to solid. For an independent part, add its own rigid body.
   `physics_world_parts.cpp` resolves parent links at push and groups the shapes by owner. The first level
   indexes objects, each with its usual set of shapes. Only parented colliders need the extra records.

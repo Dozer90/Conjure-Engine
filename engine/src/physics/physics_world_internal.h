@@ -488,7 +488,8 @@ namespace conjure::physics {
         std::optional<ecs::query> folderLinks = std::nullopt;
         std::map<u64, child_collider> childColliders = {};
         std::set<u64> retiredGroups = {};
-        u32 connectedSensors = 0;
+        // Live Jolt owner ID (index and sequence) to the full ECS handle of each sensor.
+        std::set<std::pair<u32, u64>> sensorsByOwner = {};
         std::map<u64, compound_body> compounds = {};
         std::vector<joint_record> joints = {};  // ordered by full holder id, empty until the first joint
         std::vector<platform_record> platforms = {};
@@ -775,8 +776,8 @@ namespace conjure::physics {
         void retire_child(ecs::entity target, ecs::command_buffer &deferred, ecs::component_id removed = {});
         void flush_retired();
         void connect_sensors();
-        void disconnect_sensor(child_collider &child);
-        void disconnect_sensors(JPH::BodyID id);
+        void disconnect_sensor(u64 key, child_collider &child);
+        void disconnect_sensors(const body_record &row);
         [[nodiscard]] shape_build_result body_shape(const shape_build_input &input, bool creating);
 
         /// <summary>
