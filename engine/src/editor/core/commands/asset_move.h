@@ -19,7 +19,8 @@ namespace conjure::editor::moving {
 
     struct history {
         std::vector<replacement> edits = {};
-        std::string layout = "";
+        // Sorted original relative names, kinds, and primary IDs. New entries can ride with a moved folder.
+        std::vector<std::string> layout = {};
 
         [[nodiscard]] usize memory() const noexcept;
     };

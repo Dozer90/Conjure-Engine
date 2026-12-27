@@ -402,7 +402,11 @@ namespace conjure::editor::moving {
     }   // namespace
 
     usize history::memory() const noexcept {
-        usize total = sizeof(history) + layout.size() + edits.capacity() * sizeof(replacement);
+        usize total = sizeof(history) + edits.capacity() * sizeof(replacement);
+        total += layout.capacity() * sizeof(std::string);
+        for (const auto &fact : layout) {
+            total += fact.size();
+        }
         for (const auto &edit : edits) {
             total += edit.name.size() + edit.before.size() + edit.after.size();
         }
@@ -478,23 +482,24 @@ namespace conjure::editor::moving {
                 rewritten.push_back(edit.name);
             }
         }
-        // Undo follows the same assets through ordinary saves. Confirmation also checks each
-        // file's state since the preview, and replay_documents protects edited document bytes.
-        const auto layout = digest(plan.facts);
-        if (previous != nullptr && layout != previous->layout) {
+        // Save As can add a new scene and its sidecar inside a renamed folder without creating an Undo step.
+        // Carry those entries with the folder, but require every original name, kind, and ID in either direction.
+        std::ranges::sort(plan.facts);
+        if (previous != nullptr && !std::ranges::includes(plan.facts, previous->layout)) {
             return outside(roots.front().from);
         }
-        plan.facts.insert(plan.facts.end(), plan.stamps.begin(), plan.stamps.end());
+        // Confirmation still covers the entire current selection, stamps, warnings, and document contents.
+        plan.stamps.insert(plan.stamps.end(), plan.facts.begin(), plan.facts.end());
         auto warnings = core::json::document::array();
         for (const auto &message : plan.warnings) {
             warnings.push_back(message);
-            plan.facts.push_back(message);
+            plan.stamps.push_back(message);
         }
         for (const auto &edit : plan.documents) {
-            plan.facts.push_back(edit.name + ":" + std::to_string(core::hash::fnv1a64(edit.before)));
+            plan.stamps.push_back(edit.name + ":" + std::to_string(core::hash::fnv1a64(edit.before)));
         }
-        plan.facts.push_back(forward.to_string());
-        const auto token = digest(plan.facts);
+        plan.stamps.push_back(forward.to_string());
+        const auto token = digest(plan.stamps);
         const auto expected = invocation.args["expected"].as_string();
         if ((!expected.empty() && expected != token) ||
             (!previous && !plan.warnings.empty() && expected.empty() && !invocation.args["dryRun"].as_bool())) {
@@ -515,7 +520,7 @@ namespace conjure::editor::moving {
             outcome.inverse = command_inverse{"asset.move", core::json::object({{"moves", backward}})};
             outcome.replay = command_request{"asset.move", core::json::object({{"moves", forward}})};
             auto saved = std::make_shared<history>();
-            saved->layout = layout;
+            saved->layout = std::move(plan.facts);
             saved->edits = plan.documents;
             keep_move(*outcome.inverse, std::move(saved));
             if (!context.undo().fits(undo_stack::size_of(outcome.label, *outcome.replay, *outcome.inverse))) {
