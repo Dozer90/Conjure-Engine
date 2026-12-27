@@ -147,6 +147,7 @@ bool startup_watch::confirms(core::json::value report, bool scene, bool scripts)
 
 core::status startup_files::record(const std::filesystem::path &stage, bool destination) {
     using kind = core::vfs::native_entry_kind;
+    complete = false;
     entries.clear();
     std::vector<std::filesystem::path> folders = {stage};
     while (!folders.empty()) {
@@ -176,10 +177,14 @@ core::status startup_files::record(const std::filesystem::path &stage, bool dest
             }
         }
     }
+    complete = true;
     return core::status::success();
 }
 
 core::status startup_files::verify(const std::filesystem::path &stage, bool destination) const {
+    if (!complete) {
+        return core::error(core::error_code::IO_FAILURE, "The export files could not be verified.");
+    }
     startup_files now = {};
     CONJURE_TRY(now.record(stage, destination));
     for (const auto &[path, before] : entries) {
@@ -273,8 +278,12 @@ core::status export_startup::verify(bool keptFailure) const {
 
 void export_startup::run(std::stop_token stop) {
     const core::stopwatch duration = {};
-    auto scratch = startup_scratch();
-    if (!scratch.has_value()) {
+    // Keep needs the complete original stage even if the temporary profile could not be created or the player
+    // was held by a scanner until the timeout. A retry must not bless files added in the meantime.
+    if (const auto recorded = mFiles.record(mGame.project); !recorded.has_value()) {
+        mResult.check.status = "failed";
+        mResult.check.cause = recorded.get_error().message();
+    } else if (auto scratch = startup_scratch(); !scratch.has_value()) {
         mResult.check.status = "failed";
         mResult.check.cause = scratch.get_error().message();
     } else {
@@ -323,9 +332,6 @@ core::status export_startup::launch(std::stop_token stop, const std::filesystem:
         }
         return watch.timeout();
     };
-    // A held program can time out before the first launch attempt. Keep must still verify the
-    // original stage. A retry after a scanner hold must not bless files added during that hold.
-    CONJURE_TRY(mFiles.record(mGame.project));
     std::optional<core::process> player = {};
     while (!player) {
         if (desc.cancelLaunch()) {

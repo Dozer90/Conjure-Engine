@@ -37,6 +37,7 @@ namespace conjure::engine {
     // The last pre-swap check includes added files, empty directories, and replacements.
     struct startup_files {
         std::map<std::filesystem::path, std::optional<core::vfs::native_file_identity>> entries = {};
+        bool complete = false;
 
         [[nodiscard]] core::status record(const std::filesystem::path &stage, bool destination = false);
         [[nodiscard]] core::status verify(

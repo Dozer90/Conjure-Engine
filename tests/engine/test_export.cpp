@@ -7024,6 +7024,18 @@ TEST_SUITE("engine/export") {
         app.shutdown();
     }
 
+    TEST_CASE("startup_files - an incomplete record cannot authorise keeping a staged game") {
+        temp_directory directory("startup_record");
+        const auto stage = directory.path() / "missing";
+        startup_files before = {};
+        CHECK_FALSE(before.record(stage).has_value());
+        std::error_code error = {};
+        REQUIRE(std::filesystem::create_directory(stage, error));
+        CHECK_FALSE(before.verify(stage).has_value());
+        CONJURE_REQUIRE_OK(before.record(stage));
+        CONJURE_REQUIRE_OK(before.verify(stage));
+    }
+
     TEST_CASE("export_pipeline - a failed player check waits only for the local export and keeps the same stage") {
         log_capture logs = {};
         temp_directory directory("review_export");
