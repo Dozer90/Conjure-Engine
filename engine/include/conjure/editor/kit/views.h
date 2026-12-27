@@ -129,7 +129,7 @@ namespace conjure::editor::kit {
         std::string_view badge = {};            // trailing text in the badge's tone
         std::string_view badgeIcon = {};        // the badge's leading icon ("persist.pin"); empty: none
         std::string_view count = {};            // trailing muted text
-        std::string_view hint = {};             // shown in a tooltip while the pointer rests on the trailing parts
+        std::string_view hint = {};             // tooltip on trailing parts, or anywhere on a heading
                                                 // (what a badge or the change dot means); empty: none
         u64 key = 0;                            // a keyed tree's identity of the row (the entity's packed id), unique
                                                 // in the view; unused unless tree_view_props::keyed

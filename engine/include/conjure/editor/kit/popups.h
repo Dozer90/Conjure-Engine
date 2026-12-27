@@ -439,6 +439,7 @@ namespace conjure::editor::kit {
         bool openerWidth = true;                       // at least as wide as the anchor (a dropdown's menu); false
                                                        // sizes it by its contents alone (a swatch's colour picker,
                                                        // which a wide swatch would leave half empty)
+        bool alignRight = false;                      // line up right edges below the opener where it fits
     };
 
     /// <summary>

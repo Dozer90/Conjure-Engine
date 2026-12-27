@@ -510,7 +510,12 @@ namespace conjure::editor::kit {
         /// (ImGui's combo policy), the popup being 'size' (nullopt: its auto-fit size, known from its second frame;
         /// its first frame is hidden and measured, at the anchor's lower corner).
         /// </summary>
-        void place_below(ImGuiID id, const rect &anchor, const std::optional<math::vec2> &size) {
+        void place_below(
+          ImGuiID id,
+          const rect &anchor,
+          const std::optional<math::vec2> &size,
+          bool alignRight = false
+        ) {
             const std::array<char, POPUP_NAME_SIZE> name = popup_window_name(id);
             ImGuiWindow *window = ImGui::FindWindowByName(name.data());
             const ImVec2 corner(anchor.min.x, anchor.max.y);
@@ -531,7 +536,7 @@ namespace conjure::editor::kit {
                 const ImVec2 end(viewport->Pos.x + viewport->Size.x, viewport->Pos.y + viewport->Size.y);
                 outer = ImRect(viewport->Pos, end);
             }
-            ImGuiDir direction = ImGuiDir_Down;
+            ImGuiDir direction = alignRight ? ImGuiDir_Left : ImGuiDir_Down;
             const ImVec2 position = ImGui::FindBestWindowPosForPopupEx(
               corner,
               expected,
@@ -1437,7 +1442,7 @@ namespace conjure::editor::kit {
             return;
         }
         const rect anchor = props.anchor.value_or(last_item_rect());
-        place_below(id, anchor, std::nullopt);
+        place_below(id, anchor, std::nullopt, props.alignRight);
         mOpen = begin_menu_popup(*mKit, id, props.openerWidth ? anchor.width() : 0.0f, mHost);
     }
 

@@ -404,7 +404,8 @@ namespace conjure::editor::kit {
             const ImVec2 pointer = ImGui::GetIO().MousePos;
             const rect trailing = trailing_of(parts, bounds);
             const math::vec2 at(pointer.x, pointer.y);
-            if ((trailing.contains(at) || status.contains(at)) && detail::tooltip_due(ImGuiHoveredFlags_None)) {
+            if ((row.heading || trailing.contains(at) || status.contains(at)) &&
+                detail::tooltip_due(ImGuiHoveredFlags_None)) {
                 show_tooltip(row.hint);
             }
         }
@@ -465,6 +466,7 @@ namespace conjure::editor::kit {
                     const widget_options marker = {
                       .kind = widget_kind::DOT, .interactive = false, .hoverable = false, .focusable = false,
                     };
+                    const layout_guard layout;
                     widget_scope dotItem(row.nameDotKey, status, marker);
                     draw(dotItem, dot_props{.colour = colour_token::PLAY, .diameter = metric::STATUS_DOT});
                 }

@@ -462,6 +462,57 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         CHECK(editor.context().selection().contains(editor.scene().roots().back().entity));
     }
 
+    TEST_CASE("regression - #489 the Hierarchy identifies the open scene file and its path") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        (void) editor.ok("scene.new", core::json::object({{"name", "Draft"}}));
+        (void) editor.create_entity("Row");
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        SUBCASE("an unsaved scene uses its own name") {
+            CHECK(row_named("Draft") != nullptr);
+        }
+        (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/boss"}}));
+        REQUIRE(editor.scene().name() == "Draft");
+        frames(editor, panel, scope, 2);
+        SUBCASE("Save As replaces the displayed name") {
+            CHECK(row_named("boss") != nullptr);
+            CHECK(row_named("Draft") == nullptr);
+        }
+        SUBCASE("the tooltip gives the path relative to the project") {
+            scope.set_mouse(row_point("boss"), false);
+            frames(editor, panel, scope, 40);
+            CHECK(label_shown("assets/scenes/boss.scene.json"));
+        }
+        SUBCASE("reopening keeps the file name") {
+            (void) editor.ok("scene.close");
+            (void) editor.ok("scene.open", core::json::object({{"path", "scenes/boss"}}));
+            frames(editor, panel, scope, 2);
+            CHECK(editor.scene().name() == "Draft");
+            CHECK(row_named("boss") != nullptr);
+        }
+    }
+
+    TEST_CASE("regression - #489 the Create menu aligns its right edge with Hierarchy Add") {
+        editor_test::headless_editor editor = {};
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1000.0f, 700.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        choose(editor, panel, scope, hierarchy_panel::ADD_KEY);
+        frames(editor, panel, scope, 2);
+        const auto &button = CONJURE_REQUIRE_NOT_NULL(record().find(hierarchy_panel::ADD_KEY));
+        const auto &popups = ImGui::GetCurrentContext()->OpenPopupStack;
+        REQUIRE_FALSE(popups.empty());
+        const auto &menu = CONJURE_REQUIRE_NOT_NULL(popups.front().Window);
+        CHECK(menu.Pos.x >= 0.0f);
+        CHECK(menu.Pos.x + menu.Size.x == doctest::Approx(button.bounds.max.x));
+        CHECK(menu.Pos.y >= button.bounds.max.y);
+    }
+
     TEST_CASE("regression - #489 the Create popup ends with the scene or Play state it opened in") {
         editor_test::headless_editor editor = {};
         hierarchy_panel panel = {};
@@ -708,7 +759,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
             expectedParent = entity_of(editor, parent);
         }
         SUBCASE("the scene heading") {
-            target = row_point(editor.scene().name().empty() ? "Untitled" : editor.scene().name());
+            target = row_point("test");
         }
         SUBCASE("empty space below the rows") {
             const auto &tree = CONJURE_REQUIRE_NOT_NULL(tree_window());
@@ -1271,7 +1322,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         CHECK(editor.context().selection().empty());
         click(editor, panel, scope, row_point("Picked"));
         REQUIRE(editor.context().selection().size() == 1);
-        const std::string_view sceneName = editor.scene().name().empty() ? "Untitled" : editor.scene().name();
+        const std::string_view sceneName = "test";
         click(editor, panel, scope, row_point(sceneName));
         CHECK(editor.context().selection().empty());
         (void) guid;
@@ -1441,7 +1492,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
         editor_test::ui_kit uiKit;
         frames(editor, panel, scope, 2);
-        const std::string sceneName(editor.scene().name().empty() ? "Untitled" : editor.scene().name());
+        const std::string sceneName("test");
         const kit::record_item &heading = row_of(sceneName);
         CHECK(heading.role == kit::type_role::HEADING);
         CHECK(heading.text == kit::colour_token::STRONG);
@@ -1520,7 +1571,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
         editor_test::ui_kit uiKit;
         frames(editor, panel, scope, 2);
-        const std::string sceneName(editor.scene().name().empty() ? "Untitled" : editor.scene().name());
+        const std::string sceneName("test");
         const std::vector<std::string> roots = {"Alpha", "Root", "Charlie"};
         REQUIRE(root_names(editor) == roots);
         const usize undo = editor.context().undo().size();
@@ -1637,7 +1688,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         // On the scene's row neither a double click nor Enter sends anything.
         look_at_origin();
         const usize warnings = editor.log().count(core::log_level::WARN);
-        const std::string_view sceneName = editor.scene().name().empty() ? "Untitled" : editor.scene().name();
+        const std::string_view sceneName = "test";
         double_click(row_point(sceneName));
         scope.set_mouse(math::vec2(900.0f, 1900.0f), false);
         draw(editor, panel, scope);
@@ -1659,7 +1710,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         click(editor, panel, scope, row_point("Lamp"));
         const auto &selection = editor.context().selection();
         REQUIRE(selection.primary().to_string() == lamp);
-        const std::string sceneName(editor.scene().name().empty() ? "Untitled" : editor.scene().name());
+        const std::string sceneName("test");
         auto &cache = panel.cache();
         cache.set_filter("Lamp");
         frames(editor, panel, scope, 2);
@@ -2246,7 +2297,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
         editor_test::ui_kit uiKit;
         frames(editor, panel, scope, 2);
-        const std::string sceneName(editor.scene().name().empty() ? "Untitled" : editor.scene().name());
+        const std::string sceneName("test");
         SUBCASE("local point light") {
             right_click(editor, panel, scope, row_point("Parent"));
             choose(editor, panel, scope, "create");
@@ -2302,7 +2353,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
             CHECK(pose->position == math::vec3(0.0f));
         }
         SUBCASE("scene") {
-            const std::string name(editor.scene().name().empty() ? "Untitled" : editor.scene().name());
+            const std::string name("test");
             right_click(editor, panel, scope, row_point(name));
             choose(editor, panel, scope, "Sprite");
             REQUIRE(editor.scene().roots().size() == 2);
@@ -2384,7 +2435,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         CHECK(editor.log().count(core::log_level::WARN) == warnings);
 
         // On the scene's row the menu offers Create empty alone, which makes a root.
-        const std::string sceneName(editor.scene().name().empty() ? "Untitled" : editor.scene().name());
+        const std::string sceneName("test");
         const usize rootsBefore = editor.scene().roots().size();
         right_click(editor, panel, scope, row_point(sceneName));
         CHECK(record().find("duplicate") == nullptr);
@@ -2474,7 +2525,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
             CHECK(selection.contains(*core::uuid::parse(charlie)));
         }
         // A click on the scene's row still clears the selection.
-        const std::string_view sceneName = editor.scene().name().empty() ? "Untitled" : editor.scene().name();
+        const std::string_view sceneName = "test";
         click(editor, panel, scope, row_point(sceneName));
         CHECK(selection.empty());
     }

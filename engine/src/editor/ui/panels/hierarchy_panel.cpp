@@ -13,7 +13,10 @@
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/string_id.h"
+#include "conjure/core/string_utils.h"
+#include "conjure/core/vfs/path_utils.h"
 #include "conjure/ecs/component_registry.h"
+#include "conjure/engine/project.h"
 #include "conjure/platform/key.h"
 #include "conjure/scene/hierarchy.h"
 
@@ -311,7 +314,7 @@ namespace conjure::editor::ui {
         if (!kit::is_popup_open(ADD_MENU_KEY)) {
             return;
         }
-        kit::popup_menu_props props = {.openerWidth = false};
+        kit::popup_menu_props props = {.openerWidth = false, .alignRight = true};
         if (shell.chrome()) {
             for (const auto &action : chrome().header_actions()) {
                 if (action.key == ADD_KEY) {
@@ -492,7 +495,40 @@ namespace conjure::editor::ui {
         const ecs::entity dragged = dragKey.has_value() && *dragKey != SCENE_ROW_KEY ?
           ecs::entity::from_u64(*dragKey) :
           ecs::entity{};
-        const std::string_view sceneName = scene.name().empty() ? UNTITLED : scene.name();
+        // Save As changes the path but leaves the scene's internal name alone. Keep path
+        // conversion and allocation off the steady frame, including while hovering the row.
+        if (mScenePath != context.scene_path() || mHintGeneration != context.scene_generation() ||
+            mHintDirty != context.scene_dirty()) {
+            mScenePath = context.scene_path();
+            mHintGeneration = context.scene_generation();
+            mHintDirty = context.scene_dirty();
+            mSceneHint = mHintDirty ? UNSAVED_TIP : std::string_view{};
+            if (!mScenePath.empty()) {
+                if (!mSceneHint.empty()) {
+                    mSceneHint += '\n';
+                }
+                std::string_view path = mScenePath;
+                if (path.starts_with("project://")) {
+                    path.remove_prefix(10);
+                } else if (path.starts_with("assets://") && context.project() != nullptr) {
+                    const auto &project = *context.project();
+                    const auto root = project.assets_directory().lexically_relative(project.root_directory());
+                    if (!root.empty()) {
+                        mSceneHint += support::utf8_from_path(root) + "/";
+                        path.remove_prefix(9);
+                    }
+                }
+                mSceneHint += path;
+            }
+        }
+        std::string_view sceneName = scene.name().empty() ? UNTITLED : scene.name();
+        if (!mScenePath.empty()) {
+            sceneName = core::vfs::path_utils::filename(mScenePath);
+            constexpr std::string_view SUFFIX = ".scene.json";
+            if (core::str::iends_with(sceneName, SUFFIX)) {
+                sceneName.remove_suffix(SUFFIX.size());
+            }
+        }
         const icon_components iconIds = icon_components_of(context);
         const bool playing = !context.play().is_editing();
 
@@ -517,9 +553,9 @@ namespace conjure::editor::ui {
                     row.hasChildren = !scene.roots().empty();
                     row.expanded = mSceneExpanded;
                     row.heading = true;
+                    row.hint = mSceneHint;
                     if (context.scene_dirty()) {
                         row.nameDotKey = UNSAVED_KEY;
-                        row.hint = UNSAVED_TIP;
                     }
                     row.draggable = false;
                     tree.row(index, row);

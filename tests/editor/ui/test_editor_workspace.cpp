@@ -1586,10 +1586,13 @@ TEST_SUITE("editor/ui/editor_workspace") {
         draw_frame(editor, workspace, scope);
         REQUIRE(dot() != nullptr);
         const kit::record_item &unsaved = *dot();
-        const auto sceneName = editor.scene().name().empty() ? std::string_view("Untitled") : editor.scene().name();
+        constexpr std::string_view sceneName = "test";
         const auto *heading = find_text(kit::widget_kind::TREE_ROW, sceneName);
         REQUIRE(heading != nullptr);
         CHECK(heading->text == kit::colour_token::STRONG);
+        const auto *first = find_text(kit::widget_kind::TREE_ROW, "Edited");
+        REQUIRE(first != nullptr);
+        CHECK(first->bounds.min.y == heading->bounds.min.y + heading->bounds.height());
         const kit::tree_row sceneRow = {.name = sceneName, .icon = "entity.scene", .heading = true};
         const auto &widgets = uiKit.kit();
         const auto name = kit::arrange_tree_row(sceneRow, heading->bounds, widgets.metrics(), widgets.tokens()).name;

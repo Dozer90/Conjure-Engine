@@ -94,6 +94,10 @@ namespace conjure::editor::ui {
             hierarchy_cache mCache = {};
             std::string mFilterText = "";               // the filter field's text (hierarchy_cache::set_filter)
             std::string mRenameBuffer = "";
+            std::string mScenePath = "";
+            std::string mSceneHint = "";
+            u64 mHintGeneration = 0;
+            bool mHintDirty = false;
             std::string mFooterStart = "";              // "67 entities", kept so steady frames allocate nothing
             std::string mFooterEnd = "";                // "1 selected"
             ecs::entity mRenaming = {};
