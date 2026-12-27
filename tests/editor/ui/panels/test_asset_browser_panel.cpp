@@ -1292,6 +1292,31 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK_FALSE(uuid_of(editor, "textures/cell.png").empty());
     }
 
+    TEST_CASE("asset_browser_panel - #495 unknown files keep a folder nonempty without becoming rows") {
+        editor_test::headless_editor editor = {};
+        const auto note = editor.project_directory() / "assets" / "Notes" / "private.txt";
+        REQUIRE(write_bytes(note, {std::byte{1}}));
+        SUBCASE("seen by the folder job alone") {}
+        SUBCASE("already registered without an importer") {
+            auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+            CONJURE_REQUIRE_OK(database.add_file("assets://Notes/private.txt"));
+        }
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        REQUIRE(tree_comes_to(editor, panel, scope, {"assets", "Notes", "prefabs", "scenes"}));
+        open_folder(editor, panel, scope, "Notes");
+        REQUIRE(panel.import_folder(editor.context()) == "Notes");
+        CHECK(panel.rows_drawn() == 0);
+        const auto &empty = CONJURE_REQUIRE_NOT_NULL(record().find(asset_browser_panel::EMPTY_FOLDER_KEY));
+        CHECK(record().text_of(empty) == "Folder has no assets, but is not empty");
+        const auto &action = CONJURE_REQUIRE_NOT_NULL(record().find("action"));
+        CHECK(record().text_of(action) == "Open in Explorer");
+        CHECK_FALSE(listed_row("private.txt").has_value());
+        const auto dry = editor.ok("asset.delete_folder", core::json::object({{"path", "Notes"}, {"dryRun", true}}));
+        CHECK(dry.root()["fileCount"].as_u64(0) == 1);
+    }
+
     TEST_CASE("asset_browser_panel - a project with folders and no asset yet shows them") {
         editor_test::headless_editor editor = {};
         std::filesystem::create_directories(editor.project_directory() / "assets" / "art" / "ui");

@@ -577,7 +577,7 @@ namespace conjure::editor::kit {
             widget_scope scope(key, area, options);
             const bool disabled = scope.disabled();
             const colour_token icon = disabled ? colour_token::DISABLED_TEXT : colour_token::FAINT;
-            const colour_token text = disabled ? colour_token::DISABLED_TEXT : colour_token::MUTED;
+            const colour_token text = disabled ? colour_token::DISABLED_TEXT : props.colour;
             scope.describe(colour_token::CLEAR, colour_token::CLEAR, text, type_role::BODY);
             if (scope.visible()) {
                 const painter paint = scope.paint();

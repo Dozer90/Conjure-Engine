@@ -29,7 +29,8 @@ namespace conjure::editor::ui {
         /// </summary>
         [[nodiscard]] std::optional<std::vector<std::string>> folders_below(
           const std::filesystem::path &root,
-          std::vector<std::string> &links
+          std::vector<std::string> &links,
+          std::vector<std::string> &withFiles
         ) {
             std::vector<std::string> found = {};
             std::vector<std::pair<std::filesystem::path, std::string>> pending = {{root, std::string()}};
@@ -44,7 +45,12 @@ namespace conjure::editor::ui {
                     }
                     continue;
                 }
+                bool anyFiles = false;
                 for (const core::vfs::native_entry &entry : listed.value()) {
+                    if (entry.kind == core::vfs::native_entry_kind::REGULAR_FILE) {
+                        anyFiles = true;
+                        continue;
+                    }
                     const bool link = entry.kind == core::vfs::native_entry_kind::LINK;
                     if (!link && entry.kind != core::vfs::native_entry_kind::DIRECTORY) {
                         continue;
@@ -61,15 +67,21 @@ namespace conjure::editor::ui {
                     }
                     found.push_back(std::move(path));
                 }
+                if (anyFiles) {
+                    withFiles.push_back(relative);
+                }
             }
             std::sort(found.begin(), found.end());
             std::sort(links.begin(), links.end());
+            std::sort(withFiles.begin(), withFiles.end());
             return found;
         }
     }
 
     struct asset_folder_list::pass {
         std::mutex mutex = {};
+        u64 databaseRevision = 0;
+        std::vector<std::string> withFiles = {};
         std::vector<std::string> links = {};
         std::optional<std::vector<std::string>> found = std::nullopt;   // a finished pass's folders, until taken over
         std::atomic<bool> running = false;
@@ -84,17 +96,22 @@ namespace conjure::editor::ui {
         return std::binary_search(mLinks.begin(), mLinks.end(), path);
     }
 
+    bool asset_folder_list::has_files(std::string_view path, u64 databaseRevision) const {
+        return mFilesRevision == databaseRevision && std::binary_search(mWithFiles.begin(), mWithFiles.end(), path);
+    }
+
     void asset_folder_list::removed(std::string_view path, u64 revision) {
         const auto inside = [path](std::string_view item) {
             return item == path || (item.starts_with(path) && item.size() > path.size() && item[path.size()] == '/');
         };
         std::erase_if(mFolders, inside);
         std::erase_if(mLinks, inside);
+        std::erase_if(mWithFiles, inside);
         mPass = std::make_shared<pass>();
         mPassRevision = revision;
     }
 
-    bool asset_folder_list::update(editor_context &context) {
+    bool asset_folder_list::update(editor_context &context, u64 databaseRevision) {
         bool changed = false;
         const f64 now = core::default_clock().now_seconds();
         const u64 revision = context.asset_folder_revision();
@@ -112,6 +129,7 @@ namespace conjure::editor::ui {
                 changed = !mFolders.empty();
                 mFolders.clear();
                 mLinks.clear();
+                mWithFiles.clear();
                 mStarted = false;
                 due = true;
             }
@@ -122,6 +140,8 @@ namespace conjure::editor::ui {
                 changed = changed || *mPass->found != mFolders || mLinks != mPass->links;
                 mFolders = std::move(*mPass->found);
                 mLinks = std::move(mPass->links);
+                mWithFiles = std::move(mPass->withFiles);
+                mFilesRevision = mPass->databaseRevision;
                 mPass->found.reset();
             }
         }
@@ -134,13 +154,16 @@ namespace conjure::editor::ui {
         mPassRevision = revision;
         mPass->running.store(true, std::memory_order_release);
         // LOW, as the file watcher's: a main-thread wait never runs it inside a frame.
-        (void) jobs->schedule([shared = mPass, root = mAssets]() {
+        (void) jobs->schedule([shared = mPass, root = mAssets, databaseRevision]() {
             std::vector<std::string> links = {};
-            std::optional<std::vector<std::string>> found = folders_below(root, links);
+            std::vector<std::string> withFiles = {};
+            std::optional<std::vector<std::string>> found = folders_below(root, links, withFiles);
             if (found.has_value()) {
                 const std::scoped_lock lock(shared->mutex);
                 shared->found = std::move(found);
                 shared->links = std::move(links);
+                shared->withFiles = std::move(withFiles);
+                shared->databaseRevision = databaseRevision;
             }
             shared->running.store(false, std::memory_order_release);
         }, core::jobs::job_priority::LOW);

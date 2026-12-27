@@ -33,6 +33,8 @@ namespace conjure::editor::ui {
             std::filesystem::path mAssets = {};         // the assets folder the list is for; empty without a project
             std::vector<std::string> mFolders = {};
             std::vector<std::string> mLinks = {};
+            std::vector<std::string> mWithFiles = {};   // one entry per folder with files, including the root
+            u64 mFilesRevision = 0;                     // database revision when that pass began
             f64 mPassStart = 0.0;                       // when the last pass began, on the default clock
             u64 mPassRevision = 0;                      // editor_context::asset_folder_revision() then
             u64 mSceneGeneration = 0;                   // editor_context::scene_generation() at the last update
@@ -52,7 +54,10 @@ namespace conjure::editor::ui {
             /// still finds, and the first pass for the new one is due. True when the folders are other ones than
             /// before.
             /// </summary>
-            [[nodiscard]] bool update(editor_context &context);
+            [[nodiscard]] bool update(editor_context &context, u64 databaseRevision);
+
+            /// <summary>Ignore stale file hints after an asset deletion until the next pass catches up.</summary>
+            [[nodiscard]] bool has_files(std::string_view path, u64 databaseRevision) const;
 
             /// <summary>
             /// Every folder at any depth, relative to assets:// with '/' ("textures/ui"), sorted. Hidden names (".git")

@@ -1382,6 +1382,7 @@ namespace conjure::editor::kit {
         std::string_view icon = {};
         std::string_view text = {};
         std::string_view action = {};
+        colour_token colour = colour_token::MUTED;
     };
 
     /// <summary>

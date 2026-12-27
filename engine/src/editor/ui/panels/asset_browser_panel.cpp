@@ -12,6 +12,7 @@
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 
+#include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/play_controller.h"
@@ -28,7 +29,9 @@
 #include "conjure/core/log.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/file_system.h"
+#include "conjure/engine/engine_context.h"
 #include "conjure/engine/project.h"
+#include "conjure/platform/file_opener.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/gltf_importer.h"
@@ -36,6 +39,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <format>
@@ -104,6 +108,23 @@ namespace conjure::editor::ui {
         // The cooked type may still belong to a previous importer.
         [[nodiscard]] bool is_script_asset(const assets::asset_record &record) noexcept {
             return look_of_asset(record.importerId).icon == SCRIPT_TILE_ICON;
+        }
+
+        void open_asset_folder(editor_context &context, std::string_view relative) {
+            const auto *project = context.project();
+            auto *window = context.engine_context().window;
+            if (!context.system_dialogs_enabled() || project == nullptr || window == nullptr) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "This session has no desktop to open folders on.");
+                return;
+            }
+            const auto path = project->assets_directory() / support::path_from_utf8(relative);
+            const auto asked = std::chrono::steady_clock::now();
+            const auto opened = platform::open_folder(*window, support::utf8_from_path(path));
+            const std::chrono::duration<f64> blocked = std::chrono::steady_clock::now() - asked;
+            context.dispatcher().extend_deadlines(blocked.count());
+            if (!opened.has_value()) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "Could not open the folder: {}", opened.get_error().to_string());
+            }
         }
 
         void open_asset_script(editor_context &context, std::string_view path, bool showInFolder) {
@@ -575,14 +596,15 @@ namespace conjure::editor::ui {
         draw_folder_question(context);
         draw_import_question(context);
         draw_import_progress();
-        if (mDiskFolders->update(context) && !shows_disk_folders()) {
+        if (mDiskFolders->update(context, database->revision()) && !shows_disk_folders()) {
             mRowsBuilt = false;
         }
         collect_rows(context, *database);
         if (!shell.begin_content()) {
             return;
         }
-        if (mRows.empty() && mFilter.empty() && mFolders.size() == 1) {
+        const bool otherFiles = mRows.empty() && mFilter.empty() && mDiskFolders->has_files(mFolder, mBuiltRevision);
+        if (mRows.empty() && mFilter.empty() && mFolders.size() == 1 && !otherFiles) {
             const kit::empty_state_props props = {.text = "No assets yet: import a file to add one"};
             (void) kit::empty_state(NO_ASSETS_KEY, props);
             return;
@@ -593,6 +615,17 @@ namespace conjure::editor::ui {
             draw_folders(context, split.first_width(), deletePressed);
         }
         split.second();
+        if (otherFiles) {
+            const kit::empty_state_props props = {
+              .text = "Folder has no assets, but is not empty",
+              .action = "Open in Explorer",
+              .colour = kit::colour_token::STRONG,
+            };
+            if (kit::empty_state(EMPTY_FOLDER_KEY, props)) {
+                open_asset_folder(context, mFolder);
+            }
+            return;
+        }
         if (mRows.empty() && mFilter.empty()) {
             (void) kit::empty_state(EMPTY_FOLDER_KEY, {.text = "This folder is empty"});
             return;
@@ -723,7 +756,7 @@ namespace conjure::editor::ui {
         std::unordered_set<std::string_view> there = {};        // the paths of the assets whose files are there
         for (usize index = 0; index < records.size(); ++index) {
             const assets::asset_record &record = records[index];
-            if (record.is_sub_asset()) {
+            if (record.is_sub_asset() || record.status == assets::asset_record_status::NO_IMPORTER) {
                 continue;
             }
             // Only the project's own assets are listed: the engine's content (its read-only mount) is not the game
@@ -809,8 +842,7 @@ namespace conjure::editor::ui {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
             row.model = record.importerId == renderer::GLTF_IMPORTER_ID;
 #endif
-            row.problem = record.status != assets::asset_record_status::OK &&
-              record.status != assets::asset_record_status::NO_IMPORTER;
+            row.problem = record.status != assets::asset_record_status::OK;
             // The type and the status as people read them ("Material", not "conjure.renderer.material"; "Missing
             // source", not MISSING_SOURCE); the importer's id where the type is not registered.
             const assets::asset_type_desc *type = database.types().find(record.type);
