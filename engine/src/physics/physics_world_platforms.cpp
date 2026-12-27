@@ -7,6 +7,7 @@
 #include <Jolt/Physics/Body/MotionProperties.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
+#include <Jolt/Physics/Collision/Shape/Shape.h>
 #include <Jolt/Physics/EActivation.h>
 
 #include <algorithm>
@@ -264,6 +265,19 @@ void physics_world::state::reset_platform(ecs::entity target, u8 steps) {
     if (auto *entry = platform_of(target); entry != nullptr) {
         entry->skip = std::max(entry->skip, steps);
     }
+}
+
+// Re-express the previous point velocity about the new centre while both shapes
+// are still alive. The load's new arm is measured from this centre in gather_riders.
+void physics_world::state::shift_platform_center(
+  ecs::entity target, const support_state &before, const JPH::Shape &after
+) {
+    auto *entry = platform_of(target);
+    if (entry == nullptr || entry->id != before.body || before.shape == nullptr) {
+        return;
+    }
+    const auto shift = after.GetCenterOfMass() - before.shape->GetCenterOfMass();
+    entry->linear += entry->angular.Cross(entry->rotation * shift);
 }
 
 void physics_world::state::gather_riders() {

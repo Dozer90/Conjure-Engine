@@ -360,6 +360,10 @@ void physics_world::state::resolve_children(ecs::command_buffer &deferred) {
         if (previous.owner != plan.owner || previous.sensor != plan.sensor) {
             disconnect_sensor(child);
         }
+        if (!platforms.empty() && previous.joined && plan.joined && previous.owner != plan.owner) {
+            reset_platform(previous.owner);
+            reset_platform(plan.owner);
+        }
         if (previous.joined && (!plan.joined || previous.owner != plan.owner)) {
             change_owner(previous.owner);
         }
@@ -621,9 +625,11 @@ void physics_world::state::flush_retired() {
         if (!joints.empty()) {
             release_joints(row->entity, false);
         }
+        if (!platforms.empty()) {
+            shift_platform_center(row->entity, before, *shape);
+        }
         physicsSystem->GetBodyInterface().SetShape(row->bodyId, shape.GetPtr(), false, JPH::EActivation::Activate);
         apply_mass_properties(*row, row->mirror);
-        reset_platform(row->entity);
         note_support_change(before, support_state_of(*row));
     }
     retiredGroups.clear();

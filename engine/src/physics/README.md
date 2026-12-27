@@ -130,6 +130,8 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   Initial assembly waits for pending loads before building any leaves. A failed or unusable publication
   omits that collider until repair. Valid siblings survive. Each contributor keeps its own built geometry
   until its inputs change, so an animated part need not rebuild a static sibling or repeat its warnings.
+  When a platform's parts move, carry uses the previous point velocity about the new centre of mass.
+  A transfer between platforms still resets both histories.
   Edits to relative transforms, switches, and mesh reloads dirty the affected groups. A moving assembly
   keeps its shape. Removing a child's last solid collider or disabling its object hides that
   piece from queries at once. Its installed subshape index stays stable for readers until the next push

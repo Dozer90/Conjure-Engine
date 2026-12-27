@@ -1646,10 +1646,10 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
                 if (!joints.empty()) {
                     release_joints(row->entity, false);
                 }
-                bodies.SetShape(row->bodyId, built.shape.GetPtr(), false, JPH::EActivation::Activate);
                 if (lostParts && !platforms.empty()) {
-                    reset_platform(target);
+                    shift_platform_center(target, before, *built.shape);
                 }
+                bodies.SetShape(row->bodyId, built.shape.GetPtr(), false, JPH::EActivation::Activate);
                 if (triggerChanged && row->motion != motion_type::STATIC) {
                     // SetShape does nothing, waking included, when it is handed the shape the body has, and a
                     // single collider at the origin comes out of the shape cache as that very shape. A body

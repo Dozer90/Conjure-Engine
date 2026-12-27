@@ -732,6 +732,7 @@ namespace conjure::physics {
         void track_platform(ecs::entity target, bool enabled);
         [[nodiscard]] platform_record *platform_of(ecs::entity target);
         void reset_platform(ecs::entity target, u8 steps = 1);
+        void shift_platform_center(ecs::entity target, const support_state &before, const JPH::Shape &after);
         void gather_riders();
         [[nodiscard]] bool carry_riders(f32 fixedDeltaTime);
         void finish_platform_characters();

@@ -69,6 +69,36 @@ TEST_SUITE("physics/moving_platform") {
         CHECK(std::abs(speed_of(f, load).x - 2.0f) < 0.001f);
     }
 
+    TEST_CASE("moving_platform - an animated door keeps the load riding through shape changes") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto ferry = deck(f);
+        CONJURE_REQUIRE_OK(f.world.add<physics::moving_platform>(ferry));
+        const auto door = f.create_at(math::vec3(5.0f, 0.0f, 0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(door, scene::parent{ferry}));
+        physics::box_collider panel = {};
+        panel.halfExtents = math::vec3(1.0f);
+        CONJURE_REQUIRE_OK(f.world.add<physics::box_collider>(door, panel));
+        const auto load = slippery_box(f, math::vec3(0.0f, 0.497f, 0.0f));
+        f.run_steps(10);
+        SUBCASE("the door turns while the ferry changes speed") {
+            for (const f32 speed : {2.0f, 4.0f, -2.0f, 0.0f}) {
+                auto &pose = CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::local_transform>(door));
+                pose.rotation = glm::angleAxis(0.25f, math::vec3(0.0f, 1.0f, 0.0f)) * pose.rotation;
+                move_deck(f, ferry, math::vec3(speed, 0.0f, 0.0f));
+                CHECK(std::abs(speed_of(f, load).x - speed) < 0.001f);
+            }
+        }
+        SUBCASE("moving the door shifts the turning centre across the load") {
+            CONJURE_REQUIRE_OK(f.physics.set_angular_velocity(ferry, math::vec3(0.0f, 1.0f, 0.0f)));
+            f.run_step();
+            REQUIRE(speed_of(f, load).z > 0.5f);
+            f.world.get<scene::local_transform>(door)->position.x = -5.0f;
+            f.run_step();
+            CHECK(speed_of(f, load).z < -0.5f);
+        }
+    }
+
     TEST_CASE("moving_platform - a flat centred load does not yaw an unlocked cart") {
         core::jobs::job_system jobs = {};
         physics_fixture f(jobs);
