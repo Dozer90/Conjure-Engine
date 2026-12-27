@@ -71,8 +71,7 @@ namespace conjure::editor::kit {
           ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize;
         constexpr ImGuiWindowFlags LIST_FLAGS = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings |
           ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize;
-        // A dialog keeps ImGui's title bar (the kit paints its header there, modal_dialog), which cannot move or
-        // collapse it.
+        // A titled dialog keeps ImGui's title bar for the kit header. Prompts draw their opening line in the body.
         constexpr ImGuiWindowFlags DIALOG_FLAGS = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
           ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_Modal;
 
@@ -2041,7 +2040,10 @@ namespace conjure::editor::kit {
         mNote = props.note;
         if (mPrompt) {
             mPromptKey = key;
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + padding);
+            // A withdrawn question can close before its first row. Account for the inset even in that case.
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, 0.0f));
+            ImGui::ItemSize(ImVec2(0.0f, padding));
+            ImGui::PopStyleVar();
             mBodyTop = layout_cursor().y;
             return;
         }

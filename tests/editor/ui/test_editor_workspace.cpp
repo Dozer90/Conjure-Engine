@@ -6083,6 +6083,20 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(editor.context().trust_prompt().has_value());
         CHECK_FALSE(editor.application().has_pending_project_open());
         CHECK(popup_open(editor, workspace, scope, "trust_project"));
+        draw_frame(editor, workspace, scope);
+        CHECK(find_text(kit::widget_kind::DIALOG, "Do You Trust This Project?") != nullptr);
+        CHECK(label_contains("It can run any code on your computer."));
+        CHECK(find_text(kit::widget_kind::BUTTON, "Trust and Open") != nullptr);
+        CHECK(find_text(kit::widget_kind::BUTTON, "Cancel") != nullptr);
+        SUBCASE("Enter never grants trust and Escape dismisses the request") {
+            press_enter(editor, workspace, scope);
+            CHECK_FALSE(editor.application().has_pending_project_open());
+            if (editor.context().trust_prompt().has_value()) {
+                press_escape(editor, workspace, scope);
+            }
+            CHECK_FALSE(editor.context().trust_prompt().has_value());
+            CHECK_FALSE(editor.application().has_pending_project_open());
+        }
         SUBCASE("Trust and open opens it") {
             CHECK(workspace.answer_trust_prompt(editor.context(), true));
             CHECK(editor.application().has_pending_project_open());

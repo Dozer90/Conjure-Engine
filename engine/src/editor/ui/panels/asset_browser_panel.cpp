@@ -995,6 +995,10 @@ namespace conjure::editor::ui {
         drop_plan plan = plan_drop(context, paths, IMPORT_COUNT_CAP, import_folder(context));
         if (question_for(plan, IMPORT_COUNT_CAP).needed) {
             // Asked once for the whole drop; nothing is copied before the answer, which imports this plan.
+            plan.reviewNames.reserve(plan.files.size());
+            for (const auto &file : plan.files) {
+                plan.reviewNames.push_back(file.assetPath);
+            }
             mPendingPlan = std::make_unique<drop_plan>(std::move(plan));
             mImportQuestionRequested = true;
             return;
@@ -2488,12 +2492,7 @@ namespace conjure::editor::ui {
         if (question.canImport) {
             const auto into = plan.folder.empty() ? std::string("assets") : std::format("assets / {}", plan.folder);
             dialog.facts({{"Into", into, true}, {"Size", core::str::format_bytes(plan.bytes)}});
-            std::vector<std::string> names = {};
-            names.reserve(count);
-            for (const auto &file : plan.files) {
-                names.push_back(file.assetPath);
-            }
-            dialog.files("show_files", names, files);
+            dialog.files("show_files", plan.reviewNames, files);
         }
         // Past the cap, or without the room on disk, there is nothing to answer but Close.
         kit::dialog_buttons buttons = {.cancel = "Close"};
@@ -2503,11 +2502,11 @@ namespace conjure::editor::ui {
         switch (dialog.buttons(buttons)) {
             case kit::dialog_choice::CONFIRM: {
                 // The plan the question showed: the drop is not listed again.
-                std::unique_ptr<drop_plan> plan = std::move(mPendingPlan);
+                std::unique_ptr<drop_plan> accepted = std::move(mPendingPlan);
                 cancel_pending_import();
                 dialog.close();
                 if (question.canImport) {
-                    start_import(context, std::move(*plan));
+                    start_import(context, std::move(*accepted));
                 }
                 break;
             }

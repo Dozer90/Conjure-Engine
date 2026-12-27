@@ -3918,14 +3918,14 @@ namespace conjure::editor::support {
                 // The local prompt must show the exact list behind its token, including unrecognised files.
                 // Never walk the folder again to populate the disclosure or put these names on the wire.
                 if (invocation.clientId == 0) {
-                    std::vector<std::string> files = {};
-                    for (const auto &file : listing.files) {
-                        if (file.size() > path.size() && !core::str::iends_with(file, ".meta")) {
-                            files.push_back(file.substr(path.size() + 1));
+                    std::vector<std::string> names = {};
+                    for (const auto &entry : listing.files) {
+                        if (entry.size() > path.size() && !core::str::iends_with(entry, ".meta")) {
+                            names.push_back(entry.substr(path.size() + 1));
                         }
                     }
-                    std::ranges::sort(files);
-                    outcome.result.set("files", string_array(files));
+                    std::ranges::sort(names);
+                    outcome.result.set("files", string_array(names));
                 }
                 if (link && reason.empty()) {
                     outcome.result.set("reason", "Undo can restore this link only if the drive can move links safely.");

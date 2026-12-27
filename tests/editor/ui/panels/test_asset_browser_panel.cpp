@@ -2255,6 +2255,38 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK_FALSE(std::filesystem::exists(assets / "second"));
     }
 
+    TEST_CASE("asset_browser_panel - a mixed drop names the skipped file and Escape leaves the project alone") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        constexpr usize FILES = asset_browser_panel::IMPORT_QUESTION_THRESHOLD + 1;
+        write_text_files(outside, FILES);
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const std::array<std::string, 3> drop = {
+            dropped_path(outside.path() / "first"),
+            dropped_path(outside.path() / "second"),
+            dropped_path(outside.path() / "absent.png"),
+        };
+        panel.import_files(editor.context(), drop);
+        frames(scope, panel, editor, 3);
+        const auto &title = CONJURE_REQUIRE_NOT_NULL(record().find(asset_browser_panel::IMPORT_DIALOG_KEY));
+        CHECK(record().text_of(title) == std::format("Import {} of {} Files?", FILES, FILES + 1));
+        CHECK(label_holds("absent.png"));
+        CHECK(label_holds("Not a file or folder"));
+        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("confirm"))) == "Import");
+        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("cancel"))) == "Cancel");
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+        draw_frame(scope, panel, editor);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+        frames(scope, panel, editor, 2);
+        CHECK_FALSE(panel.has_pending_import());
+        CHECK_FALSE(panel.importing());
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets/first"));
+    }
+
     TEST_CASE("asset_browser_panel - Import in the question imports the drop it showed, under a progress dialog") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");
@@ -5503,7 +5535,11 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         panel.request_delete(editor.context(), used, "assets://used.png");
         REQUIRE(panel.has_pending_missing_delete());
         frames(scope, panel, editor, 2);
-        CHECK(record().find(asset_browser_panel::MISSING_DIALOG_KEY) != nullptr);
+        REQUIRE(record().find(asset_browser_panel::MISSING_DIALOG_KEY) != nullptr);
+        CHECK(record().text_of(*record().find(asset_browser_panel::MISSING_DIALOG_KEY)) ==
+          "Cannot Find File used.png");
+        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("confirm"))) == "Remove");
+        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("cancel"))) == "Cancel");
         CHECK(label_holds("It is referenced by 1 file:"));
         CHECK(label_holds("test.scene.json"));
         ImGui::ActivateItemByID(record().find("cancel")->id);

@@ -49,6 +49,7 @@ namespace conjure::editor::ui {
         std::vector<std::string> folderLinks = {};  // links to folders, left out (never followed)
         std::vector<std::string> unnamable = {};    // files and folders left out because '#' is in their path
         bool reported = false;                      // something of the drop was left out, and a WARN said so
+        std::vector<std::string> reviewNames = {};  // the files in the folded list, only for a drop that asks
         std::vector<std::string> takenNames = {};   // occupied destinations, in the order seen
         std::vector<std::string> unavailable = {};  // neither files nor folders
         usize taken = 0;                            // files left out because their destination name is taken
