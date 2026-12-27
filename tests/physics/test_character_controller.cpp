@@ -788,21 +788,32 @@ TEST_SUITE("physics/character_controller") {
     TEST_CASE("moving_platform - a shallow step up does not launch a head load") {
         for (const f32 mass : {1.0f, 40.0f}) {
             CAPTURE(mass);
-            core::jobs::job_system jobs = {};
-            physics_fixture f(jobs);
-            const auto load = rest_on_head(f, 0.5f, mass);
-            CONJURE_REQUIRE_OK(f.world.add<physics::moving_platform>(load.character));
-            // Low enough to walk up on the rounded toe. A full stair sweep into the load is blocked (#359).
-            (void) f.spawn_box(
-              math::vec3(1.4f, 0.02f, 0.0f), physics::motion_type::STATIC, math::vec3(1.0f, 0.02f, 2.0f)
-            );
-            const f32 start = f.position_of(load.character).y;
-            for (u32 tick = 0; tick < 30; ++tick) {
-                drive(f, load.character, math::vec3(2.0f, 0.0f, 0.0f), 1);
-                const auto &box = CONJURE_REQUIRE_NOT_NULL(f.world.get<const physics::rigid_body>(load.crate));
-                CHECK(std::abs(box.linearVelocity.y) < 0.8f);
-            }
-            CHECK(f.position_of(load.character).y > start + 0.03f);
+            const auto fastest = [&](bool carries) {
+                core::jobs::job_system jobs = {};
+                physics_fixture f(jobs);
+                const auto load = rest_on_head(f, 0.5f, mass);
+                if (carries) {
+                    CONJURE_REQUIRE_OK(f.world.add<physics::moving_platform>(load.character));
+                }
+                // Low enough to walk up on the rounded toe. A full stair sweep into the load is blocked (#359).
+                (void) f.spawn_box(
+                  math::vec3(1.4f, 0.02f, 0.0f), physics::motion_type::STATIC, math::vec3(1.0f, 0.02f, 2.0f)
+                );
+                const f32 start = f.position_of(load.character).y;
+                f32 fast = 0.0f;
+                for (u32 tick = 0; tick < 30; ++tick) {
+                    drive(f, load.character, math::vec3(2.0f, 0.0f, 0.0f), 1);
+                    const auto &box = CONJURE_REQUIRE_NOT_NULL(f.world.get<const physics::rigid_body>(load.crate));
+                    fast = std::max(fast, box.linearVelocity.y);
+                }
+                CHECK(f.position_of(load.character).y > start + 0.03f);
+                return fast;
+            };
+            const f32 plain = fastest(false);
+            const f32 carried = fastest(true);
+            MESSAGE("without " << plain << ", with " << carried);
+            CHECK(carried < 0.8f);
+            CHECK(carried <= plain + 0.05f);
         }
     }
 
