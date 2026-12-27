@@ -5700,11 +5700,12 @@ namespace conjure::editor::support {
             "asset.move",
             "Rename or Move Asset",
             "Move files or folders under assets:// together with their identities and update supported paths. "
-            "Use dryRun to check script references. Send expected from that preview to accept its warnings.",
+            "Use dryRun to check script references. Send expected from that preview to accept its warnings. "
+            "updateScripts also rewrites the paths it lists in the scripts; scriptPaths counts those it can.",
             R"({"type":"object","properties":{"moves":{"type":"array","items":{"type":"object","properties":{)"
             R"("from":{"type":"string"},"to":{"type":"string"},"identity":{"type":"string"}},)"
-            R"("required":["from","to"]}},"dryRun":{"type":"boolean"},"expected":{"type":"string"}},)"
-            R"("required":["moves"]})",
+            R"("required":["from","to"]}},"dryRun":{"type":"boolean"},"expected":{"type":"string"},)"
+            R"("updateScripts":{"type":"boolean"}},"required":["moves"]})",
             ANY_OBJECT_SCHEMA.data(),
             command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::ON_DISK |
               command_flags::NOT_IN_BATCH,

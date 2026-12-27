@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <format>
+#include <functional>
 #include <optional>
 #include <system_error>
 
@@ -384,17 +385,30 @@ namespace conjure::editor::moving {
 
         // Reverse the exact document edits in this history entry. New uses or outside edits
         // require a fresh move. Do not rewrite them on the strength of an earlier answer.
+        // Scripts are edited outside Conjure all the time: one this entry updated follows the move with
+        // whatever else it says by now, and one it never touched stays as it is.
         [[nodiscard]] core::result<void> replay_documents(changes &plan, const history &previous, bool undo) {
-            if (previous.edits.size() != plan.documents.size()) {
+            const auto is_script = [](const replacement &edit) {
+                return core::str::iends_with(edit.name, ".cs");
+            };
+            const auto recorded = [&](const replacement &edit) {
+                const auto key = undo ? destination(plan, edit.name) : edit.name;
+                return std::ranges::find(previous.edits, key, &replacement::name);
+            };
+            std::erase_if(plan.documents, [&](const replacement &edit) {
+                return is_script(edit) && recorded(edit) == previous.edits.end();
+            });
+            if (std::ranges::count_if(previous.edits, std::not_fn(is_script)) !=
+                std::ranges::count_if(plan.documents, std::not_fn(is_script))) {
                 return invalid_args("References changed outside Conjure. Check Assets and try again.");
             }
             for (auto &edit : plan.documents) {
-                const auto key = undo ? destination(plan, edit.name) : edit.name;
-                const auto old = std::ranges::find(previous.edits, key, &replacement::name);
-                if (old == previous.edits.end() || edit.before != (undo ? old->after : old->before)) {
+                const auto old = recorded(edit);
+                if (old != previous.edits.end() && edit.before == (undo ? old->after : old->before)) {
+                    edit.after = undo ? old->before : old->after;
+                } else if (!is_script(edit)) {
                     return outside(edit.name.empty() ? "project.json" : edit.name);
                 }
-                edit.after = undo ? old->before : old->after;
             }
             return core::status::success();
         }
@@ -456,6 +470,7 @@ namespace conjure::editor::moving {
         }
         changes plan = {};
         plan.root = {project->root_directory(), project->assets_directory()};
+        plan.updateScripts = invocation.args["updateScripts"].as_bool();
         CONJURE_TRY_ASSIGN(const auto roots, selection(context, plan.root, invocation.args["moves"]));
         auto forward = core::json::document::array();
         auto backward = core::json::document::array();
@@ -495,8 +510,11 @@ namespace conjure::editor::moving {
             warnings.push_back(message);
             plan.stamps.push_back(message);
         }
-        for (const auto &edit : plan.documents) {
-            plan.stamps.push_back(edit.name + ":" + std::to_string(core::hash::fnv1a64(edit.before)));
+        // The answer to the preview decides whether the scripts change, so both answers have the same token.
+        for (const auto *edits : {&plan.documents, &plan.scripts}) {
+            for (const auto &edit : *edits) {
+                plan.stamps.push_back(edit.name + ":" + std::to_string(core::hash::fnv1a64(edit.before)));
+            }
         }
         plan.stamps.push_back(forward.to_string());
         const auto token = digest(plan.stamps);
@@ -513,12 +531,20 @@ namespace conjure::editor::moving {
             "Rename" : "Move", paths::filename(roots.front().from));
         outcome.result = core::json::object({
             {"moves", forward}, {"dryRun", dry}, {"expected", token}, {"scripts", warnings},
+            {"scriptPaths", static_cast<u64>(plan.scriptPaths)},
             {"documents", static_cast<u64>(plan.documents.size())}, {"files", static_cast<u64>(plan.paths.size())}
         });
         outcome.skipRecording = dry || invocation.takingBack;
         if (!previous) {
-            outcome.inverse = command_inverse{"asset.move", core::json::object({{"moves", backward}})};
-            outcome.replay = command_request{"asset.move", core::json::object({{"moves", forward}})};
+            const auto step = [&](const core::json::document &moves) {
+                auto args = core::json::object({{"moves", moves}});
+                if (plan.updateScripts) {
+                    args.set("updateScripts", true);
+                }
+                return args;
+            };
+            outcome.inverse = command_inverse{"asset.move", step(backward)};
+            outcome.replay = command_request{"asset.move", step(forward)};
             auto saved = std::make_shared<history>();
             saved->layout = std::move(plan.facts);
             saved->edits = plan.documents;

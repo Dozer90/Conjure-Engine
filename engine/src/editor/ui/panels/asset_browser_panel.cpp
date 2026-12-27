@@ -699,9 +699,17 @@ namespace conjure::editor::ui {
                         kit::label({.text = message.as_string(), .role = kit::type_role::MONO});
                     }
                     support::hint_line("Paths built at runtime may need manual changes.");
-                    const auto choice = dialog.buttons({.confirm = "Move Anyway", .cancel = "Cancel"});
+                    const bool updates = preview.root()["scriptPaths"].as_u64() > 0;
+                    const auto choice = dialog.buttons({
+                      .confirm = updates ? "Move and Update Paths" : "Move Anyway",
+                      .alternative = updates ? "Move Anyway" : "",
+                      .cancel = "Cancel"
+                    });
                     if (choice != kit::dialog_choice::NONE) {
-                        step = choice == kit::dialog_choice::CONFIRM ? phase::APPLY : phase::IDLE;
+                        if (updates && choice == kit::dialog_choice::CONFIRM) {
+                            request.set("updateScripts", true);
+                        }
+                        step = choice == kit::dialog_choice::CANCEL ? phase::IDLE : phase::APPLY;
                         dialog.close();
                     }
                 } else if (!kit::is_popup_open(DIALOG)) {

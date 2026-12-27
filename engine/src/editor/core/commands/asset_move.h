@@ -32,6 +32,10 @@ namespace conjure::editor::moving {
         std::vector<std::pair<std::string, std::string>> paths = {};
         std::vector<transfer> entries = {};
         std::vector<replacement> documents = {};
+        // Scripts whose literal paths can follow the move. They join the documents only when asked for.
+        std::vector<replacement> scripts = {};
+        usize scriptPaths = 0;
+        bool updateScripts = false;
         std::vector<std::string> warnings = {};
         std::vector<std::string> facts = {};
         std::vector<std::string> stamps = {};
