@@ -361,14 +361,27 @@ namespace conjure::editor {
             return colliders;
         }
 
-        // A joint can be carried by a rigid body with no shape of its own. Bound the extra
-        // traversal across all such endpoints and stop at the next body or character.
+        // Live assemblies omit just the unavailable pieces on both the owner and its children.
+        void omit_unavailable(physics::collider_set &set, physics::motion_type motion) {
+            if (set.convex != nullptr && set.convex->mesh.get() == nullptr) {
+                set.convex = nullptr;
+            }
+            if (set.mesh != nullptr && physics::plan_collider_body(
+              {.mesh = set.mesh}, motion, math::vec3(1.0f)
+            ).pending) {
+                set.mesh = nullptr;
+            }
+        }
+
+        // Joint preview needs a buildable shape. A live owner can keep its box even when
+        // every joined child is waiting for an asset. Bound both walks across the overlay.
         [[nodiscard]] bool child_geometry(
           const ecs::world &world,
           ecs::entity owner,
           ecs::entity node,
           const body_components &ids,
           usize &remaining,
+          bool requireShape = true,
           u32 depth = 0
         ) {
             const auto *children = world.get<scene::children>(node);
@@ -386,11 +399,11 @@ namespace conjure::editor {
                 }
                 const auto set = colliders_of(world, child, ids);
                 const auto part = physics::plan_child_colliders(world, child, set);
-                if (part.joined && part.owner == owner && !part.invalid
-                  && physics::plan_collider_body(set.matching(false), part.motion, part.scale).builds()) {
+                if (part.joined && part.owner == owner && (!requireShape || (!part.invalid
+                  && physics::plan_collider_body(set.matching(false), part.motion, part.scale).builds()))) {
                     return true;
                 }
-                if (child_geometry(world, owner, child, ids, remaining, depth + 1)) {
+                if (child_geometry(world, owner, child, ids, remaining, requireShape, depth + 1)) {
                     return true;
                 }
             }
@@ -806,6 +819,7 @@ namespace conjure::editor {
             ids.character,
         };
         bool waits = false;
+        usize remaining = MAX_OVERLAY_ENTITIES;
         const auto collider = [&](ecs::entity entity) {
             if (!scene.is_active(entity)) {
                 return true;
@@ -829,14 +843,7 @@ namespace conjure::editor {
                     if (owner.has_value()) {
                         auto solids = colliders.matching(false);
                         if (simulation != nullptr) {
-                            if (solids.convex != nullptr && solids.convex->mesh.get() == nullptr) {
-                                solids.convex = nullptr;
-                            }
-                            if (solids.mesh != nullptr && physics::plan_collider_body(
-                              {.mesh = solids.mesh}, part.motion, math::vec3(1.0f)
-                            ).pending) {
-                                solids.mesh = nullptr;
-                            }
+                            omit_unavailable(solids, part.motion);
                         }
                         const auto plan = physics::plan_collider_body(solids, part.motion, part.scale);
                         math::transform relative = {};
@@ -850,14 +857,19 @@ namespace conjure::editor {
                     }
                 }
                 if (drawn != shape_drawn::STOPPED && (!part.joined || part.sensor)) {
-                    const auto local = part.joined ? colliders.matching(true) : colliders;
+                    auto local = part.joined ? colliders.matching(true) : colliders;
                     const auto *body = read<physics::rigid_body>(world, entity, ids.body);
                     if (body != nullptr && simulation != nullptr && !simulation->has_body(entity)
                       && world.has<scene::children>(entity)) {
                         return true;
                     }
                     const auto motion = body == nullptr ? physics::motion_type::STATIC : body->motionType;
-                    const auto plan = physics::plan_collider_body(local, motion, pose->scale);
+                    auto plan = physics::plan_collider_body(local, motion, pose->scale);
+                    if (plan.pending && simulation != nullptr && body != nullptr
+                      && child_geometry(world, entity, entity, ids, remaining, false)) {
+                        omit_unavailable(local, motion);
+                        plan = physics::plan_collider_body(local, motion, pose->scale);
+                    }
                     const auto placement = plan.scaled ? pose->to_matrix() : unscaled_matrix(*pose);
                     const auto own = emit_body(local, plan, placement, hulls, sink, waits);
                     if (own != shape_drawn::NOTHING) {
@@ -865,13 +877,12 @@ namespace conjure::editor {
                     }
                 }
             }
-            if (drawn == shape_drawn::STOPPED) {
+            if (drawn == shape_drawn::STOPPED || remaining == 0) {
                 return false;
             }
             walk.shapes += drawn == shape_drawn::DRAWN ? 1 : 0;
             return true;
         };
-        usize remaining = MAX_OVERLAY_ENTITIES;
         const auto connection = [&](ecs::entity entity) {
             const auto *link = read<physics::joint>(world, entity, joint);
             if (link == nullptr || !scene.is_active(entity)) {

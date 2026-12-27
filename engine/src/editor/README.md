@@ -796,7 +796,8 @@ first view; its view sets `renderer::view_flags::KEEP_COVERAGE_ALPHA`, so the th
 nothing drew, and the overlays stack in the options strip's order (Grid under the scene, bounds under the colliders);
 the play outline is drawn last, over every overlay.
 Physics picking returns the object contributing the hit shape. In Play, collider lines wait for the
-owner's first body. On a live assembly, a loading mesh no longer hides the same child's ready solids.
+owner's first body. On a live assembly, a loading mesh leaves the other ready solids visible on
+both the owner and its joined children.
 The editing preview works from the authored components without requiring a simulation.
 Physics also draws joint pivots, travel and length markers. A dashed warning cross means
 the connection is waiting. Edit previews the authored pose and Play uses both live ends.

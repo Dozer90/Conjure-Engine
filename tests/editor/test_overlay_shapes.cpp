@@ -592,6 +592,44 @@ TEST_SUITE("editor/overlay_shapes") {
         CHECK(sink.count(overlay_mark::COLLIDER) == (live ? 36u : 0u));
     }
 
+    TEST_CASE("emit_colliders - Play keeps a cart's live box beside an unavailable owner hull") {
+        editor_test::headless_editor editor = {};
+        const auto hull = import_collision_mesh(editor, "cart.obj", DENTED_CUBE_OBJ);
+        const auto cart = editor.create_entity("Cart");
+        const auto wheel = editor.create_entity("Wheel", cart);
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", wheel},
+          {"position", core::json::array({3.0f, 0.0f, 0.0f})},
+        }));
+        (void) editor.ok("component.add", core::json::object({{"entity", cart}, {"type", "rigid_body"}}));
+        for (const auto &part : {cart, wheel}) {
+            (void) editor.ok("component.add", core::json::object({{"entity", part}, {"type", "box_collider"}}));
+        }
+        editor.pump(1);
+        auto &simulation = CONJURE_REQUIRE_NOT_NULL(editor.context().physics());
+        simulation.push_transforms(1.0f / 60.0f);
+        REQUIRE(simulation.body_count() == 1);
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", cart},
+          {"type", "convex_collider"},
+          {"value", core::json::object({{"mesh", hull}})},
+        }));
+        require_load_queued(editor, hull);
+        simulation.push_transforms(1.0f / 60.0f);
+        REQUIRE(simulation.body_count() == 1);
+        convex_hull_cache hulls = {};
+        hulls.begin_frame();
+        recording_sink sink = {};
+        const auto shown = emit_colliders(editor.scene(), hulls, sink, &simulation);
+        REQUIRE(shown.complete);
+        CHECK(shown.shapes == 2);
+        CHECK(sink.count(overlay_mark::COLLIDER) == 24);
+        CHECK(near(
+          sink.extent(overlay_mark::COLLIDER),
+          math::aabb{math::vec3(-0.5f), math::vec3(3.5f, 0.5f, 0.5f)}
+        ));
+    }
+
     TEST_CASE("emit_colliders - a child supplies the joint geometry and keeps its own trigger") {
         editor_test::headless_editor editor = {};
         const auto cart = editor.create_entity("Cart");
