@@ -1049,7 +1049,10 @@ TEST_SUITE("runtime/runtime_boot") {
         });
         CAPTURE(all_output(result));
         CHECK(result.exitCode != 0);
-        CHECK(contains(result.standardError, cause));
+        // The log lines above it name the cause too. An export shows only the player's own last line.
+        const auto last = result.standardError.rfind("conjure_runtime: ");
+        REQUIRE(last != std::string::npos);
+        CHECK(contains(std::string_view(result.standardError).substr(last), cause));
         const auto report = core::json::document::parse_file(receipt);
         CONJURE_REQUIRE_OK(report);
         CHECK_FALSE(report->root()["complete"].as_bool(true));
