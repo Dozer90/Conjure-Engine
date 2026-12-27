@@ -42,6 +42,7 @@ struct property_walk
 <tr><td>public</td><td><code class="signature">missing<wbr>Objects</code></td><td><code class="signature">std::<wbr>span&lt;<wbr><span class="k">const</span> std::<wbr>string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">nameBase</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">objects</code></td><td><code class="signature"><a href="ui-object-source.html">object_source</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">project</code></td><td><code class="signature"><span class="k">const</span> <a href="../../../../engine/engine/project/project-description.html">engine::<wbr>project_<wbr>description</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">values</code></td><td><code class="signature"><span class="k">const</span> <a href="ui-property-values.html">property_values</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">valueScope</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>

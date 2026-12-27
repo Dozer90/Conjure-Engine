@@ -59,6 +59,7 @@ class CONJURE_API editor_layer final : public engine::layer, public editor_ui_ho
 <tr><td>private</td><td><code class="signature">mModuleIcons</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Module<wbr>Icons<wbr>Changed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Module<wbr>Records</code></td><td><code class="signature"><a href="../../../../engine/core/event/event-subscription.html">core::event_subscription</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mNumberPress</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::<wbr>vec2</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mProjectRoot</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Theme<wbr>Refresh<wbr>Pending</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mThemes</code></td><td><code class="signature"><a href="../theme-applier/ui-theme-applier.html">theme_applier</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -87,6 +88,12 @@ class CONJURE_API editor_layer final : public engine::layer, public editor_ui_ho
 <div class="function-declaration" id="function-module-icons-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::vector&lt;std::string&gt; &amp;module_icons() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The module icons the layer added to its kit&#x27;s registry, in the consumer&#x27;s order.</p>
+
+#### `number_captured` {#function-number-captured}
+
+<div class="function-declaration" id="function-number-captured-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> number_captured() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>A number field owns the hidden pointer, so the Game panel must leave it to the editor.</p>
 
 #### `on_attach` {#function-on-attach}
 
@@ -172,6 +179,12 @@ class CONJURE_API editor_layer final : public engine::layer, public editor_ui_ho
 
 <p>Removes the module icons the layer added and stops listening to the consumer.</p>
 
+#### `release_number_pointer` {#function-release-number-pointer}
+
+<div class="function-declaration" id="function-release-number-pointer-1"><pre><code><span class="k">void</span> release_number_pointer(
+    <a href="../../../../engine/engine/engine-context/engine-context.html">engine::engine_context</a> &amp;engineContext,
+    <span class="k">bool</span> restore);</code></pre></div>
+
 #### `sync_module_icons` {#function-sync-module-icons}
 
 <div class="function-declaration" id="function-sync-module-icons-1"><pre><code><span class="k">void</span> sync_module_icons();</code></pre></div>
@@ -181,6 +194,11 @@ class CONJURE_API editor_layer final : public engine::layer, public editor_ui_ho
 #### `unregister_host` {#function-unregister-host}
 
 <div class="function-declaration" id="function-unregister-host-1"><pre><code><span class="k">void</span> unregister_host() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `update_number_pointer` {#function-update-number-pointer}
+
+<div class="function-declaration" id="function-update-number-pointer-1"><pre><code><span class="k">void</span> update_number_pointer(
+    <a href="../../../../engine/engine/engine-context/engine-context.html">engine::engine_context</a> &amp;engineContext);</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

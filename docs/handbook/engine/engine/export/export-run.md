@@ -73,13 +73,19 @@ class CONJURE_API export_run
 
 <div class="function-declaration" id="function-current-step-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string_view current_step() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The step the next <code><a href="#function-advance-1">advance</a>()</code> works on (<code>export_pipeline::STEP_NAMES</code>), &quot;done&quot; once finished.</p>
+<p>The next step, &quot;<code>check_startup</code>&quot; during the optional check in step 6, or &quot;done&quot; once finished.</p>
 
 #### `finished` {#function-finished}
 
 <div class="function-declaration" id="function-finished-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> finished() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True once the last step ended, a step failed or the run was cancelled: <code><a href="#function-take-result-1">take_result</a>()</code> says which.</p>
+
+#### `startup_check` {#function-startup-check}
+
+<div class="function-declaration" id="function-startup-check-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="export-startup-check.html">export_startup_check</a> &amp;startup_check() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The result of the startup check, available even after <code><a href="#function-take-result-1">take_result</a>()</code> reports an error.</p>
 
 #### `take_result` {#function-take-result}
 

@@ -112,6 +112,12 @@ class editor_module_consumer;
 struct module_drawer_entry;
 ```
 
+### `project_description` {#symbol-project-description}
+
+```cpp
+struct project_description;
+```
+
 ### `ui::row_clicks` {#symbol-ui-row-clicks}
 
 ```cpp

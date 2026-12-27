@@ -27,6 +27,12 @@ kind: header
 
 ## Forward Declarations
 
+### `ui::project_list_sections` {#symbol-ui-project-list-sections}
+
+```cpp
+class project_list_sections;
+```
+
 ### `ui::project_settings_panel::default_row` {#symbol-ui-project-settings-panel-default-row}
 
 ```cpp

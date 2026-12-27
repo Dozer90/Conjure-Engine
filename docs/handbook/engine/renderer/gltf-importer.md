@@ -24,10 +24,32 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`gltf_asset_importer`](gltf-importer/gltf-asset-importer.md) | The assets-module adapter: the primary asset is the model (<code>conjure.renderer.model</code>); meshes, materials and textures are sub-assets (&quot;mesh/&lt;index&gt;&quot;, &quot;material/&lt;index&gt;&quot;, &quot;texture/&lt;index&gt;&quot;) with stable uuids. Parts use &quot;mesh/&lt;index&gt;/part/&lt;n&gt;&quot; with n starting at 1. Settings mirror <code><a href="gltf-importer/gltf-import-options.html">gltf_import_options</a></code> as { &quot;<code>generateTangents</code>&quot;: <code>true</code>, &quot;scale&quot;: 1.0, &quot;<code>importCameras</code>&quot;: <code>false</code>, &quot;<code>importLights</code>&quot;: <code>true</code> }. The importer&#x27;s warnings become the import&#x27;s warnings. |
+| [`gltf_asset_importer`](gltf-importer/gltf-asset-importer.md) | The assets-module adapter: the primary asset is the model (<code>conjure.renderer.model</code>); meshes, materials and textures are sub-assets (&quot;mesh/&lt;index&gt;&quot;, &quot;material/&lt;index&gt;&quot;, &quot;texture/&lt;index&gt;&quot;) with stable uuids. Parts use &quot;mesh/&lt;index&gt;/part/&lt;n&gt;&quot; with n starting at 1. Settings mirror <code><a href="gltf-importer/gltf-import-options.html">gltf_import_options</a></code> as { &quot;<code>generateTangents</code>&quot;: <code>true</code>, &quot;scale&quot;: 1.0, &quot;<code>importCameras</code>&quot;: <code>false</code>, &quot;<code>importLights</code>&quot;: <code>true</code>, &quot;collision&quot;: &quot;none&quot; }. Both &quot;exact&quot; and &quot;simplified&quot; publish the same &quot;collision/&lt;index&gt;&quot; geometry. Once issued, these ids keep their data for placed copies even when the choice goes back to &quot;none&quot;. The importer&#x27;s warnings become the import&#x27;s warnings. |
 | [`gltf_importer`](gltf-importer/gltf-importer.md) |  |
 
+## Enumerations
+
+### `model_collision` {#symbol-model-collision}
+
+```cpp
+enum class model_collision : u8 {
+    NONE,
+    EXACT,
+    SIMPLIFIED
+};
+```
+
+Shapes on the nodes of a generated model prefab. Missing settings keep old models decorative.
+
 ## Type Aliases
+
+### `gltf_collision_cooker` {#symbol-gltf-collision-cooker}
+
+```cpp
+using gltf_collision_cooker = core::result<assets::imported_asset> (*)( cpu_geometry_view geometry, u32 &retained, u32 *distinct );
+```
+
+Cook one original mesh in local space, independently of its material parts and instances. Report how many triangles remain usable. For Exact the caller also requests the number of distinct non-degenerate faces in the input, to distinguish holes from harmless duplicates.
 
 ### `gltf_file_reader` {#symbol-gltf-file-reader}
 

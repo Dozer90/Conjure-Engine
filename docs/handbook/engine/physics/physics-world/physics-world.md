@@ -318,6 +318,14 @@ class CONJURE_API physics_world
 
 <p>The <code>out.size()</code> nearest hits along the ray, sorted by distance. Returns the number written, at most <code>out.size()</code>; a result equal to <code>out.size()</code> may be truncated. <code>maxDistance</code> is clamped to 1e6 m (infinity means unlimited); a non-finite origin or direction hits nothing.</p>
 
+#### `replace_layers` {#function-replace-layers}
+
+<div class="function-declaration" id="function-replace-layers-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; replace_layers(
+    <span class="k">const</span> <a href="../physics-layers/physics-layer-table.html">physics_layer_table</a> &amp;layers,
+    <a href="../../core/types.html#symbol-f32">f32</a> fixedDeltaTime);</code></pre></div>
+
+<p>Between sessions on the owner thread, rebuild an attached world&#x27;s filters and bodies before gameplay starts. Drops queued commands and old contacts. An unchanged table does nothing.</p>
+
 #### `set_angular_velocity` {#function-set-angular-velocity}
 
 <div class="function-declaration" id="function-set-angular-velocity-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; set_angular_velocity(

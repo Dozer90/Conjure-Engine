@@ -46,6 +46,12 @@ kind: header
 
 <p>True when <code>text</code> ends with <code>suffix</code> (<code><a href="types.html#symbol-byte">byte</a></code>-wise). Every string ends with &quot;&quot;.</p>
 
+#### `str::fold_case_unicode` {#function-str-fold-case-unicode}
+
+<div class="function-declaration" id="function-str-fold-case-unicode-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string fold_case_unicode(std::string_view text);</code></pre></div>
+
+<p>A key for case-insensitive lookup with the same Unicode simple folding as <code>icontains_unicode</code>. Invalid bytes stay unchanged. Keep the original spelling for display and for file operations.</p>
+
 #### `str::format_bytes` {#function-str-format-bytes}
 
 <div class="function-declaration" id="function-str-format-bytes-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string format_bytes(<a href="types.html#symbol-u64">u64</a> bytes);</code></pre></div>

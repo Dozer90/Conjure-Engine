@@ -46,6 +46,12 @@ enum class clip_kind_shown : u8;
 struct folder_delete;
 ```
 
+### `ui::asset_browser_panel::move_state` {#symbol-ui-asset-browser-panel-move-state}
+
+```cpp
+struct move_state;
+```
+
 ### `ui::asset_folder_list` {#symbol-ui-asset-folder-list}
 
 ```cpp

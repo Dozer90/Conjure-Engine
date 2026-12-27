@@ -13,8 +13,8 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `528234561204b10a`
-- commands: 137
+- schemaHash: `50511f0bdd85ff73`
+- commands: 138
 
 ## `asset.create_folder`
 
@@ -213,6 +213,30 @@ Result:
 
 - `assets`: `array<any>`
 - `count`: `integer`
+
+## `asset.move`
+
+Flags: `mutates`, `requires_project`, `not_in_batch`, `on_disk`
+
+Move files or folders under assets:// together with their identities and update supported paths. Use dryRun to check
+script references. Send expected from that preview to accept its warnings. updateScripts also rewrites the paths it
+lists in the scripts; scriptPaths counts those it can.
+
+Arguments:
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `moves` | `array<object>` | yes | |
+| `moves[].from` | `string` | yes | |
+| `moves[].to` | `string` | yes | |
+| `moves[].identity` | `string` | no | |
+| `dryRun` | `boolean` | no | |
+| `expected` | `string` | no | |
+| `updateScripts` | `boolean` | no | |
+
+Result:
+
+(none listed: type `map<string,any>`)
 
 ## `asset.reimport`
 
@@ -633,8 +657,8 @@ Result:
 Flags: (none)
 
 The user's editor preferences as this editor holds them: the chosen theme, the UI scale, the code ligatures switch,
-what a box in the Scene view selects, the limits of the undo history and the question before a change that cannot be
-undone.
+default rotation and colour forms, what a box in the Scene view selects, the limits of the undo history, and the
+question before a change that cannot be undone.
 
 Arguments:
 
@@ -647,6 +671,8 @@ Result:
 - `codeLigatures`: `boolean`; the code font's ligatures are drawn
 - `boxSelection`: `"intersect" | "origin" | "encompass"`; what a box drawn in the Scene view selects: what it
   touches, what has its origin in it, what lies in it whole
+- `rotationForm`: `"angles" | "quaternion"`
+- `colourForm`: `"rgba" | "rgba255" | "hsva" | "hex" | "integer"`
 - `undoSteps`: `integer`; the most steps the undo history keeps
 - `undoSizeMib`: `integer`; the most MiB it takes, in memory and on disk together
 - `warnUnrecorded`: `boolean`; the editor window asks before a change that is too large to undo; it asks before one
@@ -659,10 +685,11 @@ Flags: (none)
 Changes the preferences given, at least one, and saves them in the user settings: codeLigatures switches the code
 font's ligatures (Edit > Preferences > Code ligatures), boxSelection chooses what a box in the Scene view selects
 (Edit > Preferences > Box selection), undoSteps and undoSizeMib limit the undo history, and lowering one drops the
-oldest undo steps at once; warnUnrecorded switches the question the editor window asks before a change of its own
-that is too large to undo (off, such a change runs at once and clears the undo history, but one that deletes still
-asks). In memory only without a user configuration folder, or when the file cannot be written (one warning). Works
-headless too. Per-user UI state, not undoable.
+oldest undo steps at once. rotationForm and colourForm set the default Inspector modes for rows without their own
+choice. warnUnrecorded switches the question the editor window asks before a change of its own that is too large to
+undo (off, such a change runs at once and clears the undo history, but one that deletes still asks). In memory only
+without a user configuration folder, or when the file cannot be written (one warning). Works headless too. Per-user
+UI state, not undoable.
 
 Arguments:
 
@@ -670,6 +697,8 @@ Arguments:
 |---|---|---|---|
 | `codeLigatures` | `boolean` | no | |
 | `boxSelection` | `"intersect" \| "origin" \| "encompass"` | no | |
+| `rotationForm` | `"angles" \| "quaternion"` | no | |
+| `colourForm` | `"rgba" \| "rgba255" \| "hsva" \| "hex" \| "integer"` | no | |
 | `undoSteps` | `integer` | no | minimum 16; maximum 10000 |
 | `undoSizeMib` | `integer` | no | minimum 64; maximum 65536 |
 | `warnUnrecorded` | `boolean` | no | |
@@ -681,6 +710,8 @@ Result:
 - `codeLigatures`: `boolean`; the code font's ligatures are drawn
 - `boxSelection`: `"intersect" | "origin" | "encompass"`; what a box drawn in the Scene view selects: what it
   touches, what has its origin in it, what lies in it whole
+- `rotationForm`: `"angles" | "quaternion"`
+- `colourForm`: `"rgba" | "rgba255" | "hsva" | "hex" | "integer"`
 - `undoSteps`: `integer`; the most steps the undo history keeps
 - `undoSizeMib`: `integer`; the most MiB it takes, in memory and on disk together
 - `warnUnrecorded`: `boolean`; the editor window asks before a change that is too large to undo; it asks before one
@@ -1890,16 +1921,19 @@ Relative directories are relative to the project root. A directory that holds an
 directory is always refused. The earlier game stays whole until the new one is complete, and after an export that
 fails; one that still runs refuses the export (IO_ERROR naming the file in use), and one started meanwhile is waited
 for: the progress event's waitingFor then says what the person has to close (with --exec or --export, which nobody
-watches, it fails after a moment). The export runs over many frames and answers when it ends, without a time limit;
-a second one meanwhile answers BUSY. project.cancel_export stops it: CANCELLED, with the directory as it was before.
-An editor.quit or project.open sent meanwhile waits until it has ended. It goes on when its client leaves, and the
-log then has the result. publishManaged (default: the project enables scripting) copies the prebuilt SDK of the
-editor's managed/ folder when that folder holds its manifest (an installed editor), otherwise publishes
-Conjure.Bootstrap from the engine source the editor was built from, and builds the scripts in the project's assets,
-writing a missing Game.csproj first; scripts still lying in the project's scripts folder refuse the export.
-Publishing and building need a .NET SDK: without a usable one the export fails naming the version global.json asks
-for and Microsoft's download page. An editor with neither the source nor the prebuilt SDK answers NOT_AVAILABLE, and
-an editor run with --no-scripting refuses a project that enables scripting.
+watches, it fails after a moment). Before replacing any files, checkStartup (default true) runs the copied game
+without a window for 60 frames. This runs trusted project code. Failure or 30 seconds without progress leaves the
+previous game in place. Read startupCheck in the result or error details. Set checkStartup false to skip this run.
+The export runs over many frames and answers when it ends, without an overall limit; a second one answers BUSY.
+project.cancel_export stops it: CANCELLED, with the directory as it was before. An editor.quit or project.open sent
+meanwhile waits until it has ended. It goes on when its client leaves, and the log then has the result.
+publishManaged (default: the project enables scripting) copies the prebuilt SDK of the editor's managed/ folder when
+that folder holds its manifest (an installed editor), otherwise publishes Conjure.Bootstrap from the engine source
+the editor was built from, and builds the scripts in the project's assets, writing a missing Game.csproj first;
+scripts still lying in the project's scripts folder refuse the export. Publishing and building need a .NET SDK:
+without a usable one the export fails naming the version global.json asks for and Microsoft's download page. An
+editor with neither the source nor the prebuilt SDK answers NOT_AVAILABLE, and an editor run with --no-scripting
+refuses a project that enables scripting.
 
 Arguments:
 
@@ -1910,6 +1944,7 @@ Arguments:
 | `copyRuntime` | `boolean` | no | |
 | `buildNativeModule` | `boolean` | no | |
 | `publishManaged` | `boolean` | no | |
+| `checkStartup` | `boolean` | no | |
 | `overwrite` | `boolean` | no | |
 
 Result:
@@ -1921,6 +1956,14 @@ Notes: other keys: `any`
 - `bytes`: `integer`
 - `durationMs`: `number`
 - `assetCount`: `integer`
+- `startupCheck`: `object`
+- `startupCheck.status`: `string`
+- `startupCheck.durationMs`: `number`
+- `startupCheck.frames`: `integer`
+- `startupCheck.scene`: `string`
+- `startupCheck.scripts`: `string`
+- `startupCheck.exitCode`: `integer | null`
+- `startupCheck.cause`: `string`
 - `steps`: `array<any>`
 - `warnings`: `array<any>`
 

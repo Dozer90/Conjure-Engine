@@ -31,6 +31,7 @@ struct gltf_import_options
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">collision</code></td><td><code class="signature"><a href="../gltf-importer.html#symbol-model-collision">model_collision</a></code></td><td><code class="signature">model_<wbr>collision::<wbr>NONE</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">generate<wbr>Tangents</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">import<wbr>Cameras</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">importLights</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>

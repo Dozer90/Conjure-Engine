@@ -35,6 +35,7 @@ struct export_settings
 <tr><td>public</td><td><code class="signature">artifacts<wbr>Directory</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">bootstrap<wbr>Project</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">build<wbr>Native<wbr>Module</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">checkStartup</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">cmake<wbr>Executable</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">"cmake"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">copyRuntime</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">copyShaders</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>

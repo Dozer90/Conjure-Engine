@@ -88,6 +88,13 @@ class CONJURE_API import_context
 
 <p>Uuid of another source of the project by asset path (&quot;assets://textures/a.png&quot;) or by a path relative to this source&#x27;s directory (&quot;textures/a.png&quot;).</p>
 
+#### `has_sub_asset` {#function-has-sub-asset}
+
+<div class="function-declaration" id="function-has-sub-asset-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> has_sub_asset(
+    std::string_view subPath) <span class="k">const</span>;</code></pre></div>
+
+<p>Whether an earlier import reserved this sub-asset, even if since removed.</p>
+
 #### `platform` {#function-platform}
 
 <div class="function-declaration" id="function-platform-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string_view platform() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>

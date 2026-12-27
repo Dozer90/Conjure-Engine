@@ -52,6 +52,7 @@ struct CONJURE_API field_walk
 <tr><td>public</td><td><code class="signature">objects</code></td><td><code class="signature"><a href="ui-object-source.html">object_source</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">path</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">pointer</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">project</code></td><td><code class="signature"><span class="k">const</span> <a href="../../../../engine/engine/project/project-description.html">engine::<wbr>project_<wbr>description</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">section</code></td><td><code class="signature"><a href="../../kit/containers/kit-property-section.html">kit::property_section</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">values</code></td><td><code class="signature"><span class="k">const</span> <a href="ui-property-values.html">property_values</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">valueScope</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -71,7 +72,8 @@ struct CONJURE_API field_walk
     <span class="k">const</span> <a href="../../../../engine/core/json/value/json-value.html">core::json::value</a> &amp;value,
     <span class="k">bool</span> readOnly,
     std::span&lt;<span class="k">const</span> <a href="ui-value-form.html">value_form</a>&gt; forms = {},
-    std::string_view form = {}) <span class="k">const</span>;</code></pre></div>
+    std::string_view form = {},
+    <span class="k">bool</span> hdr = false) <span class="k">const</span>;</code></pre></div>
 
 <p>Draws the menu of the row the walk is at, does what is chosen there or by a Shift + click, and answers what is left to the row: its pin and its new value. <code>forms</code> are the ones its type has and <code>form</code> the one it shows.</p>
 

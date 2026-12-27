@@ -72,6 +72,7 @@ class CONJURE_API tree_view final
 <tr><td>private</td><td><code class="signature">mId</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mKeyExtend</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mKeyMove</code></td><td><code class="signature"><a href="../views.html#symbol-kit-tree-view-key-move">key_move</a></code></td><td><code class="signature">key_move::NONE</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLastFill</code></td><td><code class="signature"><a href="../layout/kit-rect.html">rect</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMarker</code></td><td><code class="signature"><a href="../layout/kit-rect.html">rect</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMarkerAbove</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMarkerBelow</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -141,6 +142,12 @@ class CONJURE_API tree_view final
 <div class="function-declaration" id="function-last-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-usize">usize</a> last() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>One past the last row of the current run.</p>
+
+#### `last_fill` {#function-last-fill}
+
+<div class="function-declaration" id="function-last-fill-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../layout/kit-rect.html">rect</a> last_fill() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The last row&#x27;s fill for a drop from another view.</p>
 
 #### `preview_drop` {#function-preview-drop}
 

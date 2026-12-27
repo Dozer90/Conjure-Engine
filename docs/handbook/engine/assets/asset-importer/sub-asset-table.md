@@ -65,6 +65,13 @@ class CONJURE_API sub_asset_table
 
 <p>True when <code>id_for</code> allocated at least one new uuid.</p>
 
+#### `contains` {#function-contains}
+
+<div class="function-declaration" id="function-contains-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> contains(
+    std::string_view subPath) <span class="k">const</span>;</code></pre></div>
+
+<p>Whether this path already has a reserved id. Does not allocate an id.</p>
+
 #### `entries` {#function-entries}
 
 <div class="function-declaration" id="function-entries-1"><pre><code>[[<span class="na">nodiscard</span>]] std::vector&lt;<a href="../asset-meta/sub-asset-entry.html">sub_asset_entry</a>&gt; entries() <span class="k">const</span>;</code></pre></div>

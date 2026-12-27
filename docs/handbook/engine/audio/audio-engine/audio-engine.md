@@ -222,6 +222,13 @@ class CONJURE_API audio_engine
 
 <p>Reparents children and moves voices to the parent before retiring the id. Children and voices follow the parent&#x27;s effective pause. Playing voices ramp from the last gain heard over <code>DEFAULT_RAMP_SECONDS</code>. <code>INVALID_GROUP</code> for <code>MASTER_GROUP</code> or a stale id.</p>
 
+#### `replace_project_groups` {#function-replace-project-groups}
+
+<div class="function-declaration" id="function-replace-project-groups-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; replace_project_groups(
+    std::vector&lt;<a href="../mix-groups/group-desc.html">group_desc</a>&gt; groups);</code></pre></div>
+
+<p>Between sessions, replace the groups declared in settings in parent order. Existing ids of those groups expire only on a change. Validate before disturbing any voices or mixer slots.</p>
+
 #### `resume` {#function-resume}
 
 <div class="function-declaration" id="function-resume-1"><pre><code><span class="k">void</span> resume(

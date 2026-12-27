@@ -31,6 +31,8 @@ class CONJURE_API gltf_asset_importer final : public assets::asset_importer
 <thead><tr><th>Access</th><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature">gltf_asset_importer();</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature"><span class="k">explicit</span> gltf_asset_importer(
+    <a href="../gltf-importer.html#symbol-gltf-collision-cooker">gltf_collision_cooker</a> cooker);</code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -43,7 +45,14 @@ class CONJURE_API gltf_asset_importer final : public assets::asset_importer
 </tbody>
 </table>
 
+## Variables
 
+<table class="variable-table">
+<thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td>private</td><td><code class="signature">m<wbr>Cook<wbr>Collision</code></td><td><code class="signature"><a href="../gltf-importer.html#symbol-gltf-collision-cooker">gltf_collision_cooker</a></code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+</tbody>
+</table>
 
 ## Functions
 
@@ -52,6 +61,10 @@ class CONJURE_API gltf_asset_importer final : public assets::asset_importer
 #### `default_settings` {#function-default-settings}
 
 <div class="function-declaration" id="function-default-settings-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/json/document/json-document.html">core::json::document</a> default_settings() <span class="k">const</span> <span class="k">override</span>;</code></pre></div>
+
+#### `describe_settings` {#function-describe-settings}
+
+<div class="function-declaration" id="function-describe-settings-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/json/document/json-document.html">core::json::document</a> describe_settings() <span class="k">const</span> <span class="k">override</span>;</code></pre></div>
 
 #### `extensions` {#function-extensions}
 
@@ -73,7 +86,3 @@ class CONJURE_API gltf_asset_importer final : public assets::asset_importer
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
-
-<!-- doc-legacy-anchors:start -->
-<a id="variables"></a>
-<!-- doc-legacy-anchors:end -->

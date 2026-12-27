@@ -97,6 +97,7 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mMenuDrawn</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMenuRow</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMenuTarget</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mMove</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../asset-browser-panel.html">move_<wbr>state</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Open<wbr>Scene<wbr>Request</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr>std::<wbr>string&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Delete<wbr>Gone</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Delete<wbr>Path</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
@@ -493,6 +494,12 @@ class CONJURE_API asset_browser_panel final : public editor_panel
     <span class="k">const</span> <a href="ui-asset-browser-panel-asset-row.html">asset_row</a> *row);</code></pre></div>
 
 <p>Selects a row; <code>nullptr</code> clears the selection.</p>
+
+#### `select_for_move` {#function-select-for-move}
+
+<div class="function-declaration" id="function-select-for-move-1"><pre><code><span class="k">void</span> select_for_move(
+    <a href="../../../../../engine/core/types.html#symbol-usize">usize</a> index,
+    <a href="../../../kit/views.html#symbol-kit-select-mode">kit::select_mode</a> mode);</code></pre></div>
 
 #### `send_delete` {#function-send-delete}
 

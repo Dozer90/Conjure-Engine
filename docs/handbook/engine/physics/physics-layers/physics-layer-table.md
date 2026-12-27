@@ -51,6 +51,7 @@ class CONJURE_API physics_layer_table
 <tbody>
 <tr><td>private</td><td><code class="signature">mCollides</code></td><td><code class="signature">std::<wbr>array&lt;<wbr>u32,<wbr> MAX_<wbr>PHYSICS_<wbr>LAYERS&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mNames</code></td><td><code class="signature"><a href="../../core/containers/small-vector/small-vector.html">core::<wbr>small_<wbr>vector</a>&lt;<wbr>core::<wbr>string_<wbr>id,<wbr> <span class="mi">8</span>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mRetired</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -84,7 +85,7 @@ class CONJURE_API physics_layer_table
 
 <div class="function-declaration" id="function-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Number of layers (at least 1).</p>
+<p>Number of reserved slots including retired layers (at least 1).</p>
 
 #### `find` {#function-find}
 
@@ -98,14 +99,14 @@ class CONJURE_API physics_layer_table
 <div class="function-declaration" id="function-from-json-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;<a href="physics-layer-table.html">physics_layer_table</a>&gt; from_json(
     <span class="k">const</span> <a href="../../core/json/value/json-value.html">core::json::value</a> &amp;section);</code></pre></div>
 
-<p>Builds a table from the <code>project.json</code> section: &quot;names&quot; (required, 1..32 unique strings) and &quot;ignore&quot; (optional pairs of names that do not collide). <code>LAYER_CONFIG_INVALID</code>, <code>LAYER_LIMIT_REACHED</code>, <code>DUPLICATE_LAYER</code>, <code>UNKNOWN_LAYER</code>. Everything collides unless ignored.</p>
+<p>Builds a table from the <code>project.json</code> section: &quot;names&quot; (required, 1..32 unique strings) and &quot;ignore&quot; (optional pairs of names that do not collide). Optional &quot;retired&quot; reserves slots without exposing their names to queries or disturbing the saved matrix. <code>LAYER_CONFIG_INVALID</code>, <code>LAYER_LIMIT_REACHED</code>, <code>DUPLICATE_LAYER</code>, <code>UNKNOWN_LAYER</code>. Everything collides unless ignored.</p>
 
 #### `name` {#function-name}
 
 <div class="function-declaration" id="function-name-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/string-id/string-id.html">core::string_id</a> name(
     <a href="../../core/types.html#symbol-u8">u8</a> layer) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The name of a layer (the <code>null</code> id for an index outside the table).</p>
+<p>The name of a layer (the <code>null</code> id for a retired or unknown slot).</p>
 
 #### `set_collides` {#function-set-collides}
 

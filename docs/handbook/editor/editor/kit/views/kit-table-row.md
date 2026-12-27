@@ -88,6 +88,15 @@ class CONJURE_API table_row final
 
 <p>The rectangle of cell <code>column</code> (its column&#x27;s box by the row&#x27;s height, above the rule); empty past the last column.</p>
 
+#### `draw_icon` {#function-draw-icon}
+
+<div class="function-declaration" id="function-draw-icon-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../layout/kit-rect.html">rect</a> draw_icon(
+    <a href="../../../../engine/core/types.html#symbol-usize">usize</a> column,
+    std::string_view name,
+    <span class="k">bool</span> dimmed = false) <span class="k">const</span>;</code></pre></div>
+
+<p>Paints the icon in the first <code>ICON</code> pixels of the cell and returns the area after its gap. Use this for a rename field in place of the text. A dimmed icon uses <code>DIMMED_TEXT</code> for every paint, <code>MUTED</code> on a selected or stepped row.</p>
+
 #### `hint` {#function-hint}
 
 <div class="function-declaration" id="function-hint-1"><pre><code><span class="k">void</span> hint(
@@ -105,7 +114,7 @@ class CONJURE_API table_row final
     <a href="../tokens.html#symbol-kit-type-role">type_role</a> role = type_role::BODY,
     <a href="../tokens.html#symbol-kit-colour-token">colour_token</a> colour = colour_token::BODY_TEXT) <span class="k">const</span>;</code></pre></div>
 
-<p>An icon (<code>ICON</code>, in <code>MUTED</code>, dimmed and selected as <code><a href="#function-text-1">text</a>()</code> is) at the left of cell <code>column</code>, then <code>text</code> <code>GAP_ROW</code> after it, as <code><a href="#function-text-1">text</a>()</code> draws it: a file&#x27;s or a folder&#x27;s row.</p>
+<p>An icon (<code>ICON</code>, in <code>MUTED</code>) at the left of cell <code>column</code>, then <code>text</code> <code>GAP_ROW</code> after it. The colours follow <code><a href="#function-text-1">text</a>()</code> except that <code>DIMMED_TEXT</code> dims both icon and name, in <code>MUTED</code> on a selected or stepped row.</p>
 
 #### `pressed` {#function-pressed}
 
@@ -139,6 +148,10 @@ class CONJURE_API table_row final
 <p>A text in cell <code>column</code>, centred vertically, aligned as its column, with an ellipsis where it does not fit. On a selected row it takes <code>ACCENT_TEXT</code>; faint turns muted on a stepped fill; disabled, <code>DISABLED_TEXT</code>.</p>
 
 ### Private
+
+#### `dimmed_ink` {#function-dimmed-ink}
+
+<div class="function-declaration" id="function-dimmed-ink-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../tokens.html#symbol-kit-colour-token">colour_token</a> dimmed_ink() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 #### `ink` {#function-ink}
 

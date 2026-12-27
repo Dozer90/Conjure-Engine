@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/engine/export.h` |
 | C++ guides | [Export and diagnostics](guides/export-and-diagnostics.md), [Engine: the application and the frame](guides/index.md) |
 
-<p>The export pipeline: the one owner of <code>conjure_editor --export &lt;dir&gt;</code> and the editor&#x27;s <code>project.export</code> command. <code>export_pipeline::run()</code> is synchronous; <code>begin()</code> and <code>export_run::advance()</code> let a host spread the same work over its frames: a step starts cmake or a dotnet command, and the host looks at it between two frames instead of waiting for it. All of it runs on the main thread, at a point where no job reads the asset database. Steps, each logged; the first that fails ends the export with <code>EXPORT_FAILED</code>.</p>
+<p>The export pipeline: the one owner of <code>conjure_editor --export &lt;dir&gt;</code> and the editor&#x27;s <code>project.export</code> command. <code>export_pipeline::run()</code> is synchronous; <code>begin()</code> and <code>export_run::advance()</code> let a host spread the same work over its frames: a step starts cmake or a dotnet command, and the host looks at it between two frames instead of waiting for it. The pipeline runs on the main thread, at a point where no job reads the asset database. Only the optional player check runs on its own thread with no access to the engine context. Steps, each logged; the first that fails ends the export with <code>EXPORT_FAILED</code>.</p>
 
 ## Structs
 
@@ -19,6 +19,7 @@ kind: header
 |---|---|
 | [`export_report`](export/export-report.md) |  |
 | [`export_settings`](export/export-settings.md) |  |
+| [`export_startup_check`](export/export-startup-check.md) | Evidence from a staged player. A passed check means 60 completed headless updates and a clean exit. |
 
 ## Classes
 

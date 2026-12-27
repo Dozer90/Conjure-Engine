@@ -95,6 +95,12 @@ class CONJURE_API collision_mesh_asset
 
 <div class="function-declaration" id="function-positions-1"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;<span class="k">const</span> <a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a>&gt; positions() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `retained_triangle_count` {#function-retained-triangle-count}
+
+<div class="function-declaration" id="function-retained-triangle-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> retained_triangle_count() <span class="k">const</span>;</code></pre></div>
+
+<p>Number of triangles that survive the loader&#x27;s scale correction, quantisation and duplicate removal. Use during import to report holes before a mesh goes into a scene.</p>
+
 #### `set_shapes` {#function-set-shapes}
 
 <div class="function-declaration" id="function-set-shapes-1"><pre><code><span class="k">void</span> set_shapes(

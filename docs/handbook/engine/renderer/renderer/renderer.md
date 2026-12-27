@@ -226,7 +226,8 @@ class CONJURE_API renderer
 <div class="function-declaration" id="function-register-asset-types-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; register_asset_types(
     <a href="../../assets/asset-type-registry/asset-type-registry.html">assets::asset_type_registry</a> &amp;types,
     <a href="../../assets/asset-importer/importer-registry.html">assets::importer_registry</a> &amp;importers,
-    <a href="../../core/jobs/job-system/jobs-job-system.html">core::jobs::job_system</a> *jobs = nullptr);</code></pre></div>
+    <a href="../../core/jobs/job-system/jobs-job-system.html">core::jobs::job_system</a> *jobs = nullptr,
+    <a href="../gltf-importer.html#symbol-gltf-collision-cooker">gltf_collision_cooker</a> cookCollision = nullptr);</code></pre></div>
 
 <p>Registers this module&#x27;s asset types (mesh, texture, material, model, environment) and importers (glTF, texture, .cmat, .hdr); called by the engine&#x27;s <code>renderer_subsystem</code>. The optional job system lets the environment importer bake faces in parallel. Errors are those of the two registries.</p>
 

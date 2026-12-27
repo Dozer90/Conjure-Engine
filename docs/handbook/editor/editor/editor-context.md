@@ -81,6 +81,14 @@ How the editor session presents itself, fixed for the context&#x27;s lifetime (<
 
 ## Type Aliases
 
+### `editor_context::asset_folder_moves` {#symbol-editor-context-asset-folder-moves}
+
+```cpp
+using asset_folder_moves = std::map<std::string, std::string, std::less<>>;
+```
+
+The old and new paths of moved folder roots, relative to assets://.
+
 ### `editor_context::pending_import_query` {#symbol-editor-context-pending-import-query}
 
 ```cpp
@@ -88,6 +96,14 @@ using pending_import_query = std::function<std::string(editor_context &)>;
 ```
 
 The workspace&#x27;s list of source files whose import settings would be lost on project departure.
+
+### `editor_context::pending_list_query` {#symbol-editor-context-pending-list-query}
+
+```cpp
+using pending_list_query = std::function<std::string(editor_context &)>;
+```
+
+The workspace&#x27;s question about unapplied project lists, separate from any pending asset paths.
 
 ### `editor_context::response_sink` {#symbol-editor-context-response-sink}
 

@@ -65,6 +65,7 @@ class CONJURE_API grid_view final
 <tr><td>private</td><td><code class="signature">mEvents</code></td><td><code class="signature"><a href="kit-grid-view-events.html">grid_view_events</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFinished</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrame</code></td><td><code class="signature"><a href="../views.html">detail::view_frame</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLastTile</code></td><td><code class="signature"><a href="kit-grid-tile-parts.html">grid_tile_parts</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLeft</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mNavPending</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mNavSeen</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -116,6 +117,12 @@ class CONJURE_API grid_view final
 <div class="function-declaration" id="function-last-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-usize">usize</a> last() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>One past the last tile of the current run.</p>
+
+#### `last_tile` {#function-last-tile}
+
+<div class="function-declaration" id="function-last-tile-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="kit-grid-tile-parts.html">grid_tile_parts</a> &amp;last_tile() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The last tile&#x27;s layout for an inline field or a drop from another view.</p>
 
 #### `reveal` {#function-reveal}
 

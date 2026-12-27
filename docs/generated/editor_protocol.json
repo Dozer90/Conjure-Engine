@@ -374,6 +374,60 @@
             }
         },
         {
+            "name": "asset.move",
+            "title": "Rename or Move Asset",
+            "summary": "Move files or folders under assets:// together with their identities and update supported paths. Use dryRun to check script references. Send expected from that preview to accept its warnings. updateScripts also rewrites the paths it lists in the scripts; scriptPaths counts those it can.",
+            "flags": [
+                "mutates",
+                "requires_project",
+                "not_in_batch",
+                "on_disk"
+            ],
+            "owner": "editor",
+            "args": {
+                "type": "object",
+                "properties": {
+                    "moves": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "from": {
+                                    "type": "string"
+                                },
+                                "to": {
+                                    "type": "string"
+                                },
+                                "identity": {
+                                    "type": "string"
+                                }
+                            },
+                            "required": [
+                                "from",
+                                "to"
+                            ]
+                        }
+                    },
+                    "dryRun": {
+                        "type": "boolean"
+                    },
+                    "expected": {
+                        "type": "string"
+                    },
+                    "updateScripts": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "moves"
+                ]
+            },
+            "result": {
+                "type": "object",
+                "additionalProperties": true
+            }
+        },
+        {
             "name": "asset.reimport",
             "title": "Reimport Asset",
             "summary": "Cooks the asset again. Refreshes it and changed sub-assets, retrying failed loads. The importer argument assigns a registered importer first. A switch keeps the uuid, resets the settings to the new importer's defaults and can change the slot's type. If the switch changes the .meta, undo and redo keep current sub-asset ids but restore the saved importer and settings, overwriting external changes to those settings. They cook the current source when an importer is assigned. A sub-asset shares its primary's importer. Reimport renews a model's unchanged generated sibling prefab. An unchanged reimport records nothing.",
@@ -1230,7 +1284,7 @@
         {
             "name": "editor.preferences.get",
             "title": "Get Preferences",
-            "summary": "The user's editor preferences as this editor holds them: the chosen theme, the UI scale, the code ligatures switch, what a box in the Scene view selects, the limits of the undo history and the question before a change that cannot be undone.",
+            "summary": "The user's editor preferences as this editor holds them: the chosen theme, the UI scale, the code ligatures switch, default rotation and colour forms, what a box in the Scene view selects, the limits of the undo history, and the question before a change that cannot be undone.",
             "flags": [],
             "owner": "editor",
             "args": {
@@ -1261,6 +1315,23 @@
                         ],
                         "description": "what a box drawn in the Scene view selects: what it touches, what has its origin in it, what lies in it whole"
                     },
+                    "rotationForm": {
+                        "type": "string",
+                        "enum": [
+                            "angles",
+                            "quaternion"
+                        ]
+                    },
+                    "colourForm": {
+                        "type": "string",
+                        "enum": [
+                            "rgba",
+                            "rgba255",
+                            "hsva",
+                            "hex",
+                            "integer"
+                        ]
+                    },
                     "undoSteps": {
                         "type": "integer",
                         "description": "the most steps the undo history keeps"
@@ -1279,7 +1350,7 @@
         {
             "name": "editor.preferences.set",
             "title": "Change Preferences",
-            "summary": "Changes the preferences given, at least one, and saves them in the user settings: codeLigatures switches the code font's ligatures (Edit > Preferences > Code ligatures), boxSelection chooses what a box in the Scene view selects (Edit > Preferences > Box selection), undoSteps and undoSizeMib limit the undo history, and lowering one drops the oldest undo steps at once; warnUnrecorded switches the question the editor window asks before a change of its own that is too large to undo (off, such a change runs at once and clears the undo history, but one that deletes still asks). In memory only without a user configuration folder, or when the file cannot be written (one warning). Works headless too. Per-user UI state, not undoable.",
+            "summary": "Changes the preferences given, at least one, and saves them in the user settings: codeLigatures switches the code font's ligatures (Edit > Preferences > Code ligatures), boxSelection chooses what a box in the Scene view selects (Edit > Preferences > Box selection), undoSteps and undoSizeMib limit the undo history, and lowering one drops the oldest undo steps at once. rotationForm and colourForm set the default Inspector modes for rows without their own choice. warnUnrecorded switches the question the editor window asks before a change of its own that is too large to undo (off, such a change runs at once and clears the undo history, but one that deletes still asks). In memory only without a user configuration folder, or when the file cannot be written (one warning). Works headless too. Per-user UI state, not undoable.",
             "flags": [],
             "owner": "editor",
             "args": {
@@ -1294,6 +1365,23 @@
                             "intersect",
                             "origin",
                             "encompass"
+                        ]
+                    },
+                    "rotationForm": {
+                        "type": "string",
+                        "enum": [
+                            "angles",
+                            "quaternion"
+                        ]
+                    },
+                    "colourForm": {
+                        "type": "string",
+                        "enum": [
+                            "rgba",
+                            "rgba255",
+                            "hsva",
+                            "hex",
+                            "integer"
                         ]
                     },
                     "undoSteps": {
@@ -1335,6 +1423,23 @@
                             "encompass"
                         ],
                         "description": "what a box drawn in the Scene view selects: what it touches, what has its origin in it, what lies in it whole"
+                    },
+                    "rotationForm": {
+                        "type": "string",
+                        "enum": [
+                            "angles",
+                            "quaternion"
+                        ]
+                    },
+                    "colourForm": {
+                        "type": "string",
+                        "enum": [
+                            "rgba",
+                            "rgba255",
+                            "hsva",
+                            "hex",
+                            "integer"
+                        ]
                     },
                     "undoSteps": {
                         "type": "integer",
@@ -3859,7 +3964,7 @@
         {
             "name": "project.export",
             "title": "Export Project",
-            "summary": "Exports the current project settings into a directory, with progress events. After changes to assets_root or modules, reopen to reload those services first (NOT_AVAILABLE). runtimePath names the copied runtime executable, null when the runtime was not copied. An export is always a Distribution export: distributionDirectory names the Distribution build whose runtime is copied; without it an installed editor copies the player/ folder beside it, and answers PATH_NOT_FOUND naming the first missing file when that folder is incomplete (unless copyRuntime is false). Relative directories are relative to the project root. A directory that holds an exported game is refused (INVALID_ARGS, details.exportedGame names it) unless overwrite is true: ask the person first. A Conjure project's directory is always refused. The earlier game stays whole until the new one is complete, and after an export that fails; one that still runs refuses the export (IO_ERROR naming the file in use), and one started meanwhile is waited for: the progress event's waitingFor then says what the person has to close (with --exec or --export, which nobody watches, it fails after a moment). The export runs over many frames and answers when it ends, without a time limit; a second one meanwhile answers BUSY. project.cancel_export stops it: CANCELLED, with the directory as it was before. An editor.quit or project.open sent meanwhile waits until it has ended. It goes on when its client leaves, and the log then has the result. publishManaged (default: the project enables scripting) copies the prebuilt SDK of the editor's managed/ folder when that folder holds its manifest (an installed editor), otherwise publishes Conjure.Bootstrap from the engine source the editor was built from, and builds the scripts in the project's assets, writing a missing Game.csproj first; scripts still lying in the project's scripts folder refuse the export. Publishing and building need a .NET SDK: without a usable one the export fails naming the version global.json asks for and Microsoft's download page. An editor with neither the source nor the prebuilt SDK answers NOT_AVAILABLE, and an editor run with --no-scripting refuses a project that enables scripting.",
+            "summary": "Exports the current project settings into a directory, with progress events. After changes to assets_root or modules, reopen to reload those services first (NOT_AVAILABLE). runtimePath names the copied runtime executable, null when the runtime was not copied. An export is always a Distribution export: distributionDirectory names the Distribution build whose runtime is copied; without it an installed editor copies the player/ folder beside it, and answers PATH_NOT_FOUND naming the first missing file when that folder is incomplete (unless copyRuntime is false). Relative directories are relative to the project root. A directory that holds an exported game is refused (INVALID_ARGS, details.exportedGame names it) unless overwrite is true: ask the person first. A Conjure project's directory is always refused. The earlier game stays whole until the new one is complete, and after an export that fails; one that still runs refuses the export (IO_ERROR naming the file in use), and one started meanwhile is waited for: the progress event's waitingFor then says what the person has to close (with --exec or --export, which nobody watches, it fails after a moment). Before replacing any files, checkStartup (default true) runs the copied game without a window for 60 frames. This runs trusted project code. Failure or 30 seconds without progress leaves the previous game in place. Read startupCheck in the result or error details. Set checkStartup false to skip this run. The export runs over many frames and answers when it ends, without an overall limit; a second one answers BUSY. project.cancel_export stops it: CANCELLED, with the directory as it was before. An editor.quit or project.open sent meanwhile waits until it has ended. It goes on when its client leaves, and the log then has the result. publishManaged (default: the project enables scripting) copies the prebuilt SDK of the editor's managed/ folder when that folder holds its manifest (an installed editor), otherwise publishes Conjure.Bootstrap from the engine source the editor was built from, and builds the scripts in the project's assets, writing a missing Game.csproj first; scripts still lying in the project's scripts folder refuse the export. Publishing and building need a .NET SDK: without a usable one the export fails naming the version global.json asks for and Microsoft's download page. An editor with neither the source nor the prebuilt SDK answers NOT_AVAILABLE, and an editor run with --no-scripting refuses a project that enables scripting.",
             "flags": [
                 "requires_project",
                 "async",
@@ -3882,6 +3987,9 @@
                         "type": "boolean"
                     },
                     "publishManaged": {
+                        "type": "boolean"
+                    },
+                    "checkStartup": {
                         "type": "boolean"
                     },
                     "overwrite": {
@@ -3912,6 +4020,35 @@
                     },
                     "assetCount": {
                         "type": "integer"
+                    },
+                    "startupCheck": {
+                        "type": "object",
+                        "properties": {
+                            "status": {
+                                "type": "string"
+                            },
+                            "durationMs": {
+                                "type": "number"
+                            },
+                            "frames": {
+                                "type": "integer"
+                            },
+                            "scene": {
+                                "type": "string"
+                            },
+                            "scripts": {
+                                "type": "string"
+                            },
+                            "exitCode": {
+                                "type": [
+                                    "integer",
+                                    "null"
+                                ]
+                            },
+                            "cause": {
+                                "type": "string"
+                            }
+                        }
                     },
                     "steps": {
                         "type": "array"
@@ -6121,5 +6258,5 @@
         "UNDO_TOO_LARGE",
         "INTERNAL"
     ],
-    "schemaHash": "528234561204b10a"
+    "schemaHash": "50511f0bdd85ff73"
 }

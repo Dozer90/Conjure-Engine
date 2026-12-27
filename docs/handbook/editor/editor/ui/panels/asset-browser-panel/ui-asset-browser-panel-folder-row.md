@@ -33,6 +33,7 @@ struct folder_row
 <tbody>
 <tr><td>public</td><td><code class="signature">depth</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u16">u16</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">empty</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">full</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">"assets://"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">hasChildren</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">holdsMissing</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">link</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>

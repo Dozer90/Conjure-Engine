@@ -52,6 +52,7 @@ class CONJURE_API editor_context
 <tbody>
 <tr><td>public</td><td><code class="signature">DEFAULT_<wbr>VIEWPORT_<wbr>ASPECT</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">16.0</span>f / <span class="mi">9.0</span>f</code></td><td>The width / height a view command assumes until a viewport panel reports its own (headless sessions keep it).</td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Asset<wbr>Folder<wbr>Revision</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Asset<wbr>Folders<wbr>Moved</code></td><td><code class="signature"><a href="../../../engine/core/event/event.html">core::<wbr>event</a>&lt;<wbr><span class="k">const</span> <a href="../editor-context.html#symbol-editor-context-asset-folder-moves">asset_<wbr>folder_<wbr>moves</a> &amp;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Bootstrap<wbr>Project</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mCamera</code></td><td><code class="signature"><a href="../editor-camera/editor-camera.html">editor_camera</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mConsole</code></td><td><code class="signature"><a href="../console-buffer/console-buffer.html">console_buffer</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -80,6 +81,7 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">m<wbr>Notified<wbr>Theme<wbr>Revision</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Opened<wbr>Render<wbr>Defaults</code></td><td><code class="signature"><a href="../../../engine/core/json/document/json-document.html">core::json::document</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Import<wbr>Query</code></td><td><code class="signature">std::<wbr>weak_<wbr>ptr&lt;<wbr><a href="../editor-context.html#symbol-editor-context-pending-import-query">pending_<wbr>import_<wbr>query</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>List<wbr>Query</code></td><td><code class="signature">std::<wbr>weak_<wbr>ptr&lt;<wbr><a href="../editor-context.html#symbol-editor-context-pending-list-query">pending_<wbr>list_<wbr>query</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPlay</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../play-controller/play-controller.html">play_<wbr>controller</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Prebuilt<wbr>Managed<wbr>Directory</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mProject</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../../../engine/engine/project/project.html">engine::<wbr>project</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
@@ -451,6 +453,12 @@ class CONJURE_API editor_context
 
 <p>True for <code>HEADLESS_OFFSCREEN</code> only: view commands are meant to render off-screen.</p>
 
+#### `on_asset_folders_moved` {#function-on-asset-folders-moved}
+
+<div class="function-declaration" id="function-on-asset-folders-moved-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/event/event.html">core::event</a>&lt;<span class="k">const</span> <a href="../editor-context.html#symbol-editor-context-asset-folder-moves">asset_folder_moves</a> &amp;&gt; &amp;on_asset_folders_moved() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>After a successful move, Undo, or Redo, before the Assets panel next lists folders.</p>
+
 #### `opened_render_defaults` {#function-opened-render-defaults}
 
 <div class="function-declaration" id="function-opened-render-defaults-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;opened_render_defaults() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -462,6 +470,12 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-pending-import-files-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string pending_import_files();</code></pre></div>
 
 <p>Files with unapplied import settings, empty without a workspace. May reconcile outside edits.</p>
+
+#### `pending_list_question` {#function-pending-list-question}
+
+<div class="function-declaration" id="function-pending-list-question-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string pending_list_question();</code></pre></div>
+
+<p>Names pending project lists and the impact of applying them. Empty without a draft.</p>
 
 #### `physics` {#function-physics}
 
@@ -681,6 +695,13 @@ class CONJURE_API editor_context
     <span class="k">const</span> std::shared_ptr&lt;<a href="../editor-context.html#symbol-editor-context-pending-import-query">pending_import_query</a>&gt; &amp;query) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Register the workspace&#x27;s query until that workspace goes away or the engine rebinds.</p>
+
+#### `set_pending_list_query` {#function-set-pending-list-query}
+
+<div class="function-declaration" id="function-set-pending-list-query-1"><pre><code><span class="k">void</span> set_pending_list_query(
+    <span class="k">const</span> std::shared_ptr&lt;<a href="../editor-context.html#symbol-editor-context-pending-list-query">pending_list_query</a>&gt; &amp;query) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Register the draft query until this workspace closes or the editor rebinds.</p>
 
 #### `set_prebuilt_managed_directory` {#function-set-prebuilt-managed-directory}
 

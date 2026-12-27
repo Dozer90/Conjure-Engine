@@ -473,6 +473,15 @@ class CONJURE_API asset_database
 
 <p>Ends one <code><a href="#function-hold-snapshot-1">hold_snapshot</a>()</code>. The last one writes the snapshot when an edit asked for it meanwhile, and returns that write&#x27;s error; the edits themselves are not undone by it.</p>
 
+#### `relocate_sources` {#function-relocate-sources}
+
+<div class="function-declaration" id="function-relocate-sources-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; relocate_sources(
+    std::span&lt;<span class="k">const</span> std::pair&lt;std::string, std::string&gt;&gt; paths,
+    std::span&lt;<span class="k">const</span> std::string&gt; rewritten,
+    <span class="k">const</span> std::function&lt;<a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt;()&gt; &amp;move);</code></pre></div>
+
+<p>Moves project sources and their side files as one editor operation. Names are relative to assets://. The main-thread callback moves the entries and their metadata on disk, or restores the old layout on failure. It must not reenter the database. Publishes all new paths together on success and flags rewritten sources for the next import.</p>
+
 #### `remember_taken_uuid` {#function-remember-taken-uuid}
 
 <div class="function-declaration" id="function-remember-taken-uuid-1"><pre><code><span class="k">void</span> remember_taken_uuid(
@@ -522,6 +531,13 @@ class CONJURE_API asset_database
     std::string_view importerId);</code></pre></div>
 
 <p>Makes a registered importer the one a primary&#x27;s .meta names (&quot;import as&quot;): the way to import a file with an importer that reads its format without claiming its extension, such as a .glb as collision geometry instead of a render model. The meta takes the importer&#x27;s version and default settings, since the previous importer&#x27;s settings mean nothing to it, and the asset is stale until its next import; its uuid is kept. Naming the importer the meta already has changes nothing. <code>NO_IMPORTER</code> for an id that is not registered; otherwise the errors of <code>read_meta</code> and <code>write_meta</code>.</p>
+
+#### `side_files_of` {#function-side-files-of}
+
+<div class="function-declaration" id="function-side-files-of-1"><pre><code>[[<span class="na">nodiscard</span>]] std::vector&lt;std::string&gt; side_files_of(
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id) <span class="k">const</span>;</code></pre></div>
+
+<p>Paths watched by a source, including external resources without asset IDs.</p>
 
 #### `stale_ids` {#function-stale-ids}
 

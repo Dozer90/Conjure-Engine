@@ -53,6 +53,14 @@ struct asset_row
 </tbody>
 </table>
 
+## Functions
+
+### Public
+
+#### `selection_key` {#function-selection-key}
+
+<div class="function-declaration" id="function-selection-key-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;selection_key() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->

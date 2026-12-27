@@ -19,6 +19,28 @@ kind: header
 |---|---|
 | [`application_desc`](application-desc/application-desc.md) |  |
 
+## Enumerations
+
+### `application_progress` {#symbol-application-progress}
+
+```cpp
+enum class application_progress : u8 {
+    LOADING,
+    READY,
+    FRAME
+};
+```
+
+Milestones a host can report to a supervisor. <code>FRAME</code> follows a completed update, never an attempt.
+
+## Forward Declarations
+
+### `engine_context` {#symbol-engine-context}
+
+```cpp
+struct engine_context;
+```
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->

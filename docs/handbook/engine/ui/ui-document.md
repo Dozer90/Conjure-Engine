@@ -66,6 +66,14 @@ CONJURE_DECLARE_ASSET_TYPE(conjure::ui::ui_document, "conjure.ui.document")
 
 ### Public
 
+#### `document_asset_pointers` {#function-document-asset-pointers}
+
+<div class="function-declaration" id="function-document-asset-pointers-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;std::vector&lt;std::string&gt;&gt; document_asset_pointers(
+    std::string_view text,
+    std::string_view file);</code></pre></div>
+
+<p>JSON pointers to asset literals, including bindings and defaults. An editor moving a source can update just these references without changing captions that look like paths.</p>
+
 #### `parse_ui_contract` {#function-parse-ui-contract}
 
 <div class="function-declaration" id="function-parse-ui-contract-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<a href="contract/contract.html">contract</a>&gt; parse_ui_contract(

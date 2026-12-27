@@ -60,9 +60,11 @@ class CONJURE_API project_settings_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mEditValue</code></td><td><code class="signature"><a href="../../../../../engine/core/json/document/json-document.html">core::json::document</a></code></td><td><code class="signature">core::<wbr>json::<wbr>document::<wbr>object()</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Error<wbr>Pointer</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFieldsDrawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mFocused</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Include<wbr>Generation</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mIncludeRows</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLastError</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLists</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../project-settings-panel.html">project_<wbr>list_<wbr>sections</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">MSAA_<wbr>LIMIT_<wbr>HINT</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"This PC can't render the greyed counts. To use one on PCs that can,<wbr> write it into the project file."</span></code></td><td>The line the MSAA sample count row&#x27;s tooltip adds, after its help, while this machine cannot render every count (its list greys the others).</td></tr>
 <tr><td>public</td><td><code class="signature">NO_<wbr>PROJECT_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"no_project"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">PROJECT_<wbr>SECTION_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"project"</span></code></td><td></td></tr>
@@ -73,6 +75,13 @@ class CONJURE_API project_settings_panel final : public editor_panel
 ## Functions
 
 ### Public
+
+#### `apply_lists` {#function-apply-lists}
+
+<div class="function-declaration" id="function-apply-lists-1"><pre><code><span class="k">bool</span> apply_lists(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>Apply all list edits as one history item. On failure the draft remains in the panel.</p>
 
 #### `apply_render_default` {#function-apply-render-default}
 
@@ -101,6 +110,12 @@ class CONJURE_API project_settings_panel final : public editor_panel
     <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell) <span class="k">override</span>;</code></pre></div>
 
 <p>The body begins at the window&#x27;s edges (<code>kit::panel_shell::set_flush</code>): the sections fill across the panel.</p>
+
+#### `discard_lists` {#function-discard-lists}
+
+<div class="function-declaration" id="function-discard-lists-1"><pre><code><span class="k">void</span> discard_lists();</code></pre></div>
+
+<p>Discard the draft once the user has confirmed leaving the project.</p>
 
 #### `draw_contents` {#function-draw-contents}
 
@@ -133,6 +148,25 @@ class CONJURE_API project_settings_panel final : public editor_panel
 <div class="function-declaration" id="function-last-error-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;last_error() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The error of the last refused edit, &quot;&quot; after a successful one.</p>
+
+#### `list_question` {#function-list-question}
+
+<div class="function-declaration" id="function-list-question-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string list_question(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context) <span class="k">const</span>;</code></pre></div>
+
+<p>Names each unsaved list and explains the effect on open objects. Empty without a draft.</p>
+
+#### `lists_focused` {#function-lists-focused}
+
+<div class="function-declaration" id="function-lists-focused-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> lists_focused() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Whether this panel&#x27;s draft takes Undo before the global history while it has focus.</p>
+
+#### `undo_list_edit` {#function-undo-list-edit}
+
+<div class="function-declaration" id="function-undo-list-edit-1"><pre><code><span class="k">bool</span> undo_list_edit();</code></pre></div>
+
+<p>Undo one draft edit, leaving the project and the global history alone.</p>
 
 ### Private
 
