@@ -1292,7 +1292,8 @@ namespace conjure::editor::support {
               entityRef
             ),
             R"({"type":"object","properties":{"value":{},"type":{"type":"string"},"path":{"type":"string"},)"
-            R"("kind":{"type":"string"},"scriptKind":{"type":"string"},"elementKind":{"type":"string"}}})",
+            R"("enabled":{"type":"boolean"},"kind":{"type":"string"},"scriptKind":{"type":"string"},)"
+            R"("elementKind":{"type":"string"}}})",
             command_flags::REQUIRES_SCENE | command_flags::READ_ONLY,
             [](command_invocation &invocation) { return read_property(invocation, true); }
           )
