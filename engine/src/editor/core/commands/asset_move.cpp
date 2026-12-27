@@ -91,8 +91,8 @@ namespace conjure::editor::moving {
             return vfs::move_native_entry_below(root.assets, native(from), native(to), vfs::native_move::CHECK);
         }
 
-        [[nodiscard]] core::result<void> writable(const location &root, const std::string &name) {
-            if (is_read_only_file(vfs::native_file_system(root.assets), name)) {
+        [[nodiscard]] core::result<void> writable(const vfs::native_file_system &files, const std::string &name) {
+            if (is_read_only_file(files, name)) {
                 return invalid_args(std::format("{} is read-only.", paths::filename(name)));
             }
             return core::status::success();
@@ -124,14 +124,17 @@ namespace conjure::editor::moving {
           bool folder
         ) {
             const auto &root = plan.root;
+            const vfs::native_file_system files(root.assets);
             const auto key = std::format("{}/", index);
             std::vector<std::string> pending = {from};
+            CONJURE_TRY(record_transfer(plan, from, to, folder));
             if (!folder) {
                 const auto meta = from + ".meta";
                 CONJURE_TRY(record_transfer(plan, meta, to + ".meta", false));
+                // Report a name collision on the visible source first, but transfer its sidecar first.
+                std::iter_swap(plan.entries.end() - 1, plan.entries.end() - 2);
                 pending.push_back(meta);
             }
-            CONJURE_TRY(record_transfer(plan, from, to, folder));
             while (!pending.empty()) {
                 const auto name = std::move(pending.back());
                 pending.pop_back();
@@ -145,7 +148,7 @@ namespace conjure::editor::moving {
                 if (type != kind::DIRECTORY && type != kind::REGULAR_FILE) {
                     return invalid_args(std::format("Cannot move the link or special file '{}'.", name));
                 }
-                CONJURE_TRY(writable(root, name));
+                CONJURE_TRY(writable(files, name));
                 const bool directory = type == kind::DIRECTORY;
                 CONJURE_TRY_ASSIGN(const auto stamp, identity(file, directory));
                 if (!plan.names.try_emplace(name, after).second) {
@@ -182,7 +185,8 @@ namespace conjure::editor::moving {
           const std::vector<transfer> &roots
         ) {
             const auto &database = *context.asset_database();
-            const auto pending = context.pending_import_files();
+            const auto pending = ", " + context.pending_import_files() + ", ";
+            const vfs::native_file_system files(plan.root.assets);
             core::flat_hash_set<std::string> protectedNames = {};
             for (const auto &row : roots) {
                 protectedNames.insert(row.from);
@@ -233,7 +237,8 @@ namespace conjure::editor::moving {
             CONJURE_TRY(gather_references(context, plan));
             const auto check = [&](const std::string &name) -> core::result<void> {
                 const auto path = "assets://" + name;
-                if (pending.starts_with(path) || pending.find(", " + path) != std::string::npos) {
+                if (pending.find(", " + path + ", ") != std::string::npos ||
+                    pending.find(", " + path + "/") != std::string::npos) {
                     return invalid_args(std::format("Apply or Revert changes to {} in Properties first.", name));
                 }
                 return core::status::success();
@@ -244,7 +249,7 @@ namespace conjure::editor::moving {
             for (const auto &edit : plan.documents) {
                 if (!edit.name.empty()) {
                     CONJURE_TRY(check(edit.name));
-                    CONJURE_TRY(writable(plan.root, edit.name));
+                    CONJURE_TRY(writable(files, edit.name));
                     CONJURE_TRY(support::require_writable(context, "assets://" + edit.name));
                 }
             }
