@@ -962,9 +962,22 @@ namespace conjure::editor::kit {
                 const rect roomy = text_area_of(bounds, tight, tight);
                 std::string_view text = {};
                 if constexpr (std::is_floating_point_v<ValueType>) {
-                    text = props.rounded ?
-                      rounded_number(static_cast<f64>(value), roomy.width(), kit.metrics(), buffer) :
-                      number_text(value, props, buffer);
+                    if (props.rounded) {
+                        // Decimals give way to the unit: "202.3°" says more than "202.27". Where not even the whole
+                        // number leaves it room, the unit goes instead.
+                        const f64 exact = static_cast<f64>(value);
+                        text = rounded_number(
+                          exact,
+                          roomy.width() - number_text_width(kit.metrics(), {}, props.unit),
+                          kit.metrics(),
+                          buffer
+                        );
+                        if (number_text_width(kit.metrics(), text, props.unit) > roomy.width() + NUMBER_FIT_TOLERANCE) {
+                            text = rounded_number(exact, roomy.width(), kit.metrics(), buffer);
+                        }
+                    } else {
+                        text = number_text(value, props, buffer);
+                    }
                 } else {
                     text = number_text(value, props, buffer);
                 }
