@@ -545,13 +545,6 @@ namespace conjure::editor::ui {
             return;
         }
         const kit::panel_chrome &chrome = panel->chrome();
-        if (auto *game = dynamic_cast<game_panel *>(panel)) {
-            const bool show = context.user_settings().showOnPlay;
-            if (kit::menu_item("game_show_on_play", {.label = "Show on Play", .checked = show})) {
-                game->toggle_show_on_play(context);
-            }
-            kit::menu_separator();
-        }
         if (kit::menu_item(CLOSE_ITEM, {.label = "Close"})) {
             panel->set_open(false);
         }
@@ -562,6 +555,14 @@ namespace conjure::editor::ui {
             (void) mDockChrome.undock(chrome);
         }
         kit::menu_separator();
+        // Keep the keyboard on Close when any panel's menu opens, including Game's.
+        if (auto *game = dynamic_cast<game_panel *>(panel)) {
+            const bool show = context.user_settings().showOnPlay;
+            if (kit::menu_item("game_show_on_play", {.label = "Show on Play", .checked = show})) {
+                game->toggle_show_on_play(context);
+            }
+            kit::menu_separator();
+        }
         // Without a project there is no layout to reset (the start screen's Themes panel).
         if (kit::menu_item(RESET_LAYOUT_ITEM, {.label = "Reset layout", .enabled = context.has_project()})) {
             request_layout_reset();

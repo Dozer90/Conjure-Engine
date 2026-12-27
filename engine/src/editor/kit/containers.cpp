@@ -845,7 +845,8 @@ namespace conjure::editor::kit {
             }
             paint_title_row(paint, bar, bar.min.x + padding, right, gap, chrome, type_role::HEADING, ink);
             if (actions) {
-                paint_actions(paint, chrome, frame);
+                // Each action already recorded its label at submission. Keep it out of the title's record.
+                paint_actions(painter(drawList, kit), chrome, frame);
             }
             drawList.PopClipRect();
         }
