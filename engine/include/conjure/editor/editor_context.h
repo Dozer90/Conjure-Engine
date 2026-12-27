@@ -334,7 +334,7 @@ namespace conjure::editor {
             u32 mTicksSinceThemeScan = 0;
             command_registry mRegistry = {};
             friend class scene_autosave;
-            std::unique_ptr<scene_autosave> mAutosave = {};
+            std::unique_ptr<scene_autosave> mAutosave{};
             // The files undo keeps on disk, for the open project. Above the stack, whose steps hold them.
             std::unique_ptr<undo_payload_store> mUndoPayloads{};
             undo_stack mUndo = {};

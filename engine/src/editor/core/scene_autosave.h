@@ -23,6 +23,10 @@ namespace conjure::editor {
                 std::string path = "";
                 std::string time = "";
                 std::string sourceHash = "";
+                std::string asset = "";
+                std::string metaHash = "";
+
+                [[nodiscard]] std::string local_time() const;
             };
 
         private:

@@ -658,10 +658,7 @@ namespace conjure::editor::ui {
         }
 
         const auto name = copy->name.empty() ? std::string_view("Untitled") : std::string_view(copy->name);
-        auto time = copy->time;
-        if (time.size() == 20 && time[10] == 'T' && time.back() == 'Z') {
-            time = std::format("{} at {} UTC", time.substr(0, 10), time.substr(11, 5));
-        }
+        const auto time = copy->local_time();
         if (mConfirmDiscardCopy) {
             dialog.headline(
               "Discard Recovery Copy?", "This permanently removes the copy.", kit::prompt_sign::WARNING

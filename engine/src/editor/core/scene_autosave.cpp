@@ -12,6 +12,9 @@
 #include "conjure/editor/selection_set.h"
 #include "conjure/editor/undo_stack.h"
 
+#include "core/foundation/local_time.h"
+#include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_meta.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/jobs/job_system.h"
@@ -30,6 +33,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <ctime>
 #include <format>
 #include <span>
 #include <utility>
@@ -112,6 +116,68 @@ namespace conjure::editor {
             return digest({reinterpret_cast<const char *>(bytes.value().data()), bytes.value().size()});
         }
 
+        // Only the exact former source can reclaim a stale registration or a surviving
+        // sidecar. Remember their identity while the original is still open.
+        void remember_owner(editor_context &context, scene_autosave::recovery &record) {
+            if (const auto *database = context.asset_database()) {
+                if (const auto owner = database->find_by_path(context.scene_path())) {
+                    record.asset = owner->to_string();
+                }
+            }
+            const auto meta = assets::meta_path_of(context.scene_path());
+            const auto root = context.project()->assets_directory();
+            const auto file = root / native(std::string_view(meta).substr(PREFIX.size()));
+            if (regular(file, kind::REGULAR_FILE)) {
+                const auto bytes = context.filesystem().read_text_file(meta);
+                if (bytes.has_value()) {
+                    const auto parsed = assets::parse_asset_meta(bytes.value());
+                    if (parsed.has_value() && (record.asset.empty() || record.asset == parsed.value().id.to_string())) {
+                        record.asset = parsed.value().id.to_string();
+                        record.metaHash = digest(bytes.value());
+                    }
+                }
+            }
+        }
+
+        [[nodiscard]] bool available(
+          editor_context &context, std::string_view path, const scene_autosave::recovery *former
+        ) {
+            const auto root = context.project()->assets_directory();
+            const auto name = path.substr(PREFIX.size());
+            if (!safe_parents(root, name, true) || !absent(root / native(name))) {
+                return false;
+            }
+            const auto *database = context.asset_database();
+            if (database) {
+                if (const auto owner = database->find_by_path(path)) {
+                    const auto record = database->find(*owner);
+                    if (!former || former->asset != owner->to_string() || !record || record->is_sub_asset() ||
+                        record->status == assets::asset_record_status::META_INVALID ||
+                        record->status == assets::asset_record_status::DUPLICATE_UUID) {
+                        return false;
+                    }
+                }
+            }
+            const auto meta = assets::meta_path_of(path);
+            const auto file = root / native(std::string_view(meta).substr(PREFIX.size()));
+            if (absent(file)) {
+                return true;
+            }
+            if (!former || former->metaHash.empty() || !regular(file, kind::REGULAR_FILE)) {
+                return false;
+            }
+            const auto bytes = context.filesystem().read_text_file(meta);
+            if (!bytes.has_value() || digest(bytes.value()) != former->metaHash) {
+                return false;
+            }
+            const auto parsed = assets::parse_asset_meta(bytes.value());
+            if (!parsed.has_value() || parsed.value().id.to_string() != former->asset) {
+                return false;
+            }
+            const auto id = parsed.value().id;
+            return !database || !database->contains(id) || database->find_by_path(path) == id;
+        }
+
         // A compact JSON line and a verbatim scene share one atomic replacement. The
         // checksum covers both the origin information and the scene, including whitespace.
         [[nodiscard]] std::string_view payload(std::string_view record) {
@@ -160,6 +226,32 @@ namespace conjure::editor {
         }
 
     }   // namespace
+
+    std::string scene_autosave::recovery::local_time() const {
+        // Preserve the ISO instant for ordering, including when local clocks go back.
+        if (time.size() != 20) {
+            return "Unknown";
+        }
+        const auto part = [this](usize offset, usize length = 2) {
+            return core::str::parse_integer<int>(std::string_view(time).substr(offset, length)).value_or(10000);
+        };
+        const auto year = std::chrono::year(part(0, 4));
+        const auto date = year / part(5) / part(8);
+        if (!date.ok() || year < std::chrono::year(1970) || year > std::chrono::year(2200)) {
+            return "Unknown";
+        }
+        const auto instant = std::chrono::sys_days(date) + std::chrono::hours(part(11)) +
+          std::chrono::minutes(part(14)) + std::chrono::seconds(part(17));
+        std::tm local = {};
+        if (audit_log::format_time(instant) != time ||
+            !core::detail::local_time_of(std::chrono::system_clock::to_time_t(instant), local)) {
+            return "Unknown";
+        }
+        return std::format(
+          "{:04}-{:02}-{:02} at {:02}:{:02}",
+          local.tm_year + 1900, local.tm_mon + 1, local.tm_mday, local.tm_hour, local.tm_min
+        );
+    }
 
     scene_autosave::scene_autosave(editor_context &context) :
         mProject(context.project()->root_directory()),
@@ -237,6 +329,8 @@ namespace conjure::editor {
             item.details.path = info["path"].as_string();
             item.details.time = info["time"].as_string();
             item.details.sourceHash = info["source"].as_string();
+            item.details.asset = info["asset"].as_string();
+            item.details.metaHash = info["metaHash"].as_string();
             mOffers.push_back(std::move(item));
         }
         std::ranges::sort(mOffers, {}, [](const slot &item) { return item.details.time; });
@@ -333,6 +427,7 @@ namespace conjure::editor {
           {"version", 1}, {"computer", mComputer}, {"project", mProjectFile},
           {"time", audit_log::format_time(std::chrono::system_clock::now())},
           {"name", context.scene().name()}, {"source", mSourceHash},
+          {"asset", mActive.details.asset}, {"metaHash", mActive.details.metaHash},
           {"path", context.scene_path().empty() ? mOriginal : context.scene_path()}
         });
         mWrite = std::make_shared<write_result>();
@@ -393,6 +488,9 @@ namespace conjure::editor {
         retire();
         mOriginal = context.scene_path();
         mSourceHash = source_hash(context, mOriginal);
+        if (!mSourceHash.empty()) {
+            remember_owner(context, mActive.details);
+        }
     }
 
     void scene_autosave::later() {
@@ -448,11 +546,13 @@ namespace conjure::editor {
             return support::invalid_args("Choose a scene name under Assets.");
         }
         const bool original = path == context.scene_path();
-        if (!original && core::str::iequals(path, mOriginal)) {
-            return support::invalid_args("The original scene changed. Choose a new name for the recovered scene.");
+        const bool restoring = !original && path == mOriginal;
+        if (!original && !restoring && core::str::iequals(path, mOriginal)) {
+            return support::invalid_args("Use the original spelling or choose another name.");
         }
         CONJURE_TRY(support::prepare_asset_write(
-          context, path, original ? support::asset_write_target::SOURCE : support::asset_write_target::NEW_SOURCE
+          context, path, original || restoring ? support::asset_write_target::SOURCE :
+            support::asset_write_target::NEW_SOURCE
         ));
         core::json::writer writer = {};
         CONJURE_TRY(scene::scene_serializer::save_scene(context.scene(), writer));
@@ -464,7 +564,7 @@ namespace conjure::editor {
                 mSourceHash.clear();
                 context.set_scene_path({});
                 context.set_scene_dirty(true);
-                return io_error("The original changed. Use Save As to keep the recovered scene under a new name.");
+                return io_error("The original is missing or changed. Use Save As to keep the recovered scene.");
             }
             return context.filesystem().write_file_atomic(path, bytes);
         }
@@ -473,17 +573,43 @@ namespace conjure::editor {
         const auto &root = context.project()->assets_directory();
         const auto name = std::string_view(path).substr(PREFIX.size());
         const auto relative = native(name);
-        if (!safe_parents(root, name, true) || !absent(root / relative) ||
-            !absent(root / native(std::string(name) + ".meta"))) {
-            return support::invalid_args("Choose an unused file name in a folder under Assets.");
+        const auto *former = restoring ? &mActive.details : nullptr;
+        if ((restoring && path != mOriginal) || !available(context, path, former)) {
+            return support::invalid_args("The file name or its .meta is in use. Choose another name.");
         }
         const auto stage = relative.parent_path() / native(".tmp-" + core::uuid::generate().to_string());
         vfs::native_file_system files(root);
         CONJURE_TRY(files.write_file_atomic(text(stage), bytes));
+        if (!available(context, path, former)) {
+            (void) vfs::remove_native_entry_below(root, stage, vfs::native_cleanup::ENTRY);
+            return io_error("The destination changed. The recovered scene is still unsaved.");
+        }
         const auto moved = vfs::move_native_entry_below(root, stage, relative);
         if (!moved.has_value()) {
             (void) vfs::remove_native_entry_below(root, stage, vfs::native_cleanup::ENTRY);
             return moved.get_error();
+        }
+
+        // register_scene_file handles new names. A known missing asset needs to be
+        // marked present instead. The editor's existing helper rebuilds a missing
+        // sidecar with that asset's id. Never pass it a retained or unreadable file.
+        auto *database = context.asset_database();
+        if (restoring && database) {
+            if (const auto id = database->find_by_path(path)) {
+                const auto meta = root / native(std::string(name) + ".meta");
+                auto restored = core::status::success();
+                if (absent(meta)) {
+                    restored = database->mark_source_missing(*id);
+                    if (restored.has_value()) {
+                        restored = support::take_up_returned_source(*database, *id);
+                    }
+                } else {
+                    restored = database->mark_source_present(*id);
+                }
+                if (!restored.has_value()) {
+                    CONJURE_LOG_WARN(LOG_EDITOR, "Saved '{}'. {}", path, restored.get_error().message());
+                }
+            }
         }
         return core::status::success();
     }

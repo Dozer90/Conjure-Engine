@@ -487,8 +487,10 @@ wait for that writer before removing the copy. Closing an offer with Later keeps
 
 A session lock excludes active writers. Each abandoned copy from this computer can open as a dirty
 scene. Only a matching original file keeps its path, with a second check before saving over it.
-Otherwise the first save needs a fresh name. Draft text, pending panel options, Undo and simulation
-state stay out of the copy. Headless, command file and export runs skip recovery.
+Otherwise the first save needs an unused name. The original name can be reused if the file is missing
+and any remaining sidecar or registration belongs to this scene. The prompt shows local time.
+Draft text, pending panel options, Undo and simulation state stay out of the copy. Headless,
+command file and export runs skip recovery.
 
 ## Headless
 
