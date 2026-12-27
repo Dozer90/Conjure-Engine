@@ -76,8 +76,10 @@ namespace {
     ) {
         const kit::property_row row(section, key, {.label = number, .hint = "Type a new name to rename it."});
         const auto slot = row.line(0);
-        const f32 width = action.empty() ? 0.0f : std::min(72.0f * kit::require_kit().tokens().scale,
-          slot.width() * 0.47f);
+        // The button shows its whole label. In a narrow panel the name gives way, and scrolls while it is edited.
+        const kit::button_props button = {.label = action, .fill = true};
+        const f32 natural = kit::measure(button, kit::require_kit().metrics(), kit::require_kit().tokens()).x;
+        const f32 width = action.empty() ? 0.0f : std::min(natural, slot.width() * 0.65f);
         auto text = slot;
         if (width > 0.0f) {
             text.max.x -= width + 4.0f * kit::require_kit().tokens().scale;
@@ -96,9 +98,9 @@ namespace {
         if (action.empty()) {
             return false;
         }
-        auto button = slot;
-        button.min.x = button.max.x - width;
-        return kit::button("action", {.label = action, .fill = true}, button);
+        auto place = slot;
+        place.min.x = place.max.x - width;
+        return kit::button("action", button, place);
     }
 }
 
