@@ -6,21 +6,32 @@ using Conjure.Components;
 namespace Game;
 
 /// <summary>
-/// The staged Moving Platforms scene. The courier walks automatically until the first movement key.
-/// Use WASD to steer, and Space to knock the parcel off. Stop and Play to reset the demonstration.
+/// On Player in the Moving Platforms scene (commands/moving_platforms.json builds it). Drives the platforms, and
+/// walks the player with WASD, jumps with Space, and knocks the parcel off its head with E. Shuttle and Plain Shuttle
+/// move alike; only the first carries the Moving Platform component, which shows what it does for the crates.
 /// </summary>
 public sealed class PlatformRide : ScriptBehaviour
 {
+    private const float SettleSeconds = 1.5f;
+
+    public float ShuttleSpeed = 2.0f;
+    public float LiftSpeed = 1.2f;
+    public float TurnSpeed = 0.8f;
+    public float WalkSpeed = 3.0f;
+    public float JumpSpeed = 5.0f;
+
     private Entity _shuttle;
+    private Entity _plainShuttle;
     private Entity _lift;
     private Entity _turntable;
     private Entity _parcel;
-    private bool _steering;
+    private bool _jump;
     private float _seconds;
 
     protected override void OnStart()
     {
         _shuttle = Entity.Find("Shuttle");
+        _plainShuttle = Entity.Find("Plain Shuttle");
         _lift = Entity.Find("Lift");
         _turntable = Entity.Find("Turntable");
         _parcel = Entity.Find("Parcel");
@@ -28,38 +39,54 @@ public sealed class PlatformRide : ScriptBehaviour
 
     protected override void OnUpdate(float deltaTime)
     {
-        if (Input.IsKeyPressed(Key.Space) && _parcel.IsAlive)
+        _jump |= Input.IsKeyPressed(Key.Space);
+        if (Input.IsKeyPressed(Key.E) && _parcel.IsAlive)
         {
-            _parcel.Rigidbody.AddForce(new Vector3(3.0f, 2.0f, -2.0f), ForceMode.Impulse);
+            _parcel.Rigidbody.AddForce(new Vector3(3.0f, 2.0f, -2.0f), ForceMode.VelocityChange);
         }
     }
 
     protected override void OnFixedUpdate(float fixedDeltaTime)
     {
-        // Let the stack settle before the first sharp start. Only the supports are driven.
         _seconds += fixedDeltaTime;
-        if (_seconds < 1.5f)
+        if (_seconds >= SettleSeconds)
         {
-            return;
+            DrivePlatforms(_seconds - SettleSeconds);
         }
+        Walk();
+    }
 
-        float time = _seconds - 1.5f;
+    /// <summary>
+    /// Every platform starts, stops, and turns round at once, the hardest case for what stands on it.
+    /// </summary>
+    private void DrivePlatforms(float time)
+    {
+        Vector3 across = Vector3.UnitX * (MathF.Cos(time * MathF.PI / 2.0f) >= 0.0f ? ShuttleSpeed : -ShuttleSpeed);
         if (_shuttle.IsAlive)
         {
             Rigidbody shuttle = _shuttle.Rigidbody;
-            shuttle.LinearVelocity = Vector3.UnitX * (MathF.Cos(time * MathF.PI / 2.0f) >= 0.0f ? 2.0f : -2.0f);
+            shuttle.LinearVelocity = across;
+        }
+        if (_plainShuttle.IsAlive)
+        {
+            Rigidbody plain = _plainShuttle.Rigidbody;
+            plain.LinearVelocity = across;
         }
         if (_lift.IsAlive)
         {
             Rigidbody lift = _lift.Rigidbody;
-            lift.LinearVelocity = Vector3.UnitY * (time % 4.0f < 2.0f ? 1.2f : -1.2f);
+            lift.LinearVelocity = Vector3.UnitY * (time % 4.0f < 2.0f ? LiftSpeed : -LiftSpeed);
         }
         if (_turntable.IsAlive)
         {
             Rigidbody turntable = _turntable.Rigidbody;
-            turntable.AngularVelocity = Vector3.UnitY * 0.8f;
+            turntable.AngularVelocity = Vector3.UnitY * TurnSpeed;
         }
+    }
 
+    private void Walk()
+    {
+        CharacterController controller = Entity.CharacterController;
         Vector3 direction = new Vector3(
             (Input.IsKeyDown(Key.D) ? 1 : 0) - (Input.IsKeyDown(Key.A) ? 1 : 0),
             0.0f,
@@ -67,12 +94,10 @@ public sealed class PlatformRide : ScriptBehaviour
         if (direction != Vector3.Zero)
         {
             direction = Vector3.Normalize(direction);
-            _steering = true;
         }
-        if (!_steering)
-        {
-            direction = MathF.Cos(time * MathF.PI / 4.0f) >= 0.0f ? Vector3.UnitX : -Vector3.UnitX;
-        }
-        Entity.CharacterController.Move(direction * 2.0f);
+        // The controller adds gravity, and the ground's own speed. Only a jump sets the vertical speed.
+        float vertical = _jump && controller.IsGrounded ? JumpSpeed : controller.Velocity.Y;
+        _jump = false;
+        controller.Move(direction * WalkSpeed + Vector3.UnitY * vertical);
     }
 }
