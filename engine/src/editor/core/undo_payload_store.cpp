@@ -929,12 +929,17 @@ namespace conjure::editor {
     }
 
     undo_payload_store::~undo_payload_store() {
+        close_session();
+    }
+
+    void undo_payload_store::close_session() {
         if (mSession->folder.empty()) {
             return;
         }
         if (!moving::pending(mSession->folder)) {
             remove_session(*mSession, mLock, false);
         }
+        mLock.release();
         mSession->folder.clear();
     }
 
@@ -1502,15 +1507,19 @@ namespace conjure::editor {
 
     core::result<bool> undo_payload_store::repair_moves(
       const std::filesystem::path &project,
-      const std::filesystem::path &assets
+      const std::filesystem::path &assets,
+      std::vector<std::string> &warnings
     ) {
         undo_payload_store probe({});
         probe.mProject = project;
         probe.mSession->project = project;
-        return probe.visit_dead_sessions(assets);
+        return probe.visit_dead_sessions(assets, &warnings);
     }
 
-    core::result<bool> undo_payload_store::visit_dead_sessions(const std::filesystem::path &assets) const {
+    core::result<bool> undo_payload_store::visit_dead_sessions(
+      const std::filesystem::path &assets,
+      std::vector<std::string> *startupWarnings
+    ) const {
         bool repaired = false;
         if (!safe_route(*mSession, mProject / STATE_FOLDER / UNDO_FOLDER)) {
             return false;
@@ -1527,24 +1536,27 @@ namespace conjure::editor {
         for (const core::vfs::native_entry &entry : entries.value()) {
             const std::string name = utf8_of(entry.path.filename());
             std::string_view process = {};
-            if (!is_session_name(name, process) || entry.kind != core::vfs::native_entry_kind::DIRECTORY ||
-                !safe_session(*mSession, entry.path)) {
+            if (!is_session_name(name, process) || entry.kind != core::vfs::native_entry_kind::DIRECTORY) {
+                continue;
+            }
+            if (!safe_session(*mSession, entry.path)) {
+                // An unsafe lock inside an otherwise reachable session must not let a split pair reach the scan.
+                if (startupWarnings != nullptr && safe_route(*mSession, entry.path) && moving::pending(entry.path)) {
+                    return undo_io_error(std::format(
+                      "Cannot safely lock '{}' for move recovery. Check for redirected files and reopen the project.",
+                      utf8_of(entry.path)
+                    ));
+                }
                 continue;
             }
             // A reused PID may delay ordinary cleanup. A pending move must be resolved before
             // scanning, even if the new editor itself has that PID. Its session lock decides.
             const bool pending = moving::pending(entry.path);
-            const bool repairing = !assets.empty();
+            const bool repairing = startupWarnings != nullptr;
             if (pending != repairing || (!pending && (process == self || moving::disputed(entry.path)))) {
                 continue;
             }
-            if (!names_this_computer(entry.path, computer)) {
-                if (pending) {
-                    return undo_io_error(std::format(
-                      "Finish the interrupted move on the other computer before opening this project. Check '{}'.",
-                      utf8_of(entry.path)
-                    ));
-                }
+            if (!pending && !names_this_computer(entry.path, computer)) {
                 report_foreign(entry.path);
                 continue;
             }
@@ -1553,11 +1565,12 @@ namespace conjure::editor {
             }
             core::result<core::file_lock> lock = core::file_lock::try_acquire(
               entry.path / LOCK_FILE_NAME,
-              core::file_lock_open::EXISTING
+              pending ? core::file_lock_open::CREATE : core::file_lock_open::EXISTING
             );
             if (pending && (!lock.has_value() || !lock.value().held())) {
                 return undo_io_error(std::format(
-                  "Cannot lock '{}' to repair an interrupted move. Close the other editor and try again.",
+                  "Cannot lock '{}' to repair an interrupted move. Close Conjure on the other computer or "
+                  "in the other window, or try again in a few minutes.",
                   utf8_of(entry.path)
                 ));
             }
@@ -1572,10 +1585,30 @@ namespace conjure::editor {
                 continue;       // another editor has the project open
             }
             if (pending) {
-                const auto result = moving::recover({mProject, assets}, entry.path, true);
+                // A copied session can outlive its computer. Only take over an old note, under the lock.
+                if (!moving::pending(entry.path)) {
+                    continue;
+                }
+                const bool foreign = !names_this_computer(entry.path, computer);
+                if (foreign) {
+                    CONJURE_TRY_ASSIGN(const bool oldEnough, moving::old_enough_to_recover(entry.path));
+                    if (!oldEnough) {
+                        return undo_io_error(std::format(
+                          "A move in '{}' started on another computer. Close Conjure there, or try again in a few "
+                          "minutes. Recovery waits until the note is more than ten minutes old.", utf8_of(entry.path)
+                        ));
+                    }
+                }
+                const auto result = moving::recover({mProject, assets}, entry.path, startupWarnings);
                 if (!result.has_value()) {
                     return undo_io_error(std::format(
                       "Check the interrupted move in '{}'. {}", utf8_of(entry.path), result.get_error().message()
+                    ));
+                }
+                if (foreign) {
+                    startupWarnings->push_back(std::format(
+                      "Recovered an interrupted move from another computer using the note in '{}'.",
+                      utf8_of(entry.path)
                     ));
                 }
                 repaired = true;

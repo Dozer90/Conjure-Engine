@@ -73,6 +73,7 @@ namespace conjure::editor {
             std::optional<std::filesystem::path> mPendingProject = std::nullopt;
             std::vector<protocol_request> mExecRequests = {};       // the parsed --exec file, read by initialise()
             std::string mStartupProblem = "";                       // why --project could not be opened, or ""
+            std::vector<std::string> mMoveWarnings = {};            // keep across startup until the Console opens
             int mExitCode = 0;
             u32 mTicks = 0;
             bool mQuitRequested = false;

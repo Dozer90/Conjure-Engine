@@ -635,7 +635,8 @@ namespace conjure::editor {
         if (desc.project.has_value()) {
             const auto project = desc.project->root_directory();
             CONJURE_TRY_ASSIGN(
-              const bool repaired, undo_payload_store::repair_moves(project, desc.project->assets_directory())
+              const bool repaired,
+              undo_payload_store::repair_moves(project, desc.project->assets_directory(), mMoveWarnings)
             );
             if (repaired) {
                 CONJURE_TRY_ASSIGN(desc, make_engine_desc(mOptions, project));
@@ -664,6 +665,10 @@ namespace conjure::editor {
             mContext->rebind(*engine);
             mContext->look_for_old_scripts();
         }
+        for (const auto &warning : mMoveWarnings) {
+            CONJURE_LOG_WARN(LOG_EDITOR, "{}", warning);
+        }
+        mMoveWarnings.clear();
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         if (mScripts != nullptr) {
             mContext->set_scripts(mScripts.get());
@@ -711,6 +716,13 @@ namespace conjure::editor {
             (void) mContext->play().stop();
         }
         mEngine->shutdown();
+        // Opening the same project or falling back to it repairs pending moves before rebind().
+        // End the old history now so that repair can acquire this editor's own session lock.
+        if (mContext != nullptr) {
+            mContext->play().drop_file_edits();
+            mContext->undo().clear();
+            mContext->undo_payloads().close_session();
+        }
         std::unique_ptr<engine::application> old = std::move(mEngine);
         core::result<void> started = start_engine(next);
         if (!started.has_value()) {

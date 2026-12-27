@@ -271,6 +271,9 @@ namespace conjure::editor {
             /// </summary>
             ~undo_payload_store();
 
+            /// <summary>Finish this session before reopening a project, leaving pending moves for startup.</summary>
+            void close_session();
+
             undo_payload_store(const undo_payload_store &) = delete;
             undo_payload_store &operator=(const undo_payload_store &) = delete;
 
@@ -291,10 +294,11 @@ namespace conjure::editor {
             /// <summary>The checked, locked session for an asset move and its recovery note.</summary>
             [[nodiscard]] core::result<std::filesystem::path> move_session();
 
-            /// <summary>Before scanning, repair interrupted renames left by a dead local editor.</summary>
+            /// <summary>Repair interrupted moves before scanning. Deliver warnings once the Console is ready.</summary>
             [[nodiscard]] static core::result<bool> repair_moves(
               const std::filesystem::path &project,
-              const std::filesystem::path &assets
+              const std::filesystem::path &assets,
+              std::vector<std::string> &warnings
             );
 
             /// <summary>Checks the route to the undo volume without creating a session.</summary>
@@ -448,7 +452,10 @@ namespace conjure::editor {
             void note_move(const undo_payload &payload) const;
             [[nodiscard]] bool file_is_intact(const undo_payload &payload) const;
             [[nodiscard]] std::filesystem::path file_of(const undo_payload &payload) const;
-            [[nodiscard]] core::result<bool> visit_dead_sessions(const std::filesystem::path &assets) const;
+            [[nodiscard]] core::result<bool> visit_dead_sessions(
+              const std::filesystem::path &assets,
+              std::vector<std::string> *startupWarnings = nullptr
+            ) const;
 
             friend class undo_move_scope;
     };

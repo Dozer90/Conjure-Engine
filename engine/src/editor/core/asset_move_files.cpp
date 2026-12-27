@@ -9,13 +9,17 @@
 #include "conjure/core/hash.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/core/vfs/path_utils.h"
 
 #include <algorithm>
+#include <chrono>
 #include <format>
+#include <map>
+#include <system_error>
 #include <vector>
 
 namespace conjure::editor::moving {
@@ -24,7 +28,7 @@ namespace conjure::editor::moving {
 
         namespace vfs = core::vfs;
         namespace paths = vfs::path_utils;
-        using kind = vfs::native_entry_kind;
+        using file_kind = vfs::native_entry_kind;
         constexpr auto NOTE = "asset-move.json";
         constexpr auto DISPUTE = "asset-move-disputed.json";
 
@@ -54,7 +58,7 @@ namespace conjure::editor::moving {
         // A document can start with a BOM. Keep that and every unrelated byte for Undo.
         [[nodiscard]] core::result<std::string> read_bytes(const std::filesystem::path &path) {
             CONJURE_TRY_ASSIGN(const auto type, vfs::native_kind_of(path));
-            if (type != kind::REGULAR_FILE) {
+            if (type != file_kind::REGULAR_FILE) {
                 return changed(text(path));
             }
             vfs::native_file_system files(path.parent_path(), true);
@@ -137,6 +141,32 @@ namespace conjure::editor::moving {
             });
         }
 
+        // Recreate a deleted original folder without walking through links or crossing mounts. CHECK
+        // accepts a missing tail and validates the existing part of the route before each new directory.
+        [[nodiscard]] core::result<void> restore_parents(
+          const std::filesystem::path &root,
+          const std::filesystem::path &from,
+          const std::filesystem::path &to
+        ) {
+            auto parent = root;
+            for (const auto &segment : to.parent_path()) {
+                parent /= segment;
+                const auto type = vfs::native_kind_of(parent);
+                if (type.has_value()) {
+                    if (type.value() != file_kind::DIRECTORY) {
+                        return changed(text(parent));
+                    }
+                    continue;
+                }
+                if (type.get_error().generic_code() != core::error_code::NOT_FOUND) {
+                    return type.get_error();
+                }
+                CONJURE_TRY(vfs::move_native_entry_below(root, from, to, vfs::native_move::CHECK));
+                CONJURE_TRY(vfs::create_native_directory(parent));
+            }
+            return core::status::success();
+        }
+
         // Walk the transfers backwards, so the source determines which name its .meta should follow.
         // Only use a stamp to distinguish two occupants. A save can change it at either name.
         enum class restore_side : u8 {
@@ -149,7 +179,7 @@ namespace conjure::editor::moving {
           const location &root,
           const core::json::value &row,
           restore_side side,
-          bool &conflict
+          std::string &reason
         ) {
             const auto from = std::string(row["from"].as_string());
             const auto to = std::string(row["to"].as_string());
@@ -159,6 +189,7 @@ namespace conjure::editor::moving {
                 return changed(from);
             }
             if (side == restore_side::LEAVE) {
+                reason = "the source has no unambiguous location";
                 return side;
             }
             CONJURE_TRY_ASSIGN(const bool old, exists_as(root.assets, from, exact));
@@ -168,7 +199,7 @@ namespace conjure::editor::moving {
                 CONJURE_TRY_ASSIGN(between, exists_as(root.assets, temporary, false));
             }
             if (static_cast<int>(old) + static_cast<int>(moved) + static_cast<int>(between) != 1) {
-                conflict = true;
+                reason = old || moved || between ? "more than one name exists" : "neither name exists";
                 if (old && moved && !between && !row["dir"].as_bool()) {
                     const auto prior = identity(root.assets / native(from), false);
                     const auto next = identity(root.assets / native(to), false);
@@ -183,6 +214,15 @@ namespace conjure::editor::moving {
             const auto &wanted = side == restore_side::DESTINATION ? to : from;
             const auto &current = between ? temporary : (old ? from : to);
             if (current != wanted) {
+                if (!exact && current == to) {
+                    const auto folders = restore_parents(root.assets, native(current), native(wanted));
+                    if (!folders.has_value()) {
+                        reason = std::format(
+                          "could not restore the original folder ({})", folders.get_error().message()
+                        );
+                        return restore_side::DESTINATION;
+                    }
+                }
                 const auto move = [&](const std::string &a, const std::string &b) {
                     return vfs::move_native_entry_below(root.assets, native(a), native(b));
                 };
@@ -242,7 +282,7 @@ namespace conjure::editor::moving {
 
     core::result<std::string> identity(const std::filesystem::path &file, bool folder) {
         CONJURE_TRY_ASSIGN(const auto type, vfs::native_kind_of(file));
-        if (type != (folder ? kind::DIRECTORY : kind::REGULAR_FILE)) {
+        if (type != (folder ? file_kind::DIRECTORY : file_kind::REGULAR_FILE)) {
             return changed(text(file));
         }
         CONJURE_TRY_ASSIGN(
@@ -281,9 +321,29 @@ namespace conjure::editor::moving {
         return has_note(session / DISPUTE);
     }
 
-    core::result<void> recover(const location &root, const std::filesystem::path &session, bool startup) {
+    core::result<bool> old_enough_to_recover(const std::filesystem::path &session) {
+        const auto note = session / NOTE;
+        CONJURE_TRY_ASSIGN(const auto type, vfs::native_kind_of(note));
+        if (type != file_kind::REGULAR_FILE) {
+            return changed(text(note));
+        }
+        std::error_code error = {};
+        const auto written = std::filesystem::last_write_time(core::native_path(note), error);
+        if (error) {
+            return core::error(core::error_code::IO_FAILURE, std::format(
+              "Cannot check the age of '{}': {}", text(note), core::system_error_message(error)
+            ));
+        }
+        return written < std::filesystem::file_time_type::clock::now() - std::chrono::minutes{10};
+    }
+
+    core::result<void> recover(
+      const location &root,
+      const std::filesystem::path &session,
+      std::vector<std::string> *startupWarnings
+    ) {
         CONJURE_TRY_ASSIGN(const auto directory, vfs::native_kind_of(root.assets));
-        if (directory != kind::DIRECTORY) {
+        if (directory != file_kind::DIRECTORY) {
             return changed(text(root.assets));
         }
         CONJURE_TRY_ASSIGN(const auto raw, read_bytes(session / NOTE));
@@ -295,14 +355,19 @@ namespace conjure::editor::moving {
             !names.is_array() || !documents.is_array()) {
             return changed(text(session));
         }
-        bool conflict = false;
+        // A renamed document can have both a name dispute and a content dispute. Report it once.
+        std::map<std::string, std::string> disputes = {};
         auto side = restore_side::ORIGINAL;
         std::string sidecar = {};
         for (usize index = names.size(); index != 0; --index) {
             const auto row = names[index - 1];
             const auto from = row["from"].as_string();
             const auto wanted = from == sidecar ? side : restore_side::ORIGINAL;
-            CONJURE_TRY_ASSIGN(side, reverse_one(root, row, wanted, conflict));
+            std::string reason = {};
+            CONJURE_TRY_ASSIGN(side, reverse_one(root, row, wanted, reason));
+            if (!reason.empty()) {
+                disputes[std::string(from)] = std::format("move to '{}': {}", row["to"].as_string(), reason);
+            }
             sidecar = std::string(from) + ".meta";
         }
         for (usize index = 0; index < documents.size(); ++index) {
@@ -311,32 +376,42 @@ namespace conjure::editor::moving {
             if (!item["name"].is_string() || (!name.empty() && !editable(name))) {
                 return changed(text(session));
             }
-            CONJURE_TRY_ASSIGN(const auto before, read_bytes(session / backup(index)));
+            const auto original = session / backup(index);
+            const auto found = disputes.find(std::string(name));
+            if (found != disputes.end()) {
+                // The old name may now belong to another file, even if its contents happen to match.
+                found->second += std::format(". Backup: '{}'", text(original));
+                continue;
+            }
+            CONJURE_TRY_ASSIGN(const auto before, read_bytes(original));
             const auto now = read_document(root, name);
             if (now.has_value() && now.value() == before) {
                 continue;
             }
-            if (!now.has_value() || checksum(before) != item["before"].as_string() ||
-                checksum(now.value()) != item["after"].as_string()) {
-                conflict = true;
+            const bool intact = checksum(before) == item["before"].as_string();
+            if (!now.has_value() || !intact || checksum(now.value()) != item["after"].as_string()) {
+                const auto why = !now.has_value() ? "the document is missing or unreadable" :
+                  !intact ? "the backup changed" : "the document changed since the move";
+                disputes[std::string(name)] = std::format("{}. Backup: '{}'", why, text(original));
                 continue;
             }
             CONJURE_TRY(replace(root, name, now.value(), before));
         }
-        if (!conflict) {
+        if (disputes.empty()) {
             return clear_note(root, session);
         }
-        if (!startup) {
+        if (startupWarnings == nullptr) {
             return changed(text(session));
         }
         // All unambiguous pairs are back together. Preserve both occupants and the original documents.
         const auto relative = session.lexically_relative(root.project);
         CONJURE_TRY(vfs::move_native_entry_below(root.project, relative / NOTE, relative / DISPUTE));
-        CONJURE_LOG_WARN(
-          LOG_EDITOR,
-          "An interrupted move has conflicting files. Check Assets and the backups in '{}'.",
-          text(session)
-        );
+        for (const auto &[name, reason] : disputes) {
+            startupWarnings->push_back(std::format(
+              "Interrupted move of '{}': {}. Move record and backups: '{}'.",
+              name.empty() ? "project.json" : name, reason, text(session)
+            ));
+        }
         return core::status::success();
     }
 
@@ -348,7 +423,9 @@ namespace conjure::editor::moving {
     ) {
         CONJURE_TRY_ASSIGN(const auto session, store.move_session());
         if (pending(session)) {
-            return changed(text(session / NOTE));
+            return core::error(
+              core::error_code::IO_FAILURE, "Reopen the project to repair the interrupted move before moving files."
+            );
         }
         if (entries.size() == 1 && entries.front().temporary.empty() && documents.empty()) {
             return transfer_one(root, entries.front());
@@ -398,12 +475,13 @@ namespace conjure::editor::moving {
         };
         const auto applied = execute();
         if (!applied.has_value() && pending(session)) {
-            const auto restored = recover(root, session, false);
+            const auto restored = recover(root, session, nullptr);
             if (!restored.has_value()) {
                 return core::error(
                   core::error_code::IO_FAILURE,
                   std::format(
-                    "{} Recovery needs '{}'. {}", applied.get_error().message(), text(session),
+                    "{} Reopen the project to retry recovery from '{}'. {}",
+                    applied.get_error().message(), text(session),
                     restored.get_error().message()
                   )
                 );

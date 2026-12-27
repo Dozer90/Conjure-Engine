@@ -6,6 +6,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace conjure::editor {
 
@@ -50,10 +51,14 @@ namespace conjure::editor {
 
         [[nodiscard]] bool pending(const std::filesystem::path &session);
         [[nodiscard]] bool disputed(const std::filesystem::path &session);
+        [[nodiscard]] core::result<bool> old_enough_to_recover(const std::filesystem::path &session);
+
+        // Only startup archives disputes. Live rollback keeps the note for the next open.
+        // Deliver startup warnings after the editor has installed its Console sink.
         [[nodiscard]] core::result<void> recover(
           const location &root,
           const std::filesystem::path &session,
-          bool startup
+          std::vector<std::string> *startupWarnings
         );
 
     }   // namespace moving
