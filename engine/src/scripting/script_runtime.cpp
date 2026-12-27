@@ -1210,6 +1210,61 @@ void script_runtime::on_component_added(ecs::entity entity, script_component &co
     }
 }
 
+core::result<void> script_runtime::set_entry_enabled(ecs::entity entity, u32 index, bool enabled) {
+    if (mWorld == nullptr || !mWorld->is_alive(entity)) {
+        return core::make_error(ecs::ecs_error::ENTITY_NOT_ALIVE, "set_entry_enabled on a dead entity");
+    }
+    const script_component *component = std::as_const(*mWorld).get<script_component>(entity);
+    script_set *set = component == nullptr ? nullptr : mStore.find(component->setHandle);
+    if (set == nullptr || index >= set->entries.size()) {
+        return core::make_error(scripting_error::INSTANCE_NOT_FOUND, "no script at the requested index");
+    }
+    script_entry &item = set->entries[index];
+    if (item.has_flag(script_entry_flags::SWITCHED_OFF) == enabled) {
+        if (enabled) {
+            item.flags &= ~script_entry_flags::SWITCHED_OFF;
+        } else {
+            item.flags |= script_entry_flags::SWITCHED_OFF;
+        }
+        note_activity_change(*mWorld, entity);
+    }
+    return core::result<void>::success();
+}
+
+script_entry_id script_runtime::switch_target(i32 slot) const noexcept {
+    const script_entry_id mapped = entry_of_slot(slot);
+    if (mapped.is_valid() || slot < 0) {
+        return mapped;
+    }
+    // Both hosts publish out_slot before calling game code. Read and write the same entry an indexed
+    // change would reach, even if the callback switches itself and then reads its switch again.
+    for (usize index = 0; index < mCreatingRequests.size(); ++index) {
+        const auto &request = mCreatingRequests[index];
+        if (request.out_slot == slot) {
+            const script_entry_id id = mCreatingEntries[index];
+            const script_entry *item = entry(id);
+            if (item != nullptr && !item->is_live() && item->classHash == request.class_hash) {
+                return id;
+            }
+        }
+    }
+    return {};
+}
+
+bool script_runtime::is_slot_enabled(i32 slot) const noexcept {
+    const script_entry *item = entry(switch_target(slot));
+    return item != nullptr && !item->has_flag(script_entry_flags::SWITCHED_OFF);
+}
+
+core::result<void> script_runtime::set_slot_enabled(i32 slot, bool enabled) {
+    const script_entry_id id = switch_target(slot);
+    const script_set *set = mStore.find(id.setHandle);
+    if (set == nullptr) {
+        return core::make_error(scripting_error::INSTANCE_NOT_FOUND, "no script for this slot");
+    }
+    return set_entry_enabled(set->owner, id.entryIndex, enabled);
+}
+
 void script_runtime::request_entity_destroy(ecs::entity entity) {
     if (mWorld == nullptr) {
         return;
@@ -1253,7 +1308,7 @@ void script_runtime::mark_faulted(i32 slot, script_callback callback) {
     script_entry *entryValue = id.has_value() ? mStore.find_entry(*id) : nullptr;
     if (entryValue == nullptr) {
         // OnCreate and OnReload run inside create_instances, before the slot is mapped: remembered until it is.
-        if (mCreatingInstances && slot >= 0) {
+        if (!mCreatingRequests.empty() && slot >= 0) {
             faulted_slot faulted = {};
             faulted.slot = slot;
             faulted.callback = callback;
@@ -2038,7 +2093,7 @@ void script_runtime::process_pending_creates() {
         }
         // The instance starts in its entity's current state; a change OnCreate makes is recorded and processed
         // after this batch, against the INACTIVE flag the request sets below.
-        if (!is_entity_active(set->owner)) {
+        if (!is_entity_active(set->owner) || entryValue->has_flag(script_entry_flags::SWITCHED_OFF)) {
             request.flags |= CREATE_FLAG_INACTIVE;
         }
         request.out_slot = INVALID_SLOT;
@@ -2047,9 +2102,11 @@ void script_runtime::process_pending_creates() {
     }
 
     if (!requests.empty()) {
-        mCreatingInstances = true;
+        const auto outerRequests = std::exchange(mCreatingRequests, std::span<const conjure_create_request>(requests));
+        const auto outerEntries = std::exchange(mCreatingEntries, std::span<const script_entry_id>(ids));
         const i32 created = mHost->managed_api().create_instances(requests.data(), static_cast<i32>(requests.size()));
-        mCreatingInstances = false;
+        mCreatingRequests = outerRequests;
+        mCreatingEntries = outerEntries;
         if (created < 0) {
             CONJURE_LOG_WARN(LOG_SCRIPTING, "create_instances returned {}", created);
         }
@@ -2274,8 +2331,9 @@ void script_runtime::process_activity_changes() {
         if (set == nullptr) {
             continue;
         }
-        const bool inactive = !is_entity_active(target);
+        const bool entityOff = !is_entity_active(target);
         for (script_entry &entryValue : set->entries) {
+            const bool inactive = entityOff || entryValue.has_flag(script_entry_flags::SWITCHED_OFF);
             // An entry without an instance takes its state when it is created; a repeated record of the same
             // entity finds the flag already matching.
             if (!entryValue.is_live() || entryValue.has_flag(script_entry_flags::INACTIVE) == inactive) {
@@ -2583,6 +2641,10 @@ void script_runtime::write_set_entries_json(const script_set &set, core::json::w
         out.value(std::string_view(info == nullptr ? entryValue.className : info->fullName));
         out.key("hash");
         out.value(entryValue.classHash);
+        if (entryValue.has_flag(script_entry_flags::SWITCHED_OFF)) {
+            out.key("enabled");
+            out.value(false);
+        }
         if (entryValue.has_flag(script_entry_flags::STARTED)) {
             out.key("started");
             out.value(true);
@@ -2669,6 +2731,12 @@ namespace {
             const core::json::value fieldsValue = item["fields"];
             entryValue.fields =
               fieldsValue.is_object() ? core::json::document::from_value(fieldsValue) : core::json::document::object();
+            if (item.contains("enabled") && !item["enabled"].is_bool()) {
+                return core::error(core::error_code::INVALID_ARGUMENT, "a script's enabled value must be a boolean");
+            }
+            if (!item["enabled"].as_bool(true)) {
+                entryValue.flags |= script_entry_flags::SWITCHED_OFF;
+            }
             if (item["started"].as_bool(false)) {
                 entryValue.flags |= script_entry_flags::STARTED;
             }
@@ -2878,6 +2946,7 @@ core::result<void> script_runtime::replace_set_entries(u32 handle, const core::j
     if (set == nullptr) {
         return core::make_error(scripting_error::INSTANCE_NOT_FOUND, "the script set was freed by OnDestroy");
     }
+    bool switchChanged = false;
     for (const kept_instance &instance : kept) {
         const std::optional<script_entry_id> id = mStore.resolve_slot(instance.slot);
         if (!id.has_value() || id->setHandle != handle) {
@@ -2889,7 +2958,9 @@ core::result<void> script_runtime::replace_set_entries(u32 handle, const core::j
             continue;       // the slot was given to another script meanwhile
         }
         target.managedSlot = live.managedSlot;
-        target.flags = live.flags;
+        constexpr auto off = script_entry_flags::SWITCHED_OFF;
+        switchChanged = switchChanged || target.has_flag(off) != live.has_flag(off);
+        target.flags = (live.flags & ~off) | (target.flags & off);
         if (target.className.empty()) {
             target.className = live.className;
         }
@@ -2931,6 +3002,9 @@ core::result<void> script_runtime::replace_set_entries(u32 handle, const core::j
         }
     }
     set->entries = std::move(parsed);
+    if (switchChanged && mWorld != nullptr) {
+        note_activity_change(*mWorld, set->owner);
+    }
     for (usize index = 0; index < set->entries.size(); ++index) {
         if (set->entries[index].is_live()) {
             script_entry_id id = {};

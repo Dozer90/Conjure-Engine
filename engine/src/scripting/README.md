@@ -170,6 +170,10 @@ stays `RELEASED`). Without a source, or with an empty batch, no managed call is 
 reports `NOT_INITIALISED` and leaves every status as it was. The null host answers each pending record through
 `set_ui_event_hook` (`DELIVERED` without one) and records it.
 
+Each script stores its own switch as `enabled: false` only when off. The live instance sleeps when either its
+own switch or its entity is off. Creation and reload callbacks can change the switch before the host returns
+the batch. Activity changes take effect together at the next activity point, disabling before enabling.
+
 ## Destruction order
 
 A `script_runtime` must be detached (or destroyed) before the `world` it is attached to: the

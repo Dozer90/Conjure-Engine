@@ -82,7 +82,7 @@ u32 script_store::clone_set(u32 handle, ecs::entity owner) {
         cloned.fields = entryValue.fields;
         cloned.entityFields = entryValue.entityFields;
         cloned.pendingFileFields = entryValue.pendingFileFields;
-        cloned.flags = entryValue.flags & script_entry_flags::CLASS_MISSING;
+        cloned.flags = entryValue.flags & (script_entry_flags::CLASS_MISSING | script_entry_flags::SWITCHED_OFF);
         copy.entries.push_back(std::move(cloned));
     }
 

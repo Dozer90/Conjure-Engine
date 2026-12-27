@@ -307,7 +307,9 @@ namespace conjure::scripting {
             std::function<core::result<void>(const std::filesystem::path &)> mLoadCheck = {};
             bool mInFlush = false;
             u32 mGameCodeDepth = 0;             // see runs_game_code()
-            bool mCreatingInstances = false;    // inside managed create_instances (slots not yet mapped)
+            // Slots already returned by the host during OnCreate or OnReload, before map_slot.
+            std::span<const conjure_create_request> mCreatingRequests = {};
+            std::span<const script_entry_id> mCreatingEntries = {};
             bool mProcessingActivity = false;   // inside process_activity_changes' set_active calls
             u32 mNextScopeId = 1;
             u32 mReloadCount = 0;
@@ -700,6 +702,21 @@ namespace conjure::scripting {
             /// The entry a managed slot belongs to, or an invalid id.
             /// </summary>
             [[nodiscard]] script_entry_id entry_of_slot(i32 slot) const noexcept;
+
+            /// <summary>
+            /// Sets one script's own saved switch. Updates and callbacks observe it at the next activity point.
+            /// </summary>
+            [[nodiscard]] core::result<void> set_entry_enabled(ecs::entity entity, u32 index, bool enabled);
+
+            /// <summary>
+            /// Reads the script's own switch immediately, even during creation. False for an unknown slot.
+            /// </summary>
+            [[nodiscard]] bool is_slot_enabled(i32 slot) const noexcept;
+
+            /// <summary>
+            /// Changes a script's own switch from its managed instance, including inside OnCreate and OnReload.
+            /// </summary>
+            [[nodiscard]] core::result<void> set_slot_enabled(i32 slot, bool enabled);
 
             /// <summary>
             /// Called by the REMOVED observer on script_component (and by ops.destruct for sets freed with live
@@ -1125,6 +1142,7 @@ namespace conjure::scripting {
             void recheck_live_entities();
             void note_activity_change(const ecs::world &owner, ecs::entity entity);
             void process_activity_changes();
+            [[nodiscard]] script_entry_id switch_target(i32 slot) const noexcept;
             [[nodiscard]] ecs::query &cached_query(const query_cache_key &key, const ecs::query_desc &desc);
             [[nodiscard]] std::unique_ptr<query_scope_state> take_scope_state(usize chunkCount);
             void force_close_query_scopes();

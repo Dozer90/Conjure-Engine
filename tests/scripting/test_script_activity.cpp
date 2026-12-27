@@ -115,6 +115,131 @@ namespace {
 
 TEST_SUITE("scripting/script_activity") {
 
+    TEST_CASE("script_runtime - an entry switch sleeps only that script, even across a change of parent activity") {
+        activity_fixture fixture = {};
+        const ecs::entity entity = fixture.create_entity();
+        const script_entry_id first = fixture.add_sleeper(entity);
+        const script_entry_id second = fixture.add_sleeper(entity);
+        auto &runtime = fixture.runtime;
+        CHECK_FALSE(runtime.set_entry_enabled(entity, 256, false).has_value());
+        CONJURE_REQUIRE_OK(runtime.set_entry_enabled(entity, 0, false));
+        runtime.set_mode(script_mode::PLAY);
+        const i32 a = fixture.slot_of(first);
+        const i32 b = fixture.slot_of(second);
+        REQUIRE_FALSE(fixture.null_host().is_slot_active(a));
+        CHECK(fixture.null_host().is_slot_active(b));
+        runtime.run_phase(script_phase::UPDATE, 0.016f);
+        CHECK_FALSE(fixture.entry_has(first, script_entry_flags::STARTED));
+        CHECK(fixture.entry_has(second, script_entry_flags::STARTED));
+        const ecs::entity other = fixture.create_entity();
+        const std::array<collision_event, 1> events = {
+          collision_between(entity, other, collision_kind::COLLISION_ENTER)
+        };
+        runtime.dispatch_collision_events(events);
+        REQUIRE(fixture.recorder().collisions().size() == 1);
+        CHECK(fixture.recorder().collisions()[0].slot == b);
+
+        fixture.null_host().reset_recorder();
+        CONJURE_REQUIRE_OK(runtime.set_entry_enabled(entity, 0, true));
+        CONJURE_REQUIRE_OK(runtime.set_entry_enabled(entity, 0, false));
+        runtime.flush_pending();
+        CHECK(fixture.recorder().activities().empty());
+        CONJURE_REQUIRE_OK(runtime.set_entry_enabled(entity, 0, true));
+        CONJURE_REQUIRE_OK(runtime.set_entry_enabled(entity, 1, false));
+        runtime.run_phase(script_phase::UPDATE, 0.016f);
+        REQUIRE(fixture.recorder().activities().size() == 2);
+        CHECK(fixture.recorder().activities()[0].slot == b);
+        CHECK(fixture.recorder().activities()[1].slot == a);
+        CHECK(fixture.entry_has(first, script_entry_flags::STARTED));
+        fixture.add_tag(entity, fixture.inactiveTag);
+        runtime.flush_pending();
+        CONJURE_REQUIRE_OK(runtime.set_entry_enabled(entity, 1, true));
+        runtime.flush_pending();
+        CHECK_FALSE(fixture.null_host().is_slot_active(b));
+        CHECK(runtime.is_slot_enabled(b));
+        fixture.remove_tag(entity, fixture.inactiveTag);
+        runtime.flush_pending();
+        CHECK(fixture.null_host().is_slot_active(b));
+        CHECK(fixture.recorder().creates().empty());
+        CHECK(fixture.recorder().destroys().empty());
+        CONJURE_REQUIRE_OK(runtime.set_entry_enabled(entity, 1, false));
+        runtime.flush_pending();
+        fixture.null_host().reset_recorder();
+        runtime.remove_script(entity, second);
+        runtime.flush_pending();
+        CHECK(fixture.recorder().activities().empty());
+        REQUIRE(fixture.recorder().destroys().size() == 1);
+        CHECK(fixture.recorder().destroys()[0].callOnDestroy);
+    }
+
+    TEST_CASE("script_runtime - a creating or reloading slot can switch itself and its sibling before mapping") {
+        activity_fixture fixture = {};
+        const auto entity = fixture.create_entity();
+        auto &runtime = fixture.runtime;
+        bool called = false;
+        const auto hook = [&](const conjure_create_request &, i32 slot) {
+            if (!called) {
+                called = true;
+                CHECK(runtime.is_slot_enabled(slot));
+                CONJURE_REQUIRE_OK(runtime.set_slot_enabled(slot, false));
+                CHECK_FALSE(runtime.is_slot_enabled(slot));
+                CONJURE_REQUIRE_OK(runtime.set_entry_enabled(entity, 1, false));
+            }
+        };
+        bool reload = false;
+        SUBCASE("OnCreate") {
+            fixture.null_host().set_create_hook(hook);
+        }
+        SUBCASE("OnReload") {
+            reload = true;
+            fixture.null_host().set_reload_hook(hook);
+        }
+        if (reload) {
+            const auto entries = json(R"({"scripts":[{"class":"Game.Sleeper","created":true},)"
+                                      R"({"class":"Game.Sleeper","created":true}]})");
+            CONJURE_REQUIRE_OK(runtime.deserialize_entity_scripts(entity, entries.root()));
+        } else {
+            static_cast<void>(fixture.add_sleeper(entity));
+            static_cast<void>(fixture.add_sleeper(entity));
+        }
+        runtime.set_mode(script_mode::PLAY);
+        runtime.run_phase(script_phase::UPDATE, 0.016f);
+        CHECK(called);
+        REQUIRE(fixture.recorder().activities().size() == 2);
+        for (const auto id : runtime.scripts_of(entity)) {
+            CHECK(fixture.entry_has(id, script_entry_flags::INACTIVE));
+            CHECK_FALSE(fixture.entry_has(id, script_entry_flags::STARTED));
+        }
+    }
+
+    TEST_CASE("script_runtime - script JSON preserves off on retained slots, copies, and missing classes") {
+        activity_fixture fixture = {};
+        auto &runtime = fixture.runtime;
+        const auto entity = fixture.create_entity();
+        const auto id = fixture.add_sleeper(entity);
+        runtime.set_mode(script_mode::PLAY);
+        const i32 slot = fixture.slot_of(id);
+        auto saved = json(fixture.saved_json(entity));
+        REQUIRE(saved.set_pointer("/scripts/0/enabled", false));
+        CONJURE_REQUIRE_OK(runtime.deserialize_entity_scripts(entity, saved.root()));
+        runtime.flush_pending();
+        CHECK_FALSE(fixture.null_host().is_slot_active(slot));
+        CHECK(fixture.slot_of(id) == slot);
+        CHECK_FALSE(json(fixture.saved_json(entity)).root()["scripts"][0]["enabled"].as_bool(true));
+        const u32 copy = runtime.store().clone_set(id.setHandle);
+        REQUIRE(copy != INVALID_SET_HANDLE);
+        CHECK(fixture.entry_has({copy, 0}, script_entry_flags::SWITCHED_OFF));
+        CHECK(runtime.store().free_set(copy));
+        CONJURE_REQUIRE_OK(runtime.set_slot_enabled(slot, true));
+        CHECK_FALSE(json(fixture.saved_json(entity)).root()["scripts"][0].contains("enabled"));
+
+        const auto missing = json(R"({"scripts":[{"class":"Game.Gone","enabled":false,"fields":{"N":1}}]})");
+        CONJURE_REQUIRE_OK(runtime.deserialize_entity_scripts(entity, missing.root()));
+        runtime.flush_pending();
+        CHECK(fixture.entry_has(id, script_entry_flags::CLASS_MISSING));
+        CHECK_FALSE(json(fixture.saved_json(entity)).root()["scripts"][0]["enabled"].as_bool(true));
+    }
+
     TEST_CASE("script_runtime - set_activity_tags keeps each valid id once") {
         activity_fixture fixture = {};
         const std::array<ecs::component_id, 4> tags = {
