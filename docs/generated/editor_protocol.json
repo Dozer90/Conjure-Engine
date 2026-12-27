@@ -5271,7 +5271,7 @@
         },
         {
             "name": "view.debug_draw",
-            "summary": "Toggles the Scene view's own overlays, drawn in the Scene panel alone, never in the Game view, a game or any screenshot (the editor camera's included): the collision shapes (physics), each entity's bounds, the grid, icons for lights, cameras and sound sources, the gizmos (the transform gizmo and the game camera's frame; the selection outline stays) and the info readouts (the stats card and the cursor chip). Grid, icons and gizmos start on, the rest off; only the flags given change. NOT_AVAILABLE headless without --offscreen.",
+            "summary": "Toggles the Scene view's own overlays, drawn in the Scene panel alone, never in the Game view, a game or any screenshot (the editor camera's included): the collision shapes (physics), each entity's bounds, the grid, icons (for lights, cameras, and sound sources, with the shape of each light and camera), the gizmos (the transform gizmo and the game camera's frame; the selection outline stays), and the info readouts (the stats card and the cursor chip). Grid, icons, and gizmos start on, the rest off; only the flags given change. NOT_AVAILABLE headless without --offscreen.",
             "flags": [],
             "owner": "editor",
             "args": {
@@ -5804,5 +5804,5 @@
         "UNDO_TOO_LARGE",
         "INTERNAL"
     ],
-    "schemaHash": "cba1e759aa3a57e5"
+    "schemaHash": "6737fb8a53bb6a88"
 }

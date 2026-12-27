@@ -1,6 +1,7 @@
 #pragma once
 
 #include "editor/core/box_select.h"
+#include "editor/core/object_shapes.h"
 #include "editor/core/overlay_shapes.h"
 
 #include "conjure/editor/picker.h"
@@ -54,6 +55,7 @@ namespace conjure::editor {
             std::vector<bound> mBounds = {};
             overlay_walk mWalk = {};
             std::vector<scene_icon> mIcons = {};
+            std::vector<object_shape> mShapes = {};
             std::vector<scene_mark> mMarks = {};
 
         public:
@@ -62,6 +64,11 @@ namespace conjure::editor {
 
             [[nodiscard]] std::span<const scene_icon> icons() const noexcept {
                 return mIcons;
+            }
+
+            // The lights' and cameras' shapes, collected with the icons, the nearest to the editor's camera first.
+            [[nodiscard]] std::span<const object_shape> shapes() const noexcept {
+                return mShapes;
             }
 
             [[nodiscard]] std::span<const scene_mark> marks() const noexcept {

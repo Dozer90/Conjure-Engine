@@ -654,10 +654,13 @@ TEST_SUITE("editor/ui/scene_overlays") {
     }
 
     TEST_CASE("partial_overlays_text - the stats chip's line while Bounds or Physics leaves shapes out") {
-        CHECK(partial_overlays_text(false, false).empty());
-        CHECK(partial_overlays_text(true, false) == "some bounds left out");
-        CHECK(partial_overlays_text(false, true) == "some colliders left out");
-        CHECK(partial_overlays_text(true, true) == "some bounds and colliders left out");
+        CHECK(partial_overlays_text(false, false, false).empty());
+        CHECK(partial_overlays_text(true, false, false) == "some bounds left out");
+        CHECK(partial_overlays_text(false, true, false) == "some colliders left out");
+        CHECK(partial_overlays_text(true, true, false) == "some bounds and colliders left out");
+        CHECK(partial_overlays_text(false, false, true) == "some light and camera shapes left out");
+        CHECK(partial_overlays_text(true, false, true) == "some overlay shapes left out");
+        CHECK(partial_overlays_text(false, true, true) == "some overlay shapes left out");
     }
 
     TEST_CASE("arrange_grid - the 2D view at 100 %: 1 unit steps across what the picture shows, majors every 10") {

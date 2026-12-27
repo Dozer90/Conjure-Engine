@@ -485,6 +485,14 @@ namespace conjure::editor {
 
     overlay_line_sink::~overlay_line_sink() = default;
 
+    bool overlay_line_sink::fading_line(const math::vec3 &from, const math::vec3 &to, overlay_mark mark) {
+        return line(from, to, mark);
+    }
+
+    f32 overlay_line_sink::pixel_size(const math::vec3 &) const {
+        return 0.01f;
+    }
+
     /*===========================================================================*/
     /*===========================================================================*/
     // convex_hull_cache

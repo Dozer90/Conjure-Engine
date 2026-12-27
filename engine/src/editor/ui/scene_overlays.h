@@ -552,11 +552,14 @@ namespace conjure::editor::ui {
     [[nodiscard]] std::string_view format_count(std::span<char> buffer, std::string_view label, u64 count) noexcept;
 
     /// <summary>
-    /// The stats chip's line while the Bounds or Physics overlay is partial (more entities, lines or hulls than one
-    /// frame draws): "some bounds left out", "some colliders left out" or "some bounds and colliders left out"; empty
-    /// while both are whole.
+    /// The stats chip's line while the Bounds or Physics overlay or the lights' and cameras' shapes are partial (more
+    /// entities, lines or hulls than one frame draws): "some bounds left out", "some colliders left out", "some
+    /// bounds and colliders left out" or "some light and camera shapes left out", "some overlay shapes left out"
+    /// where those are among others; empty while all are whole.
     /// </summary>
-    [[nodiscard]] std::string_view partial_overlays_text(bool boundsPartial, bool collidersPartial) noexcept;
+    [[nodiscard]] std::string_view partial_overlays_text(
+      bool boundsPartial, bool collidersPartial, bool objectShapesPartial
+    ) noexcept;
 
     /// <summary>
     /// The camera frame's label: the camera's name alone, "Camera" for an empty one. Written into 'buffer' without

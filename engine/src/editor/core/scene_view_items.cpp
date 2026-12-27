@@ -18,6 +18,7 @@
 #include <array>
 #include <cmath>
 #include <span>
+#include <utility>
 
 namespace conjure::editor {
 
@@ -87,6 +88,7 @@ namespace conjure::editor {
     void scene_view_items::collect(editor_context &context, bool overlays) {
         mBounds.clear();
         mIcons.clear();
+        mShapes.clear();
         mMarks.clear();
         mWalk = {};
         auto &camera = context.camera();
@@ -167,6 +169,11 @@ namespace conjure::editor {
                                 icon.position = math::vec3(pose[3]);
                                 icon.active = scene.is_active(entity);
                                 mIcons.push_back(icon);
+                                if (auto shape = object_shape_of(world, entity, mask, ids, pose)) {
+                                    shape->guid = icon.guid;
+                                    shape->active = icon.active;
+                                    mShapes.push_back(*shape);
+                                }
                             }
                         }
                     }
@@ -215,6 +222,11 @@ namespace conjure::editor {
                 }
             }
         }
+        // A crowded view draws only the first shapes, so those of the nearest objects come first.
+        std::ranges::sort(mShapes, {}, [&eye](const object_shape &shape) {
+            const math::vec3 away = shape.position - eye;
+            return std::pair(glm::dot(away, away), shape.guid);
+        });
         camera.fit_far(depth);
     }
 

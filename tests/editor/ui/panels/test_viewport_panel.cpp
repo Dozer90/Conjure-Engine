@@ -18,6 +18,7 @@
 #include "ui/panel_test_support.h"
 #include "ui/picture_test_support.h"
 
+#include "editor/core/object_shapes.h"
 #include "editor/core/overlay_shapes.h"
 #include "editor/core/scene_view.h"
 #include "editor/core/scene_view_items.h"
@@ -362,6 +363,14 @@ namespace {
         const std::optional<core::uuid> parsed = core::uuid::parse(guid);
         REQUIRE(parsed.has_value());
         return {*parsed};
+    }
+
+    /// <summary>
+    /// 'colour' as strong as the shape of a light or a camera that is not selected.
+    /// </summary>
+    [[nodiscard]] theme_colour weaker(theme_colour colour) {
+        colour.a = static_cast<u8>(std::lround(static_cast<f32>(colour.a) * 0.45f));
+        return colour;
     }
 
     /// <summary>
@@ -1001,8 +1010,304 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         draw();
         const auto centre = picture_of(panel).centre();
         const kit::rect area{centre - math::vec2(20.0f), centre + math::vec2(20.0f)};
-        CHECK(vertices_in(panel, theme_colour{255, 0, 0, 255}, area) == 0);
-        CHECK(vertices_in(panel, token(kit::colour_token::ACCENT), area) > 0);
+        // Selected, it keeps the light's colour, on a disc.
+        CHECK(vertices_in(panel, theme_colour{255, 0, 0, 255}, area) > 0);
+        CHECK(vertices_in(panel, token(kit::colour_token::OVERLAY), area) > 0);
+    }
+
+    TEST_CASE("viewport_panel - lights and cameras show their shape with the icons, a light's in its own colour") {
+        editor_test::headless_editor editor = {};
+        const std::string lamp = editor.create_entity("Lamp");
+        const std::string eye = editor.create_entity("Camera");
+        (void) editor.ok("component.add", core::json::object({{"entity", lamp}, {"type", "light"}}));
+        (void) editor.ok("component.add", core::json::object({{"entity", eye}, {"type", "camera"}}));
+        place_level_camera(editor);
+        auto &context = editor.context();
+        context.debug_draw().grid = false;
+        context.debug_draw().gizmos = false;
+        context.selection().clear();
+        // A frame may move components, so the light is looked up after the first one.
+        editor.pump(1);
+        auto &light = CONJURE_REQUIRE_NOT_NULL(
+          context.world().get<renderer::light_component>(editor.scene().find_guid(guids_of(lamp).front()))
+        );
+        light.lightData.type = renderer::light_type::SPOT;
+        light.lightData.range = 2.0f;
+        light.lightData.innerConeRadians = 0.2f;
+        light.lightData.outerConeRadians = 0.5f;
+        light.lightData.colour = math::vec3(1.0f, 0.0f, 0.0f);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        draw();
+        CHECK(panel.object_shapes_drawn() == 2);
+        // The light shines down the picture. A band across it from 'top' to 'bottom' metres under the light.
+        const kit::rect picture = picture_of(panel);
+        const f32 metre = 1.0f / context.camera().world_units_per_pixel(picture.height());
+        const f32 centre = picture.centre().y;
+        const auto below = [&](f32 top, f32 bottom) {
+            return kit::rect{
+              math::vec2(picture.min.x, centre + top * metre), math::vec2(picture.max.x, centre + bottom * metre)
+            };
+        };
+        const theme_colour strong = theme_colour{255, 0, 0, 255};
+        const theme_colour weak = weaker(strong);
+
+        SUBCASE("a spot light that is not selected: weaker than its icon, fading from half a metre to one") {
+            CHECK(std::abs(bounds_in(panel, weak, picture).max.y - (centre + 0.5f * metre)) < 0.06f * metre);
+            // Past that only the ends of lines and dashes that fade, and nothing past a metre.
+            const ImGuiWindow *window = panel_window(panel);
+            f32 lowest = centre;
+            i32 strongest = 0;
+            for (const ImDrawVert &vertex : CONJURE_REQUIRE_NOT_NULL(window).DrawList->VtxBuffer) {
+                const u32 alpha = (vertex.col >> IM_COL32_A_SHIFT) & 0xFFu;
+                if ((vertex.col & 0x00FFFFFFu) != IM_COL32(255, 0, 0, 0) || vertex.pos.y < centre) {
+                    continue;
+                }
+                lowest = std::max(lowest, vertex.pos.y);
+                if (vertex.pos.y > centre + 0.8f * metre) {
+                    strongest = std::max(strongest, static_cast<i32>(alpha));
+                }
+            }
+            CHECK(std::abs(lowest - (centre + metre)) < 0.12f * metre);
+            CHECK(strongest > 0);
+            CHECK(strongest < weak.a / 2);
+        }
+        SUBCASE("a selected spot light: as strong as its icon, to its range, the inner cone in dashes") {
+            context.selection().set(guids_of(lamp));
+            draw();
+            CHECK(panel.object_shapes_drawn() == 2);
+            CHECK(vertices_in(panel, weak, picture) == 0);
+            CHECK(std::abs(bounds_in(panel, strong, picture).max.y - (centre + 2.0f * metre)) < 0.06f * metre);
+            // Between the light and the cones' ends only a dash ends.
+            CHECK(vertices_in(panel, strong, below(0.6f, 1.2f)) > 8);
+        }
+        SUBCASE("a point light's sphere shows while it is selected, as wide as its range on either side") {
+            light.lightData.type = renderer::light_type::POINT;
+            draw();
+            CHECK(panel.object_shapes_drawn() == 1);
+            CHECK(vertices_in(panel, weak, picture) == 0);
+            context.selection().set(guids_of(lamp));
+            draw();
+            CHECK(panel.object_shapes_drawn() == 2);
+            const kit::rect reach = bounds_in(panel, strong, picture);
+            CHECK(std::abs(reach.width() - 4.0f * metre) < 0.1f * metre);
+            CHECK(std::abs(reach.centre().x - picture.centre().x) < 2.0f);
+            CHECK(std::abs(reach.width() - reach.height()) < 2.0f);
+            light.lightData.range = 1.0f;
+            draw();
+            CHECK(std::abs(bounds_in(panel, strong, picture).width() - reach.width() * 0.5f) < 3.0f);
+        }
+        SUBCASE("a directional light's arrow is as long on the screen from near and from far") {
+            light.lightData.type = renderer::light_type::DIRECTIONAL;
+            for (const f32 distance : {10.0f, 25.0f}) {
+                CAPTURE(distance);
+                context.camera().set_look_at(math::vec3(0.0f, 0.0f, distance), math::vec3(0.0f));
+                draw();
+                const f32 length = LIGHT_ARROW_LENGTH * kit::require_kit().tokens().scale;
+                CHECK(std::abs(bounds_in(panel, weak, picture).max.y - (centre + length)) < 2.0f);
+            }
+        }
+        SUBCASE("one that is switched off is half as strong") {
+            (void) editor.ok("entity.set_enabled", core::json::object({{"entity", lamp}, {"enabled", false}}));
+            draw();
+            theme_colour half = strong;
+            half.a = static_cast<u8>(half.a / 2);
+            CHECK(vertices_in(panel, weak, picture) == 0);
+            CHECK(vertices_in(panel, weaker(half), picture) > 0);
+        }
+        SUBCASE("the Icons switch hides them") {
+            context.debug_draw().icons = false;
+            draw();
+            CHECK(panel.object_shapes_drawn() == 0);
+            CHECK(vertices_in(panel, weak, picture) == 0);
+        }
+        SUBCASE("the Icons button hides them in the very frame it is pressed") {
+            ImGui::ActivateItemByID(recorded(viewport_panel::ICONS_KEY).id);
+            for (int frame = 0; frame < 3 && context.debug_draw().icons; ++frame) {
+                CHECK(panel.object_shapes_drawn() == 2);
+                draw();
+            }
+            REQUIRE_FALSE(context.debug_draw().icons);
+            CHECK(panel.object_shapes_drawn() == 0);
+        }
+        SUBCASE("in 2D an orthographic camera shows its dashed frame alone") {
+            auto &camera = CONJURE_REQUIRE_NOT_NULL(
+              context.world().get<renderer::camera_component>(editor.scene().find_guid(guids_of(eye).front()))
+            );
+            camera.cameraData.projection = renderer::projection_type::ORTHOGRAPHIC;
+            (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+            draw();
+            draw();
+            CHECK(panel.object_shapes_drawn() == 1);
+            (void) editor.ok("view.set_mode", core::json::object({{"mode", "3d"}}));
+            draw();
+            CHECK(panel.object_shapes_drawn() == 2);
+        }
+        SUBCASE("a frame allocates nothing, with the light selected or not") {
+            draw();
+            CONJURE_CHECK_NO_ALLOCATIONS(draw_pinned(editor, panel, scope));
+            context.selection().set(guids_of(lamp));
+            draw();
+            draw();
+            CONJURE_CHECK_NO_ALLOCATIONS(draw_pinned(editor, panel, scope));
+            CHECK(panel.object_shapes_drawn() == 2);
+        }
+    }
+
+    TEST_CASE("viewport_panel - a selected light's icon lies over the gizmo and never blinks") {
+        editor_test::headless_editor editor = {};
+        const std::string lamp = editor.create_entity("Lamp");
+        (void) editor.ok("component.add", core::json::object({{"entity", lamp}, {"type", "light"}}));
+        place_level_camera(editor);
+        auto &context = editor.context();
+        context.debug_draw().grid = false;
+        context.selection().set(guids_of(lamp));
+        editor.pump(1);
+        auto &light = CONJURE_REQUIRE_NOT_NULL(
+          context.world().get<renderer::light_component>(editor.scene().find_guid(guids_of(lamp).front()))
+        );
+        light.lightData.type = renderer::light_type::DIRECTIONAL;
+        light.lightData.colour = math::vec3(1.0f, 0.0f, 0.0f);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        for (int frame = 0; frame < 3; ++frame) {
+            draw();
+        }
+        const math::vec2 centre = picture_of(panel).centre();
+        const f32 half = 12.0f * kit::require_kit().tokens().scale;
+        const kit::rect area{centre - math::vec2(half), centre + math::vec2(half)};
+        const theme_colour red = theme_colour{255, 0, 0, 255};
+
+        SUBCASE("the gizmo's middle and the start of its axes lie under the icon and its disc") {
+            const theme_colour disc = token(kit::colour_token::OVERLAY);
+            const ImGuiWindow *window = panel_window(panel);
+            const ImVector<ImDrawVert> &vertices = CONJURE_REQUIRE_NOT_NULL(window).DrawList->VtxBuffer;
+            i32 gizmo = -1;
+            i32 plate = -1;
+            i32 icon = -1;
+            for (i32 index = 0; index < vertices.Size; ++index) {
+                const ImDrawVert &vertex = vertices[index];
+                const math::vec2 away = glm::abs(math::vec2(vertex.pos.x, vertex.pos.y) - centre);
+                if (std::max(away.x, away.y) > half * 1.5f) {
+                    continue;
+                }
+                if (vertex.col == IM_COL32_WHITE) {
+                    gizmo = index;
+                } else if (vertex.col == IM_COL32(disc.r, disc.g, disc.b, disc.a)) {
+                    plate = index;
+                } else if (vertex.col == IM_COL32(255, 0, 0, 255)) {
+                    icon = index;
+                }
+            }
+            REQUIRE(gizmo >= 0);
+            CHECK(plate > gizmo);
+            CHECK(icon > plate);
+        }
+        SUBCASE("a click beside it that clears the selection leaves it in the picture") {
+            panel.gizmo().set_operation(gizmo_operation::SELECT);
+            const math::vec2 beside = centre - math::vec2(150.0f, 100.0f);
+            scope.set_mouse(beside, false);
+            draw();
+            scope.set_mouse(beside, true);
+            draw();
+            scope.set_mouse(beside, false);
+            for (int frame = 0; frame < 3; ++frame) {
+                CAPTURE(frame);
+                draw();
+                CHECK(vertices_in(panel, red, area) > 0);
+            }
+            CHECK(context.selection().empty());
+        }
+    }
+
+    TEST_CASE("viewport_panel - a crowded view draws the nearest lights' shapes and says that others are left out") {
+        editor_test::headless_editor editor = {};
+        // Sixteen lines each: more than the walk may draw.
+        constexpr usize LIGHTS = 1100;
+        std::string farthest = {};
+        for (usize index = 0; index < LIGHTS; ++index) {
+            const auto made = editor.ok("entity.create", core::json::object({
+              {"kind", "spot"},
+              {"position", core::json::array({0.0f, 0.0f, static_cast<f32>(index) * 0.02f - 40.0f})},
+            }));
+            if (index == 0) {
+                farthest = std::string(made.root()["guid"].as_string());
+            }
+        }
+        place_level_camera(editor);
+        editor.pump(1);
+        auto &context = editor.context();
+        context.debug_draw().gizmos = false;
+        context.selection().clear();
+        scene_view_items items = {};
+        items.collect(context);
+        REQUIRE(items.shapes().size() == LIGHTS);
+        // Made from far to near, handed out from near to far.
+        CHECK(items.shapes().front().position.z == doctest::Approx(-18.02f));
+        CHECK(items.shapes().back().position.z == doctest::Approx(-40.0f));
+        CONJURE_REQUIRE_NOT_NULL(
+          context.world().get<renderer::light_component>(editor.scene().find_guid(guids_of(farthest).front()))
+        ).lightData.colour = math::vec3(1.0f, 0.0f, 0.0f);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.object_shapes_drawn() > LIGHTS / 2);
+        CHECK(panel.object_shapes_drawn() < LIGHTS);
+        CHECK(overlay_text(viewport_panel::STATS_KEY) == "some light and camera shapes left out");
+        // The farthest is among those left out, until it is selected.
+        const kit::rect picture = picture_of(panel);
+        const theme_colour red = theme_colour{255, 0, 0, 255};
+        CHECK(vertices_in(panel, weaker(red), picture) == 0);
+        context.selection().set(guids_of(farthest));
+        draw_pinned(editor, panel, scope);
+        CHECK(bounds_in(panel, red, picture).height() > 60.0f);
+        CHECK(panel.object_shapes_drawn() < LIGHTS);
+    }
+
+    TEST_CASE("viewport_panel - a selected camera's view reaches its far plane past the Scene view's own") {
+        editor_test::headless_editor editor = {};
+        const std::string eye = editor.create_entity("Camera");
+        (void) editor.ok("component.add", core::json::object({{"entity", eye}, {"type", "camera"}}));
+        place_level_camera(editor);
+        auto &context = editor.context();
+        context.debug_draw().grid = false;
+        context.debug_draw().gizmos = false;
+        editor.pump(1);
+        auto &camera = CONJURE_REQUIRE_NOT_NULL(
+          context.world().get<renderer::camera_component>(editor.scene().find_guid(guids_of(eye).front()))
+        );
+        camera.cameraData.verticalFovRadians = 0.5f;
+        camera.cameraData.nearPlane = 1.0f;
+        camera.cameraData.farPlane = 500.0f;
+        context.camera().set_planes(0.1f, 20.0f);
+        context.selection().set(guids_of(eye));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        // The far plane's upper edge on the screen: 500 m ahead, half the camera's height at that distance up.
+        const kit::rect picture = picture_of(panel);
+        const math::mat4 clip = context.camera().projection_matrix(picture.width() / picture.height()) *
+          context.camera().view_matrix();
+        const math::vec4 edge = clip * math::vec4(0.0f, 500.0f * std::tan(0.25f), -500.0f, 1.0f);
+        const f32 y = picture.min.y + (0.5f - 0.5f * edge.y / edge.w) * picture.height();
+        REQUIRE(y > picture.min.y + 3.0f);
+        REQUIRE(y < picture.centre().y - 30.0f);
+        const kit::rect band{math::vec2(picture.min.x, y - 2.0f), math::vec2(picture.max.x, y + 2.0f)};
+        CHECK(vertices_in(panel, token(kit::colour_token::ACCENT), band) > 0);
+        // Its near end alone, when another object is selected.
+        context.selection().clear();
+        draw_pinned(editor, panel, scope);
+        CHECK(vertices_in(panel, weaker(token(kit::colour_token::BODY_TEXT)), band) == 0);
+        CHECK(panel.object_shapes_drawn() == 1);
     }
 
     TEST_CASE("viewport_panel - a camera mark keeps its screen size, dims with a parent and clips behind the eye") {

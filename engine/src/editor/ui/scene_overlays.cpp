@@ -793,7 +793,13 @@ namespace conjure::editor::ui {
         return written(buffer, std::format_to_n(buffer.data(), std::ssize(buffer), "{} {}", label, count));
     }
 
-    std::string_view partial_overlays_text(bool boundsPartial, bool collidersPartial) noexcept {
+    std::string_view partial_overlays_text(
+      bool boundsPartial, bool collidersPartial, bool objectShapesPartial
+    ) noexcept {
+        if (objectShapesPartial) {
+            return boundsPartial || collidersPartial ? "some overlay shapes left out" :
+                                                       "some light and camera shapes left out";
+        }
         if (boundsPartial && collidersPartial) {
             return "some bounds and colliders left out";
         }

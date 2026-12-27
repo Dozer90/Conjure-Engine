@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `cba1e759aa3a57e5`
+- schemaHash: `6737fb8a53bb6a88`
 - commands: 135
 
 ## `asset.create_folder`
@@ -2759,10 +2759,11 @@ Result:
 Flags: (none)
 
 Toggles the Scene view's own overlays, drawn in the Scene panel alone, never in the Game view, a game or any
-screenshot (the editor camera's included): the collision shapes (physics), each entity's bounds, the grid, icons for
-lights, cameras and sound sources, the gizmos (the transform gizmo and the game camera's frame; the selection
-outline stays) and the info readouts (the stats card and the cursor chip). Grid, icons and gizmos start on, the rest
-off; only the flags given change. NOT_AVAILABLE headless without --offscreen.
+screenshot (the editor camera's included): the collision shapes (physics), each entity's bounds, the grid, icons
+(for lights, cameras, and sound sources, with the shape of each light and camera), the gizmos (the transform gizmo
+and the game camera's frame; the selection outline stays), and the info readouts (the stats card and the cursor
+chip). Grid, icons, and gizmos start on, the rest off; only the flags given change. NOT_AVAILABLE headless without
+--offscreen.
 
 Arguments:
 

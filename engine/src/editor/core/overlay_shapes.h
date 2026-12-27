@@ -40,7 +40,8 @@ namespace conjure::editor {
 
     /// <summary>
     /// What a line of the overlays belongs to: an entity's bounds, a selected entity's bounds, a body's collision shape
-    /// or a trigger body's (the Scene view draws each in its own look).
+    /// or a trigger body's (the Scene view draws each in its own look), or what a light reaches and a camera sees
+    /// (object_shapes.h), a spot light's inner cone apart.
     /// </summary>
     enum class overlay_mark : u8 {
         BOUNDS = 0,
@@ -48,7 +49,9 @@ namespace conjure::editor {
         COLLIDER,
         TRIGGER,
         JOINT,
-        MISSING_JOINT
+        MISSING_JOINT,
+        OBJECT,
+        OBJECT_INNER
     };
 
     /// <summary>
@@ -93,6 +96,17 @@ namespace conjure::editor {
             /// after the other, each starting at the point the last one ended at.
             /// </summary>
             [[nodiscard]] virtual bool line(const math::vec3 &from, const math::vec3 &to, overlay_mark mark) = 0;
+
+            /// <summary>
+            /// A line that fades out on its way to 'to'. A sink that shows no fading takes it as a line.
+            /// </summary>
+            [[nodiscard]] virtual bool fading_line(const math::vec3 &from, const math::vec3 &to, overlay_mark mark);
+
+            /// <summary>
+            /// How many metres one pixel at 100 % covers at the point: for a mark of one size on the screen, and for
+            /// how finely a circle is drawn. A centimetre for a sink without a picture.
+            /// </summary>
+            [[nodiscard]] virtual f32 pixel_size(const math::vec3 &point) const;
 
             /// <summary>
             /// False when nothing inside the world box can show in the sink's view: the walks hand over no line of a

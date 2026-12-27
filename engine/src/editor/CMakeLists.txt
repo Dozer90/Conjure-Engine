@@ -128,6 +128,8 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/event_broadcaster.cpp
     core/headless_runner.cpp
     core/log_category.cpp
+    core/object_shapes.cpp
+    core/object_shapes.h
     core/overlay_shapes.cpp
     core/overlay_shapes.h
     core/persist_list.cpp

@@ -770,6 +770,8 @@ namespace conjure::editor::ui {
         [[nodiscard]] kit::colour_token mark_colour(overlay_mark mark) noexcept {
             switch (mark) {
                 case overlay_mark::BOUNDS:
+                case overlay_mark::OBJECT:
+                case overlay_mark::OBJECT_INNER:
                     return kit::colour_token::MUTED;
                 case overlay_mark::SELECTED_BOUNDS:
                     return kit::colour_token::ACCENT;
@@ -797,7 +799,9 @@ namespace conjure::editor::ui {
                 kit::rect mPicture = {};
                 f32 mWidth = 1.0f;
                 f32 mDash = 3.0f;
+                f32 mScale = 1.0f;
                 u32 mLines = 0;
+                std::optional<theme_colour> mInk = {};      // in place of the marks' own colours
                 // Where the last dashed line ended on screen and how far into the dash pattern: the next one that
                 // starts there runs on.
                 math::vec2 mDashEnd = math::vec2(0.0f);
@@ -810,7 +814,8 @@ namespace conjure::editor::ui {
                     mClipFromWorld(clipFromWorld),
                     mPicture(picture),
                     mWidth(paint.tokens().px(kit::metric::LINE_WIDTH)),
-                    mDash(paint.tokens().px(kit::metric::DASH)) {}
+                    mDash(paint.tokens().px(kit::metric::DASH)),
+                    mScale(paint.tokens().scale) {}
 
                 ~overlay_painter() override = default;
 
@@ -823,7 +828,8 @@ namespace conjure::editor::ui {
                     }
                     ++mLines;
                     const std::optional<picture_segment> cut = clip_segment(mClipFromWorld, from, to, mPicture);
-                    const bool dashed = mark == overlay_mark::TRIGGER || mark == overlay_mark::MISSING_JOINT;
+                    const bool dashed = mark == overlay_mark::TRIGGER || mark == overlay_mark::MISSING_JOINT ||
+                      mark == overlay_mark::OBJECT_INNER;
                     if (!cut.has_value()) {
                         mDashRuns = false;
                         return true;
@@ -845,7 +851,11 @@ namespace conjure::editor::ui {
                     if (length < MIN_LINE_LENGTH) {
                         return true;
                     }
-                    if (dashed) {
+                    if (mInk && dashed) {
+                        paint_dashes(start, end, phase, *mInk, *mInk);
+                    } else if (mInk) {
+                        paint_grid_piece(mPaint, start, end, *mInk, *mInk, mWidth);
+                    } else if (dashed) {
                         mPaint.dashed_line(start, end, mark_colour(mark), mDash, mDash, mWidth, phase);
                     } else {
                         mPaint.line(start, end, mark_colour(mark), mWidth);
@@ -853,8 +863,74 @@ namespace conjure::editor::ui {
                     return true;
                 }
 
+                [[nodiscard]] bool fading_line(
+                  const math::vec3 &from, const math::vec3 &to, overlay_mark mark
+                ) override {
+                    if (mLines >= MAX_OVERLAY_LINES) {
+                        return false;
+                    }
+                    ++mLines;
+                    const bool runsOn = mDashRuns;
+                    mDashRuns = false;
+                    const std::optional<picture_segment> cut = clip_segment(mClipFromWorld, from, to, mPicture);
+                    if (!cut.has_value() || glm::length(cut->to - cut->from) < MIN_LINE_LENGTH) {
+                        return true;
+                    }
+                    const theme_colour ink = mInk.value_or(mPaint.tokens().colour(mark_colour(mark)));
+                    const theme_colour start = with_opacity(ink, 1.0f - cut->fromAt);
+                    const theme_colour end = with_opacity(ink, 1.0f - cut->toAt);
+                    if (mark == overlay_mark::OBJECT_INNER) {
+                        const bool joins = runsOn && glm::length(cut->from - mDashEnd) <= JOIN_TOLERANCE;
+                        paint_dashes(cut->from, cut->to, joins ? mDashPhase : 0.0f, start, end);
+                    } else {
+                        (void) kit::paint_shaded_line(mPaint, cut->from, cut->to, start, end, mWidth);
+                    }
+                    return true;
+                }
+
+                [[nodiscard]] f32 pixel_size(const math::vec3 &point) const override {
+                    // The clip height of a metre across the view, and the w that divides it at the point.
+                    const math::vec4 row = glm::transpose(mClipFromWorld)[1];
+                    const f32 depth = std::max((mClipFromWorld * math::vec4(point, 1.0f)).w, PROJECTION_MIN_W);
+                    const f32 metre = glm::length(math::vec3(row)) * std::max(mPicture.height(), 1.0f) * 0.5f;
+                    return metre > 0.0f ? mScale * depth / metre : 1.0f;
+                }
+
+                // The colour of the lines that follow.
+                void set_ink(const theme_colour &ink) noexcept {
+                    mInk = ink;
+                    mDashRuns = false;
+                }
+
                 [[nodiscard]] bool sees(const math::aabb &bounds) const override {
                     return box_in_view(mClipFromWorld, bounds);
+                }
+
+            private:
+                // From one strength of a colour to another.
+                void paint_dashes(
+                  const math::vec2 &from, const math::vec2 &to, f32 phase,
+                  const theme_colour &fromInk, const theme_colour &toInk
+                ) const {
+                    const f32 length = glm::length(to - from);
+                    const auto ink_at = [&](f32 at) {
+                        const f32 alpha = glm::mix(static_cast<f32>(fromInk.a), static_cast<f32>(toInk.a), at / length);
+                        theme_colour ink = fromInk;
+                        ink.a = static_cast<u8>(std::round(alpha));
+                        return ink;
+                    };
+                    const math::vec2 step = (to - from) / length;
+                    const f32 period = mDash * 2.0f;
+                    // The cut bounds the length by the picture's diagonal, and the dash is a few pixels.
+                    for (f32 at = -phase; at < length; at += period) {
+                        const f32 start = std::max(at, 0.0f);
+                        const f32 end = std::min(at + mDash, length);
+                        if (end > start) {
+                            (void) kit::paint_shaded_line(
+                              mPaint, from + step * start, from + step * end, ink_at(start), ink_at(end), mWidth
+                            );
+                        }
+                    }
                 }
         };
     }
@@ -1010,6 +1086,8 @@ namespace conjure::editor::ui {
             kit::finish_text_input();
         }
         const bool gizmoUsed = draw_gizmo(context);
+        // Over the gizmo, whose handles start at the very point a selected icon marks. The clicks stay the gizmo's.
+        draw_selected_icons(context, picture);
         // A camera drag keeps the surface: a handle it passes over cannot take the left button meanwhile.
         const bool cameraDragging = mCameraDrag != camera_drag::NONE;
         const bool gizmoOwnsCursor = mGizmo.is_over() && !mGizmo.is_dragging() && !mSurfaceActive && !cameraDragging;
@@ -1209,6 +1287,12 @@ namespace conjure::editor::ui {
     namespace {
         constexpr f32 SCENE_ICON_SIZE = 24.0f;
 
+        // How wide the disc behind a selected icon is, in icons.
+        constexpr f32 SELECTED_ICON_DISC = 1.25f;
+
+        // How strong the shape of a light or a camera that is not selected is, next to its icon.
+        constexpr f32 OBJECT_SHAPE_OPACITY = 0.45f;
+
         [[nodiscard]] u8 light_channel(f32 value) {
             const f32 linear = std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : 0.0f;
             const f32 encoded = linear <= 0.0031308f ? linear * 12.92f :
@@ -1216,14 +1300,17 @@ namespace conjure::editor::ui {
             return static_cast<u8>(std::round(encoded * 255.0f));
         }
 
-        [[nodiscard]] theme_colour icon_ink(const scene_icon &icon, bool selected, const kit::token_set &tokens) {
+        [[nodiscard]] theme_colour icon_ink(
+          const std::optional<math::vec3> &tint, bool active, bool selected, const kit::token_set &tokens
+        ) {
+            // A light keeps its own colour when it is selected: the box around it and the handles say that it is.
             theme_colour ink = tokens.colour(selected ? kit::colour_token::ACCENT : kit::colour_token::BODY_TEXT);
-            if (!selected && icon.tint) {
-                ink.r = light_channel(icon.tint->x);
-                ink.g = light_channel(icon.tint->y);
-                ink.b = light_channel(icon.tint->z);
+            if (tint) {
+                ink.r = light_channel(tint->x);
+                ink.g = light_channel(tint->y);
+                ink.b = light_channel(tint->z);
             }
-            if (!icon.active) {
+            if (!active) {
                 ink.a = static_cast<u8>(ink.a / 2);
             }
             return ink;
@@ -1447,6 +1534,9 @@ namespace conjure::editor::ui {
         mCollidersDrawn = 0;
         mBoundsPartial = false;
         mCollidersPartial = false;
+        mObjectShapesDrawn = 0;
+        mObjectShapesPartial = false;
+        mSelectedMarks.clear();
         mCameraFrame = false;
         mCameraLabelLength = 0;
         if (!context.has_scene()) {
@@ -1460,17 +1550,13 @@ namespace conjure::editor::ui {
         const f32 border = context.play().is_editing() ? 0.0f : paint.tokens().px(kit::metric::OVERLINE);
         const kit::clip_scope clip(paint, picture.inset(border));
         draw_editor_overlays(context, picture);
-        const f32 diameter = SCENE_ICON_SIZE * paint.tokens().scale;
-        for (const auto &mark : mItems->marks()) {
-            const scene_icon &icon = mItems->icons()[mark.index];
-            const bool selected = is_drawing_box() ?
-              std::binary_search(mBox->sortedPreview.begin(), mBox->sortedPreview.end(), icon.guid) :
-              context.selection().contains(icon.guid);
-            const math::vec2 corner = picture.min + mark.uv * mRectSize - math::vec2(diameter * 0.5f);
-            (void) kit::require_kit().icons().draw(
-              *paint.draw_list(), icon.name, corner, diameter, icon_ink(icon, selected, paint.tokens()),
-              paint.tokens(), kit::icon_tint::CALLER
-            );
+        draw_object_shapes(context, picture);
+        for (usize mark = 0; mark < mItems->marks().size(); ++mark) {
+            if (shows_selected(context, mItems->icons()[mItems->marks()[mark].index].guid)) {
+                mSelectedMarks.push_back(mark);
+            } else {
+                draw_scene_icon(picture, mark, false);
+            }
         }
         if (context.debug_draw().gizmos) {
             draw_camera_frame(context, picture);
@@ -1539,6 +1625,78 @@ namespace conjure::editor::ui {
             mCollidersDrawn = walk.shapes;
             mCollidersPartial = !walk.complete;
         }
+    }
+
+    void viewport_panel::draw_scene_icon(const kit::rect &picture, usize mark, bool selected) const {
+        const kit::painter paint = kit::painter::window();
+        const scene_mark &place = mItems->marks()[mark];
+        const scene_icon &icon = mItems->icons()[place.index];
+        const f32 size = SCENE_ICON_SIZE * paint.tokens().scale;
+        const math::vec2 centre = picture.min + place.uv * mRectSize;
+        if (selected) {
+            // The middle of the gizmo lies under it and would show between the icon's lines.
+            paint.dot(centre, size * SELECTED_ICON_DISC, kit::colour_token::OVERLAY);
+        }
+        (void) kit::require_kit().icons().draw(
+          *paint.draw_list(), icon.name, centre - math::vec2(size * 0.5f), size,
+          icon_ink(icon.tint, icon.active, selected, paint.tokens()),
+          paint.tokens(), kit::icon_tint::CALLER
+        );
+    }
+
+    void viewport_panel::draw_selected_icons(editor_context &context, const kit::rect &picture) {
+        const kit::painter paint = kit::painter::window();
+        const f32 border = context.play().is_editing() ? 0.0f : paint.tokens().px(kit::metric::OVERLINE);
+        const kit::clip_scope clip(paint, picture.inset(border));
+        for (const usize mark : mSelectedMarks) {
+            draw_scene_icon(picture, mark, true);
+        }
+    }
+
+    bool viewport_panel::shows_selected(editor_context &context, const core::uuid &guid) const {
+        return is_drawing_box() ?
+          std::binary_search(mBox->sortedPreview.begin(), mBox->sortedPreview.end(), guid) :
+          context.selection().contains(guid);
+    }
+
+    void viewport_panel::draw_object_shapes(editor_context &context, const kit::rect &picture) {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        const std::span<const object_shape> shapes = mItems->shapes();
+        if (!context.debug_draw().icons || shapes.empty()) {
+            return;
+        }
+        // The marks reach past the far plane, which fits the scene's objects and not a camera's view: a depth in the
+        // middle everywhere leaves only the picture's sides and the eye to cut them.
+        math::mat4 clipFromWorld = editor_clip_from_world(context.camera(), mRectSize);
+        for (i32 column = 0; column < 4; ++column) {
+            clipFromWorld[column][2] = clipFromWorld[column][3] * 0.5f;
+        }
+        const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
+        const f32 aspect = game_aspect(context);
+        const kit::painter paint = kit::painter::window();
+        overlay_painter lines(paint, clipFromWorld, picture);
+        // The selected ones first, so none of them is among those a crowded view leaves out.
+        for (const bool selected : {true, false}) {
+            for (const object_shape &shape : shapes) {
+                // Seen straight on, a camera's box is the frame draw_camera_frame shows.
+                if ((twoD && shape.kind == object_shape_kind::BOX) ||
+                  (!selected && shows_only_selected(shape.kind)) ||
+                  shows_selected(context, shape.guid) != selected) {
+                    continue;
+                }
+                const theme_colour ink = icon_ink(shape.tint, shape.active, selected, paint.tokens());
+                lines.set_ink(selected ? ink : with_opacity(ink, OBJECT_SHAPE_OPACITY));
+                if (!emit_object_shape(shape, aspect, selected, lines)) {
+                    mObjectShapesPartial = true;
+                    return;
+                }
+                ++mObjectShapesDrawn;
+            }
+        }
+#else
+        (void) context;
+        (void) picture;
+#endif
     }
 
     void viewport_panel::draw_camera_frame(editor_context &context, const kit::rect &picture) {
@@ -1704,7 +1862,9 @@ namespace conjure::editor::ui {
             }
         }
         if (context.has_scene()) {
-            const std::string_view partial = partial_overlays_text(mBoundsPartial, mCollidersPartial);
+            const std::string_view partial = partial_overlays_text(
+              mBoundsPartial, mCollidersPartial, mObjectShapesPartial
+            );
             if (!partial.empty()) {
                 add_stat(partial);
             }

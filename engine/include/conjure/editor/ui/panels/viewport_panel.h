@@ -15,6 +15,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <vector>
 
 // The Scene panel (docs/design/04_editor.md 3.8, 3.9, 3.10, 3.14; registry name "viewport", so a saved layout keeps
 // it), drawn with the widget kit alone (04b 3.16.3, the "View-options strip" and "Scene overlays" rows): the 32 px
@@ -164,8 +165,11 @@ namespace conjure::editor::ui {
             u32 mGridLines = 0;                 // grid lines drawn in the last frame
             u32 mBoundsDrawn = 0;               // entities whose bounds the last frame drew
             u32 mCollidersDrawn = 0;            // collision shapes the last frame drew
+            u32 mObjectShapesDrawn = 0;         // lights and cameras whose shapes the last frame drew
             bool mBoundsPartial = false;        // the last frame's Bounds left entities out (overlay_walk::complete)
             bool mCollidersPartial = false;     // the last frame's Physics left shapes out
+            bool mObjectShapesPartial = false;  // the last frame left lights' or cameras' shapes out
+            std::vector<usize> mSelectedMarks = {};     // the icons this frame draws over the gizmo
             bool mExposureSaveWarned = false;
             bool mWorkspaceShortcuts = false;
             bool mSceneKeys = false;           // this draw gave the workspace F2 and Del for the Scene
@@ -320,6 +324,13 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
+            /// The lights and cameras whose shapes the last frame drew whole (Icons): 0 with the flag off.
+            /// </summary>
+            [[nodiscard]] u32 object_shapes_drawn() const noexcept {
+                return mObjectShapesDrawn;
+            }
+
+            /// <summary>
             /// True while a box is drawn: a press with the Select tool that has moved, not yet let go.
             /// </summary>
             [[nodiscard]] bool is_drawing_box() const noexcept;
@@ -343,6 +354,19 @@ namespace conjure::editor::ui {
             void draw_shading_menu(editor_context &context);
             void draw_grid(editor_context &context, const kit::rect &picture);
             void draw_scene_marks(editor_context &context, const kit::rect &picture);
+            void draw_scene_icon(const kit::rect &picture, usize mark, bool selected) const;
+            void draw_selected_icons(editor_context &context, const kit::rect &picture);
+
+            /// <summary>
+            /// What each light reaches and each camera sees, around its icon and in the icon's colour: faint, and at
+            /// full strength for a selected one. A point light's shows only then.
+            /// </summary>
+            void draw_object_shapes(editor_context &context, const kit::rect &picture);
+
+            /// <summary>
+            /// True for a selected entity, or one the box being drawn would select.
+            /// </summary>
+            [[nodiscard]] bool shows_selected(editor_context &context, const core::uuid &guid) const;
             void draw_editor_overlays(editor_context &context, const kit::rect &picture);
             [[nodiscard]] bool draw_gizmo(editor_context &context);
             [[nodiscard]] std::optional<math::vec2> update_box(editor_context &context, const kit::rect &picture);
