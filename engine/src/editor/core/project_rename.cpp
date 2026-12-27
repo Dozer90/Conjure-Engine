@@ -20,7 +20,7 @@ namespace conjure::editor {
         }
 
         [[nodiscard]] core::result<void> check_writable(const std::filesystem::path &path) {
-            using std::filesystem::perms;
+            using perms = std::filesystem::perms;
             std::error_code error = {};
             const auto mode = std::filesystem::symlink_status(core::native_path(path), error).permissions();
             constexpr auto WRITE = perms::owner_write | perms::group_write | perms::others_write;

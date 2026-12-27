@@ -317,6 +317,12 @@ namespace conjure::core::str {
     /// </summary>
     [[nodiscard]] CONJURE_API std::string format_bytes(u64 bytes);
 
+    /// <summary>
+    /// The same count as people read it in prompts and progress: "512 B", "1 KB", "1.5 MB", "4 GB".
+    /// Still steps of 1024, with ".0" left out.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string format_short_bytes(u64 bytes);
+
     /*-----------------------------------------------------------------------*/
     // Unicode
 

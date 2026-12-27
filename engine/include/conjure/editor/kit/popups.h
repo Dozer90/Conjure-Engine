@@ -677,7 +677,7 @@ namespace conjure::editor::kit {
     /// <summary>
     /// A compact size for a prompt. Counts in 1024s, with labels such as 100 MB and 5.2 GB.
     /// </summary>
-    [[nodiscard]] std::string prompt_size(u64 bytes);
+    [[nodiscard]] CONJURE_API std::string prompt_size(u64 bytes);
 
     /// <summary>
     /// A byte range in one UTF-8 prompt sentence. Start and end on character boundaries.

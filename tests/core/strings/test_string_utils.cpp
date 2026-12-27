@@ -464,6 +464,17 @@ TEST_SUITE("core/string_utils") {
         CHECK(str::format_bytes(std::numeric_limits<u64>::max()) == "16.0 EiB");
     }
 
+    TEST_CASE("string_utils - format_short_bytes names the same steps as people read them") {
+        CHECK(str::format_short_bytes(0) == "0 B");
+        CHECK(str::format_short_bytes(1023) == "1023 B");
+        CHECK(str::format_short_bytes(1024) == "1 KB");
+        CHECK(str::format_short_bytes(1536) == "1.5 KB");
+        CHECK(str::format_short_bytes(100 * MIB) == "100 MB");
+        CHECK(str::format_short_bytes(4 * GIB) == "4 GB");
+        CHECK(str::format_short_bytes(1024 * 1024 - 1) == "1 MB");
+        CHECK(str::format_short_bytes(1024 * 1024 - 52) == "1023.9 KB");
+    }
+
     TEST_CASE("string_utils - format_bytes rounds up into the next unit instead of printing 1024.0") {
         // 1023.95 KiB is the first value that rounds to "1024.0 KiB"; that is 1 MiB - 51.2 bytes.
         CHECK(str::format_bytes(1024 * 1024 - 1) == "1.0 MiB");

@@ -307,6 +307,18 @@ std::string conjure::core::str::format_bytes(conjure::u64 bytes) {
     return std::format("{:.1f} {}", value, UNITS[unit]);
 }
 
+std::string conjure::core::str::format_short_bytes(conjure::u64 bytes) {
+    // Share rounding and the carry into the next unit with format_bytes. Only the spelling differs.
+    std::string value = format_bytes(bytes);
+    if (const auto unit = value.find("iB"); unit != std::string::npos) {
+        value.erase(unit, 1);
+    }
+    if (const auto fraction = value.find(".0 "); fraction != std::string::npos) {
+        value.erase(fraction, 2);
+    }
+    return value;
+}
+
 
 /*===========================================================================*/
 /*===========================================================================*/

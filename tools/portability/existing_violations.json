@@ -14,7 +14,7 @@
     "engine/src/engine/application.cpp": 1,
     "engine/src/engine/export_commands.cpp": 6,
     "engine/src/engine/export_pipeline.cpp": 15,
-    "engine/src/engine/project.cpp": 3,
+    "engine/src/engine/project.cpp": 2,
     "engine/src/modules/module_manager.cpp": 12,
     "engine/src/modules/shadow_copy.cpp": 15,
     "engine/src/renderer/import/file_bytes.h": 1,

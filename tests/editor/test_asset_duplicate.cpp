@@ -299,8 +299,8 @@ TEST_SUITE("editor/asset_duplicate") {
         clock.advance(single ? 1.0 : 2.0);
         editor.pump(1);
         REQUIRE(store.duplicate_progress() != nullptr);
-        const auto expected = single ? "Copying 2.0 MiB of 3.0 MiB (about 1 second left)" :
-          "Copying 2.0 MiB of 4.0 MiB (about 2 seconds left)";
+        const auto expected = single ? "Copying 2 MB of 3 MB (about 1 second left)" :
+          "Copying 2 MB of 4 MB (about 2 seconds left)";
         CHECK(*store.duplicate_progress() == expected);
         editor.pump(1);
         REQUIRE(store.duplicate_progress() != nullptr);

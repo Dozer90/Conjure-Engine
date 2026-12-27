@@ -123,7 +123,7 @@ namespace conjure::editor::duplicating {
                     const auto elapsed = context.imports().clock().now_seconds() - mStart;
                     const auto total = mWork.saved->bytes;
                     *mProgress = std::format(
-                      "Copying {} of {}", core::str::format_bytes(mCopied), core::str::format_bytes(total)
+                      "Copying {} of {}", core::str::format_short_bytes(mCopied), core::str::format_short_bytes(total)
                     );
                     if (elapsed > 0.0 && mCopied && mIndex) {
                         const auto bytes = static_cast<f64>(total - mCopied) / static_cast<f64>(mCopied);
