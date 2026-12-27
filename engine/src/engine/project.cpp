@@ -822,8 +822,8 @@ std::string conjure::engine::game_file_stem(std::string_view name) {
         }
         stem = core::str::trim(stem.substr(0, end), " .");
     }
-    while (core::str::iends_with(stem, ".exe")) {
-        stem = core::str::trim(stem.substr(0, stem.size() - 4), " .");
+    while (core::str::iends_with(stem, ".exe") || core::str::iends_with(stem, ".cnjr")) {
+        stem = core::str::trim(stem.substr(0, stem.rfind('.')), " .");
     }
     if (stem.empty()) {
         return "Game";

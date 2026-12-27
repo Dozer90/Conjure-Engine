@@ -127,6 +127,7 @@ TEST_SUITE("engine/project") {
         CHECK(game_file_stem("-options") == "Game -options");
         CHECK(game_file_stem("COM10") == "COM10");
         CHECK(game_file_stem("Game.exe.exe") == "Game");
+        CHECK(game_file_stem("Castle.CnJr.eXe.CNJR.cnjr") == "Castle");
         for (const std::string_view reserved : {
           "cOn", "AUX.txt", "PRN .abc", "nul", "COM1", "lPt9.a", "COM²", "LPT¹", "CONOUT$", "conin$",
           "project.json", "COOKED", "managed", "modules", "shaders", "conjure_runtime", "libconjure_shared.so",
