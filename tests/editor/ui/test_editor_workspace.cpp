@@ -2189,9 +2189,63 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(saved.find("history=0") != std::string::npos);
     }
 
+    TEST_CASE("editor_workspace - #495 Show on Play brings Game forward once and both controls save the choice") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        testing::temp_directory fonts = {};
+        uiKit.load_fonts(fonts.path());
+        editor.context().set_keeps_column_widths(true);
+        const auto settle = [&] {
+            for (int frame = 0; frame < 3; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+        };
+        settle();
+        const ImGuiWindow *window = panel_window("game");
+        REQUIRE(window != nullptr);
+        REQUIRE(window->DockNode != nullptr);
+        REQUIRE(window->DockNode->VisibleWindow != window);
+        (void) editor.ok("play.start");
+        settle();
+        REQUIRE(window->DockNode->VisibleWindow == window);
+        const auto &record = uiKit.kit().record();
+        const auto &box = CONJURE_REQUIRE_NOT_NULL(record.find("show_on_play"));
+        REQUIRE(box.kind == kit::widget_kind::CHECKBOX);
+        CHECK(record.text_of(box) == "Show on Play");
+        CHECK(box.bounds.max.x == doctest::Approx(node_rect("game").max.x - 10.0f));
+        const auto press = [&](math::vec2 at, ImGuiMouseButton button) {
+            scope.set_mouse(at, false);
+            draw_frame(editor, workspace, scope);
+            ImGui::GetIO().AddMouseButtonEvent(button, true);
+            draw_frame(editor, workspace, scope);
+            ImGui::GetIO().AddMouseButtonEvent(button, false);
+            settle();
+        };
+        press(box.bounds.centre(), ImGuiMouseButton_Left);
+        CHECK_FALSE(load_user_settings(editor.user_config_directory()).settings.showOnPlay);
+        REQUIRE(workspace.show_panel("viewport"));
+        settle();
+        CHECK(window->DockNode->VisibleWindow != window);
+        (void) editor.ok("play.stop");
+        settle();
+        (void) editor.ok("play.start");
+        settle();
+        CHECK(window->DockNode->VisibleWindow != window);
+        const auto &tab = CONJURE_REQUIRE_NOT_NULL(record.find("game"));
+        press(tab.bounds.centre(), ImGuiMouseButton_Right);
+        const auto &item = CONJURE_REQUIRE_NOT_NULL(record.find("game_show_on_play"));
+        press(item.bounds.centre(), ImGuiMouseButton_Left);
+        CHECK(editor.context().user_settings().showOnPlay);
+        CHECK(load_user_settings(editor.user_config_directory()).settings.showOnPlay);
+        (void) editor.ok("play.stop");
+    }
+
     TEST_CASE("editor_workspace - the game's screen has the Game panel's size while its tab is behind the Scene's") {
-        // The first opening shows the Scene tab, and Play does not bring the Game tab forward: a game that reads the
-        // screen's size as it starts gets the size its picture has once somebody looks at it.
+        // The first opening shows the Scene tab. A game that reads the screen's size as it starts gets the size
+        // its picture has once somebody looks at it.
         editor_test::headless_editor editor = {};
         editor_workspace workspace = {};
         set_up(editor, workspace);

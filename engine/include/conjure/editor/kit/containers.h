@@ -543,6 +543,8 @@ namespace conjure::editor::kit {
     struct header_action_state {
         std::string key = {};
         std::string icon = {};
+        std::string label = {};
+        std::optional<bool> checked = std::nullopt;
         rect bounds = {};
         item_state_flags look = item_state_flags::NONE;
         u64 frame = 0;              // the ImGui frame that submitted it (0: never)
@@ -735,7 +737,7 @@ namespace conjure::editor::kit {
             kit_context *mKit = nullptr;
             ImGuiWindow *mWindow = nullptr;     // the panel's window, once begun
             ImGuiWindow *mOverlaid = nullptr;   // a flush body's content child, whose scrollbar lies over it
-            u32 mActions = 0;                   // header actions submitted this frame (their places from the edge)
+            f32 mActionWidth = 0.0f;            // header actions submitted this frame, from the right edge
             bool mBegun = false;
             bool mVisible = false;
             bool mChromeOn = false;
@@ -859,6 +861,9 @@ namespace conjure::editor::kit {
             /// </summary>
             [[nodiscard]] bool header_action(std::string_view key, std::string_view icon, std::string_view label);
 
+            /// <summary>A dock bar checkbox. True on a press. Hidden without a bar.</summary>
+            [[nodiscard]] bool header_checkbox(std::string_view key, std::string_view label, bool checked);
+
             /// <summary>
             /// Opens the scrolling child the rest of the body goes in, below what was submitted so far (the panel's
             /// strips) and, when the panel shows a footer (footer() this frame or the last), above its height.
@@ -888,6 +893,12 @@ namespace conjure::editor::kit {
             /// </summary>
             [[nodiscard]] bool decorating() const noexcept;
 
+            [[nodiscard]] bool submit_action(
+              std::string_view key,
+              std::string_view icon,
+              std::string_view label,
+              std::optional<bool> checked
+            );
             [[nodiscard]] bool action_bar(rect &bar) const;
             void draw_footer();
     };

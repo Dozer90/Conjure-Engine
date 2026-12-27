@@ -483,6 +483,20 @@ TEST_SUITE("editor/user_settings") {
         }
     }
 
+    TEST_CASE("user_settings - #495 Game comes forward by default and remembers an explicit opt-out") {
+        CHECK(editor_user_settings{}.showOnPlay);
+        const auto unknown = parse_user_settings(R"({"showOnPlay":"future"})");
+        CONJURE_REQUIRE_OK(unknown);
+        CHECK(unknown.value().showOnPlay);
+        const testing::temp_directory directory = {};
+        for (const bool show : {false, true}) {
+            CONJURE_REQUIRE_OK(update_user_settings(directory.path(), [show](editor_user_settings &settings) {
+                settings.showOnPlay = show;
+            }));
+            CHECK(load_user_settings(directory.path()).settings.showOnPlay == show);
+        }
+    }
+
     TEST_CASE("regression - #435 matching the game exposure is on unless explicitly turned off") {
         const editor_user_settings defaults = {};
         CHECK(defaults.matchGameExposure);

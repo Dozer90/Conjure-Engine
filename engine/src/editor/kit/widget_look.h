@@ -20,9 +20,20 @@
 
 namespace conjure::editor::kit {
     struct button_props;
+    struct checkbox_props;
 }
 
 namespace conjure::editor::kit::detail {
+
+    /// <summary>Also used by dock chrome, where the bar paints after its controls were submitted.</summary>
+    void paint_checkbox(
+      const painter &paint,
+      const rect &bounds,
+      const checkbox_props &props,
+      item_state_flags look,
+      bool disabled,
+      widget_scope *scope
+    );
 
     /// <summary>
     /// A surface's fill at rest, under the pointer and while held.

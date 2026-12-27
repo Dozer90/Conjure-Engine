@@ -773,6 +773,11 @@ namespace conjure::editor::kit {
                 if (action.frame != frame) {
                     continue;
                 }
+                if (action.checked.has_value()) {
+                    const checkbox_props box = {.label = action.label, .checked = *action.checked};
+                    detail::paint_checkbox(paint, action.bounds, box, action.look, action.disabled, nullptr);
+                    continue;
+                }
                 const colour_token fill = action.disabled ? colour_token::CLEAR : detail::GHOST_FILLS.pick(action.look);
                 const colour_token ink = action.disabled ? colour_token::DISABLED_TEXT : colour_token::BODY_TEXT;
                 paint.fill(action.bounds, fill, radius);
@@ -1360,17 +1365,34 @@ namespace conjure::editor::kit {
             (void) tooltip(label);
             return pressed;
         }
+        return submit_action(key, icon, label, std::nullopt);
+    }
+
+    bool panel_shell::header_checkbox(std::string_view key, std::string_view label, bool checked) {
+        return mChromeOn && mVisible && submit_action(key, {}, label, checked);
+    }
+
+    bool panel_shell::submit_action(
+      std::string_view key,
+      std::string_view icon,
+      std::string_view label,
+      std::optional<bool> checked
+    ) {
         rect bar = {};
         if (!action_bar(bar)) {
             return false;
         }
         const token_set &tokens = mKit->tokens();
         const f32 size = tokens.px(metric::HEADER_ACTION);
-        const f32 step = size + tokens.px(metric::GAP_HEADER);
-        const f32 right = bar.max.x - tokens.px(metric::PAD_CONTROL) - static_cast<f32>(mActions) * step;
-        const math::vec2 corner(right - size, centre_in(bar.min.y, bar.height(), size));
-        const rect bounds = rect::at(corner, math::vec2(size, size));
-        ++mActions;
+        const math::vec2 extent = checked.has_value() ?
+          measure(checkbox_props{.label = label}, mKit->metrics(), tokens) : math::vec2(size, size);
+        const f32 right = bar.max.x - tokens.px(metric::PAD_CONTROL) - mActionWidth;
+        const math::vec2 corner(right - extent.x, centre_in(bar.min.y, bar.height(), extent.y));
+        if (checked.has_value() && corner.x < bar.min.x + mChrome->tab_width()) {
+            return false;   // Keep the tab usable in a very narrow dock. The tab menu still has this choice.
+        }
+        const rect bounds = rect::at(corner, extent);
+        mActionWidth += extent.x + tokens.px(metric::GAP_HEADER);
 
         header_action_state *state = nullptr;
         for (header_action_state &existing : mChrome->mActions) {
@@ -1382,6 +1404,10 @@ namespace conjure::editor::kit {
         if (state == nullptr) {
             state = &mChrome->mActions.emplace_back();
             state->key.assign(key);
+        }
+        state->checked = checked;
+        if (checked.has_value()) {
+            state->label.assign(label);
         }
         if (state->icon != icon) {
             state->icon.assign(icon);
@@ -1397,7 +1423,8 @@ namespace conjure::editor::kit {
         {
             const layout_guard layout;
             const id_scope panel(mChrome->mRegistryName);
-            widget_scope scope(key, bounds, detail::options_of(widget_kind::ICON_BUTTON));
+            const widget_kind kind = checked.has_value() ? widget_kind::CHECKBOX : widget_kind::ICON_BUTTON;
+            widget_scope scope(key, bounds, detail::options_of(kind));
             detail::pointer_cursor(scope);
             mKit->record().append_text(scope.record_index(), label);
             pressed = scope.pressed();
@@ -1407,11 +1434,18 @@ namespace conjure::editor::kit {
             state->frame = static_cast<u64>(ImGui::GetFrameCount());
             const colour_token fill = state->disabled ? colour_token::CLEAR : detail::GHOST_FILLS.pick(state->look);
             const colour_token ink = state->disabled ? colour_token::DISABLED_TEXT : colour_token::BODY_TEXT;
-            scope.describe(fill, colour_token::CLEAR, ink, type_role::CONTROL);
+            if (checked.has_value()) {
+                const auto background = *checked ? colour_token::ACCENT_FILL : colour_token::SUNKEN;
+                scope.describe(background, colour_token::CONTROL_LINE, ink, type_role::BODY);
+            } else {
+                scope.describe(fill, colour_token::CLEAR, ink, type_role::CONTROL);
+            }
         }
         // An icon alone says what it does in a tooltip, also while disabled, as each icon of the toolbar does: asked
         // here, while the action is the last item (ending the amend gives the panel's last item back).
-        (void) tooltip(label);
+        if (!checked.has_value()) {
+            (void) tooltip(label);
+        }
         ImGui::DockNodeEndAmendTabBar();
         return pressed;
     }

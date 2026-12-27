@@ -87,11 +87,15 @@ namespace conjure::editor::ui {
             bool mFocusTaken = false;       // the last frame lost the focus while the game held the cursor
             bool mDrawnSinceUpdate = false; // draw_contents ran since the last update()
             bool mGameHadInput = false;     // update() found that the game had the panel's input
+            bool mShowSaveWarned = false;
             bool mWasPlaying = false;       // update() found the play state PLAYING
 
         public:
             game_panel();
             ~game_panel() override;
+
+            /// <summary>Flips and remembers the same preference from the tab bar and its menu.</summary>
+            void toggle_show_on_play(editor_context &context);
 
         public:
             /// <summary>

@@ -323,6 +323,7 @@ namespace conjure::editor::ui {
             dialog_kind mShownDialog = dialog_kind::NONE;   // the dialog whose popup was drawn last
             bool mDialogOpenRequested = false;          // open mDialog's popup on the next draw
             bool mLayoutLoaded = false;
+            bool mInPlay = false;                       // pausing and resuming do not start another game
             bool mPinsAdopted = false;                  // mPinsSeen holds a value read by a draw
             bool mDefaultLayoutPending = false;         // build the default layout at the next draw that can
             bool mLayoutResetRequested = false;         // Reset layout / editor.layout.reset, consumed by draw()

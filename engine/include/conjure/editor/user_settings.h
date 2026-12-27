@@ -153,6 +153,7 @@ namespace conjure::editor {
                                                                     // "<component>.<field>"
         assets_view assetsView = assets_view::LIST;                 // the Assets panel's view, as last chosen
         box_selection boxSelection = box_selection::ENCOMPASS;      // what a box in the Scene view selects
+        bool showOnPlay = true;                                   // bring Game forward at the start of Play
         bool matchGameExposure = true;                            // the lit Scene view follows the game camera
 
         [[nodiscard]] bool operator==(const editor_user_settings &) const = default;

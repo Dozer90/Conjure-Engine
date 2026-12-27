@@ -6,6 +6,7 @@
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/play_controller.h"
+#include "conjure/editor/user_settings.h"
 
 #include "conjure/core/log.h"
 #include "conjure/core/result.h"
@@ -21,6 +22,7 @@
 
 #include <algorithm>
 #include <string_view>
+#include <utility>
 
 namespace conjure::editor::ui {
 
@@ -191,8 +193,29 @@ namespace conjure::editor::ui {
         shell.set_scrollable(false);
     }
 
+    void game_panel::toggle_show_on_play(editor_context &context) {
+        const bool show = !context.user_settings().showOnPlay;
+        context.user_settings().showOnPlay = show;
+        if (!context.keeps_column_widths()) {
+            return;
+        }
+        const auto &folder = context.user_config_directory();
+        const auto result = update_user_settings(folder, [show](editor_user_settings &settings) {
+            settings.showOnPlay = show;
+        });
+        if (!result.has_value() && !folder.empty() && !std::exchange(mShowSaveWarned, true)) {
+            CONJURE_LOG_WARN(
+              LOG_EDITOR,
+              "Could not save Show on Play ({}). It lasts this session.",
+              result.get_error().to_string()
+            );
+        }
+    }
+
     void game_panel::draw_contents(editor_context &context, kit::panel_shell &shell) {
-        (void) shell;
+        if (shell.header_checkbox("show_on_play", "Show on Play", context.user_settings().showOnPlay)) {
+            toggle_show_on_play(context);
+        }
         mDrawnSinceUpdate = true;
         // A stock ImGui widget here would show the canary (04b 3.16.7): the Game view is drawn with the kit alone.
         const kit::stock_canary_scope canary;

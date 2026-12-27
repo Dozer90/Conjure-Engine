@@ -527,22 +527,29 @@ namespace conjure::editor::kit {
     }
 
     bool draw(widget_scope &scope, const checkbox_props &props) {
+        const bool pressed = scope.pressed() && !has_flag(props.marks, field_mark_flags::READ_ONLY);
+        if (props.label.empty()) {
+            record_name(scope, props.name);
+        }
+        if (scope.visible()) {
+            detail::paint_checkbox(scope.paint(), scope.bounds(), props, scope.look(), scope.disabled(), &scope);
+        }
+        return pressed;
+    }
+
+    void detail::paint_checkbox(
+      const painter &paint,
+      const rect &bounds,
+      const checkbox_props &props,
+      item_state_flags look,
+      bool disabled,
+      widget_scope *scope
+    ) {
+        const token_set &tokens = paint.tokens();
         const bool readOnly = has_flag(props.marks, field_mark_flags::READ_ONLY);
         const bool mixed = has_flag(props.marks, field_mark_flags::MIXED);
         const bool invalid = has_flag(props.marks, field_mark_flags::INVALID);
         const bool persisted = has_flag(props.marks, field_mark_flags::PERSISTED);
-        // A read-only value can be seen, never changed.
-        const bool pressed = scope.pressed() && !readOnly;
-        if (props.label.empty()) {
-            record_name(scope, props.name);
-        }
-        if (!scope.visible()) {
-            return pressed;
-        }
-        const token_set &tokens = scope.tokens();
-        const rect &bounds = scope.bounds();
-        const item_state_flags look = scope.look();
-        const bool disabled = scope.disabled();
         const f32 size = tokens.px(metric::CHECKBOX);
         const math::vec2 corner(bounds.min.x, centre_in(bounds.min.y, bounds.height(), size));
         const rect box = rect::at(corner, math::vec2(size, size));
@@ -578,7 +585,6 @@ namespace conjure::editor::kit {
         }
         const colour_token text = disabled ? colour_token::DISABLED_TEXT : colour_token::BODY_TEXT;
 
-        const painter paint = scope.paint();
         const f32 radius = tokens.px(metric::RADIUS_CHECKBOX);
         paint.fill(box, fill, radius);
         paint.stroke(box, line, radius);
@@ -602,8 +608,9 @@ namespace conjure::editor::kit {
             paint.text_in(type_role::BODY, rect{math::vec2(start, bounds.min.y), bounds.max}, text, props.label);
         }
         detail::focus_ring(paint, look, box, radius);
-        scope.describe(fill, line, content, type_role::BODY);
-        return pressed;
+        if (scope != nullptr) {
+            scope->describe(fill, line, content, type_role::BODY);
+        }
     }
 
     bool checkbox(std::string_view key, const checkbox_props &props, const std::optional<rect> &bounds) {

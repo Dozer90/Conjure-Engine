@@ -11,6 +11,7 @@
 #include "conjure/editor/kit/popups.h"
 #include "conjure/editor/kit/tokens.h"
 #include "conjure/editor/log_category.h"
+#include "conjure/editor/play_controller.h"
 #include "conjure/editor/project_trust.h"
 #include "conjure/editor/selection_set.h"
 #include "conjure/editor/ui/panels/ai_session_panel.h"
@@ -28,6 +29,7 @@
 #include "conjure/editor/ui/panels/theme_editor_panel.h"
 #include "conjure/editor/ui/panels/viewport_panel.h"
 #include "conjure/editor/ui/panels/widget_gallery_panel.h"
+#include "conjure/editor/user_settings.h"
 
 #include "conjure/core/uuid.h"
 #include "conjure/scene/scene.h"
@@ -265,6 +267,7 @@ namespace conjure::editor::ui {
             sync_module_panels(context);
         }
         if (!context.has_project()) {
+            mInPlay = false;
             // Nowhere to import a drop to.
             mDroppedFiles.clear();
             mDropWaitFrames = 0;
@@ -312,6 +315,11 @@ namespace conjure::editor::ui {
         draw_menu_bar(context);
         mToolbar.draw(context, scene_gizmo());
         mStatusBar.draw(context);
+        const bool playing = !context.play().is_editing();
+        if (playing && !mInPlay && context.user_settings().showOnPlay && mPanelToShow.empty()) {
+            (void) show_panel("game");
+        }
+        mInPlay = playing;
         // Files dropped on the window go to the Assets panel, which imports them if they were dropped on it.
         const bool dropOffered = offer_drop_if_placed();
         // Source from the preceding frame, so either panel may draw first on the release frame.
@@ -533,6 +541,13 @@ namespace conjure::editor::ui {
             return;
         }
         const kit::panel_chrome &chrome = panel->chrome();
+        if (auto *game = dynamic_cast<game_panel *>(panel)) {
+            const bool show = context.user_settings().showOnPlay;
+            if (kit::menu_item("game_show_on_play", {.label = "Show on Play", .checked = show})) {
+                game->toggle_show_on_play(context);
+            }
+            kit::menu_separator();
+        }
         if (kit::menu_item(CLOSE_ITEM, {.label = "Close"})) {
             panel->set_open(false);
         }
