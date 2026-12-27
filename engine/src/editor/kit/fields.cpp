@@ -7,6 +7,7 @@
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/popups.h"
 #include "conjure/editor/kit/views.h"
+#include "editor/kit/colour_forms.h"
 #include "editor/kit/edit_session.h"
 #include "editor/kit/typography.h"
 #include "editor/kit/widget_look.h"
@@ -1709,7 +1710,8 @@ namespace conjure::editor::kit {
           std::span<f32> value,
           f32 scale,
           bool alpha,
-          bool hdr
+          bool hdr,
+          bool rowMenu = false
         ) {
             edit_result result = {};
             const bool mixed = has(marks, field_mark_flags::MIXED);
@@ -1756,6 +1758,9 @@ namespace conjure::editor::kit {
                     }
                 }
                 ImGui::EndDragDropTarget();
+            }
+            if (rowMenu) {
+                return result;
             }
             const context_menu menu(SWATCH_MENU_KEY);
             if (!menu.open()) {
@@ -1911,11 +1916,12 @@ namespace conjure::editor::kit {
         return result;
     }
 
-    edit_result colour_swatch(
+    static edit_result float_swatch(
       std::string_view key,
       std::span<f32> channels,
       const colour_swatch_props &props,
-      const std::optional<rect> &bounds
+      const std::optional<rect> &bounds,
+      bool rowMenu
     ) {
         CONJURE_ASSERT(channels.size() == 3 || channels.size() == 4, "a colour swatch has 3 or 4 float channels");
         edit_result result = {};
@@ -1933,7 +1939,8 @@ namespace conjure::editor::kit {
             detail::pointer_cursor(scope, swatch_clickable(props.marks));
             paint_swatch(scope, props.hdr ? shown_hdr_colour(channels) : shown_colour(channels), props.marks);
             const id_scope ids(key);
-            const edit_result exchanged = exchange_colour(scope, props.marks, channels, 1.0f, props.alpha, props.hdr);
+            const edit_result exchanged =
+              exchange_colour(scope, props.marks, channels, 1.0f, props.alpha, props.hdr, rowMenu);
             const auto edit = [&](const std::array<f32, 4> &before, bool hdr) {
                 // The channels as they are, unclamped with hdr: a colour brighter than white keeps its values.
                 colour_picker_props picker = {};
@@ -1948,6 +1955,15 @@ namespace conjure::editor::kit {
         return result;
     }
 
+    edit_result colour_swatch(
+      std::string_view key,
+      std::span<f32> channels,
+      const colour_swatch_props &props,
+      const std::optional<rect> &bounds
+    ) {
+        return float_swatch(key, channels, props, bounds, false);
+    }
+
     math::vec2 measure(const colour_field_props &props, const text_metrics &metrics, const token_set &tokens) {
         (void) metrics;
         return math::vec2(std::max(0.0f, props.width), tokens.px(metric::CONTROL_TINY));
@@ -1958,6 +1974,43 @@ namespace conjure::editor::kit {
       std::span<f32> channels,
       const colour_field_props &props,
       const std::optional<rect> &bounds
+    ) {
+        return detail::colour_row(key, channels, props, bounds, {});
+    }
+
+    // A displaced text edit can report its commit the next time this field is drawn. Keep it only while the
+    // row was drawn continuously in this form and nobody (Undo or another editor command) replaced the colour.
+    static bool stale_colour_text(const edit_result &edit, std::span<const f32> before) {
+        constexpr std::array<std::string_view, 4> KEYS = {"text.r", "text.g", "text.b", "text.a"};
+        ImGuiStorage &state = *ImGui::GetStateStorage();
+        const ImGuiID key = ImGui::GetID("colour.text.frame");
+        const int frame = ImGui::GetFrameCount();
+        if (edit.started && !edit.committed && !edit.cancelled && drag_of_frame() == 0) {
+            for (usize index = 0; index < before.size(); ++index) {
+                store_f32(KEYS[index], before[index]);
+            }
+            state.SetInt(key, frame);
+            return false;
+        }
+        const int previous = state.GetInt(key);
+        if (previous == 0) {
+            return false;
+        }
+        bool stale = previous != frame - 1;
+        for (usize index = 0; index < before.size() && !stale; ++index) {
+            stale = stored_f32(KEYS[index]) != before[index];
+        }
+        const bool end = edit.committed || edit.cancelled || edit.started;
+        state.SetInt(key, end ? 0 : (stale ? -1 : frame));
+        return edit.committed && !edit.started && stale;
+    }
+
+    edit_result detail::colour_row(
+      std::string_view key,
+      std::span<f32> channels,
+      const colour_field_props &props,
+      const std::optional<rect> &bounds,
+      std::string_view form
     ) {
         CONJURE_ASSERT(channels.size() == 3 || channels.size() == 4, "a colour field has 3 or 4 float channels");
         if (channels.size() != 3 && channels.size() != 4) {
@@ -1985,11 +2038,24 @@ namespace conjure::editor::kit {
             }
             const usize count = props.alpha ? channels.size() : 3;
             const rect values{area.min, math::vec2(end, area.max.y)};
-            edit_result result = vector_field(key, channels.first(count), numbers, values);
+            const bool hosted = !form.empty();
+            std::array<f32, 4> before = {};
+            std::copy_n(channels.begin(), count, before.begin());
+            edit_result result = !hosted || form == "rgba" ?
+              vector_field(key, channels.first(count), numbers, values) :
+              colour_values(key, channels.first(count), props, values, form);
             const id_scope ids(key);
+            if (hosted) {
+                const id_scope mode(form);
+                if (stale_colour_text(result, std::span(before).first(count))) {
+                    std::copy_n(before.begin(), count, channels.begin());
+                    result = {.cancelled = true, .refused = true};
+                }
+            }
             const colour_swatch_props swatch = {.marks = props.marks, .alpha = props.alpha, .hdr = props.hdr};
             const rect last{math::vec2(area.max.x - square, area.min.y), area.max};
-            detail::join_results(result, colour_swatch(COLOUR_FIELD_SWATCH_KEY, channels, swatch, last));
+            const auto shown = hosted ? channels.first(count) : channels;
+            detail::join_results(result, float_swatch(COLOUR_FIELD_SWATCH_KEY, shown, swatch, last, hosted));
             return result;
         });
     }

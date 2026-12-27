@@ -427,6 +427,8 @@ set(CONJURE_EDITOR_KIT_PUBLIC_HEADERS
 set(CONJURE_EDITOR_KIT_SOURCES
     kit/builtin_icon_data.h
     kit/catalogue.cpp
+    kit/colour_forms.cpp
+    kit/colour_forms.h
     kit/colour_picker.cpp
     kit/containers.cpp
     kit/controls.cpp
