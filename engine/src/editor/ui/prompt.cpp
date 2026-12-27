@@ -311,8 +311,8 @@ namespace conjure::editor::ui {
 
     std::string string_builder::text() const {
         std::string whole = {};
-        for (const auto &piece : mPieces) {
-            whole += piece.text;
+        for (const auto &part : mPieces) {
+            whole += part.text;
         }
         return whole;
     }
