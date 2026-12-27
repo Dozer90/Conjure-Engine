@@ -88,7 +88,11 @@ TEST_SUITE("runtime/exit_codes") {
             CHECK(contains(result.standardError, "conjure_runtime: initialisation failed"));
         }
         SUBCASE("a cooked project without its cooked root") {
-            write_file(projectDir / "project.json", project_text({}, "\"cooked\": true, \"cooked_root\": \"cooked\""));
+            const test_game game = {};
+            write_file(
+              projectDir / "project.json",
+              project_text({}, "\"cooked\": true, \"cooked_root\": \"cooked\"", game.name())
+            );
             const core::process_result result = run_runtime({"--project", project, "--headless", "--frames", "1"});
             const std::string output = all_output(result);
             INFO(output);
@@ -96,7 +100,11 @@ TEST_SUITE("runtime/exit_codes") {
             CHECK(contains(output, "cooked root"));
         }
         SUBCASE("a cooked project whose cooked root holds no pack") {
-            write_file(projectDir / "project.json", project_text({}, "\"cooked\": true, \"cooked_root\": \"cooked\""));
+            const test_game game = {};
+            write_file(
+              projectDir / "project.json",
+              project_text({}, "\"cooked\": true, \"cooked_root\": \"cooked\"", game.name())
+            );
             std::error_code ignored = {};
             std::filesystem::create_directories(projectDir / "cooked", ignored);
             const core::process_result result = run_runtime({"--project", project, "--headless", "--frames", "1"});

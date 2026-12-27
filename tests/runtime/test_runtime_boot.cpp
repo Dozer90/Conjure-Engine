@@ -68,8 +68,12 @@ namespace {
     /// regular face, with the engine font's licence) and exports it into 'outputDir' with the family cooked and the
     /// build's runtime copied.
     /// </summary>
-    void export_dynamic_font_project(const std::filesystem::path &projectDir, const std::filesystem::path &outputDir) {
-        write_tiny_project(projectDir);
+    void export_dynamic_font_project(
+      const std::filesystem::path &projectDir,
+      const std::filesystem::path &outputDir,
+      const test_game &game
+    ) {
+        write_tiny_project(projectDir, game.name());
         write_file(
           projectDir / "assets" / "fonts" / "title.font.json",
           R"({"format": "conjure.font", "version": 1, "faces": {"regular": "title.ttf"}, )"
@@ -113,7 +117,11 @@ namespace {
     /// Copies the game UI fixture tests/assets/projects/ui_hud into 'projectDir' and exports it into 'outputDir' with
     /// the build's runtime and components copied (no managed code: the boot runs no script).
     /// </summary>
-    void export_ui_hud_project(const std::filesystem::path &projectDir, const std::filesystem::path &outputDir) {
+    void export_ui_hud_project(
+      const std::filesystem::path &projectDir,
+      const std::filesystem::path &outputDir,
+      const test_game &game
+    ) {
         std::error_code copyError = {};
         std::filesystem::copy(
           repo_asset("projects/ui_hud"), projectDir, std::filesystem::copy_options::recursive, copyError
@@ -121,6 +129,7 @@ namespace {
         REQUIRE_FALSE(copyError);
         core::result<project> loaded = project::load(projectDir);
         CONJURE_REQUIRE_OK(loaded);
+        loaded.value().description().name = game.name();
         application_desc desc = {};
         desc.config = engine_config::headless_defaults();
         desc.config.jobs.workerCount = 0;
@@ -222,14 +231,15 @@ TEST_SUITE("runtime/runtime_boot") {
     TEST_CASE("conjure_runtime - an exported game honours an explicit log file") {
         log_capture logs = {};
         temp_directory directory("runtime_player_explicit_log");
+        const test_game game = {};
         const auto projectDir = directory.path() / "project";
         const auto outputDir = directory.path() / "out";
         const auto log = directory.path() / "other" / "player.log";
-        write_tiny_project(projectDir);
+        write_tiny_project(projectDir, game.name());
         export_tiny_project(projectDir, outputDir, true);
         const auto result = run_runtime(
           {"--headless", "--frames", "5", "--log-file", path_argument(log)},
-          outputDir / game_program("runtime_tiny")
+          outputDir / game_program(game.name())
         );
         REQUIRE(result.exitCode == static_cast<i32>(exit_code::OK));
         CHECK(contains(read_text_file(log), "shutting down after 5 frame(s)"));
@@ -250,15 +260,17 @@ TEST_SUITE("runtime/runtime_boot") {
     TEST_CASE("conjure_runtime - an early failure names the player program in the user log folder") {
         log_capture logs = {};
         temp_directory directory("runtime_early_log");
+        const test_game game = {};
         const auto projectDir = directory.path() / "project";
         const auto output = directory.path() / "out";
-        write_tiny_project(projectDir);
+        write_tiny_project(projectDir, game.name());
         export_tiny_project(projectDir, output, true);
-        const auto renamed = output / game_program("Early Failure");
-        std::filesystem::rename(output / game_program("runtime_tiny"), renamed);
+        const test_game early("Early Failure");
+        const auto renamed = output / game_program(early.name());
+        std::filesystem::rename(output / game_program(game.name()), renamed);
         const auto result = run_runtime({"--unknown-option-for-this-log"}, renamed);
         REQUIRE(result.exitCode == static_cast<i32>(exit_code::BAD_ARGUMENTS));
-        const auto key = std::format("Early Failure-{:016x}", core::hash::fnv1a64("Early Failure"));
+        const auto key = std::format("{}-{:016x}", early.name(), core::hash::fnv1a64(early.name()));
         const auto log = runtime::player_state_directory() / "games" / key / "conjure_runtime.log";
         CHECK(contains(read_text_file(log), "--unknown-option-for-this-log"));
         CHECK_FALSE(std::filesystem::exists(output / "conjure_runtime.log"));
@@ -268,9 +280,10 @@ TEST_SUITE("runtime/runtime_boot") {
     TEST_CASE("conjure_runtime - boots an exported folder headless for 60 frames and exits 0") {
         log_capture logs = {};
         temp_directory directory("runtime_export_boot");
+        const test_game game = {};
         const std::filesystem::path projectDir = directory.path() / "project";
         const std::filesystem::path outputDir = directory.path() / "out";
-        write_tiny_project(projectDir);
+        write_tiny_project(projectDir, game.name());
         export_tiny_project(projectDir, outputDir, false);
 
         const core::process_result result =
@@ -286,11 +299,12 @@ TEST_SUITE("runtime/runtime_boot") {
     TEST_CASE("conjure_runtime - the exported folder runs standalone from its own copy of the runtime") {
         log_capture logs = {};
         temp_directory directory("runtime_export_standalone");
+        const test_game game = {};
         const std::filesystem::path projectDir = directory.path() / "project";
         const std::filesystem::path outputDir = directory.path() / "out";
-        write_tiny_project(projectDir);
+        write_tiny_project(projectDir, game.name());
         export_tiny_project(projectDir, outputDir, true);
-        const std::filesystem::path copiedRuntime = outputDir / game_program("runtime_tiny");
+        const std::filesystem::path copiedRuntime = outputDir / game_program(game.name());
         REQUIRE(std::filesystem::is_regular_file(copiedRuntime));
 
         const core::process_result result =
@@ -323,11 +337,12 @@ TEST_SUITE("runtime/runtime_boot") {
     TEST_CASE("regression - review 4 without --project the runtime runs the project.json next to the executable") {
         log_capture logs = {};
         temp_directory directory("runtime_double_click");
+        const test_game game = {};
         const std::filesystem::path projectDir = directory.path() / "project";
         const std::filesystem::path outputDir = directory.path() / "out";
-        write_tiny_project(projectDir);
+        write_tiny_project(projectDir, game.name());
         export_tiny_project(projectDir, outputDir, true);
-        const std::filesystem::path copiedRuntime = outputDir / game_program("runtime_tiny");
+        const std::filesystem::path copiedRuntime = outputDir / game_program(game.name());
         REQUIRE(std::filesystem::is_regular_file(copiedRuntime));
 
         // The way a player starts an exported folder: no arguments but the ones a launcher would add.
@@ -342,7 +357,7 @@ TEST_SUITE("runtime/runtime_boot") {
         // Distribution hides the console. An installed game's log must survive replacing the game.
         const auto state = runtime::player_state_directory();
         REQUIRE(state.is_absolute());
-        const auto key = std::format("runtime_tiny-{:016x}", core::hash::fnv1a64("runtime_tiny"));
+        const auto key = std::format("{}-{:016x}", game.name(), core::hash::fnv1a64(game.name()));
         const std::filesystem::path defaultLog = state / "games" / key / "conjure_runtime.log";
         CHECK_FALSE(std::filesystem::exists(outputDir / "conjure_runtime.log"));
         REQUIRE(std::filesystem::is_regular_file(defaultLog));
@@ -364,9 +379,10 @@ TEST_SUITE("runtime/runtime_boot") {
         }
         log_capture logs = {};
         temp_directory directory("runtime_export_crt");
+        const test_game game = {};
         const std::filesystem::path projectDir = directory.path() / "project";
         const std::filesystem::path outputDir = directory.path() / "out";
-        write_tiny_project(projectDir);
+        write_tiny_project(projectDir, game.name());
 
         // The build placed the libraries next to the runtime (runtime/CMakeLists.txt): at least the two every
         // architecture has, which conjure_runtime and conjure_shared both import.
@@ -389,7 +405,7 @@ TEST_SUITE("runtime/runtime_boot") {
         }
 
         // And the exported runtime starts with the copies next to it, which the loader prefers to installed ones.
-        const std::filesystem::path copiedRuntime = outputDir / game_program("runtime_tiny");
+        const std::filesystem::path copiedRuntime = outputDir / game_program(game.name());
         REQUIRE(std::filesystem::is_regular_file(copiedRuntime));
         const core::process_result result = run_runtime({"--headless", "--frames", "5"}, copiedRuntime);
         const std::string output = all_output(result);
@@ -444,9 +460,10 @@ TEST_SUITE("runtime/runtime_boot") {
       "an ERROR the run goes on after") {
         log_capture logs = {};
         temp_directory directory("runtime_components_from_sources");
+        const test_game game = {};
         const std::filesystem::path projectDir = directory.path() / "project";
         const std::filesystem::path outputDir = directory.path() / "out";
-        write_tiny_project(projectDir);
+        write_tiny_project(projectDir, game.name());
         const std::string library = core::dynamic_library::decorate_name("conjure_freetype");
 
         // The build's runtime has the component beside it.
@@ -459,7 +476,7 @@ TEST_SUITE("runtime/runtime_boot") {
 
         // A copy of the runtime made by an export of a game without DYNAMIC text has not, and runs all the same.
         export_tiny_project(projectDir, outputDir, true);
-        const std::filesystem::path copiedRuntime = outputDir / game_program("runtime_tiny");
+        const std::filesystem::path copiedRuntime = outputDir / game_program(game.name());
         REQUIRE(std::filesystem::is_regular_file(copiedRuntime));
         REQUIRE_FALSE(std::filesystem::exists(outputDir / library));
         const core::process_result copied =
@@ -478,9 +495,10 @@ TEST_SUITE("runtime/runtime_boot") {
       "it") {
         log_capture logs = {};
         temp_directory directory("runtime_components_freetype");
+        const test_game game = {};
         const std::filesystem::path projectDir = directory.path() / "project";
         const std::filesystem::path outputDir = directory.path() / "out";
-        export_dynamic_font_project(projectDir, outputDir);
+        export_dynamic_font_project(projectDir, outputDir, game);
         const std::string library = core::dynamic_library::decorate_name("conjure_freetype");
         REQUIRE(std::filesystem::is_regular_file(outputDir / library));
 
@@ -497,7 +515,7 @@ TEST_SUITE("runtime/runtime_boot") {
         CHECK(contains(shipped, "The FreeType Project"));
 
         const core::process_result result =
-          run_runtime({"--headless", "--frames", "5"}, outputDir / game_program("runtime_tiny"));
+          run_runtime({"--headless", "--frames", "5"}, outputDir / game_program(game.name()));
         const std::string output = all_output(result);
         INFO(output);
         CHECK(result.exitCode == static_cast<i32>(exit_code::OK));
@@ -510,13 +528,14 @@ TEST_SUITE("runtime/runtime_boot") {
     TEST_CASE("conjure_runtime - the exported game UI fixture boots headless and loads FreeType for its HUD") {
         log_capture logs = {};
         temp_directory directory("runtime_ui_hud");
+        const test_game game("ui_hud");
         const std::filesystem::path outputDir = directory.path() / "out";
-        export_ui_hud_project(directory.path() / "project", outputDir);
+        export_ui_hud_project(directory.path() / "project", outputDir, game);
         const std::string library = core::dynamic_library::decorate_name("conjure_freetype");
         REQUIRE(std::filesystem::is_regular_file(outputDir / library));
 
         const core::process_result result =
-          run_runtime({"--headless", "--frames", "60"}, outputDir / game_program("ui_hud"));
+          run_runtime({"--headless", "--frames", "60"}, outputDir / game_program(game.name()));
         const std::string output = all_output(result);
         INFO(output);
         CHECK(result.exitCode == static_cast<i32>(exit_code::OK));
@@ -538,9 +557,10 @@ TEST_SUITE("runtime/runtime_boot") {
       "that does not load") {
         log_capture logs = {};
         temp_directory directory("runtime_components_cooked");
+        const test_game game = {};
         const std::filesystem::path projectDir = directory.path() / "project";
         const std::filesystem::path outputDir = directory.path() / "out";
-        write_tiny_project(projectDir);
+        write_tiny_project(projectDir, game.name());
         export_tiny_project(projectDir, outputDir, false);
 
         // The game lists no component, so the one beside the build's runtime is not loaded.

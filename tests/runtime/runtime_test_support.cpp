@@ -1,14 +1,20 @@
 #include "runtime_test_support.h"
 
+#include "runtime_platform.h"
+
 #include "conjure/testing/doctest.h"
 
 #include "conjure/testing/test_environment.h"
 
+#include "conjure/core/hash.h"
 #include "conjure/core/json/value.h"
+#include "conjure/core/native_path.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/result.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/types.h"
+#include "conjure/core/uuid.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/application_desc.h"
@@ -29,6 +35,7 @@
 #include <algorithm>
 #include <format>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <system_error>
 #include <utility>
@@ -50,6 +57,18 @@ namespace runtime_test {
 
     namespace {
         constexpr f64 CHILD_TIMEOUT_SECONDS = 180.0;
+
+        std::string project_name(std::string_view prefix) {
+            if constexpr (CONJURE_DISTRIBUTION != 0) {
+                return std::format("{}-{}", prefix, core::uuid::generate().to_string());
+            }
+            return std::string(prefix);
+        }
+
+        bool plain_directory(const std::filesystem::path &path) {
+            const auto kind = core::vfs::native_kind_of(path);
+            return kind.has_value() && kind.value() == core::vfs::native_entry_kind::DIRECTORY;
+        }
 
         /// <summary>
         /// The headless configuration the authoring and exporting applications run with: null backends, every
@@ -133,6 +152,76 @@ namespace runtime_test {
         return path;
     }
 
+    test_game::test_game() :
+        test_game("runtime_tiny") {}
+
+    test_game::test_game(std::string_view prefix) :
+        mName(project_name(prefix)) {
+        if constexpr (CONJURE_DISTRIBUTION == 0) {
+            return;
+        }
+        const auto state = runtime::player_state_directory();
+        REQUIRE(state.is_absolute());
+        std::error_code error = {};
+        std::filesystem::create_directories(core::native_path(state.parent_path()), error);
+        REQUIRE_FALSE(error);
+        // Other cases can create either parent first. Never enter a link or claim either shared directory.
+        for (const auto &parent : {state, state / "games"}) {
+            (void) core::vfs::create_native_directory(parent);
+            REQUIRE(plain_directory(parent));
+        }
+        REQUIRE(game_file_stem(mName) == mName);
+        mFolder = state / "games" / std::format("{}-{:016x}", mName, core::hash::fnv1a64(mName));
+        mMarker = mFolder / core::uuid::generate().to_string();
+        // Only successful exclusive creation confers ownership. A failed constructor runs no destructor.
+        CONJURE_REQUIRE_OK(core::vfs::create_native_directory(mFolder));
+        const auto marked = core::vfs::create_native_directory(mMarker);
+        if (!marked.has_value()) {
+            std::filesystem::remove(core::native_path(mFolder), error);
+            CONJURE_REQUIRE_OK(marked);
+        }
+    }
+
+    test_game::~test_game() {
+        if (!mProgram.empty()) {
+            std::error_code error = {};
+            std::filesystem::remove(core::native_path(mProgram), error);
+            CHECK_MESSAGE(!error, "cannot remove the test player: " << error.message());
+        }
+        if (mFolder.empty()) {
+            return;
+        }
+        // If a directory was replaced, leave the replacement alone. Remove only the log, our marker,
+        // and the now-empty game directory. No recursive deletion in the user's state folder.
+        const auto games = mFolder.parent_path();
+        if (!plain_directory(games.parent_path()) || !plain_directory(games) ||
+            !plain_directory(mFolder) || !plain_directory(mMarker)) {
+            CHECK_MESSAGE(false, "the test's log directory changed: " << path_argument(mFolder));
+            return;
+        }
+        for (const auto &entry : {mFolder / "conjure_runtime.log", mMarker, mFolder}) {
+            std::error_code error = {};
+            std::filesystem::remove(core::native_path(entry), error);
+            CHECK_MESSAGE(!error, "cannot remove " << path_argument(entry) << ": " << error.message());
+        }
+    }
+
+    const std::filesystem::path &test_game::copy_runtime() {
+        // Before options and project.json are read the player uses argv[0]. Give it a unique leaf
+        // beside the same DLLs, runtime components, and shaders. Never replace an existing program.
+        const auto program = runtime_bin_dir() / (mName + (CONJURE_PLATFORM_WINDOWS ? ".exe" : ""));
+        std::error_code error = {};
+        const bool copied = std::filesystem::copy_file(
+          core::native_path(runtime_executable()),
+          core::native_path(program),
+          std::filesystem::copy_options::none,
+          error
+        );
+        REQUIRE_MESSAGE(copied, "cannot stage the test player: " << error.message());
+        mProgram = program;
+        return mProgram;
+    }
+
     core::process_result run_runtime(std::vector<std::string> arguments) {
         return run_runtime(std::move(arguments), runtime_executable());
     }
@@ -147,7 +236,12 @@ namespace runtime_test {
       std::vector<std::pair<std::string, std::string>> environment
     ) {
         core::process_desc desc = {};
-        desc.executable = path_argument(executable);
+        std::optional<test_game> fallback = {};
+        if (CONJURE_DISTRIBUTION != 0 && executable == runtime_executable()) {
+            desc.executable = path_argument(fallback.emplace("Runtime Test").copy_runtime());
+        } else {
+            desc.executable = path_argument(executable);
+        }
         desc.arguments = std::move(arguments);
         desc.environment = std::move(environment);
         desc.timeoutSeconds = CHILD_TIMEOUT_SECONDS;
@@ -199,8 +293,10 @@ namespace runtime_test {
         stream << text;
     }
 
-    std::string project_text(std::string_view startupScene, std::string_view extraJson) {
-        std::string text = "{\n  \"schema_version\": 1,\n  \"name\": \"runtime_tiny\",\n";
+    std::string project_text(std::string_view startupScene, std::string_view extraJson, std::string_view name) {
+        std::string text = "{\n  \"schema_version\": 1,\n  \"name\": \"";
+        text += name.empty() ? project_name("runtime_tiny") : std::string(name);
+        text += "\",\n";
         text += "  \"assets_root\": \"assets\",\n  \"startup_scene\": \"";
         text += startupScene;
         text += "\"";
@@ -212,8 +308,8 @@ namespace runtime_test {
         return text;
     }
 
-    void write_tiny_project(const std::filesystem::path &projectDir) {
-        write_file(projectDir / "project.json", project_text(START_SCENE));
+    void write_tiny_project(const std::filesystem::path &projectDir, std::string_view name) {
+        write_file(projectDir / "project.json", project_text(START_SCENE, {}, name));
         write_file(projectDir / "assets" / "data" / "notes.bytes", "gold:10;potion:2");
         author_start_scene(projectDir / "assets");
     }

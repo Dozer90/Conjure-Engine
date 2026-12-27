@@ -37,6 +37,39 @@ namespace runtime_test {
     [[nodiscard]] const std::filesystem::path &runtime_bin_dir();
 
     /// <summary>
+    /// A Distribution game owns its log directory until the case has finished checking the log.
+    /// Start a new one per case, also for runs which are expected to fail before startup.
+    /// </summary>
+    class test_game {
+        private:
+            std::string mName = {};
+            std::filesystem::path mFolder = {};
+            std::filesystem::path mMarker = {};
+            std::filesystem::path mProgram = {};
+
+        public:
+            test_game();
+            explicit test_game(std::string_view prefix);
+            ~test_game();
+
+            test_game(const test_game &) = delete;
+            test_game &operator=(const test_game &) = delete;
+
+        public:
+            /// <summary>
+            /// The project name and the stem the export must give its program.
+            /// </summary>
+            [[nodiscard]] const std::string &name() const noexcept {
+                return mName;
+            }
+
+            /// <summary>
+            /// Gives a build-tree launch its own name for failures before a project loads.
+            /// </summary>
+            [[nodiscard]] const std::filesystem::path &copy_runtime();
+    };
+
+    /// <summary>
     /// Runs the runtime with the arguments (UTF-8) and returns what it produced; a failure to spawn or a
     /// timeout fails the case. 'environment' adds to, or overrides, the variables the child inherits.
     /// </summary>
@@ -85,12 +118,16 @@ namespace runtime_test {
     /// <summary>
     /// A project.json with the given startup scene (empty = none) and optional extra members.
     /// </summary>
-    [[nodiscard]] std::string project_text(std::string_view startupScene, std::string_view extraJson = {});
+    [[nodiscard]] std::string project_text(
+      std::string_view startupScene,
+      std::string_view extraJson = {},
+      std::string_view name = {}
+    );
 
     /// <summary>
     /// The tiny development project: project.json, an authored startup scene and one data blob.
     /// </summary>
-    void write_tiny_project(const std::filesystem::path &projectDir);
+    void write_tiny_project(const std::filesystem::path &projectDir, std::string_view name = {});
 
     /// <summary>
     /// True when this build has the scripting module, so that conjure_runtime has a scripting subsystem and
