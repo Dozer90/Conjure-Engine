@@ -1034,10 +1034,13 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK(dialog.status().find("exported") != std::string::npos);
         const core::result<core::json::document> args = core::json::document::parse(*sent);
         CONJURE_REQUIRE_OK(args);
-        // The output directory and nothing else: project.export refuses a "config" member (INVALID_ARGS).
+        // The output directory, and no start check (#449): that one is for commands and scripts, until the dialog has
+        // a switch for it (#315). Nothing else: project.export refuses a "config" member (INVALID_ARGS).
         CHECK(args.value().root()["directory"].as_string() == output.generic_string());
         CHECK_FALSE(args.value().root().contains("config"));
-        CHECK(args.value().root().size() == 1);
+        CHECK(args.value().root()["checkStartup"].is_bool());
+        CHECK_FALSE(args.value().root()["checkStartup"].as_bool(true));
+        CHECK(args.value().root().size() == 2);
     }
 
     TEST_CASE("export_dialog - a failed export says so as a problem, in the error colour, until the next one starts") {
