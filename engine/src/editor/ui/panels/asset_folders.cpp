@@ -6,6 +6,7 @@
 
 #include "conjure/core/clock.h"
 #include "conjure/core/jobs/job_system.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/engine/project.h"
 
@@ -15,6 +16,7 @@
 #include <format>
 #include <mutex>
 #include <optional>
+#include <system_error>
 #include <utility>
 
 namespace conjure::editor::ui {
@@ -47,12 +49,14 @@ namespace conjure::editor::ui {
                 }
                 bool anyFiles = false;
                 for (const core::vfs::native_entry &entry : listed.value()) {
-                    if (entry.kind == core::vfs::native_entry_kind::REGULAR_FILE) {
+                    const bool linked = entry.kind == core::vfs::native_entry_kind::LINK;
+                    std::error_code error = {};
+                    if (entry.kind == core::vfs::native_entry_kind::REGULAR_FILE ||
+                        (linked && std::filesystem::is_regular_file(core::native_path(entry.path), error))) {
                         anyFiles = true;
                         continue;
                     }
-                    const bool link = entry.kind == core::vfs::native_entry_kind::LINK;
-                    if (!link && entry.kind != core::vfs::native_entry_kind::DIRECTORY) {
+                    if (!linked && entry.kind != core::vfs::native_entry_kind::DIRECTORY) {
                         continue;
                     }
                     const std::string name = support::utf8_from_path(entry.path.filename());
@@ -60,7 +64,7 @@ namespace conjure::editor::ui {
                         continue;
                     }
                     std::string path = relative.empty() ? name : std::format("{}/{}", relative, name);
-                    if (link) {
+                    if (linked) {
                         links.push_back(path);
                     } else {
                         pending.emplace_back(entry.path, path);
@@ -96,8 +100,8 @@ namespace conjure::editor::ui {
         return std::binary_search(mLinks.begin(), mLinks.end(), path);
     }
 
-    bool asset_folder_list::has_files(std::string_view path, u64 databaseRevision) const {
-        return mFilesRevision == databaseRevision && std::binary_search(mWithFiles.begin(), mWithFiles.end(), path);
+    bool asset_folder_list::has_files(std::string_view path, u64 sinceRevision) const {
+        return mFilesRevision >= sinceRevision && std::binary_search(mWithFiles.begin(), mWithFiles.end(), path);
     }
 
     void asset_folder_list::removed(std::string_view path, u64 revision) {
@@ -117,7 +121,8 @@ namespace conjure::editor::ui {
         const u64 revision = context.asset_folder_revision();
         const u64 generation = context.scene_generation();
         const engine::project *project = context.project();
-        bool due = !mStarted || revision != mPassRevision || now - mPassStart >= FOLDER_PASS_SECONDS;
+        bool due = !mStarted || revision != mPassRevision || databaseRevision != mRequestedRevision ||
+          now - mPassStart >= FOLDER_PASS_SECONDS;
         // Opening a project moves the scene's generation on, so the path is not made on every draw.
         if (due || generation != mSceneGeneration) {
             mSceneGeneration = generation;
@@ -131,6 +136,7 @@ namespace conjure::editor::ui {
                 mLinks.clear();
                 mWithFiles.clear();
                 mStarted = false;
+                mListed = false;
                 due = true;
             }
         }
@@ -142,6 +148,7 @@ namespace conjure::editor::ui {
                 mLinks = std::move(mPass->links);
                 mWithFiles = std::move(mPass->withFiles);
                 mFilesRevision = mPass->databaseRevision;
+                mListed = true;
                 mPass->found.reset();
             }
         }
@@ -150,6 +157,7 @@ namespace conjure::editor::ui {
             return changed;
         }
         mStarted = true;
+        mRequestedRevision = databaseRevision;
         mPassStart = now;
         mPassRevision = revision;
         mPass->running.store(true, std::memory_order_release);

@@ -603,8 +603,9 @@ namespace conjure::editor::ui {
         if (!shell.begin_content()) {
             return;
         }
-        const bool otherFiles = mRows.empty() && mFilter.empty() && mDiskFolders->has_files(mFolder, mBuiltRevision);
-        if (mRows.empty() && mFilter.empty() && mFolders.size() == 1 && !otherFiles) {
+        const bool awaitingList = mRows.empty() && mFilter.empty() && !mDiskFolders->listed();
+        const bool otherFiles = mRows.empty() && mFilter.empty() && mDiskFolders->has_files(mFolder, mFilesSince);
+        if (mRows.empty() && mFilter.empty() && mFolders.size() == 1 && !otherFiles && !awaitingList) {
             const kit::empty_state_props props = {.text = "No assets yet: import a file to add one"};
             (void) kit::empty_state(NO_ASSETS_KEY, props);
             return;
@@ -615,6 +616,9 @@ namespace conjure::editor::ui {
             draw_folders(context, split.first_width(), deletePressed);
         }
         split.second();
+        if (awaitingList) {
+            return;
+        }
         if (otherFiles) {
             const kit::empty_state_props props = {
               .text = "Folder has no assets, but is not empty",
@@ -739,6 +743,12 @@ namespace conjure::editor::ui {
                 return;
             }
         }
+        if (mBuiltDatabase != &database || mBuiltScene != scene || mBuiltFolder != mFolder) {
+            mFilesSince = 0;
+        } else if (mBuiltRevision != revision && mBuiltFilter.empty() && !mRows.empty() && !mRows.back().folder) {
+            // The last listing includes the asset which may have just gone. Keep other folders' answers intact.
+            mFilesSince = revision;
+        }
         mRowsBuilt = true;
         if (mBuiltDatabase != &database) {
             mTreeSelection.reset();
@@ -756,7 +766,10 @@ namespace conjure::editor::ui {
         std::unordered_set<std::string_view> there = {};        // the paths of the assets whose files are there
         for (usize index = 0; index < records.size(); ++index) {
             const assets::asset_record &record = records[index];
-            if (record.is_sub_asset() || record.status == assets::asset_record_status::NO_IMPORTER) {
+            const bool unknown = record.importerId.empty() &&
+              (record.status == assets::asset_record_status::NO_IMPORTER ||
+               record.status == assets::asset_record_status::MISSING_SOURCE);
+            if (record.is_sub_asset() || unknown) {
                 continue;
             }
             // Only the project's own assets are listed: the engine's content (its read-only mount) is not the game

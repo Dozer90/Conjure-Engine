@@ -272,6 +272,7 @@ namespace conjure::editor::ui {
             // What mRows was built from: the next draw builds them again only when one of these differs.
             const assets::asset_database *mBuiltDatabase = nullptr;
             u64 mBuiltRevision = 0;                     // asset_database::revision()
+            u64 mFilesSince = 0;                        // discard hints predating the last asset leaving this folder
             u64 mBuiltTypes = 0;                        // the registered asset types' key
             u64 mBuiltScene = 0;                        // editor_context::scene_generation()
             f64 mBuiltAt = 0.0;                         // when, by the clock of the imports

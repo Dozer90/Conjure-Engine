@@ -1317,6 +1317,97 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(dry.root()["fileCount"].as_u64(0) == 1);
     }
 
+    TEST_CASE("asset_browser_panel - #495 unknown files stay hidden beside assets and after removal") {
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto assetsPath = editor.project_directory() / "assets";
+        const auto note = assetsPath / "notes.txt";
+        REQUIRE(write_bytes(note, {std::byte{1}}));
+        auto unknown = database.add_file("assets://notes.txt");
+        CONJURE_REQUIRE_OK(unknown);
+        (void) editor_test::write_tiny_png(assetsPath / "wall.png");
+        auto image = database.add_file("assets://wall.png");
+        CONJURE_REQUIRE_OK(image);
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        REQUIRE(listed_row("wall.png").has_value());
+        CHECK_FALSE(listed_row("notes.txt").has_value());
+        CHECK(record().find(asset_browser_panel::EMPTY_FOLDER_KEY) == nullptr);
+        SUBCASE("a deleted stray is still a stray") {
+            REQUIRE(std::filesystem::remove(note));
+            CONJURE_REQUIRE_OK(database.mark_source_missing(unknown.value()));
+            frames(scope, panel, editor, 2);
+            CHECK_FALSE(listed_row("notes.txt").has_value());
+            CHECK(listed_row("wall.png").has_value());
+        }
+        SUBCASE("a named but unavailable importer keeps the asset visible") {
+            auto meta = database.read_meta(image.value());
+            CONJURE_REQUIRE_OK(meta);
+            meta.value().importerId = "absent.plugin";
+            CONJURE_REQUIRE_OK(database.write_meta(image.value(), meta.value()));
+            frames(scope, panel, editor, 2);
+            const auto index = listed_row("wall.png");
+            REQUIRE(index.has_value());
+            CHECK(record().text_of(items_of(kit::widget_kind::TABLE_ROW)[*index]).ends_with("No importer"));
+            CHECK_FALSE(listed_row("notes.txt").has_value());
+        }
+    }
+
+    TEST_CASE("asset_browser_panel - #495 an unrelated import keeps the last listing until the next one lands") {
+        editor_test::headless_editor editor = {};
+        const auto assetsPath = editor.project_directory() / "assets";
+        REQUIRE(write_bytes(assetsPath / "Notes/private.txt", {std::byte{1}}));
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        {
+            const held_workers held(editor);
+            draw_frame(scope, panel, editor);
+            CHECK(record().find(asset_browser_panel::NO_ASSETS_KEY) == nullptr);
+            CHECK(record().find(asset_browser_panel::EMPTY_FOLDER_KEY) == nullptr);
+        }
+        REQUIRE(tree_comes_to(editor, panel, scope, {"assets", "Notes", "prefabs", "scenes"}));
+        open_folder(editor, panel, scope, "Notes");
+        REQUIRE(record().find("action") != nullptr);
+        (void) editor_test::write_tiny_png(assetsPath / "brick.png");
+        const held_workers held(editor);
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        CONJURE_REQUIRE_OK(database.add_file("assets://brick.png"));
+        frames(scope, panel, editor, 3);
+        const auto &empty = CONJURE_REQUIRE_NOT_NULL(record().find(asset_browser_panel::EMPTY_FOLDER_KEY));
+        CHECK(record().text_of(empty) == "Folder has no assets, but is not empty");
+        CHECK(record().find("action") != nullptr);
+    }
+
+    TEST_CASE("asset_browser_panel - #495 a linked unknown file is neither a folder nor an asset") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory();
+        const auto target = root / "other.txt";
+        REQUIRE(write_bytes(target, {std::byte{1}}));
+        const auto note = root / "assets/Notes/shortcut.txt";
+        REQUIRE(std::filesystem::create_directories(note.parent_path()));
+        std::error_code error = {};
+        std::filesystem::create_symlink(target, note, error);
+        if (error && CONJURE_PLATFORM_WINDOWS != 0) {
+            MESSAGE("A file symlink requires Windows developer mode or privilege.");
+            return;
+        }
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        REQUIRE_FALSE(error);
+        CONJURE_REQUIRE_OK(database.add_file("assets://Notes/shortcut.txt"));
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        REQUIRE(tree_comes_to(editor, panel, scope, {"assets", "Notes", "prefabs", "scenes"}));
+        open_folder(editor, panel, scope, "Notes");
+        CHECK_FALSE(listed_row("shortcut.txt").has_value());
+        CHECK(tree_names() == std::vector<std::string>{"assets", "Notes", "prefabs", "scenes"});
+        const auto &empty = CONJURE_REQUIRE_NOT_NULL(record().find(asset_browser_panel::EMPTY_FOLDER_KEY));
+        CHECK(record().text_of(empty) == "Folder has no assets, but is not empty");
+    }
+
     TEST_CASE("asset_browser_panel - a project with folders and no asset yet shows them") {
         editor_test::headless_editor editor = {};
         std::filesystem::create_directories(editor.project_directory() / "assets" / "art" / "ui");
