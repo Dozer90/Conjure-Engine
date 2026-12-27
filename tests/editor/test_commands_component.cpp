@@ -1031,6 +1031,7 @@ TEST_SUITE("editor/commands_component") {
         for (const auto type : {"mesh_collider", "convex_collider"}) {
             CAPTURE(type);
             const auto before = context.undo().size();
+            const editor_test::info_log_scope infoLogging = {};
             testing::log_capture logs = {};
             const auto added = editor.ok("component.add", core::json::object({{"entity", guid}, {"type", type}}));
             CHECK(added.root()["value"]["mesh"].is_null());
