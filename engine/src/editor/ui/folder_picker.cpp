@@ -12,6 +12,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
+#include "conjure/core/vfs/path_utils.h"
 #include "conjure/engine/project.h"
 
 #include <algorithm>
@@ -270,17 +271,23 @@ namespace conjure::editor::ui::support {
         [[nodiscard]] std::string name_problem(
           editor_context &context, std::string_view folder, std::string_view name, new_item item
         ) {
-            if (item == new_item::SCRIPT) {
-                name = core::str::trim(name);
-            }
-            if (core::str::trim(name).empty()) {
+            // Trim the candidate, leaving the space after a word in the live edit buffer.
+            name = item == new_item::SCRIPT ? core::str::trim(name) : core::str::trim(name, " ");
+            if (name.empty()) {
                 return item == new_item::SCRIPT ? "Enter a name for the script." : "Enter a name.";
+            }
+            if (name.find_first_of(R"(/\:*?"<>|)") != std::string_view::npos) {
+                return R"(A name can't contain / \ : * ? " < > |)";
+            }
+            // A plain identifier can fail the portable filename check only as a Windows device.
+            const auto stem = core::str::trim(name.substr(0, name.find('.')), " ");
+            if (core::str::is_valid_identifier(stem) && !core::vfs::path_utils::is_portable_name(stem)) {
+                return "Windows reserves this name. Choose another name.";
             }
             if (item == new_item::SCRIPT && !core::str::is_valid_identifier(name)) {
                 return "Use a C# class name: letters, digits and underscores, not starting with a digit.";
             }
-            if (name.find('/') != std::string_view::npos || name != core::str::trim(name) ||
-                !moving::valid_name(name)) {
+            if (!moving::valid_name(name)) {
                 return "Use a single valid name without a path.";
             }
             const std::string_view suffix = ending(item);
@@ -290,8 +297,13 @@ namespace conjure::editor::ui::support {
             const std::string file = under(folder, name) + std::string(suffix);
             const auto path = context.project()->assets_directory() / path_from_utf8(file);
             if (!missing(path)) {
-                return item == new_item::FOLDER ? "There is already a folder with this name" :
-                  std::format("'{}' already exists", file);
+                switch (item) {
+                    case new_item::FOLDER: return "There is already a folder with this name";
+                    case new_item::MATERIAL: return "There is already a material with this name";
+                    case new_item::SCRIPT: return "There is already a script with this name";
+                    case new_item::PREFAB: return "There is already a prefab with this name";
+                    case new_item::SCENE: return "There is already a scene with this name";
+                }
             }
             const auto *database = context.asset_database();
             if (item == new_item::SCRIPT) {
@@ -304,7 +316,7 @@ namespace conjure::editor::ui::support {
             } else if (item == new_item::MATERIAL || item == new_item::PREFAB) {
                 if ((database != nullptr && database->find_by_path("assets://" + file).has_value()) ||
                     !missing(context.project()->assets_directory() / path_from_utf8(file + ".meta"))) {
-                    return "An asset with this name already exists.";
+                    return "There is already an asset with this name";
                 }
             }
             return {};
@@ -352,7 +364,7 @@ namespace conjure::editor::ui::support {
             const kit::disabled_scope disabled(!reason.empty());
             if ((kit::button("make", {.label = "Create", .look = kit::button_look::PRIMARY}) || edit.submitted) &&
                 reason.empty()) {
-                const auto path = under(mCursor, mNewName);
+                const auto path = under(mCursor, core::str::trim(mNewName, " "));
                 const auto created = run_status(context, "asset.create_folder", core::json::object({{"path", path}}));
                 if (succeeded(created, mNewError)) {
                     mPath = path;

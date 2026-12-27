@@ -4179,6 +4179,140 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(std::filesystem::is_empty(assets / "moved"));
     }
 
+    TEST_CASE("editor_workspace - a material keeps the next word separate and trims the finished name") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "Assets", "Create > Material...");
+        type_into_dialog(editor, workspace, scope, "new_material", "path", "  Red ", false);
+        CHECK(workspace.dialog_problem().empty());
+        CHECK(dialog_button_enabled("new_material", "confirm"));
+
+        ImGui::GetIO().AddInputCharactersUTF8("Stone  ");
+        draw_frame(editor, workspace, scope);
+        CHECK(workspace.dialog_problem().empty());
+        press_enter(editor, workspace, scope);
+        REQUIRE_FALSE(popup_open(editor, workspace, scope, "new_material"));
+        REQUIRE(std::filesystem::is_regular_file(editor.project_directory() / "assets" / "Red Stone.cmat"));
+
+        click_menu(editor, workspace, scope, "Assets", "Create > Material...");
+        type_into_dialog(editor, workspace, scope, "new_material", "path", " Red Stone ", false);
+        CHECK(workspace.dialog_problem() == "There is already a material with this name");
+        CHECK_FALSE(dialog_button_enabled("new_material", "confirm"));
+    }
+
+    TEST_CASE("editor_workspace - an asset sidecar reserves the trimmed name without showing a path") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        editor_test::write_file_with_folders(editor.project_directory() / "assets" / "Clay.cmat.meta", "{}");
+        click_menu(editor, workspace, scope, "Assets", "Create > Material...");
+        type_into_dialog(editor, workspace, scope, "new_material", "path", "  Clay  ", false);
+        CHECK(workspace.dialog_problem() == "There is already an asset with this name");
+        CHECK_FALSE(dialog_button_enabled("new_material", "confirm"));
+    }
+
+    TEST_CASE("editor_workspace - Location and Create Folder use the same trimmed names they check") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "Assets", "Create > Folder...");
+        make_location(editor, workspace, scope, "new_folder", "  Art Pack  ");
+        CHECK(find_text(kit::widget_kind::DROPDOWN, "assets / Art Pack") != nullptr);
+        type_into_dialog(editor, workspace, scope, "new_folder", "path", "  Blue Rock  ", true);
+        CHECK(std::filesystem::is_directory(editor.project_directory() / "assets" / "Art Pack" / "Blue Rock"));
+    }
+
+    TEST_CASE("editor_workspace - Save Scene As and Create Prefab discard outside spaces on submission") {
+        editor_test::headless_editor editor = {};
+        const auto crate = editor.create_entity("Crate");
+        const auto barrel = editor.create_entity("Barrel");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        workspace.request_save_scene_as(editor.context());
+        REQUIRE(popup_open(editor, workspace, scope, "save_scene_as"));
+        type_into_dialog(editor, workspace, scope, "save_scene_as", "path", "  Summer Day  ", true);
+        CHECK(workspace.save_as_path() == "scenes/Summer Day");
+        CHECK(editor.context().scene_path() == "assets://scenes/Summer Day.scene.json");
+        workspace.request_save_scene_as(editor.context());
+        REQUIRE(popup_open(editor, workspace, scope, "save_scene_as"));
+        type_into_dialog(editor, workspace, scope, "save_scene_as", "path", " Summer Day ", false);
+        CHECK(workspace.save_as_error() == "There is already a scene with this name");
+        CHECK_FALSE(dialog_button_enabled("save_scene_as", "confirm"));
+        click_dialog_button(editor, workspace, scope, "save_scene_as", "cancel");
+
+        select_only(editor, crate);
+        click_menu(editor, workspace, scope, "Entity", "Create prefab...");
+        type_into_dialog(editor, workspace, scope, "create_prefab", "path", "  Wood Crate  ", true);
+        REQUIRE(editor.context().dispatcher().pending_count() == 1);
+        pump_answer(editor, workspace, scope);
+        const auto folder = editor.project_directory() / "assets" / "prefabs";
+        CHECK(std::filesystem::is_regular_file(folder / "Wood Crate.prefab.json"));
+        CHECK(is_prefab_instance(editor, crate));
+
+        select_only(editor, barrel);
+        click_menu(editor, workspace, scope, "Entity", "Create prefab...");
+        type_into_dialog(editor, workspace, scope, "create_prefab", "path", " Wood Crate ", false);
+        CHECK(workspace.dialog_problem() == "There is already a prefab with this name");
+        CHECK_FALSE(dialog_button_enabled("create_prefab", "confirm"));
+    }
+
+    TEST_CASE("editor_workspace - New Script diagnoses a bad name before checking the class spelling") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        const auto script = editor.project_directory() / "assets" / "scripts" / "Mover.cs";
+        editor_test::write_file_with_folders(script, "// original");
+        click_menu(editor, workspace, scope, "Assets", "Create > Script...");
+        type_into_dialog(editor, workspace, scope, "new_script", "name", "Move/Up", false);
+        CHECK(workspace.dialog_problem() == R"(A name can't contain / \ : * ? " < > |)");
+        type_into_dialog(editor, workspace, scope, "new_script", "name", " Mover ", true);
+        CHECK(workspace.dialog_problem() == "There is already a script with this name");
+        CHECK_FALSE(dialog_button_enabled("new_script", "confirm"));
+        CHECK(editor_test::read_text_file(script) == "// original");
+    }
+
+    TEST_CASE("editor_workspace - a name explains forbidden characters and reserved Windows devices") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "Assets", "Create > Folder...");
+        for (const char character : std::string_view(R"(/\:*?"<>|)")) {
+            CAPTURE(character);
+            const auto name = std::string("A") + character + "B";
+            type_into_dialog(editor, workspace, scope, "new_folder", "path", name.c_str(), false);
+            CHECK(workspace.dialog_problem() == R"(A name can't contain / \ : * ? " < > |)");
+            CHECK_FALSE(dialog_button_enabled("new_folder", "confirm"));
+        }
+        for (const auto *name : {" cOn ", "Lpt3.txt", "AUX .old"}) {
+            CAPTURE(name);
+            type_into_dialog(editor, workspace, scope, "new_folder", "path", name, false);
+            CHECK(workspace.dialog_problem() == "Windows reserves this name. Choose another name.");
+            CHECK_FALSE(dialog_button_enabled("new_folder", "confirm"));
+        }
+        type_into_dialog(editor, workspace, scope, "new_folder", "path", "Control", false);
+        CHECK(workspace.dialog_problem().empty());
+        CHECK(dialog_button_enabled("new_folder", "confirm"));
+    }
+
     TEST_CASE("editor_workspace - a live name rejects paths and collisions before Create") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("asset.create_folder", core::json::object({{"path", "taken"}}));
@@ -4215,7 +4349,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         workspace.request_save_scene_as(editor.context());
         REQUIRE(popup_open(editor, workspace, scope, "save_scene_as"));
         CHECK_FALSE(dialog_button_enabled("save_scene_as", "confirm"));
-        CHECK(workspace.save_as_error().find("already exists") != std::string::npos);
+        CHECK(workspace.save_as_error() == "There is already a scene with this name");
         pick_location(editor, workspace, scope, "save_scene_as", "assets");
         CHECK(dialog_button_enabled("save_scene_as", "confirm"));
         type_into_dialog(editor, workspace, scope, "save_scene_as", "path", "copy", true);
@@ -8369,7 +8503,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         click_menu(editor, workspace, scope, "Assets", "Create > Script...");
         type_into_dialog(editor, workspace, scope, SCRIPT_DIALOG, "name", "Mover", true);
         CHECK(popup_open(editor, workspace, scope, SCRIPT_DIALOG));
-        CHECK(workspace.dialog_problem().find("already exists") != std::string::npos);
+        CHECK(workspace.dialog_problem() == "There is already a script with this name");
         click_dialog_button(editor, workspace, scope, SCRIPT_DIALOG, "cancel");
         CHECK_FALSE(popup_open(editor, workspace, scope, SCRIPT_DIALOG));
 
@@ -10210,7 +10344,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         };
         const std::array<refusal, 2> refusals = {{
             {"   ", "Enter a name."},
-            {"../x", "Use a single valid name without a path."},
+            {"../x", R"(A name can't contain / \ : * ? " < > |)"},
         }};
         for (const refusal &refused : refusals) {
             const std::string_view typed = refused.typed;
@@ -10243,7 +10377,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
         type_into_dialog(editor, workspace, scope, PREFAB_DIALOG, "path", "Crate", true);
         CHECK(popup_open(editor, workspace, scope, PREFAB_DIALOG));
-        CHECK(workspace.dialog_problem().find("already exists") != std::string::npos);
+        CHECK(workspace.dialog_problem() == "There is already a prefab with this name");
         CHECK_FALSE(dialog_button_enabled(PREFAB_DIALOG, "confirm"));
         CHECK_FALSE(is_prefab_instance(editor, barrel));
         click_dialog_button(editor, workspace, scope, PREFAB_DIALOG, "cancel");

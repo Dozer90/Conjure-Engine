@@ -943,8 +943,9 @@ namespace conjure::editor::ui {
         const bool valid = mSaveLocation->named(
           context, dialog, open_assets_folder(context), support::new_item::SCENE, mSaveName, mSaveAsError
         );
-        if (previous != mSaveName || mSaveLocation->chosen()) {
-            mSaveAsPath = mSaveLocation->child(mSaveName);
+        const auto trimmed = core::str::trim(mSaveName, " ");
+        if (previous != mSaveName || mSaveLocation->chosen() || trimmed != mSaveName) {
+            mSaveAsPath = mSaveLocation->child(trimmed);
         }
         switch (dialog.buttons({.confirm = "Save", .cancel = "Cancel", .confirmEnabled = valid})) {
             case kit::dialog_choice::CONFIRM:
@@ -1672,7 +1673,8 @@ namespace conjure::editor::ui {
                     break;
                 }
                 const std::string_view command = folder ? "asset.create_folder" : "asset.create_material";
-                const std::string target = spelled_asset_path(context, mLocation->child(mDialogField));
+                const auto name = core::str::trim(mDialogField, " ");
+                const std::string target = spelled_asset_path(context, mLocation->child(name));
                 core::json::document args = core::json::object({{"path", std::string_view(target)}});
                 const core::result<void> created = support::run_status(context, command, std::move(args));
                 close = support::succeeded(created, mDialogProblem);

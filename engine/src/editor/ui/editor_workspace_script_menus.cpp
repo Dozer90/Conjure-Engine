@@ -1063,7 +1063,7 @@ namespace conjure::editor::ui {
         if (choice != kit::dialog_choice::CONFIRM || waiting) {
             return choice == kit::dialog_choice::CANCEL;
         }
-        const auto path = mLocation->child(mDialogField);
+        const auto path = mLocation->child(core::str::trim(mDialogField, " "));
         if (!entity_exists(context, mDialogEntity)) {
             mDialogProblem = ENTITY_GONE;
             return false;
