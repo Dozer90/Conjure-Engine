@@ -108,27 +108,25 @@ TEST_SUITE("editor/commands_project_trust") {
             CHECK_FALSE(std::filesystem::exists(store));
         }
         SUBCASE("a trust store: remembered, and the entry says the editor itself answered") {
-            if (!use_trust_store(editor, store)) {
-                return;
+            if (use_trust_store(editor, store)) {
+                const core::json::document trusted = editor.ok("project.trust", path_args(other));
+                CHECK(trusted.root()["state"].as_string() == "remembered");
+                CHECK(trusted.root()["remembered"].as_bool());
+                const std::vector<trusted_project> remembered = editor.application().trust().remembered();
+                REQUIRE(remembered.size() == 1);
+                CHECK(remembered.front().path == editor_test::project_key_of(other));
+                CHECK(remembered.front().origin == "editor");
             }
-            const core::json::document trusted = editor.ok("project.trust", path_args(other));
-            CHECK(trusted.root()["state"].as_string() == "remembered");
-            CHECK(trusted.root()["remembered"].as_bool());
-            const std::vector<trusted_project> remembered = editor.application().trust().remembered();
-            REQUIRE(remembered.size() == 1);
-            CHECK(remembered.front().path == editor_test::project_key_of(other));
-            CHECK(remembered.front().origin == "editor");
         }
         SUBCASE("a trust store and remember false: the session") {
-            if (!use_trust_store(editor, store)) {
-                return;
+            if (use_trust_store(editor, store)) {
+                core::json::document args = path_args(other);
+                args.set("remember", false);
+                const core::json::document trusted = editor.ok("project.trust", std::move(args));
+                CHECK(trusted.root()["state"].as_string() == "session");
+                CHECK_FALSE(trusted.root()["remembered"].as_bool(true));
+                CHECK(editor.application().trust().remembered().empty());
             }
-            core::json::document args = path_args(other);
-            args.set("remember", false);
-            const core::json::document trusted = editor.ok("project.trust", std::move(args));
-            CHECK(trusted.root()["state"].as_string() == "session");
-            CHECK_FALSE(trusted.root()["remembered"].as_bool(true));
-            CHECK(editor.application().trust().remembered().empty());
         }
         SUBCASE("a protocol client: the entry names its transport") {
             if (!use_trust_store(editor, store)) {

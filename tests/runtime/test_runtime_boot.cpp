@@ -849,21 +849,21 @@ TEST_SUITE("runtime/runtime_boot") {
                   "the .NET host of this machine found a runtime although DOTNET_ROOT names an empty directory; "
                   "the start without a runtime could not be exercised here"
                 );
-                return;
-            }
-            CHECK(contains(result.standardError, RUNTIME_PREFIX));
-            CHECK(contains(result.standardError, "initialisation failed"));
-            CHECK_FALSE(contains(output, "shutting down after"));
+            } else {
+                CHECK(contains(result.standardError, RUNTIME_PREFIX));
+                CHECK(contains(result.standardError, "initialisation failed"));
+                CHECK_FALSE(contains(output, "shutting down after"));
 
-            // The same machine still boots the project headless without the flag.
-            const core::process_result plain = run_runtime(
-              {"--project", project, "--headless", "--frames", "5"},
-              runtime_executable(),
-              dotnet_root_environment(emptyRoot)
-            );
-            INFO(all_output(plain));
-            CHECK(plain.exitCode == static_cast<i32>(exit_code::OK));
-            CHECK(contains(all_output(plain), "shutting down after 5 frame(s)"));
+                // The same machine still boots the project headless without the flag.
+                const core::process_result plain = run_runtime(
+                  {"--project", project, "--headless", "--frames", "5"},
+                  runtime_executable(),
+                  dotnet_root_environment(emptyRoot)
+                );
+                INFO(all_output(plain));
+                CHECK(plain.exitCode == static_cast<i32>(exit_code::OK));
+                CHECK(contains(all_output(plain), "shutting down after 5 frame(s)"));
+            }
         }
         SUBCASE("--scripting with --no-scripting is a bad argument") {
             const core::process_result result =

@@ -480,14 +480,15 @@ TEST_SUITE("modules/module_shadow_copy") {
             const std::string linkFailure = conjure::testing::link_folder(outside.path() / "target", link);
             if (!linkFailure.empty()) {
                 MESSAGE("cannot link a folder here (" << linkFailure << "): the subcase did not run");
-                return;
+            } else {
+                const shared_host host(shadow_desc(cache.path()));
+                CHECK(is_absent(link));
+                CHECK(
+                  read_bytes(outside.path() / "target" / "module_alpha" / "1" / "stale.txt") == "outside the cache"
+                );
+                CHECK(std::filesystem::is_regular_file(outside.path() / "target" / LOCK_FILE_NAME));
+                CHECK(logs.count(log_level::WARN) == 0);
             }
-
-            const shared_host host(shadow_desc(cache.path()));
-            CHECK(is_absent(link));
-            CHECK(read_bytes(outside.path() / "target" / "module_alpha" / "1" / "stale.txt") == "outside the cache");
-            CHECK(std::filesystem::is_regular_file(outside.path() / "target" / LOCK_FILE_NAME));
-            CHECK(logs.count(log_level::WARN) == 0);
         }
 
         SUBCASE("an instance folder whose lock file is a symbolic link") {

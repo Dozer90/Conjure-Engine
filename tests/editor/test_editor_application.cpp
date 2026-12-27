@@ -1268,17 +1268,16 @@ TEST_SUITE("editor/editor_application") {
             CHECK(trust.state_of(project) == trust_state::SESSION);
         }
         SUBCASE("a remembered answer: the project is in the description and nothing is asked") {
-            if (!editor_test::owner_only_files_available(directory.path())) {
-                return;
+            if (editor_test::owner_only_files_available(directory.path())) {
+                trust.set_store_file(directory.file("state/trusted_projects.json"));
+                CONJURE_REQUIRE_OK(trust.trust(project, true, "test"));
+                REQUIRE(trust.state_of(project) == trust_state::REMEMBERED);
+                const core::result<startup_plan> plan = editor_application::plan_startup(options, trust);
+                CONJURE_REQUIRE_OK(plan);
+                REQUIRE(plan.value().desc.project.has_value());
+                CHECK(plan.value().desc.project->description().name == "downloaded");
+                CHECK(plan.value().unanswered.empty());
             }
-            trust.set_store_file(directory.file("state/trusted_projects.json"));
-            CONJURE_REQUIRE_OK(trust.trust(project, true, "test"));
-            REQUIRE(trust.state_of(project) == trust_state::REMEMBERED);
-            const core::result<startup_plan> plan = editor_application::plan_startup(options, trust);
-            CONJURE_REQUIRE_OK(plan);
-            REQUIRE(plan.value().desc.project.has_value());
-            CHECK(plan.value().desc.project->description().name == "downloaded");
-            CHECK(plan.value().unanswered.empty());
         }
         SUBCASE("headless, nobody to ask: refused, and nothing is left out to ask about") {
             options.headless = true;

@@ -4599,56 +4599,50 @@ TEST_SUITE("editor/commands_script") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path scripts = scripts_folder(editor);
         const std::filesystem::path file = scripts / "Mover.cs";
+        // Release the file before retrying the step. If the block is unavailable, let doctest reach the siblings.
+        const auto checkBlockedStep = [&](std::string_view command) {
+            const editor_test::replace_blocker blocker(file);
+            if (!blocker.active()) {
+                return false;
+            }
+            editor_test::check_step_stays(editor, command);
+            return true;
+        };
         SUBCASE("script.write") {
             (void) editor.ok("script.write", editor_test::script_write_args("Mover.cs", "// first\n"));
             (void) editor.ok("script.write", editor_test::script_write_args("Mover.cs", "// second\n"));
-            {
-                const editor_test::replace_blocker blocker(file);
-                if (!blocker.active()) {
-                    return;
+            if (checkBlockedStep("history.undo")) {
+                CHECK(editor_test::read_text_file(file) == "// second\n");
+                (void) editor.ok("history.undo");
+                CHECK(editor_test::read_text_file(file) == "// first\n");
+                {
+                    const editor_test::replace_blocker blocker(file);
+                    editor_test::check_step_stays(editor, "history.redo");
                 }
-                editor_test::check_step_stays(editor, "history.undo");
+                CHECK(editor_test::read_text_file(file) == "// first\n");
+                (void) editor.ok("history.redo");
+                CHECK(editor_test::read_text_file(file) == "// second\n");
             }
-            CHECK(editor_test::read_text_file(file) == "// second\n");
-            (void) editor.ok("history.undo");
-            CHECK(editor_test::read_text_file(file) == "// first\n");
-            {
-                const editor_test::replace_blocker blocker(file);
-                editor_test::check_step_stays(editor, "history.redo");
-            }
-            CHECK(editor_test::read_text_file(file) == "// first\n");
-            (void) editor.ok("history.redo");
-            CHECK(editor_test::read_text_file(file) == "// second\n");
         }
         SUBCASE("script.create") {
             (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
             const std::string source = editor_test::read_text_file(file);
-            {
-                const editor_test::replace_blocker blocker(file);
-                if (!blocker.active()) {
-                    return;
-                }
-                editor_test::check_step_stays(editor, "history.undo");
+            if (checkBlockedStep("history.undo")) {
+                CHECK(editor_test::read_text_file(file) == source);
+                CHECK(std::filesystem::exists(game_project(editor)));
+                (void) editor.ok("history.undo");
+                CHECK(tree_entries(scripts).empty());
             }
-            CHECK(editor_test::read_text_file(file) == source);
-            CHECK(std::filesystem::exists(game_project(editor)));
-            (void) editor.ok("history.undo");
-            CHECK(tree_entries(scripts).empty());
         }
         SUBCASE("script.delete") {
             write_file(file, "// mover\n");
             (void) editor.ok("script.delete", core::json::object({{"path", "Mover.cs"}}));
             (void) editor.ok("history.undo");
-            {
-                const editor_test::replace_blocker blocker(file);
-                if (!blocker.active()) {
-                    return;
-                }
-                editor_test::check_step_stays(editor, "history.redo");
+            if (checkBlockedStep("history.redo")) {
+                CHECK(editor_test::read_text_file(file) == "// mover\n");
+                (void) editor.ok("history.redo");
+                CHECK_FALSE(std::filesystem::exists(file));
             }
-            CHECK(editor_test::read_text_file(file) == "// mover\n");
-            (void) editor.ok("history.redo");
-            CHECK_FALSE(std::filesystem::exists(file));
         }
         SUBCASE("a script that has to be made anew") {
             const std::filesystem::path folder = scripts / "Sub";

@@ -1313,6 +1313,7 @@ TEST_SUITE("core/native_file_system") {
         native_file_system fileSystem(directory.path());
         std::vector<std::string> expected = {"save.bin"};
         result<void> refused = result<void>::success();
+        bool supported = true;
 
         SUBCASE("write_file_atomic") {
             refused = fileSystem.write_file_atomic("save.bin", to_bytes("replaced"));
@@ -1321,10 +1322,10 @@ TEST_SUITE("core/native_file_system") {
             refused = write_native_file_atomic(target, to_bytes("replaced"));
         }
         SUBCASE("write_private_file") {
-            if (!private_files_supported(directory.path())) {
-                return;
+            supported = private_files_supported(directory.path());
+            if (supported) {
+                refused = write_private_file(target, to_bytes("replaced"));
             }
-            refused = write_private_file(target, to_bytes("replaced"));
         }
         SUBCASE("rename over it") {
             directory.write_file("source.bin", "the moving contents");
@@ -1333,6 +1334,9 @@ TEST_SUITE("core/native_file_system") {
             CHECK(read_native(directory.path() / "source.bin") == "the moving contents");
         }
 
+        if (!supported) {
+            return;
+        }
         CONJURE_CHECK_ERROR(refused, error_code::IO_FAILURE);
         if (!refused.has_value()) {
             CHECK(refused.get_error().message().find("read-only") != std::string::npos);

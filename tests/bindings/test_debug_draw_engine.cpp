@@ -221,35 +221,33 @@ TEST_SUITE("bindings/debug_draw_engine") {
         SUBCASE("with a camera, both are drawn for the frame they were drawn in") {
             headless_engine engine(draw_options());
             const renderer::debug_draw *drawer = running_drawer(engine);
-            if (drawer == nullptr) {
-                return;
+            if (drawer != nullptr) {
+                create_camera(engine);
+                CHECK(drawer->stats().lastAppendVertices == 0);
+                draw_line_and_label(engine, 0.0f);
+                engine.step_frames(1);
+                CHECK(drawer->stats().lastAppendVertices == 2 + labelVertices);
+                CHECK(drawer->stats().textQueued == 1);
+                engine.step_frames(1);
+                CHECK(drawer->stats().lastAppendVertices == 0);
             }
-            create_camera(engine);
-            CHECK(drawer->stats().lastAppendVertices == 0);
-            draw_line_and_label(engine, 0.0f);
-            engine.step_frames(1);
-            CHECK(drawer->stats().lastAppendVertices == 2 + labelVertices);
-            CHECK(drawer->stats().textQueued == 1);
-            engine.step_frames(1);
-            CHECK(drawer->stats().lastAppendVertices == 0);
         }
         SUBCASE("with a camera, timed ones stay for their duration") {
             headless_engine engine(draw_options());
             const renderer::debug_draw *drawer = running_drawer(engine);
-            if (drawer == nullptr) {
-                return;
+            if (drawer != nullptr) {
+                create_camera(engine);
+                draw_line_and_label(engine, 0.5f);
+                // Recorded first and checked once: an assertion context inside the loop would allocate for good.
+                std::array<u32, 3> appended = {};
+                for (u32 &vertices : appended) {
+                    engine.step_frames(1);
+                    vertices = drawer->stats().lastAppendVertices;
+                }
+                CHECK(appended == std::array<u32, 3>{2 + labelVertices, 2 + labelVertices, 2 + labelVertices});
+                engine.step_seconds(1.0);
+                CHECK(drawer->stats().lastAppendVertices == 0);
             }
-            create_camera(engine);
-            draw_line_and_label(engine, 0.5f);
-            // Recorded first and checked once: an assertion context inside the loop would allocate for good.
-            std::array<u32, 3> appended = {};
-            for (u32 &vertices : appended) {
-                engine.step_frames(1);
-                vertices = drawer->stats().lastAppendVertices;
-            }
-            CHECK(appended == std::array<u32, 3>{2 + labelVertices, 2 + labelVertices, 2 + labelVertices});
-            engine.step_seconds(1.0);
-            CHECK(drawer->stats().lastAppendVertices == 0);
         }
         SUBCASE("without a camera the line is drawn and the label is dropped and counted") {
             headless_engine engine(draw_options());
@@ -272,48 +270,46 @@ TEST_SUITE("bindings/debug_draw_engine") {
 
         SUBCASE("the window's framebuffer height at UI scale 1") {
             headless_engine engine(draw_options());
-            if (!renderer_running(engine)) {
-                return;
+            if (renderer_running(engine)) {
+                size_window(engine);
+                create_camera(engine);
+                const std::vector<renderer::debug_vertex> expected =
+                  expected_label(camera_text_view(CAMERA_EYE, lens, windowHeight, 1.0f));
+                REQUIRE_FALSE(expected.empty());
+                CHECK(extracted_label(engine) == expected);
             }
-            size_window(engine);
-            create_camera(engine);
-            const std::vector<renderer::debug_vertex> expected =
-              expected_label(camera_text_view(CAMERA_EYE, lens, windowHeight, 1.0f));
-            REQUIRE_FALSE(expected.empty());
-            CHECK(extracted_label(engine) == expected);
         }
         SUBCASE("the UI scale of the window's monitor") {
             headless_engine engine(draw_options());
-            if (!renderer_running(engine)) {
-                return;
+            if (renderer_running(engine)) {
+                size_window(engine);
+                engine.window().simulate_monitor_scale(math::vec2(1.5f));
+                create_camera(engine);
+                CHECK(
+                  extracted_label(engine) == expected_label(camera_text_view(CAMERA_EYE, lens, windowHeight, 1.5f))
+                );
             }
-            size_window(engine);
-            engine.window().simulate_monitor_scale(math::vec2(1.5f));
-            create_camera(engine);
-            CHECK(extracted_label(engine) == expected_label(camera_text_view(CAMERA_EYE, lens, windowHeight, 1.5f)));
         }
         SUBCASE("720 pixels while the window has no framebuffer") {
             headless_engine engine(draw_options());
-            if (!renderer_running(engine)) {
-                return;
+            if (renderer_running(engine)) {
+                size_window(engine);
+                create_camera(engine);
+                engine.window().simulate_minimise(true);
+                CHECK(extracted_label(engine) == expected_label(camera_text_view(CAMERA_EYE, lens, 720.0f, 1.0f)));
             }
-            size_window(engine);
-            create_camera(engine);
-            engine.window().simulate_minimise(true);
-            CHECK(extracted_label(engine) == expected_label(camera_text_view(CAMERA_EYE, lens, 720.0f, 1.0f)));
         }
         SUBCASE("the height of the picture a host shows, instead of the window's") {
             headless_engine engine(draw_options());
-            if (!renderer_running(engine)) {
-                return;
+            if (renderer_running(engine)) {
+                size_window(engine);
+                engine.application().set_game_picture({
+                  .windowRect = math::rect{math::vec2(10.0f, 20.0f), math::vec2(210.0f, 170.0f)},
+                  .pixels = math::uvec2(400, 300),
+                });
+                create_camera(engine);
+                CHECK(extracted_label(engine) == expected_label(camera_text_view(CAMERA_EYE, lens, 300.0f, 1.0f)));
             }
-            size_window(engine);
-            engine.application().set_game_picture({
-              .windowRect = math::rect{math::vec2(10.0f, 20.0f), math::vec2(210.0f, 170.0f)},
-              .pixels = math::uvec2(400, 300),
-            });
-            create_camera(engine);
-            CHECK(extracted_label(engine) == expected_label(camera_text_view(CAMERA_EYE, lens, 300.0f, 1.0f)));
         }
         SUBCASE("the main camera's own lens") {
             headless_engine engine(draw_options());

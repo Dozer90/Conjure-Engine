@@ -1626,21 +1626,23 @@ TEST_SUITE("editor/commands_asset_prefab") {
         REQUIRE_FALSE(is_instance(editor, guid));
         bool reconnect = true;
         bool moved = false;
+        bool bypassedPermissions = false;
         SUBCASE("a locked sidecar keeps redo for retry") {
             const source_read_blocker denied(meta);
             const bool readable = std::ifstream(meta, std::ios::binary).is_open();
             if constexpr (CONJURE_PLATFORM_WINDOWS == 0) {
-                if (readable) {
-                    MESSAGE("This account bypasses read permissions. The unreadable case did not run.");
-                    return;
-                }
+                bypassedPermissions = readable;
             }
-            REQUIRE_FALSE(readable);
-            const auto response = editor.send("history.redo");
-            CHECK_FALSE(response.ok);
-            CHECK(response.errorCode == protocol_error_code::IO_ERROR);
-            CHECK(response.errorDetails.root()["willSkip"].as_bool());
-            CHECK_FALSE(is_instance(editor, guid));
+            if (bypassedPermissions) {
+                MESSAGE("This account bypasses read permissions. The unreadable case did not run.");
+            } else {
+                REQUIRE_FALSE(readable);
+                const auto response = editor.send("history.redo");
+                CHECK_FALSE(response.ok);
+                CHECK(response.errorCode == protocol_error_code::IO_ERROR);
+                CHECK(response.errorDetails.root()["willSkip"].as_bool());
+                CHECK_FALSE(is_instance(editor, guid));
+            }
         }
         SUBCASE("another prefab has taken the path") {
             auto replacement = assets::parse_asset_meta(settings);
@@ -1656,6 +1658,9 @@ TEST_SUITE("editor/commands_asset_prefab") {
             SUBCASE("the original is gone") {
                 CHECK_FALSE(std::filesystem::exists(files / "elsewhere.prefab.json"));
             }
+        }
+        if (bypassedPermissions) {
+            return;
         }
         const auto foreign = editor_test::read_text_file(meta);
         CHECK(editor.ok("history.redo").root()["applied"].as_u64() == 1);
