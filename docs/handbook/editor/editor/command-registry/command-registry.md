@@ -84,7 +84,7 @@ class CONJURE_API command_registry
 <div class="function-declaration" id="function-describe-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/json/document/json-document.html">core::json::document</a> describe(
     <span class="k">const</span> <a href="../editor-command/command-descriptor.html">command_descriptor</a> &amp;descriptor) <span class="k">const</span>;</code></pre></div>
 
-<p>One command as <code>editor.schema</code> describes it: {name, summary, flags:[...], owner, args, result}.</p>
+<p>One command as <code>editor.schema</code> describes it: {name, title, summary, flags:[...], owner, args, result}.</p>
 
 #### `describe_all` {#function-describe-all}
 

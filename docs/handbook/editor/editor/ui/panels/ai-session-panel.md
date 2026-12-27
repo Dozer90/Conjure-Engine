@@ -25,6 +25,14 @@ kind: header
 |---|---|
 | [`ui::ai_session_panel`](ai-session-panel/ui-ai-session-panel.md) |  |
 
+## Forward Declarations
+
+### `ui::session_view` {#symbol-ui-session-view}
+
+```cpp
+class session_view;
+```
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->

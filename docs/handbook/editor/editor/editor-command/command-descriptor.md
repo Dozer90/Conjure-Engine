@@ -38,6 +38,7 @@ struct command_descriptor
 <tr><td>public</td><td><code class="signature">owner</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">"editor"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">resultSchema</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">"{}"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">summary</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">title</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 </tbody>
 </table>
 
