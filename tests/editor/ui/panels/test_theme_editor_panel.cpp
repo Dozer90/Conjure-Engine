@@ -13,11 +13,14 @@
 #include "editor/ui/ui_common.h"
 
 #include "conjure/core/error.h"
+#include "conjure/core/json/document.h"
 #include "conjure/core/vfs/native_file_system.h"
+#include "conjure/editor/editor_context.h"
 #include "conjure/editor/kit/containers.h"
 #include "conjure/editor/kit/fields.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/record.h"
+#include "conjure/editor/kit/widget.h"
 #include "conjure/editor/theme.h"
 #include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/editor_layer.h"
@@ -25,6 +28,7 @@
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/theme_editor_panel.h"
 #include "conjure/editor/ui/theme_applier.h"
+#include "conjure/editor/user_settings.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -1704,6 +1708,80 @@ TEST_SUITE("editor/ui/panels/theme_editor_panel") {
         choose(editor, panel, scope, "density", "Compact");
         CHECK(panel.working()->metrics.density == theme_density::COMPACT);
         CHECK(panel.unsaved());
+    }
+
+    TEST_CASE("theme_editor_panel - one Show As choice covers opaque and translucent roles until reset") {
+        editor_test::headless_editor editor = {};
+        imgui_frame_scope scope(editor_ui_test::display_size());
+        editor_test::ui_kit uiKit;
+        theme_editor_panel panel = {};
+        panel.set_open(true);
+        CONJURE_REQUIRE_OK(panel.duplicate(editor.context(), "Aurora"));
+        type_hex(editor, panel, scope, "overlay", "#10203080");
+        const auto expected = panel.working()->colours;
+        const auto choose = [&](std::string_view key) {
+            const auto &chip = CONJURE_REQUIRE_NOT_NULL(item_after("text", kit::widget_kind::COLOUR_SWATCH));
+            editor_ui_test::right_click_row(chip.bounds.centre(), [&] { draw(editor, panel, scope); });
+            press(editor, panel, scope, "Show As");
+            press(editor, panel, scope, key);
+            draw(editor, panel, scope);
+        };
+        const auto packed = [&](std::string_view role) {
+            const auto &row = CONJURE_REQUIRE_NOT_NULL(item(role));
+            const auto &field = CONJURE_REQUIRE_NOT_NULL(keyed_after(role, kit::widget_kind::TEXT_FIELD, "##role"));
+            REQUIRE(field.bounds.centre().y == row.bounds.centre().y);
+            return record().text_of(field);
+        };
+        choose("hex");
+        CHECK(packed("overlay") == "#10203080");
+        CHECK(packed("text").size() == 7);
+        const auto &choices = editor.context().user_settings().valueForms;
+        REQUIRE(choices.contains("theme.colour"));
+        CHECK(choices.find("theme.colour")->second == "hex");
+        (void) editor.ok("editor.preferences.set", core::json::object({{"colourForm", "integer"}}));
+        draw(editor, panel, scope);
+        CHECK(packed("overlay") == "#10203080");
+        choose("integer");
+        CHECK_FALSE(choices.contains("theme.colour"));
+        const auto &number = CONJURE_REQUIRE_NOT_NULL(keyed_after("overlay", kit::widget_kind::NUMBER_FIELD, "##role"));
+        CHECK(record().text_of(number) == "270545024");
+        CHECK(panel.working()->colours == expected);
+    }
+
+    TEST_CASE("theme_editor_panel - a colour paste edits only the working copy until saved and can be discarded") {
+        editor_test::headless_editor editor = {};
+        imgui_frame_scope scope(editor_ui_test::display_size());
+        editor_test::ui_kit uiKit;
+        theme_editor_panel panel = {};
+        panel.set_open(true);
+        CONJURE_REQUIRE_OK(panel.duplicate(editor.context(), "Aurora"));
+        type_hex(editor, panel, scope, "overlay", "#10203080");
+        const auto saved = panel.save(editor.context());
+        CONJURE_REQUIRE_OK(saved);
+        const auto original = panel.working()->colours;
+        kit::set_clipboard_text("rgba255(10, 20, 30, 64)");
+        const auto open = [&] {
+            frames(editor, panel, scope, 2);
+            const auto &row = CONJURE_REQUIRE_NOT_NULL(item("overlay"));
+            const math::vec2 label(row.bounds.min.x + 40.0f, row.bounds.centre().y);
+            editor_ui_test::right_click_row(label, [&] { draw(editor, panel, scope); });
+        };
+        open();
+        press(editor, panel, scope, "Paste");
+        CHECK(panel.unsaved());
+        CHECK(panel.working()->colours.overlay == theme_colour{10, 20, 30, 64});
+        const auto &stored = CONJURE_REQUIRE_NOT_NULL(editor.context().themes().find(saved.value()));
+        CHECK(stored.value.colours == original);
+        open();
+        press(editor, panel, scope, "Copy As");
+        press(editor, panel, scope, "hex");
+        CHECK(kit::clipboard_text() == "#0a141e40");
+        panel.discard(editor.context());
+        CHECK_FALSE(panel.unsaved());
+        CHECK_FALSE(panel.working().has_value());
+        CONJURE_REQUIRE_OK(panel.start_editing(editor.context(), saved.value()));
+        REQUIRE(panel.working().has_value());
+        CHECK(panel.working()->colours == original);
     }
 
     TEST_CASE("theme_editor_panel - colour channels round to the nearest byte and survive a save and reload") {

@@ -18,6 +18,7 @@
 #include "conjure/editor/kit/fields.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/record.h"
+#include "conjure/editor/kit/widget.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/asset_properties_panel.h"
 #include "conjure/editor/undo_stack.h"
@@ -88,6 +89,23 @@ namespace {
             return *part;
         }
 
+        void material_menu(std::string_view key) {
+            const auto &row = CONJURE_REQUIRE_NOT_NULL(uiKit.kit().record().find(key));
+            const math::vec2 label(row.bounds.min.x + 40.0f, row.bounds.centre().y);
+            editor_ui_test::right_click_row(label, [this] { frame(); });
+            REQUIRE(shows("Show As"));
+            REQUIRE(shows("Copy As"));
+        }
+
+        void wait_for_colour() {
+            const auto &record = uiKit.kit().record();
+            frame();
+            REQUIRE(editor_test::step_until([&] { frame(); }, [&] {
+                const auto *field = record.find("##metallicFactor_value");
+                return field != nullptr && !field->has(kit::item_state_flags::DISABLED);
+            }));
+        }
+
         void open_base_colour() {
             const auto &swatch = base_colour_part(kit::COLOUR_FIELD_SWATCH_KEY);
             REQUIRE(swatch.kind == kit::widget_kind::COLOUR_SWATCH);
@@ -156,6 +174,136 @@ namespace {
 
 TEST_SUITE("editor/ui/panels/asset_properties_panel") {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("asset_properties_panel - Glow keeps its intensity with a packed default and copies its preview") {
+        properties_view view = {};
+        view.paint();
+        (void) view.editor.ok("asset.set", core::json::object({
+          {"asset", "paint.cmat"}, {"path", "emissiveFactor"}, {"value", core::json::array({2.0, 1.0, 0.5})}
+        }));
+        view.wait_for_colour();
+        const auto before = view.paint_file();
+        const auto entries = view.editor.context().undo().size();
+        const auto &record = view.uiKit.kit().record();
+        const auto glow = [&](std::string_view key) {
+            const auto &row = CONJURE_REQUIRE_NOT_NULL(record.find("emissiveFactor_value"));
+            REQUIRE(row.kind == kit::widget_kind::VECTOR_FIELD);
+            const auto part = std::ranges::find_if(record.items(), [&](const kit::record_item &item) {
+                return item.bounds.min.y == row.bounds.min.y && record.key_of(item) == key;
+            });
+            REQUIRE(part != record.items().end());
+            return record.text_of(*part);
+        };
+        for (const std::string_view packed : {"hex", "integer"}) {
+            (void) view.editor.ok("editor.preferences.set", core::json::object({{"colourForm", packed}}));
+            view.frame();
+            CHECK(glow("##x") == "2");
+            CHECK(record.find("##baseColourFactor_value") != nullptr);
+        }
+        view.material_menu("emissiveFactor");
+        view.activate("Show As");
+        view.frame();
+        const auto &hex = CONJURE_REQUIRE_NOT_NULL(record.find("hex"));
+        CHECK(hex.has(kit::item_state_flags::DISABLED));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(record.find("integer")).has(kit::item_state_flags::DISABLED));
+        view.scope.set_mouse(hex.bounds.centre(), false);
+        for (int frame = 0; frame < 60; ++frame) {
+            view.frame();
+        }
+        CHECK(view.shows("Hex can't hold colours brighter than white."));
+        view.activate("hsva");
+        view.frame();
+        CHECK(glow("##z") == "200 %");
+        CHECK(record.find("##baseColourFactor_value") != nullptr);
+        view.material_menu("emissiveFactor");
+        view.activate("Copy As");
+        view.frame();
+        CHECK_FALSE(CONJURE_REQUIRE_NOT_NULL(record.find("hex")).has(kit::item_state_flags::DISABLED));
+        view.activate("hex");
+        view.frame();
+        CHECK(kit::clipboard_text() == "#ff8040");
+        CHECK(view.paint_file() == before);
+        CHECK(view.editor.context().undo().size() == entries);
+    }
+
+    TEST_CASE("asset_properties_panel - a solid colour paste keeps the hidden alpha and Cut Out exposes it") {
+        properties_view view = {};
+        view.paint();
+        (void) view.editor.ok("asset.set", core::json::object({
+          {"asset", "paint.cmat"}, {"path", "baseColourFactor[3]"}, {"value", 0.375}
+        }));
+        view.wait_for_colour();
+        const auto before = view.paint_file();
+        const auto entries = view.editor.context().undo().size();
+        kit::set_clipboard_text("#00ff0080");
+        view.material_menu("baseColourFactor");
+        view.activate("Paste");
+        view.frame();
+        const auto after = view.paint_file();
+        const auto saved = core::json::document::parse(after);
+        CONJURE_REQUIRE_OK(saved);
+        const auto colour = saved->root()["baseColourFactor"];
+        CHECK(colour[0].as_f32(-1.0f) == 0.0f);
+        CHECK(colour[1].as_f32() == 1.0f);
+        CHECK(colour[2].as_f32(-1.0f) == 0.0f);
+        CHECK(colour[3].as_f32() == 0.375f);
+        CHECK(view.editor.context().undo().size() == entries + 1);
+        (void) view.editor.ok("history.undo");
+        CHECK(view.paint_file() == before);
+        (void) view.editor.ok("history.redo");
+        CHECK(view.paint_file() == after);
+        (void) view.editor.ok("asset.set", core::json::object({
+          {"asset", "paint.cmat"}, {"path", "alphaMode"}, {"value", "mask"}
+        }));
+        view.wait_for("Cut Out Below");
+        const auto &alpha = view.base_colour_part("##w");
+        CHECK(view.uiKit.kit().record().text_of(alpha) == "0.375");
+    }
+
+    TEST_CASE("asset_properties_panel - a colour drag cannot overwrite an outside edit or survive a form change") {
+        properties_view view = {};
+        view.paint();
+        (void) view.editor.ok("editor.preferences.set", core::json::object({{"colourForm", "rgba255"}}));
+        view.frame();
+        auto &context = view.editor.context();
+        const auto before = view.paint_file();
+        const auto &red = view.base_colour_part("##x");
+        REQUIRE(view.uiKit.kit().record().text_of(red) == "255");
+        auto point = red.bounds.centre();
+        view.scope.set_mouse(point, false);
+        view.frame();
+        view.scope.set_mouse(point, true);
+        view.frame();
+        for (int i = 0; i < 3; ++i) {
+            point.x -= 10.0f;
+            view.scope.set_mouse(point, true);
+            view.frame();
+        }
+        REQUIRE(view.panel.can_undo_waiting(context));
+        REQUIRE(view.paint_file() == before);
+        SUBCASE("another tool writes the source before release") {
+            const auto outside = before + " ";
+            CONJURE_REQUIRE_OK(context.filesystem().write_text_file("assets://paint.cmat", outside));
+            view.scope.set_mouse(point, false);
+            view.frame();
+            CHECK(view.paint_file() == outside);
+            view.check_notice("Could not change Colour.", kit::colour_token::WARNING);
+        }
+        SUBCASE("a live change of units cancels the original preview") {
+            (void) view.editor.ok("editor.preferences.set", core::json::object({{"colourForm", "hsva"}}));
+            view.frame();
+            CHECK_FALSE(view.panel.can_undo_waiting(context));
+            view.scope.set_mouse(point, false);
+            view.frame();
+            (void) view.editor.ok("editor.preferences.set", core::json::object({{"colourForm", "rgba255"}}));
+            view.frame();
+            view.frame();
+            CHECK(view.paint_file() == before);
+            CHECK(view.uiKit.kit().record().text_of(view.base_colour_part("##x")) == "255");
+        }
+        CHECK(context.undo().size() == 0);
+        CHECK_FALSE(view.panel.can_undo_waiting(context));
+    }
+
     TEST_CASE("asset_properties_panel - paint edits once on release or cancels without touching the file") {
         properties_view view = {};
         view.paint();
