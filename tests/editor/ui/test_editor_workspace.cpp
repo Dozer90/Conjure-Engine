@@ -8,6 +8,7 @@
 #include "editor/core/script_build.h"
 #include "editor/kit/item_probe.h"
 #include "editor/ui/display_text.h"
+#include "editor/ui/folder_picker.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 #include "kit/golden/kit_golden.h"
@@ -597,6 +598,80 @@ namespace {
             }
         }
         return nullptr;
+    }
+
+    /// Read only the rows after the search field. The Content Browser behind the prompt can show the same names.
+    [[nodiscard]] const kit::record_item *location_row(std::string_view name) {
+        const auto &record = kit::current()->record();
+        bool picker = false;
+        for (const auto &item : record.items()) {
+            if (item.kind == kit::widget_kind::SEARCH_FIELD && record.key_of(item).ends_with("folder_search")) {
+                picker = true;
+            }
+            if (picker && item.kind == kit::widget_kind::TREE_ROW && record.text_of(item) == name) {
+                return &item;
+            }
+        }
+        return nullptr;
+    }
+
+    void open_location(
+      editor_test::headless_editor &editor,
+      editor_workspace &workspace,
+      imgui_frame_scope &scope,
+      const char *dialog
+    ) {
+        REQUIRE(popup_open(editor, workspace, scope, dialog));
+        click_dialog_item(editor, workspace, scope, dialog_item(dialog, "location"));
+        REQUIRE(editor_test::step_until([&] {
+            draw_frame(editor, workspace, scope);
+        }, [&] {
+            return location_row("assets") != nullptr;
+        }));
+    }
+
+    void pick_location(
+      editor_test::headless_editor &editor,
+      editor_workspace &workspace,
+      imgui_frame_scope &scope,
+      const char *dialog,
+      std::string_view name
+    ) {
+        open_location(editor, workspace, scope, dialog);
+        REQUIRE(editor_test::step_until([&] {
+            draw_frame(editor, workspace, scope);
+        }, [&] {
+            return location_row(name) != nullptr;
+        }));
+        click_dialog_item(editor, workspace, scope, location_row(name)->id);
+        CHECK(location_row("assets") == nullptr);
+        CHECK(popup_open(editor, workspace, scope, dialog));
+    }
+
+    void make_location(
+      editor_test::headless_editor &editor,
+      editor_workspace &workspace,
+      imgui_frame_scope &scope,
+      const char *dialog,
+      const char *name
+    ) {
+        open_location(editor, workspace, scope, dialog);
+        // The listing can grow after the first draw. Settle it before pressing the footer.
+        REQUIRE(editor_test::step_until([&] {
+            draw_frame(editor, workspace, scope);
+        }, [&] {
+            return location_row("scenes") != nullptr;
+        }));
+        const auto *make = find_text(kit::widget_kind::BUTTON, "New Folder");
+        REQUIRE(make != nullptr);
+        click_dialog_item(editor, workspace, scope, make->id);
+        draw_frame(editor, workspace, scope);
+        REQUIRE(ImGui::GetActiveID() != 0);
+        ImGui::GetIO().AddInputCharactersUTF8(name);
+        draw_frame(editor, workspace, scope);
+        press_enter(editor, workspace, scope);
+        REQUIRE(popup_open(editor, workspace, scope, dialog));
+        CHECK(find_text(kit::widget_kind::BUTTON, "Use Content Browser Location") == nullptr);
     }
 
     /// <summary>
@@ -3556,6 +3631,12 @@ TEST_SUITE("editor/ui/editor_workspace") {
             REQUIRE(popup_open(editor, workspace, scope, dialog[2]));
             REQUIRE(ImGui::GetActiveID() == dialog_item(dialog[2], dialog[3]));
             REQUIRE(workspace.dialog_problem().empty());
+            if (std::string_view(dialog[3]) == "##path") {
+                CHECK_FALSE(dialog_button_enabled(dialog[2], "confirm"));
+                ImGui::GetIO().AddInputCharactersUTF8("   ");
+                draw_frame(editor, workspace, scope);
+                CHECK_FALSE(dialog_button_enabled(dialog[2], "confirm"));
+            }
             press_enter(editor, workspace, scope);
             CHECK(popup_open(editor, workspace, scope, dialog[2]));
             CHECK_FALSE(workspace.dialog_problem().empty());
@@ -3991,6 +4072,131 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(popup_open(editor, workspace, scope, "about"));
     }
 
+    TEST_CASE("editor_workspace - Location creates an empty folder independently of the outer form") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "Assets", "Create > Material...");
+        make_location(editor, workspace, scope, "new_material", "stone");
+        CHECK(find_text(kit::widget_kind::DROPDOWN, "assets / stone") != nullptr);
+        click_dialog_button(editor, workspace, scope, "new_material", "cancel");
+        const auto path = editor.project_directory() / "assets" / "stone";
+        REQUIRE(std::filesystem::is_directory(path));
+        CHECK(std::filesystem::is_empty(path));
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(path));
+        (void) editor.ok("history.redo");
+        CHECK(std::filesystem::is_directory(path));
+    }
+
+    TEST_CASE("editor_workspace - Location filters nested folders and Enter chooses without submitting the form") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("asset.create_folder", core::json::object({{"path", "art/Stone"}}));
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "Assets", "Create > Material...");
+        type_into_dialog(editor, workspace, scope, "new_material", "path", "brick", false);
+        open_location(editor, workspace, scope, "new_material");
+        REQUIRE(editor_test::step_until([&] {
+            draw_frame(editor, workspace, scope);
+        }, [&] {
+            return location_row("Stone") != nullptr;
+        }));
+        ImGui::GetIO().AddInputCharactersUTF8("ston");
+        draw_frame(editor, workspace, scope);
+        CHECK(location_row("art") != nullptr);
+        CHECK(location_row("Stone") != nullptr);
+        CHECK(location_row("scenes") == nullptr);
+        press_enter(editor, workspace, scope);
+        REQUIRE(popup_open(editor, workspace, scope, "new_material"));
+        CHECK(find_text(kit::widget_kind::DROPDOWN, "assets / art / Stone") != nullptr);
+        const auto assets = editor.project_directory() / "assets";
+        CHECK_FALSE(std::filesystem::exists(assets / "brick.cmat"));
+        CHECK_FALSE(std::filesystem::exists(assets / "art/Stone/brick.cmat"));
+        click_dialog_button(editor, workspace, scope, "new_material", "confirm");
+        CHECK(std::filesystem::is_regular_file(assets / "art/Stone/brick.cmat"));
+    }
+
+    TEST_CASE("editor_workspace - Location refuses a vanished folder and can return to the browser") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("asset.create_folder", core::json::object({{"path", "vanishing"}}));
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "Assets", "Create > Folder...");
+        pick_location(editor, workspace, scope, "new_folder", "vanishing");
+        type_into_dialog(editor, workspace, scope, "new_folder", "path", "art", false);
+        REQUIRE(dialog_button_enabled("new_folder", "confirm"));
+        const auto assets = editor.project_directory() / "assets";
+        std::error_code error = {};
+        std::filesystem::rename(assets / "vanishing", assets / "moved", error);
+        REQUIRE_FALSE(error);
+        draw_frame(editor, workspace, scope);
+        CHECK_FALSE(dialog_button_enabled("new_folder", "confirm"));
+        CHECK(workspace.dialog_problem().find("no longer available") != std::string::npos);
+        open_location(editor, workspace, scope, "new_folder");
+        const auto *browser = find_text(kit::widget_kind::BUTTON, "Use Content Browser Location");
+        REQUIRE(browser != nullptr);
+        click_dialog_item(editor, workspace, scope, browser->id);
+        REQUIRE(dialog_button_enabled("new_folder", "confirm"));
+        click_dialog_button(editor, workspace, scope, "new_folder", "confirm");
+        CHECK(std::filesystem::is_directory(assets / "art"));
+        CHECK_FALSE(std::filesystem::exists(assets / "vanishing"));
+        CHECK(std::filesystem::is_empty(assets / "moved"));
+    }
+
+    TEST_CASE("editor_workspace - a live name rejects paths and collisions before Create") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("asset.create_folder", core::json::object({{"path", "taken"}}));
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "Assets", "Create > Folder...");
+        REQUIRE(popup_open(editor, workspace, scope, "new_folder"));
+        CHECK_FALSE(dialog_button_enabled("new_folder", "confirm"));
+        for (const auto *bad : {"a/b", "..", "CON", "a#b", "taken"}) {
+            CAPTURE(bad);
+            type_into_dialog(editor, workspace, scope, "new_folder", "path", bad, false);
+            CHECK_FALSE(dialog_button_enabled("new_folder", "confirm"));
+            CHECK_FALSE(workspace.dialog_problem().empty());
+        }
+        CHECK(workspace.dialog_problem() == "There is already a folder with this name");
+        type_into_dialog(editor, workspace, scope, "new_folder", "path", "free", false);
+        CHECK(dialog_button_enabled("new_folder", "confirm"));
+        CHECK(workspace.dialog_problem().empty());
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets/free"));
+    }
+
+    TEST_CASE("editor_workspace - Save Scene As detects an existing scene in the chosen folder") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const auto original = std::string(editor.context().scene_path());
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        workspace.request_save_scene_as(editor.context());
+        REQUIRE(popup_open(editor, workspace, scope, "save_scene_as"));
+        CHECK_FALSE(dialog_button_enabled("save_scene_as", "confirm"));
+        CHECK(workspace.save_as_error().find("already exists") != std::string::npos);
+        pick_location(editor, workspace, scope, "save_scene_as", "assets");
+        CHECK(dialog_button_enabled("save_scene_as", "confirm"));
+        type_into_dialog(editor, workspace, scope, "save_scene_as", "path", "copy", true);
+        CHECK(editor.context().scene_path() == "assets://copy.scene.json");
+        CHECK(editor.context().filesystem().exists(original));
+    }
+
     TEST_CASE("editor_workspace - New folder and New material create what was typed and keep a refusal in the dialog") {
         constexpr const char *FOLDER_DIALOG = "new_folder";
         constexpr const char *MATERIAL_DIALOG = "new_material";
@@ -4007,12 +4213,14 @@ TEST_SUITE("editor/ui/editor_workspace") {
             // Nothing typed: a sentence, nothing sent, the dialog stays.
             type_into_dialog(editor, workspace, scope, FOLDER_DIALOG, "path", "   ", true);
             CHECK(popup_open(editor, workspace, scope, FOLDER_DIALOG));
-            CHECK(workspace.dialog_problem() == "Enter a path under assets://.");
+            CHECK(workspace.dialog_problem() == "Enter a name.");
+            CHECK_FALSE(dialog_button_enabled(FOLDER_DIALOG, "confirm"));
             // The sentence shows under the field, in the error colour.
             const kit::record_item *problem = find_text(kit::widget_kind::LABEL, workspace.dialog_problem());
             REQUIRE(problem != nullptr);
             CHECK(problem->text == kit::colour_token::ERR);
-            type_into_dialog(editor, workspace, scope, FOLDER_DIALOG, "path", "textures/ui", true);
+            make_location(editor, workspace, scope, FOLDER_DIALOG, "textures");
+            type_into_dialog(editor, workspace, scope, FOLDER_DIALOG, "path", "ui", true);
             CHECK(std::filesystem::is_directory(assets / "textures" / "ui"));
             CHECK_FALSE(popup_open(editor, workspace, scope, FOLDER_DIALOG));
         }
@@ -4024,9 +4232,11 @@ TEST_SUITE("editor/ui/editor_workspace") {
             editor_test::ui_kit uiKit;
             draw_frame(editor, workspace, scope);
             click_menu(editor, workspace, scope, "Assets", "Create > Folder...");
-            type_into_dialog(editor, workspace, scope, FOLDER_DIALOG, "path", "textures/ui", true);
+            pick_location(editor, workspace, scope, FOLDER_DIALOG, "textures");
+            type_into_dialog(editor, workspace, scope, FOLDER_DIALOG, "path", "ui", true);
             CHECK(popup_open(editor, workspace, scope, FOLDER_DIALOG));
-            CHECK(workspace.dialog_problem().find("already exists") != std::string::npos);
+            CHECK(workspace.dialog_problem() == "There is already a folder with this name");
+            CHECK_FALSE(dialog_button_enabled(FOLDER_DIALOG, "confirm"));
         }
         {
             editor_workspace workspace = {};
@@ -4035,7 +4245,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
             editor_test::ui_kit uiKit;
             draw_frame(editor, workspace, scope);
             click_menu(editor, workspace, scope, "Assets", "Create > Material...");
-            type_into_dialog(editor, workspace, scope, MATERIAL_DIALOG, "path", "materials/stone.cmat", true);
+            make_location(editor, workspace, scope, MATERIAL_DIALOG, "materials");
+            type_into_dialog(editor, workspace, scope, MATERIAL_DIALOG, "path", "stone", true);
             CHECK(std::filesystem::is_regular_file(assets / "materials" / "stone.cmat"));
             const auto stone = core::json::document::parse(
               editor_test::read_text_file(assets / "materials" / "stone.cmat")
@@ -4076,11 +4287,11 @@ TEST_SUITE("editor/ui/editor_workspace") {
             const std::string typed = "\"" + source.generic_string() + "\"";
             // Both typed, the second still being edited when Import is clicked: its text is written first.
             type_into_dialog(editor, workspace, scope, IMPORT_DIALOG, "file", typed.c_str(), false);
-            type_into_dialog(editor, workspace, scope, IMPORT_DIALOG, "into", "imported/", false);
+            make_location(editor, workspace, scope, IMPORT_DIALOG, "imported");
             click_dialog_button(editor, workspace, scope, IMPORT_DIALOG, "confirm");
             CHECK(workspace.dialog_problem().empty());
             CHECK_FALSE(popup_open(editor, workspace, scope, IMPORT_DIALOG));
-            // Into names a folder: the file keeps its name inside it.
+            // Location picks the folder. The file keeps its name inside it.
             CHECK(std::filesystem::is_regular_file(editor.project_directory() / "assets" / "imported" / "cell.png"));
             CHECK(std::filesystem::is_regular_file(
               editor.project_directory() / "assets" / "imported" / "cell.png.meta"
@@ -4162,7 +4373,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
             click_menu(editor, workspace, scope, "Assets", "Import...");
             type_into_dialog(editor, workspace, scope, IMPORT_DIALOG, "file", source.generic_string().c_str(), false);
             if (*into != '\0') {
-                type_into_dialog(editor, workspace, scope, IMPORT_DIALOG, "into", into, false);
+                pick_location(editor, workspace, scope, IMPORT_DIALOG, into);
             }
             click_dialog_button(editor, workspace, scope, IMPORT_DIALOG, "confirm");
             CHECK(workspace.dialog_problem().empty());
@@ -4170,26 +4381,32 @@ TEST_SUITE("editor/ui/editor_workspace") {
         import_into("");
         CHECK(std::filesystem::is_regular_file(assets / "textures" / "hero.png"));
         CHECK_FALSE(std::filesystem::exists(assets / "hero.png"));
-        import_into("/");
+        import_into("assets");
         CHECK(std::filesystem::is_regular_file(assets / "hero.png"));
 
         // Create > Folder... and Material... start there too.
-        const auto create = [&](const char *item, const char *dialog, const char *path) {
+        const auto create = [&](const char *item, const char *dialog, const char *leaf, const char *folderName) {
             click_menu(editor, workspace, scope, "Assets", item);
-            type_into_dialog(editor, workspace, scope, dialog, "path", path, true);
+            if (std::string_view(folderName) == "music") {
+                pick_location(editor, workspace, scope, dialog, "assets");
+                make_location(editor, workspace, scope, dialog, "music");
+            } else if (folderName[0] != '\0') {
+                pick_location(editor, workspace, scope, dialog, folderName);
+            }
+            type_into_dialog(editor, workspace, scope, dialog, "path", leaf, true);
             CHECK(workspace.dialog_problem().empty());
             CHECK_FALSE(popup_open(editor, workspace, scope, dialog));
         };
-        create("Create > Folder...", "new_folder", "ui");
+        create("Create > Folder...", "new_folder", "ui", "");
         CHECK(std::filesystem::is_directory(assets / "textures" / "ui"));
-        create("Create > Folder...", "new_folder", "/music/loops");
+        create("Create > Folder...", "new_folder", "loops", "music");
         CHECK(std::filesystem::is_directory(assets / "music" / "loops"));
         CHECK_FALSE(std::filesystem::exists(assets / "textures" / "music"));
-        create("Create > Material...", "new_material", "stone.cmat");
+        create("Create > Material...", "new_material", "stone", "");
         CHECK(std::filesystem::is_regular_file(assets / "textures" / "stone.cmat"));
         if (std::filesystem::exists(assets / "Textures")) {
-            // A disk that ignores letter case: a path typed in another one is the folder that is there.
-            create("Create > Material...", "new_material", "/Textures/UI/brick.cmat");
+            // On a case-insensitive disk, use the spelling of the picked folder.
+            create("Create > Material...", "new_material", "brick", "ui");
             CHECK(editor.ok("asset.info", core::json::object({{"asset", "textures/ui/brick.cmat"}}))
                     .root()["path"].as_string() == "assets://textures/ui/brick.cmat");
         }
@@ -4350,8 +4567,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         };
         const auto labels = display::prompt_choices(scenes, '/');
         REQUIRE(labels.size() == 3);
-        CHECK(labels[0] == "rooms/main.scene.json");
-        CHECK(labels[1] == "outdoors/main.scene.json");
+        CHECK(labels[0] == "rooms/main");
+        CHECK(labels[1] == "outdoors/main");
         CHECK(labels[2] == "test.v1");
 
         const std::vector<std::string> classes = {"Game.Mover", "World.Mover", "Game.Timer"};
@@ -6930,17 +7147,18 @@ TEST_SUITE("editor/ui/editor_workspace") {
         workspace.request_save_scene_as(editor.context());
         REQUIRE(popup_open(editor, workspace, scope, "save_scene_as"));
         REQUIRE(popup_open(editor, workspace, scope, "save_scene_as"));
-        // The field holds the suggested path, in MONO, and has the keyboard as the dialog appears, its whole text
+        // The field holds the suggested name and has the keyboard when the dialog appears, its whole text
         // selected, so typing replaces it; the title is the dialog's.
         const ImGuiID pathId = dialog_item("save_scene_as", "##path");
         const kit::record_item *path = kit::current()->record().find_id(pathId);
         REQUIRE(path != nullptr);
-        CHECK(path->role == kit::type_role::MONO);
+        CHECK(path->role == kit::type_role::BODY);
+        CHECK(find_text(kit::widget_kind::DROPDOWN, "assets / scenes") != nullptr);
         CHECK(workspace.save_as_path() == "scenes/Untitled");
         CHECK(ImGui::GetActiveID() == pathId);
         const ImGuiInputTextState *state = ImGui::GetInputTextState(pathId);
         REQUIRE(state != nullptr);
-        CHECK(std::string_view(state->TextA.Data, static_cast<usize>(state->TextLen)) == "scenes/Untitled");
+        CHECK(std::string_view(state->TextA.Data, static_cast<usize>(state->TextLen)) == "Untitled");
         CHECK(state->HasSelection());
         CHECK(find_text(kit::widget_kind::DIALOG, "Save Scene As") != nullptr);
         CHECK(find_text(kit::widget_kind::BUTTON, "Save") != nullptr);
@@ -6952,7 +7170,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         // Again, a path typed and Enter: saved there.
         workspace.request_save_scene_as(editor.context());
         REQUIRE(popup_open(editor, workspace, scope, "save_scene_as"));
-        type_into_dialog(editor, workspace, scope, "save_scene_as", "path", "scenes/typed", true);
+        type_into_dialog(editor, workspace, scope, "save_scene_as", "path", "typed", true);
         CHECK_FALSE(workspace.save_as_pending());
         CHECK(editor.context().scene_path() == "assets://scenes/typed.scene.json");
         CHECK_FALSE(popup_open(editor, workspace, scope, "save_scene_as"));
@@ -8012,10 +8230,61 @@ TEST_SUITE("editor/ui/editor_workspace") {
     /*===========================================================================*/
     // Assets > Create > Script... and Compile scripts, the Script errors dialog (code sweep W5-EDITOR-MENUS-B)
 
+    TEST_CASE("editor_workspace - New Script sends the selected folder and name to script.create") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("asset.create_folder", core::json::object({{"path", "controllers"}}));
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "Assets", "Create > Script...");
+        pick_location(editor, workspace, scope, "new_script", "controllers");
+        type_into_dialog(editor, workspace, scope, "new_script", "name", "Player", true);
+        const auto assets = editor.project_directory() / "assets";
+        CHECK_FALSE(popup_open(editor, workspace, scope, "new_script"));
+        CHECK(std::filesystem::is_regular_file(assets / "controllers/Player.cs"));
+        CHECK_FALSE(std::filesystem::exists(assets / "scripts/Player.cs"));
+    }
+
+    TEST_CASE("editor_workspace - script search keeps the original class across namespace branches") {
+        editor_test::headless_editor editor = {};
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        editor::ui::support::prompt_tree picker = {};
+        const std::array<std::string, 3> classes = {"Other.Swing", "Game.Enemies.Swing", "Game.CellBehaviour"};
+        usize selected = 1;
+        const auto draw = [&](bool opening) {
+            scope.begin_frame();
+            bool valid = false;
+            {
+                const editor_test::kit_frame frame(editor.context());
+                ImGui::SetNextWindowSize(ImVec2(420.0f, 340.0f));
+                ImGui::Begin("Choose a script");
+                valid = picker.scripts(classes, selected, opening);
+                ImGui::End();
+            }
+            scope.end_frame();
+            return valid;
+        };
+        CHECK(draw(true));
+        CHECK(draw(false));
+        CHECK(selected == 1);
+        CHECK(find_text(kit::widget_kind::TREE_ROW, "Game") != nullptr);
+        CHECK(find_text(kit::widget_kind::TREE_ROW, "Enemies") != nullptr);
+        CHECK(find_text(kit::widget_kind::TREE_ROW, "Cell Behaviour") != nullptr);
+        ImGui::GetIO().AddInputCharactersUTF8("cell beh");
+        CHECK(draw(false));
+        CHECK(selected == 2);
+        CHECK(find_text(kit::widget_kind::TREE_ROW, "Swing") == nullptr);
+        CHECK(find_text(kit::widget_kind::TREE_ROW, "Other") == nullptr);
+        ImGui::GetIO().AddInputCharactersUTF8(" xyz");
+        CHECK_FALSE(draw(false));
+        CHECK(selected == 2);
+    }
+
     TEST_CASE("editor_workspace - New script writes the class named in its dialog and keeps a refusal in it") {
         constexpr const char *SCRIPT_DIALOG = "new_script";
-        constexpr std::string_view HINT =
-          "A C# class name. The script is saved as assets/scripts/<name>.cs in the Game namespace.";
         editor_test::headless_editor editor = {};
         const std::filesystem::path scripts = editor.project_directory() / "assets" / "scripts";
         editor_workspace workspace = {};
@@ -8030,13 +8299,13 @@ TEST_SUITE("editor/ui/editor_workspace") {
             return std::string(kit::current()->record().text_of(*field));
         };
 
-        // The name field has the keyboard as the dialog appears; the template is Behaviour; the hint says where the
-        // script goes.
+        // Name takes focus. Location starts in scripts and Template starts on Behaviour.
         click_menu(editor, workspace, scope, "Assets", "Create > Script...");
         REQUIRE(popup_open(editor, workspace, scope, SCRIPT_DIALOG));
         CHECK(ImGui::GetActiveID() == dialog_item(SCRIPT_DIALOG, "##name"));
         CHECK(template_shown() == "Behaviour");
-        CHECK(find_text(kit::widget_kind::LABEL, HINT) != nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, "Location") != nullptr);
+        CHECK(find_text(kit::widget_kind::DROPDOWN, "assets / scripts") != nullptr);
 
         // What the command would refuse is a sentence under the field, in the error colour; nothing is written.
         struct refusal {
@@ -9166,8 +9435,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
             );
             press();
             REQUIRE(popup_open(editor, workspace, scope, "which_script"));
-            CHECK(find_text(kit::widget_kind::TREE_ROW, "Game.Door") != nullptr);
-            CHECK(find_text(kit::widget_kind::TREE_ROW, "Game.Swing") != nullptr);
+            CHECK(find_text(kit::widget_kind::TREE_ROW, "Game") != nullptr);
+            CHECK(find_text(kit::widget_kind::TREE_ROW, "Door") != nullptr);
+            CHECK(find_text(kit::widget_kind::TREE_ROW, "Swing") != nullptr);
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
             picture(dialog_window("which_script"), "which.png");
 #endif
@@ -9246,7 +9516,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
             (void) editor.ok("script.create", core::json::object({{"name", "Door"}}));
             press();
             REQUIRE(popup_open(editor, workspace, scope, "which_script"));
-            CHECK(find_text(kit::widget_kind::TREE_ROW, "Game.Door") != nullptr);
+            CHECK(find_text(kit::widget_kind::TREE_ROW, "Game") != nullptr);
+            CHECK(find_text(kit::widget_kind::TREE_ROW, "Door") != nullptr);
         }
     }
 
@@ -9903,7 +10174,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         click_menu(editor, workspace, scope, "Entity", "Create prefab...");
         REQUIRE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
         CHECK(ImGui::GetActiveID() == dialog_item(PREFAB_DIALOG, "##path"));
-        CHECK(find_text(kit::widget_kind::LABEL, "A path under assets://, saved as a .prefab.json file.") != nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, "Name") != nullptr);
+        CHECK(find_text(kit::widget_kind::DROPDOWN, "assets / prefabs") != nullptr);
 
         // An empty path, and one that leaves its mount: a sentence under the field, and nothing written.
         struct refusal {
@@ -9911,8 +10183,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
             std::string_view sentence = {};
         };
         const std::array<refusal, 2> refusals = {{
-            {"   ", "Enter a path under assets://."},
-            {"../x", "must stay inside its mount"},
+            {"   ", "Enter a name."},
+            {"../x", "Use a single valid name without a path."},
         }};
         for (const refusal &refused : refusals) {
             const std::string_view typed = refused.typed;
@@ -9925,7 +10197,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         }
 
         // A path that works: the request waits for the new prefab to load, and Create and the menu item with it.
-        type_into_dialog(editor, workspace, scope, PREFAB_DIALOG, "path", "prefabs/Crate", true);
+        type_into_dialog(editor, workspace, scope, PREFAB_DIALOG, "path", "Crate", true);
         REQUIRE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
         CHECK(workspace.dialog_problem().empty());
         CHECK(editor.context().dispatcher().pending_count() == 1);
@@ -9938,15 +10210,15 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(std::filesystem::is_regular_file(prefabs / "Crate.prefab.json"));
         CHECK(is_prefab_instance(editor, crate));
 
-        // The same path for another entity: the command's refusal stays in the dialog, and Cancel closes it.
+        // The same path for another entity is refused before the command. Cancel still closes the form.
         select_only(editor, barrel);
         CHECK(menu_item_enabled(editor, workspace, scope, "Entity", "Create prefab..."));
         click_menu(editor, workspace, scope, "Entity", "Create prefab...");
         REQUIRE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
-        type_into_dialog(editor, workspace, scope, PREFAB_DIALOG, "path", "prefabs/Crate", true);
+        type_into_dialog(editor, workspace, scope, PREFAB_DIALOG, "path", "Crate", true);
         CHECK(popup_open(editor, workspace, scope, PREFAB_DIALOG));
         CHECK(workspace.dialog_problem().find("already exists") != std::string::npos);
-        CHECK(dialog_button_enabled(PREFAB_DIALOG, "confirm"));
+        CHECK_FALSE(dialog_button_enabled(PREFAB_DIALOG, "confirm"));
         CHECK_FALSE(is_prefab_instance(editor, barrel));
         click_dialog_button(editor, workspace, scope, PREFAB_DIALOG, "cancel");
         CHECK_FALSE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
@@ -9960,7 +10232,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         click_menu(editor, workspace, scope, "Entity", "Create prefab...");
         REQUIRE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
         (void) editor.ok("entity.destroy", core::json::object({{"entity", barrel}}));
-        type_into_dialog(editor, workspace, scope, PREFAB_DIALOG, "path", "prefabs/Gone", true);
+        type_into_dialog(editor, workspace, scope, PREFAB_DIALOG, "path", "Gone", true);
         CHECK(popup_open(editor, workspace, scope, PREFAB_DIALOG));
         CHECK(workspace.dialog_problem() == "The entity is gone: select another one.");
         CHECK(editor.context().dispatcher().pending_count() == 0);
@@ -9996,9 +10268,11 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(editor.context().dispatcher().pending_count() == 0);
         CHECK(prefab_file_count(editor) == 0);
 
-        // Tab leaves the field for Create, a second Tab reaches Cancel, which Space presses: nothing sent.
+        // Tab through Location and Create to Cancel, then Space. Nothing is sent.
         click_menu(editor, workspace, scope, "Entity", "Create prefab...");
         REQUIRE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+        press_key(editor, workspace, scope, ImGuiKey_Tab);
+        CHECK(imgui.NavId == dialog_item(PREFAB_DIALOG, "location"));
         press_key(editor, workspace, scope, ImGuiKey_Tab);
         CHECK(imgui.NavId == dialog_item(PREFAB_DIALOG, "confirm"));
         press_key(editor, workspace, scope, ImGuiKey_Tab);
@@ -10012,6 +10286,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         // Tab to Create and Space: the prefab at the pre-filled path, once its answer came.
         click_menu(editor, workspace, scope, "Entity", "Create prefab...");
         REQUIRE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+        press_key(editor, workspace, scope, ImGuiKey_Tab);
+        CHECK(imgui.NavId == dialog_item(PREFAB_DIALOG, "location"));
         press_key(editor, workspace, scope, ImGuiKey_Tab);
         CHECK(imgui.NavId == dialog_item(PREFAB_DIALOG, "confirm"));
         press_key(editor, workspace, scope, ImGuiKey_Space);
@@ -10095,7 +10371,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         editor_test::ui_kit uiKit;
         draw_frame(editor, workspace, scope);
         click_menu(editor, workspace, scope, "Entity", "Create prefab...");
-        type_into_dialog(editor, workspace, scope, PREFAB_DIALOG, "path", "prefabs/Crate", true);
+        type_into_dialog(editor, workspace, scope, PREFAB_DIALOG, "path", "Crate", true);
         REQUIRE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
         REQUIRE(editor.context().dispatcher().pending_count() == 1);
 
@@ -10813,7 +11089,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         editor.context().set_unrecorded_prompt_enabled(true);
         const testing::log_capture logs = {};
         click_menu(editor, workspace, scope, "Entity", "Create prefab...");
-        type_into_dialog(editor, workspace, scope, PREFAB_DIALOG, "path", "prefabs/Crate", true);
+        type_into_dialog(editor, workspace, scope, PREFAB_DIALOG, "path", "Crate", true);
         pump_answer(editor, workspace, scope);
         show_unrecorded_question(editor, workspace, scope);
         CHECK_FALSE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
@@ -11025,9 +11301,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
 
 TEST_SUITE("editor/ui/editor_workspace") {
     TEST_CASE("regression - phase5 real window the Save scene as hint is true with or without .scene.json") {
-        // The real-window run: the hint said ".scene.json is added" over a field pre-filled with the scene's path,
-        // which already ends in .scene.json. It says what happens either way now, and a path typed with the suffix
-        // or without it is saved under one .scene.json.
+        // Keep the path with its suffix for saving, but show just the stem in Name.
         editor_test::headless_editor editor = {};
         editor_workspace workspace = {};
         workspace.create_default_panels(editor.context());
@@ -11041,16 +11315,18 @@ TEST_SUITE("editor/ui/editor_workspace") {
             draw_frame(editor, workspace, scope);
         }
         const kit::frame_record &record = uiKit.kit().record();
-        bool hinted = false;
+        CHECK(find_text(kit::widget_kind::LABEL, "Name") != nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, "Location") != nullptr);
+        const auto *input = ImGui::GetInputTextState(dialog_item("save_scene_as", "##path"));
+        REQUIRE(input != nullptr);
+        CHECK_FALSE(std::string_view(input->TextA.Data, static_cast<usize>(input->TextLen)).ends_with(".scene.json"));
         bool added = false;
         for (const kit::record_item &item : record.items()) {
             if (item.kind != kit::widget_kind::LABEL) {
                 continue;
             }
-            hinted = hinted || record.text_of(item) == editor_workspace::SAVE_AS_HINT;
             added = added || record.text_of(item).find("is added") != std::string_view::npos;
         }
-        CHECK(hinted);
         CHECK_FALSE(added);
         REQUIRE(workspace.save_scene_as(editor.context(), "scenes/with.scene.json"));
         CHECK(editor.context().scene_path() == "assets://scenes/with.scene.json");

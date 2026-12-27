@@ -5,6 +5,7 @@
 #include "editor/core/script_source.h"
 #include "editor/core/script_move.h"
 #include "editor/ui/display_text.h"
+#include "editor/ui/folder_picker.h"
 #include "editor/ui/panels/entity_menu.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
@@ -71,9 +72,7 @@ namespace conjure::editor::ui {
         constexpr bool SCRIPTING_BUILT = false;
 #endif
 
-        // The kit keys of the New script dialog's field, its template dropdown and that dropdown's list, and of the
-        // Script errors dialog's list.
-        constexpr std::string_view EDITOR_WORKSPACE_SCRIPT_MENUS_NAME_FIELD = "name";
+        // New Script's template dropdown and Script Errors' list.
         constexpr std::string_view TEMPLATE_KEY = "template";
         constexpr std::string_view TEMPLATE_LIST_KEY = "templates";
         constexpr std::string_view ERRORS_LIST_KEY = "errors";
@@ -81,12 +80,10 @@ namespace conjure::editor::ui {
         // The question about scripts outside the assets folder, and its list of files.
         constexpr std::string_view SCRIPT_MOVE_DIALOG_KEY = "move_scripts";
         constexpr std::string_view SCRIPT_MOVE_LIST_KEY = "files";
-        constexpr usize MAX_MOVE_ROWS = 10;
 
-        // The kit keys of Attach script's class dropdown and of its list, and of Create prefab's path field.
+        // The kit keys of Attach script's class dropdown and of its list.
         constexpr std::string_view SCRIPT_KEY = "script";
         constexpr std::string_view SCRIPT_LIST_KEY = "scripts";
-        constexpr std::string_view EDITOR_WORKSPACE_SCRIPT_MENUS_PATH_FIELD = "path";
 
         /// <summary>
         /// What the person is told when a change they let run without undo is refused after all, because something
@@ -111,8 +108,7 @@ namespace conjure::editor::ui {
         // What Attach script and Create prefab say when the entity they act on was destroyed while they were up.
         constexpr std::string_view ENTITY_GONE = "The entity is gone: select another one.";
 
-        // Create prefab's path field: "prefabs/" and the entity's name, or this for an entity without a usable name.
-        constexpr std::string_view PREFABS_FOLDER = "prefabs/";
+        // Suggested name when the selected entity has no usable name.
         constexpr std::string_view DEFAULT_PREFAB_NAME = "prefab";
 
         // script.create's templates, by editor_workspace::mScriptTemplate; the first is its default.
@@ -332,7 +328,7 @@ namespace conjure::editor::ui {
             }
         }
         if (kind == dialog_kind::CREATE_PREFAB) {
-            mDialogField = std::format("{}{}", PREFABS_FOLDER, prefab_file_name(mDialogEntityName));
+            mDialogField = prefab_file_name(mDialogEntityName);
             return;
         }
         // Read once when the dialog opens, not every frame it is up (as Open scene reads project.list_scenes).
@@ -543,37 +539,18 @@ namespace conjure::editor::ui {
         } else {
             dialog.headline("Which Script Is It?");
         }
-        if (!copying && mScriptClasses.empty()) {
+        bool valid = !mScriptClasses.empty();
+        if (!copying && !valid) {
             support::hint_line("There are no scripts in this project.");
         } else if (!copying) {
-            const kit::token_set &tokens = kit::require_kit().tokens();
-            const usize rows = std::min(mScriptClasses.size(), MAX_MOVE_ROWS);
-            const f32 height = tokens.px(kit::metric::ROW) * static_cast<f32>(rows);
-            const f32 width = kit::available_width();
-            kit::tree_view list("choices", {.rows = mScriptClasses.size(), .size = math::vec2(width, height)});
-            if (dialog.appearing()) {
-                list.reveal(mScriptChoice);
-            }
-            while (list.step()) {
-                for (usize index = list.first(); index < list.last(); ++index) {
-                    list.row(index, {
-                      .name = mScriptClasses[index],
-                      .drops = kit::tree_drop_flags::NONE,
-                      .selected = index == mScriptChoice,
-                      .draggable = false,
-                    });
-                }
-            }
-            if (list.events().select.has_value() && list.events().select->row < mScriptClasses.size()) {
-                mScriptChoice = list.events().select->row;
-            }
+            valid = mLocateTree->scripts(mScriptClasses, mScriptChoice, dialog.appearing());
         }
         const kit::dialog_choice choice = dialog.buttons({
           .confirm = copying ? "Copy" : "Use This Script",
           .cancel = "Cancel",
-          .confirmEnabled = !mScriptClasses.empty(),
+          .confirmEnabled = valid,
         });
-        if (choice == kit::dialog_choice::CONFIRM && !mScriptClasses.empty()) {
+        if (choice == kit::dialog_choice::CONFIRM && valid) {
             finish_locate(context, copying);
             return true;
         }
@@ -824,16 +801,10 @@ namespace conjure::editor::ui {
     /*===========================================================================*/
     // Dialogs
 
-    bool editor_workspace::draw_new_script_dialog(
-      editor_context &context,
-      kit::modal_dialog &dialog,
-      bool appearing
-    ) {
-        dialog.form_row("Name");
-        (void) kit::text_field(EDITOR_WORKSPACE_SCRIPT_MENUS_NAME_FIELD, mDialogField, {
-          .placeholder = "Mover", .role = kit::type_role::BODY,
-          .height = kit::field_height::REGULAR, .takeFocus = appearing
-        });
+    bool editor_workspace::draw_new_script_dialog(editor_context &context, kit::modal_dialog &dialog) {
+        const bool valid = mLocation->named(
+          context, dialog, open_assets_folder(context), support::new_item::SCRIPT, mDialogField, mDialogProblem
+        );
         mScriptTemplate = std::min(mScriptTemplate, SCRIPT_TEMPLATES.size() - 1);
         dialog.form_row("Template");
         const kit::dropdown_props props = {
@@ -854,25 +825,16 @@ namespace conjure::editor::ui {
         if (chosen.has_value()) {
             mScriptTemplate = *chosen;
         }
-        support::hint_line("A C# class name. The script is saved as assets/scripts/<name>.cs in the Game namespace.");
-        support::problem_line(mDialogProblem);
-        const kit::dialog_choice choice = dialog.buttons({.confirm = "Create", .cancel = "Cancel"});
+        const kit::dialog_choice choice = dialog.buttons({
+          .confirm = "Create", .cancel = "Cancel", .confirmEnabled = valid
+        });
         if (choice != kit::dialog_choice::CONFIRM) {
             return choice == kit::dialog_choice::CANCEL;
         }
         // The command's own check, said as a sentence first, so a typo is not an error in the log.
-        const std::string_view name = core::str::trim(mDialogField);
-        if (name.empty()) {
-            mDialogProblem = "Enter a name for the script.";
-            return false;
-        }
-        if (!core::str::is_valid_identifier(name)) {
-            mDialogProblem = "Use a C# class name: letters, digits and underscores, not starting with a digit.";
-            return false;
-        }
-        // Undo deletes the script again through the command's inverse (and the Game.csproj it made).
         core::json::document args = core::json::object({
-          {"name", name},
+          {"name", core::str::trim(mDialogField)},
+          {"location", mLocation->folder()},
           {"template", SCRIPT_TEMPLATES[mScriptTemplate]},
         });
         return support::succeeded(support::run_status(context, "script.create", std::move(args)), mDialogProblem);
@@ -1084,35 +1046,24 @@ namespace conjure::editor::ui {
         return support::succeeded(support::run_status(context, "script.attach", std::move(args)), mDialogProblem);
     }
 
-    bool editor_workspace::draw_create_prefab_dialog(
-      editor_context &context,
-      kit::modal_dialog &dialog,
-      bool appearing
-    ) {
+    bool editor_workspace::draw_create_prefab_dialog(editor_context &context, kit::modal_dialog &dialog) {
         const std::string name = mDialogEntityName.empty() ? display::short_guid(mDialogEntity) : mDialogEntityName;
         dialog.headline(std::format("Create a Prefab from {}", name));
-        dialog.form_row("Path");
-        (void) kit::text_field(EDITOR_WORKSPACE_SCRIPT_MENUS_PATH_FIELD, mDialogField, {
-          .role = kit::type_role::MONO, .height = kit::field_height::REGULAR, .takeFocus = appearing
-        });
-        support::hint_line("A path under assets://, saved as a .prefab.json file.");
-        support::problem_line(mDialogProblem);
         // While the request waits for its prefab to load, Create waits too; Cancel only closes the dialog (the request
         // still completes, and its success is an ordinary undoable edit).
         const bool waiting = mPrefabRequest != nullptr && mPrefabRequest->waiting();
+        const bool valid = mLocation->named(
+          context, dialog, open_assets_folder(context), support::new_item::PREFAB, mDialogField, mDialogProblem, waiting
+        );
         const kit::dialog_choice choice = dialog.buttons({
           .confirm = "Create",
           .cancel = "Cancel",
-          .confirmEnabled = !waiting,
+          .confirmEnabled = valid,
         });
         if (choice != kit::dialog_choice::CONFIRM || waiting) {
             return choice == kit::dialog_choice::CANCEL;
         }
-        const std::string_view path = support::trim_path_text(mDialogField);
-        if (path.empty()) {
-            mDialogProblem = "Enter a path under assets://.";
-            return false;
-        }
+        const auto path = mLocation->child(mDialogField);
         if (!entity_exists(context, mDialogEntity)) {
             mDialogProblem = ENTITY_GONE;
             return false;

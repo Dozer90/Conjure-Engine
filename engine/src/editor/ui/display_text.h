@@ -359,6 +359,9 @@ namespace conjure::editor::ui::display {
             if (separator == '/' && value.starts_with("assets://")) {
                 value.remove_prefix(std::string_view("assets://").size());
             }
+            if (separator == '/' && value.ends_with(".scene.json")) {
+                value.remove_suffix(std::string_view(".scene.json").size());
+            }
             return value;
         };
         std::unordered_map<std::string_view, usize> counts = {};
@@ -367,10 +370,7 @@ namespace conjure::editor::ui::display {
         for (const auto &value : values) {
             const std::string_view name = full(value);
             const usize split = name.rfind(separator);
-            std::string_view leaf = split == std::string_view::npos ? name : name.substr(split + 1);
-            if (separator == '/' && leaf.ends_with(".scene.json")) {
-                leaf.remove_suffix(std::string_view(".scene.json").size());
-            }
+            const std::string_view leaf = split == std::string_view::npos ? name : name.substr(split + 1);
             labels.push_back(leaf);
             ++counts[leaf];
             if (leaf != name) {

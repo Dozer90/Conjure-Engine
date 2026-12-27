@@ -2,6 +2,7 @@
 
 #include "editor/core/script_build.h"
 #include "editor/ui/asset_picker.h"
+#include "editor/ui/folder_picker.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 
@@ -113,7 +114,10 @@ namespace conjure::editor::ui {
     }
 
     editor_workspace::editor_workspace() :
-        mAssetPicker(std::make_unique<asset_picker>()) {}
+        mAssetPicker(std::make_unique<asset_picker>()),
+        mLocation(std::make_unique<support::folder_picker>()),
+        mSaveLocation(std::make_unique<support::folder_picker>()),
+        mLocateTree(std::make_unique<support::prompt_tree>()) {}
 
     editor_workspace::~editor_workspace() {
         release_settings_handler();

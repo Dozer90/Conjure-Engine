@@ -3,6 +3,7 @@
 #include "editor/core/script_build.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
+#include "editor/ui/folder_picker.h"
 #include "editor/ui/panels/asset_drop.h"
 #include "editor/ui/panels/entity_menu.h"
 #include "editor/ui/path_text.h"
@@ -67,11 +68,9 @@ namespace conjure::editor::ui {
         constexpr std::string_view EDITOR_WORKSPACE_MENUS_ASSETS_SCHEME = "assets://";
 
         // The kit keys of the dialogs' fields and of Open scene's list; a field's ImGui id is kit::field_id(key).
-        constexpr std::string_view PATH_FIELD = "path";
         constexpr std::string_view FOLDER_FIELD = "folder";
         constexpr std::string_view NAME_FIELD = "name";
         constexpr std::string_view FILE_FIELD = "file";
-        constexpr std::string_view INTO_FIELD = "into";
         constexpr std::string_view SCENE_KEY = "scene";
         constexpr std::string_view SCENE_LIST_KEY = "scenes";
         constexpr std::string_view STEPS_FIELD = "steps";
@@ -86,21 +85,6 @@ namespace conjure::editor::ui {
         };
 
         constexpr dialog_text SAVE_AS_DIALOG = {.key = "save_scene_as", .title = "Save Scene As"};
-
-        /// <summary>
-        /// A path typed for a new folder or material: below the Assets panel's open folder, or below the top of
-        /// assets:// when it starts with '/'. One with a scheme ("assets://...") stays as it is.
-        /// </summary>
-        [[nodiscard]] std::string below_open_folder(std::string_view folder, std::string_view path) {
-            if (folder.empty() || path.find("://") != std::string_view::npos) {
-                return std::string(path);
-            }
-            if (path.starts_with('/')) {
-                path.remove_prefix(std::min(path.find_first_not_of('/'), path.size()));
-                return std::string(path);
-            }
-            return std::format("{}/{}", folder, path);
-        }
 
         // By dialog_kind: NONE, OPEN_PROJECT, NEW_PROJECT, OPEN_SCENE, IMPORT_ASSET, CREATE_FOLDER, CREATE_MATERIAL,
         // IMPORT_MUSIC, IMPORT_SOUND, NEW_SCRIPT, SCRIPT_ERRORS, ATTACH_SCRIPT, WHICH_SCRIPT, COPY_SCRIPT,
@@ -323,25 +307,6 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// A dialog's field for a path under assets://: a labelled field in MONO across the dialog. 'takeFocus' starts
-        /// its edit (the dialog's first field, as the dialog appears).
-        /// </summary>
-        void path_field(
-          kit::modal_dialog &dialog,
-          std::string_view key,
-          std::string_view label,
-          std::string &value,
-          std::string_view hint,
-          bool takeFocus = false
-        ) {
-            dialog.form_row(label);
-            (void) kit::text_field(key, value, {
-              .placeholder = hint, .role = kit::type_role::MONO, .placeholderRole = kit::type_role::BODY,
-              .height = kit::field_height::REGULAR, .takeFocus = takeFocus
-            });
-        }
-
-        /// <summary>
         /// The files a path field's picker offers: their name there and their extensions, a space apart; none: any.
         /// </summary>
         struct file_type {
@@ -362,7 +327,7 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// A dialog's field for a file or folder anywhere on the computer: path_field with a "..." button after it,
+        /// A dialog's field for a file or folder anywhere on the computer: a field with a "..." button after it,
         /// which chooses one with the system's dialog (kit::path_field). A path chosen there only fills the field.
         /// </summary>
         void system_path_field(
@@ -464,6 +429,17 @@ namespace conjure::editor::ui {
         } else {
             mSaveAsPath = std::format("scenes/{}", name);
         }
+        std::string_view relative = mSaveAsPath;
+        if (relative.starts_with(EDITOR_WORKSPACE_MENUS_ASSETS_SCHEME)) {
+            relative.remove_prefix(EDITOR_WORKSPACE_MENUS_ASSETS_SCHEME.size());
+        }
+        if (core::str::iends_with(relative, ".scene.json")) {
+            relative.remove_suffix(std::string_view(".scene.json").size());
+        }
+        const usize slash = relative.rfind('/');
+        mSaveName = slash == std::string_view::npos ? relative : relative.substr(slash + 1);
+        const auto folder = slash == std::string_view::npos ? std::string_view() : relative.substr(0, slash);
+        mSaveLocation->reset(context, folder, context.scene_path().empty() && folder == "scenes");
         mSaveAsError.clear();
         mSaveAsPending = true;
         mSaveAsOpenRequested = true;
@@ -950,13 +926,15 @@ namespace conjure::editor::ui {
             dialog.close();
             return;
         }
-        // True of a pre-filled path that ends in .scene.json and of one typed without it (the real-window run: "is
-        // added" was untrue of the first).
         dialog.headline(SAVE_AS_DIALOG.title);
-        support::hint_line(SAVE_AS_HINT);
-        path_field(dialog, PATH_FIELD, "Path", mSaveAsPath, {}, dialog.appearing());
-        support::problem_line(mSaveAsError);
-        switch (dialog.buttons({.confirm = "Save", .cancel = "Cancel"})) {
+        const auto previous = mSaveName;
+        const bool valid = mSaveLocation->named(
+          context, dialog, open_assets_folder(context), support::new_item::SCENE, mSaveName, mSaveAsError
+        );
+        if (previous != mSaveName || mSaveLocation->chosen()) {
+            mSaveAsPath = mSaveLocation->child(mSaveName);
+        }
+        switch (dialog.buttons({.confirm = "Save", .cancel = "Cancel", .confirmEnabled = valid})) {
             case kit::dialog_choice::CONFIRM:
                 if (save_scene_as(context, mSaveAsPath)) {
                     dialog.close();
@@ -1352,6 +1330,13 @@ namespace conjure::editor::ui {
         mEmptyScene = false;
         if (kind == dialog_kind::NEW_SCRIPT) {
             mScriptTemplate = 0;
+            mLocation->reset(context, "scripts", true);
+        } else if (kind == dialog_kind::CREATE_PREFAB) {
+            mLocation->reset(context, "prefabs", true);
+        } else if (kind == dialog_kind::CREATE_MATERIAL || kind == dialog_kind::CREATE_FOLDER ||
+                   kind == dialog_kind::IMPORT_ASSET || kind == dialog_kind::IMPORT_MUSIC ||
+                   kind == dialog_kind::IMPORT_SOUND) {
+            mLocation->reset(context, open_assets_folder(context));
         }
         if (kind == dialog_kind::UNDO_HISTORY) {
             mUndoStepsField = i64{context.user_settings().undoSteps};
@@ -1604,12 +1589,13 @@ namespace conjure::editor::ui {
                   audio ? AUDIO_FILES : file_type{}
                 );
                 // Left empty, the file goes to the Assets panel's open folder, which the hint names.
-                const std::string openFolder = open_assets_folder(context);
-                const std::string intoHint = openFolder.empty() ? std::string("folder under assets:// (optional)") :
-                  std::format("{} (the open folder); / for the top of assets", openFolder);
-                path_field(dialog, INTO_FIELD, "Location", mDialogSecondField, intoHint);
-                support::problem_line(mDialogProblem);
-                const kit::dialog_choice choice = dialog.buttons({.confirm = "Import", .cancel = "Cancel"});
+                const bool valid = mLocation->draw(context, dialog, open_assets_folder(context), mDialogProblem);
+                if (valid) {
+                    support::problem_line(mDialogProblem);
+                }
+                const kit::dialog_choice choice = dialog.buttons({
+                  .confirm = "Import", .cancel = "Cancel", .confirmEnabled = valid
+                });
                 if (choice != kit::dialog_choice::CONFIRM) {
                     close = choice == kit::dialog_choice::CANCEL;
                     break;
@@ -1629,17 +1615,11 @@ namespace conjure::editor::ui {
                     const std::string_view chosen = kind == dialog_kind::IMPORT_MUSIC ? "music" : "sound";
                     args.set("options", core::json::object({{"kind", chosen}}));
                 }
-                std::string_view folder = support::trim_path_text(mDialogSecondField);
-                const bool folderTyped = !folder.empty();
-                while (!folder.empty() && (folder.back() == '/' || folder.back() == '\\')) {
-                    folder.remove_suffix(1);
-                }
-                if (!folder.empty()) {
-                    // asset.import's destination is the copied file's own path: the file keeps its name there.
-                    const std::string name = support::utf8_from_path(support::path_from_utf8(source).filename());
-                    args.set("destination", spelled_asset_path(context, std::format("{}/{}", folder, name)));
-                } else if (!folderTyped) {
-                    const std::optional<std::string> to = import_destination(context, source, openFolder);
+                if (mLocation->chosen()) {
+                    const auto name = support::utf8_from_path(support::path_from_utf8(source).filename());
+                    args.set("destination", spelled_asset_path(context, mLocation->child(name)));
+                } else {
+                    const auto to = import_destination(context, source, mLocation->folder());
                     if (to.has_value()) {
                         args.set("destination", std::string_view(*to));
                     }
@@ -1653,28 +1633,19 @@ namespace conjure::editor::ui {
             case dialog_kind::CREATE_MATERIAL: {
                 dialog.headline(text.title);
                 const bool folder = kind == dialog_kind::CREATE_FOLDER;
-                const std::string_view hint = folder ? "folder under assets://, such as textures/ui" :
-                  "materials/stone.cmat";
-                path_field(dialog, PATH_FIELD, "Path", mDialogField, hint, appearing);
-                const std::string openFolder = open_assets_folder(context);
-                if (!openFolder.empty()) {
-                    support::hint_line(
-                      std::format("In {}, the open folder. Start with / for the top of assets.", openFolder)
-                    );
-                }
-                support::problem_line(mDialogProblem);
-                const kit::dialog_choice choice = dialog.buttons({.confirm = "Create", .cancel = "Cancel"});
+                const auto item = folder ? support::new_item::FOLDER : support::new_item::MATERIAL;
+                const bool valid = mLocation->named(
+                  context, dialog, open_assets_folder(context), item, mDialogField, mDialogProblem
+                );
+                const kit::dialog_choice choice = dialog.buttons({
+                  .confirm = "Create", .cancel = "Cancel", .confirmEnabled = valid
+                });
                 if (choice != kit::dialog_choice::CONFIRM) {
                     close = choice == kit::dialog_choice::CANCEL;
                     break;
                 }
-                const std::string_view path = support::trim_path_text(mDialogField);
-                if (path.empty()) {
-                    mDialogProblem = "Enter a path under assets://.";
-                    break;
-                }
                 const std::string_view command = folder ? "asset.create_folder" : "asset.create_material";
-                const std::string target = spelled_asset_path(context, below_open_folder(openFolder, path));
+                const std::string target = spelled_asset_path(context, mLocation->child(mDialogField));
                 core::json::document args = core::json::object({{"path", std::string_view(target)}});
                 const core::result<void> created = support::run_status(context, command, std::move(args));
                 close = support::succeeded(created, mDialogProblem);
@@ -1682,7 +1653,7 @@ namespace conjure::editor::ui {
             }
             case dialog_kind::NEW_SCRIPT:
                 dialog.headline(text.title);
-                close = draw_new_script_dialog(context, dialog, appearing);
+                close = draw_new_script_dialog(context, dialog);
                 break;
             case dialog_kind::SCRIPT_ERRORS:
                 close = draw_script_errors_dialog(context, dialog);
@@ -1695,7 +1666,7 @@ namespace conjure::editor::ui {
                 close = draw_locate_dialog(context, dialog);
                 break;
             case dialog_kind::CREATE_PREFAB:
-                close = draw_create_prefab_dialog(context, dialog, appearing);
+                close = draw_create_prefab_dialog(context, dialog);
                 break;
             case dialog_kind::UNSAVED_CHANGES: {
                 if (!mPending.has_value()) {

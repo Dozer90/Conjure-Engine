@@ -654,6 +654,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/editor_workspace.cpp
     ui/editor_workspace_layout.cpp
     ui/editor_workspace_menus.cpp
+    ui/folder_picker.cpp
+    ui/folder_picker.h
     ui/editor_workspace_script_menus.cpp
     ui/gizmo_controller.cpp
     ui/light_handles.cpp

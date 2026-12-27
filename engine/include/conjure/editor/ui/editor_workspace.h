@@ -87,6 +87,8 @@
 namespace conjure::editor::ui {
 
     namespace support {
+        class folder_picker;
+        struct prompt_tree;
         class tracked_command;
     }
 
@@ -125,13 +127,6 @@ namespace conjure::editor::ui {
 
     class CONJURE_API editor_workspace {
         public:
-            /// <summary>
-            /// The hint over the Save scene as dialog's path field: true whether the path typed or pre-filled ends in
-            /// .scene.json or not (the suffix is added where it is missing, editor_context::normalise_scene_path), and
-            /// for a path with or without its assets:// scheme.
-            /// </summary>
-            static constexpr std::string_view SAVE_AS_HINT = "A path under assets://, saved as a .scene.json file.";
-
             /// <summary>
             /// How many draws a drop waits for the pointer's position while the platform has not told it (Wayland
             /// gives none with a drop, only with the next motion): past them the drop is let go.
@@ -277,6 +272,10 @@ namespace conjure::editor::ui {
             std::string mDialogEntityName = "";         // and its name as the dialog opened ("" for an unnamed one)
             std::string mLayoutFile = "";
             std::string mSavedLayout = "";              // the layout text last read from or written to the file
+            std::unique_ptr<support::folder_picker> mLocation{};
+            std::unique_ptr<support::folder_picker> mSaveLocation{};
+            std::unique_ptr<support::prompt_tree> mLocateTree{};
+            std::string mSaveName = "";
             std::string mSaveAsPath = "";
             std::string mSaveAsError = "";
             std::string mTrustPromptError = "";         // why the last "Trust and open" recorded no answer
@@ -546,9 +545,8 @@ namespace conjure::editor::ui {
             void request_save_scene(editor_context &context);
 
             /// <summary>
-            /// Opens the Save scene as dialog on the next draw, its path field set to the scene's path, or to
-            /// "scenes/<scene name>" ("scenes/untitled" for an unnamed scene) when it has none. No-op without a
-            /// scene, while playing or paused, or while the dialog is already pending.
+            /// Opens Save Scene As with the scene's name and folder on the next draw. A new scene starts in scenes.
+            /// No-op without a scene, while playing or paused, or while the dialog is already pending.
             /// </summary>
             void request_save_scene_as(editor_context &context);
 
@@ -568,7 +566,7 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
-            /// The path in the Save scene as dialog's field.
+            /// The path suggested for Save Scene As, then the path from Name and Location as they change.
             /// </summary>
             [[nodiscard]] const std::string &save_as_path() const noexcept {
                 return mSaveAsPath;
@@ -860,17 +858,9 @@ namespace conjure::editor::ui {
             [[nodiscard]] std::string load_compiled_scripts(editor_context &context);
             void take_compile_answer(editor_context &context, const protocol_response &answer);
             void take_prefab_answer(const protocol_response &answer);
-            [[nodiscard]] bool draw_new_script_dialog(
-              editor_context &context,
-              kit::modal_dialog &dialog,
-              bool appearing
-            );
+            [[nodiscard]] bool draw_new_script_dialog(editor_context &context, kit::modal_dialog &dialog);
             [[nodiscard]] bool draw_script_errors_dialog(editor_context &context, kit::modal_dialog &dialog);
             [[nodiscard]] bool draw_attach_script_dialog(editor_context &context, kit::modal_dialog &dialog);
-            [[nodiscard]] bool draw_create_prefab_dialog(
-              editor_context &context,
-              kit::modal_dialog &dialog,
-              bool appearing
-            );
+            [[nodiscard]] bool draw_create_prefab_dialog(editor_context &context, kit::modal_dialog &dialog);
     };
 }
