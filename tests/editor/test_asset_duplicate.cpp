@@ -44,6 +44,12 @@ namespace {
         }));
     }
 
+    // A copy of the text, empty while nothing is duplicated.
+    std::string progress_text(const undo_payload_store &store) {
+        const auto text = store.duplicate_progress();
+        return text != nullptr ? *text : std::string{};
+    }
+
     constexpr std::string_view STONE_PATH = "assets://Stone.png";
     constexpr std::string_view COPY_PATH = "assets://Stone 2.png";
 }
@@ -301,10 +307,10 @@ TEST_SUITE("editor/asset_duplicate") {
         REQUIRE(store.duplicate_progress() != nullptr);
         const auto expected = single ? "Copying 2 MB of 3 MB (about 1 second left)" :
           "Copying 2 MB of 4 MB (about 2 seconds left)";
-        CHECK(*store.duplicate_progress() == expected);
+        CHECK(progress_text(store) == expected);
         editor.pump(1);
         REQUIRE(store.duplicate_progress() != nullptr);
-        CHECK(*store.duplicate_progress() == (single ? "Importing 1 file" : "Importing 2 files"));
+        CHECK(progress_text(store) == (single ? "Importing 1 file" : "Importing 2 files"));
         REQUIRE(client.wait().ok);
         CHECK(store.duplicate_progress() == nullptr);
     }
@@ -320,11 +326,11 @@ TEST_SUITE("editor/asset_duplicate") {
         auto &store = editor.context().undo_payloads();
         editor.pump(1);
         REQUIRE(store.duplicate_progress() != nullptr);
-        CHECK(store.duplicate_progress()->starts_with("Copying"));
+        CHECK(progress_text(store).starts_with("Copying"));
         CHECK_FALSE(std::filesystem::exists(root / "Pack 2"));
         editor.pump(1);
         REQUIRE(store.duplicate_progress() != nullptr);
-        CHECK(store.duplicate_progress()->starts_with("Importing"));
+        CHECK(progress_text(store).starts_with("Importing"));
         CHECK_FALSE(std::filesystem::exists(root / "Pack 2"));
         REQUIRE(client.wait().ok);
         CHECK(store.duplicate_progress() == nullptr);

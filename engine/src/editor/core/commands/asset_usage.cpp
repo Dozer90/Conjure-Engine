@@ -347,9 +347,9 @@ namespace conjure::editor::resolving {
             for (usize index = begin; index < end; ++index) {
                 const auto &record = records[index];
                 const auto &name = record.relativePath;
-                const bool ids = holds_ids(name);
+                const bool holdsIds = holds_ids(name);
                 if (record.is_sub_asset() || database.mounts()[record.mountIndex].name != "assets" ||
-                    (!ids && !core::str::iends_with(name, ".cs") && !moving::editable(name))) {
+                    (!holdsIds && !core::str::iends_with(name, ".cs") && !moving::editable(name))) {
                     continue;
                 }
                 auto text = moving::read_document(root, name);
@@ -358,7 +358,7 @@ namespace conjure::editor::resolving {
                 }
                 auto &source = sources[index];
                 source.stamp = core::hash::fnv1a64(text.value());
-                source.used = !ids || moving::editable(name) || scan.may_use(text.value());
+                source.used = !holdsIds || moving::editable(name) || scan.may_use(text.value());
                 if (source.used) {
                     source.text = std::move(text).value();
                 }
