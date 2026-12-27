@@ -678,7 +678,8 @@ public struct CharacterControllerData : IComponent
     public PlatformLeave WhenLeavingAPlatform;
     public Vector3 Velocity;
     public GroundState Ground;
-    public byte Pad2;
+    /// <summary>Let friction limit how fast the character picks up or loses the ground's sideways speed.</summary>
+    public NativeBool SlideOnMovingGround;
     public byte Pad3;
     public byte Pad4;
     public Vector3 GroundNormal;

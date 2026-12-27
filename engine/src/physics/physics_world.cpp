@@ -477,6 +477,7 @@ core::result<void> physics_world::attach(ecs::world &target) {
     characterDesc.with.set(ids.localTransform);
     characterDesc.changed.set(ids.character);
     characterDesc.changed.set(ids.localTransform);
+    characterDesc.changed.set(ids.material);
     mState->characterChangeQuery.emplace(target, characterDesc);
     const ecs::component_id colliderKinds[state::COLLIDER_KIND_COUNT] = {
         ids.box, ids.sphere, ids.capsule, ids.convex, ids.mesh

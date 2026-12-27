@@ -111,6 +111,7 @@ namespace conjure::physics {
         // shape build read, surface the friction and restitution Jolt holds (the defaults without a
         // physics_material).
         u64 colliderSignature = 0;
+        // A sliding character uses this slot for the material that limits how fast it gains ground speed.
         physics_material surface = {};
         character_controller characterMirror = {};   // CHARACTER rows: last pushed authored fields
         // CHARACTER rows: the velocity queued by character_move until the step consumes it. Before Jolt
@@ -118,7 +119,7 @@ namespace conjure::physics {
         math::vec3 stepVelocity = math::vec3(0.0f);
         // CHARACTER rows: a positive speed reserves one jump, independent of the order of steering calls.
         f32 jumpSpeed = 0.0f;
-        // CHARACTER rows (code sweep F421): the horizontal velocity of the ground, which the step adds to the
+        // CHARACTER rows (code sweep F421): the horizontal velocity gained from the ground, which the step adds to the
         // velocity it gives Jolt and the pull takes out again before it writes character_controller, so the
         // component keeps the character's own velocity. Refreshed by every step that starts ON_GROUND, kept
         // while the character is IN_AIR. By default ON_STEEP_GROUND and NOT_SUPPORTED clear it. The two

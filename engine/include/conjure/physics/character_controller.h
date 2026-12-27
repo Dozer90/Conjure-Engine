@@ -28,6 +28,9 @@
 // teleport adds no horizontal ground velocity. A rotation written into local_transform turns the character
 // and leaves the carrying alone. The character is moved, never turned, by ground that rotates.
 //
+// Slide on Moving Ground limits changes in that horizontal carry to the acceleration the two surfaces'
+// friction allows. Walking stays independent, and a jump keeps only the carry acquired so far.
+//
 // Only the horizontal part is carried and taken out again. With APPLY_GRAVITY the vertical part of a grounded
 // character is set to the ground's unless it is a jump (at least 0.1 m/s faster upwards than the ground), and
 // reads so after the pull: on a lift that rises, or sinks slower than 0.1 m/s, `velocity.y` is the lift's. On
@@ -100,6 +103,7 @@ namespace conjure::physics {
         // velocity of the ground that carries it (see the file comment)
         math::vec3 velocity = math::vec3(0.0f);
         ground_state ground = ground_state::IN_AIR;       // [runtime]
+        bool slideOnMovingGround = false;                // in the padding after ground to keep the other offsets
         math::vec3 groundNormal = math::vec3(0.0f, 1.0f, 0.0f);   // [runtime]
         ecs::entity groundEntity = ecs::NULL_ENTITY;      // [runtime]
 
@@ -163,6 +167,7 @@ CONJURE_REFLECT_STRUCT(conjure::physics::character_controller, "conjure.physics.
     CONJURE_FIELD(whenLeavingAPlatform),
     CONJURE_FIELD(velocity),
     CONJURE_FIELD(ground, .readOnly = true),
+    CONJURE_FIELD(slideOnMovingGround),
     CONJURE_FIELD(groundNormal, .readOnly = true),
     CONJURE_FIELD(groundEntity, .readOnly = true));
 

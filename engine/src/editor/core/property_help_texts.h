@@ -80,7 +80,7 @@ namespace conjure::editor::help {
     }};
 
     // Component fields and the fields of the structs inside them, by registered type name.
-    inline constexpr std::array<help_entry, 282> FIELD_TEXTS = {{
+    inline constexpr std::array<help_entry, 283> FIELD_TEXTS = {{
         // Scene
         {"conjure.scene.local_transform", "position",
           "Where the entity is, in metres, measured from its parent, or from the centre of the world without one."},
@@ -303,6 +303,9 @@ namespace conjure::editor::help {
           "the character doesn't hold it in place."},
         {"conjure.physics.character_controller", "rideMovingGround",
           "Move with the ground underfoot, even on a turntable. Switch off to let the character move on its own."},
+        {"conjure.physics.character_controller", "slideOnMovingGround",
+          "Let the character slide when the ground starts, stops, or turns quickly. The friction of the character "
+          "and the ground controls how quickly it catches up. Walking still responds straight away."},
         {"conjure.physics.character_controller", "whenLeavingAPlatform",
           "Choose how much speed to keep on a jump or a step off the edge. Keep All But Downward Speed gives a "
           "full jump even when the lift goes down."},

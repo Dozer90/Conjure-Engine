@@ -465,7 +465,7 @@ void physics_world::state::push_collider_changes(u64 since) {
                     continue;
                 }
                 if (row->kind != record_kind::BODY) {
-                    // A character takes nothing from colliders or a physics_material.
+                    // The capsule ignores colliders. Sliding reads its material in push_changed_components.
                     continue;
                 }
                 if (shapeEdited && collider_signature(collidersOf(index)) != row->colliderSignature) {
@@ -596,6 +596,11 @@ void physics_world::state::push_changed_components(ecs::command_buffer &deferred
         body_record *row = find_row(target);
         if (row == nullptr || row->kind != record_kind::CHARACTER || row->character == nullptr) {
             return;
+        }
+        if (controller.rideMovingGround && controller.slideOnMovingGround) {
+            // Push already reads materials. Keep the character step independent of that column.
+            const auto *material = read_counting<physics_material>(target);
+            row->surface = material == nullptr ? physics_material{} : *material;
         }
         if (controller.radius != row->characterMirror.radius || controller.height != row->characterMirror.height
           || controller.layer != row->characterMirror.layer || controller.padding != row->characterMirror.padding

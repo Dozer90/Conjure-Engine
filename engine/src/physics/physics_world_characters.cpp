@@ -18,6 +18,7 @@
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/ShapeFilter.h>
+#include <Jolt/Physics/PhysicsSystem.h>
 
 #include <algorithm>
 #include <atomic>
@@ -117,6 +118,27 @@ namespace {
                 return ground_state::IN_AIR;
         }
         return ground_state::IN_AIR;
+    }
+
+    // Before the body step the owner thread can read the support directly. Use the full id: a
+    // platform removed since the last sweep can no longer change the speed the character acquired.
+    void slide_on_ground(body_record &row, const JPH::PhysicsSystem &system, f32 gravityStep) {
+        const JPH::CharacterVirtual &character = *row.character;
+        const JPH::Body *ground = system.GetBodyLockInterfaceNoLock().TryGetBody(character.GetGroundBodyID());
+        if (ground == nullptr || !ground->IsInBroadPhase()) {
+            return;
+        }
+        const JPH::Vec3 up = character.GetUp();
+        const JPH::Vec3 speed = ground->GetPointVelocity(character.GetGroundPosition());
+        const JPH::Vec3 target = speed - speed.Dot(up) * up;
+        const JPH::Vec3 previous = jolt::to_jolt(row.carriedVelocity);
+        const JPH::Vec3 change = target - previous;
+        // Jolt combines friction by geometric mean. Limit the whole change, including a turn at
+        // constant speed. Walking and lift motion never enter this calculation.
+        const f32 friction = std::sqrt(std::max(0.0f, row.surface.friction * ground->GetFriction()));
+        const f32 limit = friction * gravityStep;
+        const f32 distance = change.Length();
+        row.carriedVelocity = jolt::from_jolt(distance > limit ? previous + change * (limit / distance) : target);
     }
 
     /// <summary>
@@ -331,8 +353,12 @@ void physics_world::state::step_characters(f32 fixedDeltaTime) {
             // moved): ask its body again, as Jolt's own character sample does, and carry the character with
             // the horizontal part (code sweep F421).
             character.UpdateGroundVelocity();
-            const JPH::Vec3 groundVelocity = character.GetGroundVelocity();
-            row.carriedVelocity = jolt::from_jolt(groundVelocity - groundVelocity.Dot(up) * up);
+            if (controller->slideOnMovingGround) {
+                slide_on_ground(row, *physicsSystem, joltGravity.Length() * fixedDeltaTime);
+            } else {
+                const JPH::Vec3 groundVelocity = character.GetGroundVelocity();
+                row.carriedVelocity = jolt::from_jolt(groundVelocity - groundVelocity.Dot(up) * up);
+            }
             row.carrier = character.GetGroundBodyID();
         } else if (groundState != JPH::CharacterBase::EGroundState::InAir
           && (!keepEdge || row.carrier.IsInvalid() || row.carrier != character.GetGroundBodyID())) {

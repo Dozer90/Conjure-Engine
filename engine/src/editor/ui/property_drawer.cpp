@@ -2992,10 +2992,11 @@ namespace conjure::editor::ui {
         bool changed = false;
         const bool joint = type.name == "conjure.physics.joint";
         const bool light = type.name == "conjure.renderer.light_data";
-        for (const core::reflect::field_info &field : type.fields) {
+        const bool character = type.name == "conjure.physics.character_controller";
+        const auto drawField = [&](const core::reflect::field_info &field) {
             if (field.attributes.hidden || (joint && !joint_row(field.name, object.root())) ||
                 (light && !light_row(field.name, object.root()))) {
-                continue;
+                return;
             }
             property_draw_context context = {};
             context.field = &field;
@@ -3020,9 +3021,11 @@ namespace conjure::editor::ui {
             if (type.name == "conjure.renderer.particle_emitter" && field.name == "spreadRadians") {
                 context.label = "Spread";
             }
-            if (type.name == "conjure.physics.character_controller") {
+            if (character) {
                 if (field.name == "rideMovingGround") {
                     context.label = "Ride Moving Ground";
+                } else if (field.name == "slideOnMovingGround") {
+                    context.label = "Slide on Moving Ground";
                 } else if (field.name == "whenLeavingAPlatform") {
                     context.label = "When Leaving a Platform";
                 }
@@ -3063,7 +3066,7 @@ namespace conjure::editor::ui {
                 });
                 if (!shown) {
                     walk.leave(mark);
-                    continue;
+                    return;
                 }
             }
             bool fieldChanged = false;
@@ -3109,6 +3112,17 @@ namespace conjure::editor::ui {
                     object.set("toWorld", value.root().is_null());
                 }
                 changed = true;
+            }
+        };
+        // The C# mirror fixes the reflected order. Put Slide beside Ride here, using this frame's choice.
+        const auto *slide = character ? type.find_field("slideOnMovingGround") : nullptr;
+        for (const core::reflect::field_info &field : type.fields) {
+            if (&field == slide) {
+                continue;
+            }
+            drawField(field);
+            if (slide != nullptr && field.name == "rideMovingGround" && object.root()[field.name].as_bool(true)) {
+                drawField(*slide);
             }
         }
         return changed;
