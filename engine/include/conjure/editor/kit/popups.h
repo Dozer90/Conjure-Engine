@@ -759,6 +759,7 @@ namespace conjure::editor::kit {
             bool mWarning = false;
             bool mForm = false;
             bool mChoice = false;
+            bool mFileList = false;
             std::string mPromptKey = {};
             std::string_view mNote = {};    // dialog_props::note, which buttons() draws
 

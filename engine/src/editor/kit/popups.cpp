@@ -2158,9 +2158,10 @@ namespace conjure::editor::kit {
                     !(guarded && enter)) {
                     choice = button.choice;
                 }
-                if ((row.destructive || mWarning) && button.choice == dialog_choice::CANCEL) {
-                    // ImGui gives an opening popup's keyboard focus to its first item, which is the destructive button:
-                    // the Enter that opened the dialog, pressed twice, would have pressed that too.
+                // A file list is information. Start on the action, leaving the disclosure reachable by Tab.
+                const bool protect = row.destructive || mWarning;
+                if ((protect && button.choice == dialog_choice::CANCEL) ||
+                    (!protect && mFileList && button.enabled && button.choice == dialog_choice::CONFIRM)) {
                     ImGui::SetItemDefaultFocus();
                 }
             }
@@ -2405,13 +2406,34 @@ namespace conjure::editor::kit {
             return;
         }
         const auto &tokens = mKit->tokens();
+        mFileList = true;
         if (!counted.empty()) {
             ImGuiStorage &state = *ImGui::GetStateStorage();
             const ImGuiID id = ImHashStr("expanded", 0, popup_id(key));
             bool expanded = !mAppearing && state.GetBool(id);
             const auto text = std::format("{} the {}", expanded ? "Hide" : "Show", counted);
-            if (button(key, {.label = text, .look = button_look::GHOST, .dropdown = true})) {
-                expanded = !expanded;
+            const f32 arrow = tokens.px(metric::ICON_TINY);
+            const f32 gap = tokens.px(metric::GAP_ROW);
+            const f32 width = arrow + gap + mKit->metrics().measure(type_role::CONTROL, text).x;
+            const math::vec2 size(width, tokens.px(metric::CONTROL_HEIGHT));
+            {
+                widget_scope toggle(key, size, detail::options_of(widget_kind::BUTTON));
+                detail::pointer_cursor(toggle);
+                const auto ink = toggle.hovered() ? colour_token::STRONG : colour_token::MUTED;
+                const auto fill = detail::ghost_fills(tone::NONE).pick(toggle.look());
+                toggle.describe(fill, colour_token::CLEAR, ink, type_role::CONTROL);
+                const painter paint = toggle.paint();
+                const rect bounds = toggle.bounds();
+                const f32 radius = tokens.px(metric::RADIUS_CONTROL);
+                paint.fill(bounds, fill, radius);
+                detail::focus_ring(paint, toggle.look(), bounds, radius);
+                const math::vec2 at(bounds.min.x, bounds.centre().y - arrow * 0.5f);
+                paint.icon("chevron.down", at, arrow, ink, expanded ? icon_turn::NONE : icon_turn::QUARTER);
+                const math::vec2 start(bounds.min.x + arrow + gap, bounds.min.y);
+                paint.text_in(type_role::CONTROL, {start, bounds.max}, ink, text);
+                if (toggle.pressed()) {
+                    expanded = !expanded;
+                }
             }
             state.SetBool(id, expanded);
             if (!expanded) {

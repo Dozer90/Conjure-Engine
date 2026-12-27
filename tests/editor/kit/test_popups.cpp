@@ -2049,10 +2049,102 @@ TEST_SUITE("editor/kit/popups") {
         CHECK(other->bounds.min.x == window->Pos.x + 16);
         CHECK(action->bounds.max.x < cancel->bounds.min.x);
         CHECK(choice->bounds.max.x == cancel->bounds.max.x);
-        press(frame, ImGuiKey_Enter, body);
-        CHECK(answer != dialog_choice::CONFIRM);
-        press(frame, ImGuiKey_Escape, body);
-        CHECK(answer == dialog_choice::CANCEL);
+        REQUIRE(ImGui::GetCurrentContext()->NavId == cancel->id);
+        SUBCASE("Enter cannot confirm") {
+            press(frame, ImGuiKey_Enter, body);
+            CHECK(answer != dialog_choice::CONFIRM);
+        }
+        SUBCASE("Escape dismisses a fresh question") {
+            REQUIRE(answer == dialog_choice::NONE);
+            press(frame, ImGuiKey_Escape, body);
+            CHECK(answer == dialog_choice::CANCEL);
+        }
+    }
+
+    TEST_CASE("modal_dialog - either a warning or a red action starts on Cancel") {
+        bool red = false;
+        bool escape = false;
+        SUBCASE("blue warning and Enter") {}
+        SUBCASE("red action and Enter") {
+            red = true;
+        }
+        SUBCASE("blue warning and Escape") {
+            escape = true;
+        }
+        SUBCASE("red action and Escape") {
+            red = true;
+            escape = true;
+        }
+        kit_test::kit_test_frame frame;
+        enable_keyboard();
+        dialog_choice answer = dialog_choice::NONE;
+        const std::function<void()> body = [&] {
+            if (button("open", {.label = "Open"}, rect::at(math::vec2(20, 20), math::vec2(100, 26)))) {
+                open_popup("question");
+            }
+            modal_dialog prompt("question");
+            if (prompt.open()) {
+                prompt.headline("Proceed?", {}, red ? prompt_sign::NONE : prompt_sign::WARNING);
+                const auto result = prompt.buttons({.confirm = "Proceed", .cancel = "Cancel", .destructive = red});
+                if (result != dialog_choice::NONE) {
+                    answer = result;
+                }
+            }
+        };
+        open_dialog(frame, body);
+        REQUIRE(ImGui::GetCurrentContext()->NavId == CONJURE_REQUIRE_NOT_NULL(find(frame, "cancel")).id);
+        if (!escape) {
+            press(frame, ImGuiKey_Enter, body);
+            CHECK(answer != dialog_choice::CONFIRM);
+        } else {
+            press(frame, ImGuiKey_Escape, body);
+            CHECK(answer == dialog_choice::CANCEL);
+        }
+    }
+
+    TEST_CASE("modal_dialog - opening a folded list question focuses the action and Tab reaches the list") {
+        kit_test::kit_test_frame frame;
+        enable_keyboard();
+        const std::array<std::string, 2> files = {"a.cs", "b.cs"};
+        dialog_choice answer = dialog_choice::NONE;
+        const std::function<void()> body = [&] {
+            if (button("open", {.label = "Open"}, rect::at(math::vec2(20, 20), math::vec2(100, 26)))) {
+                open_popup("move");
+            }
+            modal_dialog prompt("move");
+            if (prompt.open()) {
+                prompt.headline("Move Scripts?");
+                prompt.files("show", files, "2 Scripts");
+                const auto result = prompt.buttons({.confirm = "Move", .cancel = "Not Now"});
+                if (result != dialog_choice::NONE) {
+                    answer = result;
+                }
+            }
+        };
+        open_dialog(frame, body);
+        auto &context = *ImGui::GetCurrentContext();
+        REQUIRE(context.NavId == CONJURE_REQUIRE_NOT_NULL(find(frame, "confirm")).id);
+        CHECK(text_of(frame, "show") == "Show the 2 Scripts");
+        SUBCASE("Enter") {
+            press(frame, ImGuiKey_Enter, body);
+            CHECK(answer == dialog_choice::CONFIRM);
+            CHECK(text_of(frame, "show") == "Show the 2 Scripts");
+        }
+        SUBCASE("Escape") {
+            press(frame, ImGuiKey_Escape, body);
+            CHECK(answer == dialog_choice::CANCEL);
+        }
+        SUBCASE("Tab then Enter opens the disclosure") {
+            const auto show = CONJURE_REQUIRE_NOT_NULL(find(frame, "show")).id;
+            for (int i = 0; i < 5 && context.NavId != show; ++i) {
+                press(frame, ImGuiKey_Tab, body);
+            }
+            REQUIRE(context.NavId == show);
+            press(frame, ImGuiKey_Enter, body);
+            frames(frame, body, 2);
+            CHECK(text_of(frame, "show") == "Hide the 2 Scripts");
+            CHECK(answer == dialog_choice::NONE);
+        }
     }
 
     TEST_CASE("modal_dialog - opens centred and dims behind it, the kit's title row, body and buttons fit content") {
