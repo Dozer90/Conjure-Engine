@@ -1,0 +1,33 @@
+{
+  "files": {
+    "incoming/cell.png": "@tiny_png"
+  },
+  "setup": [
+    {
+      "cmd": "asset.import",
+      "args": {
+        "source": "${project}/incoming/cell.png",
+        "destination": "textures/cell.png"
+      }
+    }
+  ],
+  "request": {
+    "cmd": "asset.move",
+    "args": {
+      "moves": [
+        { "from": "assets://textures/cell.png", "to": "assets://textures/stone.png" }
+      ]
+    }
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "dryRun": false,
+      "files": 1,
+      "scriptPaths": 0,
+      "moves": [
+        { "from": "assets://textures/cell.png", "to": "assets://textures/stone.png" }
+      ]
+    }
+  }
+}
