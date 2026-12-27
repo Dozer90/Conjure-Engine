@@ -32,6 +32,17 @@ public readonly struct CharacterController
         ComponentType<CharacterControllerData>.Id != 0 && Entity.HasComponent<CharacterControllerData>();
 
     /// <summary>
+    /// The character controller's own switch. Returns false if absent. Writes during a query take effect when
+    /// its outermost scope closes. Setting it throws EntityNotAliveException for a dead entity or
+    /// InvalidOperationException if the component is missing.
+    /// </summary>
+    public bool Enabled
+    {
+        get => Entity.IsComponentEnabled<CharacterControllerData>();
+        set => Entity.SetComponentEnabled<CharacterControllerData>(value);
+    }
+
+    /// <summary>
     /// Sets the velocity the next fixed step tries to achieve. It is the character's own velocity: while the
     /// character is grounded, the step adds the horizontal velocity of the ground under it, so on a moving
     /// platform Vector3.Zero stands still on the platform and a jump keeps the platform's speed until the

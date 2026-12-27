@@ -4,6 +4,11 @@
        conjure_managed_sdk_export (managed/CMakeLists.txt), which publishes the prebuilt SDK an installed editor
        exports with, and by a build of a game's scripts (conjure/engine/project_scripts.h embeds the text). -->
 
+  <!-- Existing scripts can have a member called Enabled that hides ScriptBehaviour.Enabled. -->
+  <PropertyGroup>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);CS0108</WarningsNotAsErrors>
+  </PropertyGroup>
+
   <!-- The source roots of an export. Maps the source paths of a project that source control gives no source root,
        and those of its intermediate directory, which may lie outside every repository. -->
   <Target Name="ConjureExportSourceRoots" BeforeTargets="InitializeSourceRootMappedPaths"

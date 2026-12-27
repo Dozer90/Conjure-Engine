@@ -280,7 +280,14 @@ namespace {
       "  <!-- Written by the Conjure editor. Game.csproj reads it, so an IDE finds Conjure's DLLs. -->\n"
       "  <PropertyGroup Condition=\"'$(ConjureManagedDir)' == ''\">\n"
       "    <ConjureManagedDir>";
-    constexpr std::string_view PROPS_END = "</ConjureManagedDir>\n  </PropertyGroup>\n</Project>\n";
+    constexpr std::string_view PREVIOUS_PROPS_END = "</ConjureManagedDir>\n  </PropertyGroup>\n</Project>\n";
+    constexpr std::string_view PROPS_END =
+      "</ConjureManagedDir>\n"
+      "  </PropertyGroup>\n"
+      "  <PropertyGroup>\n"
+      "    <WarningsNotAsErrors>$(WarningsNotAsErrors);CS0108</WarningsNotAsErrors>\n"
+      "  </PropertyGroup>\n"
+      "</Project>\n";
 
     /// <summary>
     /// Opening a project may replace our own old SDK path. Never follow a link below the project or overwrite
@@ -330,11 +337,13 @@ namespace {
             return false;
         }
         std::string_view value(previous);
-        if (!value.starts_with(PROPS_START) || !value.ends_with(PROPS_END)) {
+        // Accept both exact wrappers, so an IDE can still compile a script with its own Enabled member.
+        const auto end = value.ends_with(PREVIOUS_PROPS_END) ? PREVIOUS_PROPS_END : PROPS_END;
+        if (!value.starts_with(PROPS_START) || !value.ends_with(end)) {
             return preserve();
         }
         value.remove_prefix(PROPS_START.size());
-        value.remove_suffix(PROPS_END.size());
+        value.remove_suffix(end.size());
         // msbuild_text escapes both markup and property expressions in the single path.
         std::error_code error = {};
         if (value.empty() || value.find_first_of("<>\"\r\n$@") != std::string_view::npos ||

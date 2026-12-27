@@ -490,6 +490,29 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK_FALSE(logs.contains(core::log_level::WARN, "QuitProbe destroyed inside callback"));
     }
 
+    TEST_CASE("bindings_managed - facade switches target their component and allow immediate Play [dotnet]" *
+              doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        managed_fixture fixture = {};
+        const auto owner = fixture.create("Switches");
+        const auto probe = fixture.attach(owner, "Conjure.TestScripts.SwitchFacadeProbe");
+        CHECK(fixture.field_string(probe, "Errors") == "none");
+        CHECK(fixture.field_i64(probe, "Sound") == 1);
+        CHECK(fixture.field_i64(probe, "Listener") == 1);
+        CHECK(fixture.field_i64(probe, "Body") == 1);
+        CHECK(fixture.field_i64(probe, "Controller") == 1);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        CHECK(fixture.field_i64(probe, "View") == 1);
+#else
+        CHECK(fixture.field_i64(probe, "View") == 0);
+#endif
+        const auto *source = fixture.app().context().world->get<audio::audio_source>(owner);
+        REQUIRE(source != nullptr);
+        CHECK(source->playbackRequest == audio::audio_playback_request::PLAY);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
     TEST_CASE("bindings_managed - facade calls increment the counters [dotnet]" * doctest::timeout(120)) {
         CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
         log_capture logs = {};

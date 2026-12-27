@@ -43,7 +43,9 @@ log, class registration, faults, entities, components, queries), `native_api.cpp
 `dotnet_script_host.cpp`, `null_script_host.cpp`, `script_system.cpp`, `hot_reload.cpp`,
 `managed_build.cpp`, `scripting_error.cpp`, `log_category.cpp`.
 
-ABI 8 adds component and script switches. A live script reads its own switch immediately. A structural
+ABI 8 adds component and script switches. `Entity.SetComponentEnabled<T>` changes a component's own
+switch. Check it with `IsComponentEnabled<T>`, also on ScriptBehaviour. A script reads back its own
+`Enabled` immediately. `IsActive` includes the hierarchy at the next activity point. A structural
 change inside a query waits for the outer scope to close, even for a component added in that scope.
 Managed structs with fields can be switched. Reload carries matching fields and each holder's switch
 across a layout change, including a failed change. A struct without fields has no switch.

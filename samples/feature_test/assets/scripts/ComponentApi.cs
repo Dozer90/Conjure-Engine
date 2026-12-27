@@ -27,6 +27,8 @@ public sealed class ComponentApi : FeatureScript
         {
             return;
         }
+        bool wasEnabled = Enabled;
+        Enabled = wasEnabled;
         ReportMirrors();
         ReportAssetBind();
     }
@@ -161,6 +163,7 @@ public sealed class ComponentApi : FeatureScript
                 AudioSourceData source = AudioSourceData.Default;
                 source.Clip = clip;
                 scratch.AddComponent(source);
+                scratch.SetComponentEnabled<AudioSourceData>(scratch.IsComponentEnabled<AudioSourceData>());
                 AssetRef<AudioClipAsset> read = scratch.GetComponent<AudioSourceData>().Clip;
                 return FeatureCheck.All(
                     FeatureCheck.Equal("clip id read back", read.Id, clip.Id),

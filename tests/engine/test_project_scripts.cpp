@@ -516,6 +516,47 @@ TEST_SUITE("engine/project_scripts") {
         CHECK(read_text(file) == text);
     }
 
+    TEST_CASE("write_script_build_props - upgrades only the earlier wrapper and keeps other warnings as errors") {
+        const testing::temp_directory directory = {};
+        const auto file = script_artifacts_folder(directory.path()) / "Conjure.props";
+        const std::string previous =
+          "<Project>\n"
+          "  <!-- Written by the Conjure editor. Game.csproj reads it, so an IDE finds Conjure's DLLs. -->\n"
+          "  <PropertyGroup Condition=\"'$(ConjureManagedDir)' == ''\">\n"
+          "    <ConjureManagedDir>tools/R&amp;D%25</ConjureManagedDir>\n"
+          "  </PropertyGroup>\n"
+          "</Project>\n";
+        constexpr std::string_view warning = "<WarningsNotAsErrors>$(WarningsNotAsErrors);CS0108</WarningsNotAsErrors>";
+        write_file(file, previous);
+        SUBCASE("same path upgrades once even when the build supplies the SDK path") {
+            CONJURE_REQUIRE_OK(write_script_build_props(directory.path(), "tools/R&D%"));
+            const auto now = read_text(file);
+            REQUIRE(now.starts_with(previous.substr(0, previous.find("</Project>"))));
+            CHECK(now.find(std::string("  <PropertyGroup>\n    ") + std::string(warning)) != std::string::npos);
+            CHECK(managed_build_targets().find(warning) != std::string_view::npos);
+            const auto older = std::filesystem::last_write_time(file) - std::chrono::hours(1);
+            std::filesystem::last_write_time(file, older);
+            CONJURE_REQUIRE_OK(write_script_build_props(directory.path(), "tools/R&D%"));
+            CHECK(std::filesystem::last_write_time(file) == older);
+        }
+        SUBCASE("an edited old wrapper stays untouched") {
+            const auto custom = previous.substr(0, previous.find("</Project>")) + "  <!-- Mine -->\n</Project>\n";
+            write_file(file, custom);
+            CONJURE_CHECK_ERROR(write_script_build_props(directory.path(), "next"), core::error_code::IO_FAILURE);
+            CHECK(read_text(file) == custom);
+        }
+        SUBCASE("a change to the warning list stays untouched") {
+            CONJURE_REQUIRE_OK(write_script_build_props(directory.path(), "tools/R&D%"));
+            auto custom = read_text(file);
+            const auto code = custom.find("CS0108");
+            REQUIRE(code != std::string::npos);
+            custom.insert(code, "CS0168;");
+            write_file(file, custom);
+            CONJURE_CHECK_ERROR(write_script_build_props(directory.path(), "next"), core::error_code::IO_FAILURE);
+            CHECK(read_text(file) == custom);
+        }
+    }
+
     TEST_CASE("write_script_build_props - leaves an unfamiliar file and additions to a generated file intact") {
         const testing::temp_directory directory = {};
         const std::filesystem::path file = script_artifacts_folder(directory.path()) / "Conjure.props";

@@ -1488,6 +1488,68 @@ TEST_SUITE("scripting/dod_query") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("dod query - script switches preserve data and wait for the outer scope [dotnet]" *
+      doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        dotnet_fixture fixture = {};
+        const auto entity = fixture.create_entity();
+        CONJURE_REQUIRE_OK(fixture.world.add<test_position>(entity));
+        const auto probe = fixture.add_script(entity, "Conjure.TestScripts.ComponentSwitchProbe");
+        fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
+        CHECK(fixture.field_i64(probe, "FalseReads") == 1);
+        CHECK(fixture.field_string(probe, "Dead") == "EntityNotAliveException");
+        CHECK(fixture.field_string(probe, "Absent") == "InvalidOperationException");
+        CHECK(fixture.field_string(probe, "Fixed") == "InvalidOperationException");
+        CHECK(fixture.field_string(probe, "Unknown") == "InvalidOperationException");
+        CHECK(fixture.field_string(probe, "ReservedMissing") == "InvalidOperationException");
+        CHECK(fixture.field_i64(probe, "Deferred") == 1);
+        CHECK(fixture.field_i64(probe, "Off") == 1);
+        CHECK(fixture.field_i64(probe, "Added") == 1);
+        CHECK(fixture.field_i64(probe, "Restored") == 3);
+        const auto score = score_of(fixture, entity);
+        REQUIRE(score.has_value());
+        CHECK(score->value == 73);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("dod query - a live script switch reads immediately and a freed instance stays dead [dotnet]" *
+      doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        dotnet_fixture fixture = {};
+        const auto entity = fixture.create_entity();
+        const auto first = fixture.add_script(entity, "Conjure.TestScripts.SwitchOnCreate");
+        CHECK(fixture.field_i64(first, "ReadBack") == 1);
+        const auto probe = fixture.add_script(entity, "Conjure.TestScripts.SwitchObserver");
+        fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
+        CHECK(fixture.field_i64(probe, "Before") == 1);
+        CHECK(fixture.field_i64(probe, "Immediate") == 1);
+        CHECK(fixture.field_i64(first, "Updates") == 0);
+        fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
+        CHECK(fixture.field_i64(first, "Updates") == 1);
+        fixture.runtime.remove_script(entity, first);
+        fixture.runtime.flush_pending();
+        // A reused slot must not let a stale managed reference touch the replacement.
+        const auto next = fixture.add_script(entity, "Conjure.TestScripts.SwitchOnCreate");
+        fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
+        CHECK(fixture.field_i64(probe, "DeadRead") == 1);
+        CHECK(fixture.field_string(probe, "DeadWrite") == "InvalidOperationException");
+        fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
+        CHECK(fixture.field_i64(next, "Updates") == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("dod query - an existing Enabled field keeps its saved value [dotnet]" * doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        dotnet_fixture fixture = {};
+        const auto probe = fixture.add_script(
+          fixture.create_entity(), "Conjure.TestScripts.OwnEnabledField", R"({"Enabled":42})"
+        );
+        CHECK(fixture.field_i64(probe, "Enabled") == 42);
+        CHECK(fixture.field_i64(probe, "ReadBack") == 42);
+    }
+
     TEST_CASE("regression - F257 a managed layout change at a non-quiescent point leaves the instances alone") {
         // component_register_managed meeting a changed layout empties the type before redefining it. At a
         // non-quiescent point it refuses first, so the live instances keep the component and their bytes

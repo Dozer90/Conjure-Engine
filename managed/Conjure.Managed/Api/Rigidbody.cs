@@ -35,6 +35,17 @@ public readonly struct Rigidbody
     /// </summary>
     public bool Exists => ComponentType<RigidBodyData>.Id != 0 && Entity.HasComponent<RigidBodyData>();
 
+    /// <summary>
+    /// The rigid body's own switch. Returns false if absent. Writes during a query take effect when
+    /// its outermost scope closes. Setting it throws EntityNotAliveException for a dead entity or
+    /// InvalidOperationException if the component is missing.
+    /// </summary>
+    public bool Enabled
+    {
+        get => Entity.IsComponentEnabled<RigidBodyData>();
+        set => Entity.SetComponentEnabled<RigidBodyData>(value);
+    }
+
     public unsafe Vector3 LinearVelocity
     {
         get

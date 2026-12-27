@@ -764,3 +764,143 @@ public sealed class SwitchQueryProbe : ScriptBehaviour
         Missing = missing.EntityCount;
     }
 }
+
+/// <summary>
+/// Switches a user struct in nested queries and adds it only where it is absent.
+/// </summary>
+public sealed class ComponentSwitchProbe : ScriptBehaviour
+{
+    public int FalseReads;
+    public string Dead = "";
+    public string Absent = "";
+    public string Fixed = "";
+    public string Unknown = "";
+    public string ReservedMissing = "";
+    public int Deferred;
+    public int Off;
+    public int Added;
+    public int Restored;
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        Entity dead = ProbeSupport.Dead;
+        FalseReads = !dead.IsComponentEnabled<Score>() && !IsComponentEnabled<Score>() &&
+            !IsComponentEnabled<TestPosition>() && !IsComponentEnabled<int>() ? 1 : 0;
+        Dead = ProbeSupport.Catch(() => dead.SetComponentEnabled<Score>(false));
+        Absent = ProbeSupport.Catch(() => SetComponentEnabled<Score>(false));
+        Fixed = ProbeSupport.Catch(() => SetComponentEnabled<TestPosition>(false));
+        Unknown = ProbeSupport.Catch(() => SetComponentEnabled<int>(false));
+        AddComponent(new Score { Value = 72 });
+        Entity empty = Entity.Create();
+        empty.AddComponent(new TestPosition());
+        Entity made;
+        using (ComponentQuery outer = ComponentQuery.Begin<TestPosition>())
+        {
+            using (ComponentQuery inner = ComponentQuery.Begin<Score>())
+            {
+                while (inner.NextChunk(out ChunkView chunk))
+                {
+                    foreach (Entity row in chunk.Entities)
+                    {
+                        row.SetComponentEnabled<Score>(false);
+                    }
+                }
+                made = Entity.Create();
+                ReservedMissing = ProbeSupport.Catch(() => made.SetComponentEnabled<Score>(true));
+                made.AddComponent(new Score { Value = 5 });
+                made.SetComponentEnabled<Score>(false);
+            }
+            Deferred = IsComponentEnabled<Score>() && !made.IsAlive ? 1 : 0;
+        }
+        Off = HasComponent<Score>() && !IsComponentEnabled<Score>() && made.HasComponent<Score>() &&
+            !made.IsComponentEnabled<Score>() && made.GetComponent<Score>().Value == 5 ? 1 : 0;
+        SetComponent(new Score { Value = GetComponent<Score>().Value + 1 });
+        using (ComponentQuery missing = ComponentQuery.Begin<TestPosition>(QueryExclude.Of<Score>()))
+        {
+            while (missing.NextChunk(out ChunkView chunk))
+            {
+                foreach (Entity row in chunk.Entities)
+                {
+                    row.AddComponent(new Score { Value = 9 });
+                    ++Added;
+                }
+            }
+        }
+        using (ComponentQuery all = ComponentQuery.Begin<Score>(QueryExclude.NothingSwitchedOff))
+        {
+            while (all.NextChunk(out ChunkView chunk))
+            {
+                foreach (Entity row in chunk.Entities)
+                {
+                    row.SetComponentEnabled<Score>(true);
+                }
+            }
+        }
+        using ComponentQuery result = ComponentQuery.Begin<Score>();
+        Restored = result.EntityCount;
+    }
+}
+
+/// <summary>
+/// A field from an existing game keeps its value when the script is switched off.
+/// </summary>
+public sealed class OwnEnabledField : ScriptBehaviour
+{
+    public new int Enabled;
+    public int ReadBack;
+
+    protected override void OnCreate()
+    {
+        base.Enabled = false;
+        ReadBack = Enabled;
+    }
+}
+
+/// <summary>
+/// Turns itself off while the host is still creating its batch of scripts.
+/// </summary>
+public sealed class SwitchOnCreate : ScriptBehaviour
+{
+    public int ReadBack;
+    public int Updates;
+
+    protected override void OnCreate()
+    {
+        bool before = Enabled;
+        Enabled = false;
+        ReadBack = before && !Enabled ? 1 : 0;
+    }
+
+    protected override void OnUpdate(float deltaTime) => ++Updates;
+}
+
+/// <summary>
+/// Holds the first managed object past destruction and checks the difference between Enabled and IsActive.
+/// </summary>
+public sealed class SwitchObserver : ScriptBehaviour
+{
+    public int Before;
+    public int Immediate;
+    public int DeadRead;
+    public string DeadWrite = "";
+    private SwitchOnCreate? _first;
+    private int _updates;
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        if (++_updates == 1)
+        {
+            SwitchOnCreate first = GetScript<SwitchOnCreate>()!;
+            _first = first;
+            Before = !first.Enabled && !first.IsActive ? 1 : 0;
+            first.Enabled = true;
+            Immediate = first.Enabled && !first.IsActive ? 1 : 0;
+        }
+        else if (_updates == 3)
+        {
+            SwitchOnCreate old = _first!;
+            DeadRead = !old.Enabled ? 1 : 0;
+            DeadWrite = ProbeSupport.Catch(() => old.Enabled = true);
+        }
+    }
+}

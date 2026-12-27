@@ -17,8 +17,8 @@ namespace Conjure;
 /// RemoveComponent and Destroy return false when there was nothing to do (the List.Remove idiom). An entity Create (or
 /// CreateMany, or Prefab.Instantiate) reserved inside a ComponentQuery scope is not alive until the scope closes:
 /// IsAlive, HasComponent, TryGetComponent, Name, Tag and the other getters answer as for a dead entity and GetComponent
-/// throws EntityNotAliveException, while AddComponent, SetComponent, RemoveComponent, AddScript, Destroy and the Name,
-/// Tag, Layer and Enabled setters on it are recorded and applied when the scope closes (the component requests in call
+/// throws EntityNotAliveException. AddComponent, SetComponent, SetComponentEnabled, RemoveComponent, AddScript,
+/// Destroy, and the Name, Tag, Layer, and Enabled setters apply at scope close (the component requests in call
 /// order, Enabled once the entity exists), so the entity exists with its components then; Destroy on a
 /// Prefab.Instantiate root cancels the instantiation. The writes of the component facades (Transform, Rigidbody,
 /// CharacterController, AudioSource) on a reserved entity are kept and made in call order right after the scope closed,
@@ -189,6 +189,40 @@ public readonly partial struct Entity : IEquatable<Entity>
     {
         NativeApi* api = NativeBridge.RequireApi();
         return api->ComponentHas(Id, ComponentType<T>.RequireId()) != 0;
+    }
+
+    /// <summary>
+    /// True when this entity has a switchable T and its own switch is on, even under a disabled parent.
+    /// Returns false for a dead entity, a missing component, or a type without a switch. Inside a query,
+    /// reads the state from before the query opened.
+    /// </summary>
+    public unsafe bool IsComponentEnabled<T>() where T : unmanaged
+    {
+        NativeApi* api = NativeBridge.RequireApi();
+        uint type = ComponentType<T>.Id;
+        return type != 0 && api->ComponentIsEnabled(Id, type) != 0;
+    }
+
+    /// <summary>
+    /// Turns T on or off without removing its data. HasComponent, GetComponent, and SetComponent still work
+    /// when T is off. Inside a query this takes effect when the outermost scope closes, in call order with
+    /// AddComponent, including on a newly created entity. Throws EntityNotAliveException for a dead entity,
+    /// or InvalidOperationException if T is missing or has no switch.
+    /// </summary>
+    public unsafe void SetComponentEnabled<T>(bool enabled) where T : unmanaged
+    {
+        NativeApi* api = NativeBridge.RequireApi();
+        uint type = ComponentType<T>.Id;
+        if (type != 0 && api->ComponentSetEnabled(Id, type, enabled ? 1 : 0) != 0)
+        {
+            return;
+        }
+        string prefix = FailurePrefix(NativeFunction.ComponentSetEnabled);
+        if (!IsAlive && !ReservedWrites.IsReserved(this))
+        {
+            throw new EntityNotAliveException(prefix + " is not alive");
+        }
+        throw new InvalidOperationException(prefix + " has no switchable " + typeof(T).Name);
     }
 
     /// <summary>

@@ -248,12 +248,63 @@ public sealed class BindingExceptionProbe : ScriptBehaviour
 }
 
 /// <summary>
+/// Checks the engine mirrors and facade properties from a real script, including Play immediately after enabling.
+/// </summary>
+public sealed class SwitchFacadeProbe : ScriptBehaviour
+{
+    public string Errors = "";
+    public int Sound;
+    public int Listener;
+    public int Body;
+    public int Controller;
+    public int View;
+
+    protected override void OnCreate() => Errors = ProbeSupport.Catch(Exercise);
+
+    private void Exercise()
+    {
+        AddComponent(AudioSourceData.Default);
+        AddComponent(AudioListenerData.Default);
+        AudioSource source = new AudioSource(Entity);
+        source.Enabled = false;
+        bool muted = !source.Enabled && source.Exists && IsComponentEnabled<AudioListenerData>();
+        SetComponentEnabled<AudioListenerData>(false);
+        source.Enabled = true;
+        source.Play();
+        Sound = muted && source.Enabled && source.Data.PlaybackRequest == AudioPlaybackRequest.Play ? 1 : 0;
+        Listener = HasComponent<AudioListenerData>() && !IsComponentEnabled<AudioListenerData>() ? 1 : 0;
+        SetComponentEnabled<AudioListenerData>(true);
+
+        AddComponent(RigidBodyData.Default);
+        Rigidbody body = new Rigidbody(Entity);
+        body.Enabled = false;
+        Body = !body.Enabled && !IsComponentEnabled<RigidBodyData>() ? 1 : 0;
+        body.Enabled = true;
+        RemoveComponent<RigidBodyData>();
+        AddComponent(CharacterControllerData.Default);
+        CharacterController controller = new CharacterController(Entity);
+        controller.Enabled = false;
+        Controller = !controller.Enabled && !IsComponentEnabled<CharacterControllerData>() ? 1 : 0;
+        controller.Enabled = true;
+
+        if (ComponentType<CameraSettings>.Id != 0)
+        {
+            AddComponent(CameraSettings.Default);
+            Camera camera = new Camera(Entity);
+            camera.Enabled = false;
+            View = !camera.Enabled && !IsComponentEnabled<CameraSettings>() ? 1 : 0;
+            camera.Enabled = true;
+        }
+    }
+}
+
+/// <summary>
 /// Every predicate on a dead entity answers false (B11) while the setters throw EntityNotAliveException.
 /// </summary>
 public sealed class BindingPredicateProbe : ScriptBehaviour
 {
     public int IsAlive;
-    public int Enabled;
+    public new int Enabled;
     public int IsSleeping;
     public int IsPlaying;
     public int IsInstanceRoot;

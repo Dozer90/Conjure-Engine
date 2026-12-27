@@ -30,6 +30,17 @@ public readonly struct AudioSource
     /// </summary>
     public bool Exists => ComponentType<AudioSourceData>.Id != 0 && Entity.HasComponent<AudioSourceData>();
 
+    /// <summary>
+    /// The audio source's own switch. Returns false if absent. Writes during a query take effect when
+    /// its outermost scope closes. Setting it throws EntityNotAliveException for a dead entity or
+    /// InvalidOperationException if the component is missing.
+    /// </summary>
+    public bool Enabled
+    {
+        get => Entity.IsComponentEnabled<AudioSourceData>();
+        set => Entity.SetComponentEnabled<AudioSourceData>(value);
+    }
+
     public unsafe void Play()
     {
         if (Defer(this, static facade => facade.Play()))

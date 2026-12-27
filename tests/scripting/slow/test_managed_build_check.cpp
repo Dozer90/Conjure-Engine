@@ -153,6 +153,31 @@ namespace {
 TEST_SUITE("scripting/managed_build_check") {
 
     TEST_CASE(
+      "managed_build.targets - an existing Enabled field still builds with a warning [dotnet][slow]" *
+      doctest::timeout(600)
+    ) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        const checked_game game = {};
+        const auto libraries = game.root / "libs";
+        std::filesystem::create_directories(libraries);
+        for (const std::string_view name : {"Conjure.Managed.dll", "Conjure.Ui.dll"}) {
+            std::filesystem::copy_file(scripting_test::managed_directory() / name, libraries / name);
+        }
+        game.write_project(
+          R"xml(<Reference Include="Conjure.Managed"><HintPath>libs/Conjure.Managed.dll</HintPath></Reference>)xml",
+          "<PropertyGroup><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup>"
+        );
+        write_file(
+          game.root / "assets" / "Swing.cs",
+          "public class Swing : Conjure.ScriptBehaviour { public int Enabled = 42; public int Value => Enabled; }\n"
+        );
+        const build_report report = game.build();
+        REQUIRE_MESSAGE(report.succeeded, report.output);
+        CHECK(report.output.find("CS0108") != std::string::npos);
+        CHECK(game.has_class("Swing"));
+    }
+
+    TEST_CASE(
       "managed_build.targets - a C# file outside the assets folder stops the build, by name [dotnet][slow]" *
       doctest::timeout(600)
     ) {

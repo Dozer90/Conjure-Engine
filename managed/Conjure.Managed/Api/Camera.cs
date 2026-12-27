@@ -60,6 +60,17 @@ public readonly struct Camera : IEquatable<Camera>
         ComponentType<CameraSettings>.Id != 0 && Entity.IsAlive && Entity.HasComponent<CameraSettings>();
 
     /// <summary>
+    /// The camera's own switch. Returns false if absent. Writes during a query take effect when
+    /// its outermost scope closes. Setting it throws EntityNotAliveException for a dead entity or
+    /// InvalidOperationException if the component is missing.
+    /// </summary>
+    public bool Enabled
+    {
+        get => Entity.IsComponentEnabled<CameraSettings>();
+        set => Entity.SetComponentEnabled<CameraSettings>(value);
+    }
+
+    /// <summary>
     /// The camera component. EntityNotAliveException for a dead entity, InvalidOperationException when it has
     /// none.
     /// </summary>

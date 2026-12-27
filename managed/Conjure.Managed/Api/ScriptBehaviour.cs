@@ -65,8 +65,26 @@ public abstract class ScriptBehaviour
     public bool HasStarted => Started;
 
     /// <summary>
-    /// True while the script runs: its entity is alive and neither it nor an ancestor is disabled, as of the last
-    /// point where activity changes take effect (every flush of the pending creates and destroys, which runs at the
+    /// This script's own switch. Reads back immediately, even in OnCreate. Activity changes at the next
+    /// callback boundary described by IsActive. A destroyed script returns false and rejects writes with
+    /// InvalidOperationException.
+    /// </summary>
+    public unsafe bool Enabled
+    {
+        get => Slot >= 0 && NativeBridge.RequireApi()->ScriptIsEnabled(Slot) != 0;
+        set
+        {
+            if (Slot < 0 || NativeBridge.RequireApi()->ScriptSetEnabled(Slot, value ? 1 : 0) == 0)
+            {
+                throw new InvalidOperationException("Cannot switch a script that has no live instance.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// True while the script runs. It must be switched on, its entity alive, and neither the entity nor
+    /// an ancestor disabled as of the last point where activity changes take effect (every flush of
+    /// the pending creates and destroys, which runs at the
     /// end of each phase and at the frame's begin and end, the start of each phase and collision dispatch, and
     /// before a hot reload or an edit of the entity's scripts), so it stays true for the rest of the phase
     /// in which the entity was disabled. It reads false inside OnDisable and OnDestroy and after the instance was
@@ -104,6 +122,18 @@ public abstract class ScriptBehaviour
     /// Entity.HasComponent: true when the entity carries a T, false for a dead entity.
     /// </summary>
     public bool HasComponent<T>() where T : unmanaged => EntityValue.HasComponent<T>();
+
+    /// <summary>
+    /// True when this entity has a switchable T that is on. Reads the old state until an open query closes.
+    /// </summary>
+    public bool IsComponentEnabled<T>() where T : unmanaged => EntityValue.IsComponentEnabled<T>();
+
+    /// <summary>
+    /// Switches T on this entity, keeping its data. Inside a query the switch waits for the outermost scope
+    /// to close. Throws EntityNotAliveException for a dead entity or InvalidOperationException for a missing
+    /// component or one with no switch.
+    /// </summary>
+    public void SetComponentEnabled<T>(bool enabled) where T : unmanaged => EntityValue.SetComponentEnabled<T>(enabled);
 
     /// <summary>
     /// Entity.AddComponent: EntityNotAliveException for a dead entity, InvalidOperationException when the entity
