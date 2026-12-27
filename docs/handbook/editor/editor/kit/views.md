@@ -227,6 +227,12 @@ CONJURE_ENUM_FLAGS(tree_drop_flags)
 
 <p>The payload of the tile being dragged from a grid view, or of the row being dragged from a table view, while one is (a drop target shows that it takes it and reads it when it is let go): its <code>grid_tile::payload</code> or <code>table_row_props::payload</code>; nullopt while none is dragged. Valid until the drag ends.</p>
 
+#### `kit::drop_tree_row` {#function-kit-drop-tree-row}
+
+<div class="function-declaration" id="function-kit-drop-tree-row-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::optional&lt;<a href="../../../engine/core/types.html#symbol-u64">u64</a>&gt; drop_tree_row(<a href="../../../engine/core/types.html#symbol-u32">u32</a> source, <span class="k">const</span> <a href="layout/kit-rect.html">rect</a> &amp;area);</code></pre></div>
+
+<p>The row key released over this target from the given tree. Popups and disabled items block delivery.</p>
+
 #### `kit::empty_state` {#function-kit-empty-state}
 
 <div class="function-declaration" id="function-kit-empty-state-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> empty_state( std::string_view key, <span class="k">const</span> <a href="views/kit-empty-state-props.html">empty_state_props</a> &amp;props, <span class="k">const</span> std::optional&lt;<a href="layout/kit-rect.html">rect</a>&gt; &amp;bounds = std::nullopt );</code></pre></div>

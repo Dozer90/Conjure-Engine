@@ -33,6 +33,7 @@ struct dropdown_props
 <tbody>
 <tr><td>public</td><td><code class="signature">fill</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">height</code></td><td><code class="signature"><a href="../controls.html#symbol-kit-control-height">control_height</a></code></td><td><code class="signature">control_<wbr>height::<wbr>REGULAR</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">icon</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">label</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">look</code></td><td><code class="signature"><a href="../controls.html#symbol-kit-dropdown-look">dropdown_look</a></code></td><td><code class="signature">dropdown_<wbr>look::<wbr>BUTTON</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">marks</code></td><td><code class="signature"><a href="../widget.html#symbol-kit-field-mark-flags">field_mark_flags</a></code></td><td><code class="signature">field_<wbr>mark_<wbr>flags::<wbr>NONE</code></td><td></td></tr>

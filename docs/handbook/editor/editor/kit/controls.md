@@ -193,6 +193,12 @@ Which way a separator runs.
 
 <p>A dropdown (<code>widget_kind::DROPDOWN</code>); <code>true</code> in the frame it is pressed (the caller opens or closes its menu).</p>
 
+#### `kit::dropdown_text` {#function-kit-dropdown-text}
+
+<div class="function-declaration" id="function-kit-dropdown-text-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="layout/kit-rect.html">rect</a> dropdown_text(<span class="k">const</span> <a href="controls/kit-dropdown-props.html">dropdown_props</a> &amp;props, <span class="k">const</span> <a href="layout/kit-rect.html">rect</a> &amp;area);</code></pre></div>
+
+<p>Visible text of a <code>FIELD</code> dropdown, excluding its icon, empty space, and chevron.</p>
+
 #### `kit::height_of` {#function-kit-height-of}
 
 <div class="function-declaration" id="function-kit-height-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a> height_of(<a href="controls.html#symbol-kit-control-height">control_height</a> height, <span class="k">const</span> <a href="tokens/kit-token-set.html">token_set</a> &amp;tokens) <span class="k">noexcept</span>;</code></pre></div>

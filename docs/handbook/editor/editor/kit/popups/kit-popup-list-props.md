@@ -33,7 +33,9 @@ struct popup_list_props
 <tbody>
 <tr><td>public</td><td><code class="signature">anchor</code></td><td><code class="signature">std::optional&lt;<a href="../layout/kit-rect.html">rect</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">empty</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">keepFirst</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">maxWidth</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature">POPUP_<wbr>LIST_<wbr>MAX_<wbr>WIDTH</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">search</code></td><td><code class="signature"><a href="kit-popup-list-search.html">popup_list_search</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">selected</code></td><td><code class="signature">std::optional&lt;<a href="../../../../engine/core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">visibleRows</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature">POPUP_<wbr>LIST_<wbr>VISIBLE_<wbr>ROWS</code></td><td></td></tr>
 </tbody>

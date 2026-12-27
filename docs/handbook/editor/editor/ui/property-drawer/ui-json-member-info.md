@@ -32,6 +32,7 @@ struct json_member_info
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature">assetType</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">choices</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../../../../engine/core/reflect/field-info/reflect-enum-info.html">core::<wbr>reflect::<wbr>enum_<wbr>info</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">kind</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../../../../engine/core/reflect/field-info.html#symbol-reflect-field-kind">core::<wbr>reflect::<wbr>field_<wbr>kind</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">list</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">readOnly</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>

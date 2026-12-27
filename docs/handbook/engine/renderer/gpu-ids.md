@@ -25,6 +25,20 @@ kind: header
 | [`render_target_tag`](gpu-ids/render-target-tag.md) |  |
 | [`std::hash<conjure::renderer::detail::gpu_id<Tag>>`](gpu-ids/std-hash-conjure-renderer-detail-gpu-id-tag.md) |  |
 
+## Enumerations
+
+### `upload_state` {#symbol-upload-state}
+
+```cpp
+enum class upload_state : u8 {
+    PENDING,
+    READY,
+    FAILED
+};
+```
+
+Whether a new reference can draw the latest upload. <code>PENDING</code> includes assets not yet queued.
+
 ## Type Aliases
 
 ### `gpu_environment_id` {#symbol-gpu-environment-id}

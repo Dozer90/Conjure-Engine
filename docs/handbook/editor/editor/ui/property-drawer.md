@@ -21,6 +21,8 @@ kind: header
 | [`ui::asset_part`](property-drawer/ui-asset-part.md) | An asset inside another one, a mesh of a model: its guid and the name a person knows it by. |
 | [`ui::asset_part_source`](property-drawer/ui-asset-part-source.md) | What a slot needs to take one asset out of another that holds several. The caller owns it for as long as it draws: at most one slot has a list open. |
 | [`ui::json_member_info`](property-drawer/ui-json-member-info.md) | What the caller of <code>draw_json</code> knows about a member that its value&#x27;s shape does not say. |
+| [`ui::object_choice`](property-drawer/ui-object-choice.md) | One object in the current scene. Script fields store the handle, reflected rows the GUID. |
+| [`ui::object_source`](property-drawer/ui-object-source.md) | The Inspector owns the open list. Resolve the handle again on delivery so reuse of a row or an entity index cannot silently retarget a link. A closed field only asks about its own value. |
 | [`ui::property_draw_context`](property-drawer/ui-property-draw-context.md) | What a drawer receives: the field description (attributes drive limits, steps and units), how the row reads, the marks its fields take and where it draws. The texts must outlive the draw. |
 | [`ui::property_drawer_registry::field_walk`](property-drawer/ui-property-drawer-registry-field-walk.md) | Where a path-aware draw is: the path and the pointer of the value being drawn, extended and cut back as the walk goes down and up, and what the caller gave it. |
 | [`ui::property_drawer_registry::field_walk::menu_answer`](property-drawer/ui-property-drawer-registry-field-walk-menu-answer.md) | What the menu or a Shift + click of the row did: its pin&#x27;s entry was chosen, and the value to write. |

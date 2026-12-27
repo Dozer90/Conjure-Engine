@@ -173,6 +173,20 @@ class CONJURE_API renderer
 
 <p>True once the texture&#x27;s upload has run, so that drawing it shows it and no fallback; <code>false</code> for an id that is unknown, released or still queued. Whoever draws a texture through the ImGui <code><a href="renderer.html">renderer</a></code> asks first: there a texture that is not ready draws the font atlas. Render thread.</p>
 
+#### `material_upload` {#function-material-upload}
+
+<div class="function-declaration" id="function-material-upload-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../gpu-ids.html#symbol-upload-state">upload_state</a> material_upload(
+    <span class="k">const</span> <a href="../../assets/asset-types.html#symbol-asset-id">assets::asset_id</a> &amp;id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Readiness of the material and all its referenced textures together. Safe from any thread. An unknown asset is pending.</p>
+
+#### `mesh_upload` {#function-mesh-upload}
+
+<div class="function-declaration" id="function-mesh-upload-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../gpu-ids.html#symbol-upload-state">upload_state</a> mesh_upload(
+    <span class="k">const</span> <a href="../../assets/asset-types.html#symbol-asset-id">assets::asset_id</a> &amp;id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Whether the asset&#x27;s latest upload can replace an object&#x27;s mesh without showing a fallback. Safe from any thread. An unknown asset is pending.</p>
+
 #### `on_device_lost` {#function-on-device-lost}
 
 <div class="function-declaration" id="function-on-device-lost-1"><pre><code><span class="k">void</span> on_device_lost();</code></pre></div>

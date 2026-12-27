@@ -174,6 +174,12 @@ class CONJURE_API tree_view final
 
 <p>Draws row <code>index</code> of the current run (a <code>TREE_ROW</code> item keyed &quot;row&quot; under its index, or under its key in a keyed tree) and takes what the user did to it.</p>
 
+#### `source_id` {#function-source-id}
+
+<div class="function-declaration" id="function-source-id-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-u32">u32</a> source_id() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Source for <code>drop_tree_row</code>. Only a keyed tree can send a row to a target outside the tree.</p>
+
 #### `step` {#function-step}
 
 <div class="function-declaration" id="function-step-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> step();</code></pre></div>

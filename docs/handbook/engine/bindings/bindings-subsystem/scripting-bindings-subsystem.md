@@ -50,6 +50,7 @@ class CONJURE_API scripting_bindings_subsystem final : public engine::engine_sub
 <tbody>
 <tr><td>private</td><td><code class="signature">mContext</code></td><td><code class="signature"><a href="../native-api-entries/binding-context.html">binding_context</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFilled</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Mesh<wbr>Assignments</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../native-api-entries.html">detail::<wbr>mesh_<wbr>assignments</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mResidency</code></td><td><code class="signature"><a href="script-residency.html">script_residency</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Unload<wbr>Subscription</code></td><td><code class="signature"><a href="../../core/event/event-subscription.html">core::event_subscription</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>

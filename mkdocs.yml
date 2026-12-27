@@ -2077,6 +2077,8 @@ nav:
                   - "ui::asset_part": handbook/editor/editor/ui/property-drawer/ui-asset-part.md
                   - "ui::asset_part_source": handbook/editor/editor/ui/property-drawer/ui-asset-part-source.md
                   - "ui::json_member_info": handbook/editor/editor/ui/property-drawer/ui-json-member-info.md
+                  - "ui::object_choice": handbook/editor/editor/ui/property-drawer/ui-object-choice.md
+                  - "ui::object_source": handbook/editor/editor/ui/property-drawer/ui-object-source.md
                   - "ui::property_draw_context": handbook/editor/editor/ui/property-drawer/ui-property-draw-context.md
                   - "ui::property_drawer_registry": handbook/editor/editor/ui/property-drawer/ui-property-drawer-registry.md
                   - "ui::property_drawer_registry::field_walk": handbook/editor/editor/ui/property-drawer/ui-property-drawer-registry-field-walk.md
@@ -2275,6 +2277,7 @@ nav:
                   - "kit::menu_row_parts": handbook/editor/editor/kit/popups/kit-menu-row-parts.md
                   - "kit::modal_dialog": handbook/editor/editor/kit/popups/kit-modal-dialog.md
                   - "kit::popup_list_props": handbook/editor/editor/kit/popups/kit-popup-list-props.md
+                  - "kit::popup_list_search": handbook/editor/editor/kit/popups/kit-popup-list-search.md
                   - "kit::popup_menu": handbook/editor/editor/kit/popups/kit-popup-menu.md
                   - "kit::popup_menu_props": handbook/editor/editor/kit/popups/kit-popup-menu-props.md
               - "record.h":

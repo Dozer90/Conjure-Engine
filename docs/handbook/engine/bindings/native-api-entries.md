@@ -58,6 +58,12 @@ class component_registry;
 class debug_draw;
 ```
 
+### `detail::mesh_assignments` {#symbol-detail-mesh-assignments}
+
+```cpp
+class mesh_assignments;
+```
+
 ### `diagnostics::check_registry` {#symbol-diagnostics-check-registry}
 
 ```cpp

@@ -52,6 +52,7 @@ class CONJURE_API property_group final
 <tbody>
 <tr><td>private</td><td><code class="signature">mAltPinAt</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::<wbr>vec2</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Copy<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mHeader</code></td><td><code class="signature"><a href="../layout/kit-rect.html">rect</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Menu<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOpen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Paste<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -75,6 +76,12 @@ class CONJURE_API property_group final
 <div class="function-declaration" id="function-copy-requested-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> copy_requested() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p><code>property_row::copy_requested()</code> for the whole group.</p>
+
+#### `header` {#function-header}
+
+<div class="function-declaration" id="function-header-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../layout/kit-rect.html">rect</a> &amp;header() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The group&#x27;s heading, including when collapsed, for drops that add an element.</p>
 
 #### `menu_requested` {#function-menu-requested}
 

@@ -157,7 +157,8 @@ class CONJURE_API property_drawer_registry
     <a href="../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;value,
     <span class="k">bool</span> readOnly,
     <a href="ui-property-drawer-registry-field-walk.html">field_walk</a> &amp;walk,
-    <span class="k">const</span> std::function&lt;<span class="k">bool</span>()&gt; &amp;body) <span class="k">const</span>;</code></pre></div>
+    <span class="k">const</span> std::function&lt;<span class="k">bool</span>()&gt; &amp;body,
+    <span class="k">bool</span> appendObjects = false) <span class="k">const</span>;</code></pre></div>
 
 <p>The group of rows of the container the walk is at, with its marks, its pin and its menu: <code>body</code> draws the rows while it is open and answers whether they changed <code>value</code>. True when <code>value</code> changed.</p>
 
