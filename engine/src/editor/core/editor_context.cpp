@@ -385,6 +385,7 @@ namespace conjure::editor {
         // registers its own when it attaches, after this call.
         mUiHost = nullptr;
         mPendingImportQuery.reset();
+        mPendingListQuery.reset();
         bind_engine(engine);
     }
 

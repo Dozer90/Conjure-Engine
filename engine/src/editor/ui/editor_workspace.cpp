@@ -134,6 +134,11 @@ namespace conjure::editor::ui {
             return panel != nullptr ? panel->waiting_files(current) : std::string{};
         });
         context.set_pending_import_query(mPendingImportQuery);
+        mPendingListQuery = std::make_shared<editor_context::pending_list_query>([this](editor_context &current) {
+            auto *panel = dynamic_cast<project_settings_panel *>(find_panel("project_settings"));
+            return panel != nullptr ? panel->list_question(current) : std::string{};
+        });
+        context.set_pending_list_query(mPendingListQuery);
         const property_drawer_registry *drawers = &mDrawers;
         for (const builtin_panel &builtin : BUILTIN_PANELS) {
             panel_descriptor descriptor = {};

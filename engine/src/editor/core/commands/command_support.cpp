@@ -640,6 +640,14 @@ namespace conjure::editor::support {
     core::result<void> require_applied_imports_or_discard(const command_invocation &invocation) {
         if (!bool_or(invocation.args, "discard", false)) {
             const auto files = invocation.context.pending_import_files();
+            const auto lists = invocation.context.pending_list_question();
+            if (!lists.empty()) {
+                const auto imports = files.empty() ? std::string{} :
+                  std::format(" Import settings are waiting for {}.", files);
+                return invalid_args(std::format(
+                  "{}{} Apply the changes before leaving the project or pass discard: true.", lists, imports
+                ));
+            }
             if (!files.empty()) {
                 return invalid_args(std::format(
                   "Import settings are waiting for {}. Apply them in Properties or pass discard: true.", files

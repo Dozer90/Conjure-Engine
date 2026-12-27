@@ -20,6 +20,7 @@
 
 #include <filesystem>
 #include <format>
+#include <memory>
 #include <string>
 
 using namespace conjure;
@@ -199,6 +200,40 @@ TEST_SUITE("editor/project_lists") {
             CHECK_FALSE(editor.send("project.set_settings", rename).ok);
         }
         CHECK(editor_test::read_text_file(file) == before);
+    }
+
+    TEST_CASE("project lists - project.open and quit identify unsaved lists alongside pending import files") {
+        editor_test::headless_editor editor = {};
+        const auto other = (editor.project_directory() / "second").generic_string();
+        (void) editor.ok("project.create", core::json::object({{"path", other}, {"name", "Second"}}));
+        const auto lists = std::make_shared<editor_context::pending_list_query>([](editor_context &) {
+            return "Apply changes to Sound Groups and Collision Layers?";
+        });
+        editor.context().set_pending_list_query(lists);
+        const auto files = std::make_shared<editor_context::pending_import_query>([](editor_context &) {
+            return "assets://first.png, assets://other.png";
+        });
+        SUBCASE("hidden project settings only") {
+            CHECK(editor.context().pending_import_files().empty());
+        }
+        SUBCASE("several assets and a project list") {
+            editor.context().set_pending_import_query(files);
+        }
+        const auto waiting = editor.context().pending_import_files();
+        for (const auto command : {"project.open", "editor.quit"}) {
+            const auto args = std::string_view(command) == "project.open"
+              ? core::json::object({{"path", other}}) : core::json::document::object();
+            const auto refused = editor.send(command, args);
+            CHECK_FALSE(refused.ok);
+            CHECK(refused.errorMessage.find("Sound Groups") != std::string::npos);
+            CHECK(refused.errorMessage.find("Collision Layers") != std::string::npos);
+            CHECK(refused.errorMessage.find("discard: true") != std::string::npos);
+            if (!waiting.empty()) {
+                CHECK(refused.errorMessage.find("assets://first.png") != std::string::npos);
+                CHECK(refused.errorMessage.find("assets://other.png") != std::string::npos);
+            }
+        }
+        (void) editor.ok("editor.quit", core::json::object({{"discard", true}}));
     }
 
     TEST_CASE("project lists - Play and Pause refuse list edits but keep ordinary settings editable") {

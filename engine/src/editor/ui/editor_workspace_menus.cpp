@@ -18,6 +18,7 @@
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
 #include "conjure/editor/ui/panels/asset_properties_panel.h"
 #include "conjure/editor/ui/panels/game_panel.h"
+#include "conjure/editor/ui/panels/project_settings_panel.h"
 #include "conjure/editor/ui/panels/theme_editor_panel.h"
 #include "conjure/editor/ui/panels/viewport_panel.h"
 #include "conjure/editor/undo_stack.h"
@@ -125,6 +126,10 @@ namespace conjure::editor::ui {
             {.key = "undo_history", .title = "Undo history"},
             {.key = "message", .title = "Conjure"},
         }};
+
+        [[nodiscard]] project_settings_panel *workspace_lists(editor_workspace &workspace) noexcept {
+            return dynamic_cast<project_settings_panel *>(workspace.find_panel("project_settings"));
+        }
 
         [[nodiscard]] asset_properties_panel *workspace_properties(editor_workspace &workspace) noexcept {
             return dynamic_cast<asset_properties_panel *>(workspace.find_panel(asset_properties_panel::REGISTRY_NAME));
@@ -652,7 +657,8 @@ namespace conjure::editor::ui {
         const bool isUnsaved = context.has_scene() && context.scene_dirty();
         if (!isUnsaved && context.export_cancel_flag() == nullptr) {
             auto *properties = workspace_properties(*this);
-            if (properties == nullptr || properties->close_question(context).empty()) {
+            if ((properties == nullptr || properties->close_question(context).empty()) &&
+                context.pending_list_question().empty()) {
                 return false;
             }
         }
@@ -754,14 +760,20 @@ namespace conjure::editor::ui {
             return core::result<void>::success();
         }
         if (ends_engine(action.kind) && action.imports == import_step::ASK) {
+            std::string question = context.pending_list_question();
+            mListsQuestion = !question.empty();
             if (auto *properties = workspace_properties(*this); properties != nullptr) {
-                std::string question = properties->close_question(context);
-                if (!question.empty()) {
-                    mPending = std::move(action);
-                    open_dialog(context, dialog_kind::IMPORT_SETTINGS);
-                    mDialogField = std::move(question);
-                    return core::result<void>::success();
+                if (!mListsQuestion) {
+                    question = properties->close_question(context);
+                } else if (const auto files = properties->waiting_files(context); !files.empty()) {
+                    question += std::format(" Import settings are also waiting for {}.", files);
                 }
+            }
+            if (!question.empty()) {
+                mPending = std::move(action);
+                open_dialog(context, dialog_kind::IMPORT_SETTINGS);
+                mDialogField = std::move(question);
+                return core::result<void>::success();
             }
         }
         if (!action.sceneSettled && context.has_scene() && context.scene_dirty()) {
@@ -776,6 +788,9 @@ namespace conjure::editor::ui {
             (action.kind == pending_kind::QUIT || !context.trust_prompt().has_value())) {
             if (auto *properties = workspace_properties(*this); properties != nullptr) {
                 properties->discard_all();
+            }
+            if (auto *settings = workspace_lists(*this); settings != nullptr) {
+                settings->discard_lists();
             }
         }
         return done;
@@ -973,6 +988,8 @@ namespace conjure::editor::ui {
         if (!kit::any_popup_open()) {
             const auto *properties = workspace_properties(*this);
             mPropertiesFocused = properties != nullptr && properties->focused();
+            const auto *settings = workspace_lists(*this);
+            mListsFocused = settings != nullptr && settings->lists_focused() && context.play().is_editing();
         }
         // A stock ImGui widget in the bar or its menus would show the canary (3.16.7): they are drawn with the kit
         // alone. The title area of 3.15 is the menu bar: the kit paints its title chrome under the menus.
@@ -1055,6 +1072,10 @@ namespace conjure::editor::ui {
     }
 
     void editor_workspace::undo_from_workspace(editor_context &context) {
+        if (auto *panel = workspace_lists(*this); mListsFocused && panel != nullptr &&
+            context.play().is_editing() && panel->undo_list_edit()) {
+            return;
+        }
         auto *properties = workspace_properties(*this);
         if (properties != nullptr && properties->undo_focused(context, mPropertiesFocused)) {
             return;
@@ -1068,7 +1089,7 @@ namespace conjure::editor::ui {
         const bool undoFrozen = context.undo().frozen();
         const auto *properties = workspace_properties(*this);
         const bool localUndo = mPropertiesFocused && properties != nullptr && properties->can_undo_waiting(context);
-        const bool canUndo = localUndo || (context.undo().can_undo() && !undoFrozen);
+        const bool canUndo = localUndo || mListsFocused || (context.undo().can_undo() && !undoFrozen);
         const bool canRedo = context.undo().can_redo() && !undoFrozen;
         const bool hasScene = context.has_scene();
         const bool canDelete = hasScene && !context.selection().empty();
@@ -1398,7 +1419,8 @@ namespace conjure::editor::ui {
 
     void editor_workspace::draw_import_question(editor_context &context, kit::modal_dialog &dialog) {
         auto *properties = workspace_properties(*this);
-        if (!mPending.has_value() || properties == nullptr) {
+        auto *settings = workspace_lists(*this);
+        if (!mPending.has_value() || (properties == nullptr && settings == nullptr)) {
             mPending.reset();
             mDialog = dialog_kind::NONE;
             return;
@@ -1421,13 +1443,21 @@ namespace conjure::editor::ui {
             }
         }
         if (mPending->imports == import_step::SHOW_PROGRESS) {
-            support::paragraph(properties->apply_progress(context), kit::type_role::BODY, kit::colour_token::BODY_TEXT);
+            std::string progress = properties != nullptr ? properties->apply_progress(context) : std::string{};
+            if (mListsQuestion) {
+                progress = "Applying Project Settings... " + progress;
+            }
+            support::paragraph(progress, kit::type_role::BODY, kit::colour_token::BODY_TEXT);
             mPending->imports = import_step::APPLY;
             return;
         }
         pending_action action = *std::exchange(mPending, std::nullopt);
         mDialog = dialog_kind::NONE;
-        if (action.imports == import_step::APPLY && !properties->apply_all(context)) {
+        if (action.imports == import_step::APPLY && settings != nullptr && !settings->apply_lists(context)) {
+            (void) show_panel("project_settings");
+            return;
+        }
+        if (action.imports == import_step::APPLY && properties != nullptr && !properties->apply_all(context)) {
             // The changes stay beside the error, even if Properties was hidden when the window was closed.
             (void) show_panel(asset_properties_panel::REGISTRY_NAME);
             return;
@@ -1440,7 +1470,11 @@ namespace conjure::editor::ui {
 
     bool editor_workspace::draw_dialog_body(editor_context &context, dialog_kind kind) {
         const dialog_text &text = DIALOGS[static_cast<usize>(kind)];
-        kit::modal_dialog dialog(text.key, dialog_props_of(text));
+        auto dialogProps = dialog_props_of(text);
+        if (kind == dialog_kind::IMPORT_SETTINGS && mListsQuestion) {
+            dialogProps.title = "Unsaved Settings";
+        }
+        kit::modal_dialog dialog(text.key, dialogProps);
         if (!dialog.open()) {
             // Open, but not drawn this frame (ImGui clipped it): it stays up.
             return false;

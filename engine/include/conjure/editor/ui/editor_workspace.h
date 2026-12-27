@@ -244,6 +244,9 @@ namespace conjure::editor::ui {
             property_drawer_registry mDrawers = {};
             std::vector<panel_instance> mInstances = {};
             std::shared_ptr<editor_context::pending_import_query> mPendingImportQuery = {};
+            std::shared_ptr<editor_context::pending_list_query> mPendingListQuery = {};
+            bool mListsFocused = false;
+            bool mListsQuestion = false;
             bool mPropertiesFocused = false;         // remembered while a menu popup has the keyboard
             kit::dock_chrome mDockChrome = {};                  // the dock chrome's hooks on the context drawn in
             std::vector<const kit::panel_chrome *> mDrawnChromes = {};  // this frame's panels, for the chrome's paint

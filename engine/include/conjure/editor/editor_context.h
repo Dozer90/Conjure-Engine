@@ -235,6 +235,11 @@ namespace conjure::editor {
             using asset_folder_moves = std::map<std::string, std::string, std::less<>>;
 
             /// <summary>
+            /// The workspace's question about unapplied project lists, separate from any pending asset paths.
+            /// </summary>
+            using pending_list_query = std::function<std::string(editor_context &)>;
+
+            /// <summary>
             /// The viewport projection mode view.set_mode switches.
             /// </summary>
             enum class view_mode : u8 {
@@ -304,6 +309,7 @@ namespace conjure::editor {
             script_build *mScripts = nullptr;
             editor_ui_host *mUiHost = nullptr;                      // the attached UI layer's, cleared by rebind()
             std::weak_ptr<pending_import_query> mPendingImportQuery = {};
+            std::weak_ptr<pending_list_query> mPendingListQuery = {};
             std::optional<engine::project> mProject = std::nullopt;
             core::json::document mOpenedRenderDefaults = {};        // see opened_render_defaults()
             std::optional<std::filesystem::path> mTrustPrompt = std::nullopt;   // the project the window asks about
@@ -602,6 +608,21 @@ namespace conjure::editor {
             /// </summary>
             void set_ui_host(editor_ui_host *host) noexcept {
                 mUiHost = host;
+            }
+
+            /// <summary>
+            /// Register the draft query until this workspace closes or the editor rebinds.
+            /// </summary>
+            void set_pending_list_query(const std::shared_ptr<pending_list_query> &query) noexcept {
+                mPendingListQuery = query;
+            }
+
+            /// <summary>
+            /// Names pending project lists and the impact of applying them. Empty without a draft.
+            /// </summary>
+            [[nodiscard]] std::string pending_list_question() {
+                const auto query = mPendingListQuery.lock();
+                return query && *query ? (*query)(*this) : std::string{};
             }
 
             /// <summary>
