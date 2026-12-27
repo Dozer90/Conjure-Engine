@@ -111,6 +111,44 @@ def enum_after_digit_separator(checker, root: pathlib.Path) -> None:
     assert lines == ["2"], result.findings
 
 
+def subcase_return_hides_siblings(checker, root: pathlib.Path) -> None:
+    write(root, "tests/foo/test_paths.cpp",
+          'TEST_CASE("paths - an exit can hide a sibling at either level") {\n'
+          '    SUBCASE("outer") {\n'
+          '        if (blocked[0]) { return; }\n'
+          '        SUBCASE("nested") { return; }\n'
+          '        SUBCASE("last nested") { return; }\n'
+          '    }\n'
+          '    for (const auto &name : names) { SUBCASE(name.c_str()) { return; } }\n'
+          '    SUBCASE("last") {\n'
+          '        SUBCASE("one") { return; }\n'
+          '        SUBCASE("two") { return; }\n'
+          '    }\n'
+          '}\n')
+    result = run(checker, root)
+    assert result.code == 1, result.errors
+    lines = [line.split(":")[1] for line in result.of_rule("subcase-return")]
+    assert lines == ["3", "4", "5", "7", "9"], result.findings
+
+
+def subcase_return_in_lambda_or_last_branch(checker, root: pathlib.Path) -> None:
+    write(root, "tests/foo/test_paths.cpp",
+          'TEST_CASE("paths - the caller reaches its sibling") {\n'
+          '    SUBCASE("first") {\n'
+          '        const auto retry = [&]() noexcept { if (done) { return; } };\n'
+          '        [] { return; }();\n'
+          '        auto read = [x = data[0]](int n) mutable -> int { return x += n; };\n'
+          '        // return;\n'
+          '        log(R"(} return; {)");\n'
+          '    }\n'
+          '    SUBCASE("last") { return; }\n'
+          '    /* SUBCASE("comment") {} */\n'
+          '}\n'
+          'TEST_CASE("paths - independent") { SUBCASE("only") {} }\n')
+    result = run(checker, root)
+    assert result.code == 0, result.findings
+
+
 #------------------------------------------------------------------------------
 # third-party-include
 #------------------------------------------------------------------------------
@@ -1038,6 +1076,8 @@ CASES = [
     ("strip_comments - a raw string holding a quote keeps the code after it", raw_string_keeps_later_code),
     ("strip_comments - newlines inside literals are kept", literal_newlines_kept),
     ("test-case-name - adjacent literals form one CTest name", adjacent_case_names),
+    ("subcase-return - an exit hides siblings of the subcase or an ancestor", subcase_return_hides_siblings),
+    ("subcase-return - lambdas and the last branch may return", subcase_return_in_lambda_or_last_branch),
     ("windows-macro - an enum after a digit separator is still checked", enum_after_digit_separator),
     ("third-party-include - any non-standard angle include in a public header is reported",
      non_standard_angle_includes),

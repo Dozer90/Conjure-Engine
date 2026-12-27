@@ -49,6 +49,8 @@ Checks every C++ file under engine/, editor/, runtime/, tests/ and samples/ for:
                         <PREFIX>_CASE("...") wrapper macro, comments excluded) follow "<type> - <behaviour>"
                         and contain no ';' or unbalanced '[' / ']' (doctest_discover_tests splits them as
                         a CMake list)
+  subcase-return        a return must not keep doctest from discovering a later sibling SUBCASE, including
+                        a sibling of an enclosing subcase. A return from a lambda stays local to it.
   forbidden-in-tests    test code (tests/) creates no std::thread / std::jthread, never sleeps with
                         sleep_for, never reads a real clock (standard clocks, core::stopwatch, core::default_clock)
                         and never reads environment variables (getenv); files allowed to, with their reason,
@@ -236,9 +238,20 @@ FORBIDDEN_IN_TESTS = (
 # An include directive: '#' or its digraph '%:', then include or include_next (the compilers that know it).
 INCLUDE_PATTERN = re.compile(r'^\s*(?:#|%:)\s*include(?:_next)?\s*([<"])([^>"]+)[>"]')
 DIRECTIVE_PATTERN = re.compile(r"^\s*#\s*([a-z]+)")
+TEST_CASE_MACRO = r'\b(?:TEST_CASE|TEST_CASE_TEMPLATE|TEST_CASE_FIXTURE|[A-Z][A-Z0-9_]*_CASE)'
 TEST_CASE_PATTERN = re.compile(
-    r'\b(?:TEST_CASE|TEST_CASE_TEMPLATE|TEST_CASE_FIXTURE|[A-Z][A-Z0-9_]*_CASE)\s*\(\s*'
+    TEST_CASE_MACRO + r'\s*\(\s*'
     r'(?:[A-Za-z_][A-Za-z0-9_:]*\s*,\s*)?(R?")'
+)
+# Strings and comments have already been masked. Recognise subcase and lambda body openers before plain
+# braces. A lambda may capture an indexed value, take parameters, and specify a trailing return type.
+SUBCASE_TOKEN_PATTERN = re.compile(
+    r"(?P<subcase>\b(?:DOCTEST_)?SUBCASE\s*\([^;{}]*\)\s*\{)"
+    rf"|(?P<test>{TEST_CASE_MACRO}\s*\([^;{{}}]*\)\s*{{)"
+    r"|(?P<callback>(?<![\w)\]])\[(?!\[)(?:[^\[\];]|\[[^\[\];]*\])*\]\s*"
+    r"(?:<[^;{}]*>\s*)?(?:\([^;{}]*\)\s*)?(?:(?:mutable|constexpr|consteval|noexcept)\b\s*)*"
+    r"(?:->[^;{}]+)?\{)"
+    r"|\breturn\b|[{}]"
 )
 USING_NAMESPACE_PATTERN = re.compile(r"^\s*using\s+namespace\s+[A-Za-z_:][A-Za-z0-9_:]*\s*;")
 # The enumeration name is optional: the enumerators of an anonymous enum collide with the macros just the same.
@@ -527,6 +540,7 @@ def check_file(
     if is_test_code and not is_header:
         check_test_case_names(path, code, literal_code, findings)
     if is_test_code:
+        check_subcase_returns(path, code, findings)
         check_third_party_in_test(path, relative, code_lines, literal_lines, third_party_exceptions, findings)
         if not forbidden_exceptions.covers(relative.as_posix()):
             check_forbidden_in_tests(path, code, findings)
@@ -580,6 +594,41 @@ def check_test_case_names(path: pathlib.Path, code: str, literals: str, findings
             findings.append(finding(
                 path, line, "test-case-name",
                 f"'{name}' contains ';' or unbalanced brackets, which break CTest discovery"))
+
+
+def check_subcase_returns(path: pathlib.Path, code: str, findings: list[finding]) -> None:
+    """A return hides a sibling only if another SUBCASE follows in the same scope."""
+    if "SUBCASE" not in code or "return" not in code:
+        return
+
+    # Save returns at each enclosing subcase's parent until we see another child there. The same return
+    # can hide siblings at more than one level. Report it once at its own line.
+    scopes: list[tuple[str, set[int]]] = [("outer", set())]
+    hidden: set[int] = set()
+    for token in SUBCASE_TOKEN_PATTERN.finditer(code):
+        if token[0] == "}":
+            if len(scopes) > 1:
+                scopes.pop()
+        elif token[0] == "return":
+            for index in range(len(scopes) - 1, 0, -1):
+                kind = scopes[index][0]
+                if kind in ("callback", "test"):
+                    break
+                if kind == "subcase":
+                    scopes[index - 1][1].add(token.start())
+        elif token.lastgroup is None and scopes[-1][0] != "outer":
+            # A loop or conditional around a subcase adds no level to doctest's tree.
+            scopes.append(("block", scopes[-1][1]))
+        else:
+            if token.lastgroup == "subcase":
+                pending = scopes[-1][1]
+                hidden.update(pending)
+                pending.clear()
+            scopes.append((token.lastgroup or "outer", set()))
+    for offset in sorted(hidden):
+        findings.append(finding(
+            path, line_of(code, offset), "subcase-return",
+            "return hides a later SUBCASE from doctest. Guard the rest of this subcase instead."))
 
 
 def check_forbidden_in_tests(path: pathlib.Path, code: str, findings: list[finding]) -> None:
