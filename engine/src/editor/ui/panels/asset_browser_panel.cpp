@@ -1752,6 +1752,7 @@ namespace conjure::editor::ui {
                   .payload = entry.selection_key(),
                   .dragLabel = entry.name,
                   .key = entry.key,
+                  .allowOverlap = mMove->editing(entry),
                 };
                 const kit::table_row row(table, index, rowProps);
                 if (row.activated() && !mMove->editing(entry)) {
@@ -1766,27 +1767,34 @@ namespace conjure::editor::ui {
                     const auto held = kit::modifiers_held();
                     const bool ctrl = has_flag(held, platform::key_modifier_flags::CONTROL);
                     const bool shift = has_flag(held, platform::key_modifier_flags::SHIFT);
-                    const auto mode = shift ? (ctrl ? kit::select_mode::RANGE_ADD : kit::select_mode::RANGE) :
-                      (ctrl ? kit::select_mode::TOGGLE : kit::select_mode::REPLACE);
-                    select_for_move(index, mode);
+                    // Only a press toggles. Ctrl and an arrow move focus without changing the picks.
+                    if (shift) {
+                        select_for_move(index, ctrl ? kit::select_mode::RANGE_ADD : kit::select_mode::RANGE);
+                    } else if (row.pressed() || !ctrl) {
+                        select_for_move(index, ctrl ? kit::select_mode::TOGGLE : kit::select_mode::REPLACE);
+                    }
                 }
                 if (entry.folder) {
                     mMove->target(context, *this, entry.path, row.bounds());
                 }
                 // File names in the code font (3.16.2: MONO for values and paths); the rest in the UI font.
+                const bool cut = mMove->is_cut(entry.selection_key());
+                const auto icon = entry.folder ? (entry.empty ? EMPTY_FOLDER_ICON : FOLDER_ICON) : FILE_ICON;
                 if (editing) {
-                    mMove->field(row.cell(0));
-                } else if (entry.folder) {
-                    row.icon_text(0, entry.empty ? EMPTY_FOLDER_ICON : FOLDER_ICON, entry.name);
+                    const auto area = row.draw_icon(0, icon, cut);
+                    if (!area.empty()) {
+                        mMove->field(area);
+                    }
                 } else {
-                    row.icon_text(0, FILE_ICON, entry.name, kit::type_role::MONO);
+                    const auto role = entry.folder ? kit::type_role::BODY : kit::type_role::MONO;
+                    const auto colour = cut ? kit::colour_token::DIMMED_TEXT : kit::colour_token::BODY_TEXT;
+                    row.icon_text(0, icon, entry.name, role, colour);
                 }
                 // An audio clip says which kind it is, once that is read.
                 const clip_kind_shown kind = kind_of(context, entry);
                 row.text(1, kind == clip_kind_shown::UNKNOWN ? std::string_view(entry.type) : title_of_kind(kind));
                 const kit::colour_token status = entry.problem ? kit::colour_token::WARNING : kit::colour_token::MUTED;
-                row.text(2, mMove->is_cut(entry.selection_key()) ? "Cut" : std::string_view(entry.status),
-                  kit::type_role::BODY, status);
+                row.text(2, cut ? "Cut" : std::string_view(entry.status), kit::type_role::BODY, status);
                 ++mRowsDrawn;
             }
         }

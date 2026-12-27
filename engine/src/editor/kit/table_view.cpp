@@ -3,6 +3,7 @@
 #include "editor/kit/view_frame.h"
 #include "editor/kit/widget_look.h"
 
+#include "conjure/editor/kit/icons.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/popups.h"
 
@@ -641,13 +642,13 @@ namespace conjure::editor::kit {
         mOpen = true;
         mBounds = detail::next_row(frame);
 
-        // The row lets the widgets in its cells take the pointer over it.
+        // Interactive cells need overlap. A plain row can take a press as the pointer arrives, like a tile.
         widget_options options = {};
         options.kind = widget_kind::TABLE_ROW;
         options.interactive = table.mProps.selectable;
         options.hoverable = table.mProps.selectable;
         options.focusable = table.mProps.selectable;
-        options.allowOverlap = true;
+        options.allowOverlap = props.allowOverlap;
         widget_scope item(TABLE_VIEW_ROW_KEY, mBounds, options);
         mAfter = save_layout_state();
         mLook = item.look();
@@ -739,6 +740,30 @@ namespace conjure::editor::kit {
         paint.text_in(role, area, ink(colour), text, mTable->mProps.columns[column].align);
     }
 
+    rect table_row::draw_icon(usize column, std::string_view name, bool dimmed) const {
+        const rect area = cell(column);
+        if (!mOpen || area.empty()) {
+            return {};
+        }
+        kit_context &kit = require_kit();
+        const token_set &tokens = kit.tokens();
+        const f32 size = tokens.px(metric::ICON);
+        const painter paint = painter::window(mRecordItem);
+        if (area.width() >= size) {
+            const math::vec2 corner(area.min.x, centre_in(area.min.y, area.height(), size));
+            if (dimmed && paint.draw_list() != nullptr) {
+                const auto tint = mDisabled ? colour_token::DISABLED_TEXT : colour_token::DIMMED_TEXT;
+                (void) kit.icons().draw(
+                  *paint.draw_list(), name, corner, size, tokens.colour(tint), tokens, icon_tint::CALLER
+                );
+            } else {
+                paint.icon(name, corner, size, ink(colour_token::MUTED));
+            }
+        }
+        const f32 left = area.min.x + size + tokens.px(metric::GAP_ROW);
+        return rect{math::vec2(std::min(left, area.max.x), area.min.y), area.max};
+    }
+
     void table_row::icon_text(
       usize column,
       std::string_view icon,
@@ -746,20 +771,12 @@ namespace conjure::editor::kit {
       type_role role,
       colour_token colour
     ) const {
-        const rect area = cell(column);
-        if (!mOpen || area.empty()) {
-            return;
-        }
-        const token_set &tokens = require_kit().tokens();
-        const f32 size = tokens.px(metric::ICON);
-        const painter paint = painter::window(mRecordItem);
-        if (area.width() >= size) {
-            const math::vec2 corner(area.min.x, centre_in(area.min.y, area.height(), size));
-            paint.icon(icon, corner, size, ink(colour_token::MUTED));
-        }
-        const f32 left = area.min.x + size + tokens.px(metric::GAP_ROW);
-        if (left < area.max.x) {
-            paint.text_in(role, rect{math::vec2(left, area.min.y), area.max}, ink(colour), text);
+        const bool dimmed = colour == colour_token::DIMMED_TEXT;
+        const rect area = draw_icon(column, icon, dimmed);
+        if (!area.empty()) {
+            // Cut keeps the selection. The name must stay as dim as its icon on the selection fill too.
+            const auto label = dimmed && !mDisabled ? colour : ink(colour);
+            painter::window(mRecordItem).text_in(role, area, label, text);
         }
     }
 

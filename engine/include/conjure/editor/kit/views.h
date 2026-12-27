@@ -1271,11 +1271,12 @@ namespace conjure::editor::kit {
         std::string_view dragLabel = {};        // shown in the kit's tooltip at the pointer while the row is carried;
                                                 // empty: the payload
         u64 key = 0;                            // a keyed table's identity of the row (a hash of what it stands for)
+        bool allowOverlap = true;               // false for plain rows that need the first click without a hover frame
     };
 
     /// <summary>
     /// One row of a table_view while it is drawn (a TABLE_ROW item keyed "row" under its index, or under its key in a
-    /// keyed table): its fill, its rule, and cells to draw texts or widgets in. A widget given a cell's rectangle
+    /// keyed table): its fill, its rule, and cells to draw texts or widgets in. With allowOverlap a cell's widget
     /// takes the pointer over the row. The layout cursor is put back under the row when it ends, whatever its cells
     /// submitted. Cannot be copied or moved.
     /// </summary>
@@ -1330,8 +1331,14 @@ namespace conjure::editor::kit {
             ) const;
 
             /// <summary>
-            /// An icon (ICON, in MUTED, dimmed and selected as text() is) at the left of cell 'column', then
-            /// 'text' GAP_ROW after it, as text() draws it: a file's or a folder's row.
+            /// Paints the icon in the first ICON pixels of the cell and returns the area after its gap. Use this
+            /// for a rename field in place of the text. A dimmed icon uses DIMMED_TEXT for every paint.
+            /// </summary>
+            [[nodiscard]] rect draw_icon(usize column, std::string_view name, bool dimmed = false) const;
+
+            /// <summary>
+            /// An icon (ICON, in MUTED) at the left of cell 'column', then 'text' GAP_ROW after it. The colours
+            /// follow text() except that DIMMED_TEXT dims both icon and name even on a selected row.
             /// </summary>
             void icon_text(
               usize column,
