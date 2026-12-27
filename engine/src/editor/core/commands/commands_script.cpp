@@ -1195,14 +1195,6 @@ namespace conjure::editor::support {
             // Without a directory the property is left out and the project's own check names what is missing.
             if (!managed.empty()) {
                 request.properties.emplace_back("ConjureManagedDir", shown_path(managed));
-                const core::result<void> named = engine::write_script_build_props(project.root, managed);
-                if (!named.has_value()) {
-                    CONJURE_LOG_WARN(
-                      LOG_EDITOR,
-                      "An IDE may not find Conjure's DLLs for Game.csproj: {}",
-                      named.get_error().message()
-                    );
-                }
             }
             request.timeoutSeconds = std::max(1.0, context.dispatcher().async_timeout_seconds() * 0.9);
             // In the project's folder, not the editor's current directory: dotnet picks its SDK through the global.json

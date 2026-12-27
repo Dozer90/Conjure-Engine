@@ -29,6 +29,7 @@
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/project.h"
+#include "conjure/engine/project_scripts.h"
 #include "conjure/scene/scene_manager.h"
 #include "editor/core/protocol/stdio_transport.h"
 
@@ -134,6 +135,15 @@ namespace {
         REQUIRE(editor.context().project()->description().name == "other");
     }
 
+    [[nodiscard]] usize script_props_warnings(editor_context &context) {
+        console_query warnings = {};
+        warnings.minLevel = core::log_level::WARN;
+        const auto lines = context.console().read(warnings);
+        return static_cast<usize>(std::count_if(lines.begin(), lines.end(), [](const console_record &line) {
+            return line.level == core::log_level::WARN && line.text.find("Conjure.props") != std::string::npos;
+        }));
+    }
+
     /// <summary>
     /// The ids of the successful responses among the lines of 'output', in the order they were written. Events
     /// and failed responses are left out.
@@ -188,6 +198,96 @@ TEST_SUITE("editor/editor_context") {
         CHECK(context.registry().size() == builtin_command_count());
         CHECK(context.play().is_editing());
         CHECK(context.frame_index() == context.engine().time().frameIndex);
+    }
+
+    TEST_CASE("editor_context - opening a project names the shipped SDK before the first script or build") {
+        editor_test::headless_editor_options options = {};
+        options.scripting = false;
+        editor_test::headless_editor editor(options);
+        const std::filesystem::path root = editor.project_directory();
+        const std::filesystem::path file = engine::script_artifacts_folder(root) / "Conjure.props";
+        const testing::temp_directory expected = {};
+        const std::filesystem::path managed = editor.context().engine().engine_directory() / "managed";
+        REQUIRE(managed.is_absolute());
+        CONJURE_REQUIRE_OK(engine::write_script_build_props(expected.path(), managed));
+        const std::filesystem::path reference = engine::script_artifacts_folder(expected.path()) / "Conjure.props";
+        CHECK(editor_test::read_text_file(file) == editor_test::read_text_file(reference));
+        CHECK(editor_test::read_text_file(root / ".conjure" / ".gitignore") == "*\n");
+        CHECK_FALSE(std::filesystem::exists(engine::game_project_file(root)));
+        CHECK_FALSE(editor.context().script_compile_pending());
+    }
+
+    TEST_CASE("editor_context - project.open refreshes a moved SDK without changing user files or rewriting a match") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path first = editor.project_directory();
+        const std::filesystem::path old = first / "old";
+        const std::filesystem::path moved = first / "moved project";
+        editor_test::write_project(old, "moved");
+        const std::string custom = "<Project><!-- My own project --></Project>\n";
+        editor_test::write_file_with_folders(old / "Game.csproj", custom);
+        editor_test::write_file_with_folders(old / ".conjure" / ".gitignore", "/scripts/\n");
+        CONJURE_REQUIRE_OK(engine::write_script_build_props(old, "old/managed"));
+        std::filesystem::rename(old, moved);
+        const std::filesystem::path file = engine::script_artifacts_folder(moved) / "Conjure.props";
+        const std::filesystem::path current = engine::script_artifacts_folder(first) / "Conjure.props";
+        const std::string expected = editor_test::read_text_file(current);
+        editor.trust_project(moved);
+        CONJURE_REQUIRE_OK(editor.application().request_open_project(moved));
+        editor.pump(1);
+        REQUIRE(editor.context().project() != nullptr);
+        CHECK(editor.context().project()->description().name == "moved");
+        CHECK(editor_test::read_text_file(file) == expected);
+        CHECK(editor_test::read_text_file(moved / "Game.csproj") == custom);
+        CHECK(editor_test::read_text_file(moved / ".conjure" / ".gitignore") == "/scripts/\n");
+
+        const auto earlier = std::filesystem::last_write_time(current) - std::chrono::hours(1);
+        std::filesystem::last_write_time(current, earlier);
+        editor.trust_project(first);
+        CONJURE_REQUIRE_OK(editor.application().request_open_project(first));
+        editor.pump(1);
+        REQUIRE(editor.context().project() != nullptr);
+        CHECK(editor.context().project()->description().name == "editor_test");
+        CHECK(std::filesystem::last_write_time(current) == earlier);
+    }
+
+    TEST_CASE("editor_context - a read-only SDK hint warns once and leaves the project open and usable") {
+        constexpr std::filesystem::perms WRITE_BITS =
+          std::filesystem::perms::owner_write | std::filesystem::perms::group_write |
+          std::filesystem::perms::others_write;
+        std::string original = {};
+        editor_test::headless_editor_options options = {};
+        options.beforeStart = [&original](const std::filesystem::path &root) {
+            const std::filesystem::path file = engine::script_artifacts_folder(root) / "Conjure.props";
+            CONJURE_REQUIRE_OK(engine::write_script_build_props(root, "other/managed"));
+            original = editor_test::read_text_file(file);
+            std::filesystem::permissions(file, WRITE_BITS, std::filesystem::perm_options::remove);
+        };
+        editor_test::headless_editor editor(options);
+        const auto file = engine::script_artifacts_folder(editor.project_directory()) / "Conjure.props";
+        std::filesystem::permissions(file, WRITE_BITS, std::filesystem::perm_options::add);
+        REQUIRE(editor.context().has_project());
+        CHECK(script_props_warnings(editor.context()) == 1);
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        const testing::temp_directory tools("editor_script_compile_without_props");
+        editor_test::use_building_dotnet(editor, tools);
+        editor_test::write_build_list(editor);
+        CHECK(editor.ok("script.compile").root()["succeeded"].as_bool());
+        CHECK(script_props_warnings(editor.context()) == 1);
+#endif
+        CHECK(editor_test::read_text_file(file) == original);
+    }
+
+    TEST_CASE("editor_context - a blocked scripts folder warns once and leaves the blocking file alone") {
+        editor_test::headless_editor_options options = {};
+        options.beforeStart = [](const std::filesystem::path &root) {
+            editor_test::write_file_with_folders(engine::script_artifacts_folder(root), "mine");
+        };
+        editor_test::headless_editor editor(options);
+        REQUIRE(editor.context().has_project());
+        const auto folder = engine::script_artifacts_folder(editor.project_directory());
+        CHECK(editor_test::read_text_file(folder) == "mine");
+        CHECK(script_props_warnings(editor.context()) == 1);
     }
 
     TEST_CASE("regression - N3 the open scene is the first loaded scene, not a later additive one") {

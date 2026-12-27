@@ -11,9 +11,11 @@
 
 #include "conjure/core/assert.h"
 #include "conjure/core/delegate.h"
+#include "conjure/core/error.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/core/vfs/path_utils.h"
 #include "conjure/engine/project_scripts.h"
 #include "conjure/modules/module_manager.h"
@@ -81,6 +83,40 @@ namespace conjure::editor {
 #else
             return {};
 #endif
+        }
+
+        /// <summary>
+        /// Game.csproj can be open in a code editor long before the first build. Keep the local SDK path with
+        /// the other machine-specific files, even when the editor won't run the project's scripts.
+        /// </summary>
+        [[nodiscard]] core::result<void> prepare_script_props(
+          const std::filesystem::path &root,
+          const std::filesystem::path &managed
+        ) {
+            const std::filesystem::path state = root / ".conjure";
+            const auto folder = core::vfs::native_kind_of(state);
+            if (!folder.has_value() && folder.get_error().generic_code() != core::error_code::NOT_FOUND) {
+                return folder.get_error();
+            }
+            if (folder.has_value() && folder.value() != core::vfs::native_entry_kind::DIRECTORY) {
+                return core::error(core::error_code::IO_FAILURE, ".conjure is a link or not a folder");
+            }
+            CONJURE_TRY(make_state_folder(root));
+            if (managed.empty()) {
+                return {};
+            }
+            const auto ignore = core::vfs::native_kind_of(state / ".gitignore");
+            if (!ignore.has_value()) {
+                if (ignore.get_error().generic_code() == core::error_code::NOT_FOUND) {
+                    // make_state_folder already warned. Don't expose a local path to version control.
+                    return {};
+                }
+                return ignore.get_error();
+            }
+            if (ignore.value() != core::vfs::native_entry_kind::REGULAR_FILE) {
+                return core::error(core::error_code::IO_FAILURE, ".conjure/.gitignore is not a regular file");
+            }
+            return engine::write_script_build_props(root, managed);
         }
 
         [[nodiscard]] bool ends_the_project(std::string_view command) noexcept {
@@ -1180,8 +1216,14 @@ namespace conjure::editor {
             mOpenedRenderDefaults = core::json::document{};
         }
         if (mProject.has_value()) {
-            // The engine's cache may have made the folder already. A project that cannot be written to has none.
-            static_cast<void>(make_state_folder(mProject->root_directory()));
+            const auto prepared = prepare_script_props(mProject->root_directory(), engine.managed_directory());
+            if (!prepared.has_value()) {
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR,
+                  "Could not update .conjure/scripts/Conjure.props. Your code editor may not find Conjure's DLLs. {}",
+                  prepared.get_error().message()
+                );
+            }
         }
         // The old one goes first: made while it lives, a new store of the same project would find its folder in use.
         mUndoPayloads.reset();
