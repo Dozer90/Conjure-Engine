@@ -140,7 +140,7 @@ namespace conjure::editor::ui {
             void draw_buttons(editor_context &context);
             void draw_form(editor_context &context);
             void draw_stop_question(editor_context &context);
-            void draw_check_question();
+            void draw_check_question(bool replaces);
             void send_export(editor_context &context, bool replaces);
             void draw_replace_question(editor_context &context);
             void release_callbacks();

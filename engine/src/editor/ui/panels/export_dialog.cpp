@@ -276,7 +276,7 @@ namespace conjure::editor::ui {
         draw_buttons(context);
         draw_replace_question(context);
         draw_stop_question(context);
-        draw_check_question();
+        draw_check_question(context.replacing_export());
     }
 
     void export_dialog::draw_buttons(editor_context &context) {
@@ -337,7 +337,7 @@ namespace conjure::editor::ui {
         }
     }
 
-    void export_dialog::draw_check_question() {
+    void export_dialog::draw_check_question(bool replaces) {
         const bool asking = !mFollows && mRunning && mReview && mReview->failure && !mReview->keep.has_value();
         if (asking && !kit::any_popup_open() && mStopping.expired()) {
             kit::open_popup(CHECK_DIALOG_KEY);
@@ -351,13 +351,14 @@ namespace conjure::editor::ui {
             return;
         }
         const auto &failure = *mReview->failure;
+        const std::string_view reason = failure.status == "timedOut" ? "The game didn't start in time." :
+          "The game stopped with an error when it started.";
         dialog.headline(
-          "Keep This Export?",
-          failure.status == "timedOut" ? "The export is ready, but the startup check timed out." :
-            "The export is ready, but the game stopped with an error when Conjure started it."
+          "Keep This Export?", std::format("{}{}", reason, replaces ? " Keeping it replaces the earlier one." : "")
         );
         support::warning_line(failure.cause);
-        const auto answer = dialog.buttons({.confirm = "Keep This Export", .cancel = "Discard", .destructive = true});
+        // Only a kept export that takes an earlier one's place loses something.
+        const auto answer = dialog.buttons({.confirm = "Keep", .cancel = "Discard", .destructive = replaces});
         if (answer != kit::dialog_choice::NONE) {
             mReview->keep = answer == kit::dialog_choice::CONFIRM;
             dialog.close();
