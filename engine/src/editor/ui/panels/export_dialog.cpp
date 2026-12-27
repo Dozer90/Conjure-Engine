@@ -14,6 +14,7 @@
 #include "conjure/core/json/value.h"
 #include "conjure/core/log.h"
 #include "conjure/core/result.h"
+#include "conjure/core/string_utils.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
@@ -113,12 +114,13 @@ namespace conjure::editor::ui {
             // A count as people read it: "1 asset, 64 bytes".
             const u64 assets = response.result.root()["assetCount"].as_u64(0);
             const u64 bytes = response.result.root()["bytes"].as_u64(0);
+            const auto amount = bytes < 1024 ? std::format("{} {}", bytes, display::noun_for(bytes, "byte", "bytes"))
+                                             : core::str::format_short_bytes(bytes);
             mStatus = std::format(
-              "exported {} {}, {} {} to {}",
+              "exported {} {}, {} to {}",
               assets,
               display::noun_for(assets, "asset", "assets"),
-              bytes,
-              display::noun_for(bytes, "byte", "bytes"),
+              amount,
               response.result.root()["directory"].as_string("")
             );
             mProgress = 1.0f;

@@ -595,7 +595,9 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         recording.owner = "test";
         recording.handler = [sent](command_invocation &invocation) -> core::result<command_outcome> {
             *sent = core::json::document::from_value(invocation.args);
-            return command_outcome{};
+            command_outcome result = {};
+            result.result = core::json::object({{"assetCount", 1}, {"bytes", 1536}, {"directory", "out"}});
+            return result;
         };
         CONJURE_REQUIRE_OK(registry.add(std::move(recording)));
         export_dialog dialog = {};
@@ -633,6 +635,7 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK(sent->root()["appendTimecode"].as_bool(false));
         CHECK_FALSE(sent->root()["checkStartup"].as_bool(true));
         finish_export(editor, dialog);
+        CHECK(dialog.status() == "exported 1 asset, 1.5 KB to out");
         frames();
         ImGui::ActivateItemByID(recorded(export_dialog::CANCEL_KEY).id);
         frames();
