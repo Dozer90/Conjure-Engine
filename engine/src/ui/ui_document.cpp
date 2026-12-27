@@ -150,6 +150,16 @@ namespace conjure::ui {
         return document;
     }
 
+    core::result<std::vector<std::string>> document_asset_pointers(std::string_view text, std::string_view file) {
+        std::vector<ui_diagnostic> diagnostics = {};
+        CONJURE_TRY_ASSIGN(const auto parsed, detail::parse_document(text, file, diagnostics));
+        std::vector<std::string> pointers = {};
+        for (const auto &site : parsed.assets) {
+            pointers.push_back(site.pointer);
+        }
+        return pointers;
+    }
+
     core::result<contract> parse_ui_contract(
       std::string_view text,
       std::string_view file,

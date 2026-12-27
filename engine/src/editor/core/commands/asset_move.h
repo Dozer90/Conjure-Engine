@@ -1,0 +1,48 @@
+#pragma once
+
+#include "editor/core/asset_move_files.h"
+#include "conjure/editor/editor_command.h"
+
+#include "conjure/core/containers/flat_hash_map.h"
+
+#include <memory>
+#include <utility>
+#include <vector>
+
+namespace conjure::assets {
+    class asset_database;
+}
+
+namespace conjure::editor::moving {
+
+    using rename_map = core::flat_hash_map<std::string, std::string>;
+
+    struct history {
+        std::vector<replacement> edits = {};
+        std::string layout = "";
+
+        [[nodiscard]] usize memory() const noexcept;
+    };
+
+    struct changes {
+        location root = {};
+        rename_map names = {};
+        std::vector<std::pair<std::string, std::string>> paths = {};
+        std::vector<transfer> entries = {};
+        std::vector<replacement> documents = {};
+        std::vector<std::string> warnings = {};
+        std::vector<std::string> facts = {};
+        std::vector<std::pair<std::string, std::string>> stamps = {};
+        std::string scene = "";
+    };
+
+    [[nodiscard]] std::string stem(const assets::asset_database &database, std::string_view name);
+    [[nodiscard]] std::string destination(const changes &plan, std::string_view relative);
+    [[nodiscard]] core::result<void> gather_references(editor_context &context, changes &plan);
+    void keep_move(command_inverse &inverse, std::shared_ptr<history> saved);
+    [[nodiscard]] core::result<command_outcome> move_assets(
+      command_invocation &invocation,
+      const history *previous
+    );
+
+}   // namespace conjure::editor::moving

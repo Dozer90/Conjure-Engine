@@ -139,6 +139,15 @@ namespace conjure::ui {
     };
 
     /// <summary>
+    /// JSON pointers to asset literals, including bindings and defaults. An editor moving a
+    /// source can update just these references without changing captions that look like paths.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<std::vector<std::string>> document_asset_pointers(
+      std::string_view text,
+      std::string_view file
+    );
+
+    /// <summary>
     /// Reads only a document's contract from its source text, for the C# facade generator. 'diagnostics' is cleared,
     /// then gets every problem of the document, each naming 'file'; any problem fails with DOCUMENT_INVALID, one line
     /// per problem. Supplying the project's resolver also checks every asset path as at import. Without

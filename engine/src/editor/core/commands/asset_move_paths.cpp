@@ -1,0 +1,366 @@
+#include "editor/core/commands/asset_move.h"
+
+#include "editor/core/commands/command_support.h"
+#include "conjure/editor/editor_context.h"
+
+#include "conjure/assets/asset_database.h"
+#include "conjure/core/json/document.h"
+#include "conjure/core/string_utils.h"
+#include "conjure/core/vfs/path_utils.h"
+#include "conjure/engine/project.h"
+#include "conjure/ui/ui_document.h"
+
+#include <algorithm>
+#include <charconv>
+#include <format>
+
+namespace conjure::editor::moving {
+
+    namespace {
+
+        namespace paths = core::vfs::path_utils;
+        using core::str::iends_with;
+
+        [[nodiscard]] std::string translate(const changes &plan, std::string_view value) {
+            const bool qualified = value.starts_with("assets://");
+            const auto name = qualified ? value.substr(9) : value;
+            const auto split = name.find('#');
+            const auto found = plan.names.find(paths::normalize(name.substr(0, split)));
+            if (found == plan.names.end()) {
+                return std::string(value);
+            }
+            std::string result = qualified ? "assets://" : "";
+            result += found->second;
+            if (split != std::string_view::npos) {
+                result += name.substr(split);
+            }
+            return result;
+        }
+
+        [[nodiscard]] std::string relative_to(std::string_view owner, std::string_view resource) {
+            const auto parent = native(paths::parent(owner));
+            return parent.empty() ? std::string(resource) : text(native(resource).lexically_relative(parent));
+        }
+
+        [[nodiscard]] std::string decode_uri(std::string_view uri) {
+            std::string result = {};
+            for (usize i = 0; i < uri.size(); ++i) {
+                if (uri[i] == '%' && i + 2 < uri.size()) {
+                    u32 byte = 0;
+                    const char *begin = uri.data() + i + 1;
+                    const auto decoded = std::from_chars(begin, begin + 2, byte, 16);
+                    if (decoded.ec == std::errc{} && decoded.ptr == begin + 2) {
+                        result.push_back(static_cast<char>(byte));
+                        i += 2;
+                        continue;
+                    }
+                }
+                result.push_back(uri[i]);
+            }
+            return result;
+        }
+
+        [[nodiscard]] std::string encode_uri(std::string_view path) {
+            std::string result = {};
+            for (const char c : path) {
+                if (core::str::is_alnum(c) || std::string_view("-._~/").find(c) != std::string_view::npos) {
+                    result.push_back(c);
+                } else {
+                    result += std::format("%{:02X}", static_cast<unsigned char>(c));
+                }
+            }
+            return result;
+        }
+
+        [[nodiscard]] std::string uri_after_move(
+          const changes &plan,
+          std::string_view owner,
+          std::string_view uri
+        ) {
+            if (uri.empty() || uri.starts_with("data:") || uri.find("://") != std::string_view::npos) {
+                return std::string(uri);
+            }
+            const auto decoded = decode_uri(uri);
+            const auto resource = paths::normalize(paths::join(paths::parent(owner), decoded));
+            const auto next = destination(plan, resource);
+            const auto moved = destination(plan, owner);
+            if (paths::normalize(paths::join(paths::parent(moved), decoded)) == next) {
+                return std::string(uri);
+            }
+            return encode_uri(relative_to(moved, next));
+        }
+
+        [[nodiscard]] usize end_quote(std::string_view source, usize start) {
+            for (usize cursor = start + 1; cursor < source.size(); ++cursor) {
+                if (source[cursor] == source[start]) {
+                    return cursor + 1;
+                }
+                if (source[cursor] == '\\') {
+                    ++cursor;
+                }
+            }
+            return source.size();
+        }
+
+        // Visit string values in source order. Skip the JSON keys. Substituting only changed
+        // string tokens preserves whitespace, unknown fields, number spellings, and the BOM.
+        struct splicer {
+            std::string_view input = {};
+            usize cursor = 0;
+            usize copied = 0;
+            std::string output = "";
+
+            bool visit(core::json::value old, core::json::value next) {
+                if (old.is_object()) {
+                    for (const auto field : old.members()) {
+                        if (!visit(field.item, next[field.key])) {
+                            return false;
+                        }
+                    }
+                } else if (old.is_array()) {
+                    usize index = 0;
+                    for (const auto item : old) {
+                        if (!visit(item, next[index++])) {
+                            return false;
+                        }
+                    }
+                } else if (old.is_string()) {
+                    while (cursor < input.size()) {
+                        const auto first = input.find('"', cursor);
+                        if (first == std::string_view::npos) {
+                            return false;
+                        }
+                        cursor = end_quote(input, first);
+                        const auto rest = core::str::trim_left(input.substr(cursor));
+                        if (!rest.starts_with(':')) {
+                            if (old.as_string() != next.as_string()) {
+                                output.append(input.substr(copied, first - copied));
+                                output += core::json::document::from_value(next).to_string();
+                                copied = cursor;
+                            }
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+                return true;
+            }
+        };
+
+        [[nodiscard]] core::result<void> patch_document(
+          changes &plan,
+          const std::string &name,
+          std::string source
+        ) {
+            std::string_view json = source;
+            if (json.starts_with("\xEF\xBB\xBF")) {
+                json.remove_prefix(3);
+            }
+            auto read = core::json::document::parse(json);
+            if (!read.has_value()) {
+                return support::invalid_args(std::format(
+                  "Repair {} before moving assets. {}", name.empty() ? "project.json" : name, read.get_error().message()
+                ));
+            }
+            const auto root = read.value().root();
+            auto next = core::json::document::from_value(root);
+            bool changed = false;
+            const auto update = [&](std::string_view pointer, bool uri = false) -> core::result<void> {
+                const auto old = root.at_pointer(pointer).as_string();
+                if (!old.empty()) {
+                    const auto value = uri ? uri_after_move(plan, name, old) : translate(plan, old);
+                    if (value != old) {
+                        if (!next.set_pointer(pointer, value)) {
+                            return support::invalid_args(std::format("Cannot update {} in {}", pointer, name));
+                        }
+                        changed = true;
+                    }
+                }
+                return core::status::success();
+            };
+            if (name.empty()) {
+                CONJURE_TRY(update("/startup_scene"));
+                CONJURE_TRY(update("/ui/registry"));
+                CONJURE_TRY(update("/ui/default_font"));
+                for (usize i = 0; i < root["assets"]["always_include"].size(); ++i) {
+                    CONJURE_TRY(update(std::format("/assets/always_include/{}", i)));
+                }
+            } else if (iends_with(name, ".gltf")) {
+                for (const auto group : {"images", "buffers"}) {
+                    for (usize i = 0; i < root[group].size(); ++i) {
+                        CONJURE_TRY(update(std::format("/{}/{}/uri", group, i), true));
+                    }
+                }
+            } else if (iends_with(name, ".uiregistry.json")) {
+                for (usize i = 0; i < root["instances"].size(); ++i) {
+                    CONJURE_TRY(update(std::format("/instances/{}/asset", i)));
+                }
+            } else {
+                CONJURE_TRY_ASSIGN(const auto sites, ui::document_asset_pointers(json, name));
+                for (const auto &site : sites) {
+                    CONJURE_TRY(update(site));
+                }
+            }
+            if (!changed) {
+                return core::status::success();
+            }
+            splicer rewrite = {.input = json};
+            rewrite.output.append(source, 0, source.size() - json.size());
+            if (!rewrite.visit(root, next.root())) {
+                return support::invalid_args(std::format("Cannot safely edit '{}'", name));
+            }
+            rewrite.output += json.substr(rewrite.copied);
+            const auto check = core::json::document::parse(
+              std::string_view(rewrite.output).substr(source.size() - json.size())
+            );
+            if (!check.has_value() || check.value() != next) {
+                return support::invalid_args(std::format("Cannot safely edit '{}'", name));
+            }
+            plan.documents.push_back({name, std::move(source), std::move(rewrite.output)});
+            return core::status::success();
+        }
+
+        // This identifies likely calls by spelling, never edits code, and deliberately makes
+        // no claim about overload resolution, aliases, or paths assembled at run time.
+        [[nodiscard]] bool path_call(std::string_view prefix) {
+            if (prefix.ends_with("Scene.Load(") || prefix.ends_with("Prefab.Find(")) {
+                return true;
+            }
+            return prefix.ends_with(">.Find(") && prefix.find("AssetRef<") != std::string_view::npos;
+        }
+
+        void warn_scripts(changes &plan, const std::string &name, std::string_view source) {
+            std::string prefix = {};
+            for (usize i = 0; i < source.size();) {
+                const auto rest = source.substr(i);
+                if (rest.starts_with("//")) {
+                    i = std::min(source.size(), source.find('\n', i));
+                    continue;
+                }
+                if (rest.starts_with("/*")) {
+                    const auto end = source.find("*/", i + 2);
+                    i = end == std::string_view::npos ? source.size() : end + 2;
+                    continue;
+                }
+                const bool verbatim = rest.starts_with("@\"");
+                const bool raw = rest.starts_with("\"\"\"");
+                if (source[i] != '"' && source[i] != '\'' && !verbatim) {
+                    if (!core::str::is_space(source[i])) {
+                        if (source[i] == ';' || source[i] == '{' || source[i] == '}') {
+                            prefix.clear();
+                        } else {
+                            prefix += source[i];
+                        }
+                    }
+                    ++i;
+                    continue;
+                }
+                const auto start = i;
+                i += verbatim ? 1 : 0;
+                const auto first = i;
+                std::string path = {};
+                if (raw) {
+                    const auto last = source.find("\"\"\"", first + 3);
+                    if (last == std::string_view::npos) {
+                        break;
+                    }
+                    path = source.substr(first + 3, last - first - 3);
+                    i = last + 3;
+                } else if (verbatim) {
+                    ++i;
+                    while (i < source.size()) {
+                        if (source[i] == '"') {
+                            ++i;
+                            if (i == source.size() || source[i] != '"') {
+                                break;
+                            }
+                        }
+                        path += source[i++];
+                    }
+                } else {
+                    i = end_quote(source, first);
+                    if (source[first] == '"' && path_call(prefix)) {
+                        const auto parsed = core::json::document::parse(source.substr(first, i - first));
+                        if (parsed.has_value()) {
+                            path = parsed.value().root().as_string();
+                        }
+                    }
+                }
+                if (!path.empty() && path_call(prefix) && translate(plan, path) != path) {
+                    const auto line = 1 + std::ranges::count(source.substr(0, start), '\n');
+                    plan.warnings.push_back(std::format(
+                      "{}, line {}, loads {} by its path.", name, line, paths::filename(path)
+                    ));
+                }
+                prefix.clear();
+            }
+        }
+
+        [[nodiscard]] core::result<void> check_layout(
+          const changes &plan,
+          const assets::asset_database &database,
+          const assets::asset_record &record
+        ) {
+            const auto &name = record.relativePath;
+            const auto moved = destination(plan, name);
+            const auto unsupported = [&](std::string_view other) {
+                return support::invalid_args(std::format("Keep {} and {} together. Moving them breaks a path.",
+                  name, other));
+            };
+            for (const auto &path : database.side_files_of(record.id)) {
+                if (path.starts_with("assets://")) {
+                    const auto relative = std::string_view(path).substr(9);
+                    const auto next = destination(plan, relative);
+                    if (relative_to(name, relative) != relative_to(moved, next)) {
+                        return unsupported(relative);
+                    }
+                }
+            }
+            if (iends_with(name, ".font.json")) {
+                for (const auto &font : database.dependencies_of(record.id)) {
+                    const auto path = database.asset_path_of(font);
+                    if (path.has_value() && translate(plan, *path) != *path) {
+                        return unsupported(*path);
+                    }
+                }
+            }
+            return core::status::success();
+        }
+
+    }   // namespace
+
+    std::string destination(const changes &plan, std::string_view relative) {
+        const auto found = plan.names.find(std::string(relative));
+        return found == plan.names.end() ? std::string(relative) : found->second;
+    }
+
+    core::result<void> gather_references(editor_context &context, changes &plan) {
+        CONJURE_TRY_ASSIGN(auto project, read_document(plan.root, ""));
+        CONJURE_TRY(patch_document(plan, "", std::move(project)));
+        const auto &database = *context.asset_database();
+        for (const auto &record : database.records()) {
+            if (record.is_sub_asset() || database.mounts()[record.mountIndex].name != "assets" ||
+                record.status == assets::asset_record_status::MISSING_SOURCE) {
+                continue;
+            }
+            const auto &name = record.relativePath;
+            if (iends_with(name, ".cs")) {
+                const auto source = read_document(plan.root, name);
+                if (source.has_value()) {
+                    warn_scripts(plan, name, source.value());
+                } else {
+                    plan.warnings.push_back(std::format("Check {} for paths. Conjure could not read it.", name));
+                }
+            } else if (editable(name)) {
+                CONJURE_TRY_ASSIGN(auto source, read_document(plan.root, name));
+                CONJURE_TRY(patch_document(plan, name, std::move(source)));
+            } else {
+                CONJURE_TRY(check_layout(plan, database, record));
+            }
+        }
+        std::ranges::sort(plan.warnings);
+        std::ranges::sort(plan.documents, {}, &replacement::name);
+        return core::status::success();
+    }
+
+}   // namespace conjure::editor::moving

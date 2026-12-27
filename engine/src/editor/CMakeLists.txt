@@ -172,6 +172,9 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/commands/asset_undo_files.h
     core/commands/command_support.cpp
     core/commands/command_support.h
+    core/commands/asset_move.cpp
+    core/commands/asset_move.h
+    core/commands/asset_move_paths.cpp
     core/commands/commands_asset.cpp
     core/commands/material_edit.cpp
     core/commands/material_edit.h

@@ -4720,6 +4720,12 @@ std::optional<std::string> asset_database::file_path_of(const asset_id &id) cons
     return file_path_for(found->record.mountIndex, found->record.relativePath);
 }
 
+std::vector<std::string> asset_database::side_files_of(const asset_id &id) const {
+    const std::shared_lock lock(mMutex);
+    const auto *source = find_entry_locked(id);
+    return source == nullptr ? std::vector<std::string>{} : source->sideFiles;
+}
+
 std::vector<asset_id> asset_database::dependencies_of(const asset_id &id) const {
     const std::shared_lock lock(mMutex);
     const entry *found = find_entry_locked(id);

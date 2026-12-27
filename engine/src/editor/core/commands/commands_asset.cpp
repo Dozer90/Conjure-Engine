@@ -6,6 +6,7 @@
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/undo_stack.h"
+#include "editor/core/commands/asset_move.h"
 #include "editor/core/commands/asset_undo_files.h"
 #include "editor/core/import_facts.h"
 #include "editor/core/import_help.h"
@@ -129,6 +130,7 @@ namespace conjure::editor {
         std::string command = "";
         bool folder = false;
         std::unique_ptr<kept_folder> tree = {};
+        std::shared_ptr<moving::history> relocation = {};
         bool sourceOnly = false;
         bool generated = false;
         bool settingsOnly = false;
@@ -141,6 +143,11 @@ namespace conjure::editor {
         bool recordOnly = false;        // a missing asset whose path another one has: no file belongs to the step
         bool kept = false;
     };
+
+    void moving::keep_move(command_inverse &inverse, std::shared_ptr<moving::history> saved) {
+        inverse.fileEdit = std::make_shared<asset_edit>();
+        inverse.fileEdit->relocation = std::move(saved);
+    }
 
 }
 
@@ -5238,6 +5245,9 @@ namespace conjure::editor::support {
     }
 
     usize folder_memory(const std::shared_ptr<asset_edit> &edit) noexcept {
+        if (edit && edit->relocation) {
+            return sizeof(asset_edit) + edit->relocation->memory();
+        }
         if (!edit || !edit->tree) {
             return 0;
         }
@@ -5440,7 +5450,8 @@ namespace conjure::editor::support {
           std::span<const command_inverse> independent,
           const core::json::value &opposite
         ) {
-            if (!edit) {
+            if (!edit || edit->relocation) {
+                // asset.move checks the whole selection before touching a single name.
                 return true;
             }
             if (edit->tree) {
@@ -5666,6 +5677,27 @@ namespace conjure::editor::support {
     }
 
     void register_asset_commands(command_registry &registry) {
+        add_command(
+          registry,
+          make_command(
+            "asset.move",
+            "Rename or Move Asset",
+            "Move files or folders under assets:// together with their identities and update supported paths. "
+            "Use dryRun to check script references. Send expected from that preview to accept its warnings.",
+            R"({"type":"object","properties":{"moves":{"type":"array","items":{"type":"object","properties":{)"
+            R"("from":{"type":"string"},"to":{"type":"string"},"identity":{"type":"string"},)"
+            R"("meta":{"type":"string"}},)"
+            R"("required":["from","to"]}},"dryRun":{"type":"boolean"},"expected":{"type":"string"}},)"
+            R"("required":["moves"]})",
+            ANY_OBJECT_SCHEMA.data(),
+            command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::ON_DISK |
+              command_flags::NOT_IN_BATCH,
+            [](command_invocation &invocation) {
+                const auto *edit = invocation.files.edit;
+                return moving::move_assets(invocation, edit == nullptr ? nullptr : edit->relocation.get());
+            }
+          )
+        );
         add_command(
           registry,
           make_command(

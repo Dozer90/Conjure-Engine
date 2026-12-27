@@ -950,6 +950,9 @@ namespace conjure::assets {
             [[nodiscard]] std::optional<std::string> file_path_of(const asset_id &id) const;
 
             [[nodiscard]] std::vector<asset_id> dependencies_of(const asset_id &id) const;
+
+            /// <summary>Paths watched by a source, including external resources without asset IDs.</summary>
+            [[nodiscard]] std::vector<std::string> side_files_of(const asset_id &id) const;
             [[nodiscard]] std::vector<asset_id> dependents_of(const asset_id &id) const;
             [[nodiscard]] std::vector<asset_id> owners_of_side_file(std::string_view assetPath) const;
 
