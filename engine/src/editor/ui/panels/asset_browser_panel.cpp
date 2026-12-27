@@ -154,6 +154,40 @@ namespace conjure::editor::ui {
 
         void create_model_prefab(editor_context &context, const std::string &uuid) {
             const auto create = [&context, uuid]() {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+                // Resolve the current path after waiting for imports. The command checks the chosen pair again.
+                const auto model = core::uuid::parse(uuid);
+                const auto *database = context.asset_database();
+                const auto source = database && model ? database->asset_path_of(*model) : std::nullopt;
+                if (source) {
+                    const auto sibling = editor::support::model_prefab_path(*source);
+                    const auto stem = std::string_view(sibling).substr(0, sibling.size() - PREFAB_SUFFIX.size());
+                    auto &files = context.filesystem();
+                    for (u32 index = 1; index <= 1000; ++index) {
+                        const auto path = index == 1 ? sibling : std::format("{} {}{}", stem, index, PREFAB_SUFFIX);
+                        const auto blocked = editor::support::model_path_blocked(context, path);
+                        if (!blocked.has_value()) {
+                            CONJURE_LOG_WARN(LOG_EDITOR, "{}", blocked.get_error().message());
+                            return;
+                        }
+                        // The default name can recover its missing source. Never take a numbered reservation.
+                        const auto owner = database->find_by_path(path);
+                        if (owner && (index != 1 ||
+                          database->status_of(*owner) != assets::asset_record_status::MISSING_SOURCE)) {
+                            continue;
+                        }
+                        if (*blocked || files.exists(path) || files.exists(assets::meta_path_of(path))) {
+                            continue;
+                        }
+                        support::fire_command(context, "prefab.create", core::json::object({
+                          {"asset", uuid}, {"path", path}
+                        }));
+                        return;
+                    }
+                    CONJURE_LOG_WARN(LOG_EDITOR, "No free name for a prefab beside '{}'.", *source);
+                    return;
+                }
+#endif
                 support::fire_command(context, "prefab.create", core::json::object({{"asset", uuid}}));
             };
             const auto id = core::uuid::parse(uuid);

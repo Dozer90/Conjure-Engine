@@ -537,6 +537,51 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
     }
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("asset_properties_panel - Apply explains how to place collision beside an edited prefab") {
+        using testing::gltf_builder::gltf_test_builder;
+        properties_view view = {};
+        auto &context = view.editor.context();
+        auto &files = context.filesystem();
+        auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        gltf_test_builder builder = {};
+        builder.add_node({.mesh = builder.add_mesh(gltf_test_builder::cube())});
+        CONJURE_REQUIRE_OK(files.write_text_file("assets://desk.gltf", builder.build_embedded()));
+        (void) view.editor.ok("asset.import", core::json::object({{"source", "desk.gltf"}}));
+        const auto model = database.find_by_path("assets://desk.gltf");
+        REQUIRE(model.has_value());
+        (void) view.editor.ok("prefab.create", core::json::object({{"asset", model->to_string()}}));
+        constexpr std::string_view SIBLING = "assets://desk.prefab.json";
+        const auto original = files.read_text_file(SIBLING);
+        CONJURE_REQUIRE_OK(original);
+        auto edited = core::json::document::parse(*original);
+        CONJURE_REQUIRE_OK(edited);
+        edited->set("name", "Handmade");
+        const auto text = edited->to_string();
+        CONJURE_REQUIRE_OK(files.write_text_file(SIBLING, text));
+        view.panel.show(*model, true);
+        view.wait_for("None");
+        view.change("collision", "exact");
+        const auto before = context.undo().size();
+        REQUIRE(view.panel.apply_all(context));
+        view.wait_for("Exact");
+        view.check_notice("edited", kit::colour_token::WARNING);
+        view.check_notice("Create Prefab", kit::colour_token::WARNING);
+        view.check_notice("drag", kit::colour_token::WARNING);
+        CHECK(context.undo().size() == before + 1);
+        const auto kept = files.read_text_file(SIBLING);
+        CONJURE_REQUIRE_OK(kept);
+        CHECK(*kept == text);
+
+        CONJURE_REQUIRE_OK(files.write_text_file(SIBLING, *original));
+        view.change("collision", "simplified");
+        REQUIRE(view.panel.apply_all(context));
+        view.wait_for("Simplified");
+        const auto &record = view.uiKit.kit().record();
+        CHECK_FALSE(std::ranges::any_of(record.items(), [&](const auto &item) {
+            return record.text_of(item).find("edited") != std::string_view::npos;
+        }));
+    }
+
     TEST_CASE("asset_properties_panel - legacy model collision waits for Apply and Revert discards the edit") {
         using testing::gltf_builder::gltf_test_builder;
         properties_view view = {};

@@ -511,6 +511,11 @@ namespace conjure::editor::ui {
         };
 
         std::unordered_map<assets::asset_id, pending_source> sources = {};
+        struct prefab_notice {
+            std::string reason = {};
+            u64 attempt = 0;
+        };
+        std::unordered_map<assets::asset_id, prefab_notice> prefabNotices = {};
         assets::asset_id queued = {};
         bool reimport = false;
         bool announced = false;
@@ -590,7 +595,7 @@ namespace conjure::editor::ui {
                 pending->second.failure = "The source file is no longer in the project.";
                 return false;
             }
-            const auto outcome = support::run_status(context, "asset.import", core::json::object({
+            const auto outcome = support::run_command(context, "asset.import", core::json::object({
               {"source", *path}, {"expectedUuid", source.to_string()}, {"expectedImporter", pending->second.importer},
               {"options", changes.options(source)}
             }));
@@ -599,6 +604,12 @@ namespace conjure::editor::ui {
                 pending->second.failure = outcome.get_error().message();
                 pending->second.failedAttempt = database->last_import(source).attempt;
                 return false;
+            }
+            const auto problem = outcome->root()["prefabProblem"].as_string();
+            if (problem.empty()) {
+                prefabNotices.erase(source);
+            } else {
+                prefabNotices[source] = {std::string(problem), database->last_import(source).attempt};
             }
             forget(source);
             if (requested.id == source) {
@@ -1147,6 +1158,15 @@ namespace conjure::editor::ui {
         }
         if (database->is_import_deferred(file->id)) {
             property_notice("Waiting to import", kit::colour_token::MUTED);
+        }
+        if (const auto notice = data.prefabNotices.find(file->id); notice != data.prefabNotices.end()) {
+            if (notice->second.attempt != messages.attempt) {
+                data.prefabNotices.erase(notice);
+            } else {
+                property_notice(std::format("Prefab unchanged: {}", notice->second.reason), kit::colour_token::WARNING);
+                property_notice("Create Prefab on the model in Assets, then drag the new prefab into the Scene.",
+                  kit::colour_token::WARNING);
+            }
         }
         for (const std::string &warning : messages.warnings) {
             property_notice(warning, kit::colour_token::WARNING);

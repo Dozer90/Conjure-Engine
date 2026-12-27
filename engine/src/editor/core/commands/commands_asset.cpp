@@ -4886,6 +4886,7 @@ namespace conjure::editor::support {
             }
             const std::string sibling = model_prefab_path(path);
             const auto warn = [&](const core::error &error) {
+                outcome.result.set("prefabProblem", std::string_view(error.message()));
                 CONJURE_LOG_WARN(
                   LOG_EDITOR, "Imported '{}' but left '{}' alone. {}", path, sibling, error.message()
                 );

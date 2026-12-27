@@ -4740,6 +4740,45 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(files.exists("assets://elm.gltf"));
     }
 
+    TEST_CASE("asset_browser_panel - Create prefab skips an edited sibling and an orphan sidecar") {
+        editor_test::headless_editor editor = {};
+        const auto model = editor_ui_test::register_elm(editor);
+        (void) editor.ok("prefab.create", core::json::object({{"asset", model}}));
+        auto &context = editor.context();
+        auto &files = context.filesystem();
+        constexpr std::string_view FIRST = "assets://elm.prefab.json";
+        constexpr std::string_view ORPHAN = "assets://elm 2.prefab.json.meta";
+        constexpr std::string_view NEXT = "assets://elm 3.prefab.json";
+        const auto original = files.read_text_file(FIRST);
+        CONJURE_REQUIRE_OK(original);
+        auto edited = core::json::document::parse(*original);
+        CONJURE_REQUIRE_OK(edited);
+        edited->set("name", "My Elm");
+        const std::string text = edited->to_string();
+        CONJURE_REQUIRE_OK(files.write_text_file(FIRST, text));
+        CONJURE_REQUIRE_OK(files.write_text_file(ORPHAN, "keep this"));
+        const usize before = context.undo().size();
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 3);
+        const auto row = row_of(editor, panel, scope, "elm.gltf");
+        click_asset_menu(editor, panel, scope, row, "create_prefab");
+        CHECK(context.undo().size() == before + 1);
+        REQUIRE(files.exists(NEXT));
+        CHECK_FALSE(files.exists("assets://elm 2.prefab.json"));
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(files.exists(NEXT));
+        (void) editor.ok("history.redo");
+        CHECK(files.exists(NEXT));
+        const auto kept = files.read_text_file(FIRST);
+        CONJURE_REQUIRE_OK(kept);
+        CHECK(*kept == text);
+        const auto sidecar = files.read_text_file(ORPHAN);
+        CONJURE_REQUIRE_OK(sidecar);
+        CHECK(*sidecar == "keep this");
+    }
+
     TEST_CASE("asset_browser_panel - asset placement offers Create prefab on a model in List and Tiles") {
         editor_test::headless_editor editor = {};
         const std::string model = editor_ui_test::register_elm(editor);
