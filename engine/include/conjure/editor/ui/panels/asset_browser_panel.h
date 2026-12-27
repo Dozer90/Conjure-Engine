@@ -587,11 +587,17 @@ namespace conjure::editor::ui {
             void draw_delete_confirmation(editor_context &context);
             void draw_missing_question(editor_context &context);
 
-
             /// <summary>
-            /// Sends asset.delete, and puts the question for a missing asset when it is refused because others use it.
+            /// Asks what happens to an asset's references when others use it, else deletes it if that is confirmed.
+            /// False when neither happened.
             /// </summary>
-            void send_delete(editor_context &context, std::string_view uuid, std::string_view path, bool closesScene);
+            bool send_delete(
+              editor_context &context,
+              std::string_view uuid,
+              std::string_view path,
+              bool closesScene,
+              bool confirmed
+            );
 
             /// <summary>
             /// Remembers the records the waiting question was checked against.

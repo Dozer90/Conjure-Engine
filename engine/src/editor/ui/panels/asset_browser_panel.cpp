@@ -1073,21 +1073,27 @@ namespace conjure::editor::ui {
         cancel_pending_delete();
         cancel_missing_delete();
         if (!is_open_scene(context, uuid)) {
-            send_delete(context, uuid, path, false);
+            (void) send_delete(context, uuid, path, false, true);
+            return;
+        }
+        const bool gone = file_presence(context, uuid) != editor::support::source_presence::THERE;
+        // A scene that is used elsewhere gets one question: what happens to its references, and that it closes.
+        if (!gone && context.play().is_editing() && send_delete(context, uuid, path, true, false)) {
             return;
         }
         mPendingDeleteUuid = std::string(uuid);
         mPendingDeletePath = std::string(path);
-        mPendingDeleteGone = file_presence(context, uuid) != editor::support::source_presence::THERE;
+        mPendingDeleteGone = gone;
         mConfirmOpenRequested = true;
         note_question_checked(context);
     }
 
-    void asset_browser_panel::send_delete(
+    bool asset_browser_panel::send_delete(
       editor_context &context,
       std::string_view uuid,
       std::string_view path,
-      bool closesScene
+      bool closesScene,
+      bool confirmed
     ) {
         core::json::document args = core::json::object({{"asset", uuid}});
         if (closesScene) {
@@ -1098,12 +1104,14 @@ namespace conjure::editor::ui {
         check.set("resolutions", core::json::document::array());
         auto answer = support::run_command(context, "asset.delete", check);
         if (!answer.has_value() || !answer.value().root()["dryRun"].as_bool()) {
-            return;
+            return false;
         }
         const auto rows = answer.value().root()["referenceRows"];
         if (rows.size() == 0) {
-            support::fire_command(context, "asset.delete", std::move(args));
-            return;
+            if (confirmed) {
+                support::fire_command(context, "asset.delete", std::move(args));
+            }
+            return confirmed;
         }
         if (file_presence(context, uuid) == editor::support::source_presence::THERE || rows.size() > 1) {
             mPendingFolder = std::make_unique<folder_delete>();
@@ -1114,7 +1122,7 @@ namespace conjure::editor::ui {
             question.closesScene = closesScene;
             question.choices.request = std::move(check);
             question.choices.preview = std::move(answer.value());
-            return;
+            return true;
         }
         mPendingMissing = std::make_unique<missing_delete>();
         mPendingMissing->uuid = uuid;
@@ -1128,6 +1136,7 @@ namespace conjure::editor::ui {
         mAskMissingRequested = true;
         (void) missing_delete_applies(context);
         note_question_checked(context);
+        return true;
     }
 
     void asset_browser_panel::note_question_checked(editor_context &context) {
@@ -1161,7 +1170,7 @@ namespace conjure::editor::ui {
         const std::string uuid = std::move(mPendingDeleteUuid);
         const std::string path = std::move(mPendingDeletePath);
         cancel_pending_delete();
-        send_delete(context, uuid, path, true);
+        (void) send_delete(context, uuid, path, true, true);
     }
 
     void asset_browser_panel::confirm_missing_delete(editor_context &context) {
@@ -2549,7 +2558,7 @@ namespace conjure::editor::ui {
         const std::string_view subject = single ? "File" : "Folder";
         prompt question(
           std::format("{} {}", permanent ? "Permanently Delete" : "Delete", subject),
-          permanent ? icons::IMPORTANT : icons::NONE
+          permanent || (mPendingFolder->closesScene && context.scene_dirty()) ? icons::IMPORTANT : icons::NONE
         );
         string_builder line = {};
         if (used != 0) {
@@ -2564,6 +2573,10 @@ namespace conjure::editor::ui {
         question.add_text_line(std::move(line));
         if (used != 0) {
             choices.add_rows(question, context, mFolder);
+        }
+        if (mPendingFolder->closesScene) {
+            question.add_text_line(context.scene_dirty() ?
+              "The open scene closes. Its unsaved changes are lost, even if you undo." : "The open scene closes.");
         }
         if (!single) {
             if (used != 0) {
