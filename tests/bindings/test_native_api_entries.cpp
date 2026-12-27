@@ -307,8 +307,8 @@ TEST_SUITE("bindings/native_api_entries") {
         CHECK(find_function("asset_ref_get") == native_function_id::asset_ref_get);
     }
 
-    TEST_CASE("native_api_entries - version 8 holds 171 entries and keeps mesh access after the window group") {
-        CHECK(CONJURE_NATIVE_API_VERSION == 8);
+    TEST_CASE("native_api_entries - version 9 holds 171 entries and keeps mesh access after the window group") {
+        CHECK(CONJURE_NATIVE_API_VERSION == 9);
         CHECK(NATIVE_FUNCTION_COUNT == 171);
         CHECK(CONJURE_NATIVE_API_CORE_ENTRY_COUNT == 25);
         CHECK(scripting::compute_native_api_hash() == CONJURE_NATIVE_API_HASH);
@@ -366,12 +366,13 @@ TEST_SUITE("bindings/native_api_entries") {
         CHECK(
           native_entry_descriptor_of(native_function_id::physics_overlap_sphere).signature
           == "int32_t (const conjure_vec3 *center, float radius, uint32_t layerMask, uint32_t flags, "
-             "uint64_t ignoreEntity, uint64_t *out, int32_t capacity)"
+             "uint64_t ignoreEntity, uint64_t *out, int32_t capacity, uint64_t *outParts)"
         );
         CHECK(
           native_entry_descriptor_of(native_function_id::physics_overlap_box).signature
           == "int32_t (const conjure_vec3 *center, const conjure_vec3 *halfExtents, const conjure_quat_xyzw "
-             "*rotation, uint32_t layerMask, uint32_t flags, uint64_t ignoreEntity, uint64_t *out, int32_t capacity)"
+             "*rotation, uint32_t layerMask, uint32_t flags, uint64_t ignoreEntity, uint64_t *out, "
+             "int32_t capacity, uint64_t *outParts)"
         );
         CHECK(
           native_entry_descriptor_of(native_function_id::entity_spawn).signature

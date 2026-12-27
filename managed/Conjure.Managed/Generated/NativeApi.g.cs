@@ -16,8 +16,8 @@ namespace Conjure.Interop;
 [StructLayout(LayoutKind.Sequential)]
 public unsafe struct NativeApi
 {
-    public const uint ExpectedVersion = 8;
-    public const ulong ExpectedLayoutHash = 0xDB57D219E8569DDBUL;
+    public const uint ExpectedVersion = 9;
+    public const ulong ExpectedLayoutHash = 0x5F1E9068798E4998UL;
     public const int EntryCount = 171;
     public const int CoreEntryCount = 25;
 
@@ -92,8 +92,8 @@ public unsafe struct NativeApi
     public delegate* unmanaged<RayQuery*, RaycastHit*, int> PhysicsRaycast;
     public delegate* unmanaged<RayQuery*, RaycastHit*, int, int> PhysicsRaycastAll;
     public delegate* unmanaged<ShapeQuery*, RaycastHit*, int> PhysicsShapeCast;
-    public delegate* unmanaged<Vector3*, float, uint, uint, ulong, ulong*, int, int> PhysicsOverlapSphere;
-    public delegate* unmanaged<Vector3*, Vector3*, Quaternion*, uint, uint, ulong, ulong*, int, int> PhysicsOverlapBox;
+    public delegate* unmanaged<Vector3*, float, uint, uint, ulong, ulong*, int, ulong*, int> PhysicsOverlapSphere;
+    public delegate* unmanaged<Vector3*, Vector3*, Quaternion*, uint, uint, ulong, ulong*, int, ulong*, int> PhysicsOverlapBox;
     public delegate* unmanaged<ulong, Vector3*, int> PhysicsGetLinearVelocity;
     public delegate* unmanaged<ulong, Vector3*, int> PhysicsSetLinearVelocity;
     public delegate* unmanaged<ulong, Vector3*, int> PhysicsGetAngularVelocity;

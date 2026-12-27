@@ -262,13 +262,33 @@ public static unsafe class Physics
         LayerMask? mask = null,
         Entity ignore = default)
     {
+        return OverlapSphere(center, radius, entities, default, flags, mask, ignore);
+    }
+
+    /// <summary>
+    /// Returns one result per body. The matching entry in parts names the first overlapping collider object,
+    /// preferring the body itself, then the child with the lowest entity ID. Pass an empty span to omit parts.
+    /// A nonempty parts span must be at least as long as entities and separate from it.
+    /// </summary>
+    public static int OverlapSphere(
+        Vector3 center,
+        float radius,
+        Span<Entity> entities,
+        Span<Entity> parts,
+        QueryFlags flags,
+        LayerMask? mask = null,
+        Entity ignore = default)
+    {
+        CheckParts(entities, parts);
         NativeApi* api = NativeBridge.RequireApi();
         NativeBridge.Require(api->PhysicsOverlapSphere, NativeFunction.PhysicsOverlapSphere);
         uint flagBits = FlagBits(flags);
         fixed (Entity* pinned = entities)
+        fixed (Entity* contributors = parts)
         {
             int status = api->PhysicsOverlapSphere(
-                &center, radius, MaskBits(mask), flagBits, ignore.Id, (ulong*)pinned, entities.Length);
+                &center, radius, MaskBits(mask), flagBits, ignore.Id, (ulong*)pinned, entities.Length,
+                (ulong*)contributors);
             NativeCheck.ThrowIfFailed(status, NativeFunction.PhysicsOverlapSphere);
             return status;
         }
@@ -303,14 +323,34 @@ public static unsafe class Physics
         LayerMask? mask = null,
         Entity ignore = default)
     {
+        return OverlapBox(center, halfExtents, rotation, entities, default, flags, mask, ignore);
+    }
+
+    /// <summary>
+    /// Returns one result per body. The matching entry in parts names the first overlapping collider object,
+    /// preferring the body itself, then the child with the lowest entity ID. Pass an empty span to omit parts.
+    /// A nonempty parts span must be at least as long as entities and separate from it.
+    /// </summary>
+    public static int OverlapBox(
+        Vector3 center,
+        Vector3 halfExtents,
+        Quaternion rotation,
+        Span<Entity> entities,
+        Span<Entity> parts,
+        QueryFlags flags,
+        LayerMask? mask = null,
+        Entity ignore = default)
+    {
+        CheckParts(entities, parts);
         NativeApi* api = NativeBridge.RequireApi();
         NativeBridge.Require(api->PhysicsOverlapBox, NativeFunction.PhysicsOverlapBox);
         uint flagBits = FlagBits(flags);
         fixed (Entity* pinned = entities)
+        fixed (Entity* contributors = parts)
         {
             int status = api->PhysicsOverlapBox(
                 &center, &halfExtents, &rotation, MaskBits(mask), flagBits, ignore.Id, (ulong*)pinned,
-                entities.Length);
+                entities.Length, (ulong*)contributors);
             NativeCheck.ThrowIfFailed(status, NativeFunction.PhysicsOverlapBox);
             return status;
         }
@@ -386,6 +426,14 @@ public static unsafe class Physics
         int status = api->PhysicsLayersCollide(layerA, layerB);
         NativeCheck.ThrowIfFailed(status, NativeFunction.PhysicsLayersCollide);
         return status > 0;
+    }
+
+    private static void CheckParts(Span<Entity> entities, Span<Entity> parts)
+    {
+        if (!parts.IsEmpty && (parts.Length < entities.Length || entities.Overlaps(parts)))
+        {
+            throw new ArgumentException("Use a separate parts span at least as long as entities.", nameof(parts));
+        }
     }
 
     private static bool ShapeCast(in ShapeQuery query, out RaycastHit hit)

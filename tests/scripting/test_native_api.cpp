@@ -339,7 +339,8 @@ TEST_SUITE("scripting/native_api") {
         CHECK(sizeof(conjure_uuid) == 16);
         CHECK(sizeof(conjure_ray_query) == 48);
         CHECK(sizeof(conjure_shape_query) == 88);
-        CHECK(sizeof(conjure_raycast_hit) == 48);
+        CHECK(sizeof(conjure_raycast_hit) == 56);
+        CHECK(offsetof(conjure_raycast_hit, part) == 48);
         CHECK(sizeof(conjure_asset_info) == 16);
         CHECK(sizeof(conjure_module_record) == 20);
         CHECK(sizeof(conjure_frame_stats_block) == 88);

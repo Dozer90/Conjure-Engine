@@ -1,6 +1,6 @@
 {
-  "hash": "0xDB57D219E8569DDB",
-  "version": 8,
+  "hash": "0x5F1E9068798E4998",
+  "version": 9,
   "entryCount": 171,
   "coreEntryCount": 25,
   "entries": [
@@ -1204,9 +1204,13 @@
         {
           "type": "int32_t",
           "name": "capacity"
+        },
+        {
+          "type": "uint64_t *",
+          "name": "outParts"
         }
       ],
-      "signature": "int32_t (const conjure_vec3 *center, float radius, uint32_t layerMask, uint32_t flags, uint64_t ignoreEntity, uint64_t *out, int32_t capacity)"
+      "signature": "int32_t (const conjure_vec3 *center, float radius, uint32_t layerMask, uint32_t flags, uint64_t ignoreEntity, uint64_t *out, int32_t capacity, uint64_t *outParts)"
     },
     {
       "index": 67,
@@ -1245,9 +1249,13 @@
         {
           "type": "int32_t",
           "name": "capacity"
+        },
+        {
+          "type": "uint64_t *",
+          "name": "outParts"
         }
       ],
-      "signature": "int32_t (const conjure_vec3 *center, const conjure_vec3 *halfExtents, const conjure_quat_xyzw *rotation, uint32_t layerMask, uint32_t flags, uint64_t ignoreEntity, uint64_t *out, int32_t capacity)"
+      "signature": "int32_t (const conjure_vec3 *center, const conjure_vec3 *halfExtents, const conjure_quat_xyzw *rotation, uint32_t layerMask, uint32_t flags, uint64_t ignoreEntity, uint64_t *out, int32_t capacity, uint64_t *outParts)"
     },
     {
       "index": 68,
@@ -3403,7 +3411,8 @@
         "float distance;",
         "int32_t layer;",
         "uint8_t is_trigger;",
-        "uint8_t pad[7];"
+        "uint8_t pad[7];",
+        "uint64_t part;"
       ]
     },
     {

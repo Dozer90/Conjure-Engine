@@ -51,7 +51,9 @@
 // Within version 7 (#446), game_event becomes the managed table's 14th function.
 // Version 8 (#427): four switch entries before query_begin. The 146 bindings slots move four places and
 // query_begin_access takes flags before its output. Rebuild the managed mirror with the host.
-#define CONJURE_NATIVE_API_VERSION 8
+// Version 9 (#448): append the collider entity to each hit and an optional parallel part buffer
+// to both overlap entries. No slots move. Rebuild both sides for the new 56-byte hit stride.
+#define CONJURE_NATIVE_API_VERSION 9
 
 // The X-macro table. It is expanded once per translation unit (the struct below); the descriptor table
 // of native_entry_descriptors() comes from CONJURE_NATIVE_API_FOR_EACH_ENTRY in the generated
@@ -308,7 +310,8 @@ struct conjure_shape_query {
 };
 
 /// <summary>
-/// One query hit; is_trigger is 1 when the body hit is a trigger volume (hit only with INCLUDE_TRIGGERS).
+/// One query hit. The entity owns the body and part owns the collider, possibly the same object.
+/// is_trigger is 1 for a trigger volume (hit only with INCLUDE_TRIGGERS).
 /// </summary>
 struct conjure_raycast_hit {
     uint64_t entity;
@@ -318,6 +321,7 @@ struct conjure_raycast_hit {
     int32_t layer;
     uint8_t is_trigger;
     uint8_t pad[7];
+    uint64_t part;
 };
 
 struct conjure_asset_info {
@@ -596,7 +600,8 @@ static_assert(sizeof(conjure_ray_query) == 48);
 static_assert(offsetof(conjure_ray_query, flags) == 40);
 static_assert(sizeof(conjure_shape_query) == 88);
 static_assert(offsetof(conjure_shape_query, rotation) == 68);
-static_assert(sizeof(conjure_raycast_hit) == 48);
+static_assert(sizeof(conjure_raycast_hit) == 56);
+static_assert(offsetof(conjure_raycast_hit, part) == 48);
 static_assert(offsetof(conjure_raycast_hit, is_trigger) == 40);
 static_assert(sizeof(conjure_asset_info) == 16);
 static_assert(sizeof(conjure_module_record) == 20);

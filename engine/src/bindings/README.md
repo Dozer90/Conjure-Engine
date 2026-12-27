@@ -134,6 +134,11 @@ write cannot reuse a previous pose error. Spawning checks every supplied pose be
 reserving ids or creating entities. Normalised data uses a packed copy in the per-part staging buffers.
 Direct writes to a component span bypass these checks.
 
+Physics queries return the body owner. On a cast, `RaycastHit.Part` identifies the object with the
+collider, including the owner for its own shapes. Overlaps can also fill a parallel span of parts.
+They return one result per body, preferring the owner's collider and then the lowest contributing
+entity ID. The extra scratch is limited to the requested part capacity. Contacts keep the owner.
+
 Array entries follow the count protocol of 2.1 (`capacity == 0` is a count query, the full count comes back).
 The physics queries (`raycast_all`, `overlap_sphere`, `overlap_box`) fill a scratch the physics world writes
 into: a count query is exact up to 1024 results and a larger capacity grows the scratch to that capacity, so

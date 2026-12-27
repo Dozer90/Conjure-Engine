@@ -3,28 +3,34 @@ using System.Runtime.InteropServices;
 
 namespace Conjure;
 
-// Mirrors conjure_raycast_hit with the entity as an Entity: the same 48-byte layout, so the engine fills spans of these
-// directly.
+// The native query fills these spans directly. Keep the 56-byte stride of conjure_raycast_hit.
 /// <summary>
 /// One hit of a physics query. IsTrigger is true for a trigger volume, which a query hits only with
 /// QueryFlags.IncludeTriggers.
 /// </summary>
-[StructLayout(LayoutKind.Sequential, Size = 48)]
+[StructLayout(LayoutKind.Sequential, Size = 56)]
 public readonly struct RaycastHit
 {
+    /// <summary>
+    /// The object that owns the body. For a compound this can be a parent of the object you hit.
+    /// </summary>
     public readonly Entity Entity;
     public readonly Vector3 Point;
     public readonly Vector3 Normal;
     public readonly float Distance;
     public readonly int Layer;
 
-    // conjure_raycast_hit::is_trigger; private so the public fields keep their order and the struct grows only in
-    // its tail (code compiled against the 40-byte struct keeps working).
     private readonly byte _isTrigger;
+
+    /// <summary>
+    /// The object whose collider was hit. This is Entity itself for the body's own colliders.
+    /// </summary>
+    public readonly Entity Part;
 
     public RaycastHit(Entity entity, Vector3 point, Vector3 normal, float distance, int layer)
     {
         Entity = entity;
+        Part = entity;
         Point = point;
         Normal = normal;
         Distance = distance;

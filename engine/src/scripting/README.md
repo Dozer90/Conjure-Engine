@@ -43,6 +43,9 @@ log, class registration, faults, entities, components, queries), `native_api.cpp
 `dotnet_script_host.cpp`, `null_script_host.cpp`, `script_system.cpp`, `hot_reload.cpp`,
 `managed_build.cpp`, `scripting_error.cpp`, `log_category.cpp`.
 
+ABI 9 keeps all 171 entries in order. Query hits grow from 48 to 56 bytes for the collider object's
+ID. Both overlap entries take a final optional part buffer. Rebuild the managed SDK with the host.
+
 ABI 8 adds component and script switches. `Entity.SetComponentEnabled<T>` changes a component's own
 switch. Check it with `IsComponentEnabled<T>`, also on ScriptBehaviour. A script reads back its own
 `Enabled` immediately. `IsActive` includes the hierarchy at the next activity point. A structural

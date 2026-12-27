@@ -303,9 +303,9 @@ public struct ShapeQuery
 }
 
 /// <summary>
-/// conjure_raycast_hit (48 bytes); IsTrigger is 1 for a trigger volume. Conjure.RaycastHit has the same layout.
+/// conjure_raycast_hit (56 bytes). Part owns the collider. Conjure.RaycastHit has the same layout.
 /// </summary>
-[StructLayout(LayoutKind.Sequential, Size = 48)]
+[StructLayout(LayoutKind.Sequential, Size = 56)]
 public struct RaycastHit
 {
     public ulong Entity;
@@ -314,6 +314,7 @@ public struct RaycastHit
     public float Distance;
     public int Layer;
     public byte IsTrigger;
+    public ulong Part;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -423,8 +424,8 @@ internal static class RecordSizes
         if (sizeof(QueryScope) != 16) { mismatch = "QueryScope"; return false; }
         if (sizeof(RayQuery) != 48) { mismatch = "RayQuery"; return false; }
         if (sizeof(ShapeQuery) != 88) { mismatch = "ShapeQuery"; return false; }
-        if (sizeof(RaycastHit) != 48) { mismatch = "RaycastHit"; return false; }
-        if (sizeof(Conjure.RaycastHit) != 48) { mismatch = "Conjure.RaycastHit"; return false; }
+        if (sizeof(RaycastHit) != 56) { mismatch = "RaycastHit"; return false; }
+        if (sizeof(Conjure.RaycastHit) != 56) { mismatch = "Conjure.RaycastHit"; return false; }
         if (sizeof(AssetInfo) != 16) { mismatch = "AssetInfo"; return false; }
         if (sizeof(ModuleRecord) != 20) { mismatch = "ModuleRecord"; return false; }
         if (sizeof(FrameStatsBlock) != 88) { mismatch = "FrameStatsBlock"; return false; }

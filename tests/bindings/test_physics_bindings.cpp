@@ -254,6 +254,84 @@ TEST_SUITE("bindings/physics_bindings") {
         CHECK(logs.count(core::log_level::WARN) == 2);
     }
 
+    TEST_CASE("physics - ABI 9 returns the body and part for casts and both overlap shapes") {
+        physics_fixture fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        const auto body = fixture.spawn_box(math::vec3(0.0f), physics::motion_type::STATIC);
+        const auto part = fixture.create_at(math::vec3(0.0f, 3.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.base.active().set_parent(part, body));
+        CONJURE_REQUIRE_OK(fixture.base.world.add<physics::box_collider>(part));
+        fixture.run_steps(1);
+
+        const auto ray = fixture.down_from(10.0f);
+        conjure_raycast_hit hit = {};
+        REQUIRE(api.physics_raycast(&ray, &hit) == 1);
+        CHECK(hit.entity == body.to_u64());
+        CHECK(hit.part == part.to_u64());
+        std::array<conjure_raycast_hit, 2> hits = {};
+        REQUIRE(api.physics_raycast_all(&ray, hits.data(), 2) == 2);
+        CHECK(hits[0].part == part.to_u64());
+        CHECK(hits[1].part == body.to_u64());
+
+        conjure_shape_query cast = {};
+        cast.ray = ray;
+        cast.shape = static_cast<uint8_t>(conjure_cast_shape::SPHERE);
+        cast.rotation = {0.0f, 0.0f, 0.0f, 1.0f};
+        cast.radius = 0.1f;
+        hit = {};
+        REQUIRE(api.physics_shape_cast(&cast, &hit) == 1);
+        CHECK(hit.entity == body.to_u64());
+        CHECK(hit.part == part.to_u64());
+
+        const conjure_vec3 center = {0.0f, 3.0f, 0.0f};
+        const conjure_vec3 half = {0.2f, 0.2f, 0.2f};
+        uint64_t owner = 0;
+        uint64_t contributor = 0;
+        REQUIRE(api.physics_overlap_sphere(&center, 0.2f, 0xFFFFFFFFu, 0, 0, &owner, 1, &contributor) == 1);
+        CHECK(owner == body.to_u64());
+        CHECK(contributor == part.to_u64());
+        owner = 0;
+        contributor = 0;
+        REQUIRE(api.physics_overlap_box(&center, &half, nullptr, 0xFFFFFFFFu, 0, 0, &owner, 1, &contributor) == 1);
+        CHECK(owner == body.to_u64());
+        CHECK(contributor == part.to_u64());
+    }
+
+    TEST_CASE(
+      "physics - C# reads the child in casts and parallel overlaps [dotnet]" * doctest::timeout(120)
+    ) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        managed_app fixture = {};
+        auto &active = fixture.app().context().scenes->active();
+        auto &world = *fixture.app().context().world;
+        const auto owner = fixture.create("body");
+        const auto child = fixture.create("part");
+        physics::rigid_body settings = {};
+        settings.motionType = physics::motion_type::STATIC;
+        CONJURE_REQUIRE_OK(world.add<physics::rigid_body>(owner, settings));
+        CONJURE_REQUIRE_OK(world.add<physics::box_collider>(owner));
+        CONJURE_REQUIRE_OK(active.set_parent(child, owner));
+        scene::local_transform local = {};
+        local.position.y = 3.0f;
+        CONJURE_REQUIRE_OK(active.set_local_transform(child, local));
+        CONJURE_REQUIRE_OK(world.add<physics::box_collider>(child));
+        CONJURE_REQUIRE_OK(fixture.app().step_frame());
+        const auto probe = fixture.attach(fixture.create("probe"), QUERY_FLAGS_PROBE, 2, R"({"ReadParts":true})");
+        const auto collected = fixture.runtime().collect_entry_fields(probe);
+        REQUIRE(collected.has_value());
+        const auto fields = collected.value().root();
+        CHECK(static_cast<u64>(fields["DefaultHit"].as_i64()) == owner.to_u64());
+        for (const auto *name : {"RayPart", "CastPart", "SpherePart", "BoxPart"}) {
+            CAPTURE(name);
+            CHECK(static_cast<u64>(fields[name].as_i64()) == child.to_u64());
+        }
+        CHECK(fields["ShortPartsRefused"].as_bool());
+        CHECK(fields["AliasRefused"].as_bool());
+        fixture.shutdown();
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
     TEST_CASE("physics - raycast hits the ground within a millimetre") {
         physics_fixture fixture = {};
         conjure_native_api &api = fixture.base.api();
@@ -303,7 +381,7 @@ TEST_SUITE("bindings/physics_bindings") {
         CHECK(wide[2].distance > wide[1].distance);
         std::vector<uint64_t> overlaps(1500);
         const conjure_vec3 origin = marshal::from_vec3(math::vec3(0.0f, 3.0f, 0.0f));
-        CHECK(api.physics_overlap_sphere(&origin, 0.6f, 0xFFFFFFFFu, 0, 0, overlaps.data(), 1500) >= 1);
+        CHECK(api.physics_overlap_sphere(&origin, 0.6f, 0xFFFFFFFFu, 0, 0, overlaps.data(), 1500, nullptr) >= 1);
         CHECK(overlaps[0] != 0);
         CHECK(api.physics_raycast_all(&query, hits.data(), -1) == to_status(bindings_error::INVALID_ARGUMENT));
         CHECK(api.physics_raycast_all(nullptr, hits.data(), 8) == to_status(bindings_error::INVALID_ARGUMENT));
@@ -453,31 +531,31 @@ TEST_SUITE("bindings/physics_bindings") {
         const conjure_quat_xyzw identity = {0.0f, 0.0f, 0.0f, 1.0f};
         constexpr uint32_t ALL = 0xFFFFFFFFu;
         CHECK(
-          api.physics_overlap_sphere(&badCenter, 1.0f, ALL, 0, 0, found.data(), 4)
+          api.physics_overlap_sphere(&badCenter, 1.0f, ALL, 0, 0, found.data(), 4, nullptr)
           == to_status(bindings_error::INVALID_ARGUMENT)
         );
         CHECK(
-          api.physics_overlap_sphere(&center, infinity, ALL, 0, 0, found.data(), 4)
+          api.physics_overlap_sphere(&center, infinity, ALL, 0, 0, found.data(), 4, nullptr)
           == to_status(bindings_error::INVALID_ARGUMENT)
         );
         CHECK(
-          api.physics_overlap_sphere(&center, nan, ALL, 0, 0, found.data(), 4)
+          api.physics_overlap_sphere(&center, nan, ALL, 0, 0, found.data(), 4, nullptr)
           == to_status(bindings_error::INVALID_ARGUMENT)
         );
         CHECK(
-          api.physics_overlap_box(&badCenter, &halfExtents, &identity, ALL, 0, 0, found.data(), 4)
+          api.physics_overlap_box(&badCenter, &halfExtents, &identity, ALL, 0, 0, found.data(), 4, nullptr)
           == to_status(bindings_error::INVALID_ARGUMENT)
         );
         CHECK(
-          api.physics_overlap_box(&center, &badExtents, &identity, ALL, 0, 0, found.data(), 4)
+          api.physics_overlap_box(&center, &badExtents, &identity, ALL, 0, 0, found.data(), 4, nullptr)
           == to_status(bindings_error::INVALID_ARGUMENT)
         );
         CHECK(
-          api.physics_overlap_box(&center, &halfExtents, &zero, ALL, 0, 0, found.data(), 4)
+          api.physics_overlap_box(&center, &halfExtents, &zero, ALL, 0, 0, found.data(), 4, nullptr)
           == to_status(bindings_error::INVALID_ARGUMENT)
         );
         // No rotation at all is the identity and stays valid.
-        CHECK(api.physics_overlap_box(&center, &halfExtents, nullptr, ALL, 0, 0, found.data(), 4) >= 1);
+        CHECK(api.physics_overlap_box(&center, &halfExtents, nullptr, ALL, 0, 0, found.data(), 4, nullptr) >= 1);
     }
 
     TEST_CASE("physics - a shape query's near-unit rotation is normalised before it reaches Jolt") {
@@ -510,8 +588,8 @@ TEST_SUITE("bindings/physics_bindings") {
         const conjure_vec3 center = {0.0f, 0.6f, 0.0f};
         const conjure_vec3 halfExtents = {1.0f, 1.0f, 1.0f};
         constexpr uint32_t ALL = 0xFFFFFFFFu;
-        CHECK(api.physics_overlap_box(&center, &halfExtents, &drifted, ALL, 0, 0, found.data(), 4) >= 1);
-        CHECK(api.physics_overlap_box(&center, &halfExtents, &driftedTurn, ALL, 0, 0, found.data(), 4) >= 1);
+        CHECK(api.physics_overlap_box(&center, &halfExtents, &drifted, ALL, 0, 0, found.data(), 4, nullptr) >= 1);
+        CHECK(api.physics_overlap_box(&center, &halfExtents, &driftedTurn, ALL, 0, 0, found.data(), 4, nullptr) >= 1);
         CHECK_FALSE(logs.contains("jolt assertion"));
     }
 
@@ -547,32 +625,36 @@ TEST_SUITE("bindings/physics_bindings") {
         fixture.run_steps(1);
         const conjure_vec3 center = {0.0f, 0.6f, 0.0f};
         std::array<uint64_t, 8> found = {};
-        const int32_t sphereCount = api.physics_overlap_sphere(&center, 0.6f, 0xFFFFFFFFu, 0, 0, found.data(), 8);
+        const int32_t sphereCount = api.physics_overlap_sphere(
+          &center, 0.6f, 0xFFFFFFFFu, 0, 0, found.data(), 8, nullptr
+        );
         CHECK(sphereCount >= 1);
-        CHECK(api.physics_overlap_sphere(&center, 0.6f, 0xFFFFFFFFu, 0, 0, nullptr, 0) == sphereCount);
+        CHECK(api.physics_overlap_sphere(&center, 0.6f, 0xFFFFFFFFu, 0, 0, nullptr, 0, nullptr) == sphereCount);
         const conjure_vec3 wide = {2.0f, 0.6f, 0.0f};
         const conjure_vec3 halfExtents = {3.0f, 0.2f, 0.2f};
         const conjure_quat_xyzw identity = {0.0f, 0.0f, 0.0f, 1.0f};
         const int32_t boxCount =
-          api.physics_overlap_box(&wide, &halfExtents, &identity, 0xFFFFFFFFu, 0, 0, found.data(), 8);
+          api.physics_overlap_box(&wide, &halfExtents, &identity, 0xFFFFFFFFu, 0, 0, found.data(), 8, nullptr);
         CHECK(boxCount >= 4);
         std::array<uint64_t, 2> small = {};
-        CHECK(api.physics_overlap_box(&wide, &halfExtents, nullptr, 0xFFFFFFFFu, 0, 0, small.data(), 2) == boxCount);
+        CHECK(api.physics_overlap_box(
+          &wide, &halfExtents, nullptr, 0xFFFFFFFFu, 0, 0, small.data(), 2, nullptr
+        ) == boxCount);
         CHECK(small[1] != 0);
         CHECK(
-          api.physics_overlap_sphere(nullptr, 1.0f, 0xFFFFFFFFu, 0, 0, found.data(), 8)
+          api.physics_overlap_sphere(nullptr, 1.0f, 0xFFFFFFFFu, 0, 0, found.data(), 8, nullptr)
           == to_status(bindings_error::INVALID_ARGUMENT)
         );
         CHECK(
-          api.physics_overlap_sphere(&center, -1.0f, 0xFFFFFFFFu, 0, 0, found.data(), 8)
+          api.physics_overlap_sphere(&center, -1.0f, 0xFFFFFFFFu, 0, 0, found.data(), 8, nullptr)
           == to_status(bindings_error::INVALID_ARGUMENT)
         );
         CHECK(
-          api.physics_overlap_box(&wide, nullptr, &identity, 0xFFFFFFFFu, 0, 0, found.data(), 8)
+          api.physics_overlap_box(&wide, nullptr, &identity, 0xFFFFFFFFu, 0, 0, found.data(), 8, nullptr)
           == to_status(bindings_error::INVALID_ARGUMENT)
         );
         CHECK(
-          api.physics_overlap_box(&wide, &halfExtents, &identity, 0xFFFFFFFFu, 0, 0, found.data(), -1)
+          api.physics_overlap_box(&wide, &halfExtents, &identity, 0xFFFFFFFFu, 0, 0, found.data(), -1, nullptr)
           == to_status(bindings_error::INVALID_ARGUMENT)
         );
     }
@@ -600,12 +682,16 @@ TEST_SUITE("bindings/physics_bindings") {
         const conjure_vec3 center = marshal::from_vec3(math::vec3(0.0f, 3.0f, 0.0f));
         std::array<uint64_t, 4> found = {};
         const uint32_t includeTriggers = static_cast<uint32_t>(conjure_query_flags::INCLUDE_TRIGGERS);
-        CHECK(api.physics_overlap_sphere(&center, 0.2f, 0xFFFFFFFFu, includeTriggers, 0, found.data(), 4) == 1);
+        CHECK(api.physics_overlap_sphere(
+          &center, 0.2f, 0xFFFFFFFFu, includeTriggers, 0, found.data(), 4, nullptr
+        ) == 1);
         CHECK(found[0] == trigger.to_u64());
         const conjure_vec3 halfExtents = {0.2f, 0.2f, 0.2f};
         found = {};
         CHECK(
-          api.physics_overlap_box(&center, &halfExtents, nullptr, 0xFFFFFFFFu, includeTriggers, 0, found.data(), 4)
+          api.physics_overlap_box(
+            &center, &halfExtents, nullptr, 0xFFFFFFFFu, includeTriggers, 0, found.data(), 4, nullptr
+          )
           == 1
         );
         CHECK(found[0] == trigger.to_u64());
@@ -637,8 +723,10 @@ TEST_SUITE("bindings/physics_bindings") {
         const conjure_vec3 center = marshal::from_vec3(math::vec3(0.0f, 3.0f, 0.0f));
         const conjure_vec3 halfExtents = {0.2f, 0.2f, 0.2f};
         std::array<uint64_t, 4> found = {};
-        CHECK(api.physics_overlap_sphere(&center, 0.2f, 0xFFFFFFFFu, 0, 0, found.data(), 4) == 0);
-        CHECK(api.physics_overlap_box(&center, &halfExtents, nullptr, 0xFFFFFFFFu, 0, 0, found.data(), 4) == 0);
+        CHECK(api.physics_overlap_sphere(&center, 0.2f, 0xFFFFFFFFu, 0, 0, found.data(), 4, nullptr) == 0);
+        CHECK(api.physics_overlap_box(
+          &center, &halfExtents, nullptr, 0xFFFFFFFFu, 0, 0, found.data(), 4, nullptr
+        ) == 0);
     }
 
     TEST_CASE("physics - shape_cast with INCLUDE_TRIGGERS reports is_trigger") {
@@ -706,13 +794,17 @@ TEST_SUITE("bindings/physics_bindings") {
         const conjure_vec3 onMover = {4.0f, 3.0f, 0.0f};
         const conjure_vec3 halfExtents = {0.2f, 0.2f, 0.2f};
         std::array<uint64_t, 4> found = {};
-        CHECK(api.physics_overlap_sphere(&onGround, 0.2f, 0xFFFFFFFFu, 0, 0, found.data(), 4) == 1);
-        CHECK(api.physics_overlap_sphere(&onGround, 0.2f, 0xFFFFFFFFu, excludeStatic, 0, found.data(), 4) == 0);
+        CHECK(api.physics_overlap_sphere(&onGround, 0.2f, 0xFFFFFFFFu, 0, 0, found.data(), 4, nullptr) == 1);
+        CHECK(api.physics_overlap_sphere(
+          &onGround, 0.2f, 0xFFFFFFFFu, excludeStatic, 0, found.data(), 4, nullptr
+        ) == 0);
         CHECK(
-          api.physics_overlap_box(&onGround, &halfExtents, nullptr, 0xFFFFFFFFu, excludeStatic, 0, found.data(), 4)
+          api.physics_overlap_box(
+            &onGround, &halfExtents, nullptr, 0xFFFFFFFFu, excludeStatic, 0, found.data(), 4, nullptr
+          )
           == 0
         );
-        CHECK(api.physics_overlap_sphere(&onMover, 0.2f, 0xFFFFFFFFu, excludeStatic, 0, found.data(), 4) == 1);
+        CHECK(api.physics_overlap_sphere(&onMover, 0.2f, 0xFFFFFFFFu, excludeStatic, 0, found.data(), 4, nullptr) == 1);
         CHECK(found[0] == mover.to_u64());
     }
 
@@ -725,18 +817,22 @@ TEST_SUITE("bindings/physics_bindings") {
         const conjure_vec3 center = {0.0f, 3.0f, 0.0f};
         const conjure_vec3 halfExtents = {0.2f, 0.2f, 0.2f};
         std::array<uint64_t, 4> found = {};
-        CHECK(api.physics_overlap_sphere(&center, 0.2f, 0xFFFFFFFFu, 0, 0, found.data(), 4) == 2);
+        CHECK(api.physics_overlap_sphere(&center, 0.2f, 0xFFFFFFFFu, 0, 0, found.data(), 4, nullptr) == 2);
         found = {};
-        CHECK(api.physics_overlap_sphere(&center, 0.2f, 0xFFFFFFFFu, 0, left.to_u64(), found.data(), 4) == 1);
+        CHECK(api.physics_overlap_sphere(&center, 0.2f, 0xFFFFFFFFu, 0, left.to_u64(), found.data(), 4, nullptr) == 1);
         CHECK(found[0] == right.to_u64());
         found = {};
         CHECK(
-          api.physics_overlap_box(&center, &halfExtents, nullptr, 0xFFFFFFFFu, 0, right.to_u64(), found.data(), 4)
+          api.physics_overlap_box(
+            &center, &halfExtents, nullptr, 0xFFFFFFFFu, 0, right.to_u64(), found.data(), 4, nullptr
+          )
           == 1
         );
         CHECK(found[0] == left.to_u64());
         // An ignored entity that is not alive changes nothing.
-        CHECK(api.physics_overlap_sphere(&center, 0.2f, 0xFFFFFFFFu, 0, 0xFFFFFFFFFFull, found.data(), 4) == 2);
+        CHECK(api.physics_overlap_sphere(
+          &center, 0.2f, 0xFFFFFFFFu, 0, 0xFFFFFFFFFFull, found.data(), 4, nullptr
+        ) == 2);
     }
 
     TEST_CASE("physics - an unknown query flag bit is INVALID_ARGUMENT in every query") {
@@ -764,11 +860,13 @@ TEST_SUITE("bindings/physics_bindings") {
             const conjure_vec3 halfExtents = {0.2f, 0.2f, 0.2f};
             std::array<uint64_t, 4> found = {};
             CHECK(
-              api.physics_overlap_sphere(&center, 0.2f, 0xFFFFFFFFu, UNKNOWN[index], 0, found.data(), 4)
+              api.physics_overlap_sphere(&center, 0.2f, 0xFFFFFFFFu, UNKNOWN[index], 0, found.data(), 4, nullptr)
               == to_status(bindings_error::INVALID_ARGUMENT)
             );
             CHECK(
-              api.physics_overlap_box(&center, &halfExtents, nullptr, 0xFFFFFFFFu, UNKNOWN[index], 0, found.data(), 4)
+              api.physics_overlap_box(
+                &center, &halfExtents, nullptr, 0xFFFFFFFFu, UNKNOWN[index], 0, found.data(), 4, nullptr
+              )
               == to_status(bindings_error::INVALID_ARGUMENT)
             );
             CHECK(last_error_message() == "physics_overlap_box: flags");

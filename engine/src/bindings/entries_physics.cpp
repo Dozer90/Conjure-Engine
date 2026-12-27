@@ -104,6 +104,7 @@ namespace {
     void write_hit(const physics::raycast_hit &hit, conjure_raycast_hit &out) noexcept {
         out = {};
         out.entity = marshal::from_entity(hit.entity);
+        out.part = marshal::from_entity(hit.part);
         out.point = marshal::from_vec3(hit.point);
         out.normal = marshal::from_vec3(hit.normal);
         out.distance = hit.distance;
@@ -297,14 +298,27 @@ namespace {
         );
     }
 
-    [[nodiscard]] int32_t write_overlap(
-      std::span<ecs::entity> found,
-      u32 count,
-      uint64_t *out,
-      int32_t capacity
-    ) noexcept {
-        return marshal::write_entities(found.subspan(0, std::min<usize>(count, found.size())), out, capacity);
-    }
+    // Reuse the existing query scratch. Only callers requesting parts need extra space,
+    // and only for the entries copied out, even when the count ceiling is larger.
+    struct overlap_results {
+        std::span<ecs::entity> owners = {};
+        std::span<ecs::entity> parts = {};
+
+        overlap_results(int32_t capacity, bool withParts) {
+            const usize size = scratch_size(capacity);
+            auto &buffer = scratch_entities();
+            buffer.resize(size + (withParts ? static_cast<usize>(capacity) : 0));
+            owners = std::span(buffer).first(size);
+            parts = std::span(buffer).subspan(size);
+        }
+
+        [[nodiscard]] int32_t write(u32 count, uint64_t *out, int32_t capacity, uint64_t *outParts) const {
+            if (!parts.empty()) {
+                (void) marshal::write_entities(parts.first(std::min<usize>(count, parts.size())), outParts, capacity);
+            }
+            return marshal::write_entities(owners.first(count), out, capacity);
+        }
+    };
 }
 
 int32_t conjure::bindings::entries::physics_raycast(const conjure_ray_query *query, conjure_raycast_hit *outHit) {
@@ -432,6 +446,7 @@ int32_t conjure::bindings::entries::physics_shape_cast(const conjure_shape_query
     }
     *outHit = {};
     outHit->entity = marshal::from_entity(hit->entity);
+    outHit->part = marshal::from_entity(hit->part);
     outHit->point = marshal::from_vec3(hit->point);
     outHit->normal = marshal::from_vec3(hit->normal);
     outHit->distance = hit->distance;
@@ -447,7 +462,8 @@ int32_t conjure::bindings::entries::physics_overlap_sphere(
   uint32_t flags,
   uint64_t ignoreEntity,
   uint64_t *out,
-  int32_t capacity
+  int32_t capacity,
+  uint64_t *outParts
 ) {
     constexpr native_function_id ID = native_function_id::physics_overlap_sphere;
     CONJURE_BINDINGS_GUARD_STATUS(ID);
@@ -468,10 +484,10 @@ int32_t conjure::bindings::entries::physics_overlap_sphere(
     if (!filter_of(ID, layerMask, ignoreEntity, flags, filter, status)) {
         return status;
     }
-    std::vector<ecs::entity> &found = scratch_entities();
-    found.resize(scratch_size(capacity));
-    const u32 count = world()->overlap_sphere(marshal::to_vec3(*center), radius, found, filter);
-    return write_overlap(found, count, out, capacity);
+    const overlap_results results(capacity, outParts != nullptr);
+    const u32 count =
+      world()->overlap_sphere(marshal::to_vec3(*center), radius, results.owners, filter, results.parts);
+    return results.write(count, out, capacity, outParts);
 }
 
 int32_t conjure::bindings::entries::physics_overlap_box(
@@ -482,7 +498,8 @@ int32_t conjure::bindings::entries::physics_overlap_box(
   uint32_t flags,
   uint64_t ignoreEntity,
   uint64_t *out,
-  int32_t capacity
+  int32_t capacity,
+  uint64_t *outParts
 ) {
     constexpr native_function_id ID = native_function_id::physics_overlap_box;
     CONJURE_BINDINGS_GUARD_STATUS(ID);
@@ -508,11 +525,11 @@ int32_t conjure::bindings::entries::physics_overlap_box(
     }
     const math::quat orientation =
       rotation == nullptr ? math::quat(1.0f, 0.0f, 0.0f, 0.0f) : glm::normalize(marshal::to_quat(*rotation));
-    std::vector<ecs::entity> &found = scratch_entities();
-    found.resize(scratch_size(capacity));
-    const u32 count =
-      world()->overlap_box(marshal::to_vec3(*center), marshal::to_vec3(*halfExtents), orientation, found, filter);
-    return write_overlap(found, count, out, capacity);
+    const overlap_results results(capacity, outParts != nullptr);
+    const u32 count = world()->overlap_box(
+      marshal::to_vec3(*center), marshal::to_vec3(*halfExtents), orientation, results.owners, filter, results.parts
+    );
+    return results.write(count, out, capacity, outParts);
 }
 
 int32_t conjure::bindings::entries::physics_get_linear_velocity(uint64_t entity, conjure_vec3 *out) {

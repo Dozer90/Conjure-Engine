@@ -103,7 +103,7 @@ CONJURE_NATIVE_FN(prefab,    instantiate_many,     int32_t,
 CONJURE_NATIVE_FN(prefab,    source_of,            int32_t,   (uint64_t entity, conjure_uuid *outPrefab))
 CONJURE_NATIVE_FN(prefab,    is_instance_root,     int32_t,   (uint64_t entity))
 // physics_*  (physics::physics_world; body entries need rigid_body, character entries need character_controller;
-// the query flags are conjure_query_flags)
+// the query flags are conjure_query_flags). For overlaps outParts may be null, otherwise it takes capacity ids.
 CONJURE_NATIVE_FN(physics, raycast, int32_t,
   (const conjure_ray_query *query, conjure_raycast_hit *outHit))
 CONJURE_NATIVE_FN(physics,   raycast_all,          int32_t,
@@ -112,10 +112,10 @@ CONJURE_NATIVE_FN(physics, shape_cast, int32_t,
   (const conjure_shape_query *query, conjure_raycast_hit *outHit))
 CONJURE_NATIVE_FN(physics,   overlap_sphere,       int32_t,
   (const conjure_vec3 *center, float radius, uint32_t layerMask, uint32_t flags, uint64_t ignoreEntity,
-  uint64_t *out, int32_t capacity))
+  uint64_t *out, int32_t capacity, uint64_t *outParts))
 CONJURE_NATIVE_FN(physics,   overlap_box,          int32_t,
   (const conjure_vec3 *center, const conjure_vec3 *halfExtents, const conjure_quat_xyzw *rotation,
-  uint32_t layerMask, uint32_t flags, uint64_t ignoreEntity, uint64_t *out, int32_t capacity))
+  uint32_t layerMask, uint32_t flags, uint64_t ignoreEntity, uint64_t *out, int32_t capacity, uint64_t *outParts))
 CONJURE_NATIVE_FN(physics,   get_linear_velocity,  int32_t,   (uint64_t entity, conjure_vec3 *out))
 CONJURE_NATIVE_FN(physics,   set_linear_velocity,  int32_t,   (uint64_t entity, const conjure_vec3 *value))
 CONJURE_NATIVE_FN(physics,   get_angular_velocity, int32_t,   (uint64_t entity, conjure_vec3 *out))

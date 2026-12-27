@@ -25,6 +25,13 @@ public sealed class QueryFlagsProbe : ScriptBehaviour
     public int StaticExcludedOverlaps = -1;
     public string UnknownFlagThrows = "";
     public int Ran;
+    public bool ReadParts;
+    public long RayPart;
+    public long CastPart;
+    public long SpherePart;
+    public long BoxPart;
+    public bool ShortPartsRefused;
+    public bool AliasRefused;
 
     protected override void OnUpdate(float deltaTime)
     {
@@ -40,6 +47,7 @@ public sealed class QueryFlagsProbe : ScriptBehaviour
         if (Physics.Raycast(origin, down, 100.0f, out RaycastHit hit))
         {
             DefaultHit = (long)hit.Entity.Id;
+            RayPart = (long)hit.Part.Id;
             DefaultHitIsTrigger = hit.IsTrigger ? 1 : 0;
         }
         if (Physics.Raycast(origin, down, 100.0f, out RaycastHit triggerHit, QueryFlags.IncludeTriggers))
@@ -50,6 +58,7 @@ public sealed class QueryFlagsProbe : ScriptBehaviour
         if (Physics.SphereCast(origin, 0.25f, down, 100.0f, out RaycastHit castHit))
         {
             DefaultCastHitIsTrigger = castHit.IsTrigger ? 1 : 0;
+            CastPart = (long)castHit.Part.Id;
         }
         if (Physics.SphereCast(origin, 0.25f, down, 100.0f, out RaycastHit triggerCastHit, QueryFlags.IncludeTriggers))
         {
@@ -57,6 +66,39 @@ public sealed class QueryFlagsProbe : ScriptBehaviour
         }
 
         Span<Entity> found = stackalloc Entity[4];
+        if (ReadParts)
+        {
+            Span<Entity> parts = stackalloc Entity[4];
+            if (Physics.OverlapSphere(centre, 0.2f, found, parts, QueryFlags.None) == 1
+                && (long)found[0].Id == DefaultHit)
+            {
+                SpherePart = (long)parts[0].Id;
+            }
+            parts.Clear();
+            if (Physics.OverlapBox(centre, new Vector3(0.2f), Quaternion.Identity, found, parts, QueryFlags.None) == 1
+                && (long)found[0].Id == DefaultHit)
+            {
+                BoxPart = (long)parts[0].Id;
+            }
+            try
+            {
+                Physics.OverlapSphere(centre, 0.2f, found, parts[..1], QueryFlags.None);
+            }
+            catch (ArgumentException)
+            {
+                ShortPartsRefused = true;
+            }
+            try
+            {
+                Physics.OverlapBox(centre, new Vector3(0.2f), Quaternion.Identity, found, found, QueryFlags.None);
+            }
+            catch (ArgumentException)
+            {
+                AliasRefused = true;
+            }
+            return;
+        }
+
         DefaultOverlaps = Physics.OverlapSphere(centre, 0.2f, found);
         TriggerOverlaps = Physics.OverlapSphere(centre, 0.2f, found, QueryFlags.IncludeTriggers);
         Entity trigger = TriggerOverlaps > 0 ? found[0] : default;

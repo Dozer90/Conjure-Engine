@@ -10,10 +10,10 @@
 // CONJURE_NATIVE_API_FOR_EACH_RECORD_LINE(X) invokes X("<line>") per record line in header order:
 // compute_native_api_hash() folds them after the entries.
 
-#define CONJURE_NATIVE_API_HASH 0xDB57D219E8569DDBull
+#define CONJURE_NATIVE_API_HASH 0x5F1E9068798E4998ull
 #define CONJURE_NATIVE_API_ENTRY_COUNT 171
 #define CONJURE_NATIVE_API_CORE_ENTRY_COUNT 25
-#define CONJURE_NATIVE_API_RECORD_LINE_COUNT 301
+#define CONJURE_NATIVE_API_RECORD_LINE_COUNT 302
 
 // clang-format off
 #define CONJURE_NATIVE_API_FOR_EACH_ENTRY(X) \
@@ -89,10 +89,10 @@
       "capacity)") \
     X(physics, shape_cast, "int32_t (const conjure_shape_query *query, conjure_raycast_hit *outHit)") \
     X(physics, overlap_sphere, "int32_t (const conjure_vec3 *center, float radius, uint32_t layerMask, uint32_t " \
-      "flags, uint64_t ignoreEntity, uint64_t *out, int32_t capacity)") \
+      "flags, uint64_t ignoreEntity, uint64_t *out, int32_t capacity, uint64_t *outParts)") \
     X(physics, overlap_box, "int32_t (const conjure_vec3 *center, const conjure_vec3 *halfExtents, const " \
       "conjure_quat_xyzw *rotation, uint32_t layerMask, uint32_t flags, uint64_t " \
-      "ignoreEntity, uint64_t *out, int32_t capacity)") \
+      "ignoreEntity, uint64_t *out, int32_t capacity, uint64_t *outParts)") \
     X(physics, get_linear_velocity, "int32_t (uint64_t entity, conjure_vec3 *out)") \
     X(physics, set_linear_velocity, "int32_t (uint64_t entity, const conjure_vec3 *value)") \
     X(physics, get_angular_velocity, "int32_t (uint64_t entity, conjure_vec3 *out)") \
@@ -288,10 +288,10 @@
     X(physics, shape_cast, int32_t, (const conjure_shape_query *query, conjure_raycast_hit *outHit)) \
     X(physics, overlap_sphere, int32_t, \
       (const conjure_vec3 *center, float radius, uint32_t layerMask, uint32_t flags, uint64_t ignoreEntity, \
-      uint64_t *out, int32_t capacity)) \
+      uint64_t *out, int32_t capacity, uint64_t *outParts)) \
     X(physics, overlap_box, int32_t, \
       (const conjure_vec3 *center, const conjure_vec3 *halfExtents, const conjure_quat_xyzw *rotation, \
-      uint32_t layerMask, uint32_t flags, uint64_t ignoreEntity, uint64_t *out, int32_t capacity)) \
+      uint32_t layerMask, uint32_t flags, uint64_t ignoreEntity, uint64_t *out, int32_t capacity, uint64_t *outParts)) \
     X(physics, get_linear_velocity, int32_t, (uint64_t entity, conjure_vec3 *out)) \
     X(physics, set_linear_velocity, int32_t, (uint64_t entity, const conjure_vec3 *value)) \
     X(physics, get_angular_velocity, int32_t, (uint64_t entity, conjure_vec3 *out)) \
@@ -458,10 +458,10 @@
     X(physics, shape_cast, int32_t, (const conjure_shape_query *query, conjure_raycast_hit *outHit)) \
     X(physics, overlap_sphere, int32_t, \
       (const conjure_vec3 *center, float radius, uint32_t layerMask, uint32_t flags, uint64_t ignoreEntity, \
-      uint64_t *out, int32_t capacity)) \
+      uint64_t *out, int32_t capacity, uint64_t *outParts)) \
     X(physics, overlap_box, int32_t, \
       (const conjure_vec3 *center, const conjure_vec3 *halfExtents, const conjure_quat_xyzw *rotation, \
-      uint32_t layerMask, uint32_t flags, uint64_t ignoreEntity, uint64_t *out, int32_t capacity)) \
+      uint32_t layerMask, uint32_t flags, uint64_t ignoreEntity, uint64_t *out, int32_t capacity, uint64_t *outParts)) \
     X(physics, get_linear_velocity, int32_t, (uint64_t entity, conjure_vec3 *out)) \
     X(physics, set_linear_velocity, int32_t, (uint64_t entity, const conjure_vec3 *value)) \
     X(physics, get_angular_velocity, int32_t, (uint64_t entity, conjure_vec3 *out)) \
@@ -756,6 +756,7 @@
     X("int32_t layer;") \
     X("uint8_t is_trigger;") \
     X("uint8_t pad[7];") \
+    X("uint64_t part;") \
     X("};") \
     X("struct conjure_asset_info {") \
     X("uint8_t state;") \
