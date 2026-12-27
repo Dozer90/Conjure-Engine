@@ -2462,8 +2462,10 @@ namespace conjure::editor::ui {
         }
         const drop_question question = question_for(*mPendingPlan, IMPORT_COUNT_CAP);
         const drop_plan &plan = *mPendingPlan;
-        const usize skipped = plan.takenNames.size() + plan.unavailable.size() + plan.unreadable.size() +
-          plan.unnamable.size() + plan.folderLinks.size();
+        const usize skippedFiles = plan.takenNames.size() + plan.unavailable.size() + plan.blockedFiles.size() +
+          plan.unnamable.size() - plan.unnamableFolders;
+        const usize skippedFolders = plan.unreadable.size() + plan.folderLinks.size() + plan.unnamableFolders +
+          plan.blockedFolders.size();
         const usize count = plan.files.size();
         const auto files = std::format("{} File{}", count, count == 1 ? "" : "s");
         if (!question.canImport) {
@@ -2471,16 +2473,27 @@ namespace conjure::editor::ui {
             for (const auto &line : question.lines) {
                 support::problem_line(line);
             }
-        } else if (skipped > 0) {
-            dialog.headline(std::format("Import {} of {} Files?", count, count + skipped));
+        } else if (skippedFiles > 0) {
+            dialog.headline(std::format("Import {} of {} Files?", count, count + skippedFiles));
         } else {
             dialog.headline(std::format("Import {}?", files));
         }
-        if (skipped != 0) {
-            support::warning_line(std::format("{} file{} will not be imported", skipped, skipped == 1 ? "" : "s"));
-            const auto show = [](const auto &names, std::string_view reason) {
+        if (skippedFiles != 0 || skippedFolders != 0) {
+            std::string skipped = {};
+            if (skippedFiles != 0) {
+                skipped = std::format("{} file{}", skippedFiles, skippedFiles == 1 ? "" : "s");
+            }
+            if (skippedFolders != 0) {
+                if (!skipped.empty()) {
+                    skipped += " and ";
+                }
+                skipped += std::format("{} folder{}", skippedFolders, skippedFolders == 1 ? "" : "s");
+            }
+            std::vector<kit::prompt_fact> reasons = {};
+            reasons.reserve(skippedFiles + skippedFolders);
+            const auto show = [&](const auto &names, std::string_view why) {
                 for (const auto &name : names) {
-                    support::warning_line(reason.empty() ? name : std::format("{}    {}", name, reason));
+                    reasons.push_back({name, why});
                 }
             };
             show(plan.takenNames, "This name is already taken");
@@ -2488,10 +2501,21 @@ namespace conjure::editor::ui {
             show(plan.unreadable, {});
             show(plan.unnamable, "A path cannot contain '#'");
             show(plan.folderLinks, "Link to a folder");
+            show(plan.blockedFiles, "The destination contains '#'");
+            show(plan.blockedFolders, "The destination contains '#'");
+            dialog.skipped(skipped + " will not be imported", reasons);
         }
         if (question.canImport) {
+            const std::string size = kit::prompt_size(plan.bytes);
             const auto into = plan.folder.empty() ? std::string("assets") : std::format("assets / {}", plan.folder);
-            dialog.facts({{"Into", into, true}, {"Size", kit::prompt_size(plan.bytes)}});
+            if (plan.copied == 0 && count != 0) {
+                dialog.facts({{"In place", std::to_string(count)}, {"Size", size}});
+            } else if (plan.copied < count) {
+                const std::string here = std::to_string(count - plan.copied);
+                dialog.facts({{"Into", into, true}, {"In place", here}, {"Size", size}});
+            } else {
+                dialog.facts({{"Into", into, true}, {"Size", size}});
+            }
             dialog.files("show_files", plan.reviewNames, files);
         }
         // Past the cap, or without the room on disk, there is nothing to answer but Close.

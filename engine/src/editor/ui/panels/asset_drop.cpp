@@ -524,10 +524,9 @@ namespace conjure::editor::ui {
         };
         // Nothing can be copied into an open folder with a '#' in its path; what is in the project already imports.
         const bool folderTakesFiles = folder.find('#') == std::string_view::npos;
-        bool refusedByFolder = false;
         for (found_file &file : found) {
             if (!file.inPlace && !folderTakesFiles) {
-                refusedByFolder = true;
+                plan.blockedFiles.push_back(std::move(file.relative));
                 continue;
             }
             drop_file planned = {};
@@ -570,15 +569,16 @@ namespace conjure::editor::ui {
         // The dropped folders themselves, those that hold nothing too: a structure made first and filled later.
         for (std::string &made : foundFolders) {
             if (!folderTakesFiles) {
-                refusedByFolder = true;
+                plan.blockedFolders.push_back(std::move(made));
             } else if (made.find('#') == std::string::npos) {
                 need_folder(spelled_folder(made));
             } else if (parent_of(made).find('#') == std::string::npos) {
                 // Said once, for the folder whose name it is.
+                ++plan.unnamableFolders;
                 leave_unnamable(std::move(made));
             }
         }
-        if (refusedByFolder) {
+        if (!plan.blockedFiles.empty() || !plan.blockedFolders.empty()) {
             CONJURE_LOG_WARN(
               LOG_EDITOR,
               "ui: nothing is copied into '{}', the open folder: an asset's path cannot hold '#', so rename the folder "
@@ -607,7 +607,7 @@ namespace conjure::editor::ui {
         drop_question question = {};
         const bool partial = (!plan.files.empty() || !plan.newFolders.empty()) &&
           (plan.taken > 0 || !plan.unavailable.empty() || !plan.unnamable.empty() || !plan.unreadable.empty() ||
-            !plan.folderLinks.empty());
+            !plan.folderLinks.empty() || !plan.blockedFiles.empty() || !plan.blockedFolders.empty());
         question.needed = partial || plan.stopped || !fits_on_disk(plan) ||
           plan.files.size() > asset_browser_panel::IMPORT_QUESTION_THRESHOLD ||
           plan.bytes > asset_browser_panel::IMPORT_QUESTION_BYTES;

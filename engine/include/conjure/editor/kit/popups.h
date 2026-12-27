@@ -839,6 +839,11 @@ namespace conjure::editor::kit {
             void facts(std::initializer_list<prompt_fact> values);
 
             /// <summary>
+            /// Show skipped names and reasons together, outside any folded list. The action remains available.
+            /// </summary>
+            void skipped(std::string_view heading, std::span<const prompt_fact> reasons);
+
+            /// <summary>
             /// A labelled row. The next field takes the rest of the line.
             /// </summary>
             void form_row(std::string_view label);

@@ -313,6 +313,23 @@ TEST_SUITE("editor/ui/panels/asset_drop") {
         CHECK(logs.contains(core::log_level::WARN, "nothing is copied into 'C# art', the open folder"));
     }
 
+    TEST_CASE("plan_drop - the blocked destination keeps every refused file and folder beside in-place imports") {
+        editor_test::headless_editor editor = {};
+        const testing::temp_directory outside("drop");
+        const auto here = editor_test::write_tiny_png(editor.project_directory() / "assets/in/stays.png");
+        const auto copy = editor_test::write_tiny_png(outside.path() / "pack/a.png");
+        const std::array<std::string, 2> paths = {dropped_path(copy.parent_path()), dropped_path(here)};
+        const auto plan = plan_drop(editor.context(), paths, 100, "C# art");
+        REQUIRE(plan.files.size() == 1);
+        CHECK(plan.files.front().inPlace);
+        CHECK(plan.copied == 0);
+        REQUIRE(plan.blockedFiles.size() == 1);
+        CHECK(plan.blockedFiles.front() == "C# art/pack/a.png");
+        REQUIRE(plan.blockedFolders.size() == 1);
+        CHECK(plan.blockedFolders.front() == "C# art/pack");
+        CHECK(question_for(plan, 100).needed);
+    }
+
     TEST_CASE("spelled_asset_path - the part that exists as the disk spells it, everything else as typed") {
         editor_test::headless_editor editor = {};
         editor_context &context = editor.context();

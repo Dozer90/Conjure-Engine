@@ -2271,6 +2271,43 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK_FALSE(std::filesystem::exists(assets / "second"));
     }
 
+    TEST_CASE("asset_browser_panel - the drop inset counts folders separately and names only real destinations") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const auto assets = editor.project_directory() / "assets";
+        const auto inPlace = editor_test::write_tiny_png(assets / "room/grid.png");
+        (void) editor_test::write_tiny_png(assets / "art/old.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "art/old.png"}}));
+        const testing::temp_directory outside("drop");
+        const auto skipped = editor_test::write_tiny_png(outside.path() / "C# art/a.png");
+        std::vector<std::string> drop = {dropped_path(inPlace), dropped_path(skipped.parent_path())};
+        bool copies = false;
+        SUBCASE("only the in-place file") {}
+        SUBCASE("also a copy") {
+            drop.push_back(dropped_path(editor_test::write_tiny_png(outside.path() / "more.png")));
+            copies = true;
+        }
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        open_folder(editor, panel, scope, "art");
+        panel.import_files(editor.context(), drop);
+        REQUIRE(panel.has_pending_import());
+        frames(scope, panel, editor, 3);
+        const auto &title = CONJURE_REQUIRE_NOT_NULL(record().find(asset_browser_panel::IMPORT_DIALOG_KEY));
+        CHECK(record().text_of(title) == (copies ? "Import 2 Files?" : "Import 1 File?"));
+        const auto &inset = CONJURE_REQUIRE_NOT_NULL(record().find("skipped"));
+        CHECK(inset.line == kit::colour_token::WARNING);
+        CHECK(label_holds("1 folder will not be imported"));
+        CHECK(label_holds("C# art"));
+        CHECK(label_holds("A path cannot contain '#'"));
+        const auto facts = record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("facts")));
+        CHECK(facts.find("In place 1") != std::string_view::npos);
+        CHECK((facts.find("Into assets / art") != std::string_view::npos) == copies);
+        CHECK_FALSE(std::filesystem::exists(assets / "art/more.png"));
+    }
+
     TEST_CASE("asset_browser_panel - a mixed drop names the skipped file and Escape leaves the project alone") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");

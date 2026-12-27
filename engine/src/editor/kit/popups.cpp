@@ -2387,6 +2387,60 @@ namespace conjure::editor::kit {
         });
     }
 
+    void modal_dialog::skipped(std::string_view heading, std::span<const prompt_fact> reasons) {
+        const auto &tokens = mKit->tokens();
+        const auto &metrics = mKit->metrics();
+        const f32 pad = popup_px(10.0f, tokens);
+        const f32 icon = popup_px(14.0f, tokens);
+        const f32 gap = popup_px(6.0f, tokens);
+        const f32 height = popup_px(17.0f, tokens);
+        const f32 width = available_width();
+        const f32 room = std::max(1.0f, width - pad * 2 - icon - gap);
+        const auto lines = [&](auto each) {
+            const auto wrap = [&](std::string_view text, type_role role, f32 x) {
+                detail::for_each_wrapped_line(text, room - x, metrics, role, [&](std::string_view line) {
+                    each(line, role, x);
+                });
+            };
+            wrap(heading, type_role::TITLE, 0.0f);
+            for (const auto &reason : reasons) {
+                wrap(reason.label, type_role::MONO, 0.0f);
+                if (!reason.value.empty()) {
+                    const f32 offset = metrics.measure(type_role::MONO, reason.label).x + pad;
+                    const bool fits = offset + metrics.measure(type_role::BODY, reason.value).x <= room;
+                    wrap(reason.value, type_role::BODY, fits ? offset : 0.0f);
+                }
+            }
+        };
+        f32 total = 2 * pad;
+        lines([&](std::string_view, type_role, f32 x) {
+            if (x == 0.0f) {
+                total += height;
+            }
+        });
+        widget_scope box("skipped", math::vec2(width, total), detail::frame_options(widget_kind::CONTAINER));
+        box.describe(colour_token::SUNKEN, colour_token::WARNING, colour_token::STRONG, type_role::BODY);
+        const auto area = box.bounds();
+        const auto paint = box.paint();
+        const f32 radius = popup_px(5.0f, tokens);
+        paint.fill(area, colour_token::SUNKEN, radius);
+        auto tint = tokens.colour(colour_token::WARNING);
+        tint.a = 23;
+        paint.fill_colour(area, tint, radius);
+        paint.stroke(area, colour_token::WARNING, radius);
+        paint.icon("asset.problem", area.min + math::vec2(pad, pad), icon, colour_token::WARNING);
+        const layout_guard guard;
+        f32 y = area.min.y + pad - height;
+        lines([&](std::string_view line, type_role role, f32 x) {
+            if (x == 0.0f) {
+                y += height;
+            }
+            const math::vec2 at(area.min.x + pad + icon + gap + x, y);
+            const auto bounds = rect::at(at, math::vec2(room - x, height));
+            label({.text = line, .role = role, .colour = colour_token::STRONG}, bounds);
+        });
+    }
+
     void modal_dialog::form_row(std::string_view name) {
         const token_set &tokens = mKit->tokens();
         if (mForm) {
