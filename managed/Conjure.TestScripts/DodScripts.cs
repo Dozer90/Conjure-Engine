@@ -719,3 +719,48 @@ public sealed class ExcludeInactiveProbe : ScriptBehaviour
         ActiveRows = active.EntityCount;
     }
 }
+
+/// <summary>
+/// Exercises both cache orders, the eight explicit exclusions, and the read-only query path.
+/// </summary>
+public sealed class SwitchQueryProbe : ScriptBehaviour
+{
+    public int Ordinary;
+    public int Together;
+    public int Active;
+    public int Full;
+    public int Missing;
+    public int ReadOnly;
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        using (ComponentQuery ordinary = ComponentQuery.Begin<Score>())
+        {
+            Ordinary = ordinary.EntityCount;
+        }
+        using (ComponentQuery all = ComponentQuery.Begin<Score>(QueryExclude.NothingSwitchedOff))
+        {
+            Together = all.EntityCount;
+        }
+        QueryExclude active = QueryExclude.Inactive.AndKeepSwitchedOff();
+        using (ComponentQuery pair = ComponentQuery.Begin<Score, TestPosition>(QueryReadOnly.Of<Score>(), active))
+        {
+            Active = pair.EntityCount;
+            if (pair.NextChunk(out ChunkView chunk))
+            {
+                ReadOnly = !chunk.IsWritable(0) && chunk.IsWritable(1) ? 1 : 0;
+            }
+        }
+        QueryExclude full = QueryExclude.NothingSwitchedOff;
+        for (int i = 0; i < QueryExclude.MaxCount; ++i)
+        {
+            full = full.And<TestVelocity>();
+        }
+        using (ComponentQuery all = ComponentQuery.Begin<Score>(full.AndKeepSwitchedOff()))
+        {
+            Full = all.EntityCount;
+        }
+        using ComponentQuery missing = ComponentQuery.Begin<TestPosition>(QueryExclude.Of<Score>());
+        Missing = missing.EntityCount;
+    }
+}

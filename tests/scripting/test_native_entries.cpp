@@ -596,6 +596,31 @@ TEST_SUITE("scripting/native_entries") {
         CHECK(api.script_set_enabled(slots[0], 1) == 0);
     }
 
+    TEST_CASE("native entries - query flags reject unknown bits and preserve the legacy default") {
+        entries_fixture fixture = {};
+        const auto &api = fixture.api();
+        const std::string name = "Game.Counter";
+        const auto schema = schema_json(R"({"name":"count","type":"i32","offset":0})");
+        const auto desc = managed_desc(name, schema, 4, 4);
+        const u32 id = api.component_register_managed(&desc);
+        REQUIRE(id != 0);
+        const auto entity = fixture.create_entity().to_u64();
+        REQUIRE(api.component_add(entity, id, nullptr) == 1);
+        REQUIRE(api.component_set_enabled(entity, id, 0) == 1);
+        run_in_scope(fixture, [&] {
+            conjure_query_scope scope = {};
+            const i32 refused = api.query_begin_access(&id, 1, 1, nullptr, 0, 3, &scope);
+            CHECK(refused == status_of(scripting_error::NOT_SUPPORTED));
+            CHECK(fixture.runtime.open_query_scope_count() == 1);
+            REQUIRE(api.query_begin_access(&id, 1, 1, nullptr, 0, 1, &scope) == 0);
+            CHECK(scope.chunk_count == 1);
+            api.query_end(scope.scope_id);
+            REQUIRE(api.query_begin(&id, 1, nullptr, 0, &scope) == 0);
+            CHECK(scope.chunk_count == 0);
+            api.query_end(scope.scope_id);
+        });
+    }
+
     TEST_CASE("native entries - component switches defer in call order for live and reserved entities") {
         entries_fixture fixture = {};
         const auto &api = fixture.api();

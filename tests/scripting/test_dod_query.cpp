@@ -1456,6 +1456,38 @@ TEST_SUITE("scripting/dod_query") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("dod query - switched rows have a separate cache entry and keep exclusions [dotnet]" *
+      doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        dotnet_fixture fixture = {};
+        CONJURE_REQUIRE_OK(fixture.registry.register_component<test_disabled_tag>());
+        CONJURE_REQUIRE_OK(fixture.registry.register_component<test_inactive_tag>());
+        const auto score = fixture.registry.find(core::string_id("Conjure.TestScripts.Score"));
+        REQUIRE(score.is_valid());
+        for (u32 i = 0; i < 4; ++i) {
+            const auto entity = fixture.create_entity();
+            CONJURE_REQUIRE_OK(fixture.world.add<test_position>(entity));
+            if (i < 3) {
+                CONJURE_REQUIRE_OK(fixture.world.add_raw(entity, score));
+                CONJURE_REQUIRE_OK(fixture.world.set_component_enabled(entity, score, i == 0));
+            }
+            if (i == 2) {
+                CONJURE_REQUIRE_OK(fixture.world.add<test_inactive_tag>(entity));
+            }
+        }
+        const auto probe = fixture.add_script(fixture.create_entity(), "Conjure.TestScripts.SwitchQueryProbe");
+        fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
+        CHECK(fixture.field_i64(probe, "Ordinary") == 1);
+        CHECK(fixture.field_i64(probe, "Together") == 3);
+        CHECK(fixture.field_i64(probe, "Active") == 2);
+        CHECK(fixture.field_i64(probe, "Full") == 3);
+        CHECK(fixture.field_i64(probe, "Missing") == 1);
+        CHECK(fixture.field_i64(probe, "ReadOnly") == 1);
+        CHECK(fixture.runtime.open_query_scope_count() == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
     TEST_CASE("regression - F257 a managed layout change at a non-quiescent point leaves the instances alone") {
         // component_register_managed meeting a changed layout empties the type before redefining it. At a
         // non-quiescent point it refuses first, so the live instances keep the component and their bytes

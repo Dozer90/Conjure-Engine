@@ -21,10 +21,13 @@ public readonly unsafe struct QueryExclude
     private readonly ColumnIds _ids;
     private readonly int _count;
 
-    private QueryExclude(ColumnIds ids, int count)
+    internal bool KeepSwitchedOff { get; }
+
+    private QueryExclude(ColumnIds ids, int count, bool keepSwitchedOff)
     {
         _ids = ids;
         _count = count;
+        KeepSwitchedOff = keepSwitchedOff;
     }
 
     /// <summary>
@@ -54,7 +57,19 @@ public readonly unsafe struct QueryExclude
     public static QueryExclude Inactive => Of<Disabled>().And<InactiveTag>();
 
     /// <summary>
-    /// A list that skips the entities holding T.
+    /// Visits every entity holding the requested components, even when one of them is switched off.
+    /// This option uses none of the eight exclusions.
+    /// </summary>
+    public static QueryExclude NothingSwitchedOff => default(QueryExclude).AndKeepSwitchedOff();
+
+    /// <summary>
+    /// Keeps the exclusions in this list and includes rows where a requested component is switched off.
+    /// Combine this with Inactive to skip disabled objects and their descendants.
+    /// </summary>
+    public QueryExclude AndKeepSwitchedOff() => new QueryExclude(_ids, _count, true);
+
+    /// <summary>
+    /// Skips every entity holding T, even when T is switched off.
     /// </summary>
     public static QueryExclude Of<T>() where T : unmanaged => default(QueryExclude).And<T>();
 
@@ -71,7 +86,7 @@ public readonly unsafe struct QueryExclude
         }
         ColumnIds ids = _ids;
         ids[_count] = ComponentType<T>.RequireId();
-        return new QueryExclude(ids, _count + 1);
+        return new QueryExclude(ids, _count + 1, KeepSwitchedOff);
     }
 
     /// <summary>

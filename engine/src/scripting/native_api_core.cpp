@@ -725,7 +725,7 @@ namespace {
         if (runtime == nullptr) {
             return status_of(scripting_error::NOT_INITIALISED);
         }
-        if (ids == nullptr || out == nullptr || count <= 0 || flags != 0) {
+        if (ids == nullptr || out == nullptr || count <= 0 || flags > 1u) {
             return status_of(scripting_error::NOT_SUPPORTED);
         }
         // An empty exclusion list may come without a pointer; a non-empty one needs it.
@@ -737,7 +737,7 @@ namespace {
         if (withoutCount > 0) {
             excludedIds = std::span<const u32>(withoutIds, static_cast<usize>(withoutCount));
         }
-        const core::result<u32> opened = runtime->begin_query_scope(typeIds, excludedIds, writeMask, *out);
+        const auto opened = runtime->begin_query_scope(typeIds, excludedIds, writeMask, *out, flags != 0);
         if (opened.has_value()) {
             return 0;
         }

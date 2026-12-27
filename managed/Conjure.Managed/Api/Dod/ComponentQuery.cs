@@ -6,7 +6,9 @@ namespace Conjure.Dod;
 
 /// <summary>
 /// A structural-locked scope over every chunk holding the requested components and none of the excluded ones (the Begin
-/// overloads taking a QueryExclude or excluded ids). Use with 'using': the world stays locked until Dispose; structural
+/// overloads taking a QueryExclude or excluded ids). A requested component must be switched on by default.
+/// Pass QueryExclude.NothingSwitchedOff to include switched-off components. An excluded component always
+/// disqualifies the entity, even when switched off. Use with 'using': the world stays locked until Dispose. Structural
 /// requests made inside are deferred to the end of the scope, and a scope still open at the end of the phase is
 /// force-closed with a warning. Entity.Create inside the scope returns a reserved entity that is not alive until the
 /// scope closes (IsAlive, HasComponent and GetComponent answer as for a dead entity); its AddComponent, SetComponent,
@@ -76,7 +78,7 @@ public unsafe ref struct ComponentQuery
         ids[0] = ComponentType<T1>.RequireId();
         uint* without = stackalloc uint[QueryExclude.MaxCount];
         int withoutCount = exclude.CopyTo(without);
-        return Begin(ids, 1, without, withoutCount);
+        return Open(ids, 1, AllColumns(1), without, withoutCount, exclude.KeepSwitchedOff);
     }
 
     /// <summary>
@@ -89,7 +91,7 @@ public unsafe ref struct ComponentQuery
         ids[1] = ComponentType<T2>.RequireId();
         uint* without = stackalloc uint[QueryExclude.MaxCount];
         int withoutCount = exclude.CopyTo(without);
-        return Begin(ids, 2, without, withoutCount);
+        return Open(ids, 2, AllColumns(2), without, withoutCount, exclude.KeepSwitchedOff);
     }
 
     /// <summary>
@@ -104,7 +106,7 @@ public unsafe ref struct ComponentQuery
         ids[2] = ComponentType<T3>.RequireId();
         uint* without = stackalloc uint[QueryExclude.MaxCount];
         int withoutCount = exclude.CopyTo(without);
-        return Begin(ids, 3, without, withoutCount);
+        return Open(ids, 3, AllColumns(3), without, withoutCount, exclude.KeepSwitchedOff);
     }
 
     /// <summary>
@@ -120,7 +122,7 @@ public unsafe ref struct ComponentQuery
         ids[3] = ComponentType<T4>.RequireId();
         uint* without = stackalloc uint[QueryExclude.MaxCount];
         int withoutCount = exclude.CopyTo(without);
-        return Begin(ids, 4, without, withoutCount);
+        return Open(ids, 4, AllColumns(4), without, withoutCount, exclude.KeepSwitchedOff);
     }
 
     /// <summary>
@@ -144,7 +146,7 @@ public unsafe ref struct ComponentQuery
         ids[0] = ComponentType<T1>.RequireId();
         uint* without = stackalloc uint[QueryExclude.MaxCount];
         int withoutCount = exclude.CopyTo(without);
-        return Begin(ids, 1, readOnly.WriteMaskFor(ids, 1), without, withoutCount);
+        return Open(ids, 1, readOnly.WriteMaskFor(ids, 1), without, withoutCount, exclude.KeepSwitchedOff);
     }
 
     /// <summary>
@@ -171,7 +173,7 @@ public unsafe ref struct ComponentQuery
         ids[1] = ComponentType<T2>.RequireId();
         uint* without = stackalloc uint[QueryExclude.MaxCount];
         int withoutCount = exclude.CopyTo(without);
-        return Begin(ids, 2, readOnly.WriteMaskFor(ids, 2), without, withoutCount);
+        return Open(ids, 2, readOnly.WriteMaskFor(ids, 2), without, withoutCount, exclude.KeepSwitchedOff);
     }
 
     /// <summary>
@@ -201,7 +203,7 @@ public unsafe ref struct ComponentQuery
         ids[2] = ComponentType<T3>.RequireId();
         uint* without = stackalloc uint[QueryExclude.MaxCount];
         int withoutCount = exclude.CopyTo(without);
-        return Begin(ids, 3, readOnly.WriteMaskFor(ids, 3), without, withoutCount);
+        return Open(ids, 3, readOnly.WriteMaskFor(ids, 3), without, withoutCount, exclude.KeepSwitchedOff);
     }
 
     /// <summary>
@@ -233,7 +235,7 @@ public unsafe ref struct ComponentQuery
         ids[3] = ComponentType<T4>.RequireId();
         uint* without = stackalloc uint[QueryExclude.MaxCount];
         int withoutCount = exclude.CopyTo(without);
-        return Begin(ids, 4, readOnly.WriteMaskFor(ids, 4), without, withoutCount);
+        return Open(ids, 4, readOnly.WriteMaskFor(ids, 4), without, withoutCount, exclude.KeepSwitchedOff);
     }
 
     /// <summary>
@@ -258,7 +260,11 @@ public unsafe ref struct ComponentQuery
     /// ArgumentException for a bit at or past 'count'; otherwise it throws as Begin(ids, count, withoutIds,
     /// withoutCount) does.
     /// </summary>
-    public static ComponentQuery Begin(uint* ids, int count, uint writeMask, uint* withoutIds, int withoutCount)
+    public static ComponentQuery Begin(uint* ids, int count, uint writeMask, uint* withoutIds, int withoutCount) =>
+        Open(ids, count, writeMask, withoutIds, withoutCount, false);
+
+    private static ComponentQuery Open(
+        uint* ids, int count, uint writeMask, uint* withoutIds, int withoutCount, bool keepSwitchedOff)
     {
         if (count >= 0 && count < 32 && (writeMask >> count) != 0)
         {
@@ -296,7 +302,8 @@ public unsafe ref struct ComponentQuery
         NativeApi* api = NativeBridge.RequireApi();
         NativeBridge.Require(api->QueryBeginAccess, NativeFunction.QueryBeginAccess);
         QueryScope scope = default;
-        int status = api->QueryBeginAccess(ids, count, writeMask, withoutIds, withoutCount, 0, &scope);
+        uint flags = keepSwitchedOff ? 1u : 0u;
+        int status = api->QueryBeginAccess(ids, count, writeMask, withoutIds, withoutCount, flags, &scope);
         if (status < 0)
         {
             throw new InvalidOperationException(BeginFailure(status));

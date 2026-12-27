@@ -47,6 +47,8 @@ ABI 8 adds component and script switches. A live script reads its own switch imm
 change inside a query waits for the outer scope to close, even for a component added in that scope.
 Managed structs with fields can be switched. Reload carries matching fields and each holder's switch
 across a layout change, including a failed change. A struct without fields has no switch.
+A query skips switched-off required components unless `QueryExclude.NothingSwitchedOff` or
+`AndKeepSwitchedOff()` is used. Its cache key includes this choice. Exclusions still test presence.
 
 The managed side lives in `managed/`: `Conjure.Managed` (the SDK: `ScriptBehaviour`, `Entity`,
 `Transform`, `Input`, `Time`, `Log`, `Physics`, `Audio`, `Prefab`, `Scene`, `Dod.ComponentQuery<T>`,

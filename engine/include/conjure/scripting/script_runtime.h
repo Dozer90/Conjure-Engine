@@ -244,6 +244,7 @@ namespace conjure::scripting {
                 std::array<u16, static_cast<usize>(QUERY_MAX_COMPONENTS)> with = {};
                 std::array<u16, static_cast<usize>(QUERY_MAX_COMPONENTS)> without = {};
                 std::array<u16, static_cast<usize>(QUERY_MAX_COMPONENTS)> writes = {};
+                bool includeSwitchedOff = false;
 
                 [[nodiscard]] auto operator<=>(const query_cache_key &) const = default;
             };
@@ -278,7 +279,7 @@ namespace conjure::scripting {
             // scope's lifetime: open scopes (oldest first) and the finished states kept for reuse.
             std::vector<std::unique_ptr<query_scope_state>> mQueryScopes = {};
             std::vector<std::unique_ptr<query_scope_state>> mFreeQueryScopes = {};
-            core::flat_map<query_cache_key, ecs::query> mQueryCache = {};      // one query per (with, without, writes)
+            core::flat_map<query_cache_key, ecs::query> mQueryCache = {};      // includes the switch filter
             // Ids reserved in mDeferredCommands, kept until the flush; clear() keeps the table's capacity.
             core::flat_hash_map<ecs::entity, deferred_reservation> mDeferredReserved = {};
             // add_script's locked first scripts: entity -> its waiting set, until the flush (code sweep F069).
@@ -819,13 +820,14 @@ namespace conjure::scripting {
             /// <summary>
             /// Opens a scope over the archetypes holding every type of 'typeIds' (1..8) and none of 'withoutIds'
             /// (0..8): locks the world, fills the chunk views (columns in 'typeIds' order, null for an absent
-            /// id) and bumps the change versions of the written columns. Bit i of 'writeMask' marks typeIds[i] as
+            /// id) and bumps the change versions of the written columns. Required components must be on unless
+            /// includeSwitchedOff is true. Exclusions test presence. Bit i of 'writeMask' marks typeIds[i] as
             /// written; a column whose id no set bit names is only read and keeps its change version, so change
             /// filters downstream (transform propagation) skip it (code sweep F610). An id repeated with and
             /// without its bit counts as written. WRONG_THREAD, NOT_IN_PHASE, NOT_INITIALISED, INVALID_ARGUMENT (no
             /// world, a bad or unregistered id in either list, a without id that is also in 'typeIds', a mask bit
             /// at or past the size of 'typeIds'; id 0 is never valid, R4). Allocation-free once warm: the ecs::query
-            /// behind a (with, without, writes) set triple is cached for the life of the attached world
+            /// is cached by required, excluded, and written ids and the includeSwitchedOff option
             /// (cached_query_count()) and finished scope states are reused, so the scripting.update_10k_dod gate
             /// of 08_testing.md 7.1 holds.
             /// </summary>
@@ -833,7 +835,8 @@ namespace conjure::scripting {
               std::span<const u32> typeIds,
               std::span<const u32> withoutIds,
               u32 writeMask,
-              conjure_query_scope &out
+              conjure_query_scope &out,
+              bool includeSwitchedOff = false
             );
 
             /// <summary>
@@ -861,7 +864,7 @@ namespace conjure::scripting {
             }
 
             /// <summary>
-            /// Distinct (with, without, writes) component set triples begin_query_scope has cached a query for
+            /// Distinct queries begin_query_scope has cached, including the switch filter,
             /// since the world was attached.
             /// </summary>
             [[nodiscard]] u32 cached_query_count() const noexcept {

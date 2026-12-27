@@ -49,7 +49,7 @@ CONJURE_NATIVE_FN(query, begin, int32_t,
   (const uint32_t *ids, int32_t count, const uint32_t *withoutIds, int32_t withoutCount, conjure_query_scope *out))
 // query_begin_access (version 4): query_begin with a write mask. Bit i set marks ids[i] as written, so its column is
 // stamped as changed for the systems that run after the scope; a clear bit only reads it. A bit at or past 'count'
-// is refused (NOT_SUPPORTED).
+// is refused (NOT_SUPPORTED). Bit 0 of flags includes switched-off rows. Other bits must be zero.
 CONJURE_NATIVE_FN(query, begin_access, int32_t,
   (const uint32_t *ids, int32_t count, uint32_t writeMask, const uint32_t *withoutIds, int32_t withoutCount,
    uint32_t flags, conjure_query_scope *out))

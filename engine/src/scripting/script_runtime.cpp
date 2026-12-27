@@ -1401,7 +1401,8 @@ core::result<u32> script_runtime::begin_query_scope(
   std::span<const u32> typeIds,
   std::span<const u32> withoutIds,
   u32 writeMask,
-  conjure_query_scope &out
+  conjure_query_scope &out,
+  bool includeSwitchedOff
 ) {
     out = {};
     if (!core::jobs::is_main_thread()) {
@@ -1431,6 +1432,8 @@ core::result<u32> script_runtime::begin_query_scope(
 
     ecs::query_desc desc = {};
     query_cache_key key = {};
+    desc.includeSwitchedOff = includeSwitchedOff;
+    key.includeSwitchedOff = includeSwitchedOff;
     key.with.fill(ecs::component_id::INVALID);
     key.without.fill(ecs::component_id::INVALID);
     key.writes.fill(ecs::component_id::INVALID);
