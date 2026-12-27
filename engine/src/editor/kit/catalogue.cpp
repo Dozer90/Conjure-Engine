@@ -134,11 +134,13 @@ namespace conjure::editor::kit {
             {"selected", "The index of the choice pressed."},
         }};
 
-        constexpr std::array<prop_desc, 4> CHECKBOX_PROPS = {{
+        constexpr std::array<prop_desc, 6> CHECKBOX_PROPS = {{
             {"label", STRING, "", {}, BOUND, "The label after the box; none when empty."},
             {"checked", BOOL, "false", {}, TWO_WAY, "The tick; a press asks to turn it over."},
             {"name", STRING, "", {}, FIXED, "The accessible name of a checkbox without a label, never drawn."},
             {"marks", FLAGS, "none", FIELD_MARK_BITS, BOUND, "The field marks (mixed: a faint dash)."},
+            {"labelColour", COLOUR_TOKEN, "text", {}, BOUND, "The label's colour while the checkbox is enabled."},
+            {"menuRow", BOOL, "false", {}, FIXED, "Inset the box and make the whole popup row clickable."},
         }};
 
         constexpr std::array<prop_desc, 6> PIN_TOGGLE_PROPS = {{
@@ -532,7 +534,7 @@ namespace conjure::editor::kit {
             {"history_entry", HISTORY_ENTRY_PROPS, "A history entry (the history look)."},
         }};
 
-        constexpr std::array<prop_desc, 7> LIST_VIEW_PROPS = {{
+        constexpr std::array<prop_desc, 8> LIST_VIEW_PROPS = {{
             {"rows", INTEGER, "0", {}, BOUND, "How many rows it lists; only the visible ones are drawn."},
             {"look", ENUM, "log", LIST_LOOKS, FIXED, "Log lines or history entries."},
             {"size", VECTOR, "(0, 0)", {}, FIXED, "Its size; 0 takes what is left of the region."},
@@ -540,6 +542,8 @@ namespace conjure::editor::kit {
             {"showTime", BOOL, "true", {}, FIXED, "The log look's time column."},
             {"resizable", BOOL, "false", {}, FIXED, "Log look: drag a column's ruled edge; double-click resets."},
             {"persistScope", STRING, "", {}, FIXED, "Keeps dragged widths per user under this scope; empty: none."},
+            {"rowShift", INTEGER, "none", {}, BOUND_NULLABLE,
+              "The change in the visible row's index. Zero holds the view. Omit to allow automatic scrolling."},
         }};
 
         constexpr std::array<event_desc, 1> LIST_VIEW_EVENTS = {{
