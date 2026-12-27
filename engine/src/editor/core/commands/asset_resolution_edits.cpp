@@ -60,6 +60,30 @@ namespace conjure::editor::resolving {
             return core::status::success();
         }
 
+        // Leave indexes stable until all edits (including replacement or Move) have used their pointers.
+        [[nodiscard]] core::result<void> compact_roots(moving::replacement &project) {
+            std::string_view text = project.after;
+            if (text.starts_with("\xEF\xBB\xBF")) {
+                text.remove_prefix(3);
+            }
+            CONJURE_TRY_ASSIGN(auto next, core::json::document::parse(text));
+            const auto paths = next.root()["assets"]["always_include"];
+            auto kept = core::json::document::array();
+            for (const auto path : paths) {
+                if (!path.is_string() || !path.as_string().empty()) {
+                    kept.push_back(path);
+                }
+            }
+            if (kept.root().size() != paths.size()) {
+                if (!next.set_pointer("/assets/always_include", kept)) {
+                    return conflict("assets.always_include");
+                }
+                CONJURE_TRY_ASSIGN(auto result, moving::splice_document(project.after, next, "assets.always_include"));
+                project.after = std::move(result);
+            }
+            return core::status::success();
+        }
+
         [[nodiscard]] core::result<std::string> current(editor_context &context, const component_change &change) {
             const auto &scene = context.scene();
             const auto entity = scene.find_guid(change.entity);
@@ -93,6 +117,7 @@ namespace conjure::editor::resolving {
     core::result<void> collect_edits(editor_context &context, plan &work, history &saved) {
         saved.dirty = context.scene_dirty();
         saved.scene = context.scene_path();
+        bool clearsRoot = false;
         saved.documents = std::move(work.moves.documents);
         std::erase_if(saved.documents, [&](const auto &entry) {
             return work.removed.contains("assets://" + entry.name);
@@ -135,6 +160,17 @@ namespace conjure::editor::resolving {
                         return conflict(use.owner);
                     }
                     CONJURE_TRY(patch(file->after, use, answer, true));
+                    if (name.empty() && use.pointer.starts_with("/assets/always_include/") &&
+                        answer.action == "clear") {
+                        clearsRoot = true;
+                    }
+                }
+            }
+        }
+        if (clearsRoot) {
+            for (auto &file : saved.documents) {
+                if (file.name.empty()) {
+                    CONJURE_TRY(compact_roots(file));
                 }
             }
         }

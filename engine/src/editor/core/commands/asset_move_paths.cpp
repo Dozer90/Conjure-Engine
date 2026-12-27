@@ -129,6 +129,7 @@ namespace conjure::editor::moving {
             std::string_view input = {};
             usize cursor = 0;
             usize copied = 0;
+            usize lastString = 0;
             std::string output = "";
 
             bool visit(core::json::value old, core::json::value next) {
@@ -139,6 +140,24 @@ namespace conjure::editor::moving {
                         }
                     }
                 } else if (old.is_array()) {
+                    // A cleared explicit export root leaves the list. Consume the original text
+                    // elements in source order and replace only the interior of that string array.
+                    if (next.is_array() && next.size() < old.size()) {
+                        usize begin = 0;
+                        for (const auto element : old) {
+                            if (!element.is_string() || !visit(element, element)) {
+                                return false;
+                            }
+                            if (begin == 0) {
+                                begin = lastString;
+                            }
+                        }
+                        const auto array = core::json::document::from_value(next).to_string();
+                        output.append(input.substr(copied, begin - copied));
+                        output.append(array, 1, array.size() - 2);
+                        copied = cursor;
+                        return true;
+                    }
                     usize index = 0;
                     for (const auto item : old) {
                         if (!visit(item, next[index++])) {
@@ -154,6 +173,7 @@ namespace conjure::editor::moving {
                         cursor = end_quote(input, first);
                         const auto rest = core::str::trim_left(input.substr(cursor));
                         if (!rest.starts_with(':')) {
+                            lastString = first;
                             if (old.as_string() != next.as_string()) {
                                 output.append(input.substr(copied, first - copied));
                                 output += core::json::document::from_value(next).to_string();

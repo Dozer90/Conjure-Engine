@@ -10,6 +10,7 @@
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/core/json/document.h"
+#include "conjure/engine/project.h"
 
 #include <filesystem>
 #include <format>
@@ -97,7 +98,7 @@ TEST_SUITE("editor/asset_resolution") {
         editor_test::write_file_with_folders(plain, "extra");
         const auto kept = test.editor.ok("asset.delete_folder", test.ask("keep", "", true));
         CHECK(kept.root()["deleteCount"].as_u64() == 1);
-        CHECK(kept.root()["ready"].as_bool());
+        CHECK_FALSE(kept.root()["ready"].as_bool());
         REQUIRE(std::filesystem::remove(plain));
         const auto none = test.editor.ok("asset.delete_folder", test.ask("keep", "", true));
         CHECK_FALSE(none.root()["ready"].as_bool());
@@ -194,6 +195,103 @@ TEST_SUITE("editor/asset_resolution") {
         (void) test.editor.ok("history.redo");
         CHECK(std::filesystem::exists(test.assets / "sky.png"));
         CHECK_FALSE(std::filesystem::exists(test.assets / "box"));
+    }
+
+    TEST_CASE("asset.delete_folder - keeping an owner exposes its texture and clearing removes export roots") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        (void) editor.ok("component.remove", core::json::object({{"entity", test.sprite}, {"type", "sprite"}}));
+        const auto paint = test.assets / "box/paint.cmat";
+        editor_test::write_file_with_folders(paint, "{\"textures\":{\"baseColour\":\"" + test.sky + "\"}}");
+        const auto imported = editor.ok("asset.import", core::json::object({{"source", "box/paint.cmat"}}));
+        const auto id = imported.root()["uuid"].as_string();
+        const auto list = core::json::array({"assets://box/paint.cmat", "assets://outside.bytes"});
+        const auto assets = core::json::object({{"always_include", list}});
+        (void) editor.ok("project.set_settings", core::json::object({
+          {"settings", core::json::object({{"assets", assets}})}
+        }));
+        const auto file = editor.project_directory() / editor.context().project()->file_name();
+        const auto before = editor_test::read_text_file(file);
+        const auto command = "asset.delete_folder";
+        auto args = test.ask("", "", true);
+        const auto initial = editor.ok(command, args);
+        REQUIRE(initial.root()["referenceRows"].size() == 1);
+        CHECK(initial.root()["referenceRows"][0]["asset"].as_string() == id);
+        args.set("resolutions", core::json::array({core::json::object({{"asset", id}, {"action", "keep"}})}));
+        const auto kept = editor.ok(command, args);
+        CHECK(kept.root()["referenceRows"].size() == 2);
+        CHECK_FALSE(kept.root()["ready"].as_bool());
+        // Changing the parent choice retires the child's decision too.
+        args.set("resolutions", core::json::array({
+          core::json::object({{"asset", id}, {"action", "clear"}}),
+          core::json::object({{"asset", test.sky}, {"action", "keep"}})
+        }));
+        const auto clear = editor.ok(command, args);
+        CHECK(clear.root()["referenceRows"].size() == 1);
+        CHECK(clear.root()["deleteCount"].as_u64() == 2);
+        (void) editor.ok(command, test.confirm(args));
+        CHECK_FALSE(std::filesystem::exists(paint));
+        const auto &roots = editor.context().project()->description().alwaysInclude;
+        REQUIRE(roots.size() == 1);
+        CHECK(roots.front() == "assets://outside.bytes");
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == before);
+        CHECK(std::filesystem::exists(paint));
+    }
+
+    TEST_CASE("asset.delete - removing a texture clears both material slots and preserves neighbouring bytes") {
+        resolution_fixture test;
+        const std::string original = "{ \"textures\" : { \"normal\":\"" + test.sky +
+          "\", \"baseColour\":\"" + test.sky + "\" }, \"metallicFactor\": 0.5000 }\n";
+        const auto file = test.assets / "paint.cmat";
+        editor_test::write_file_with_folders(file, original);
+        (void) test.editor.ok("asset.import", core::json::object({{"source", "paint.cmat"}}));
+        (void) test.editor.ok("asset.delete", test.confirm(test.ask("clear")));
+        CHECK(editor_test::read_text_file(file) ==
+          "{ \"textures\" : { \"normal\":null, \"baseColour\":null }, \"metallicFactor\": 0.5000 }\n");
+        (void) test.editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == original);
+    }
+
+    TEST_CASE("asset.delete - an outside edit to the proposed replacement cancels consent") {
+        resolution_fixture test;
+        const auto stone = test.texture("stone.png");
+        const auto request = test.confirm(test.ask("replace", stone));
+        editor_test::write_file_with_folders(test.assets / "stone.png.meta", "outside");
+        CHECK_FALSE(test.editor.send("asset.delete", request).ok);
+        CHECK(test.current() == test.sky);
+        CHECK(std::filesystem::exists(test.assets / "box/sky.png"));
+        CHECK(editor_test::read_text_file(test.assets / "stone.png.meta") == "outside");
+    }
+
+    TEST_CASE("asset.delete - a new user outside the editor blocks Redo until restored") {
+        resolution_fixture test;
+        const auto stone = test.texture("stone.png");
+        const auto file = test.assets / "paint.cmat";
+        const auto owner = [](const std::string &id) {
+            return "{\"textures\":{\"baseColour\":\"" + id + "\"}}";
+        };
+        editor_test::write_file_with_folders(file, owner(stone));
+        (void) test.editor.ok("asset.import", core::json::object({{"source", "paint.cmat"}}));
+        (void) test.editor.ok("asset.delete", test.confirm(test.ask("clear")));
+        (void) test.editor.ok("history.undo");
+        editor_test::write_file_with_folders(file, owner(test.sky));
+        CHECK_FALSE(test.editor.send("history.redo").ok);
+        CHECK(test.current() == test.sky);
+        CHECK(std::filesystem::exists(test.assets / "box/sky.png"));
+        editor_test::write_file_with_folders(file, owner(stone));
+        (void) test.editor.ok("history.redo");
+        CHECK(test.current().empty());
+    }
+
+    TEST_CASE("asset.delete - Play cannot apply edits approved in the editor") {
+        resolution_fixture test;
+        const auto request = test.confirm(test.ask("clear"));
+        (void) test.editor.ok("play.start");
+        CHECK_FALSE(test.editor.send("asset.delete", request).ok);
+        CHECK(std::filesystem::exists(test.assets / "box/sky.png"));
+        (void) test.editor.ok("play.stop");
+        CHECK(test.current() == test.sky);
     }
 
     TEST_CASE("asset.delete - a returning source and sidecar both invalidate missing consent") {

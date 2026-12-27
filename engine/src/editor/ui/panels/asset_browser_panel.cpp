@@ -376,11 +376,14 @@ namespace conjure::editor::ui {
             ) {
                 auto answers = core::json::document::array();
                 for (const auto item : preview.root()["referenceRows"]) {
-                    if (item["asset"].as_string() == row["asset"].as_string()) {
+                    const bool sameFile = item["path"].as_string() == row["path"].as_string();
+                    const auto prior = item["action"].as_string();
+                    if (item["asset"].as_string() == row["asset"].as_string() ||
+                        (sameFile && (action == "keep" || action == "move"))) {
                         answers.push_back(core::json::object({
                           {"asset", item["asset"]}, {"action", action}, {"to", to}
                         }));
-                    } else if (!item["action"].as_string().empty()) {
+                    } else if (!prior.empty() && !(sameFile && (prior == "keep" || prior == "move"))) {
                         answers.push_back(core::json::object({
                           {"asset", item["asset"]}, {"action", item["action"]}, {"to", item["to"]}
                         }));
@@ -438,6 +441,10 @@ namespace conjure::editor::ui {
               editor_context &context, const core::json::value &row, const kit::rect &area, std::string_view browser
             ) {
                 const kit::id_scope key(row["asset"].as_string());
+                if (!folder() && !row["reason"].as_string().empty()) {
+                    kit::label({.text = "Don't Delete"}, area);
+                    return;
+                }
                 const auto label = selected(context, row);
                 const auto action = row["action"].as_string();
                 const auto icon = action == "move" ? "asset.folder" : action == "replace" ?

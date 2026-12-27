@@ -74,9 +74,38 @@ namespace conjure::editor::resolving {
                     answer.destination = to + (to.size() == 9 ? "" : "/") +
                       std::string(core::vfs::path_utils::filename(source.path));
                 }
-                work.retained.insert(source.path);
             }
             return core::status::success();
+        }
+
+        // Start at owners outside the selection. Only a surviving owner can make another
+        // decision relevant. This also drops a previously exposed cycle when its last user goes.
+        void surviving_files(plan &work) {
+            std::multimap<std::string, std::string> edges = {};
+            std::vector<std::string> pending = {};
+            for (const auto &[key, answer] : work.choices) {
+                if (answer.action == "keep" || answer.action == "move") {
+                    const auto &entry = work.items.at(key);
+                    for (const auto &use : entry.sites) {
+                        if (work.removed.contains(use.owner)) {
+                            edges.emplace(use.owner, entry.path);
+                        } else {
+                            pending.push_back(entry.path);
+                        }
+                    }
+                }
+            }
+            while (!pending.empty()) {
+                const auto path = std::move(pending.back());
+                pending.pop_back();
+                if (work.removed.erase(path)) {
+                    work.retained.insert(path);
+                    const auto [first, last] = edges.equal_range(path);
+                    for (auto edge = first; edge != last; ++edge) {
+                        pending.push_back(edge->second);
+                    }
+                }
+            }
         }
 
         [[nodiscard]] core::result<void> check_file(
@@ -130,11 +159,10 @@ namespace conjure::editor::resolving {
                     CONJURE_TRY(check_file(root, entry.path, facts, false));
                     CONJURE_TRY(check_file(root, entry.path + ".meta", facts, false));
                 }
-                if (!work.retained.contains(entry.path)) {
-                    work.removed.insert(entry.path);
-                }
+                work.removed.insert(entry.path);
             }
         }
+        surviving_files(work);
         std::map<std::string, std::string> moved = {};
         std::set<std::string> kept = {};
         auto rows = core::json::document::array();
@@ -154,9 +182,7 @@ namespace conjure::editor::resolving {
                 }
             }
             if (users.empty()) {
-                if (work.choices.contains(key)) {
-                    return invalid_args("The chosen asset is no longer in use. Check the choices again.");
-                }
+                work.choices.erase(key);
                 continue;
             }
             auto paths = core::json::document::array();
@@ -210,7 +236,10 @@ namespace conjure::editor::resolving {
                 const auto target = answer.destination.substr(0, answer.destination.find('#'));
                 std::vector<std::string> replacement = {};
                 CONJURE_TRY(check_file(root, target, replacement, true));
-                signature = core::hash::fnv1a64(replacement.front(), signature);
+                CONJURE_TRY(check_file(root, target + ".meta", replacement, false));
+                for (const auto &fact : replacement) {
+                    signature = core::hash::fnv1a64(fact, signature);
+                }
             }
         }
         if (!moved.empty()) {
@@ -230,7 +259,10 @@ namespace conjure::editor::resolving {
         const auto count = static_cast<u64>(std::ranges::count_if(work.removed, [&](const auto &path) {
             return !missing.contains(path);
         }));
-        work.ready = complete && (!work.removed.empty() || !moved.empty());
+        const bool allKept = !work.choices.empty() && std::ranges::all_of(work.choices, [](const auto &item) {
+            return item.second.action == "keep";
+        });
+        work.ready = complete && !allKept && (!work.removed.empty() || !moved.empty());
         outcome.result.set("referenceRows", rows);
         outcome.result.set("ready", work.ready);
         outcome.result.set("referenceRevision", revision);
