@@ -6,6 +6,7 @@
 #include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/result.h"
+#include "conjure/core/string_utils.h"
 #include "conjure/core/types.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/application_desc.h"
@@ -15,6 +16,7 @@
 #include "conjure/engine/engine_version.h"
 #include "conjure/engine/exit_code.h"
 #include "conjure/engine/game_layer.h"
+#include "conjure/engine/project.h"
 
 #if defined(CONJURE_RUNTIME_WITH_BINDINGS) && CONJURE_RUNTIME_WITH_BINDINGS
     #include "conjure/bindings/bindings_subsystem.h"
@@ -44,8 +46,8 @@
 //   4  DEVICE_LOST      the graphics device was lost during a frame
 //
 // Diagnostics: every runtime message goes to standard error as "conjure_runtime: <message>". It is also logged
-// through core::log into the log file when there is one (--log-file; in Distribution, where WIN32_GUI hides the
-// console, the default <project>/conjure_runtime.log or <executable dir>/conjure_runtime.log), and shown in a
+// through core::log when there is a log file (--log-file or the Distribution default, under the player's state
+// directory for an exported game and in the project directory for a source project), and shown in a
 // message box when the process has no standard error at all (the console-less Distribution build on Windows,
 // double-clicked or started from a terminal without redirection).
 // --help writes the usage text to standard output and, when nothing reads standard output (the console-less
@@ -92,18 +94,35 @@ namespace {
 
     /// <summary>
     /// Where the runtime's own messages go besides standard error: the log file, so a player without a console
-    /// finds the error next to the game, and a message box when nothing reads standard error.
+    /// finds the error in the game log, and a message box when nothing reads standard error.
     /// </summary>
     class runtime_diagnostics {
         private:
             std::filesystem::path mLogFile = {};
+            std::string mGameName = {};
 
         public:
             runtime_diagnostics() = default;
 
         public:
             void set_log_file(std::filesystem::path path) {
+                mGameName.clear();
                 mLogFile = std::move(path);
+            }
+
+            void use_game_log(std::string_view game) {
+                mGameName = game;
+            }
+
+            // Delay the first access until a diagnostic needs the fallback or the project's name is known.
+            [[nodiscard]] const std::filesystem::path &prepare_log() {
+                if (!mGameName.empty()) {
+                    mLogFile = runtime::player_log_file(runtime::player_state_directory(), mGameName);
+                    if (mLogFile.empty()) {
+                        std::fprintf(stderr, "conjure_runtime: cannot write the game log in your user folder\n");
+                    }
+                }
+                return mLogFile;
             }
 
             /// <summary>
@@ -111,7 +130,7 @@ namespace {
             /// (the engine's own lines of the failed start are already there), shows it in a message box when
             /// the process has no standard error, and returns the code as main() must.
             /// </summary>
-            [[nodiscard]] int fail(exit_code code, std::string_view message) const {
+            [[nodiscard]] int fail(exit_code code, std::string_view message) {
                 std::fprintf(
                   stderr,
                   "%.*s: %.*s\n",
@@ -121,11 +140,13 @@ namespace {
                   message.data()
                 );
                 std::fflush(stderr);
+                (void) prepare_log();
                 append_to_log_file(message);
                 if (!runtime::has_standard_error()) {
                     std::string text(message);
                     if (!mLogFile.empty()) {
-                        text += std::format("\n\nThe log is {}", mLogFile.generic_string());
+                        const auto path = mLogFile.generic_u8string();
+                        text += std::format("\n\nThe log is {}", std::string(path.begin(), path.end()));
                     }
                     runtime::show_error_dialog(RUNTIME_NAME, text);
                 }
@@ -194,19 +215,15 @@ namespace {
         return directory;
     }
 
-    /// <summary>
-    /// The Distribution log file when --log-file is absent: conjure_runtime.log in the project directory when
-    /// one is known and exists (the exported folder), else next to the executable. Only Distribution builds call
-    /// it; the others compile it too, so it is marked maybe_unused rather than hidden behind the same #if.
-    /// </summary>
-    [[nodiscard, maybe_unused]] std::filesystem::path default_log_file(
-      const std::optional<std::filesystem::path> &projectPath
-    ) {
-        std::error_code ignored = {};
-        if (projectPath.has_value() && std::filesystem::is_directory(core::native_path(*projectPath), ignored)) {
-            return *projectPath / DEFAULT_LOG_FILE_NAME;
+    // A failure before loading project.json has only the program name. Never use its directory for a log.
+    // Only an exported game asks for it.
+    [[nodiscard, maybe_unused]] std::string_view program_name(std::string_view path) {
+        const usize separator = path.find_last_of("/\\");
+        std::string_view leaf = separator == std::string_view::npos ? path : path.substr(separator + 1);
+        if (CONJURE_PLATFORM_WINDOWS != 0 && core::str::iends_with(leaf, ".exe")) {
+            leaf.remove_suffix(4);
         }
-        return core::executable_directory() / DEFAULT_LOG_FILE_NAME;
+        return leaf.empty() ? RUNTIME_NAME : leaf;
     }
 
     [[nodiscard]] std::string join_arguments(const std::vector<std::string> &arguments) {
@@ -226,10 +243,9 @@ int main(int argc, char **argv) {
     const std::vector<std::string_view> arguments(utf8Arguments.begin(), utf8Arguments.end());
 
     runtime_diagnostics report = {};
-#if CONJURE_DISTRIBUTION
-    // The console is hidden (WIN32_GUI), so even a failure to parse the arguments must reach a file.
-    report.set_log_file(default_log_file(std::nullopt));
-#endif
+    if constexpr (CONJURE_DISTRIBUTION != 0) {
+        report.use_game_log(argc > 0 ? program_name(argv[0]) : RUNTIME_NAME);
+    }
 
     core::result<command_line_options> parsed = parse_command_line(arguments);
     if (!parsed.has_value()) {
@@ -238,6 +254,9 @@ int main(int argc, char **argv) {
         return code;
     }
     command_line_options options = std::move(parsed).value();
+    if (options.logFile.has_value()) {
+        report.set_log_file(*options.logFile);
+    }
     if (options.help) {
         const std::string usage = usage_text();
         std::fputs(usage.c_str(), stdout);
@@ -266,14 +285,6 @@ int main(int argc, char **argv) {
             return code;
         }
     }
-#if CONJURE_DISTRIBUTION
-    if (!options.logFile.has_value()) {
-        options.logFile = default_log_file(options.projectPath);
-    }
-#endif
-    if (options.logFile.has_value()) {
-        report.set_log_file(*options.logFile);
-    }
 
     core::result<application_desc> merged = application_desc::from_options(options, engine_config::defaults());
     if (!merged.has_value()) {
@@ -290,6 +301,18 @@ int main(int argc, char **argv) {
         const int code = report.fail(exit_code::BAD_ARGUMENTS, error.to_string());
         std::fprintf(stderr, "%.*s", static_cast<int>(HELP_HINT.size()), HELP_HINT.data());
         return code;
+    }
+
+    if constexpr (CONJURE_DISTRIBUTION != 0) {
+        if (!options.logFile.has_value() && merged.value().project.has_value()) {
+            const auto &game = *merged.value().project;
+            if (game.description().cooked) {
+                report.use_game_log(game.game_name());
+            } else {
+                report.set_log_file(game.root_directory() / DEFAULT_LOG_FILE_NAME);
+            }
+            merged.value().config.logFile = report.prepare_log();
+        }
     }
 
     // The runtime host is the one process that closes the runtime-loading window after startup (#222).

@@ -24,10 +24,11 @@ if(TARGET conjure::bindings)
 endif()
 
 # The platform backend is selected here rather than with preprocessor guards (as core/system does). On Windows
-# the backend needs user32 (MessageBoxW) and shell32 (CommandLineToArgvW), and the manifest makes UTF-8 the
+# the backend needs user32 (MessageBoxW), shell32 and ole32 (arguments and user state). The manifest makes UTF-8 the
 # process code page so the engine's narrow-string paths decode the UTF-8 arguments.
 set(CONJURE_RUNTIME_SOURCES
     src/main.cpp
+    src/player_log.cpp
     src/runtime_platform.h
 )
 set(CONJURE_RUNTIME_PLATFORM_LIBRARIES "")
@@ -36,14 +37,14 @@ if(WIN32)
         src/runtime_platform_windows.cpp
         src/conjure_runtime.manifest
     )
-    list(APPEND CONJURE_RUNTIME_PLATFORM_LIBRARIES user32 shell32)
+    list(APPEND CONJURE_RUNTIME_PLATFORM_LIBRARIES user32 shell32 ole32)
 else()
     list(APPEND CONJURE_RUNTIME_SOURCES src/runtime_platform_posix.cpp)
 endif()
 
 # WIN32_GUI: the console window is hidden in Distribution only (conjure_add_executable keeps stdout for
 # developers in Debug and Development). main.cpp compensates: without --log-file a Distribution build logs to
-# conjure_runtime.log next to the project or the executable, and its own messages also reach the log file and,
+# conjure_runtime.log in the player's state folder for a cooked game. Its own messages also reach the log file and,
 # when nothing reads standard error, a message box; --help uses an information box when nothing reads standard
 # output.
 conjure_add_executable(conjure_runtime

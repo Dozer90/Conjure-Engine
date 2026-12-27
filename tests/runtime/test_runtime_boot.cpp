@@ -1,6 +1,9 @@
 #include "conjure/testing/doctest.h"
 
+#include "runtime_platform.h"
 #include "runtime_test_support.h"
+
+#include "conjure/testing/folder_link.h"
 
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
@@ -8,6 +11,7 @@
 #include "conjure/testing/test_environment.h"
 
 #include "conjure/core/dynamic_library.h"
+#include "conjure/core/hash.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
 #include "conjure/core/runtime_loading.h"
@@ -142,6 +146,92 @@ namespace {
 
 TEST_SUITE("runtime/runtime_boot") {
 
+    TEST_CASE("player_log_file - the full game name separates logs with an identical safe filename") {
+        temp_directory directory("runtime_player_log");
+        const auto state = directory.path() / "Conjure";
+        const auto first = runtime::player_log_file(state, "A?B");
+        const auto second = runtime::player_log_file(state, "A/B");
+        REQUIRE(std::filesystem::is_regular_file(first));
+        REQUIRE(std::filesystem::is_regular_file(second));
+        const auto key = std::format("A B-{:016x}", core::hash::fnv1a64("A?B"));
+        CHECK(first == state / "games" / key / "conjure_runtime.log");
+        CHECK(first == runtime::player_log_file(state, "A?B"));
+        CHECK(first != second);
+        CHECK(runtime::player_log_file({}, "No Home").empty());
+        CHECK(runtime::player_log_file("relative", "No Home").empty());
+    }
+
+    TEST_CASE("player_log_file - links and occupied names never redirect the default log") {
+        temp_directory directory("runtime_unsafe_log");
+        const auto state = directory.path() / "Conjure";
+        const auto leaf = std::format("Example-{:016x}", core::hash::fnv1a64("Example"));
+        const auto target = directory.path() / "target";
+        CONJURE_REQUIRE_OK(directory.write_text("target/keep", "unchanged"));
+        SUBCASE("the games directory is a link") {
+            REQUIRE(std::filesystem::create_directory(state));
+            const auto error = link_folder(target, state / "games");
+            REQUIRE_MESSAGE(error.empty(), error);
+        }
+        SUBCASE("a file blocks the state folder") {
+            CONJURE_REQUIRE_OK(directory.write_text("Conjure", "mine"));
+        }
+        SUBCASE("the log itself is a link") {
+            const auto parent = state / "games" / leaf;
+            REQUIRE(std::filesystem::create_directories(parent));
+            const auto error = link_folder(target, parent / "conjure_runtime.log");
+            REQUIRE_MESSAGE(error.empty(), error);
+        }
+        CHECK(runtime::player_log_file(state, "Example").empty());
+        CHECK_FALSE(std::filesystem::exists(target / leaf));
+        CHECK(read_text_file(target / "keep") == "unchanged");
+    }
+
+    TEST_CASE("conjure_runtime - an exported game honours an explicit log file") {
+        log_capture logs = {};
+        temp_directory directory("runtime_player_explicit_log");
+        const auto projectDir = directory.path() / "project";
+        const auto outputDir = directory.path() / "out";
+        const auto log = directory.path() / "other" / "player.log";
+        write_tiny_project(projectDir);
+        export_tiny_project(projectDir, outputDir, true);
+        const auto result = run_runtime(
+          {"--headless", "--frames", "5", "--log-file", path_argument(log)},
+          outputDir / game_program("runtime_tiny")
+        );
+        REQUIRE(result.exitCode == static_cast<i32>(exit_code::OK));
+        CHECK(contains(read_text_file(log), "shutting down after 5 frame(s)"));
+        CHECK_FALSE(std::filesystem::exists(outputDir / "conjure_runtime.log"));
+    }
+
+#if CONJURE_DISTRIBUTION
+    TEST_CASE("conjure_runtime - a source project keeps its local Distribution log") {
+        log_capture logs = {};
+        temp_directory directory("runtime_source_log");
+        const auto projectDir = directory.path() / "project";
+        write_tiny_project(projectDir);
+        const auto result = run_runtime({"--project", path_argument(projectDir), "--headless", "--frames", "5"});
+        REQUIRE(result.exitCode == static_cast<i32>(exit_code::OK));
+        CHECK(contains(read_text_file(projectDir / "conjure_runtime.log"), "shutting down after 5 frame(s)"));
+    }
+
+    TEST_CASE("conjure_runtime - an early failure names the player program in the user log folder") {
+        log_capture logs = {};
+        temp_directory directory("runtime_early_log");
+        const auto projectDir = directory.path() / "project";
+        const auto output = directory.path() / "out";
+        write_tiny_project(projectDir);
+        export_tiny_project(projectDir, output, true);
+        const auto renamed = output / game_program("Early Failure");
+        std::filesystem::rename(output / game_program("runtime_tiny"), renamed);
+        const auto result = run_runtime({"--unknown-option-for-this-log"}, renamed);
+        REQUIRE(result.exitCode == static_cast<i32>(exit_code::BAD_ARGUMENTS));
+        const auto key = std::format("Early Failure-{:016x}", core::hash::fnv1a64("Early Failure"));
+        const auto log = runtime::player_state_directory() / "games" / key / "conjure_runtime.log";
+        CHECK(contains(read_text_file(log), "--unknown-option-for-this-log"));
+        CHECK_FALSE(std::filesystem::exists(output / "conjure_runtime.log"));
+    }
+#endif
+
     TEST_CASE("conjure_runtime - boots an exported folder headless for 60 frames and exits 0") {
         log_capture logs = {};
         temp_directory directory("runtime_export_boot");
@@ -216,8 +306,12 @@ TEST_SUITE("runtime/runtime_boot") {
         CHECK(contains(output, "shutting down after 5 frame(s)"));
 
 #if CONJURE_DISTRIBUTION
-        // Distribution hides the console, so without --log-file the engine log lands next to the project.
-        const std::filesystem::path defaultLog = outputDir / "conjure_runtime.log";
+        // Distribution hides the console. An installed game's log must survive replacing the game.
+        const auto state = runtime::player_state_directory();
+        REQUIRE(state.is_absolute());
+        const auto key = std::format("runtime_tiny-{:016x}", core::hash::fnv1a64("runtime_tiny"));
+        const std::filesystem::path defaultLog = state / "games" / key / "conjure_runtime.log";
+        CHECK_FALSE(std::filesystem::exists(outputDir / "conjure_runtime.log"));
         REQUIRE(std::filesystem::is_regular_file(defaultLog));
         const std::string logText = read_text_file(defaultLog);
         INFO(logText);

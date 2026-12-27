@@ -4,9 +4,28 @@
 
 #include "runtime_platform.h"
 
+#include "conjure/core/platform_detect.h"
+
+#include <cstdlib>
 #include <fcntl.h>
 #include <unistd.h>
 
+
+std::filesystem::path conjure::runtime::player_state_directory() {
+    const auto absolute = [](const char *key) {
+        const char *value = std::getenv(key);
+        return value != nullptr && value[0] == '/' ? std::filesystem::path(value) : std::filesystem::path();
+    };
+    const auto home = absolute("HOME");
+    if constexpr (CONJURE_PLATFORM_MACOS != 0) {
+        return home.empty() ? home : home / "Library/Application Support/Conjure";
+    }
+    const auto state = absolute("XDG_STATE_HOME");
+    if (!state.empty()) {
+        return state / "conjure";
+    }
+    return home.empty() ? home : home / ".local/state/conjure";
+}
 
 std::vector<std::string> conjure::runtime::utf8_arguments(int argc, char **argv) {
     std::vector<std::string> arguments = {};

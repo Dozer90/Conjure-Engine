@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -11,6 +12,16 @@
 // output, and the error and information boxes that stand in for them.
 
 namespace conjure::runtime {
+
+    /// <summary>
+    /// Conjure's per-user state directory on this machine. Empty when there is no absolute user folder.
+    /// </summary>
+    [[nodiscard]] std::filesystem::path player_state_directory();
+
+    /// <summary>
+    /// Prepares the default log for one game, or returns an empty path when the location is unsafe or unwritable.
+    /// </summary>
+    [[nodiscard]] std::filesystem::path player_log_file(const std::filesystem::path &state, std::string_view name);
 
     /// <summary>
     /// The arguments after the program name, as UTF-8. Windows re-reads the wide command line

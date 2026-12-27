@@ -76,7 +76,16 @@ conjure_add_test_module(runtime
 # The tests spawn the executable; they find it and the directory holding conjure_shared through their build
 # paths. The fixture header sits next to the test files.
 add_dependencies(conjure_runtime_tests conjure_runtime)
-target_include_directories(conjure_runtime_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+# Use the player's path checks with a temporary state folder, including on machines without a Distribution build.
+set(runtimeSource "${PROJECT_SOURCE_DIR}/runtime/src")
+target_include_directories(conjure_runtime_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${runtimeSource}")
+target_sources(conjure_runtime_tests PRIVATE "${runtimeSource}/player_log.cpp")
+if(WIN32)
+    target_sources(conjure_runtime_tests PRIVATE "${runtimeSource}/runtime_platform_windows.cpp")
+    target_link_libraries(conjure_runtime_tests PRIVATE user32 shell32 ole32)
+else()
+    target_sources(conjure_runtime_tests PRIVATE "${runtimeSource}/runtime_platform_posix.cpp")
+endif()
 target_compile_definitions(conjure_runtime_tests PRIVATE
     CONJURE_RUNTIME_EXECUTABLE="$<PATH:CMAKE_PATH,NORMALIZE,$<TARGET_FILE:conjure_runtime>>"
     CONJURE_RUNTIME_BIN_DIR="$<PATH:CMAKE_PATH,NORMALIZE,$<TARGET_FILE_DIR:conjure_runtime>>"

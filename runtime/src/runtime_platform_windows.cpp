@@ -6,6 +6,7 @@
 #include "conjure/core/string_utils.h"
 
 #include <Windows.h>
+#include <ShlObj.h>
 #include <shellapi.h>
 
 #include <cwchar>
@@ -41,6 +42,17 @@ namespace {
         const std::wstring wideText = wide_of(text);
         MessageBoxW(nullptr, wideText.c_str(), wideTitle.c_str(), MB_OK | icon | MB_SETFOREGROUND | MB_TASKMODAL);
     }
+}
+
+std::filesystem::path conjure::runtime::player_state_directory() {
+    wchar_t *folder = nullptr;
+    const HRESULT found = SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DEFAULT, nullptr, &folder);
+    std::filesystem::path directory = {};
+    if (SUCCEEDED(found) && folder != nullptr) {
+        directory = std::filesystem::path(folder) / "Conjure";
+    }
+    CoTaskMemFree(folder);
+    return directory;
 }
 
 std::vector<std::string> conjure::runtime::utf8_arguments(int argc, char **argv) {
