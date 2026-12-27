@@ -177,6 +177,7 @@ namespace conjure::editor::ui {
             const kit::rect area = section.place(math::vec2(0.0f, static_cast<f32>(ROWS) * height));
             const f32 gap = 28.0f * scale;
             const f32 width = std::floor((area.width() - gap) * 0.5f);
+            const f32 timeWidth = std::max(66.0f * scale, kit.metrics().measure(kit::type_role::MONO, "1000.000 ms").x);
             for (usize index = 0; index < COUNT; ++index) {
                 const bool submit = index == PHASE_LABELS.size();
                 const f32 amount = submit ? sample.submitMilliseconds : sample.phaseMilliseconds[index];
@@ -185,7 +186,7 @@ namespace conjure::editor::ui {
                 const f32 y = area.min.y + static_cast<f32>(index % ROWS) * height;
                 const kit::rect label = kit::rect::at(math::vec2(x, y), math::vec2(86.0f * scale, height));
                 const kit::rect time = kit::rect::at(
-                  math::vec2(x + width - 66.0f * scale, y), math::vec2(66.0f * scale, height)
+                  math::vec2(x + width - timeWidth, y), math::vec2(timeWidth, height)
                 );
                 const kit::rect bar{
                   math::vec2(label.max.x + 10.0f * scale, y + 6.0f * scale),

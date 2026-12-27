@@ -1,4 +1,5 @@
 #include "conjure/testing/doctest.h"
+#include "conjure/testing/temp_directory.h"
 
 #include "editor_test_support.h"
 
@@ -210,6 +211,44 @@ TEST_SUITE("editor/ui/panels/profiler_panel") {
             }
         }
         CHECK(bars == ecs::SYSTEM_PHASE_COUNT + 1);
+    }
+
+    TEST_CASE("profiler_panel - #495 both wide phase columns fit slow times with their unit at each scale") {
+        editor_test::headless_editor editor = {};
+        editor.pump(5);
+        profiler_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(2300.0f, 2100.0f));
+        editor_test::ui_kit uiKit;
+        testing::temp_directory fonts = {};
+        for (const f32 scale : {1.0f, 1.75f, 2.0f, 2.25f}) {
+            CAPTURE(scale);
+            uiKit.kit().apply_theme(editor.context().themes().active(), scale);
+            uiKit.load_fonts(fonts.path());
+            for (int frame = 0; frame < 2; ++frame) {
+                panel.update(editor.context());
+                scope.begin_frame();
+                {
+                    const editor_test::kit_frame kitFrame(editor.context());
+                    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                    ImGui::SetNextWindowSize(ImVec2(760.0f * scale, 880.0f * scale), ImGuiCond_Always);
+                    panel.draw(editor.context());
+                }
+                scope.end_frame();
+            }
+            const auto &metrics = uiKit.kit().metrics();
+            const auto items = record().items();
+            usize checked = 0;
+            for (usize index = 1; index < items.size(); ++index) {
+                if (items[index - 1].kind == kit::widget_kind::PROGRESS) {
+                    REQUIRE(items[index].kind == kit::widget_kind::LABEL);
+                    CHECK(items[index - 1].bounds.max.x < items[index].bounds.min.x);
+                    CHECK(items[index].bounds.width() >= metrics.measure(kit::type_role::MONO, "1000.000 ms").x);
+                    ++checked;
+                }
+            }
+            CHECK(checked == ecs::SYSTEM_PHASE_COUNT + 1);
+        }
     }
 
     TEST_CASE("profiler_panel - Pause holds the plot on its frames while the numbers stay live") {
