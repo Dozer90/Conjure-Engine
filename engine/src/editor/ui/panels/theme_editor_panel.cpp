@@ -1398,14 +1398,12 @@ namespace conjure::editor::ui {
             kit::open_popup(DELETE_DIALOG_KEY);
             mOpenDelete = false;
         }
-        kit::modal_dialog dialog(DELETE_DIALOG_KEY, {.title = "Delete theme"});
+        kit::modal_dialog dialog(DELETE_DIALOG_KEY);
         if (!dialog.open()) {
             return;
         }
-        support::paragraph(
-          std::format("Delete the theme {} ({})? Its file is deleted.", mPendingDelete, mPendingDeleteFile),
-          kit::type_role::BODY,
-          kit::colour_token::BODY_TEXT
+        dialog.headline(
+          std::format("Delete the Theme {}?", mPendingDelete), "This can't be undone.", kit::prompt_sign::WARNING
         );
         // Destructive: only a press of the button deletes, never an Enter meant to dismiss the dialog.
         const kit::dialog_buttons buttons = {.confirm = "Delete", .cancel = "Cancel", .destructive = true};

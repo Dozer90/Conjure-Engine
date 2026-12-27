@@ -155,9 +155,6 @@ namespace conjure::editor::ui {
             /// <summary>
             /// What raises the unsaved-changes prompt: an action that replaces the open scene or ends the session, held
             /// while the prompt asks, and before that while questions about an export or imports do (ends_engine).
-            /// Its question ends with the trigger's own phrase (unsaved_prompt_action, the owner's ruling of
-            /// 2026-12-10), whose switch has no default: a trigger added without a phrase does not compile (-Wswitch,
-            /// an error with warnings as errors).
             /// </summary>
             enum class pending_kind : u8 {
                 OPEN_PROJECT = 0,   // File > Open project, File > Recent projects, the trust question's Trust and open
@@ -230,16 +227,6 @@ namespace conjure::editor::ui {
                 bool isError = false;                   // the severity: an error, or else a warning
             };
 
-            /// <summary>
-            /// The width of the Script errors list's widest line (kit::log_line_width), measured once per set of
-            /// diagnostics and again only when the LOG font's advance or the UI scale it was measured at changes.
-            /// </summary>
-            struct script_errors_width {
-                f32 cell = -1.0f;                       // the LOG font's advance at the measure; below 0 before one
-                f32 scale = -1.0f;                      // the UI scale at the measure
-                f32 widest = 0.0f;
-            };
-
             panel_registry mPanels = {};
             property_drawer_registry mDrawers = {};
             std::unique_ptr<asset_picker> mAssetPicker = {};
@@ -266,7 +253,7 @@ namespace conjure::editor::ui {
             // Braces, not '= nullptr': GCC needs tracked_command complete for the copy-initialised form.
             std::unique_ptr<support::tracked_command> mCompileRequest{};
             std::vector<script_diagnostic> mScriptDiagnostics = {};    // the last failed compile's, for Script errors
-            script_errors_width mScriptErrorsWidth = {};    // of mScriptDiagnostics, reset whenever they change
+            usize mOpenDiagnostic = 0;         // last line opened, initially the first with a script
             std::string mScriptMessageWaiting = "";     // a compile's message held while another dialog is up
             std::string mScriptOpenRefusal = "";        // of the last line clicked in Script errors, held likewise
             // Create prefab's prefab.create, answered once the new prefab loaded; made by the first Create.
@@ -286,7 +273,7 @@ namespace conjure::editor::ui {
                 std::string name = "";
                 std::filesystem::path picked = {};   // empty without a system file picker
                 std::filesystem::path target = {};   // nonempty only for a copy into the project
-                std::string question = "";
+                std::string folder = "";
             };
             script_location mLocate = {};
             std::vector<std::string> mScriptClasses = {};   // Attach script's list, read from script.list as it opens
@@ -302,6 +289,7 @@ namespace conjure::editor::ui {
             bool mEmptyScene = false;
             std::string mDialogProblem = "";
             std::string mMessage = "";
+            std::filesystem::path mMissingRecent = {};
             std::string mPanelToShow = "";              // show_panel(): focused when it next draws
             std::string mPanelToFront = "";             // bring_forward(): its tab selected, the focus left alone
             std::string mTabMenuPanel = "";             // the panel whose tab's context menu is open or opening
@@ -857,7 +845,6 @@ namespace conjure::editor::ui {
             [[nodiscard]] core::result<void> guard_action(editor_context &context, pending_action action);
             [[nodiscard]] static bool ends_engine(pending_kind trigger) noexcept;
             [[nodiscard]] core::result<void> perform(editor_context &context, const pending_action &action);
-            [[nodiscard]] static std::string_view unsaved_prompt_action(pending_kind trigger) noexcept;
 
             // editor_workspace_script_menus.cpp
             void draw_script_items(editor_context &context);

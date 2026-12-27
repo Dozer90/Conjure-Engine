@@ -1193,6 +1193,8 @@ namespace conjure::editor {
         asked.label = std::string(details["label"].as_string());
         asked.reason = std::string(details["reason"].as_string());
         const u64 neededBytes = details["neededBytes"].as_u64();
+        asked.neededBytes = neededBytes;
+        asked.limitBytes = details["limitBytes"].as_u64();
         if (details["limit"].as_string() == "size" && neededBytes <= u64{MAX_UNDO_SIZE_MIB} * MIB) {
             asked.neededSizeMib = (neededBytes + MIB - 1) / MIB;
         }

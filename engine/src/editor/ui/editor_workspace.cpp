@@ -32,6 +32,7 @@
 #include "conjure/editor/ui/panels/widget_gallery_panel.h"
 #include "conjure/editor/user_settings.h"
 
+#include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
 #include "conjure/scene/scene.h"
 
@@ -107,15 +108,7 @@ namespace conjure::editor::ui {
         // its title.
         constexpr std::string_view TRUST_DIALOG_KEY = "trust_project";
         constexpr std::string_view IMPORT_WAIT_KEY = "import_wait";
-        constexpr std::string_view TRUST_DIALOG_TITLE = "Trust this project?";
-
-        /// <summary>
-        /// The least width of the trust question at 100 % UI scale (34 font sizes of 13 px): its sentences wrap at it
-        /// and stay readable. The project's path is never cut: a longer one widens the dialog.
-        /// </summary>
-        constexpr f32 TRUST_DIALOG_WIDTH = 442.0f;
         constexpr std::string_view UNRECORDED_DIALOG_KEY = "unrecorded_change";
-        constexpr std::string_view UNRECORDED_DIALOG_TITLE = "Continue without undo?";
         constexpr std::string_view UNRECORDED_UNASKED_KEY = "unasked";
     }
 
@@ -599,7 +592,7 @@ namespace conjure::editor::ui {
         if (!kit::is_popup_open(TRUST_DIALOG_KEY)) {
             return;
         }
-        kit::modal_dialog dialog(TRUST_DIALOG_KEY, {.title = TRUST_DIALOG_TITLE, .minWidth = TRUST_DIALOG_WIDTH});
+        kit::modal_dialog dialog(TRUST_DIALOG_KEY);
         if (!dialog.open()) {
             return;
         }
@@ -609,30 +602,12 @@ namespace conjure::editor::ui {
             return;
         }
         const std::string path = support::utf8_from_path(*context.trust_prompt());
-        const project_trust *trust = context.trust();
-        const bool remembered = trust != nullptr && !trust->store_file().empty();
-        support::paragraph(
-          "Do you trust the authors of this project?",
-          kit::type_role::BODY,
-          kit::colour_token::STRONG
+        dialog.headline(
+          "Do You Trust This Project?", "It can run any code on your computer.", kit::prompt_sign::WARNING
         );
-        // The folder an answer records, whole: a label is as wide as its text, so a long path widens the dialog
-        // rather than end in an ellipsis.
-        kit::label({.text = path, .role = kit::type_role::MONO, .colour = kit::colour_token::BODY_TEXT});
-        support::paragraph(
-          "Opening a project runs code from its folder with your rights on this computer: its C# scripts, its native "
-          "modules and the build files of both. Trust it only when you know where it came from.",
-          kit::type_role::BODY,
-          kit::colour_token::BODY_TEXT
-        );
-        const std::string_view kept = remembered ?
-          std::string_view("The answer is remembered for this folder, for you, on this computer.") :
-          std::string_view("No trust store is in use: the answer holds until the editor exits.");
-        support::hint_line(kept);
+        dialog.facts({{"", path, true}});
         support::problem_line(mTrustPromptError);
-        // Only a press of the button trusts, never Enter (the row's destructive default): the answer lets the
-        // project's code run. Escape, as Don't open, records nothing.
-        const kit::dialog_buttons row = {.confirm = "Trust and open", .cancel = "Don't open", .destructive = true};
+        const kit::dialog_buttons row = {.confirm = "Trust and Open", .cancel = "Cancel"};
         switch (dialog.buttons(row)) {
             case kit::dialog_choice::CONFIRM:
                 (void) answer_trust_prompt(context, true);
@@ -676,10 +651,7 @@ namespace conjure::editor::ui {
         if (!kit::is_popup_open(UNRECORDED_DIALOG_KEY)) {
             return;
         }
-        kit::modal_dialog dialog(
-          UNRECORDED_DIALOG_KEY,
-          {.title = UNRECORDED_DIALOG_TITLE, .minWidth = TRUST_DIALOG_WIDTH}
-        );
+        kit::modal_dialog dialog(UNRECORDED_DIALOG_KEY);
         if (!dialog.open()) {
             return;
         }
@@ -690,46 +662,49 @@ namespace conjure::editor::ui {
         }
         const unrecorded_request &asked = *context.unrecorded_prompt();
         // The change it is about, whole: a label is as wide as its text, so a long path widens the dialog.
-        kit::label({.text = asked.label, .role = kit::type_role::BODY, .colour = kit::colour_token::STRONG});
-        support::paragraph(
-          std::format("This change is too large to undo. {}", asked.reason),
-          kit::type_role::BODY,
-          kit::colour_token::BODY_TEXT
-        );
-        support::paragraph(
-          "Nothing has been changed yet. If you continue, the change cannot be undone and the undo history is cleared: "
-          "the steps before it can no longer be undone either.",
-          kit::type_role::BODY,
-          kit::colour_token::BODY_TEXT
-        );
-        if (asked.neededSizeMib != 0) {
-            support::hint_line(std::format(
-              "To keep it undoable, cancel and set Size to at least {} MiB in Edit > Preferences > Undo history.",
-              asked.neededSizeMib
-            ));
+        std::string_view action = asked.label;
+        std::string_view name = {};
+        if (const auto quote = action.find(" '"); quote != std::string_view::npos && action.ends_with("'")) {
+            name = action.substr(quote + 2, action.size() - quote - 3);
+            name.remove_prefix(name.find_last_of('/') + 1);
+            action = action.substr(0, quote);
         }
-        if (asked.deletes) {
-            support::hint_line("Deleting something this large always asks.");
-        } else if (kit::checkbox(
-          UNRECORDED_UNASKED_KEY, {.label = "Don't show this again", .checked = mUnrecordedUnasked}
-        )) {
-            mUnrecordedUnasked = !mUnrecordedUnasked;
+        const std::string subject = name.empty() ? asked.label : std::format("{} {}", action, name);
+        const auto title = asked.deletes ? std::format("Permanently {}?", subject) :
+          std::format("{} Without Undo?", subject);
+        dialog.headline(title, "This also clears your undo history.", kit::prompt_sign::WARNING);
+        if (asked.neededBytes != 0) {
+            dialog.facts({
+              {"Needs", core::str::format_bytes(asked.neededBytes)},
+              {"Your limit", core::str::format_bytes(asked.limitBytes)}
+            });
         }
-        if (mUnrecordedUnasked) {
-            support::hint_line(
-              "Changes this large will then run at once and cannot be undone. Deleting something this large still "
-              "asks. Turn the question back on with Edit > Preferences > Warn before changes that can't be undone."
+        if (!asked.neededSizeMib) {
+            support::hint_line(asked.reason);
+        }
+        if (!asked.deletes) {
+            dialog.choice(
+              UNRECORDED_UNASKED_KEY,
+              "Don't ask again",
+              mUnrecordedUnasked,
+              "Changes this large will run without undo. Deleting still asks. Turn the question back on in Preferences."
             );
         }
-        // Only a press of the button goes on, never Enter (the row's destructive default). Escape cancels.
+        const auto confirm = asked.deletes ? std::string("Permanently Delete") :
+          std::format("{} Anyway", action.substr(0, action.find(' ')));
         const kit::dialog_buttons row = {
-          .confirm = "Continue without undo",
+          .confirm = confirm,
+          .alternative = asked.neededSizeMib != 0 ? "Change Limit..." : "",
           .cancel = "Cancel",
           .destructive = true,
+          .alternativeLeft = asked.neededSizeMib != 0,
         };
         const kit::dialog_choice choice = dialog.buttons(row);
-        if (choice == kit::dialog_choice::CANCEL) {
-            // A ticked box is not kept: it would mean "always continue" for somebody who never did.
+        if (choice == kit::dialog_choice::CANCEL || choice == kit::dialog_choice::ALTERNATIVE) {
+            if (choice == kit::dialog_choice::ALTERNATIVE) {
+                open_dialog(context, dialog_kind::UNDO_HISTORY);
+                mUndoSizeField = static_cast<i64>(asked.neededSizeMib);
+            }
             mUnrecordedUnasked = false;
             context.dismiss_unrecorded_prompt();
             dialog.close();
@@ -768,9 +743,7 @@ namespace conjure::editor::ui {
         if (!kit::is_popup_open(IMPORT_WAIT_KEY)) {
             return;
         }
-        // A copy: Cancel drops the action, and its title with it, while the dialog is open.
-        const std::string title(wait.has_value() ? wait->title : std::string_view("Importing assets"));
-        kit::modal_dialog dialog(IMPORT_WAIT_KEY, {.title = title, .minWidth = support::DIALOG_WIDTH});
+        kit::modal_dialog dialog(IMPORT_WAIT_KEY);
         if (!dialog.open()) {
             return;
         }
@@ -779,23 +752,8 @@ namespace conjure::editor::ui {
             dialog.close();
             return;
         }
-        const std::string &large = imports.large_source();
-        std::string text = "The project's new and changed files are imported first.";
-        if (wait->isForClients) {
-            text = "The files are imported. What a connected program asked for before is done first.";
-        } else if (!large.empty()) {
-            text = std::format("Importing {}. The window does not answer until it is done.", large);
-        }
-        support::paragraph(
-          text,
-          kit::type_role::BODY,
-          kit::colour_token::BODY_TEXT
-        );
-        const std::string label = std::format("{} of {}", wait->done, wait->total);
-        kit::progress({
-          .fraction = static_cast<f32>(wait->done) / static_cast<f32>(std::max(wait->total, 1u)),
-          .label = label,
-        });
+        dialog.headline("Importing Assets", imports.large_source());
+        dialog.progress(wait->done, wait->total);
         if (dialog.buttons({.cancel = "Cancel"}) == kit::dialog_choice::CANCEL) {
             imports.cancel_wait();
             dialog.close();
@@ -821,10 +779,7 @@ namespace conjure::editor::ui {
         if (!kit::is_popup_open(SCRIPT_WAIT_KEY)) {
             return;
         }
-        kit::modal_dialog dialog(
-          SCRIPT_WAIT_KEY,
-          {.title = "Compiling scripts before Play", .minWidth = support::DIALOG_WIDTH}
-        );
+        kit::modal_dialog dialog(SCRIPT_WAIT_KEY);
         if (!dialog.open()) {
             return;
         }
@@ -833,12 +788,8 @@ namespace conjure::editor::ui {
             dialog.close();
             return;
         }
-        support::paragraph(
-          *wait == 1 ? std::format("1 script in {}/ is compiled first.", scripts->assets_folder())
-                     : std::format("{} scripts in {}/ are compiled first.", *wait, scripts->assets_folder()),
-          kit::type_role::BODY,
-          kit::colour_token::BODY_TEXT
-        );
+        dialog.headline(std::format("Compiling {} Script{}", *wait, *wait == 1 ? "" : "s"));
+        dialog.progress();
         if (dialog.buttons({.cancel = "Cancel"}) == kit::dialog_choice::CANCEL) {
             scripts->cancel_play();
             dialog.close();

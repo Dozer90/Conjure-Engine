@@ -854,17 +854,15 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK_FALSE(dialog.failed());
         const kit::record_item &question = recorded(export_dialog::REPLACE_DIALOG_KEY);
         CHECK(question.kind == kit::widget_kind::DIALOG);
-        CHECK(record().text_of(question) == "Replace exported game");
-        const std::string held = std::format("There is already an exported game in '{}'.", output.generic_string());
-        const kit::record_item *first = find_text(kit::widget_kind::LABEL, held);
-        REQUIRE(first != nullptr);
-        CHECK(first->text == kit::colour_token::BODY_TEXT);
-        const kit::record_item *second = find_text(kit::widget_kind::LABEL, "Are you sure you wish to replace it?");
-        REQUIRE(second != nullptr);
-        CHECK(second->text == kit::colour_token::BODY_TEXT);
-        const kit::record_item *note = find_text(kit::widget_kind::LABEL, "Only replaced if export is successful.");
-        REQUIRE(note != nullptr);
-        CHECK(note->text == kit::colour_token::MUTED);
+        CHECK(record().text_of(question) == "Replace the Exported Game?");
+        const auto *path = find_text(kit::widget_kind::CONTAINER, output.generic_string());
+        REQUIRE(path != nullptr);
+        CHECK(path->fill == kit::colour_token::SUNKEN);
+        CHECK(path->text == kit::colour_token::STRONG);
+        const auto *line = find_text(kit::widget_kind::LABEL, "The old one stays if the export fails.");
+        REQUIRE(line != nullptr);
+        CHECK(line->text == kit::colour_token::BODY_TEXT);
+        CHECK(recorded("confirm").text == kit::colour_token::ERR);
         CHECK(find_text(kit::widget_kind::BUTTON, "Replace") != nullptr);
         CHECK(find_text(kit::widget_kind::BUTTON, "Cancel") != nullptr);
 

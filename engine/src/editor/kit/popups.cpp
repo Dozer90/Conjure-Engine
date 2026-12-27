@@ -2242,7 +2242,8 @@ namespace conjure::editor::kit {
             usize count = 0;
             detail::for_each_wrapped_line(text, wrap, metrics, role, [&](std::string_view) { ++count; });
             const math::vec2 size(width + indent, height * static_cast<f32>(count));
-            widget_scope scope(key, size, detail::frame_options(supporting ? widget_kind::LABEL : widget_kind::DIALOG));
+            const auto kind = heading ? widget_kind::DIALOG : widget_kind::LABEL;
+            widget_scope scope(key, size, detail::frame_options(kind));
             const colour_token ink = supporting ? colour_token::BODY_TEXT : colour_token::STRONG;
             scope.describe(colour_token::CLEAR, colour_token::CLEAR, ink, role);
             kit.record().append_text(scope.record_index(), text);

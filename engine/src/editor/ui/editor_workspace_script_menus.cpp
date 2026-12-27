@@ -141,46 +141,6 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// The files a move takes, one to a row: as wide as the longest name, and up to MAX_MOVE_ROWS tall. A longer
-        /// list scrolls and shows half of the next row, so one sees that it goes on.
-        /// </summary>
-        void draw_moved_files(std::span<const std::string> files) {
-            const kit::kit_context &kit = kit::require_kit();
-            const kit::token_set &tokens = kit.tokens();
-            const auto row_of = [](std::string_view name) {
-                return kit::tree_row{.name = name, .drops = kit::tree_drop_flags::NONE, .draggable = false};
-            };
-            const kit::dialog_body_span span = kit::dialog_body_span_of(support::DIALOG_WIDTH);
-            const kit::rect widest = {.max = math::vec2(span.most, tokens.px(kit::metric::ROW))};
-            f32 width = span.least;
-            for (const std::string &file : files) {
-                const kit::rect name = kit::arrange_tree_row(row_of(file), widest, kit.metrics(), tokens).name;
-                const f32 text = kit.metrics().measure(kit::type_role::BODY, file).x;
-                const f32 end = kit::view_px(kit::VIEW_ROW_INSET + kit::VIEW_ROW_PADDING, tokens);
-                width = std::max(width, name.min.x + text + end);
-            }
-            const f32 rows = files.size() > MAX_MOVE_ROWS
-              ? static_cast<f32>(MAX_MOVE_ROWS) + 0.5f
-              : static_cast<f32>(files.size());
-            const f32 height = std::floor(tokens.px(kit::metric::ROW) * rows);
-            {
-                kit::tree_view list(
-                  SCRIPT_MOVE_LIST_KEY,
-                  {.rows = files.size(), .size = math::vec2(std::min(std::ceil(width), span.most), height)}
-                );
-                while (list.step()) {
-                    for (usize index = list.first(); index < list.last(); ++index) {
-                        list.row(index, row_of(files[index]));
-                    }
-                }
-            }
-            // A view leaves no space below itself.
-            kit::layout_state below = kit::save_layout_state();
-            below.cursor.y += tokens.px(kit::metric::GAP_ROW);
-            kit::restore_layout_state(below);
-        }
-
-        /// <summary>
         /// 'file' relative to 'folder', when it is absolute and lies inside the folder as spelt (lexically, so a file
         /// the build named through another spelling of the folder does not); empty otherwise.
         /// </summary>
@@ -503,11 +463,9 @@ namespace conjure::editor::ui {
                     show_message(std::format("{} already exists. Nothing was copied.", relative));
                     return;
                 }
-                mLocate.question = std::format(
-                  "{} isn't in the assets folder. Conjure copies it to {} and leaves the original where it is.",
-                  support::utf8_from_path(mLocate.picked.filename()),
-                  relative
-                );
+                mLocate.folder = support::utf8_from_path(mLocate.target.parent_path().lexically_relative(
+                  project.root_directory()
+                ));
             }
         }
 
@@ -571,14 +529,26 @@ namespace conjure::editor::ui {
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         const bool copying = mDialog == dialog_kind::COPY_SCRIPT;
         if (copying) {
-            support::paragraph(mLocate.question, kit::type_role::BODY, kit::colour_token::BODY_TEXT);
-        } else if (mScriptClasses.empty()) {
-            support::hint_line("There are no scripts in this project.");
+            const auto file = support::utf8_from_path(mLocate.picked.filename());
+            const auto folder = context.project() == nullptr ? std::string("assets") :
+              support::utf8_from_path(context.project()->description().assetsRoot);
+            dialog.headline(
+              std::format("Copy {} into the Project?", file),
+              std::format("Only scripts in {} are used.", folder),
+              kit::prompt_sign::NONE,
+              folder
+            );
+            dialog.facts({{"To", mLocate.folder, true}});
         } else {
+            dialog.headline("Which Script Is It?");
+        }
+        if (!copying && mScriptClasses.empty()) {
+            support::hint_line("There are no scripts in this project.");
+        } else if (!copying) {
             const kit::token_set &tokens = kit::require_kit().tokens();
             const usize rows = std::min(mScriptClasses.size(), MAX_MOVE_ROWS);
             const f32 height = tokens.px(kit::metric::ROW) * static_cast<f32>(rows);
-            const f32 width = kit::dialog_body_span_of(support::DIALOG_WIDTH).least;
+            const f32 width = kit::available_width();
             kit::tree_view list("choices", {.rows = mScriptClasses.size(), .size = math::vec2(width, height)});
             if (dialog.appearing()) {
                 list.reveal(mScriptChoice);
@@ -598,7 +568,7 @@ namespace conjure::editor::ui {
             }
         }
         const kit::dialog_choice choice = dialog.buttons({
-          .confirm = copying ? "Copy" : "Locate",
+          .confirm = copying ? "Copy" : "Use This Script",
           .cancel = "Cancel",
           .confirmEnabled = !mScriptClasses.empty(),
         });
@@ -620,7 +590,7 @@ namespace conjure::editor::ui {
         }
         // What an earlier compile left for the dialogs belongs to the build this one replaces.
         mScriptDiagnostics.clear();
-        mScriptErrorsWidth = {};
+        mOpenDiagnostic = 0;
         mScriptErrorsWaiting = false;
         mScriptMessageWaiting.clear();
         mScriptOpenRefusal.clear();
@@ -793,7 +763,7 @@ namespace conjure::editor::ui {
                 entry.isError = diagnostic["severity"].as_string() == "error";
                 mScriptDiagnostics.push_back(std::move(entry));
             }
-            mScriptErrorsWidth = {};
+            mOpenDiagnostic = 0;
             if (script_error_count() > 0) {
                 mScriptErrorsWaiting = true;
                 return;
@@ -846,16 +816,13 @@ namespace conjure::editor::ui {
       kit::modal_dialog &dialog,
       bool appearing
     ) {
-        (void) support::labelled_field(
-          EDITOR_WORKSPACE_SCRIPT_MENUS_NAME_FIELD,
-          "Name",
-          mDialogField,
-          "Mover",
-          kit::type_role::BODY,
-          appearing
-        );
+        dialog.form_row("Name");
+        (void) kit::text_field(EDITOR_WORKSPACE_SCRIPT_MENUS_NAME_FIELD, mDialogField, {
+          .placeholder = "Mover", .role = kit::type_role::BODY,
+          .height = kit::field_height::REGULAR, .takeFocus = appearing
+        });
         mScriptTemplate = std::min(mScriptTemplate, SCRIPT_TEMPLATES.size() - 1);
-        kit::label({.text = "Template", .role = kit::type_role::BODY, .colour = kit::colour_token::MUTED});
+        dialog.form_row("Template");
         const kit::dropdown_props props = {
           .value = SCRIPT_TEMPLATES[mScriptTemplate],
           .look = kit::dropdown_look::FIELD,
@@ -914,12 +881,7 @@ namespace conjure::editor::ui {
         const script_move_offer *offer = context.script_move_prompt();
         const std::string assetsFolder = context.project() == nullptr ? std::string("assets") :
           support::utf8_from_path(context.project()->description().assetsRoot);
-        const script_move_question question =
-          offer == nullptr ? script_move_question{} : ask_script_move(*offer, assetsFolder);
-        kit::modal_dialog dialog(
-          SCRIPT_MOVE_DIALOG_KEY,
-          {.title = question.title, .minWidth = support::DIALOG_WIDTH}
-        );
+        kit::modal_dialog dialog(SCRIPT_MOVE_DIALOG_KEY);
         if (!dialog.open()) {
             return;
         }
@@ -928,11 +890,29 @@ namespace conjure::editor::ui {
             dialog.close();
             return;
         }
-        support::paragraph(question.text, kit::type_role::BODY, kit::colour_token::BODY_TEXT);
-        draw_moved_files(offer->files);
-        support::problem_line(mScriptMoveProblem);
         const bool hasScripts = offer->scripts > 0;
-        switch (dialog.buttons({.confirm = question.confirm, .cancel = "Not now"})) {
+        const bool failed = !mScriptMoveProblem.empty();
+        const std::string count = std::format("{} Script{}", offer->scripts, offer->scripts == 1 ? "" : "s");
+        if (failed) {
+            dialog.headline(
+              hasScripts ? "The Scripts Weren't Moved" : "Game.csproj Wasn't Moved",
+              mScriptMoveProblem,
+              kit::prompt_sign::FAILURE
+            );
+        } else if (hasScripts) {
+            dialog.headline(
+              std::format("Move {} into {}?", count, assetsFolder),
+              std::format("Only scripts in {} are used.", assetsFolder),
+              kit::prompt_sign::NONE,
+              assetsFolder
+            );
+        } else {
+            dialog.headline("Move Game.csproj to the Project Folder?");
+        }
+        const std::string files = offer->files.size() == offer->scripts ? count :
+          std::format("{} Files", offer->files.size());
+        dialog.files(SCRIPT_MOVE_LIST_KEY, offer->files, offer->files.size() > 1 && !failed ? files : "");
+        switch (dialog.buttons({.confirm = failed ? "Try Again" : "Move", .cancel = "Not Now"})) {
             case kit::dialog_choice::CONFIRM: {
                 const core::result<void> moved =
                   support::run_status(context, "project.move_scripts", core::json::document::object());
@@ -957,28 +937,23 @@ namespace conjure::editor::ui {
 
     bool editor_workspace::draw_script_errors_dialog(editor_context &context, kit::modal_dialog &dialog) {
         const usize errors = script_error_count();
-        const usize warnings = mScriptDiagnostics.size() - errors;
-        const std::string summary = std::format("The build found {} error(s) and {} warning(s).", errors, warnings);
-        support::paragraph(summary, kit::type_role::BODY, kit::colour_token::BODY_TEXT);
-        // The console's look (LOG rows: the code in the category column, the location and the message after it, in
-        // the level's colours) without its time column, up to MAX_ERROR_ROWS tall; more rows scroll. It is as wide as
-        // its widest line, at least the body of a dialog at its least width and at most DIALOG_MAX_SHARE of the work
-        // area (a longer line ends in an ellipsis and shows whole in its tooltip): the dialog sizes itself from it, so
-        // it narrows again when a later build's lines are shorter. Never the width available, which is the dialog's
-        // own from the last frame and would hold it at its widest.
-        // The widest line is measured once per build's diagnostics, and again when the font or the scale changes.
-        const kit::kit_context &kit = kit::require_kit();
-        const kit::token_set &tokens = kit.tokens();
-        const f32 cell = kit.metrics().measure(kit::type_role::LOG, "0").x;
-        if (mScriptErrorsWidth.cell != cell || mScriptErrorsWidth.scale != tokens.scale) {
-            mScriptErrorsWidth = script_errors_width{.cell = cell, .scale = tokens.scale};
-            for (const script_diagnostic &diagnostic : mScriptDiagnostics) {
-                const f32 lineWidth = kit::log_line_width(diagnostic.text, false, kit.metrics(), tokens);
-                mScriptErrorsWidth.widest = std::max(mScriptErrorsWidth.widest, lineWidth);
-            }
+        dialog.headline(
+          std::format("{} Error{} in Your Scripts", errors, errors == 1 ? "" : "s"),
+          {},
+          kit::prompt_sign::FAILURE
+        );
+        const auto open = [&](usize index) {
+            mOpenDiagnostic = index;
+            const auto opened = support::run_status(
+              context, "script.open", core::json::object({{"path", mScriptDiagnostics[index].script}})
+            );
+            mScriptOpenRefusal = opened.has_value() ? std::string() : std::string(opened.get_error().message());
+        };
+        while (mOpenDiagnostic < mScriptDiagnostics.size() && mScriptDiagnostics[mOpenDiagnostic].script.empty()) {
+            ++mOpenDiagnostic;
         }
-        const kit::dialog_body_span span = kit::dialog_body_span_of(support::DIALOG_WIDTH);
-        const f32 width = std::clamp(mScriptErrorsWidth.widest, span.least, span.most);
+        const auto &tokens = kit::require_kit().tokens();
+        const f32 width = kit::available_width();
         const usize shownRows = std::min(mScriptDiagnostics.size(), MAX_ERROR_ROWS);
         const f32 height = tokens.px(kit::metric::LOG_ROW) * static_cast<f32>(shownRows);
         const kit::list_view_props props = {
@@ -1000,26 +975,25 @@ namespace conjure::editor::ui {
                       .pressable = !diagnostic.script.empty(),
                     };
                     if (list.line(index, line)) {
-                        const core::result<void> opened = support::run_status(
-                          context,
-                          "script.open",
-                          core::json::object({{"path", diagnostic.script}})
-                        );
-                        // The last click's refusal is said once this dialog is closed: it covers the Console.
-                        mScriptOpenRefusal = opened.has_value() ? std::string() :
-                          std::string(opened.get_error().message());
+                        open(index);
                     }
                 }
             }
         }
-        return dialog.buttons({.confirm = "Close"}) != kit::dialog_choice::NONE;
+        const auto answer = dialog.buttons({
+          .confirm = "Open Script", .cancel = "Close", .confirmEnabled = mOpenDiagnostic < mScriptDiagnostics.size()
+        });
+        if (answer == kit::dialog_choice::CONFIRM && mOpenDiagnostic < mScriptDiagnostics.size()) {
+            open(mOpenDiagnostic);
+        }
+        return answer == kit::dialog_choice::CANCEL;
     }
 
     bool editor_workspace::draw_attach_script_dialog(editor_context &context, kit::modal_dialog &dialog) {
         // An entity without a name goes by its guid's first group, as the Hierarchy shows it.
         const std::string shownName = mDialogEntityName.empty() ? display::short_guid(mDialogEntity) :
           mDialogEntityName;
-        support::hint_line(std::format("Adds the script to '{}'.", shownName));
+        dialog.headline(std::format("Attach a Script to {}", shownName));
         const bool hasClasses = !mScriptClasses.empty();
         if (!hasClasses) {
             // Without a class Attach is disabled, so the only problem is script.list's refusal, which says why the
@@ -1033,7 +1007,6 @@ namespace conjure::editor::ui {
         } else {
             mScriptChoice = std::min(mScriptChoice, mScriptClasses.size() - 1);
             // The class, chosen from the project's in a list under the field, by its full name ("Game.Mover").
-            kit::label({.text = "Script", .role = kit::type_role::BODY, .colour = kit::colour_token::MUTED});
             const kit::dropdown_props props = {
               .value = mScriptClasses[mScriptChoice],
               .look = kit::dropdown_look::FIELD,
@@ -1081,15 +1054,13 @@ namespace conjure::editor::ui {
       kit::modal_dialog &dialog,
       bool appearing
     ) {
+        const std::string name = mDialogEntityName.empty() ? display::short_guid(mDialogEntity) : mDialogEntityName;
+        dialog.headline(std::format("Create a Prefab from {}", name));
+        dialog.form_row("Path");
+        (void) kit::text_field(EDITOR_WORKSPACE_SCRIPT_MENUS_PATH_FIELD, mDialogField, {
+          .role = kit::type_role::MONO, .height = kit::field_height::REGULAR, .takeFocus = appearing
+        });
         support::hint_line("A path under assets://, saved as a .prefab.json file.");
-        (void) support::labelled_field(
-          EDITOR_WORKSPACE_SCRIPT_MENUS_PATH_FIELD,
-          "Path",
-          mDialogField,
-          {},
-          kit::type_role::MONO,
-          appearing
-        );
         support::problem_line(mDialogProblem);
         // While the request waits for its prefab to load, Create waits too; Cancel only closes the dialog (the request
         // still completes, and its success is an ordinary undoable edit).

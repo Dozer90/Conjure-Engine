@@ -1822,7 +1822,14 @@ namespace conjure::editor::support {
                 return command_outcome{};
             }
             const std::shared_ptr<bool> cancel = std::make_shared<bool>(false);
-            context.set_export_cancel_flag(cancel);
+            // An agent can ask to overwrite an empty destination. Only promise the previous game
+            // survives cancellation if one was there when this export started.
+            std::error_code ignored = {};
+            const auto previous = settings.outputDirectory / engine::PROJECT_FILE_NAME;
+            context.set_export_cancel_flag(
+              cancel,
+              settings.replaceEarlierExport && std::filesystem::is_regular_file(core::native_path(previous), ignored)
+            );
             // An export takes as long as it takes: its task answers in every case.
             invocation.reply.exempt_from_timeout();
             context.add_frame_task(

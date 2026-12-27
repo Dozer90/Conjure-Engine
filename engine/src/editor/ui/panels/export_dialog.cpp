@@ -253,26 +253,12 @@ namespace conjure::editor::ui {
         if (asks_to_replace() && !kit::is_popup_open(REPLACE_DIALOG_KEY)) {
             kit::open_popup(REPLACE_DIALOG_KEY);
         }
-        kit::modal_dialog dialog(
-          REPLACE_DIALOG_KEY,
-          {
-            .title = "Replace exported game",
-            .minWidth = support::DIALOG_WIDTH,
-            .note = "Only replaced if export is successful.",
-          }
-        );
+        kit::modal_dialog dialog(REPLACE_DIALOG_KEY);
         if (!dialog.open()) {
             return;
         }
-        // The folder whole: a label is as wide as its text, so a long path widens the dialog rather than end in an
-        // ellipsis.
-        const std::string held = std::format("There is already an exported game in '{}'.", mReplaceFolder);
-        kit::label({.text = held, .role = kit::type_role::BODY, .colour = kit::colour_token::BODY_TEXT});
-        support::paragraph(
-          "Are you sure you wish to replace it?",
-          kit::type_role::BODY,
-          kit::colour_token::BODY_TEXT
-        );
+        dialog.headline("Replace the Exported Game?", "The old one stays if the export fails.");
+        dialog.facts({{"", mReplaceFolder, true}});
         // Destructive: only a press of the button replaces the game. An Enter meant for something else does nothing, or
         // cancels when the keyboard opened the question.
         switch (dialog.buttons({.confirm = "Replace", .cancel = "Cancel", .destructive = true})) {

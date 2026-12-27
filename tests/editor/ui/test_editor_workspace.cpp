@@ -594,6 +594,9 @@ namespace {
         REQUIRE(popup_open(editor, workspace, scope, "unsaved_changes"));
         REQUIRE(popup_open(editor, workspace, scope, "unsaved_changes"));
         CHECK(find_text(kit::widget_kind::LABEL, question) != nullptr);
+        CHECK(find_text(kit::widget_kind::BUTTON, "Save") != nullptr);
+        CHECK(find_text(kit::widget_kind::BUTTON, "Discard") != nullptr);
+        CHECK(find_text(kit::widget_kind::BUTTON, "Cancel") != nullptr);
     }
 
     /// <summary>
@@ -989,6 +992,12 @@ namespace {
         for (int frame = 0; frame < 3; ++frame) {
             REQUIRE(popup_open(editor, workspace, scope, UNRECORDED_DIALOG));
         }
+    }
+
+    [[nodiscard]] bool unasked_checked() {
+        const auto *box = kit::current()->record().find_id(dialog_item(UNRECORDED_DIALOG, "unasked"));
+        REQUIRE(box != nullptr);
+        return box->fill == box->line;
     }
 
     constexpr const char *HISTORY_DIALOG = "undo_history";
@@ -3757,6 +3766,60 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(editor.context().project()->description().name == "other");
     }
 
+    TEST_CASE("editor_workspace - a missing Recent project can leave the list or stay with Escape") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        testing::temp_directory other = {};
+        editor.context().user_settings().recentProjects.push_back(recent_project{other.path(), "Other"});
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        const ImGuiWindow *bar = ImGui::FindWindowByName("##MainMenuBar");
+        REQUIRE(bar != nullptr);
+        ImGui::ActivateItemByID(ImHashStr("File", 0, ImHashStr("##MenuBar", 0, bar->ID)));
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        ImGuiWindow *file = ImGui::FindWindowByName("###Menu_00");
+        REQUIRE(file != nullptr);
+        REQUIRE(file->Active);
+        ImGui::ActivateItemByID(file->GetID("Recent projects"));
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        ImGuiWindow *recent = ImGui::FindWindowByName("###Menu_01");
+        REQUIRE(recent != nullptr);
+        REQUIRE(recent->Active);
+        // Each entry is drawn under its index, keyed "project", the folder in the shortcut column: two projects may
+        // share a name.
+        const u64 index = 0;
+        const ImGuiID entry = ImHashStr("project", 0, ImHashData(&index, sizeof(index), recent->ID));
+        const kit::record_item *item = kit::current()->record().find_id(entry);
+        REQUIRE(item != nullptr);
+        // The folder in the shortcut column with the end that tells projects apart kept (display::elide_path).
+        const std::string_view shown = kit::current()->record().text_of(*item);
+        CHECK(shown.starts_with("Other "));
+        CHECK(shown.ends_with(other.path().filename().generic_string()));
+        ImGui::ActivateItemByID(entry);
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        REQUIRE(popup_open(editor, workspace, scope, "message"));
+        CHECK(find_text(kit::widget_kind::DIALOG, "Other Can't Be Opened") != nullptr);
+        CHECK(label_contains("There is no project in this folder anymore."));
+        CHECK(find_text(kit::widget_kind::BUTTON, "Remove from List") != nullptr);
+        CHECK(find_text(kit::widget_kind::BUTTON, "Close") != nullptr);
+        SUBCASE("Escape") {
+            press_escape(editor, workspace, scope);
+            CHECK(editor.context().user_settings().recentProjects.size() == 1);
+        }
+        SUBCASE("Enter") {
+            press_enter(editor, workspace, scope);
+            CHECK(editor.context().user_settings().recentProjects.empty());
+        }
+        CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
+        CHECK(std::filesystem::is_directory(other.path()));
+    }
+
     TEST_CASE("editor_workspace - Help > About Conjure names the version, the build, the GPU and the AI port") {
         editor_test::headless_editor editor = {};
         editor_workspace workspace = {};
@@ -3769,23 +3832,23 @@ TEST_SUITE("editor/ui/editor_workspace") {
         // The lines the dialog shows, as kit labels in its window.
         const ImGuiWindow *about = dialog_window("about");
         const std::string version = std::format("Conjure {}", engine::engine_release_version_string());
-        const kit::record_item *title = find_text(kit::widget_kind::LABEL, version);
+        const kit::record_item *title = find_text(kit::widget_kind::DIALOG, version);
         REQUIRE(title != nullptr);
         CHECK(title->text == kit::colour_token::STRONG);
         CHECK(about->Rect().Contains(ImVec2(title->bounds.min.x, title->bounds.min.y)));
         CHECK(find_text(
-          kit::widget_kind::LABEL,
-          std::format("Build configuration: {}", CONJURE_CONFIGURATION_NAME)
+          kit::widget_kind::CONTAINER,
+          std::format("Build {}", CONJURE_CONFIGURATION_NAME)
         ) != nullptr);
         bool gpu = false;
         for (const kit::record_item &item : kit::current()->record().items()) {
-            gpu = gpu || kit::current()->record().text_of(item).starts_with("GPU: ");
+            gpu = gpu || kit::current()->record().text_of(item).starts_with("Graphics card ");
         }
         CHECK(gpu);
         // The test editor runs no protocol server.
-        CHECK(find_text(kit::widget_kind::LABEL, "AI protocol: off") != nullptr);
+        CHECK(find_text(kit::widget_kind::CONTAINER, "AI port off") != nullptr);
         // Close (the default button, so Enter too) closes it.
-        click_dialog_button(editor, workspace, scope, "about", "confirm");
+        click_dialog_button(editor, workspace, scope, "about", "cancel");
         CHECK_FALSE(popup_open(editor, workspace, scope, "about"));
     }
 
@@ -4761,7 +4824,23 @@ TEST_SUITE("editor/ui/editor_workspace") {
                 const std::string_view text = record.text_of(item);
                 CAPTURE(text);
                 const std::string_view key = record.key_of(item);
-                if (key == "Create entity") {
+                if (item.kind == kit::widget_kind::DIALOG) {
+                    if (key == "script_errors") {
+                        CHECK(text == "1 Error in Your Scripts");
+                    } else if (key == "about") {
+                        CHECK(text == std::format("Conjure {}", engine::engine_release_version_string()));
+                    } else if (key == "attach_script") {
+                        CHECK(text.starts_with("Attach a Script to "));
+                    } else if (key == "create_prefab") {
+                        CHECK(text.starts_with("Create a Prefab from "));
+                    } else {
+                        constexpr std::array<std::string_view, 9> titles = {
+                            "Open Project", "New Project", "Open a Scene", "Import an Asset", "New Folder",
+                            "New Material", "New Music", "New Sound", "New Script"
+                        };
+                        CHECK(std::find(titles.begin(), titles.end(), text) != titles.end());
+                    }
+                } else if (key == "Create entity") {
                     CHECK(text == "Create Entity");
                 } else if (key == "Delete selection") {
                     CHECK(text == "Delete Selection Del");
@@ -4820,6 +4899,18 @@ TEST_SUITE("editor/ui/editor_workspace") {
             REQUIRE(popup_open(editor, workspace, scope, dialog[2]));
             draw_frame(editor, workspace, scope);
             check_open_menus();
+            const std::string_view key = dialog[2];
+            const std::string_view confirm = key == "open_project" || key == "open_scene" ? "Open" :
+              key == "import_asset" || key == "new_sound" || key == "new_music" ? "Import" :
+              key == "attach_script" ? "Attach" : "Create";
+            if (key != "about") {
+                const auto *action = kit::current()->record().find_id(dialog_item(dialog[2], "confirm"));
+                REQUIRE(action != nullptr);
+                CHECK(kit::current()->record().text_of(*action) == confirm);
+            }
+            const auto *back = kit::current()->record().find_id(dialog_item(dialog[2], "cancel"));
+            REQUIRE(back != nullptr);
+            CHECK(kit::current()->record().text_of(*back) == (key == "about" ? "Close" : "Cancel"));
             press_escape(editor, workspace, scope);
         }
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
@@ -4832,7 +4923,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         click_menu(editor, workspace, scope, "File", "New scene");
         REQUIRE(popup_open(editor, workspace, scope, "unsaved_changes"));
         draw_frame(editor, workspace, scope);
-        CHECK(find_text(kit::widget_kind::DIALOG, "Unsaved changes") != nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, "Save your changes to test?") != nullptr);
         check_open_menus();
         CHECK(checked > 40);
         // The panel whose title was in Title Case.
@@ -5109,8 +5200,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
             editor.pump(1);
             REQUIRE(popup_open(editor, workspace, scope, WAIT_DIALOG));
             REQUIRE(popup_open(editor, workspace, scope, WAIT_DIALOG));
-            CHECK(find_text(kit::widget_kind::DIALOG, "Importing assets before Play") != nullptr);
-            CHECK(find_text(kit::widget_kind::PROGRESS, "2 of 8") != nullptr);
+            CHECK(find_text(kit::widget_kind::DIALOG, "Importing Assets") != nullptr);
+            CHECK(find_text(kit::widget_kind::LABEL, "2 of 8") != nullptr);
+            CHECK(kit::current()->record().count(kit::widget_kind::PROGRESS) >= 1);
             // Shortcuts wait with it: another F5 asks for nothing.
             press_play();
             CHECK(editor.context().play().is_editing());
@@ -5299,8 +5391,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
             CHECK_FALSE(is_open());
             REQUIRE(popup_open(editor, workspace, scope, WAIT_DIALOG));
             REQUIRE(popup_open(editor, workspace, scope, WAIT_DIALOG));
-            CHECK(find_text(kit::widget_kind::DIALOG, "Importing assets before opening the scene") != nullptr);
-            CHECK(find_text(kit::widget_kind::PROGRESS, "0 of 1") != nullptr);
+            CHECK(find_text(kit::widget_kind::DIALOG, "Importing Assets") != nullptr);
+            CHECK(find_text(kit::widget_kind::LABEL, "0 of 1") != nullptr);
+            CHECK(kit::current()->record().count(kit::widget_kind::PROGRESS) >= 1);
             editor.pump(background_imports::NAMED_TICKS);
             CHECK(is_open());
         }
@@ -6140,7 +6233,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
           editor,
           workspace,
           scope,
-          "The scene 'scenes/test.scene.json' has unsaved changes. Do you wish to save before quitting?"
+          "Save your changes to test?"
         );
         CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::CANCEL));
         CHECK_FALSE(editor.application().is_quit_requested());
@@ -6184,7 +6277,10 @@ TEST_SUITE("editor/ui/editor_workspace") {
         );
         REQUIRE(popup_open(editor, workspace, scope, "stop_export"));
         REQUIRE(popup_open(editor, workspace, scope, "stop_export"));
-        CHECK(find_text(kit::widget_kind::LABEL, "An export is running. Stop it?") != nullptr);
+        CHECK(find_text(kit::widget_kind::DIALOG, "Cancel Export?") != nullptr);
+        CHECK(label_contains("You will need to start a new export later."));
+        CHECK(find_text(kit::widget_kind::BUTTON, "Cancel Export") != nullptr);
+        CHECK(find_text(kit::widget_kind::BUTTON, "Keep Going") != nullptr);
         // Closing the window again asks nothing new.
         CHECK(workspace.request_close(editor.context()));
 
@@ -6229,7 +6325,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
               editor,
               workspace,
               scope,
-              "The scene 'scenes/test.scene.json' has unsaved changes. Do you wish to save before quitting?"
+              "Save your changes to test?"
             );
             CHECK_FALSE(editor.application().is_quit_requested());
             // The person may still change their mind, and then the export goes on.
@@ -6338,7 +6434,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
           editor,
           workspace,
           scope,
-          "The scene 'scenes/test.scene.json' has unsaved changes. Do you wish to save before loading the new scene?"
+          "Save your changes to test?"
         );
         CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::CANCEL));
         CHECK(editor.context().scene_path() == editor_test::TEST_SCENE);
@@ -6359,7 +6455,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
           editor,
           workspace,
           scope,
-          "The scene 'scenes/test.scene.json' has unsaved changes. Do you wish to save before creating a new scene?"
+          "Save your changes to test?"
         );
         CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::CANCEL));
         CHECK(editor.context().scene_path() == editor_test::TEST_SCENE);
@@ -6391,8 +6487,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
           editor,
           workspace,
           scope,
-          "The scene 'scenes/test.scene.json' has unsaved changes. Do you wish to save before opening another "
-          "project?"
+          "Save your changes to test?"
         );
         CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::CANCEL));
         CHECK_FALSE(editor.application().has_pending_project_open());
@@ -6418,8 +6513,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
           editor,
           workspace,
           scope,
-          "The scene 'scenes/test.scene.json' has unsaved changes. Do you wish to save before creating a new "
-          "project?"
+          "Save your changes to test?"
         );
         CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::CANCEL));
         CHECK_FALSE(std::filesystem::exists(parent.path() / "Made From UI"));
@@ -6590,7 +6684,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(discard->bounds.max.x < cancel->bounds.min.x);
         CHECK(find_text(
           kit::widget_kind::LABEL,
-          "The scene 'scenes/test.scene.json' has unsaved changes. Do you wish to save before creating a new scene?"
+          "Save your changes to test?"
         ) != nullptr);
         click_dialog_button(editor, workspace, scope, "unsaved_changes", "cancel");
         CHECK_FALSE(workspace.unsaved_prompt_pending());
@@ -6641,7 +6735,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(state != nullptr);
         CHECK(std::string_view(state->TextA.Data, static_cast<usize>(state->TextLen)) == "scenes/Untitled");
         CHECK(state->HasSelection());
-        CHECK(find_text(kit::widget_kind::DIALOG, "Save scene as") != nullptr);
+        CHECK(find_text(kit::widget_kind::DIALOG, "Save Scene As") != nullptr);
+        CHECK(find_text(kit::widget_kind::BUTTON, "Save") != nullptr);
         // Cancel: nothing saved, the dialog gone.
         click_dialog_button(editor, workspace, scope, "save_scene_as", "cancel");
         CHECK_FALSE(workspace.save_as_pending());
@@ -7559,10 +7654,14 @@ TEST_SUITE("editor/ui/editor_workspace") {
         for (int frame = 0; frame < 3; ++frame) {
             REQUIRE(popup_open(editor, workspace, scope, SCRIPT_MOVE_DIALOG));
         }
-        CHECK(label_contains("Conjure only uses scripts in the assets folder. This project has 12 scripts in"));
+        CHECK(find_text(kit::widget_kind::DIALOG, "Move 12 Scripts into assets?") != nullptr);
+        CHECK(label_contains("Only scripts in assets are used."));
+        CHECK(find_text(kit::widget_kind::TREE_ROW, "scripts/Mover00.cs") == nullptr);
+        click_dialog_button(editor, workspace, scope, SCRIPT_MOVE_DIALOG, "files");
+        draw_frame(editor, workspace, scope);
         CHECK(find_text(kit::widget_kind::TREE_ROW, "scripts/Mover00.cs") != nullptr);
         // Ten rows and half of the next, then it scrolls.
-        CHECK(find_text(kit::widget_kind::TREE_ROW, "scripts/Mover10.cs") != nullptr);
+        CHECK(find_text(kit::widget_kind::TREE_ROW, "scripts/Mover04.cs") != nullptr);
         CHECK(find_text(kit::widget_kind::TREE_ROW, "scripts/Mover11.cs") == nullptr);
 
         SUBCASE("Not now leaves them, and the question goes") {
@@ -7854,7 +7953,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
 
         REQUIRE(popup_open(editor, workspace, scope, "script_errors"));
         CHECK(workspace.script_error_count() == 1);
-        CHECK(label_contains("The build found 1 error(s) and 0 warning(s)."));
+        CHECK(find_text(kit::widget_kind::DIALOG, "1 Error in Your Scripts") != nullptr);
         // One LOG row: the file relative to the project with its line and column, then the compiler's message, in the
         // error colour.
         const std::vector<const kit::record_item *> rows = dialog_log_rows("script_errors");
@@ -7866,7 +7965,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(text.find(project) == std::string_view::npos);
         CHECK(rows[0]->text == kit::colours_of(core::log_level::ERR).message);
         // Close closes it; the count stays until the next compile.
-        click_dialog_button(editor, workspace, scope, "script_errors", "confirm");
+        click_dialog_button(editor, workspace, scope, "script_errors", "cancel");
         CHECK_FALSE(popup_open(editor, workspace, scope, "script_errors"));
         CHECK(workspace.script_error_count() == 1);
     }
@@ -7921,6 +8020,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         click_line();
         CHECK(opened == 1);
         CHECK(popup_open(editor, workspace, scope, "script_errors"));
+        CHECK(find_text(kit::widget_kind::BUTTON, "Open Script") != nullptr);
         // A refusal is said once the dialog, which covers the Console, is closed, unless a later click opened the file.
         refuses = true;
         rest();
@@ -7930,6 +8030,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         click_line();
         CHECK(opened == 2);
         click_dialog_button(editor, workspace, scope, "script_errors", "confirm");
+        CHECK(opened == 3);
+        click_dialog_button(editor, workspace, scope, "script_errors", "cancel");
         draw_frame(editor, workspace, scope);
         CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
         click_menu(editor, workspace, scope, "Assets", "Compile scripts");
@@ -7939,7 +8041,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         rest();
         click_line();
         CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
-        click_dialog_button(editor, workspace, scope, "script_errors", "confirm");
+        click_dialog_button(editor, workspace, scope, "script_errors", "cancel");
         draw_frame(editor, workspace, scope);
         CHECK(popup_open(editor, workspace, scope, "message"));
         CHECK(label_contains("The system refused."));
@@ -8029,8 +8131,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         clock.advance(0.5);
         draw_frame(editor, workspace, scope);
         REQUIRE(popup_open(editor, workspace, scope, WAIT_DIALOG));
-        CHECK(find_text(kit::widget_kind::DIALOG, "Compiling scripts before Play") != nullptr);
-        CHECK(label_contains("2 scripts in assets/ are compiled first."));
+        CHECK(find_text(kit::widget_kind::DIALOG, "Compiling 2 Scripts") != nullptr);
+        CHECK(kit::current()->record().count(kit::widget_kind::PROGRESS) >= 1);
         if (!works) {
             pump_answer(editor, workspace, scope);
             CHECK(editor.context().play().is_editing());
@@ -8078,7 +8180,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         clock.advance(0.5);
         draw_frame(editor, workspace, scope);
         REQUIRE(popup_open(editor, workspace, scope, "script_wait"));
-        CHECK(label_contains("2 scripts in content/ are compiled first."));
+        CHECK(find_text(kit::widget_kind::DIALOG, "Compiling 2 Scripts") != nullptr);
         editor.context().scripts()->cancel_play();
         editor.context().scripts()->set_clock(nullptr);
     }
@@ -8179,7 +8281,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(context.script_compile_pending());
         CHECK(context.play().is_editing());
         REQUIRE(popup_open(editor, workspace, scope, "script_errors"));
-        click_dialog_button(editor, workspace, scope, "script_errors", "confirm");
+        click_dialog_button(editor, workspace, scope, "script_errors", "cancel");
         draw_frame(editor, workspace, scope);
         CHECK_FALSE(popup_open(editor, workspace, scope, "script_errors"));
         context.scripts()->set_clock(nullptr);
@@ -8317,7 +8419,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
 
         REQUIRE(popup_open(editor, workspace, scope, "script_errors"));
         CHECK(workspace.script_error_count() == 11);
-        CHECK(label_contains("The build found 11 error(s) and 1 warning(s)."));
+        CHECK(find_text(kit::widget_kind::DIALOG, "11 Errors in Your Scripts") != nullptr);
         const kit::frame_record &record = kit::current()->record();
         const std::vector<const kit::record_item *> rows = dialog_log_rows("script_errors");
         // Twelve diagnostics, ten rows high: the rows past the tenth wait below, for the list to scroll to them.
@@ -8333,7 +8435,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(rows[1]->text == kit::colours_of(core::log_level::WARN).message);
         CHECK(rows[0]->text == kit::colours_of(core::log_level::ERR).message);
         CHECK(rows[0]->bounds.height() == doctest::Approx(uiKit.kit().tokens().px(kit::metric::LOG_ROW)));
-        click_dialog_button(editor, workspace, scope, "script_errors", "confirm");
+        click_dialog_button(editor, workspace, scope, "script_errors", "cancel");
         CHECK_FALSE(popup_open(editor, workspace, scope, "script_errors"));
 
         // The next Compile scripts starts from no errors.
@@ -8379,7 +8481,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
                   core::json::object({{"diagnostics", diagnostics}})
                 );
                 opened = "script_errors";
-                shown = "The build found 1 error(s) and 0 warning(s).";
+                shown = "1 Error in Your Scripts";
                 errors = 1;
             }
             SUBCASE("a failed build without a diagnostic") {
@@ -8452,7 +8554,11 @@ TEST_SUITE("editor/ui/editor_workspace") {
                 return;
             }
             REQUIRE(popup_open(editor, workspace, scope, opened));
-            CHECK(label_contains(shown));
+            if (openedKey == "script_errors") {
+                CHECK(find_text(kit::widget_kind::DIALOG, shown) != nullptr);
+            } else {
+                CHECK(label_contains(shown));
+            }
             press_escape(editor, workspace, scope);
             CHECK_FALSE(popup_open(editor, workspace, scope, opened));
         };
@@ -8496,13 +8602,10 @@ TEST_SUITE("editor/ui/editor_workspace") {
         editor_test::ui_kit uiKit;
         draw_frame(editor, workspace, scope);
         const kit::token_set &tokens = uiKit.kit().tokens();
-        const f32 padding = kit::popup_px(kit::DIALOG_PADDING, tokens) * 2.0f;
-        const f32 leastDialog = kit::popup_px(support::DIALOG_WIDTH, tokens);
-        const f32 mostDialog = std::floor(ImGui::GetMainViewport()->WorkSize.x * kit::DIALOG_MAX_SHARE);
-        const kit::dialog_body_span span = kit::dialog_body_span_of(support::DIALOG_WIDTH);
-        CHECK(span.least == doctest::Approx(leastDialog - padding));
-        CHECK(span.most == doctest::Approx(mostDialog - padding));
-        // The width of the dialog and of its first row once it has settled (its first frame is measured).
+        const f32 promptWidth = kit::popup_px(520.0f, tokens);
+        const f32 rowWidth = promptWidth - kit::popup_px(16.0f, tokens) * 2.0f;
+        const auto span = kit::dialog_body_span_of(support::DIALOG_WIDTH);
+
         const auto settled = [&](usize shownRows = 1) {
             for (int frame = 0; frame < 3; ++frame) {
                 draw_frame(editor, workspace, scope);
@@ -8512,15 +8615,15 @@ TEST_SUITE("editor/ui/editor_workspace") {
             return std::pair<f32, f32>(dialog_window("script_errors")->Size.x, rows[0]->bounds.width());
         };
         const auto close = [&]() {
-            click_dialog_button(editor, workspace, scope, "script_errors", "confirm");
+            click_dialog_button(editor, workspace, scope, "script_errors", "cancel");
             REQUIRE_FALSE(popup_open(editor, workspace, scope, "script_errors"));
         };
 
         // One short error: the dialog at its least width, the list across its body.
         force_script_errors(editor, workspace, scope, parked);
         const auto [shortDialog, shortRow] = settled();
-        CHECK(shortDialog == doctest::Approx(leastDialog));
-        CHECK(shortRow == doctest::Approx(span.least));
+        CHECK(shortDialog == doctest::Approx(promptWidth));
+        CHECK(shortRow == doctest::Approx(rowWidth));
         close();
 
         // A line between: the list as wide as the line (log_line_width), which shows whole, and the dialog around it.
@@ -8530,8 +8633,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(middleWidth < span.most);
         force_script_errors(editor, workspace, scope, parked, {middle});
         const auto [middleDialog, middleRow] = settled();
-        CHECK(middleRow == doctest::Approx(middleWidth));
-        CHECK(middleDialog == doctest::Approx(middleWidth + padding));
+        CHECK(middleRow == doctest::Approx(rowWidth));
+        CHECK(middleDialog == doctest::Approx(promptWidth));
         close();
 
         // A very long message stops at the cap: the dialog DIALOG_MAX_SHARE of the work area wide, the row cut (its
@@ -8539,16 +8642,16 @@ TEST_SUITE("editor/ui/editor_workspace") {
         const std::string longest(1000, 'w');
         force_script_errors(editor, workspace, scope, parked, {longest});
         const auto [longDialog, longRow] = settled();
-        CHECK(longDialog == doctest::Approx(mostDialog));
-        CHECK(longRow == doctest::Approx(span.most));
+        CHECK(longDialog == doctest::Approx(promptWidth));
+        CHECK(longRow == doctest::Approx(rowWidth));
         CHECK(kit::current()->record().text_of(*dialog_log_rows("script_errors")[0]).ends_with(longest));
         close();
 
         // A later build's short error narrows it again.
         force_script_errors(editor, workspace, scope, parked);
         const auto [againDialog, againRow] = settled();
-        CHECK(againDialog == doctest::Approx(leastDialog));
-        CHECK(againRow == doctest::Approx(span.least));
+        CHECK(againDialog == doctest::Approx(promptWidth));
+        CHECK(againRow == doctest::Approx(rowWidth));
         close();
 
         // Of several lines, the widest sets the width wherever it sits: here the eleventh of twelve, past the ten rows
@@ -8561,8 +8664,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(widestWidth < span.most);
         force_script_errors(editor, workspace, scope, parked, several);
         const auto [severalDialog, severalRow] = settled(10);
-        CHECK(severalRow == doctest::Approx(widestWidth));
-        CHECK(severalDialog == doctest::Approx(widestWidth + padding));
+        CHECK(severalRow == doctest::Approx(rowWidth));
+        CHECK(severalDialog == doctest::Approx(promptWidth));
         close();
     }
 #else
@@ -8857,7 +8960,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(menu_item_enabled(editor, workspace, scope, "Entity", "Attach script..."));
         click_menu(editor, workspace, scope, "Entity", "Attach script...");
         REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
-        CHECK(find_text(kit::widget_kind::LABEL, "Adds the script to 'Target'.") != nullptr);
+        CHECK(find_text(kit::widget_kind::DIALOG, "Attach a Script to Target") != nullptr);
         CHECK(find_text(kit::widget_kind::LABEL, NO_SCRIPT_YET) != nullptr);
         CHECK(kit::current()->record().find_id(dialog_item(ATTACH_DIALOG, "script")) == nullptr);
         CHECK_FALSE(dialog_button_enabled(ATTACH_DIALOG, "confirm"));
@@ -9952,12 +10055,12 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(change_large_asset(editor).has_value());
         show_unrecorded_question(editor, workspace, scope);
         const std::string label = editor.context().unrecorded_prompt()->label;
-        const std::string reason = editor.context().unrecorded_prompt()->reason;
-        CHECK(find_text(kit::widget_kind::LABEL, label) != nullptr);
-        CHECK(label_contains(reason));
-        CHECK(label_contains("Nothing has been changed yet."));
-        CHECK(label_contains("set Size to at least 1 MiB in Edit > Preferences > Undo history."));
-        CHECK_FALSE(label_contains("Turn the question back on"));
+        const auto &offer = *editor.context().unrecorded_prompt();
+        CHECK(find_text(kit::widget_kind::DIALOG, label + " Without Undo?") != nullptr);
+        CHECK(label_contains("This also clears your undo history."));
+        CHECK(offer.neededSizeMib == 1);
+        CHECK(find_text(kit::widget_kind::BUTTON, "Change Limit...") != nullptr);
+        CHECK_FALSE(unasked_checked());
 
         // Enter does not go on.
         press_enter(editor, workspace, scope);
@@ -9965,6 +10068,13 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(editor.context().undo().size() == 2);
         REQUIRE(editor.context().unrecorded_prompt().has_value());
 
+        SUBCASE("Change Limit opens Undo History without making the change") {
+            click_dialog_button(editor, workspace, scope, UNRECORDED_DIALOG, "alternative");
+            REQUIRE(popup_open(editor, workspace, scope, HISTORY_DIALOG));
+            CHECK(metallic_of_large_asset(editor) == 0.5);
+            CHECK(editor.context().undo().size() == 2);
+            press_escape(editor, workspace, scope);
+        }
         SUBCASE("Continue without undo") {
             click_dialog_button(editor, workspace, scope, UNRECORDED_DIALOG, "confirm");
             CHECK(metallic_of_large_asset(editor) == 0.75);
@@ -9974,7 +10084,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         }
         SUBCASE("Continue with Don't show this again ticked") {
             click_dialog_item(editor, workspace, scope, dialog_item(UNRECORDED_DIALOG, "unasked"));
-            CHECK(label_contains("Turn the question back on"));
+            CHECK(unasked_checked());
             // Not before the button is pressed.
             CHECK(editor.context().user_settings().warnUnrecorded);
             click_dialog_button(editor, workspace, scope, UNRECORDED_DIALOG, "confirm");
@@ -9996,7 +10106,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
             // The box starts empty the next time.
             CHECK_FALSE(change_large_asset(editor).has_value());
             show_unrecorded_question(editor, workspace, scope);
-            CHECK_FALSE(label_contains("Turn the question back on"));
+            CHECK_FALSE(unasked_checked());
             editor.context().dismiss_unrecorded_prompt();
         }
         SUBCASE("Escape cancels") {
@@ -10248,7 +10358,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
             click_dialog_button(editor, workspace, scope, "unsaved_changes", "cancel");
             draw_frame(editor, workspace, scope);
             show_unrecorded_question(editor, workspace, scope);
-            CHECK(label_contains("Turn the question back on") == isTicked);
+            CHECK(unasked_checked() == isTicked);
             CHECK_FALSE(editor.application().is_quit_requested());
         } else {
             // The window closes without an answer to it.
@@ -10305,7 +10415,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         panel->request_delete(editor.context(), id->to_string(), LARGE_ASSET);
         CHECK(std::filesystem::exists(file));
         show_unrecorded_question(editor, workspace, scope);
-        CHECK(label_contains("Deleting something this large always asks."));
+        CHECK(find_text(kit::widget_kind::BUTTON, "Permanently Delete") != nullptr);
         CHECK(kit::current()->record().find_id(dialog_item(UNRECORDED_DIALOG, "unasked")) == nullptr);
         CHECK(logs.count(core::log_level::WARN) == 0);
         bool stays = true;

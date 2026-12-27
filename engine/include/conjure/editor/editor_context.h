@@ -74,6 +74,8 @@ namespace conjure::editor {
         std::string label = "";             // the change: "Delete 'assets://video/intro.mov'"
         std::string reason = "";            // one sentence: which limit it passes, and by how much
         u64 sceneEdits = 0;                 // scene_edits() of when the question was raised
+        u64 neededBytes = 0;
+        u64 limitBytes = 0;
         u64 neededSizeMib = 0;              // the least size limit that would fit it; 0 when none in the range does
         bool deletes = false;               // it takes a file or an entity away, so the question always comes
     };
@@ -353,6 +355,7 @@ namespace conjure::editor {
             std::weak_ptr<void> mScriptCompileToken = {};   // held by the running script.compile task
             std::weak_ptr<bool> mExportCancel = {};         // held by the running project.export task
             export_status mExportStatus = {};
+            bool mReplacingExport = false;
             std::string mScenePath = "";
             std::string mDotnetExecutable = "dotnet";
             // Where project.export finds the managed SDK it ships (owner decision OWN-INSTALL); set by the constructor.
@@ -1215,8 +1218,16 @@ namespace conjure::editor {
             /// <summary>
             /// Registers the flag the running project.export task owns (see export_cancel_flag).
             /// </summary>
-            void set_export_cancel_flag(const std::shared_ptr<bool> &flag) noexcept {
+            void set_export_cancel_flag(const std::shared_ptr<bool> &flag, bool replacing = false) noexcept {
                 mExportCancel = flag;
+                mReplacingExport = replacing;
+            }
+
+            /// <summary>
+            /// True while the export can replace an earlier game. Used by the cancellation question.
+            /// </summary>
+            [[nodiscard]] bool replacing_export() const noexcept {
+                return !mExportCancel.expired() && mReplacingExport;
             }
 
             /// <summary>

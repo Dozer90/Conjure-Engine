@@ -28,6 +28,7 @@
 #include "conjure/assets/asset_database.h"
 #include "conjure/core/assert.h"
 #include "conjure/core/error.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
@@ -41,6 +42,7 @@
 #include <initializer_list>
 #include <memory>
 #include <optional>
+#include <system_error>
 #include <span>
 #include <string>
 #include <utility>
@@ -83,7 +85,7 @@ namespace conjure::editor::ui {
             std::string_view title = {};
         };
 
-        constexpr dialog_text SAVE_AS_DIALOG = {.key = "save_scene_as", .title = "Save scene as"};
+        constexpr dialog_text SAVE_AS_DIALOG = {.key = "save_scene_as", .title = "Save Scene As"};
 
         /// <summary>
         /// A path typed for a new folder or material: below the Assets panel's open folder, or below the top of
@@ -106,15 +108,15 @@ namespace conjure::editor::ui {
         // (draw_dialogs asserts the count).
         constexpr std::array<dialog_text, 21> DIALOGS = {{
             {},
-            {.key = "open_project", .title = "Open project"},
-            {.key = "new_project", .title = "New project"},
-            {.key = "open_scene", .title = "Open scene"},
-            {.key = "import_asset", .title = "Import asset"},
-            {.key = "new_folder", .title = "New folder"},
-            {.key = "new_material", .title = "New material"},
-            {.key = "new_music", .title = "New music"},
-            {.key = "new_sound", .title = "New sound"},
-            {.key = "new_script", .title = "New script"},
+            {.key = "open_project", .title = "Open Project"},
+            {.key = "new_project", .title = "New Project"},
+            {.key = "open_scene", .title = "Open a Scene"},
+            {.key = "import_asset", .title = "Import an Asset"},
+            {.key = "new_folder", .title = "New Folder"},
+            {.key = "new_material", .title = "New Material"},
+            {.key = "new_music", .title = "New Music"},
+            {.key = "new_sound", .title = "New Sound"},
+            {.key = "new_script", .title = "New Script"},
             {.key = "script_errors", .title = "Script errors"},
             {.key = "attach_script", .title = "Attach script"},
             {.key = "which_script", .title = "Which script?"},
@@ -124,7 +126,7 @@ namespace conjure::editor::ui {
             {.key = "stop_export", .title = "Export running"},
             {.key = "import_settings", .title = "Import settings"},
             {.key = "about", .title = "About Conjure"},
-            {.key = "undo_history", .title = "Undo history"},
+            {.key = "undo_history", .title = "Undo History"},
             {.key = "message", .title = "Conjure"},
         }};
 
@@ -325,13 +327,18 @@ namespace conjure::editor::ui {
         /// its edit (the dialog's first field, as the dialog appears).
         /// </summary>
         void path_field(
+          kit::modal_dialog &dialog,
           std::string_view key,
           std::string_view label,
           std::string &value,
           std::string_view hint,
           bool takeFocus = false
         ) {
-            (void) support::labelled_field(key, label, value, hint, kit::type_role::MONO, takeFocus);
+            dialog.form_row(label);
+            (void) kit::text_field(key, value, {
+              .placeholder = hint, .role = kit::type_role::MONO, .placeholderRole = kit::type_role::BODY,
+              .height = kit::field_height::REGULAR, .takeFocus = takeFocus
+            });
         }
 
         /// <summary>
@@ -359,6 +366,7 @@ namespace conjure::editor::ui {
         /// which chooses one with the system's dialog (kit::path_field). A path chosen there only fills the field.
         /// </summary>
         void system_path_field(
+          kit::modal_dialog &dialog,
           std::string_view key,
           std::string_view label,
           std::string &value,
@@ -367,7 +375,7 @@ namespace conjure::editor::ui {
           bool takeFocus = false,
           const file_type &files = {}
         ) {
-            kit::label({.text = label, .role = kit::type_role::BODY, .colour = kit::colour_token::MUTED});
+            dialog.form_row(label);
             const kit::path_field_props props = {
               .kind = kind,
               .filterName = files.name,
@@ -385,6 +393,7 @@ namespace conjure::editor::ui {
         /// dialog to say so.
         /// </summary>
         kit::edit_result number_row(
+          kit::modal_dialog &dialog,
           std::string_view key,
           std::string_view label,
           i64 &value,
@@ -392,7 +401,7 @@ namespace conjure::editor::ui {
           i64 maximum,
           kit::number_field_props props
         ) {
-            kit::label({.text = label, .role = kit::type_role::BODY, .colour = kit::colour_token::MUTED});
+            dialog.form_row(label);
             props.decimals = 0;
             props.height = kit::field_height::REGULAR;
             if (value < minimum || value > maximum) {
@@ -411,7 +420,7 @@ namespace conjure::editor::ui {
         /// list's widest line from there).
         /// </summary>
         [[nodiscard]] kit::dialog_props dialog_props_of(const dialog_text &text) noexcept {
-            return kit::dialog_props{.title = text.title, .minWidth = support::DIALOG_WIDTH};
+            return {.minWidth = text.key == "script_errors" ? 520.0f : 420.0f, .prompt = true};
         }
     }
 
@@ -763,17 +772,19 @@ namespace conjure::editor::ui {
         if (ends_engine(action.kind) && action.imports == import_step::ASK) {
             std::string question = context.pending_list_question();
             mListsQuestion = !question.empty();
+            std::string files = {};
             if (auto *properties = workspace_properties(*this); properties != nullptr) {
-                if (!mListsQuestion) {
-                    question = properties->close_question(context);
-                } else if (const auto files = properties->waiting_files(context); !files.empty()) {
-                    question += std::format(" Import settings are also waiting for {}.", files);
+                files = properties->waiting_files(context);
+                if (!mListsQuestion && !files.empty()) {
+                    question = std::format("Apply the import settings for {}?", std::exchange(files, {}));
                 }
             }
             if (!question.empty()) {
                 mPending = std::move(action);
                 open_dialog(context, dialog_kind::IMPORT_SETTINGS);
                 mDialogField = std::move(question);
+                // Both at once: the lists are asked about, and the files show below the question.
+                mDialogSecondField = std::move(files);
                 return core::result<void>::success();
             }
         }
@@ -829,24 +840,6 @@ namespace conjure::editor::ui {
     }
 
     editor_workspace::pending_action::pending_action(pending_kind trigger) : kind(trigger) {}
-
-    std::string_view editor_workspace::unsaved_prompt_action(pending_kind trigger) noexcept {
-        // The owner's ruling of 2026-12-10: the question ends with what the person asked for, a lower-case gerund
-        // phrase per trigger. No default and no fallback: a trigger added without its phrase does not compile.
-        switch (trigger) {
-            case pending_kind::OPEN_PROJECT:
-                return "opening another project";
-            case pending_kind::CREATE_PROJECT:
-                return "creating a new project";
-            case pending_kind::OPEN_SCENE:
-                return "loading the new scene";
-            case pending_kind::NEW_SCENE:
-                return "creating a new scene";
-            case pending_kind::QUIT:
-                return "quitting";
-        }
-        CONJURE_UNREACHABLE();
-    }
 
     /*===========================================================================*/
     /*===========================================================================*/
@@ -959,8 +952,9 @@ namespace conjure::editor::ui {
         }
         // True of a pre-filled path that ends in .scene.json and of one typed without it (the real-window run: "is
         // added" was untrue of the first).
+        dialog.headline(SAVE_AS_DIALOG.title);
         support::hint_line(SAVE_AS_HINT);
-        path_field(PATH_FIELD, "Path", mSaveAsPath, {}, dialog.appearing());
+        path_field(dialog, PATH_FIELD, "Path", mSaveAsPath, {}, dialog.appearing());
         support::problem_line(mSaveAsError);
         switch (dialog.buttons({.confirm = "Save", .cancel = "Cancel"})) {
             case kit::dialog_choice::CONFIRM:
@@ -1042,6 +1036,12 @@ namespace conjure::editor::ui {
                     const core::result<void> opened = request_open_project(context, root);
                     if (!opened.has_value()) {
                         show_message(opened.get_error().message());
+                        std::error_code error = {};
+                        if (!std::filesystem::exists(core::native_path(recent[index].root / "project.json"), error) &&
+                            !error) {
+                            mMissingRecent = recent[index].root;
+                            mMessage = name;
+                        }
                     }
                 }
             }
@@ -1386,6 +1386,7 @@ namespace conjure::editor::ui {
     }
 
     void editor_workspace::show_message(std::string message) {
+        mMissingRecent.clear();
         mMessage = std::move(message);
         mDialog = dialog_kind::MESSAGE;
         mDialogOpenRequested = true;
@@ -1441,7 +1442,10 @@ namespace conjure::editor::ui {
             return;
         }
         if (mPending->imports == import_step::ASK) {
-            support::paragraph(mDialogField, kit::type_role::BODY, kit::colour_token::BODY_TEXT);
+            dialog.message(mDialogField);
+            if (!mDialogSecondField.empty()) {
+                dialog.facts({{"Import Settings", mDialogSecondField}});
+            }
             switch (dialog.buttons({.confirm = "Apply", .alternative = "Discard", .cancel = "Cancel"})) {
                 case kit::dialog_choice::CONFIRM:
                     mPending->imports = import_step::SHOW_PROGRESS;
@@ -1459,10 +1463,11 @@ namespace conjure::editor::ui {
         }
         if (mPending->imports == import_step::SHOW_PROGRESS) {
             std::string progress = properties != nullptr ? properties->apply_progress(context) : std::string{};
-            if (mListsQuestion) {
-                progress = "Applying Project Settings... " + progress;
+            if (progress.empty()) {
+                progress = "Applying Project Settings...";
             }
-            support::paragraph(progress, kit::type_role::BODY, kit::colour_token::BODY_TEXT);
+            dialog.headline(progress);
+            dialog.progress();
             mPending->imports = import_step::APPLY;
             return;
         }
@@ -1500,9 +1505,11 @@ namespace conjure::editor::ui {
         bool close = false;
         switch (kind) {
             case dialog_kind::OPEN_PROJECT: {
-                support::hint_line("The project's folder, the one that holds project.json.");
+                dialog.headline(text.title);
                 const std::string_view hint = "full path of the project folder";
-                system_path_field(FOLDER_FIELD, "Folder", mDialogField, hint, kit::path_kind::PICK_FOLDER, appearing);
+                system_path_field(
+                  dialog, FOLDER_FIELD, "Folder", mDialogField, hint, kit::path_kind::PICK_FOLDER, appearing
+                );
                 support::problem_line(mDialogProblem);
                 const kit::dialog_choice choice = dialog.buttons({.confirm = "Open", .cancel = "Cancel"});
                 if (choice == kit::dialog_choice::CONFIRM) {
@@ -1513,10 +1520,16 @@ namespace conjure::editor::ui {
                 break;
             }
             case dialog_kind::NEW_PROJECT: {
-                const kit::type_role body = kit::type_role::BODY;
-                (void) support::labelled_field(NAME_FIELD, "Name", mDialogField, "My Game", body, appearing);
+                dialog.headline(text.title);
+                dialog.form_row("Name");
+                (void) kit::text_field(NAME_FIELD, mDialogField, {
+                  .placeholder = "My Game", .role = kit::type_role::BODY,
+                  .height = kit::field_height::REGULAR, .takeFocus = appearing
+                });
                 const std::string_view hint = "folder to create it in";
-                system_path_field(FOLDER_FIELD, "Folder", mDialogSecondField, hint, kit::path_kind::PICK_FOLDER);
+                system_path_field(
+                  dialog, FOLDER_FIELD, "Location", mDialogSecondField, hint, kit::path_kind::PICK_FOLDER
+                );
                 support::hint_line("The project gets a folder of its own, named after it, inside that folder.");
                 project_flow::choose_scene(mEmptyScene);
                 support::problem_line(mDialogProblem);
@@ -1534,13 +1547,13 @@ namespace conjure::editor::ui {
                 break;
             }
             case dialog_kind::OPEN_SCENE: {
+                dialog.headline(text.title);
                 const bool hasScenes = !mSceneList.empty();
                 if (!hasScenes) {
                     support::hint_line("This project has no scene yet: File > New scene makes one.");
                 } else {
                     mSceneChoice = std::min(mSceneChoice, mSceneList.size() - 1);
                     // The scene to open, chosen from the project's scenes in a list under the field.
-                    kit::label({.text = "Scene", .role = kit::type_role::BODY, .colour = kit::colour_token::MUTED});
                     const kit::dropdown_props props = {
                       .value = without_assets_scheme(mSceneList[mSceneChoice]),
                       .look = kit::dropdown_look::FIELD,
@@ -1576,9 +1589,11 @@ namespace conjure::editor::ui {
             case dialog_kind::IMPORT_ASSET:
             case dialog_kind::IMPORT_MUSIC:
             case dialog_kind::IMPORT_SOUND: {
+                dialog.headline(text.title);
                 const bool audio = kind != dialog_kind::IMPORT_ASSET;
                 const std::string_view fileHint = "file to import (full path, or relative to assets://)";
                 system_path_field(
+                  dialog,
                   FILE_FIELD,
                   "File",
                   mDialogField,
@@ -1591,7 +1606,7 @@ namespace conjure::editor::ui {
                 const std::string openFolder = open_assets_folder(context);
                 const std::string intoHint = openFolder.empty() ? std::string("folder under assets:// (optional)") :
                   std::format("{} (the open folder); / for the top of assets", openFolder);
-                path_field(INTO_FIELD, "Into", mDialogSecondField, intoHint);
+                path_field(dialog, INTO_FIELD, "Location", mDialogSecondField, intoHint);
                 support::problem_line(mDialogProblem);
                 const kit::dialog_choice choice = dialog.buttons({.confirm = "Import", .cancel = "Cancel"});
                 if (choice != kit::dialog_choice::CONFIRM) {
@@ -1635,10 +1650,11 @@ namespace conjure::editor::ui {
             }
             case dialog_kind::CREATE_FOLDER:
             case dialog_kind::CREATE_MATERIAL: {
+                dialog.headline(text.title);
                 const bool folder = kind == dialog_kind::CREATE_FOLDER;
                 const std::string_view hint = folder ? "folder under assets://, such as textures/ui" :
                   "materials/stone.cmat";
-                path_field(PATH_FIELD, "Path", mDialogField, hint, appearing);
+                path_field(dialog, PATH_FIELD, "Path", mDialogField, hint, appearing);
                 const std::string openFolder = open_assets_folder(context);
                 if (!openFolder.empty()) {
                     support::hint_line(
@@ -1664,6 +1680,7 @@ namespace conjure::editor::ui {
                 break;
             }
             case dialog_kind::NEW_SCRIPT:
+                dialog.headline(text.title);
                 close = draw_new_script_dialog(context, dialog, appearing);
                 break;
             case dialog_kind::SCRIPT_ERRORS:
@@ -1689,13 +1706,14 @@ namespace conjure::editor::ui {
                 if (scene.empty()) {
                     scene = context.has_scene() ? context.scene().name() : std::string_view();
                 }
-                // The owner's wording (2026-12-10), ending with what the person asked for.
-                const std::string question = std::format(
-                  "The scene '{}' has unsaved changes. Do you wish to save before {}?",
-                  scene.empty() ? std::string_view("Untitled") : scene,
-                  unsaved_prompt_action(mPending->kind)
-                );
-                support::paragraph(question, kit::type_role::BODY, kit::colour_token::BODY_TEXT);
+                if (scene.ends_with(".scene.json")) {
+                    scene.remove_suffix(std::string_view(".scene.json").size());
+                }
+                const usize slash = scene.find_last_of('/');
+                if (slash != std::string_view::npos) {
+                    scene.remove_prefix(slash + 1);
+                }
+                dialog.message(std::format("Save your changes to {}?", scene.empty() ? "Untitled" : scene));
                 support::problem_line(mDialogProblem);
                 // resolve_unsaved_prompt ends the dialog (mDialog moves on), which closes the popup below; a failed
                 // save keeps it up with the reason.
@@ -1721,13 +1739,12 @@ namespace conjure::editor::ui {
                     (void) resolve_export_question(context, false);
                     break;
                 }
-                support::paragraph(
-                  "An export is running. Stop it?",
-                  kit::type_role::BODY,
-                  kit::colour_token::BODY_TEXT
+                dialog.headline(
+                  "Cancel Export?",
+                  context.replacing_export() ? "Your previously exported game remains unchanged." :
+                    "You will need to start a new export later."
                 );
-                // Destructive: the keyboard starts on Keep going, and Enter alone never stops an export.
-                switch (dialog.buttons({.confirm = "Stop export", .cancel = "Keep going", .destructive = true})) {
+                switch (dialog.buttons({.confirm = "Cancel Export", .cancel = "Keep Going", .destructive = true})) {
                     case kit::dialog_choice::CONFIRM:
                         (void) resolve_export_question(context, true);
                         break;
@@ -1747,24 +1764,39 @@ namespace conjure::editor::ui {
                 const std::string adapter = support::gpu_adapter_name(context);
                 const u16 port = protocol_port(context);
                 const std::string version = std::format("Conjure {}", engine::engine_release_version_string());
-                const std::string build = std::format("Build configuration: {}", CONJURE_CONFIGURATION_NAME);
-                const std::string gpu = std::format("GPU: {}", adapter.empty() ? "none (no renderer)" : adapter);
-                const std::string protocol = port != 0 ? std::format("AI protocol: port {} (127.0.0.1)", port) :
-                  std::string("AI protocol: off");
-                kit::label({.text = version, .role = kit::type_role::BODY, .colour = kit::colour_token::STRONG});
-                kit::label({.text = build});
-                kit::label({.text = gpu});
-                kit::label({.text = protocol});
-                close = dialog.buttons({.confirm = "Close"}) != kit::dialog_choice::NONE;
+                dialog.headline(version);
+                dialog.facts({{"Build", CONJURE_CONFIGURATION_NAME}});
+                dialog.facts({{"Graphics card", adapter.empty() ? "None" : adapter}});
+                dialog.facts({{"AI port", port != 0 ? std::to_string(port) : "off"}});
+                close = dialog.buttons({.cancel = "Close"}) != kit::dialog_choice::NONE;
                 break;
             }
             case dialog_kind::UNDO_HISTORY: {
+                dialog.headline(text.title);
                 close = draw_undo_history(context, dialog);
                 break;
             }
             case dialog_kind::MESSAGE: {
-                support::paragraph(mMessage, kit::type_role::BODY, kit::colour_token::BODY_TEXT);
-                close = dialog.buttons({.confirm = "OK"}) != kit::dialog_choice::NONE;
+                if (mMissingRecent.empty()) {
+                    dialog.message(mMessage);
+                    close = dialog.buttons({.confirm = "Close"}) != kit::dialog_choice::NONE;
+                } else {
+                    dialog.headline(
+                      std::format("{} Can't Be Opened", mMessage),
+                      "There is no project in this folder anymore.",
+                      kit::prompt_sign::FAILURE
+                    );
+                    dialog.facts({{"", support::utf8_from_path(mMissingRecent), true}});
+                    const auto choice = dialog.buttons({.confirm = "Remove from List", .cancel = "Close"});
+                    close = choice != kit::dialog_choice::NONE;
+                    if (choice == kit::dialog_choice::CONFIRM) {
+                        const auto removed = mStartScreen.remove_recent(context, mMissingRecent);
+                        if (!removed) {
+                            show_message(removed.get_error().message());
+                            close = false;
+                        }
+                    }
+                }
                 break;
             }
             case dialog_kind::NONE:
@@ -1795,33 +1827,18 @@ namespace conjure::editor::ui {
         );
         take_edit(
           STEPS_FIELD,
-          number_row(STEPS_FIELD, "Steps", mUndoStepsField, MIN_UNDO_STEPS, MAX_UNDO_STEPS, {.speed = 1.0}),
+          number_row(dialog, STEPS_FIELD, "Steps", mUndoStepsField, MIN_UNDO_STEPS, MAX_UNDO_STEPS, {.speed = 1.0}),
           stepsRange
         );
-        support::hint_line(std::format(
-          "The most changes you can undo, from {} to {}. When the history is full, each new change drops the oldest "
-          "step.",
-          MIN_UNDO_STEPS,
-          MAX_UNDO_STEPS
-        ));
         take_edit(
           SIZE_FIELD,
           number_row(
-            SIZE_FIELD, "Size", mUndoSizeField, MIN_UNDO_SIZE_MIB, MAX_UNDO_SIZE_MIB, {.speed = 16.0, .unit = "MiB"}
+            dialog, SIZE_FIELD, "Size", mUndoSizeField, MIN_UNDO_SIZE_MIB, MAX_UNDO_SIZE_MIB,
+            {.speed = 16.0, .unit = "MiB"}
           ),
           sizeRange
         );
-        support::hint_line(std::format(
-          "The most space the undo history may use, from {} to {} MiB, in memory (at most 256 MiB of it) and on disk "
-          "together. Files over 1 MiB that you replace or delete are kept in the project's .conjure/undo folder while "
-          "the editor runs.",
-          MIN_UNDO_SIZE_MIB,
-          MAX_UNDO_SIZE_MIB
-        ));
-        support::hint_line(
-          "A change that needs more room drops as many of the oldest steps as it takes; one that cannot fit at all "
-          "asks first. A lower limit drops the oldest steps at once."
-        );
+        support::hint_line("Lowering a limit can drop older steps immediately.");
         support::problem_line(mDialogProblem);
         const kit::dialog_choice choice = dialog.buttons({.confirm = "Apply", .cancel = "Cancel"});
         if (choice != kit::dialog_choice::CONFIRM) {
