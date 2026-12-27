@@ -435,7 +435,7 @@ namespace conjure::editor::kit {
         /*===================================================================*/
         // Views (views.h)
 
-        constexpr std::array<prop_desc, 22> TREE_ROW_PROPS = {{
+        constexpr std::array<prop_desc, 23> TREE_ROW_PROPS = {{
             {"name", STRING, "", {}, BOUND, "The row's name."},
             {"icon", ICON, "", {}, BOUND, "A type icon; none when empty."},
             {"badge", STRING, "", {}, BOUND, "Trailing text in the badge's tone."},
@@ -458,6 +458,7 @@ namespace conjure::editor::kit {
             {"draggable", BOOL, "true", {}, FIXED, "False: never picked up."},
             {"iconSpace", BOOL, "false", {}, FIXED, "Without an icon, keeps its column."},
             {"nameDotKey", STRING, "", {}, FIXED, "The key of a status dot after the name; none when empty."},
+            {"payload", STRING, "", {}, BOUND, "What a drag of the row carries to other views; none when empty."},
         }};
 
         constexpr std::array<item_desc, 1> TREE_VIEW_ITEMS = {{
@@ -482,7 +483,7 @@ namespace conjure::editor::kit {
             {"rename", "The rename field's edit (started, changed, committed, cancelled)."},
         }};
 
-        constexpr std::array<prop_desc, 14> GRID_TILE_PROPS = {{
+        constexpr std::array<prop_desc, 15> GRID_TILE_PROPS = {{
             {"caption", STRING, "", {}, BOUND, "The caption under the thumbnail, cut to one line."},
             {"note", STRING, "", {}, BOUND, "The line under the caption in a grid with notes."},
             {"icon", ICON, "", {}, BOUND, "The type icon shown without a thumbnail."},
@@ -497,6 +498,7 @@ namespace conjure::editor::kit {
             {"markColour", COLOUR_TOKEN, "warning", {}, FIXED, "The mark's colour."},
             {"selected", BOOL, "false", {}, TWO_WAY, "The selected look."},
             {"dimmed", BOOL, "false", {}, BOUND, "Drawn dimmed."},
+            {"editing", BOOL, "false", {}, BOUND, "Leaves out the caption, for a field drawn in its place."},
         }};
 
         constexpr std::array<item_desc, 1> GRID_VIEW_ITEMS = {{
@@ -601,11 +603,12 @@ namespace conjure::editor::kit {
             {"resized", "A column's edge dragged."},
         }};
 
-        constexpr std::array<prop_desc, 4> TABLE_ROW_PROPS = {{
+        constexpr std::array<prop_desc, 5> TABLE_ROW_PROPS = {{
             {"selected", BOOL, "false", {}, TWO_WAY, "The selected look."},
             {"payload", STRING, "", {}, BOUND, "What a drag of the row carries."},
             {"dragLabel", STRING, "", {}, BOUND, "Shown at the pointer while the row is carried."},
             {"key", INTEGER, "0", {}, BOUND, "A keyed table's identity of the row."},
+            {"allowOverlap", BOOL, "true", {}, FIXED, "Widgets in its cells take the pointer over the row."},
         }};
 
         constexpr std::array<event_desc, 4> TABLE_ROW_EVENTS = {{
