@@ -102,17 +102,16 @@ namespace conjure::audio {
     [[nodiscard]] CONJURE_API play_params play_params_from(const audio_source &source, group_id group) noexcept;
 
     /// <summary>
-    /// The listener component. The first active one in iteration order drives
+    /// The listener component. The first enabled one in iteration order drives
     /// audio_engine::set_listener.
     /// </summary>
     struct audio_listener {
         f32 gain = 1.0f;                    // 0..2
-        bool active = true;
 
         [[nodiscard]] bool operator==(const audio_listener &other) const noexcept = default;
     };
 
-    static_assert(sizeof(audio_listener) == 8, "audio_listener layout is mirrored by C# AudioListenerData");
+    static_assert(sizeof(audio_listener) == 4, "audio_listener layout is mirrored by C# AudioListenerData");
     static_assert(std::is_trivially_copyable_v<audio_listener>, "components are memcpy relocated");
 
     /// <summary>
@@ -143,4 +142,4 @@ CONJURE_REFLECT_STRUCT(conjure::audio::audio_source, "conjure.audio.audio_source
     CONJURE_FIELD(maxDistance, .min = 0.01), CONJURE_FIELD(rolloff, .min = 0.0, .max = 10.0),
     CONJURE_FIELD_HIDDEN(playbackRequest), CONJURE_FIELD_HIDDEN(isPlaying), CONJURE_FIELD_HIDDEN(handle));
 CONJURE_REFLECT_STRUCT(conjure::audio::audio_listener, "conjure.audio.audio_listener",
-    CONJURE_FIELD(gain, .min = 0.0, .max = 2.0), CONJURE_FIELD(active));
+    CONJURE_FIELD(gain, .min = 0.0, .max = 2.0));

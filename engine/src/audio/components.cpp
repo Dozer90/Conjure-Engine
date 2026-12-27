@@ -12,7 +12,6 @@ using namespace conjure::audio;
 namespace conjure::audio {
 
     static_assert(offsetof(audio_listener, gain) == 0, "audio_listener::gain leads the C# mirror");
-    static_assert(offsetof(audio_listener, active) == 4, "audio_listener::active follows gain");
     static_assert(offsetof(source_handle, voice) == 0, "source_handle::voice leads the opaque mirror");
     static_assert(offsetof(source_handle, clipVersion) == 8, "source_handle::clipVersion follows voice");
     static_assert(offsetof(source_handle, flags) == 12, "source_handle::flags follows clipVersion");

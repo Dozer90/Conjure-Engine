@@ -63,7 +63,7 @@ namespace conjure::editor::help {
     }};
 
     // Component fields and the fields of the structs inside them, by registered type name.
-    inline constexpr std::array<help_entry, 175> FIELD_TEXTS = {{
+    inline constexpr std::array<help_entry, 174> FIELD_TEXTS = {{
         // Scene
         {"conjure.scene.local_transform", "position",
           "Where the entity is, in metres, measured from its parent, or from the centre of the world without one."},
@@ -124,11 +124,8 @@ namespace conjure::editor::help {
         {"conjure.audio.audio_source", "rolloff",
           "How strongly distance makes a spatial sound quieter, from 0 (not at all) to 10. 1 is the usual."},
         {"conjure.audio.audio_listener", "gain",
-          "The volume of everything heard here, from 0 (silent) to 2 (double). 1 changes nothing."},
-        {"conjure.audio.audio_listener", "active",
-          "You hear the game from the first active listener, facing the way it faces. The game skips a listener "
-          "if its component, its object or a parent is off. If the scene has listeners but none qualify, the "
-          "game is silent."},
+          "The volume heard through this listener, from 0 (silent) to 2 (double). You hear the first listener "
+          "that is on, with its object and parents also on. Turning all listeners off silences the game."},
         // Physics
         {"conjure.physics.joint", "other",
           "Paste the partner's identifier, or clear this field to attach to the world."},

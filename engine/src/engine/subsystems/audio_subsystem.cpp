@@ -332,34 +332,28 @@ void audio_subsystem::sync_listener(ecs::system_context &context, bool held, f32
           const std::span<const audio::audio_listener> listeners = chunk.get<const audio::audio_listener>();
           anyHeld = anyHeld || !listeners.empty();
           const bool counts = chunk.is_enabled(listenerId) && !holds_entities_off(chunk, *mServices->components);
-          if (mStats.listenerSeen || !counts) {
+          if (mStats.listenerSeen || !counts || listeners.empty()) {
               return;
           }
           const std::span<const scene::render_world_transform> transforms =
             chunk.get_optional<const scene::render_world_transform>();
-          for (usize row = 0; row < listeners.size(); ++row) {
-              if (!listeners[row].active) {
-                  continue;
-              }
-              const ecs::entity entity = chunk.entities()[row];
-              if (entity != mListenerEntity || transforms.empty()) {
-                  mListenerMotion = {};
-              }
-              mListenerEntity = entity;
-              audio::listener_state state = {};
-              state.gain = listeners[row].gain;
-              if (!transforms.empty()) {
-                  const math::mat4 &matrix = transforms[row].matrix;
-                  mListenerMotion.update(position_of(matrix), delta);
-                  state.position = mListenerMotion.position;
-                  state.velocity = mListenerMotion.velocity;
-                  state.forward = direction_of(matrix, math::vec3(0.0f, 0.0f, -1.0f));
-                  state.up = direction_of(matrix, math::vec3(0.0f, 1.0f, 0.0f));
-              }
-              engine.set_listener(state);
-              mStats.listenerSeen = true;
-              return;
+          const ecs::entity entity = chunk.entities().front();
+          if (entity != mListenerEntity || transforms.empty()) {
+              mListenerMotion = {};
           }
+          mListenerEntity = entity;
+          audio::listener_state state = {};
+          state.gain = listeners.front().gain;
+          if (!transforms.empty()) {
+              const math::mat4 &matrix = transforms.front().matrix;
+              mListenerMotion.update(position_of(matrix), delta);
+              state.position = mListenerMotion.position;
+              state.velocity = mListenerMotion.velocity;
+              state.forward = direction_of(matrix, math::vec3(0.0f, 0.0f, -1.0f));
+              state.up = direction_of(matrix, math::vec3(0.0f, 1.0f, 0.0f));
+          }
+          engine.set_listener(state);
+          mStats.listenerSeen = true;
       });
 
     if (!mStats.listenerSeen && !mListenerEntity.is_null()) {

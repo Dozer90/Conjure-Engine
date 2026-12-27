@@ -124,6 +124,22 @@ std::optional<core::json::document> conjure::scene::detail::migrate_renamed_fiel
             const std::string pointer = std::format("/entities/{}/components/{}", entityIndex, field.component);
             CONJURE_VERIFY(migrated->set_pointer(pointer, updated), "could not migrate '{}'", pointer);
         }
+        // Old listeners stored their switch in the value. Keep an explicit off tag even in a mixed file.
+        constexpr std::string_view LISTENER = "conjure.audio.audio_listener";
+        const core::json::value active = components[LISTENER]["active"];
+        if (active.is_bool()) {
+            if (!migrated.has_value()) {
+                migrated = core::json::document::from_value(archive);
+            }
+            core::json::document listener = core::json::document::from_value(components[LISTENER]);
+            listener.erase("active");
+            const std::string pointer = std::format("/entities/{}/components/{}", entityIndex, LISTENER);
+            CONJURE_VERIFY(migrated->set_pointer(pointer, listener), "could not migrate '{}'", pointer);
+            if (!active.as_bool() && !components.contains("conjure.audio.audio_listener:off")) {
+                CONJURE_VERIFY(migrated->set_pointer(pointer + ":off", core::json::document::object()),
+                  "could not switch off '{}'", pointer);
+            }
+        }
         ++entityIndex;
     }
     return migrated;

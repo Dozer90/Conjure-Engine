@@ -22,7 +22,7 @@ TEST_SUITE("audio/audio") {
         CHECK(listener.gain == doctest::Approx(1.0));
         CHECK(settings.storage == clip_storage_setting::AUTO);
         CHECK(desc.periodFrames == 480);
-        CHECK(listenerComponent.active);
+        CHECK(listenerComponent.gain == doctest::Approx(1.0));
         CHECK(audio_error_name(audio_error::INVALID_CLIP) == "INVALID_CLIP");
     }
 

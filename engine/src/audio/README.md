@@ -22,7 +22,7 @@ dependency `conjure::thirdparty::miniaudio`. The module never includes `ecs`: th
 | `voice.h` | `voice_id` (slot key), `play_params` + `clamp_play_params`, `voice_info` |
 | `mix_groups.h` | `group_id`, `MASTER_GROUP`, `group_desc` (parent by id or by `parentName`), `group_info`, `clamp_group_gain` |
 | `spatialisation.h` | `listener_state`, `attenuation_params`, `spatial_result`, `compute_attenuation`, `compute_pan`, `compute_doppler_ratio`, `compute_spatial`, `clamp_attenuation`, `clamp_listener` |
-| `components.h` | `audio_source` (88 bytes, field order = the C# `AudioSourceData` mirror; `clip` is an `assets::asset_ref<audio_clip>` reflected as `ASSET_REF`), `play_params_from(source, group)`, `source_handle`, `audio_playback_request`, `audio_listener` + reflection of these and of `attenuation_model` |
+| `components.h` | `audio_source` (88 bytes, field order = the C# `AudioSourceData` mirror; `clip` is an `assets::asset_ref<audio_clip>` reflected as `ASSET_REF`), `play_params_from(source, group)`, `source_handle`, `audio_playback_request`, `audio_listener` (4 bytes, gain only, switched by the ECS) + reflection of these and of `attenuation_model` |
 | `audio_device.h` | `mix_callback`, `audio_device_info`, `backend_desc`, `NULL_DEVICE_NAME` |
 | `audio_backend.h` | `audio_backend` interface, `is_backend_compiled`, `create_backend` |
 | `null_backend.h` | `null_voice_stats`, `null_group_stats`, `null_backend_stats`, `null_backend` (`update`, `render_frames`, capture, `virtual_time`) |

@@ -189,12 +189,11 @@ TEST_SUITE("audio/source_listener") {
         engine.release(handle.voice);
     }
 
-    TEST_CASE("source_listener - the listener component gain and active flag map onto listener_state") {
+    TEST_CASE("source_listener - the listener component maps gain onto listener_state by value") {
         testing::log_capture logs = {};
         audio_engine engine(testing::null_settings());
         audio_listener component = {};
         component.gain = 0.5f;
-        component.active = true;
         listener_state listener = {};
         listener.gain = component.gain;
         listener.position = math::vec3(1.0f, 2.0f, 3.0f);
@@ -202,11 +201,8 @@ TEST_SUITE("audio/source_listener") {
         CHECK(engine.listener().gain == doctest::Approx(0.5));
         CHECK(engine.listener().position.y == doctest::Approx(2.0));
 
-        // An inactive listener leaves the engine's listener unchanged.
-        component.active = false;
-        if (component.active) {
-            engine.set_listener(listener_state{});
-        }
+        // The subsystem only submits another state for a listener that is on.
+        component.gain = 1.0f;
         CHECK(engine.listener().gain == doctest::Approx(0.5));
         engine.update(testing::FRAME_SECONDS);
         CHECK(engine.null_backend_instance()->stats().listener.position.x == doctest::Approx(1.0));

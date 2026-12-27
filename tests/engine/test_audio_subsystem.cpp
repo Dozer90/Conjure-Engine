@@ -17,6 +17,8 @@
 #include "conjure/audio/null_backend.h"
 #include "conjure/audio/spatialisation.h"
 #include "conjure/audio/voice.h"
+#include "conjure/core/json/document.h"
+#include "conjure/core/json/writer.h"
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
 #include "conjure/core/string_id.h"
@@ -699,7 +701,8 @@ TEST_SUITE("engine/audio_subsystem") {
         const ecs::entity ears = fixture.add_listener("ears", 0.5f);
         auto &world = *fixture.app.context().world;
         SUBCASE("inactive listener") {
-            CONJURE_REQUIRE_NOT_NULL(world.get<audio::audio_listener>(ears)).active = false;
+            const auto id = world.registry().id_of<audio::audio_listener>();
+            CONJURE_REQUIRE_OK(world.set_component_enabled(ears, id, false));
         }
         SUBCASE("disabled object") {
             CONJURE_REQUIRE_OK(active.set_enabled(ears, false));
@@ -770,13 +773,14 @@ TEST_SUITE("engine/audio_subsystem") {
 
         bool deactivate = false;
         SUBCASE("switch the object") {}
-        SUBCASE("change the listener's active field") {
+        SUBCASE("switch the listener component") {
             deactivate = true;
         }
         const auto toggle = [&](bool enabled) {
             if (deactivate) {
-                auto *listener = fixture.app.context().world->get<audio::audio_listener>(ears);
-                CONJURE_REQUIRE_NOT_NULL(listener).active = enabled;
+                auto &world = *fixture.app.context().world;
+                const auto id = world.registry().id_of<audio::audio_listener>();
+                CONJURE_REQUIRE_OK(world.set_component_enabled(ears, id, enabled));
             } else {
                 CONJURE_REQUIRE_OK(fixture.app.context().scenes->active().set_enabled(ears, enabled));
             }
@@ -1744,7 +1748,46 @@ TEST_SUITE("engine/audio_subsystem") {
         fixture.step(3);
     }
 
-    TEST_CASE("audio_subsystem - a listener whose 'active' is false is no listener that is on") {
+    TEST_CASE("audio_subsystem - old scenes and prefabs migrate Active to the listener switch without changing gain") {
+        audio_fixture fixture = {};
+        const auto &registry = fixture.app.context().world->registry();
+        for (const bool prefab : {true, false}) {
+            for (const bool enabled : {false, true}) {
+                CAPTURE(prefab);
+                CAPTURE(enabled);
+                const auto listener = core::json::object({{"gain", 0.5f}, {"active", enabled}});
+                const auto components = core::json::object({
+                  {"conjure.audio.audio_listener", listener},
+                  {"conjure.scene.guid", core::json::object({{"value", "22222222-0000-4000-8000-000000000001"}})},
+                });
+                const auto entities = core::json::array({core::json::object({{"components", components}})});
+                const auto old = core::json::object({
+                  {"format", prefab ? "conjure.prefab" : "conjure.scene"}, {"version", 1}, {"name", "Ears"},
+                  {"archive", core::json::object({{"entities", entities}})},
+                });
+                core::json::writer out = {};
+                if (prefab) {
+                    const auto read = scene::scene_serializer::parse_prefab(old.root(), registry);
+                    CONJURE_REQUIRE_OK(read);
+                    CONJURE_REQUIRE_OK(scene::scene_serializer::write_prefab(read.value(), out));
+                } else {
+                    const auto read = scene::scene_serializer::parse_document(old.root(), registry);
+                    CONJURE_REQUIRE_OK(read);
+                    CONJURE_REQUIRE_OK(scene::scene_serializer::write_document(read.value(), out));
+                }
+                const auto saved = core::json::document::parse(out.finish());
+                CONJURE_REQUIRE_OK(saved);
+                const auto values = saved.value().root()["archive"]["entities"][0]["components"];
+                const auto ears = values["conjure.audio.audio_listener"];
+                CHECK_FALSE(ears.contains("active"));
+                CHECK(ears["gain"].as_f32() == 0.5f);
+                CHECK(values.contains("conjure.audio.audio_listener:off") == !enabled);
+                CHECK(saved.value().root()["version"].as_i64() == 1);
+            }
+        }
+    }
+
+    TEST_CASE("audio_subsystem - switching the last listener off silences the scene until it returns") {
         log_capture logs = {};
         audio_fixture fixture = {};
         const ecs::entity ears = fixture.add_listener("ears");
@@ -1752,12 +1795,13 @@ TEST_SUITE("engine/audio_subsystem") {
             source.loop = true;
         }));
         REQUIRE(fixture.heard());
-        audio::audio_listener *listener = fixture.app.context().world->get<audio::audio_listener>(ears);
-        REQUIRE(listener != nullptr);
-        listener->active = false;
+        auto &world = *fixture.app.context().world;
+        const auto id = world.registry().id_of<audio::audio_listener>();
+        REQUIRE(world.has_raw(ears, id));
+        CONJURE_REQUIRE_OK(world.set_component_enabled(ears, id, false));
         CHECK_FALSE(fixture.heard());
         CHECK(count_warnings(logs, SILENCE) == 1);
-        listener->active = true;
+        CONJURE_REQUIRE_OK(world.set_component_enabled(ears, id, true));
         CHECK(fixture.heard());
     }
 

@@ -184,14 +184,12 @@ TEST_SUITE("audio/components") {
         CHECK(play_params_from(source, MASTER_GROUP).volume == doctest::Approx(5.0));
     }
 
-    TEST_CASE("audio_listener - trivially copyable, 8 bytes, defaults") {
+    TEST_CASE("audio_listener - trivially copyable, 4 bytes, defaults") {
         CHECK(std::is_trivially_copyable_v<audio_listener>);
-        CHECK(sizeof(audio_listener) == 8);
+        CHECK(sizeof(audio_listener) == 4);
         const audio_listener listener = {};
         CHECK(listener.gain == doctest::Approx(1.0));
-        CHECK(listener.active);
         CHECK(offsetof(audio_listener, gain) == 0);
-        CHECK(offsetof(audio_listener, active) == 4);
     }
 
     TEST_CASE("audio_listener - reflection lists the fields in order with offsetof offsets and ranges") {
@@ -200,16 +198,13 @@ TEST_SUITE("audio/components") {
         CHECK(info.name == "conjure.audio.audio_listener");
         CHECK(info.size == sizeof(audio_listener));
         CHECK(info.isTriviallyCopyable);
-        REQUIRE(info.fields.size() == 2);
+        REQUIRE(info.fields.size() == 1);
         CHECK(info.fields[0].name == "gain");
         CHECK(info.fields[0].kind == field_kind::F32);
         CHECK(info.fields[0].offset == offsetof(audio_listener, gain));
         CHECK(info.fields[0].attributes.min == 0.0);
         CHECK(info.fields[0].attributes.max == 2.0);
         CHECK_FALSE(info.fields[0].attributes.hidden);
-        CHECK(info.fields[1].name == "active");
-        CHECK(info.fields[1].kind == field_kind::BOOL);
-        CHECK(info.fields[1].offset == offsetof(audio_listener, active));
         CHECK(type_id_of<audio_listener>() == type_id::from_name("conjure.audio.audio_listener"));
         CHECK(type_info_of<audio_listener>() != nullptr);
     }
@@ -217,11 +212,10 @@ TEST_SUITE("audio/components") {
     TEST_CASE("audio_listener - JSON round trip through the reflection layer") {
         audio_listener listener = {};
         listener.gain = 0.75f;
-        listener.active = false;
         core::json::writer out = {};
         CONJURE_REQUIRE_OK(to_json(listener, out));
         const std::string text = out.finish();
-        CHECK(text == R"({"gain":0.75,"active":false})");
+        CHECK(text == R"({"gain":0.75})");
 
         const core::result<core::json::document> document = core::json::document::parse(text);
         CONJURE_REQUIRE_OK(document);

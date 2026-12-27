@@ -119,20 +119,23 @@ public struct AudioSourceData : IComponent
     };
 }
 
-// 8 bytes.
+// 4 bytes.
 /// <summary>
-/// An audio listener: the game's sound is heard from its entity. Gain is 0..2. When several listeners are Active, the
-/// first one the engine finds is used.
+/// You hear the game from the first enabled listener. Gain ranges from 0 (silent) to 2 (double volume).
 /// </summary>
 [NativeComponent("conjure.audio.audio_listener")]
 [StructLayout(LayoutKind.Sequential)]
 public struct AudioListenerData : IComponent
 {
     public float Gain;
-    public NativeBool Active;
-    public byte Pad0;
-    public byte Pad1;
-    public byte Pad2;
 
-    public static AudioListenerData Default => new AudioListenerData { Gain = 1.0f, Active = true };
+    /// <summary>Use the listener's component switch to turn it on or off.</summary>
+    [System.Obsolete("Use Entity.SetComponentEnabled<AudioListenerData>.", error: true)]
+    public NativeBool Active
+    {
+        readonly get => throw new System.NotSupportedException("Use Entity.IsComponentEnabled<AudioListenerData>.");
+        set => throw new System.NotSupportedException("Use Entity.SetComponentEnabled<AudioListenerData>.");
+    }
+
+    public static AudioListenerData Default => new AudioListenerData { Gain = 1.0f };
 }

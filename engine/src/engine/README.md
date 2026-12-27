@@ -520,7 +520,7 @@ renderer runs, its `render_frame` verdict is replaced for the next `frames` fram
   keeps its entity. On return, Play on start begins the clip anew. Other sources wait for a fresh request.
   SYNC discards Play requests while off and leaves them out of `requestsHandled`. The object (including
   its parents) and the source component each warn once per off interval, naming the object or giving its
-  index if unnamed. A new scene starts with fresh warnings. The first enabled listener with Active checked
+  index if unnamed. A new scene starts with fresh warnings. The first enabled listener
   on an enabled object with enabled ancestors supplies the pose and gain (#428).
   If listeners exist but none qualify, SYNC sets listener gain to zero before starting sources.
   This mutes every voice, including music and direct one-shots, without pausing playback. During Play
