@@ -628,6 +628,18 @@ TEST_SUITE("editor/overlay_shapes") {
           sink.extent(overlay_mark::COLLIDER),
           math::aabb{math::vec3(-0.5f), math::vec3(3.5f, 0.5f, 0.5f)}
         ));
+
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", wheel}}));
+        require_load_queued(editor, hull);
+        simulation.push_transforms(1.0f / 60.0f);
+        REQUIRE(simulation.body_count() == 1);
+        hulls.begin_frame();
+        recording_sink remaining = {};
+        const auto after = emit_colliders(editor.scene(), hulls, remaining, &simulation);
+        REQUIRE(after.complete);
+        CHECK(after.shapes == 1);
+        CHECK(remaining.count(overlay_mark::COLLIDER) == 12);
+        CHECK(near(remaining.extent(overlay_mark::COLLIDER), math::aabb{math::vec3(-0.5f), math::vec3(0.5f)}));
     }
 
     TEST_CASE("emit_colliders - a child supplies the joint geometry and keeps its own trigger") {
