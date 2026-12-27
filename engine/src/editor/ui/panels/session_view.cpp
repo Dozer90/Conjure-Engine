@@ -51,7 +51,7 @@ namespace conjure::editor::ui {
             }
             if ((first >= '0' && first <= '9') || first == '-' || first == 'n' || first == 't' || first == 'f') {
                 colour = colour_token::WARNING;
-                return std::min(line.size(), line.find_first_of(", ]}", start));
+                return std::min(line.size(), line.find_first_of(", \n]}", start));
             }
             colour = colour_token::BODY_TEXT;
             return start + 1;

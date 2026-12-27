@@ -800,6 +800,47 @@ TEST_SUITE("editor/ui/panels/ai_session_panel") {
         checkBoxes();
     }
 
+    TEST_CASE("ai_session_panel - a closing brace follows the last scalar on its own preview line") {
+        std::string_view request = {};
+        SUBCASE("number") {
+            request = R"({"cmd":"session.ping","id":5})";
+        }
+        SUBCASE("boolean") {
+            request = R"({"cmd":"session.ping","allowUnrecorded":true})";
+        }
+        editor_test::headless_editor editor = {};
+        ai_session_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        panel.send(editor.context(), request);
+        frames(editor, panel, scope, 3);
+        const auto rows = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE_FALSE(rows.empty());
+        ImGui::ActivateItemByID(rows.back().id);
+        frames(editor, panel, scope, 3);
+
+        const auto *sent = record().find("sent");
+        const auto *list = record().find(ai_session_panel::TRANSCRIPT_KEY);
+        REQUIRE(sent != nullptr);
+        REQUIRE(list != nullptr);
+        REQUIRE(record().text_of(*sent).ends_with("}"));
+        const ImGuiWindow *window = nullptr;
+        for (const ImGuiWindow *child : ImGui::GetCurrentContext()->Windows) {
+            if (child->ChildId == list->id && (child->Flags & ImGuiWindowFlags_ChildWindow) != 0) {
+                window = child;
+            }
+        }
+        REQUIRE(window != nullptr);
+        // Only the closing brace has punctuation ink below the last value. Allow for different glyph descenders.
+        const auto &tokens = uiKit.kit().tokens();
+        const auto scalar = editor_test::drawn_in(window, tokens.colour(kit::colour_token::WARNING), sent->bounds);
+        const auto marks = editor_test::drawn_in(window, tokens.colour(kit::colour_token::BODY_TEXT), sent->bounds);
+        REQUIRE_FALSE(scalar.empty());
+        REQUIRE_FALSE(marks.empty());
+        CHECK(marks.max.y > scalar.max.y + 10.0f);
+    }
+
     TEST_CASE("ai_session_panel - running action keeps its open state and copies both full payloads after reply") {
         editor_test::headless_editor editor = {};
         ai_session_panel panel = {};
