@@ -19,6 +19,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <set>
 #include <span>
 #include <utility>
 
@@ -64,6 +65,14 @@ namespace {
             classify(set.mesh->mesh.state(), 2);
         }
         return load;
+    }
+
+    void watch_load(std::set<u64> &waiting, u64 key, part_load load) {
+        if (load == part_load()) {
+            waiting.erase(key);
+        } else {
+            waiting.insert(key);
+        }
     }
 
     [[nodiscard]] shape_build_input available(shape_build_input input, part_load load) noexcept {
@@ -242,8 +251,8 @@ child_collider_plan plan_child_colliders(
     return {};
 }
 
-// No eligible owner. Neither motion nor collider dimensions can change that answer. Remember the
-// parent edges and the active boundaries that can. Use full entity handles, including on a dead end.
+// The same reverse path tracks dormant and joined parts, including scale above the owner.
+// Keep the old parent edges until every affected user has been unlinked.
 void physics_world::state::watch_folder_path(ecs::entity target) {
     if (!folderLinks) {
         ecs::query_desc desc = {};
@@ -254,11 +263,17 @@ void physics_world::state::watch_folder_path(ecs::entity target) {
     auto cursor = target;
     for (usize depth = 0; depth <= MAX_PART_DEPTH && world->is_alive(cursor); ++depth) {
         auto &node = folderPaths[cursor.to_u64()];
-        if (!node.users.insert(target.to_u64()).second) {
+        if (node.users.contains(target.to_u64())) {
             break;
         }
-        const auto *parent = std::as_const(*world).get<scene::parent>(cursor);
+        // A newly joined part may share a path that was dormant when its scale changed.
+        const auto *parent = read<scene::parent>(cursor);
+        const auto *local = read<scene::local_transform>(cursor);
+        const auto *body = read_counting<rigid_body>(cursor);
         node.parent = parent != nullptr ? parent->value : ecs::NULL_ENTITY;
+        node.local = local != nullptr ? local->to_transform() : math::transform();
+        node.motion = body != nullptr ? body->motionType : motion_type::STATIC;
+        node.users.insert(target.to_u64());
         if (node.parent.is_null()) {
             break;
         }
@@ -274,7 +289,7 @@ void physics_world::state::revisit_path(ecs::entity target) {
             return;
         }
         const auto child = *found->second.users.begin();
-        childColliders.try_emplace(child);
+        queue_child(child, childColliders[child]);
         auto cursor = child;
         for (usize depth = 0; depth <= MAX_PART_DEPTH; ++depth) {
             const auto link = folderPaths.find(cursor);
@@ -315,7 +330,73 @@ void physics_world::state::track_child(ecs::entity target, ecs::component_id add
     } else if (!ids.is_collider(added) || !world->has_raw(target, ids.parent)) {
         return;
     }
-    childColliders.try_emplace(target.to_u64());
+    const auto key = target.to_u64();
+    queue_child(key, childColliders[key]);
+}
+
+void physics_world::state::queue_child(u64 key, child_collider &child) {
+    if (!child.dirty) {
+        child.dirty = true;
+        changedChildren.push_back(key);
+    }
+}
+
+// A pull stamps local_transform and rigid_body on every moving owner. Ignore the owner's
+// translation, rotation, and velocity. Its geometry depends on scale and motion type.
+void physics_world::state::check_part_changes(u64 since) {
+    if (!partChanges) {
+        ecs::query_desc desc = {};
+        for (const auto id : {ids.box, ids.sphere, ids.capsule, ids.convex, ids.mesh,
+          ids.material, ids.rigidBody, ids.localTransform}) {
+            desc.changed.set(id);
+        }
+        partChanges.emplace(*world, desc);
+    }
+    auto desc = partChanges->desc();
+    desc.sinceVersion = since;
+    partChanges->reset(desc);
+    partChanges->for_each_chunk([this, since](ecs::chunk_view &chunk) {
+        const bool surface = chunk.column_version(ids.material) > since;
+        const bool collider = chunk.column_version(ids.box) > since || chunk.column_version(ids.sphere) > since
+          || chunk.column_version(ids.capsule) > since || chunk.column_version(ids.convex) > since
+          || chunk.column_version(ids.mesh) > since;
+        const auto poses = chunk.get_optional<const scene::local_transform>();
+        const auto bodies = chunk.get_optional<const rigid_body>();
+        const auto entities = chunk.entities();
+        for (usize i = 0; i < entities.size(); ++i) {
+            const auto found = folderPaths.find(entities[i].to_u64());
+            if (found == folderPaths.end()) {
+                continue;
+            }
+            auto &node = found->second;
+            const bool motion = !bodies.empty() && node.motion != bodies[i].motionType;
+            const bool placement = !poses.empty() && (node.local.scale != poses[i].scale || (bodies.empty()
+              && (poses[i].position != node.local.position || poses[i].rotation != node.local.rotation)));
+            if (!placement && !motion && !collider && !surface) {
+                continue;
+            }
+            if (placement) {
+                node.local = poses[i].to_transform();
+            }
+            if (motion) {
+                node.motion = bodies[i].motionType;
+            }
+            for (const auto key : node.users) {
+                const auto part = childColliders.find(key);
+                if (part != childColliders.end()) {
+                    queue_child(key, part->second);
+                }
+            }
+        }
+    });
+}
+
+void physics_world::state::remove_part(ecs::entity owner, u64 key) {
+    waitingParts.erase(key);
+    const auto entry = compounds.find(owner.to_u64());
+    if (entry != compounds.end() && entry->second.children.erase(key) != 0 && entry->second.children.empty()) {
+        emptyGroups.push_back(entry->first);
+    }
 }
 
 void physics_world::state::change_owner(ecs::entity owner) {
@@ -335,23 +416,36 @@ void physics_world::state::change_owner(ecs::entity owner) {
     }
 }
 
-void physics_world::state::resolve_children(ecs::command_buffer &deferred) {
-    for (auto &entry : compounds) {
-        entry.second.children.clear();
-        if (entry.second.load != part_load()) {
-            const auto target = ecs::entity::from_u64(entry.first);
-            const auto *body = read_counting<rigid_body>(target);
-            if (body != nullptr && load_state(enabled_colliders(*world, target), body->motionType)
-              != entry.second.load) {
-                change_owner(target);
-            }
+void physics_world::state::resolve_children(ecs::command_buffer &deferred, u64 since) {
+    if (!folderPaths.empty() && !childColliders.empty()) {
+        check_part_changes(since);
+    }
+    // Publication does not stamp an ECS column. Poll only omitted or pending assets.
+    for (const auto key : waitingOwners) {
+        const auto target = ecs::entity::from_u64(key);
+        const auto *body = read_counting<rigid_body>(target);
+        if (body != nullptr && load_state(enabled_colliders(*world, target), body->motionType)
+          != compounds.find(key)->second.load) {
+            change_owner(target);
         }
     }
-    // Read the final hierarchy, including plain grouping nodes with an edited parent field.
-    // Sort by full handle, so deferred creation and archetype moves cannot reorder the parts.
-    for (auto it = childColliders.begin(); it != childColliders.end();) {
-        const auto target = ecs::entity::from_u64(it->first);
+    for (const auto key : waitingParts) {
+        auto &child = childColliders.find(key)->second;
+        const auto solids = enabled_colliders(*world, ecs::entity::from_u64(key)).matching(false);
+        if (load_state(solids, child.plan.motion) != child.load) {
+            queue_child(key, child);
+        }
+    }
+    // Process edits in full handle order, independent of their chunk or observer order.
+    std::sort(changedChildren.begin(), changedChildren.end());
+    for (const auto key : changedChildren) {
+        const auto it = childColliders.find(key);
+        if (it == childColliders.end()) {
+            continue;   // Destroyed between the edit and the push.
+        }
+        const auto target = ecs::entity::from_u64(key);
         auto &child = it->second;
+        child.dirty = false;
         const auto previous = child.plan;
         const auto set = enabled_colliders(*world, target);
         const auto plan = plan_child_colliders(*world, target, set);
@@ -365,10 +459,13 @@ void physics_world::state::resolve_children(ecs::command_buffer &deferred) {
             reset_platform(plan.owner);
         }
         if (previous.joined && (!plan.joined || previous.owner != plan.owner)) {
+            remove_part(previous.owner, key);
             change_owner(previous.owner);
         }
         if (plan.joined) {
-            compounds[plan.owner.to_u64()].children.push_back(target);
+            if (!previous.joined || previous.owner != plan.owner) {
+                compounds[plan.owner.to_u64()].children.insert(key);
+            }
             if (previous != plan || child.signature != signature
               || (child.load != part_load() && load_state(solids, plan.motion) != child.load)) {
                 change_owner(plan.owner);
@@ -417,15 +514,19 @@ void physics_world::state::resolve_children(ecs::command_buffer &deferred) {
         }
         child.plan = plan;
         child.signature = signature;
-        if (!set.any() || !world->has_raw(target, ids.parent)) {
-            it = childColliders.erase(it);
-        } else if (plan.owner.is_null()) {
+        if (plan.sensor && child.sensorId.IsInvalid()) {
+            waitingSensors.insert(key);
+        } else if (!plan.sensor) {
+            waitingSensors.erase(key);
+        }
+        if (set.any() && world->has_raw(target, ids.parent)) {
             watch_folder_path(target);
-            it = childColliders.erase(it);
-        } else {
-            ++it;
+        }
+        if (plan.owner.is_null()) {
+            childColliders.erase(it);
         }
     }
+    changedChildren.clear();
 }
 
 shape_build_result physics_world::state::body_shape(const shape_build_input &input, bool creating) {
@@ -452,9 +553,11 @@ shape_build_result physics_world::state::body_shape(const shape_build_input &inp
     // Resolve waiting inputs before building or warning about any piece. Remember failed IDs too,
     // so a later successful publication restores a previously omitted collider.
     group.load = load_state({.convex = input.convex, .mesh = input.mesh}, input.motion);
+    watch_load(waitingOwners, key, group.load);
     bool waiting = group.load.pending != 0;
-    for (const auto entity : group.children) {
-        auto &part = childColliders.find(entity.to_u64())->second;
+    for (const auto childKey : group.children) {
+        const auto entity = ecs::entity::from_u64(childKey);
+        auto &part = childColliders.find(childKey)->second;
         const auto solids = enabled_colliders(*world, entity).matching(false);
         part.sources = {};
         if (solids.convex != nullptr) {
@@ -466,6 +569,7 @@ shape_build_result physics_world::state::body_shape(const shape_build_input &inp
             part.sources.meshVersion = solids.mesh->mesh.version();
         }
         part.load = part.plan.invalid ? part_load() : load_state(solids, input.motion);
+        watch_load(waitingParts, childKey, part.load);
         waiting |= part.load.pending != 0;
     }
     if (creating && waiting) {
@@ -505,8 +609,9 @@ shape_build_result physics_world::state::body_shape(const shape_build_input &inp
         own.shape = result.shape;
         group.pieces.push_back(own);
     }
-    for (const auto entity : group.children) {
-        auto &part = childColliders.find(entity.to_u64())->second;
+    for (const auto childKey : group.children) {
+        const auto entity = ecs::entity::from_u64(childKey);
+        auto &part = childColliders.find(childKey)->second;
         const auto &plan = part.plan;
         if ((plan.unscaled && !part.shearWarning) || (plan.invalid && !part.invalidWarning)) {
             CONJURE_LOG_WARN(
@@ -582,11 +687,13 @@ void physics_world::state::retire_child(
         child.plan = {};
     }
     if (!child.plan.sensor) {
+        waitingSensors.erase(target.to_u64());
         disconnect_sensor(target.to_u64(), child);
     }
     if (!plan.joined) {
         return;
     }
+    remove_part(plan.owner, target.to_u64());
     const auto entry = compounds.find(plan.owner.to_u64());
     auto *row = find_row(plan.owner);
     if (entry == compounds.end() || row == nullptr) {
@@ -664,6 +771,9 @@ void physics_world::state::disconnect_sensor(u64 key, child_collider &child) {
     sensorsByOwner.erase({child.ownerId.GetIndexAndSequenceNumber(), key});
     child.sensorId = {};
     child.ownerId = {};
+    if (child.plan.sensor) {
+        waitingSensors.insert(key);
+    }
 }
 
 void physics_world::state::disconnect_sensors(const body_record &row) {
@@ -684,15 +794,16 @@ void physics_world::state::disconnect_sensors(const body_record &row) {
 
 void physics_world::state::connect_sensors() {
     const auto &locks = physicsSystem->GetBodyLockInterfaceNoLock();
-    for (auto &[key, child] : childColliders) {
-        if (!child.plan.sensor || !child.sensorId.IsInvalid()) {
-            continue;
-        }
+    for (auto it = waitingSensors.begin(); it != waitingSensors.end();) {
+        const auto key = *it;
+        auto &child = childColliders.find(key)->second;
         const auto *sensor = find_row(ecs::entity::from_u64(key));
         const auto *owner = find_row(child.plan.owner);
         if (sensor == nullptr || !sensor->isTrigger || owner == nullptr) {
+            ++it;
             continue;
         }
+        it = waitingSensors.erase(it);
         if (connections == nullptr) {
             connections = jolt::make_jolt_ref<joint_filter>();
         }

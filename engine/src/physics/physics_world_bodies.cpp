@@ -182,7 +182,7 @@ void physics_world::state::install_observers() {
     };
     const ecs::component_id watched[] = {
         ids.rigidBody, ids.box, ids.sphere, ids.capsule, ids.convex, ids.mesh, ids.material,
-        ids.character, ids.parent, ids.jointId, ids.platformId
+        ids.character, ids.parent, ids.jointId, ids.platformId, ids.localTransform
     };
     for (const ecs::component_id id : watched) {
         observers.push_back(world->observe(id, ecs::component_event::ADDED, added));
@@ -227,8 +227,11 @@ void physics_world::state::remove_observers() {
 
 void physics_world::state::on_component_added(ecs::entity target, ecs::component_id id, ecs::command_buffer &deferred) {
     if (!folderPaths.empty() && (id == ids.rigidBody || id == ids.parent || id == ids.character
-      || ids.is_collider(id))) {
+      || id == ids.material || id == ids.localTransform || ids.is_collider(id))) {
         revisit_path(target);
+    }
+    if (id == ids.localTransform) {
+        return;
     }
     track_child(target, id);
     if (id == ids.platformId) {
@@ -307,8 +310,11 @@ void physics_world::state::on_component_removed(
         return;
     }
     if (!folderPaths.empty() && (id == ids.rigidBody || id == ids.parent || id == ids.character
-      || ids.is_collider(id))) {
+      || id == ids.material || id == ids.localTransform || ids.is_collider(id))) {
         revisit_path(target);
+    }
+    if (id == ids.localTransform) {
+        return;
     }
     // Only what is on can go, or be switched off.
     if (id == ids.rigidBody) {
@@ -482,6 +488,7 @@ void physics_world::state::on_entity_destroyed(ecs::entity target, ecs::command_
         childColliders.erase(target.to_u64());
     }
     compounds.erase(target.to_u64());
+    waitingOwners.erase(target.to_u64());
     if (!suspended.empty()) {
         suspended.erase(target);
     }

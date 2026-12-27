@@ -192,14 +192,14 @@ void physics_world::push_transforms(f32 fixedDeltaTime, ecs::command_buffer *def
     if (!s.folderPaths.empty()) {
         s.check_folder_links(since);
     }
-    if (!s.childColliders.empty() || !s.compounds.empty()) {
+    if (!s.changedChildren.empty() || !s.childColliders.empty() || !s.compounds.empty()) {
         if (!s.retiredGroups.empty()) {
             for (const auto owner : s.retiredGroups) {
                 s.change_owner(ecs::entity::from_u64(owner));
             }
             s.retiredGroups.clear();
         }
-        s.resolve_children(buffer);
+        s.resolve_children(buffer, since);
     }
     s.push_collider_changes(since);
     // Rebuilds go before the creations: one that replaces a body (a rigid_body removed so the colliders make
@@ -222,12 +222,18 @@ void physics_world::push_transforms(f32 fixedDeltaTime, ecs::command_buffer *def
     s.push_hierarchy_rows(fixedDeltaTime);
     s.apply_commands(fixedDeltaTime);
     s.settle_ended_moves();
-    if (!s.childColliders.empty()) {
+    if (!s.waitingSensors.empty()) {
         s.connect_sensors();
     }
-    if (!s.compounds.empty()) {
-        std::erase_if(s.compounds, [](const auto &entry) { return entry.second.children.empty(); });
+    // Keep the last group through rebuild so the owner can retain its usable shapes.
+    for (const auto key : s.emptyGroups) {
+        const auto entry = s.compounds.find(key);
+        if (entry != s.compounds.end() && entry->second.children.empty()) {
+            s.waitingOwners.erase(key);
+            s.compounds.erase(entry);
+        }
     }
+    s.emptyGroups.clear();
     if (!s.joints.empty()) {
         s.push_joints();
     }

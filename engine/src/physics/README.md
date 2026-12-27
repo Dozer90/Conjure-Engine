@@ -129,8 +129,11 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   independent body still warn and resolve to solid. For an independent part, add its own rigid body.
   `physics_world_parts.cpp` resolves parent links at push and groups the shapes by owner. The first level
   indexes objects, each with its usual set of shapes. Only parented colliders need the extra records.
-  Without an eligible owner, the collider leaves the assembly pass. It watches the nodes along its
-  path for structural changes and uses a changed-column query for edits to existing parent links.
+  Each node on a part's path names its users. Structural changes and edits to parent links wake
+  those users, including parts without an eligible owner. Other changed columns queue only active
+  candidates. Pulling a rigid body's pose or velocity leaves its parts in place. Scale and motion type
+  still matter. Membership stays in full handle order between pushes. Only pending or omitted asset
+  inputs need polling. Publication events still invalidate loaded geometry by asset ID and version.
   Initial assembly waits for pending loads before building any leaves. A failed or unusable publication
   omits that collider until repair. Valid siblings survive. Each contributor keeps its own built geometry
   until its inputs change, so an animated part need not rebuild a static sibling or repeat its warnings.

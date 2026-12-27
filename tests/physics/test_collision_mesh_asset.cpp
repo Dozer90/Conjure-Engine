@@ -470,6 +470,100 @@ TEST_SUITE("physics/collision_mesh_asset") {
         }
     }
 
+    TEST_CASE("collision_mesh_asset - a quiet grouped mesh follows owner motion type and asset changes") {
+        core::jobs::job_system jobs = {};
+        loaded_mesh initial(box_mesh(math::vec3(0.5f)));
+        const loaded_mesh wide(box_mesh(math::vec3(1.5f)), core::uuid(13, 27));
+        auto settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture f(jobs, settings);
+        const auto owner = f.spawn_box(math::vec3(0.0f), physics::motion_type::STATIC);
+        const auto group = f.create_at(math::vec3(1.0f, 0.0f, 0.0f));
+        const auto part = f.create_at(math::vec3(2.0f, 0.0f, 0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(group, scene::parent{owner}));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(part, scene::parent{group}));
+        physics::mesh_collider mesh = {};
+        mesh.mesh = initial.ref();
+        CONJURE_REQUIRE_OK(f.world.add<physics::mesh_collider>(part, mesh));
+        const auto hit = [&](f32 x) {
+            const math::ray ray = {math::vec3(x, 5.0f, 0.0f), math::vec3(0.0f, -1.0f, 0.0f)};
+            const auto result = f.physics.raycast(ray, 10.0f);
+            return result ? result->entity : ecs::NULL_ENTITY;
+        };
+        f.run_steps(4);
+        REQUIRE(hit(3.0f) == owner);
+        REQUIRE(hit(4.0f).is_null());
+        SUBCASE("dynamic owners omit concave parts") {
+            testing::log_capture logs = {};
+            f.world.get<physics::rigid_body>(owner)->motionType = physics::motion_type::DYNAMIC;
+            f.run_step();
+            CHECK(hit(3.0f).is_null());
+            CHECK(logs.contains("UNSUPPORTED_SHAPE_FOR_MOTION"));
+        }
+        SUBCASE("withdraw and republish the slot without editing the collider") {
+            initial.handle.reset();
+            REQUIRE(initial.manager->collect() == 1);
+            REQUIRE(mesh.mesh.get() == nullptr);
+            f.physics.on_asset_reloaded(initial.id, mesh.mesh.version());
+            f.run_steps(4);
+            CHECK(hit(3.0f).is_null());
+            REQUIRE(hit(0.0f) == owner);
+            assets::cooked_blob_header header = {};
+            header.type = assets::asset_type_traits<physics::collision_mesh_asset>::id();
+            header.typeVersion = 1;
+            header.importerVersion = 1;
+            header.id = initial.id;
+            initial.source->add(assets::make_cooked_blob(header, {}, wide.ref().get()->to_payload()));
+            const auto loaded = initial.manager->load_blocking(initial.id);
+            CONJURE_REQUIRE_OK(loaded);
+            REQUIRE(mesh.mesh.get() != nullptr);
+            f.physics.on_asset_reloaded(initial.id, mesh.mesh.version());
+            f.run_step();
+            CHECK(hit(4.0f) == owner);
+        }
+        SUBCASE("replace the loaded asset") {
+            f.world.get<physics::mesh_collider>(part)->mesh = wide.ref();
+            f.run_step();
+            CHECK(hit(4.0f) == owner);
+        }
+        CHECK(hit(0.0f) == owner);
+    }
+
+    TEST_CASE("collision_mesh_asset - a queued hull can fail after a quiet push without an ECS write") {
+        core::jobs::job_system jobs = {};
+        assets::asset_slot slot = {};
+        slot.id = core::uuid(13, 27);
+        slot.state.store(assets::asset_state::QUEUED);
+        auto settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture f(jobs, settings);
+        const auto owner = f.spawn_box(math::vec3(0.0f));
+        const auto group = f.create_at(math::vec3(1.0f, 0.0f, 0.0f));
+        const auto part = f.create_at(math::vec3(2.0f, 0.0f, 0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(group, scene::parent{owner}));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(part, scene::parent{group}));
+        CONJURE_REQUIRE_OK(f.world.add<physics::box_collider>(part));
+        f.run_steps(4);
+        REQUIRE(f.physics.has_body(owner));
+        auto target = owner;
+        SUBCASE("owner hull") {}
+        SUBCASE("part hull") {
+            target = part;
+        }
+        physics::convex_collider hull = {};
+        hull.mesh = assets::asset_ref<physics::collision_mesh_asset>(slot.id, &slot);
+        CONJURE_REQUIRE_OK(f.world.add<physics::convex_collider>(target, hull));
+        testing::log_capture logs = {};
+        f.run_steps(4);
+        REQUIRE(logs.count(core::log_level::WARN) == 0);
+        slot.state.store(assets::asset_state::FAILED);
+        f.run_steps(4);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.contains("skipped unavailable collision asset"));
+        CHECK(f.physics.has_body(owner));
+        CHECK_FALSE(f.physics.has_body(part));
+    }
+
     TEST_CASE("collision_mesh_asset - a waiting child defers every leaf and its warnings") {
         core::jobs::job_system jobs = {};
         const loaded_mesh loaded(box_mesh(math::vec3(0.5f)));

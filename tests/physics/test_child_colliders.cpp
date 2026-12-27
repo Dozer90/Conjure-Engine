@@ -278,6 +278,164 @@ TEST_SUITE("physics/child_colliders") {
         CHECK(owner_at(f, 0.0f) == owner);
     }
 
+    TEST_CASE("child colliders - a quiet group notices edits at the part, group, and owner") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto owner = f.spawn_box(math::vec3(0.0f), physics::motion_type::STATIC);
+        const auto next = f.spawn_box(math::vec3(10.0f, 0.0f, 0.0f), physics::motion_type::STATIC);
+        const auto group = f.create_at(math::vec3(1.0f, 0.0f, 0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(group, scene::parent{owner}));
+        const auto part = add_part(f, group, 2.0f);
+        f.run_steps(4);
+        REQUIRE(owner_at(f, 3.0f) == owner);
+        REQUIRE_FALSE(f.physics.has_body(part));
+
+        SUBCASE("edit the box") {
+            f.world.get<physics::box_collider>(part)->offset.x = 1.0f;
+            f.run_step();
+            CHECK(owner_at(f, 4.0f) == owner);
+        }
+        SUBCASE("move the part") {
+            f.world.get<scene::local_transform>(part)->position.x = 4.0f;
+            f.run_step();
+            CHECK(owner_at(f, 5.0f) == owner);
+        }
+        SUBCASE("turn the group") {
+            f.world.get<scene::local_transform>(group)->rotation = math::quat(0.0f, 0.0f, 1.0f, 0.0f);
+            f.run_step();
+            CHECK(owner_at(f, -1.0f) == owner);
+        }
+        SUBCASE("remove the group transform") {
+            CONJURE_REQUIRE_OK(f.world.remove<scene::local_transform>(group));
+            f.run_step();
+            CHECK(owner_at(f, 2.0f) == owner);
+        }
+        SUBCASE("reparent the part") {
+            f.world.get<scene::parent>(part)->value = next;
+            f.run_step();
+            CHECK(owner_at(f, 12.0f) == next);
+        }
+        SUBCASE("reparent the group and then edit its former owner") {
+            f.world.get<scene::parent>(group)->value = next;
+            f.run_step();
+            REQUIRE(owner_at(f, 13.0f) == next);
+            f.run_steps(3);
+            CONJURE_REQUIRE_OK(f.world.destroy_entity(owner));
+            f.world.get<scene::local_transform>(next)->scale = math::vec3(2.0f);
+            f.run_step();
+            CHECK(owner_at(f, 16.0f) == next);
+            CHECK_FALSE(above(f, 13.0f));
+        }
+        SUBCASE("scale the owner") {
+            f.world.get<scene::local_transform>(owner)->scale = math::vec3(2.0f);
+            f.run_step();
+            CHECK(owner_at(f, 6.0f) == owner);
+        }
+        SUBCASE("make the owner a trigger") {
+            f.world.get<physics::box_collider>(owner)->isTrigger = true;
+            f.run_step();
+            CHECK(owner_at(f, 3.0f) == part);
+            return;
+        }
+        CHECK_FALSE(above(f, 3.0f));
+        CONJURE_CHECK_OK(f.physics.validate());
+    }
+
+    TEST_CASE("child colliders - a newly joined group samples its formerly dormant owner's current scale") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto root = f.create_at(math::vec3(0.0f));
+        const auto owner = f.spawn_box(math::vec3(0.0f), physics::motion_type::STATIC);
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(owner, scene::parent{root}));
+        f.run_steps(4);
+        f.world.get<scene::local_transform>(root)->scale = math::vec3(2.0f);
+        f.run_steps(4);
+        const auto group = f.create_at(math::vec3(1.0f, 0.0f, 0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(group, scene::parent{owner}));
+        const auto part = add_part(f, group, 2.0f);
+        f.run_steps(4);
+        REQUIRE(owner_at(f, 6.0f) == owner);
+        REQUIRE_FALSE(f.physics.has_body(part));
+        f.world.get<scene::local_transform>(root)->scale = math::vec3(1.0f);
+        f.run_step();
+        CHECK(owner_at(f, 3.0f) == owner);
+        CHECK_FALSE(above(f, 6.0f));
+    }
+
+    TEST_CASE("child colliders - a quiet group notices switches and a nearer body") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto owner = f.spawn_box(math::vec3(0.0f), physics::motion_type::STATIC);
+        const auto group = f.create_at(math::vec3(1.0f, 0.0f, 0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(group, scene::parent{owner}));
+        const auto part = add_part(f, group, 2.0f);
+        f.run_steps(4);
+        REQUIRE(owner_at(f, 3.0f) == owner);
+        SUBCASE("switch the part") {
+            CONJURE_REQUIRE_OK(f.world.add<scene::disabled>(part));
+            f.run_steps(3);
+            CHECK_FALSE(above(f, 3.0f));
+            CONJURE_REQUIRE_OK(f.world.remove<scene::disabled>(part));
+        }
+        SUBCASE("switch the group") {
+            CONJURE_REQUIRE_OK(f.world.add<scene::disabled>(group));
+            f.run_steps(3);
+            CHECK_FALSE(above(f, 3.0f));
+            CONJURE_REQUIRE_OK(f.world.remove<scene::disabled>(group));
+        }
+        SUBCASE("switch the collider") {
+            const auto id = f.registry.id_of<physics::box_collider>();
+            CONJURE_REQUIRE_OK(f.world.set_component_enabled(part, id, false));
+            f.run_steps(3);
+            CHECK_FALSE(above(f, 3.0f));
+            CONJURE_REQUIRE_OK(f.world.set_component_enabled(part, id, true));
+        }
+        SUBCASE("switch the owner body") {
+            const auto id = f.registry.id_of<physics::rigid_body>();
+            CONJURE_REQUIRE_OK(f.world.set_component_enabled(owner, id, false));
+            f.run_steps(3);
+            CHECK(owner_at(f, 3.0f) == part);
+            CONJURE_REQUIRE_OK(f.world.set_component_enabled(owner, id, true));
+        }
+        SUBCASE("give the group its own body and remove it again") {
+            physics::rigid_body body = {};
+            body.motionType = physics::motion_type::STATIC;
+            CONJURE_REQUIRE_OK(f.world.add<physics::rigid_body>(group, body));
+            f.run_steps(3);
+            CHECK(owner_at(f, 3.0f) == group);
+            CONJURE_REQUIRE_OK(f.world.remove<physics::rigid_body>(group));
+        }
+        f.run_step();
+        CHECK(owner_at(f, 3.0f) == owner);
+        CHECK_FALSE(f.physics.has_body(part));
+        CONJURE_CHECK_OK(f.physics.validate());
+    }
+
+    TEST_CASE("child colliders - a quiet group notices surface edits on either endpoint") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto owner = f.spawn_box(math::vec3(0.0f));
+        const auto group = f.create_at(math::vec3(0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(group, scene::parent{owner}));
+        const auto part = add_part(f, group, 2.0f);
+        physics::physics_material ice = {};
+        ice.friction = 0.0f;
+        CONJURE_REQUIRE_OK(f.world.add<physics::physics_material>(owner, ice));
+        CONJURE_REQUIRE_OK(f.world.add<physics::physics_material>(part, ice));
+        testing::log_capture logs = {};
+        f.run_steps(4);
+        REQUIRE(logs.count(core::log_level::WARN) == 0);
+        f.world.get<physics::physics_material>(part)->friction = 1.0f;
+        f.run_steps(3);
+        CHECK(logs.contains("uses the physics material"));
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        f.world.get<physics::physics_material>(owner)->friction = 1.0f;
+        f.run_steps(3);
+        f.world.get<physics::physics_material>(owner)->friction = 0.0f;
+        f.run_steps(3);
+        CHECK(logs.count(core::log_level::WARN) == 2);
+    }
+
     TEST_CASE("child colliders - owner scale and layer apply once through a grouping node") {
         core::jobs::job_system jobs = {};
         auto settings = still_world();

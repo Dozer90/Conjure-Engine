@@ -325,12 +325,15 @@ namespace conjure::physics {
         bool surfaceWarning = false;
         bool shearWarning = false;
         bool invalidWarning = false;
+        bool dirty = false;
     };
 
-    // A static folder needs no per-step collider walk. A change on one of its paths wakes only its users.
+    // Users include dormant parts with no owner. Only link and eligibility changes revive those.
     struct folder_path {
         ecs::entity parent = {};
         std::set<u64> users = {};
+        math::transform local = {};
+        motion_type motion = motion_type::STATIC;
     };
 
     struct compound_piece {
@@ -346,7 +349,7 @@ namespace conjure::physics {
         part_geometry geometry = {};
         u8 failedWarning = 0;
         math::vec3 jointScale = math::vec3(1.0f);
-        std::vector<ecs::entity> children = {};
+        std::set<u64> children = {};   // Full handle order, independent of the order of edits.
         usize retired = 0;
         std::vector<compound_piece> pieces = {};  // The shape installed in Jolt, including the owner's own piece.
     };
@@ -488,7 +491,13 @@ namespace conjure::physics {
         std::vector<ecs::observer_id> observers = {};
         std::map<u64, folder_path> folderPaths = {};
         std::optional<ecs::query> folderLinks = std::nullopt;
+        std::optional<ecs::query> partChanges = std::nullopt;
         std::map<u64, child_collider> childColliders = {};
+        std::vector<u64> changedChildren = {};
+        std::vector<u64> emptyGroups = {};
+        std::set<u64> waitingOwners = {};
+        std::set<u64> waitingParts = {};
+        std::set<u64> waitingSensors = {};
         std::set<u64> retiredGroups = {};
         // Live Jolt owner ID (index and sequence) to the full ECS handle of each sensor.
         std::set<std::pair<u32, u64>> sensorsByOwner = {};
@@ -774,7 +783,10 @@ namespace conjure::physics {
         void watch_folder_path(ecs::entity target);
         void revisit_path(ecs::entity target);
         void check_folder_links(u64 since);
-        void resolve_children(ecs::command_buffer &deferred);
+        void queue_child(u64 key, child_collider &child);
+        void check_part_changes(u64 since);
+        void remove_part(ecs::entity owner, u64 key);
+        void resolve_children(ecs::command_buffer &deferred, u64 since);
         void change_owner(ecs::entity owner);
         void retire_child(ecs::entity target, ecs::command_buffer &deferred, ecs::component_id removed = {});
         void flush_retired();

@@ -544,6 +544,12 @@ void physics_world::detach() {
     mState->platformOrder.clear();
     mState->riderSlots.clear();
     mState->folderLinks.reset();
+    mState->partChanges.reset();
+    mState->changedChildren.clear();
+    mState->emptyGroups.clear();
+    mState->waitingOwners.clear();
+    mState->waitingParts.clear();
+    mState->waitingSensors.clear();
     mState->folderPaths.clear();
     mState->childColliders.clear();
     mState->retiredGroups.clear();
