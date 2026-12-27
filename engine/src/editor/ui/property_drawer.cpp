@@ -627,7 +627,8 @@ namespace conjure::editor::ui {
             if (!guid.has_value()) {
                 return false;
             }
-            value = scalar(std::string_view(*guid));
+            // As in draw_uuid: an unbound asset is null in the ECS and "" in a script's field.
+            value = context.field != nullptr && guid->empty() ? scalar(nullptr) : scalar(std::string_view(*guid));
             return true;
         }
 
