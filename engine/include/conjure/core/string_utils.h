@@ -375,6 +375,12 @@ namespace conjure::core::str {
     /// </summary>
     [[nodiscard]] CONJURE_API bool icontains_unicode(std::string_view text, std::string_view needle) noexcept;
 
+    /// <summary>
+    /// A key for case-insensitive lookup with the same Unicode simple folding as icontains_unicode.
+    /// Invalid bytes stay unchanged. Keep the original spelling for display and for file operations.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string fold_case_unicode(std::string_view text);
+
     /*-----------------------------------------------------------------------*/
     // Identifiers
 

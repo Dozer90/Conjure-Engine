@@ -3497,6 +3497,7 @@ core::result<void> asset_database::relocate_sources(
         return core::error(core::error_code::INVALID_STATE, "Assets unavailable or an import is in progress");
     }
     core::flat_hash_map<std::string, std::string> rename = {};
+    core::flat_hash_map<std::string, std::string> foldedFiles = {};
     core::flat_hash_set<std::string> reserved = {};
     core::flat_hash_set<std::string> edited = {};
     for (const auto &name : rewritten) {
@@ -3512,6 +3513,10 @@ core::result<void> asset_database::relocate_sources(
         }
         if (!rename.try_emplace(from, to).second || !reserved.insert(to).second) {
             return core::error(core::error_code::INVALID_ARGUMENT, "An asset appears twice in the move");
+        }
+        auto [alternative, unique] = foldedFiles.try_emplace(core::str::fold_case_unicode(from), to);
+        if (!unique) {
+            alternative->second.clear();
         }
     }
     core::flat_hash_set<asset_id> moved = {};
@@ -3536,6 +3541,8 @@ core::result<void> asset_database::relocate_sources(
                     );
                 }
                 moved.insert(record.id);
+            } else if (record.status != asset_record_status::MISSING_SOURCE) {
+                foldedFiles.erase(core::str::fold_case_unicode(record.relativePath));
             }
         }
     }
@@ -3560,9 +3567,15 @@ core::result<void> asset_database::relocate_sources(
             }
             for (auto &side : item.sideFiles) {
                 if (side.starts_with("assets://")) {
-                    const auto found = rename.find(side.substr(9));
+                    const auto relative = side.substr(9);
+                    const auto found = rename.find(relative);
                     if (found != rename.end()) {
                         side = make_asset_path("assets", found->second);
+                    } else {
+                        const auto other = foldedFiles.find(core::str::fold_case_unicode(relative));
+                        if (other != foldedFiles.end() && !other->second.empty()) {
+                            side = make_asset_path("assets", other->second);
+                        }
                     }
                 }
             }

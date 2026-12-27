@@ -4891,7 +4891,24 @@ namespace conjure::editor::support {
               (!core::str::iends_with(path, ".gltf") && !core::str::iends_with(path, ".glb"))) {
                 return;
             }
-            const std::string sibling = model_prefab_path(path);
+            std::string sibling = model_prefab_path(path);
+            if (!copied) {
+                const auto existing = find_model_prefab(invocation.context, database, record.id);
+                if (!existing.has_value()) {
+                    CONJURE_LOG_WARN(
+                      LOG_EDITOR, "Imported '{}' but left its prefab alone. {}", path, existing.get_error().message()
+                    );
+                    return;
+                }
+                if (existing.value().has_value()) {
+                    const auto asset = database.asset_path_of(*existing.value());
+                    if (!asset.has_value()) {
+                        CONJURE_LOG_WARN(LOG_EDITOR, "Imported '{}' but its generated prefab has no path.", path);
+                        return;
+                    }
+                    sibling = *asset;
+                }
+            }
             const auto warn = [&](const core::error &error) {
                 outcome.result.set("prefabProblem", std::string_view(error.message()));
                 CONJURE_LOG_WARN(

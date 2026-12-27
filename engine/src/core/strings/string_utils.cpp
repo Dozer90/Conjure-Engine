@@ -579,6 +579,21 @@ namespace {
     }
 }
 
+std::string conjure::core::str::fold_case_unicode(std::string_view text) {
+    std::string key = {};
+    key.reserve(text.size());
+    usize position = 0;
+    while (position < text.size()) {
+        const auto folded = next_folded(text, position);
+        if (folded >= RAW_BYTE_FIRST) {
+            key.push_back(text[position - 1]);
+        } else {
+            append_utf8(key, folded);
+        }
+    }
+    return key;
+}
+
 bool conjure::core::str::icontains_unicode(std::string_view text, std::string_view needle) noexcept {
     conjure::usize start = 0;
     while (true) {

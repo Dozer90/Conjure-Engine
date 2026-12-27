@@ -27,6 +27,7 @@ namespace conjure::editor::moving {
     struct changes {
         location root = {};
         rename_map names = {};
+        rename_map foldedFiles = {};
         std::vector<std::pair<std::string, std::string>> paths = {};
         std::vector<transfer> entries = {};
         std::vector<replacement> documents = {};

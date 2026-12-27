@@ -72,6 +72,20 @@ namespace conjure::editor::moving {
             return result;
         }
 
+        // An importer may have resolved another spelling on a case-insensitive volume.
+        // Only follow a folded spelling when it names exactly one of the moving files.
+        [[nodiscard]] std::string side_destination(const changes &plan, std::string_view path) {
+            const auto exact = plan.names.find(std::string(path));
+            if (exact != plan.names.end()) {
+                return exact->second;
+            }
+            const auto other = plan.foldedFiles.find(core::str::fold_case_unicode(path));
+            if (other != plan.foldedFiles.end() && !other->second.empty()) {
+                return other->second;
+            }
+            return std::string(path);
+        }
+
         [[nodiscard]] std::string uri_after_move(
           const changes &plan,
           std::string_view owner,
@@ -82,7 +96,7 @@ namespace conjure::editor::moving {
             }
             const auto decoded = decode_uri(uri);
             const auto resource = paths::normalize(paths::join(paths::parent(owner), decoded));
-            const auto next = destination(plan, resource);
+            const auto next = side_destination(plan, resource);
             const auto moved = destination(plan, owner);
             if (paths::normalize(paths::join(paths::parent(moved), decoded)) == next) {
                 return std::string(uri);
@@ -147,6 +161,18 @@ namespace conjure::editor::moving {
             }
         };
 
+        [[nodiscard]] core::result<void> unreadable(
+          changes &plan,
+          const std::string &name,
+          const core::error &error
+        ) {
+            if (name.empty() || plan.names.contains(name)) {
+                return error;
+            }
+            plan.warnings.push_back(std::format("Check {} for paths. Conjure could not read it.", name));
+            return core::status::success();
+        }
+
         [[nodiscard]] core::result<void> patch_document(
           changes &plan,
           const std::string &name,
@@ -158,9 +184,9 @@ namespace conjure::editor::moving {
             }
             auto read = core::json::document::parse(json);
             if (!read.has_value()) {
-                return support::invalid_args(std::format(
+                return unreadable(plan, name, support::invalid_args(std::format(
                   "Repair {} before moving assets. {}", name.empty() ? "project.json" : name, read.get_error().message()
-                ));
+                )));
             }
             const auto root = read.value().root();
             auto next = core::json::document::from_value(root);
@@ -196,8 +222,11 @@ namespace conjure::editor::moving {
                     CONJURE_TRY(update(std::format("/instances/{}/asset", i)));
                 }
             } else {
-                CONJURE_TRY_ASSIGN(const auto sites, ui::document_asset_pointers(json, name));
-                for (const auto &site : sites) {
+                const auto sites = ui::document_asset_pointers(json, name);
+                if (!sites.has_value()) {
+                    return unreadable(plan, name, sites.get_error());
+                }
+                for (const auto &site : sites.value()) {
                     CONJURE_TRY(update(site));
                 }
             }
@@ -296,6 +325,31 @@ namespace conjure::editor::moving {
             }
         }
 
+        // A fresh import records every external glTF resource. Check the source stamp too,
+        // in case the editor has not yet seen an outside edit through the watcher.
+        [[nodiscard]] bool needs_gltf_read(
+          editor_context &context,
+          const changes &plan,
+          const assets::asset_database &database,
+          const assets::asset_record &record
+        ) {
+            if (plan.names.contains(record.relativePath) || record.status != assets::asset_record_status::OK ||
+                database.is_stale(record.id)) {
+                return true;
+            }
+            for (const auto &path : database.side_files_of(record.id)) {
+                if (path.starts_with("assets://")) {
+                    const auto relative = std::string_view(path).substr(9);
+                    if (side_destination(plan, relative) != relative) {
+                        return true;
+                    }
+                }
+            }
+            const auto stat = context.filesystem().stat("assets://" + record.relativePath);
+            return !stat.has_value() || !stat.value().isRegular || stat.value().size != record.sourceSize ||
+              static_cast<i64>(stat.value().writeTimeNanoseconds) != record.sourceWriteTime;
+        }
+
         [[nodiscard]] core::result<void> check_layout(
           const changes &plan,
           const assets::asset_database &database,
@@ -310,7 +364,7 @@ namespace conjure::editor::moving {
             for (const auto &path : database.side_files_of(record.id)) {
                 if (path.starts_with("assets://")) {
                     const auto relative = std::string_view(path).substr(9);
-                    const auto next = destination(plan, relative);
+                    const auto next = side_destination(plan, relative);
                     if (relative_to(name, relative) != relative_to(moved, next)) {
                         return unsupported(relative);
                     }
@@ -352,8 +406,15 @@ namespace conjure::editor::moving {
                     plan.warnings.push_back(std::format("Check {} for paths. Conjure could not read it.", name));
                 }
             } else if (editable(name)) {
-                CONJURE_TRY_ASSIGN(auto source, read_document(plan.root, name));
-                CONJURE_TRY(patch_document(plan, name, std::move(source)));
+                if (iends_with(name, ".gltf") && !needs_gltf_read(context, plan, database, record)) {
+                    continue;
+                }
+                auto source = read_document(plan.root, name);
+                if (!source.has_value()) {
+                    CONJURE_TRY(unreadable(plan, name, source.get_error()));
+                    continue;
+                }
+                CONJURE_TRY(patch_document(plan, name, std::move(source).value()));
             } else {
                 CONJURE_TRY(check_layout(plan, database, record));
             }

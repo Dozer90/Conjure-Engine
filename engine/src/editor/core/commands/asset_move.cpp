@@ -57,17 +57,16 @@ namespace conjure::editor::moving {
             return core::status::success();
         }
 
-        [[nodiscard]] core::result<void> free_destination(
+        [[nodiscard]] core::result<bool> free_destination(
           const location &root,
           const std::string &from,
-          const std::string &to,
-          bool caseOnly
+          const std::string &to
         ) {
             const auto present = vfs::native_kind_of(root.assets / native(to));
             if (present.has_value()) {
                 // Two hard links can also be equivalent. The new spelling must not have
                 // its own directory entry, even on a case-sensitive Windows volume.
-                if (caseOnly) {
+                if (paths::parent(from) == paths::parent(to)) {
                     const auto file = root.assets / native(to);
                     std::error_code error = {};
                     if (std::filesystem::equivalent(core::native_path(file),
@@ -76,7 +75,7 @@ namespace conjure::editor::moving {
                         if (std::ranges::none_of(entries, [&](const auto &entry) {
                             return entry.path.filename() == file.filename();
                         })) {
-                            return core::status::success();
+                            return true;
                         }
                     }
                 }
@@ -88,7 +87,8 @@ namespace conjure::editor::moving {
             if (present.get_error().generic_code() != core::error_code::NOT_FOUND) {
                 return present.get_error();
             }
-            return vfs::move_native_entry_below(root.assets, native(from), native(to), vfs::native_move::CHECK);
+            CONJURE_TRY(vfs::move_native_entry_below(root.assets, native(from), native(to), vfs::native_move::CHECK));
+            return false;
         }
 
         [[nodiscard]] core::result<void> writable(const vfs::native_file_system &files, const std::string &name) {
@@ -104,12 +104,13 @@ namespace conjure::editor::moving {
           const std::string &to,
           bool folder
         ) {
-            const bool casing = paths::parent(from) == paths::parent(to) && core::str::iequals(from, to);
-            CONJURE_TRY(free_destination(plan.root, from, to, casing));
+            CONJURE_TRY_ASSIGN(const bool casing, free_destination(plan.root, from, to));
             transfer item = {.from = from, .to = to, .folder = folder};
             if (casing) {
                 item.temporary = paths::join(paths::parent(from), core::uuid::generate().to_string());
-                CONJURE_TRY(free_destination(plan.root, from, item.temporary, false));
+                CONJURE_TRY(vfs::move_native_entry_below(
+                  plan.root.assets, native(from), native(item.temporary), vfs::native_move::CHECK
+                ));
             }
             CONJURE_TRY_ASSIGN(item.identity, identity(plan.root.assets / native(from), folder));
             plan.entries.push_back(std::move(item));
@@ -148,14 +149,20 @@ namespace conjure::editor::moving {
                 if (type != kind::DIRECTORY && type != kind::REGULAR_FILE) {
                     return invalid_args(std::format("Cannot move the link or special file '{}'.", name));
                 }
-                CONJURE_TRY(writable(files, name));
                 const bool directory = type == kind::DIRECTORY;
+                if (!directory) {
+                    CONJURE_TRY(writable(files, name));
+                }
                 CONJURE_TRY_ASSIGN(const auto stamp, identity(file, directory));
                 if (!plan.names.try_emplace(name, after).second) {
                     return invalid_args(std::format("'{}' was selected twice.", name));
                 }
                 if (!directory && !core::str::iends_with(name, ".meta")) {
                     plan.paths.emplace_back(name, after);
+                    auto [entry, unique] = plan.foldedFiles.try_emplace(core::str::fold_case_unicode(name), after);
+                    if (!unique) {
+                        entry->second.clear();   // ambiguous, only the exact spelling can win
+                    }
                     if (paths::has_extension(name, ".cs")) {
                         CONJURE_TRY_ASSIGN(
                           const auto assets, engine::script_assets_folder(root.project, root.assets)
@@ -204,6 +211,11 @@ namespace conjure::editor::moving {
                 const auto &name = record.relativePath;
                 const auto placed = plan.names.find(name);
                 if (placed == plan.names.end()) {
+                    // A case-sensitive volume can hold both spellings. Never redirect a
+                    // reference to a different, unselected source sharing the folded key.
+                    if (record.status != assets::asset_record_status::MISSING_SOURCE) {
+                        plan.foldedFiles.erase(core::str::fold_case_unicode(name));
+                    }
                     for (std::string_view path = name; !path.empty(); path = paths::parent(path)) {
                         if (protectedNames.contains(std::string(path))) {
                             return outside(name);
