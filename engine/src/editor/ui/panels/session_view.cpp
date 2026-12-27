@@ -136,7 +136,9 @@ namespace conjure::editor::ui {
             paint.line({area.min.x, top}, {area.max.x, top}, colour_token::LINE2);
 
             const f32 buttonHeight = tokens.px(metric::CONTROL_TINY);
-            const f32 buttonWidth = std::min(px(tokens, 50.0f), area.width() * 0.5f);
+            const kit::button_props copy = {.label = "Copy", .height = kit::control_height::TINY};
+            const f32 natural = kit::measure(copy, kit::require_kit().metrics(), tokens).x;
+            const f32 buttonWidth = std::min(natural, area.width() * 0.5f);
             const f32 left = area.max.x - tokens.px(metric::PAD_FIELD) - buttonWidth;
             const f32 buttonTop = kit::centre_in(area.min.y, header, buttonHeight);
             const rect title{{area.min.x + pad, area.min.y}, {left, top}};
@@ -144,8 +146,7 @@ namespace conjure::editor::ui {
             const rect button = rect::at({left, buttonTop}, {buttonWidth, buttonHeight});
             {
                 const kit::disabled_scope unavailable(payload.text.empty());
-                if (kit::button(sent ? "copy_sent" : "copy_received",
-                      {.label = "Copy", .height = kit::control_height::TINY}, button)) {
+                if (kit::button(sent ? "copy_sent" : "copy_received", copy, button)) {
                     kit::set_clipboard_text(payload.text);
                 }
             }
