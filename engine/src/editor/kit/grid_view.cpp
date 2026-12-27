@@ -300,6 +300,7 @@ namespace conjure::editor::kit {
             // A tile without a band (a folder): its square reaches down over the strip.
             parts.thumbnail.max.y = parts.band.max.y;
         }
+        mLastTile = parts;
         const u64 identity = mProps.keyed ? tile.key : static_cast<u64>(index);
         const id_scope scope(identity);
         const u32 tileId = widget_id(TILE_KEY);
@@ -316,6 +317,8 @@ namespace conjure::editor::kit {
         const layout_guard layout;
         widget_options options = {};
         options.kind = widget_kind::GRID_TILE;
+        options.interactive = !tile.editing;
+        options.hoverable = !tile.editing;
         widget_scope item(TILE_KEY, bounds, options);
         if (item.id() != 0) {
             ImGuiContext &context = *ImGui::GetCurrentContext();
@@ -330,7 +333,7 @@ namespace conjure::editor::kit {
                 context.NavHighlightItemUnderNav = true;
                 mNavPending = false;
             }
-            if (!item.disabled()) {
+            if (!item.disabled() && !tile.editing) {
                 take_pointer(index, item);
                 take_drag(index, tile, identity);
             }
@@ -408,7 +411,9 @@ namespace conjure::editor::kit {
             const math::vec2 corner(parts.thumbnail.max.x - inset - size, parts.thumbnail.min.y + inset);
             paint.icon(tile.mark, corner, size, disabled ? colour_token::DISABLED_TEXT : tile.markColour);
         }
-        paint.text_in(type_role::CAPTION, parts.caption, caption, tile.caption, text_align::CENTRE);
+        if (!tile.editing) {
+            paint.text_in(type_role::CAPTION, parts.caption, caption, tile.caption, text_align::CENTRE);
+        }
         if (mProps.notes && !tile.note.empty()) {
             std::string shortened = {};
             const std::string_view note = fitted_note(tile.note, parts.note.width(), kit.metrics(), shortened);

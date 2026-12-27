@@ -212,6 +212,7 @@ namespace conjure::editor::ui {
             /// One folder of the tree.
             /// </summary>
             struct folder_row {
+                std::string full = "assets://";
                 std::string path = "";                  // under assets:// ("textures/ui"), "" for its top
                 std::string name = "";
                 usize parent = 0;                       // its index in mFolders (the top's own: 0)
@@ -287,6 +288,8 @@ namespace conjure::editor::ui {
             std::unique_ptr<missing_delete> mPendingMissing{};  // an asset whose file is gone and that is still used
             struct folder_delete;
             std::unique_ptr<folder_delete> mPendingFolder{};
+            struct move_state;
+            std::unique_ptr<move_state> mMove{};
             bool mAskMissingRequested = false;          // its question opens at the panel's own level on the next draw
             std::string mPendingDeleteUuid = "";        // the open scene's asset, waiting for the confirmation
             std::string mPendingDeletePath = "";
@@ -534,6 +537,7 @@ namespace conjure::editor::ui {
             /// Selects a row; nullptr clears the selection.
             /// </summary>
             void select(const asset_row *row);
+            void select_for_move(usize index, kit::select_mode mode);
             [[nodiscard]] bool is_selected(const asset_row &row) const noexcept;
 
             /// <summary>

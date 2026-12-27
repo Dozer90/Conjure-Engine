@@ -221,6 +221,9 @@ namespace conjure::editor::kit::detail {
     /// </summary>
     [[nodiscard]] bool has_focus(const view_frame &frame);
 
+    /// <summary>Carry the last item to another view as a grid drag payload.</summary>
+    [[nodiscard]] bool carry_row(std::string_view payload, std::string_view label);
+
     /// <summary>
     /// How a row is drawn: its fill and edge, and the colour each of its contents takes (ink()).
     /// </summary>

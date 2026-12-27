@@ -187,20 +187,21 @@ namespace conjure::editor::kit {
               !textInput && ImGui::IsWindowFocused();
         }
 
-        /// <summary>
-        /// Makes the row 'item' (the item submitted last) a drag source of 'payload' and true while it is carried: once
-        /// the pointer moves past ImGui's drag threshold with the button held on it, the drag carries GRID_DRAG_PAYLOAD
-        /// (copied once as it begins) and the kit's tooltip shows 'label' at the pointer; ImGui draws no preview.
-        /// </summary>
-        [[nodiscard]] bool carry_row(std::string_view payload, std::string_view label) {
-            if (payload.empty() || !ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
-                return false;
-            }
-            (void) ImGui::SetDragDropPayload(GRID_DRAG_PAYLOAD.data(), payload.data(), payload.size(), ImGuiCond_Once);
-            detail::show_drag_label(label.empty() ? payload : label);
-            ImGui::EndDragDropSource();
-            return true;
+    }
+
+    /// <summary>
+    /// Makes the row 'item' (the item submitted last) a drag source of 'payload' and true while it is carried: once
+    /// the pointer moves past ImGui's drag threshold with the button held on it, the drag carries GRID_DRAG_PAYLOAD
+    /// (copied once as it begins) and the kit's tooltip shows 'label' at the pointer; ImGui draws no preview.
+    /// </summary>
+    bool detail::carry_row(std::string_view payload, std::string_view label) {
+        if (payload.empty() || !ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
+            return false;
         }
+        (void) ImGui::SetDragDropPayload(GRID_DRAG_PAYLOAD.data(), payload.data(), payload.size(), ImGuiCond_Once);
+        detail::show_drag_label(label.empty() ? payload : label);
+        ImGui::EndDragDropSource();
+        return true;
     }
 
     /*===========================================================================*/
@@ -685,7 +686,7 @@ namespace conjure::editor::kit {
                 table.mCursor = index;
                 table.mCursorFound = true;
             }
-            if (table.mProps.dragSource && carry_row(props.payload, props.dragLabel)) {
+            if (table.mProps.dragSource && detail::carry_row(props.payload, props.dragLabel)) {
                 // A row being carried keeps its look at rest: the held fill it would keep for the whole drag reads as
                 // a dark hole in the table (as a tree row's and a grid tile's).
                 mLook = mLook & ~(item_state_flags::HOVERED | item_state_flags::HELD);

@@ -152,6 +152,7 @@ namespace conjure::editor::kit {
         bool iconSpace = false;                 // without an icon, keep its column so the name lines up with its
                                                 // siblings' (an entity of no particular type)
         std::string_view nameDotKey = {};       // status dot after the name, separate from the Play marker columns
+        std::string_view payload = {};          // external drag, shared with table rows and grid tiles
     };
 
     /// <summary>
@@ -352,6 +353,7 @@ namespace conjure::editor::kit {
             detail::view_frame *mFrame = nullptr;
             tree_view_props mProps = {};
             tree_view_events mEvents = {};
+            rect mLastFill = {};
             std::string *mRenameText = nullptr;
             usize mRenameRow = NO_VIEW_ROW;
             usize mReveal = NO_VIEW_ROW;            // a row reveal() asked for
@@ -481,6 +483,11 @@ namespace conjure::editor::kit {
                 return mProps.keyed ? mId : 0;
             }
 
+            /// <summary>The last row's fill for a drop from another view.</summary>
+            [[nodiscard]] rect last_fill() const noexcept {
+                return mLastFill;
+            }
+
             /// <summary>
             /// The keyboard's row (NO_VIEW_ROW before the view had one).
             /// </summary>
@@ -581,6 +588,7 @@ namespace conjure::editor::kit {
         colour_token markColour = colour_token::WARNING;
         bool selected = false;
         bool dimmed = false;
+        bool editing = false;                   // the caller supplies a field over the caption
     };
 
     /// <summary>
@@ -695,6 +703,7 @@ namespace conjure::editor::kit {
             detail::view_frame *mFrame = nullptr;
             grid_view_props mProps = {};
             grid_view_events mEvents = {};
+            grid_tile_parts mLastTile = {};
             usize mColumns = 1;
             usize mRows = 0;
             usize mReveal = NO_VIEW_ROW;            // a tile reveal() asked for
@@ -787,6 +796,11 @@ namespace conjure::editor::kit {
             /// </summary>
             [[nodiscard]] const grid_view_events &events() const noexcept {
                 return mEvents;
+            }
+
+            /// <summary>The last tile's layout for an inline field or a drop from another view.</summary>
+            [[nodiscard]] const grid_tile_parts &last_tile() const noexcept {
+                return mLastTile;
             }
 
         private:

@@ -301,6 +301,7 @@ namespace conjure::editor::kit {
         const token_set &tokens = kit.tokens();
         const rect bounds = detail::next_row(*mFrame);
         tree_row_parts parts = arrange_tree_row(row, bounds, kit.metrics(), tokens);
+        mLastFill = parts.fill;
         const type_role role = row.heading ? type_role::HEADING : type_role::BODY;
         rect status = {};
         if (!row.nameDotKey.empty()) {
@@ -370,7 +371,11 @@ namespace conjure::editor::kit {
             }
             if (!item.disabled()) {
                 take_pointer(index, row, parts, item);
-                take_drag(index, row, identity);
+                if (!row.payload.empty() && !renaming) {
+                    (void) detail::carry_row(row.payload, row.name);
+                } else {
+                    take_drag(index, row, identity);
+                }
                 // A drag that began on this row this frame is its own: never dropped on itself.
                 if (!(mDragging && identity == mDragKey)) {
                     take_drop(index, row, parts);
