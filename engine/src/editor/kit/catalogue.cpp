@@ -647,13 +647,14 @@ namespace conjure::editor::kit {
             {"persistScope", STRING, "", {}, FIXED, "Keeps dragged widths per user under this scope; empty: none."},
         }};
 
-        constexpr std::array<prop_desc, 12> PROPERTY_SECTION_PROPS = {{
+        constexpr std::array<prop_desc, 13> PROPERTY_SECTION_PROPS = {{
             {"title", STRING, "", {}, BOUND, "The header's title."},
             {"icon", ICON, "", {}, FIXED, "An icon before the title."},
             {"tag", STRING, "", {}, BOUND, "A mono tag at the header's end."},
             {"checked", BOOL, "none", {}, prop_flags::BINDABLE | prop_flags::TWO_WAY | prop_flags::NULLABLE,
               "The header's checkbox; none: no checkbox."},
-            {"checkLabel", STRING, "", {}, FIXED, "The checkbox's accessible name and tooltip."},
+            {"checkLabel", STRING, "", {}, FIXED, "The checkbox's accessible name; its tooltip without checkHint."},
+            {"checkHint", STRING, "", {}, FIXED, "The checkbox's tooltip."},
             {"marks", RECORD, "{}", {}, BOUND, "The change dot, the pin and the label lit (row_marks)."},
             {"pinLabel", STRING, "", {}, FIXED, "The pin's accessible name and tooltip."},
             {"changeLabel", STRING, "", {}, FIXED, "The change dot's tooltip."},
