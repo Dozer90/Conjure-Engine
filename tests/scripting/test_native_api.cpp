@@ -74,9 +74,9 @@ TEST_SUITE("scripting/native_api") {
         // and the ui group (version 6) keeps its positions.
         const std::span<const native_entry_descriptor> entries = native_entry_descriptors();
         REQUIRE(entries.size() == NATIVE_API_ENTRY_COUNT);
-        constexpr usize UI_END = 153;
+        constexpr usize UI_END = 157;
         const usize tagText = UI_END - 29;
-        CHECK(tagText == 124);
+        CHECK(tagText == 128);
         CHECK(entries[tagText].group == "entity");
         CHECK(entries[tagText].name == "get_tag_text");
         CHECK(entries[tagText].signature == "int32_t (uint64_t entity, char *utf8, int32_t capacity)");
@@ -185,9 +185,13 @@ TEST_SUITE("scripting/native_api") {
 
     TEST_CASE("find_native_entry - resolves names in both groups and rejects unknown ones") {
         CHECK(find_native_entry("log_write") == 0);
+        CHECK(find_native_entry("component_set_enabled") == 18);
+        CHECK(find_native_entry("component_is_enabled") == 19);
+        CHECK(find_native_entry("script_set_enabled") == 20);
+        CHECK(find_native_entry("script_is_enabled") == 21);
         CHECK(find_native_entry("query_end") == static_cast<i32>(NATIVE_API_CORE_ENTRY_COUNT) - 1);
         CHECK(find_native_entry("transform_get_local") == static_cast<i32>(NATIVE_API_CORE_ENTRY_COUNT));
-        constexpr i32 UI_END = 153;
+        constexpr i32 UI_END = 157;
         CHECK(find_native_entry("entity_get_tag_text") == UI_END - 29);
         CHECK(find_native_entry("camera_world_to_screen") == UI_END - 24);
         CHECK(find_native_entry("render_resolve_settings") == UI_END - 23);
@@ -195,13 +199,13 @@ TEST_SUITE("scripting/native_api") {
         CHECK(find_native_entry("rendering_supported_msaa_sample_counts") == lastIndex - 19);
         CHECK(find_native_entry("time_set_scale") == lastIndex - 18);
         CHECK(find_native_entry("ui_show_screen") == lastIndex);
-        CHECK(find_native_entry("save_get_directory") == 153);
-        CHECK(find_native_entry("application_quit") == 154);
-        CHECK(find_native_entry("window_get_state") == 155);
-        CHECK(find_native_entry("window_get_title") == 156);
-        CHECK(find_native_entry("window_set_title") == 157);
-        CHECK(find_native_entry("window_set_size") == 158);
-        CHECK(find_native_entry("window_set_fullscreen") == 159);
+        CHECK(find_native_entry("save_get_directory") == 157);
+        CHECK(find_native_entry("application_quit") == 158);
+        CHECK(find_native_entry("window_get_state") == 159);
+        CHECK(find_native_entry("window_get_title") == 160);
+        CHECK(find_native_entry("window_set_title") == 161);
+        CHECK(find_native_entry("window_set_size") == 162);
+        CHECK(find_native_entry("window_set_fullscreen") == 163);
         CHECK(find_native_entry("render_mesh_set_colour") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 1);
         CHECK(find_native_entry("physics_raycast") > 0);
         CHECK(find_native_entry("no_such_entry") == -1);

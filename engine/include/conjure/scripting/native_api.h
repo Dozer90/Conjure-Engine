@@ -49,7 +49,9 @@
 // Version 7 (#236): remove transform_set_parent, asset_state_of and asset_type_of. The 21 core slots and the
 // order of the remaining entries stay the same. The ui group starts three slots earlier.
 // Within version 7 (#446), game_event becomes the managed table's 14th function.
-#define CONJURE_NATIVE_API_VERSION 7
+// Version 8 (#427): four switch entries before query_begin. The 146 bindings slots move four places and
+// query_begin_access takes flags before its output. Rebuild the managed mirror with the host.
+#define CONJURE_NATIVE_API_VERSION 8
 
 // The X-macro table. It is expanded once per translation unit (the struct below); the descriptor table
 // of native_entry_descriptors() comes from CONJURE_NATIVE_API_FOR_EACH_ENTRY in the generated

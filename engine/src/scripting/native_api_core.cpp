@@ -417,6 +417,9 @@ namespace {
         dynamic.size = desc->size;
         dynamic.alignment = desc->alignment;
         dynamic.fields = fieldDescs;
+        if (!fieldDescs.empty()) {
+            dynamic.flags |= ecs::component_flags::SWITCHABLE;
+        }
 
         core::result<ecs::component_id> registered = registry->register_dynamic(dynamic);
         if (registered.has_value()) {
@@ -468,6 +471,7 @@ namespace {
             return 0;
         }
         std::vector<ecs::entity> holders = {};
+        std::vector<ecs::entity> switchedOff = {};
         std::vector<std::byte> values = {};     // of the holders, one after the other in their old layout
         const usize oldSize = existingInfo.is_tag() ? 0u : existingInfo.size;
         // The description lives on after the redefinition, 'existingInfo' becomes the new one.
@@ -476,9 +480,13 @@ namespace {
         if (world != nullptr && registry->has_instances(existing)) {
             ecs::query_desc query = {};
             query.with.set(existing);
+            query.includeSwitchedOff = true;
             world->create_query(query).for_each_chunk([&](ecs::chunk_view &view) {
                 const std::span<const ecs::entity> entities = view.entities();
                 holders.insert(holders.end(), entities.begin(), entities.end());
+                if (!view.is_enabled(existing)) {
+                    switchedOff.insert(switchedOff.end(), entities.begin(), entities.end());
+                }
                 if (oldSize != 0) {
                     const auto *column = static_cast<const std::byte *>(view.column_data(existing, false));
                     values.insert(values.end(), column, column + entities.size() * oldSize);
@@ -498,6 +506,13 @@ namespace {
             static_cast<void>(redefined.has_value() && oldLayout != nullptr
               ? world->add_raw(holders[index], existing, ecs::convert_component(*oldLayout, old, existingInfo))
               : world->add_raw(holders[index], existing, old));
+        }
+        // Also restore the old switches on refusal. Losing the last field retires the switch with its tag.
+        if (existingInfo.is_switchable()) {
+            for (const auto entity : switchedOff) {
+                CONJURE_VERIFY(world->set_component_enabled(entity, existing, false).has_value(),
+                  "could not restore the switch of '{}'", fullName);
+            }
         }
         if (!redefined.has_value()) {
             CONJURE_LOG_WARN(LOG_SCRIPTING, "component_register_managed('{}'): {}", fullName, redefined.get_error());
@@ -557,7 +572,7 @@ namespace {
             return 0;
         }
         if (world.is_locked()) {
-            runtime->deferred_commands().add_raw(target, id, bytes);
+            runtime->record_locked_add(target, id, bytes);
             return 1;
         }
         return world.add_raw(target, id, bytes).has_value() ? 1 : 0;
@@ -664,6 +679,37 @@ namespace {
     }
 
     /*---------------------------------------------------------------*/
+    int32_t entry_component_set_enabled(uint64_t entity, uint32_t typeId, int32_t enabled) {
+        script_runtime *runtime = runtime_with_world();
+        if (runtime == nullptr || (enabled != 0 && enabled != 1)) {
+            return 0;
+        }
+        const auto id = component_of(typeId, runtime->world()->registry());
+        return id.is_valid() && runtime->set_component_enabled(ecs::entity::from_u64(entity), id, enabled != 0) ? 1 : 0;
+    }
+
+    int32_t entry_component_is_enabled(uint64_t entity, uint32_t typeId) {
+        script_runtime *runtime = runtime_with_world();
+        if (runtime == nullptr) {
+            return 0;
+        }
+        const auto &world = *runtime->world();
+        const auto id = component_of(typeId, world.registry());
+        return id.is_valid() && world.registry().info(id).is_switchable() &&
+          world.is_component_enabled(ecs::entity::from_u64(entity), id) ? 1 : 0;
+    }
+
+    int32_t entry_script_set_enabled(int32_t slot, int32_t enabled) {
+        script_runtime *runtime = runtime_with_world();
+        return runtime != nullptr && (enabled == 0 || enabled == 1) &&
+          runtime->set_slot_enabled(slot, enabled != 0).has_value() ? 1 : 0;
+    }
+
+    int32_t entry_script_is_enabled(int32_t slot) {
+        const script_runtime *runtime = runtime_with_world();
+        return runtime != nullptr && runtime->is_slot_enabled(slot) ? 1 : 0;
+    }
+
     // query_*
 
     int32_t entry_query_begin_access(
@@ -672,13 +718,14 @@ namespace {
       uint32_t writeMask,
       const uint32_t *withoutIds,
       int32_t withoutCount,
+      uint32_t flags,
       conjure_query_scope *out
     ) {
         script_runtime *runtime = active_runtime();
         if (runtime == nullptr) {
             return status_of(scripting_error::NOT_INITIALISED);
         }
-        if (ids == nullptr || out == nullptr || count <= 0) {
+        if (ids == nullptr || out == nullptr || count <= 0 || flags != 0) {
             return status_of(scripting_error::NOT_SUPPORTED);
         }
         // An empty exclusion list may come without a pointer; a non-empty one needs it.
@@ -714,7 +761,7 @@ namespace {
         const uint32_t writeMask = count <= 0 || count >= QUERY_MAX_COMPONENTS
           ? (1u << static_cast<u32>(QUERY_MAX_COMPONENTS)) - 1u
           : (1u << static_cast<u32>(count)) - 1u;
-        return entry_query_begin_access(ids, count, writeMask, withoutIds, withoutCount, out);
+        return entry_query_begin_access(ids, count, writeMask, withoutIds, withoutCount, 0, out);
     }
 
     void entry_query_end(uint32_t scopeId) {
@@ -744,6 +791,10 @@ void conjure::scripting::fill_core_native_entries(conjure_native_api &api) noexc
     api.component_remove = &entry_component_remove;
     api.component_get = &entry_component_get;
     api.component_set = &entry_component_set;
+    api.component_set_enabled = &entry_component_set_enabled;
+    api.component_is_enabled = &entry_component_is_enabled;
+    api.script_set_enabled = &entry_script_set_enabled;
+    api.script_is_enabled = &entry_script_is_enabled;
     api.query_begin = &entry_query_begin;
     api.query_end = &entry_query_end;
     api.query_begin_access = &entry_query_begin_access;

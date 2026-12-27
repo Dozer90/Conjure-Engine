@@ -1341,7 +1341,7 @@ TEST_SUITE("scripting/dod_query") {
           int32_t excluded
         ) {
             conjure_query_scope scope = {};
-            const i32 status = api.query_begin_access(ids, count, mask, without, excluded, &scope);
+            const i32 status = api.query_begin_access(ids, count, mask, without, excluded, 0, &scope);
             statuses.push_back(status);
             rows.push_back(status == 0 ? row_count(scope) : -1);
             if (status == 0) {

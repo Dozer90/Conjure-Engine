@@ -571,6 +571,131 @@ TEST_SUITE("scripting/native_entries") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("native entries - a script switch targets one live slot and rejects a freed one") {
+        entries_fixture fixture = {};
+        const auto &api = fixture.api();
+        const auto entity = fixture.create_entity();
+        REQUIRE(api.script_add(entity.to_u64(), hash_of(PLAYER)) == 0);
+        REQUIRE(api.script_add(entity.to_u64(), hash_of(PLAYER)) == 1);
+        fixture.runtime.flush_pending();
+        std::array<i32, 2> slots = {};
+        REQUIRE(api.script_get_slots(entity.to_u64(), slots.data(), 2) == 2);
+        REQUIRE(api.script_set_enabled(slots[0], 0) == 1);
+        CHECK(api.script_is_enabled(slots[0]) == 0);
+        CHECK(api.script_is_enabled(slots[1]) == 1);
+        CHECK(fixture.null_host().is_slot_active(slots[0]));
+        fixture.runtime.flush_pending();
+        CHECK_FALSE(fixture.null_host().is_slot_active(slots[0]));
+        CHECK(api.script_set_enabled(slots[0], 1) == 1);
+        fixture.runtime.flush_pending();
+        CHECK(fixture.null_host().is_slot_active(slots[0]));
+        const auto first = fixture.runtime.scripts_of(entity).front();
+        fixture.runtime.remove_script(entity, first);
+        fixture.runtime.flush_pending();
+        CHECK(api.script_is_enabled(slots[0]) == 0);
+        CHECK(api.script_set_enabled(slots[0], 1) == 0);
+    }
+
+    TEST_CASE("native entries - component switches defer in call order for live and reserved entities") {
+        entries_fixture fixture = {};
+        const auto &api = fixture.api();
+        const std::string name = "Game.Health";
+        const auto schema = schema_json(R"({"name":"hp","type":"i32","offset":0})");
+        const auto desc = managed_desc(name, schema, 4, 4);
+        const u32 id = api.component_register_managed(&desc);
+        REQUIRE(id != 0);
+        const u64 live = fixture.create_entity().to_u64();
+        const u64 added = fixture.create_entity().to_u64();
+        const i32 hp = 25;
+        CHECK(api.component_is_enabled(live, id) == 0);
+        CHECK(api.component_set_enabled(live, id, 0) == 0);
+        CHECK(api.component_set_enabled(0, id, 1) == 0);
+        REQUIRE(api.component_add(live, fixture.position_id(), nullptr) == 1);
+        CHECK(api.component_set_enabled(live, fixture.position_id(), 0) == 0);
+        CHECK(api.component_is_enabled(live, fixture.position_id()) == 0);
+        REQUIRE(api.component_add(live, id, &hp) == 1);
+        REQUIRE(api.component_is_enabled(live, id) == 1);
+        u64 reserved = 0;
+        run_in_scope(fixture, [&] {
+            reserved = api.entity_create(nullptr, 0);
+            CHECK(api.component_set_enabled(reserved, id, 0) == 0);
+            for (const u64 target : {added, reserved}) {
+                CHECK(api.component_add(target, id, &hp) == 1);
+                CHECK(api.component_set_enabled(target, id, 0) == 1);
+                CHECK(api.component_is_enabled(target, id) == 0);
+            }
+            CHECK(api.component_set_enabled(live, id, 0) == 1);
+            CHECK(api.component_is_enabled(live, id) == 1);
+            CHECK(api.component_set_enabled(live, id, 1) == 1);
+            CHECK(api.component_set_enabled(reserved, id, 1) == 1);
+        });
+        CHECK(api.component_is_enabled(live, id) == 1);
+        CHECK(api.component_is_enabled(reserved, id) == 1);
+        CHECK(api.component_is_enabled(added, id) == 0);
+        CHECK(api.component_has(added, id) == 1);
+        const i32 replacement = 37;
+        CHECK(api.component_set(added, id, &replacement) == 1);
+        i32 read = 0;
+        CHECK(api.component_get(added, id, &read) == 1);
+        CHECK(read == replacement);
+        CHECK(api.component_set_enabled(added, id, 1) == 1);
+        CHECK(api.component_is_enabled(added, id) == 1);
+        CHECK(api.component_remove(added, id) == 1);
+        CHECK(api.component_set_enabled(added, id, 0) == 0);
+    }
+
+    TEST_CASE("native entries - reloading an off struct preserves matching fields and only eligible switches") {
+        log_capture logs = {};
+        entries_fixture fixture = {};
+        const auto &api = fixture.api();
+        const std::string name = "Game.Score";
+        const auto schema = schema_json(R"({"name":"points","type":"i32","offset":0})");
+        const auto first = managed_desc(name, schema, 4, 4);
+        const auto changed = schema_json(
+          R"({"name":"other","type":"i32","offset":0},{"name":"points","type":"i32","offset":4})"
+        );
+        const auto second = managed_desc(name, changed, 8, 4);
+        const auto noFields = schema_json("");
+        const auto empty = managed_desc(name, noFields, 1, 1);
+        const u32 id = api.component_register_managed(&first);
+        REQUIRE(id != 0);
+        const ecs::component_id type{static_cast<u16>(id)};
+        const auto off = fixture.create_entity();
+        const auto on = fixture.create_entity();
+        const i32 points = 42;
+        REQUIRE(api.component_add(off.to_u64(), id, &points) == 1);
+        REQUIRE(api.component_add(on.to_u64(), id, &points) == 1);
+        REQUIRE(api.component_set_enabled(off.to_u64(), id, 0) == 1);
+        const auto tag = fixture.registry.info(type).offTag;
+        REQUIRE(tag.is_valid());
+        SUBCASE("failed redefinition restores the old switch and data") {
+            ecs::world other(fixture.registry);
+            const auto holder = other.create_entity();
+            CONJURE_REQUIRE_OK(holder);
+            CONJURE_REQUIRE_OK(other.add_raw(holder.value(), type));
+            CHECK(api.component_register_managed(&second) == 0);
+            CHECK(fixture.world.has_raw(off, tag));
+            i32 value = 0;
+            REQUIRE(api.component_get(off.to_u64(), id, &value) == 1);
+            CHECK(value == points);
+        }
+        SUBCASE("changed layout, then no fields, then fields again") {
+            REQUIRE(api.component_register_managed(&second) == id);
+            CHECK(api.component_is_enabled(off.to_u64(), id) == 0);
+            CHECK(api.component_is_enabled(on.to_u64(), id) == 1);
+            std::array<i32, 2> values = {};
+            REQUIRE(api.component_get(off.to_u64(), id, values.data()) == 1);
+            CHECK(values[0] == 0);
+            CHECK(values[1] == points);
+            REQUIRE(api.component_register_managed(&empty) == id);
+            CHECK_FALSE(fixture.registry.info(type).is_switchable());
+            CHECK_FALSE(fixture.world.has_raw(off, tag));
+            CHECK(api.component_set_enabled(off.to_u64(), id, 0) == 0);
+            REQUIRE(api.component_register_managed(&first) == id);
+            CHECK(api.component_is_enabled(off.to_u64(), id) == 1);
+        }
+    }
+
     TEST_CASE("native entries - component_register_managed refuses native names and keeps equal layouts") {
         log_capture logs = {};
         entries_fixture fixture = {};

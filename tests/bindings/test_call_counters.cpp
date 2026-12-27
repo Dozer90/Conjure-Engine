@@ -63,23 +63,23 @@ TEST_SUITE("bindings/call_counters") {
         CHECK(NATIVE_FUNCTION_COUNT == scripting::NATIVE_API_ENTRY_COUNT);
         CHECK(static_cast<u32>(native_function_id::log_write) == 0);
         CHECK(static_cast<u32>(native_function_id::transform_get_local) == CONJURE_NATIVE_API_CORE_ENTRY_COUNT);
-        CHECK(static_cast<u32>(native_function_id::entity_get_tag_text) == 124);
-        CHECK(static_cast<u32>(native_function_id::camera_world_to_screen) == 129);
-        CHECK(static_cast<u32>(native_function_id::render_resolve_settings) == 130);
+        CHECK(static_cast<u32>(native_function_id::entity_get_tag_text) == 128);
+        CHECK(static_cast<u32>(native_function_id::camera_world_to_screen) == 133);
+        CHECK(static_cast<u32>(native_function_id::render_resolve_settings) == 134);
         CHECK(
-          static_cast<u32>(native_function_id::rendering_supported_msaa_sample_counts) == 133
+          static_cast<u32>(native_function_id::rendering_supported_msaa_sample_counts) == 137
         );
-        CHECK(static_cast<u32>(native_function_id::time_set_scale) == 134);
-        CHECK(static_cast<u32>(native_function_id::ui_is_alive) == 135);
-        CHECK(static_cast<u32>(native_function_id::ui_show_screen) == 152);
-        CHECK(static_cast<u32>(native_function_id::save_get_directory) == 153);
-        CHECK(static_cast<u32>(native_function_id::application_quit) == 154);
-        CHECK(static_cast<u32>(native_function_id::window_get_state) == 155);
-        CHECK(static_cast<u32>(native_function_id::window_get_title) == 156);
-        CHECK(static_cast<u32>(native_function_id::window_set_title) == 157);
-        CHECK(static_cast<u32>(native_function_id::window_set_size) == 158);
-        CHECK(static_cast<u32>(native_function_id::window_set_fullscreen) == 159);
-        CHECK(static_cast<u32>(native_function_id::render_mesh_exists) == 160);
+        CHECK(static_cast<u32>(native_function_id::time_set_scale) == 138);
+        CHECK(static_cast<u32>(native_function_id::ui_is_alive) == 139);
+        CHECK(static_cast<u32>(native_function_id::ui_show_screen) == 156);
+        CHECK(static_cast<u32>(native_function_id::save_get_directory) == 157);
+        CHECK(static_cast<u32>(native_function_id::application_quit) == 158);
+        CHECK(static_cast<u32>(native_function_id::window_get_state) == 159);
+        CHECK(static_cast<u32>(native_function_id::window_get_title) == 160);
+        CHECK(static_cast<u32>(native_function_id::window_set_title) == 161);
+        CHECK(static_cast<u32>(native_function_id::window_set_size) == 162);
+        CHECK(static_cast<u32>(native_function_id::window_set_fullscreen) == 163);
+        CHECK(static_cast<u32>(native_function_id::render_mesh_exists) == 164);
         CHECK(static_cast<u32>(native_function_id::render_mesh_set_colour) == NATIVE_FUNCTION_COUNT - 1);
         CHECK(native_entry_descriptors().size() == NATIVE_FUNCTION_COUNT);
         CHECK(BINDINGS_ENTRY_COUNT == 146);

@@ -16,10 +16,10 @@ namespace Conjure.Interop;
 [StructLayout(LayoutKind.Sequential)]
 public unsafe struct NativeApi
 {
-    public const uint ExpectedVersion = 7;
-    public const ulong ExpectedLayoutHash = 0xC571E7268FF7257EUL;
-    public const int EntryCount = 167;
-    public const int CoreEntryCount = 21;
+    public const uint ExpectedVersion = 8;
+    public const ulong ExpectedLayoutHash = 0xDB57D219E8569DDBUL;
+    public const int EntryCount = 171;
+    public const int CoreEntryCount = 25;
 
     public uint Size;
     public uint Version;
@@ -44,8 +44,12 @@ public unsafe struct NativeApi
     public delegate* unmanaged<ulong, uint, int> ComponentRemove;
     public delegate* unmanaged<ulong, uint, void*, int> ComponentGet;
     public delegate* unmanaged<ulong, uint, void*, int> ComponentSet;
+    public delegate* unmanaged<ulong, uint, int, int> ComponentSetEnabled;
+    public delegate* unmanaged<ulong, uint, int> ComponentIsEnabled;
+    public delegate* unmanaged<int, int, int> ScriptSetEnabled;
+    public delegate* unmanaged<int, int> ScriptIsEnabled;
     public delegate* unmanaged<uint*, int, uint*, int, QueryScope*, int> QueryBegin;
-    public delegate* unmanaged<uint*, int, uint, uint*, int, QueryScope*, int> QueryBeginAccess;
+    public delegate* unmanaged<uint*, int, uint, uint*, int, uint, QueryScope*, int> QueryBeginAccess;
     public delegate* unmanaged<uint, void> QueryEnd;
     public delegate* unmanaged<ulong, TransformData*, int> TransformGetLocal;
     public delegate* unmanaged<ulong, TransformData*, int> TransformSetLocal;
@@ -291,601 +295,617 @@ public enum NativeFunction
     /// </summary>
     ComponentSet = 17,
     /// <summary>
+    /// The set enabled function of the component group.
+    /// </summary>
+    ComponentSetEnabled = 18,
+    /// <summary>
+    /// The is enabled function of the component group.
+    /// </summary>
+    ComponentIsEnabled = 19,
+    /// <summary>
+    /// The set enabled function of the script group.
+    /// </summary>
+    ScriptSetEnabled = 20,
+    /// <summary>
+    /// The is enabled function of the script group.
+    /// </summary>
+    ScriptIsEnabled = 21,
+    /// <summary>
     /// The begin function of the query group.
     /// </summary>
-    QueryBegin = 18,
+    QueryBegin = 22,
     /// <summary>
     /// The begin access function of the query group.
     /// </summary>
-    QueryBeginAccess = 19,
+    QueryBeginAccess = 23,
     /// <summary>
     /// The end function of the query group.
     /// </summary>
-    QueryEnd = 20,
+    QueryEnd = 24,
     /// <summary>
     /// The get local function of the transform group.
     /// </summary>
-    TransformGetLocal = 21,
+    TransformGetLocal = 25,
     /// <summary>
     /// The set local function of the transform group.
     /// </summary>
-    TransformSetLocal = 22,
+    TransformSetLocal = 26,
     /// <summary>
     /// The get world matrix function of the transform group.
     /// </summary>
-    TransformGetWorldMatrix = 23,
+    TransformGetWorldMatrix = 27,
     /// <summary>
     /// The get world function of the transform group.
     /// </summary>
-    TransformGetWorld = 24,
+    TransformGetWorld = 28,
     /// <summary>
     /// The set world function of the transform group.
     /// </summary>
-    TransformSetWorld = 25,
+    TransformSetWorld = 29,
     /// <summary>
     /// The set parent ex function of the transform group.
     /// </summary>
-    TransformSetParentEx = 26,
+    TransformSetParentEx = 30,
     /// <summary>
     /// The get interpolated function of the transform group.
     /// </summary>
-    TransformGetInterpolated = 27,
+    TransformGetInterpolated = 31,
     /// <summary>
     /// The set name function of the entity group.
     /// </summary>
-    EntitySetName = 28,
+    EntitySetName = 32,
     /// <summary>
     /// The get parent function of the entity group.
     /// </summary>
-    EntityGetParent = 29,
+    EntityGetParent = 33,
     /// <summary>
     /// The get root function of the entity group.
     /// </summary>
-    EntityGetRoot = 30,
+    EntityGetRoot = 34,
     /// <summary>
     /// The get children function of the entity group.
     /// </summary>
-    EntityGetChildren = 31,
+    EntityGetChildren = 35,
     /// <summary>
     /// The set enabled function of the entity group.
     /// </summary>
-    EntitySetEnabled = 32,
+    EntitySetEnabled = 36,
     /// <summary>
     /// The is enabled function of the entity group.
     /// </summary>
-    EntityIsEnabled = 33,
+    EntityIsEnabled = 37,
     /// <summary>
     /// The get tag function of the entity group.
     /// </summary>
-    EntityGetTag = 34,
+    EntityGetTag = 38,
     /// <summary>
     /// The set tag function of the entity group.
     /// </summary>
-    EntitySetTag = 35,
+    EntitySetTag = 39,
     /// <summary>
     /// The get layer function of the entity group.
     /// </summary>
-    EntityGetLayer = 36,
+    EntityGetLayer = 40,
     /// <summary>
     /// The set layer function of the entity group.
     /// </summary>
-    EntitySetLayer = 37,
+    EntitySetLayer = 41,
     /// <summary>
     /// The get guid function of the entity group.
     /// </summary>
-    EntityGetGuid = 38,
+    EntityGetGuid = 42,
     /// <summary>
     /// The find by guid function of the entity group.
     /// </summary>
-    EntityFindByGuid = 39,
+    EntityFindByGuid = 43,
     /// <summary>
     /// The find by tag function of the entity group.
     /// </summary>
-    EntityFindByTag = 40,
+    EntityFindByTag = 44,
     /// <summary>
     /// The find by layer function of the entity group.
     /// </summary>
-    EntityFindByLayer = 41,
+    EntityFindByLayer = 45,
     /// <summary>
     /// The duplicate function of the entity group.
     /// </summary>
-    EntityDuplicate = 42,
+    EntityDuplicate = 46,
     /// <summary>
     /// The create many function of the entity group.
     /// </summary>
-    EntityCreateMany = 43,
+    EntityCreateMany = 47,
     /// <summary>
     /// The request load function of the scene group.
     /// </summary>
-    SceneRequestLoad = 44,
+    SceneRequestLoad = 48,
     /// <summary>
     /// The request load asset function of the scene group.
     /// </summary>
-    SceneRequestLoadAsset = 45,
+    SceneRequestLoadAsset = 49,
     /// <summary>
     /// The request unload function of the scene group.
     /// </summary>
-    SceneRequestUnload = 46,
+    SceneRequestUnload = 50,
     /// <summary>
     /// The is loaded function of the scene group.
     /// </summary>
-    SceneIsLoaded = 47,
+    SceneIsLoaded = 51,
     /// <summary>
     /// The is load pending function of the scene group.
     /// </summary>
-    SceneIsLoadPending = 48,
+    SceneIsLoadPending = 52,
     /// <summary>
     /// The active path function of the scene group.
     /// </summary>
-    SceneActivePath = 49,
+    SceneActivePath = 53,
     /// <summary>
     /// The loaded count function of the scene group.
     /// </summary>
-    SceneLoadedCount = 50,
+    SceneLoadedCount = 54,
     /// <summary>
     /// The loaded path function of the scene group.
     /// </summary>
-    SceneLoadedPath = 51,
+    SceneLoadedPath = 55,
     /// <summary>
     /// The entity count function of the scene group.
     /// </summary>
-    SceneEntityCount = 52,
+    SceneEntityCount = 56,
     /// <summary>
     /// The structure version function of the scene group.
     /// </summary>
-    SceneStructureVersion = 53,
+    SceneStructureVersion = 57,
     /// <summary>
     /// The roots function of the scene group.
     /// </summary>
-    SceneRoots = 54,
+    SceneRoots = 58,
     /// <summary>
     /// The instantiate function of the prefab group.
     /// </summary>
-    PrefabInstantiate = 55,
+    PrefabInstantiate = 59,
     /// <summary>
     /// The instantiate many function of the prefab group.
     /// </summary>
-    PrefabInstantiateMany = 56,
+    PrefabInstantiateMany = 60,
     /// <summary>
     /// The source of function of the prefab group.
     /// </summary>
-    PrefabSourceOf = 57,
+    PrefabSourceOf = 61,
     /// <summary>
     /// The is instance root function of the prefab group.
     /// </summary>
-    PrefabIsInstanceRoot = 58,
+    PrefabIsInstanceRoot = 62,
     /// <summary>
     /// The raycast function of the physics group.
     /// </summary>
-    PhysicsRaycast = 59,
+    PhysicsRaycast = 63,
     /// <summary>
     /// The raycast all function of the physics group.
     /// </summary>
-    PhysicsRaycastAll = 60,
+    PhysicsRaycastAll = 64,
     /// <summary>
     /// The shape cast function of the physics group.
     /// </summary>
-    PhysicsShapeCast = 61,
+    PhysicsShapeCast = 65,
     /// <summary>
     /// The overlap sphere function of the physics group.
     /// </summary>
-    PhysicsOverlapSphere = 62,
+    PhysicsOverlapSphere = 66,
     /// <summary>
     /// The overlap box function of the physics group.
     /// </summary>
-    PhysicsOverlapBox = 63,
+    PhysicsOverlapBox = 67,
     /// <summary>
     /// The get linear velocity function of the physics group.
     /// </summary>
-    PhysicsGetLinearVelocity = 64,
+    PhysicsGetLinearVelocity = 68,
     /// <summary>
     /// The set linear velocity function of the physics group.
     /// </summary>
-    PhysicsSetLinearVelocity = 65,
+    PhysicsSetLinearVelocity = 69,
     /// <summary>
     /// The get angular velocity function of the physics group.
     /// </summary>
-    PhysicsGetAngularVelocity = 66,
+    PhysicsGetAngularVelocity = 70,
     /// <summary>
     /// The set angular velocity function of the physics group.
     /// </summary>
-    PhysicsSetAngularVelocity = 67,
+    PhysicsSetAngularVelocity = 71,
     /// <summary>
     /// The add force function of the physics group.
     /// </summary>
-    PhysicsAddForce = 68,
+    PhysicsAddForce = 72,
     /// <summary>
     /// The add force at function of the physics group.
     /// </summary>
-    PhysicsAddForceAt = 69,
+    PhysicsAddForceAt = 73,
     /// <summary>
     /// The add torque function of the physics group.
     /// </summary>
-    PhysicsAddTorque = 70,
+    PhysicsAddTorque = 74,
     /// <summary>
     /// The move kinematic function of the physics group.
     /// </summary>
-    PhysicsMoveKinematic = 71,
+    PhysicsMoveKinematic = 75,
     /// <summary>
     /// The teleport function of the physics group.
     /// </summary>
-    PhysicsTeleport = 72,
+    PhysicsTeleport = 76,
     /// <summary>
     /// The is sleeping function of the physics group.
     /// </summary>
-    PhysicsIsSleeping = 73,
+    PhysicsIsSleeping = 77,
     /// <summary>
     /// The wake function of the physics group.
     /// </summary>
-    PhysicsWake = 74,
+    PhysicsWake = 78,
     /// <summary>
     /// The get gravity function of the physics group.
     /// </summary>
-    PhysicsGetGravity = 75,
+    PhysicsGetGravity = 79,
     /// <summary>
     /// The set gravity function of the physics group.
     /// </summary>
-    PhysicsSetGravity = 76,
+    PhysicsSetGravity = 80,
     /// <summary>
     /// The layer index function of the physics group.
     /// </summary>
-    PhysicsLayerIndex = 77,
+    PhysicsLayerIndex = 81,
     /// <summary>
     /// The layer name function of the physics group.
     /// </summary>
-    PhysicsLayerName = 78,
+    PhysicsLayerName = 82,
     /// <summary>
     /// The layers collide function of the physics group.
     /// </summary>
-    PhysicsLayersCollide = 79,
+    PhysicsLayersCollide = 83,
     /// <summary>
     /// The character move function of the physics group.
     /// </summary>
-    PhysicsCharacterMove = 80,
+    PhysicsCharacterMove = 84,
     /// <summary>
     /// The character is grounded function of the physics group.
     /// </summary>
-    PhysicsCharacterIsGrounded = 81,
+    PhysicsCharacterIsGrounded = 85,
     /// <summary>
     /// The character velocity function of the physics group.
     /// </summary>
-    PhysicsCharacterVelocity = 82,
+    PhysicsCharacterVelocity = 86,
     /// <summary>
     /// The play function of the audio group.
     /// </summary>
-    AudioPlay = 83,
+    AudioPlay = 87,
     /// <summary>
     /// The stop function of the audio group.
     /// </summary>
-    AudioStop = 84,
+    AudioStop = 88,
     /// <summary>
     /// The pause function of the audio group.
     /// </summary>
-    AudioPause = 85,
+    AudioPause = 89,
     /// <summary>
     /// The resume function of the audio group.
     /// </summary>
-    AudioResume = 86,
+    AudioResume = 90,
     /// <summary>
     /// The is playing function of the audio group.
     /// </summary>
-    AudioIsPlaying = 87,
+    AudioIsPlaying = 91,
     /// <summary>
     /// The play one shot function of the audio group.
     /// </summary>
-    AudioPlayOneShot = 88,
+    AudioPlayOneShot = 92,
     /// <summary>
     /// The set group gain function of the audio group.
     /// </summary>
-    AudioSetGroupGain = 89,
+    AudioSetGroupGain = 93,
     /// <summary>
     /// The get group gain function of the audio group.
     /// </summary>
-    AudioGetGroupGain = 90,
+    AudioGetGroupGain = 94,
     /// <summary>
     /// The set master gain function of the audio group.
     /// </summary>
-    AudioSetMasterGain = 91,
+    AudioSetMasterGain = 95,
     /// <summary>
     /// The get master gain function of the audio group.
     /// </summary>
-    AudioGetMasterGain = 92,
+    AudioGetMasterGain = 96,
     /// <summary>
     /// The clip duration function of the audio group.
     /// </summary>
-    AudioClipDuration = 93,
+    AudioClipDuration = 97,
     /// <summary>
     /// The set cursor mode function of the input group.
     /// </summary>
-    InputSetCursorMode = 94,
+    InputSetCursorMode = 98,
     /// <summary>
     /// The get cursor mode function of the input group.
     /// </summary>
-    InputGetCursorMode = 95,
+    InputGetCursorMode = 99,
     /// <summary>
     /// The gamepad name function of the input group.
     /// </summary>
-    InputGamepadName = 96,
+    InputGamepadName = 100,
     /// <summary>
     /// The inject key function of the input group.
     /// </summary>
-    InputInjectKey = 97,
+    InputInjectKey = 101,
     /// <summary>
     /// The inject mouse button function of the input group.
     /// </summary>
-    InputInjectMouseButton = 98,
+    InputInjectMouseButton = 102,
     /// <summary>
     /// The inject mouse move function of the input group.
     /// </summary>
-    InputInjectMouseMove = 99,
+    InputInjectMouseMove = 103,
     /// <summary>
     /// The inject gamepad button function of the input group.
     /// </summary>
-    InputInjectGamepadButton = 100,
+    InputInjectGamepadButton = 104,
     /// <summary>
     /// The inject gamepad axis function of the input group.
     /// </summary>
-    InputInjectGamepadAxis = 101,
+    InputInjectGamepadAxis = 105,
     /// <summary>
     /// The clipboard get function of the input group.
     /// </summary>
-    InputClipboardGet = 102,
+    InputClipboardGet = 106,
     /// <summary>
     /// The clipboard set function of the input group.
     /// </summary>
-    InputClipboardSet = 103,
+    InputClipboardSet = 107,
     /// <summary>
     /// The ref get function of the asset group.
     /// </summary>
-    AssetRefGet = 104,
+    AssetRefGet = 108,
     /// <summary>
     /// The ref bind function of the asset group.
     /// </summary>
-    AssetRefBind = 105,
+    AssetRefBind = 109,
     /// <summary>
     /// The find function of the asset group.
     /// </summary>
-    AssetFind = 106,
+    AssetFind = 110,
     /// <summary>
     /// The path of function of the asset group.
     /// </summary>
-    AssetPathOf = 107,
+    AssetPathOf = 111,
     /// <summary>
     /// The load function of the asset group.
     /// </summary>
-    AssetLoad = 108,
+    AssetLoad = 112,
     /// <summary>
     /// The load blocking function of the asset group.
     /// </summary>
-    AssetLoadBlocking = 109,
+    AssetLoadBlocking = 113,
     /// <summary>
     /// The release function of the asset group.
     /// </summary>
-    AssetRelease = 110,
+    AssetRelease = 114,
     /// <summary>
     /// The type id function of the asset group.
     /// </summary>
-    AssetTypeId = 111,
+    AssetTypeId = 115,
     /// <summary>
     /// The check function of the diagnostics group.
     /// </summary>
-    DiagnosticsCheck = 112,
+    DiagnosticsCheck = 116,
     /// <summary>
     /// The last error function of the diagnostics group.
     /// </summary>
-    DiagnosticsLastError = 113,
+    DiagnosticsLastError = 117,
     /// <summary>
     /// The draw line function of the diagnostics group.
     /// </summary>
-    DiagnosticsDrawLine = 114,
+    DiagnosticsDrawLine = 118,
     /// <summary>
     /// The draw box function of the diagnostics group.
     /// </summary>
-    DiagnosticsDrawBox = 115,
+    DiagnosticsDrawBox = 119,
     /// <summary>
     /// The draw sphere function of the diagnostics group.
     /// </summary>
-    DiagnosticsDrawSphere = 116,
+    DiagnosticsDrawSphere = 120,
     /// <summary>
     /// The draw text function of the diagnostics group.
     /// </summary>
-    DiagnosticsDrawText = 117,
+    DiagnosticsDrawText = 121,
     /// <summary>
     /// The frame stats function of the diagnostics group.
     /// </summary>
-    DiagnosticsFrameStats = 118,
+    DiagnosticsFrameStats = 122,
     /// <summary>
     /// The call count function of the diagnostics group.
     /// </summary>
-    DiagnosticsCallCount = 119,
+    DiagnosticsCallCount = 123,
     /// <summary>
     /// The count function of the modules group.
     /// </summary>
-    ModulesCount = 120,
+    ModulesCount = 124,
     /// <summary>
     /// The find function of the modules group.
     /// </summary>
-    ModulesFind = 121,
+    ModulesFind = 125,
     /// <summary>
     /// The info function of the modules group.
     /// </summary>
-    ModulesInfo = 122,
+    ModulesInfo = 126,
     /// <summary>
     /// The name function of the modules group.
     /// </summary>
-    ModulesName = 123,
+    ModulesName = 127,
     /// <summary>
     /// The get tag text function of the entity group.
     /// </summary>
-    EntityGetTagText = 124,
+    EntityGetTagText = 128,
     /// <summary>
     /// The spawn function of the entity group.
     /// </summary>
-    EntitySpawn = 125,
+    EntitySpawn = 129,
     /// <summary>
     /// The main function of the camera group.
     /// </summary>
-    CameraMain = 126,
+    CameraMain = 130,
     /// <summary>
     /// The screen ray function of the camera group.
     /// </summary>
-    CameraScreenRay = 127,
+    CameraScreenRay = 131,
     /// <summary>
     /// The screen to world function of the camera group.
     /// </summary>
-    CameraScreenToWorld = 128,
+    CameraScreenToWorld = 132,
     /// <summary>
     /// The world to screen function of the camera group.
     /// </summary>
-    CameraWorldToScreen = 129,
+    CameraWorldToScreen = 133,
     /// <summary>
     /// The resolve settings function of the render group.
     /// </summary>
-    RenderResolveSettings = 130,
+    RenderResolveSettings = 134,
     /// <summary>
     /// The get anti aliasing function of the rendering group.
     /// </summary>
-    RenderingGetAntiAliasing = 131,
+    RenderingGetAntiAliasing = 135,
     /// <summary>
     /// The set anti aliasing function of the rendering group.
     /// </summary>
-    RenderingSetAntiAliasing = 132,
+    RenderingSetAntiAliasing = 136,
     /// <summary>
     /// The supported msaa sample counts function of the rendering group.
     /// </summary>
-    RenderingSupportedMsaaSampleCounts = 133,
+    RenderingSupportedMsaaSampleCounts = 137,
     /// <summary>
     /// The set scale function of the time group.
     /// </summary>
-    TimeSetScale = 134,
+    TimeSetScale = 138,
     /// <summary>
     /// The is alive function of the ui group.
     /// </summary>
-    UiIsAlive = 135,
+    UiIsAlive = 139,
     /// <summary>
     /// The matches function of the ui group.
     /// </summary>
-    UiMatches = 136,
+    UiMatches = 140,
     /// <summary>
     /// The find registered function of the ui group.
     /// </summary>
-    UiFindRegistered = 137,
+    UiFindRegistered = 141,
     /// <summary>
     /// The get bool function of the ui group.
     /// </summary>
-    UiGetBool = 138,
+    UiGetBool = 142,
     /// <summary>
     /// The set bool function of the ui group.
     /// </summary>
-    UiSetBool = 139,
+    UiSetBool = 143,
     /// <summary>
     /// The get i32 function of the ui group.
     /// </summary>
-    UiGetI32 = 140,
+    UiGetI32 = 144,
     /// <summary>
     /// The set i32 function of the ui group.
     /// </summary>
-    UiSetI32 = 141,
+    UiSetI32 = 145,
     /// <summary>
     /// The get f32 function of the ui group.
     /// </summary>
-    UiGetF32 = 142,
+    UiGetF32 = 146,
     /// <summary>
     /// The set f32 function of the ui group.
     /// </summary>
-    UiSetF32 = 143,
+    UiSetF32 = 147,
     /// <summary>
     /// The get colour function of the ui group.
     /// </summary>
-    UiGetColour = 144,
+    UiGetColour = 148,
     /// <summary>
     /// The set colour function of the ui group.
     /// </summary>
-    UiSetColour = 145,
+    UiSetColour = 149,
     /// <summary>
     /// The get string function of the ui group.
     /// </summary>
-    UiGetString = 146,
+    UiGetString = 150,
     /// <summary>
     /// The set string function of the ui group.
     /// </summary>
-    UiSetString = 147,
+    UiSetString = 151,
     /// <summary>
     /// The get asset function of the ui group.
     /// </summary>
-    UiGetAsset = 148,
+    UiGetAsset = 152,
     /// <summary>
     /// The set asset function of the ui group.
     /// </summary>
-    UiSetAsset = 149,
+    UiSetAsset = 153,
     /// <summary>
     /// The subscribe function of the ui group.
     /// </summary>
-    UiSubscribe = 150,
+    UiSubscribe = 154,
     /// <summary>
     /// The unsubscribe function of the ui group.
     /// </summary>
-    UiUnsubscribe = 151,
+    UiUnsubscribe = 155,
     /// <summary>
     /// The show screen function of the ui group.
     /// </summary>
-    UiShowScreen = 152,
+    UiShowScreen = 156,
     /// <summary>
     /// The get directory function of the save group.
     /// </summary>
-    SaveGetDirectory = 153,
+    SaveGetDirectory = 157,
     /// <summary>
     /// The quit function of the application group.
     /// </summary>
-    ApplicationQuit = 154,
+    ApplicationQuit = 158,
     /// <summary>
     /// The get state function of the window group.
     /// </summary>
-    WindowGetState = 155,
+    WindowGetState = 159,
     /// <summary>
     /// The get title function of the window group.
     /// </summary>
-    WindowGetTitle = 156,
+    WindowGetTitle = 160,
     /// <summary>
     /// The set title function of the window group.
     /// </summary>
-    WindowSetTitle = 157,
+    WindowSetTitle = 161,
     /// <summary>
     /// The set size function of the window group.
     /// </summary>
-    WindowSetSize = 158,
+    WindowSetSize = 162,
     /// <summary>
     /// The set fullscreen function of the window group.
     /// </summary>
-    WindowSetFullscreen = 159,
+    WindowSetFullscreen = 163,
     /// <summary>
     /// The mesh exists function of the render group.
     /// </summary>
-    RenderMeshExists = 160,
+    RenderMeshExists = 164,
     /// <summary>
     /// The mesh get asset function of the render group.
     /// </summary>
-    RenderMeshGetAsset = 161,
+    RenderMeshGetAsset = 165,
     /// <summary>
     /// The mesh set asset function of the render group.
     /// </summary>
-    RenderMeshSetAsset = 162,
+    RenderMeshSetAsset = 166,
     /// <summary>
     /// The mesh get shadow function of the render group.
     /// </summary>
-    RenderMeshGetShadow = 163,
+    RenderMeshGetShadow = 167,
     /// <summary>
     /// The mesh set shadow function of the render group.
     /// </summary>
-    RenderMeshSetShadow = 164,
+    RenderMeshSetShadow = 168,
     /// <summary>
     /// The mesh get colour function of the render group.
     /// </summary>
-    RenderMeshGetColour = 165,
+    RenderMeshGetColour = 169,
     /// <summary>
     /// The mesh set colour function of the render group.
     /// </summary>
-    RenderMeshSetColour = 166,
+    RenderMeshSetColour = 170,
 }
 
 /// <summary>
@@ -914,6 +934,10 @@ public static class NativeFunctionNames
         "component_remove",
         "component_get",
         "component_set",
+        "component_set_enabled",
+        "component_is_enabled",
+        "script_set_enabled",
+        "script_is_enabled",
         "query_begin",
         "query_begin_access",
         "query_end",

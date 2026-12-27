@@ -296,7 +296,7 @@ public unsafe ref struct ComponentQuery
         NativeApi* api = NativeBridge.RequireApi();
         NativeBridge.Require(api->QueryBeginAccess, NativeFunction.QueryBeginAccess);
         QueryScope scope = default;
-        int status = api->QueryBeginAccess(ids, count, writeMask, withoutIds, withoutCount, &scope);
+        int status = api->QueryBeginAccess(ids, count, writeMask, withoutIds, withoutCount, 0, &scope);
         if (status < 0)
         {
             throw new InvalidOperationException(BeginFailure(status));

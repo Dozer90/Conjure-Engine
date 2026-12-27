@@ -283,6 +283,8 @@ namespace conjure::scripting {
             core::flat_hash_map<ecs::entity, deferred_reservation> mDeferredReserved = {};
             // add_script's locked first scripts: entity -> its waiting set, until the flush (code sweep F069).
             core::flat_hash_map<ecs::entity, u32> mPendingLockedSets = {};
+            // Live entities gaining switchable components in this scope. Reads still see the world until flush.
+            core::flat_hash_map<ecs::entity, ecs::component_mask> mLockedAdds = {};
             core::memory::frame_allocator mScratch;                           // no default: sized by the constructor
             std::vector<u8> mBlobBuffer = {};
             script_mode mMode = script_mode::EDIT;
@@ -908,6 +910,17 @@ namespace conjure::scripting {
             /// default value only when no earlier add on the id carried one, and otherwise keeps that value.
             /// </summary>
             bool record_reserved_add(ecs::entity entity, ecs::component_id id, std::span<const std::byte> payload);
+
+            /// <summary>
+            /// Records an add on a live entity in a locked world. A switch in this scope can target that addition.
+            /// </summary>
+            void record_locked_add(ecs::entity entity, ecs::component_id id, std::span<const std::byte> payload);
+
+            /// <summary>
+            /// Sets a held component's own switch, recording the change during a query. False for a dead entity,
+            /// an unknown or unswitchable type, or a missing component. A reserved prefab's contents resolve at flush.
+            /// </summary>
+            [[nodiscard]] bool set_component_enabled(ecs::entity entity, ecs::component_id id, bool enabled);
 
             /// <summary>
             /// component_set on a reserved id: records set_raw in deferred_commands() and returns true; false for

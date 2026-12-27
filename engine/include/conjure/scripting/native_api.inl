@@ -38,6 +38,11 @@ CONJURE_NATIVE_FN(component, add,                  int32_t,   (uint64_t entity, 
 CONJURE_NATIVE_FN(component, remove,               int32_t,   (uint64_t entity, uint32_t typeId))
 CONJURE_NATIVE_FN(component, get,                  int32_t,   (uint64_t entity, uint32_t typeId, void *out))
 CONJURE_NATIVE_FN(component, set,                  int32_t,   (uint64_t entity, uint32_t typeId, const void *data))
+// Own switches. A predicate returns 1 for on, a setter 1 for accepted. Neither counts a disabled ancestor.
+CONJURE_NATIVE_FN(component, set_enabled, int32_t, (uint64_t entity, uint32_t typeId, int32_t enabled))
+CONJURE_NATIVE_FN(component, is_enabled, int32_t, (uint64_t entity, uint32_t typeId))
+CONJURE_NATIVE_FN(script, set_enabled, int32_t, (int32_t slot, int32_t enabled))
+CONJURE_NATIVE_FN(script, is_enabled, int32_t, (int32_t slot))
 // query_begin: the chunks holding every id of 'ids' (1..8) and none of 'withoutIds' (0..8, may be null when
 // withoutCount is 0, never one of 'ids'); every column counts as written (query_begin_access with every bit set)
 CONJURE_NATIVE_FN(query, begin, int32_t,
@@ -47,7 +52,7 @@ CONJURE_NATIVE_FN(query, begin, int32_t,
 // is refused (NOT_SUPPORTED).
 CONJURE_NATIVE_FN(query, begin_access, int32_t,
   (const uint32_t *ids, int32_t count, uint32_t writeMask, const uint32_t *withoutIds, int32_t withoutCount,
-   conjure_query_scope *out))
+   uint32_t flags, conjure_query_scope *out))
 CONJURE_NATIVE_FN(query,     end,                  void,      (uint32_t scopeId))
 // --- bindings (R26) ---
 // transform_*  (scene::local_transform / world_transform; get_world* compose locals up the parent chain)

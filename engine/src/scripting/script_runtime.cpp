@@ -458,6 +458,7 @@ void script_runtime::attach_world(ecs::world *world) {
         mQueryScopes.clear();
         mQueryCache.clear();        // the cached queries point into the old world's archetypes
         drop_deferred_reservations();
+        mLockedAdds.clear();
         mPendingLockedSets.clear();     // the buffer's destruct ops free the waiting sets
         mDeferredCommands.reset();
         mEntityNames.clear();
@@ -1590,6 +1591,36 @@ bool script_runtime::record_reserved_add(ecs::entity entity, ecs::component_id i
     return true;
 }
 
+void script_runtime::record_locked_add(ecs::entity entity, ecs::component_id id, std::span<const std::byte> payload) {
+    deferred_commands().add_raw(entity, id, payload);
+    if (mWorld->registry().info(id).is_switchable() && !mWorld->has_raw(entity, id)) {
+        mLockedAdds[entity].set(id);
+    }
+}
+
+bool script_runtime::set_component_enabled(ecs::entity entity, ecs::component_id id, bool enabled) {
+    if (mWorld == nullptr || !mWorld->registry().is_registered(id) || !mWorld->registry().info(id).is_switchable()) {
+        return false;
+    }
+    if (const auto *reservation = find_reservation(entity)) {
+        if (reservation->heldKnown && !reservation->held.test(id)) {
+            return false;
+        }
+    } else if (mWorld->has_raw(entity, id)) {
+        if (!mWorld->is_locked()) {
+            return mWorld->set_component_enabled(entity, id, enabled).has_value();
+        }
+    } else {
+        const auto added = mLockedAdds.find(entity);
+        if (added == mLockedAdds.end() || !added->second.test(id)) {
+            return false;
+        }
+    }
+    // A repeat of the current value can cancel a pending change. Keep the order, even for that repeat.
+    deferred_commands().set_component_enabled(entity, id, enabled);
+    return true;
+}
+
 bool script_runtime::record_reserved_set(ecs::entity entity, ecs::component_id id, std::span<const std::byte> payload) {
     deferred_reservation *reservation = find_reservation(entity);
     if (reservation == nullptr || !mWorld->registry().is_registered(id)) {
@@ -2433,6 +2464,7 @@ void script_runtime::flush_deferred_commands() {
     }
     // The flush consumes every recorded script_component add: a waiting set is adopted, or freed by its destruct op.
     mPendingLockedSets.clear();
+    mLockedAdds.clear();
     if (!mDeferredCommands->empty()) {
         const ecs::flush_report report = mWorld->flush(*mDeferredCommands);
         if (report.skipped > 0) {

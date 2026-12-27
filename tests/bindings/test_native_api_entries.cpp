@@ -307,10 +307,10 @@ TEST_SUITE("bindings/native_api_entries") {
         CHECK(find_function("asset_ref_get") == native_function_id::asset_ref_get);
     }
 
-    TEST_CASE("native_api_entries - version 7 holds 167 entries and appends mesh access after the window group") {
-        CHECK(CONJURE_NATIVE_API_VERSION == 7);
-        CHECK(NATIVE_FUNCTION_COUNT == 167);
-        CHECK(CONJURE_NATIVE_API_CORE_ENTRY_COUNT == 21);
+    TEST_CASE("native_api_entries - version 8 holds 171 entries and keeps mesh access after the window group") {
+        CHECK(CONJURE_NATIVE_API_VERSION == 8);
+        CHECK(NATIVE_FUNCTION_COUNT == 171);
+        CHECK(CONJURE_NATIVE_API_CORE_ENTRY_COUNT == 25);
         CHECK(scripting::compute_native_api_hash() == CONJURE_NATIVE_API_HASH);
 
         // Appended after entity_get_tag_text, in this order; camera, render, rendering, time and ui are bindings
