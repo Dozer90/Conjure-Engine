@@ -2553,15 +2553,43 @@ namespace conjure::editor::kit {
             }
             prompt_gap(5.0f, tokens);
         }
-        const f32 rows = static_cast<f32>(std::min<usize>(names.size(), 5));
-        const math::vec2 size(available_width(), rows * tokens.px(metric::ROW));
+        // Half a row at the end shows that there are more below.
+        const f32 row = popup_px(20.0f, tokens);
+        const f32 height = std::min(static_cast<f32>(names.size()), 5.5f) * row;
+        const f32 pad = popup_px(6.0f, tokens);
+        const f32 side = popup_px(10.0f, tokens);
         const id_scope scope(key);
-        tree_view list("files", {.rows = names.size(), .size = size});
-        while (list.step()) {
-            for (usize i = list.first(); i < list.last(); ++i) {
-                list.row(i, {.name = names[i], .drops = tree_drop_flags::NONE, .draggable = false});
+        const math::vec2 size(available_width(), height + 2 * pad);
+        widget_scope box("list", size, detail::frame_options(widget_kind::CONTAINER));
+        box.describe(colour_token::SUNKEN, colour_token::CLEAR, colour_token::STRONG, type_role::MONO);
+        const rect area = box.bounds();
+        box.paint().fill(area, colour_token::SUNKEN, popup_px(5.0f, tokens));
+        detail::view_frame *view = detail::acquire_view_frame();
+        if (view == nullptr) {
+            return;
+        }
+        const layout_guard guard;
+        ImGui::SetCursorScreenPos(ImVec2(area.min.x, area.min.y + pad));
+        if (detail::open_view(*view, "files", {area.width(), height}, colour_token::CLEAR, row, names.size())) {
+            while (detail::step_rows(*view)) {
+                for (usize i = detail::run_first(*view); i < detail::run_last(*view); ++i) {
+                    const id_scope index(i);
+                    const rect bounds = detail::next_row(*view);
+                    widget_scope item("row", bounds, detail::field_options(widget_kind::TREE_ROW));
+                    item.describe(colour_token::CLEAR, colour_token::CLEAR, colour_token::STRONG, type_role::MONO);
+                    mKit->record().append_text(item.record_index(), names[i]);
+                    const rect text{bounds.min + math::vec2(side, 0.0f), bounds.max - math::vec2(side, 0.0f)};
+                    const painter paint = item.paint();
+                    paint.text_in(type_role::MONO, text, colour_token::STRONG, names[i]);
+                    detail::focus_ring(paint, item.look(), bounds, tokens.px(metric::RADIUS_FIELD));
+                    if (mKit->metrics().measure(type_role::MONO, names[i]).x > text.width()) {
+                        (void) tooltip(names[i]);
+                    }
+                }
             }
         }
+        detail::close_view(*view);
+        detail::release_view_frame(view);
     }
 
     void modal_dialog::progress(usize done, usize total) {

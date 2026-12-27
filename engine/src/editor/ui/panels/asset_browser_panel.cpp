@@ -726,7 +726,7 @@ namespace conjure::editor::ui {
               core::vfs::path_utils::parent(moves[usize(0)]["to"].as_string());
             const std::string_view verb = renames ? "Rename " : "Move ";
             const bool folder = moves.size() == 1 && expectedFiles.empty();
-            const auto title = moves.size() == 1 ? std::format("{}{}{}?", verb, name, folder ? " " : "") :
+            const auto title = moves.size() == 1 ? std::format("{}{}?", verb, name) :
               std::format("Move {} Items?", moves.size());
 
             std::vector<std::string> follow = {};
