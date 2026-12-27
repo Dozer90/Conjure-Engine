@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstring>
 
@@ -157,7 +158,10 @@ namespace conjure::editor::kit {
         }
         kit_context &kit = *mFrame->kit;
         const rect bounds = detail::next_row(*mFrame);
-        const id_scope scope(static_cast<u64>(index));
+        // A new line arriving during the press can move a different group under the pointer.
+        const u64 key = line.sequence == 0 ? static_cast<u64>(index) :
+          (line.sequence << 1) | static_cast<u64>(line.occurrence);
+        const id_scope scope(key);
         widget_options options = {};
         options.kind = widget_kind::LOG_ROW;
         options.interactive = line.pressable;
@@ -171,7 +175,8 @@ namespace conjure::editor::kit {
         };
         const colour_token fill = line.pressable ? detail::look_of_row(false, item.look(), disabled).fill :
           colour_token::CLEAR;
-        item.describe(fill, colour_token::CLEAR, ink(colours.message), type_role::LOG);
+        const colour_token messageInk = ink(line.occurrence ? colour_token::MUTED : colours.message);
+        item.describe(fill, colour_token::CLEAR, messageInk, type_role::LOG);
         if (!item.visible()) {
             return item.pressed();
         }
@@ -187,16 +192,38 @@ namespace conjure::editor::kit {
         if (mProps.showTime) {
             paint.text_in(type_role::LOG, moved(mColumns.time), ink(colour_token::FAINT), line.time);
         }
-        paint.text_in(type_role::LOG, moved(mColumns.level), ink(colours.level), core::to_string(line.level));
-        paint.text_in(type_role::LOG, moved(mColumns.category), ink(colour_token::MUTED), line.category);
-        const rect message = moved(mColumns.message);
+        rect message = moved(mColumns.message);
+        if (line.occurrence) {
+            message.min.x = std::min(message.max.x, message.min.x + 26.0f * kit.tokens().scale);
+        } else {
+            paint.text_in(type_role::LOG, moved(mColumns.level), ink(colours.level), core::to_string(line.level));
+            paint.text_in(type_role::LOG, moved(mColumns.category), ink(colour_token::MUTED), line.category);
+        }
+        if (line.occurrences > 1) {
+            const f32 size = kit.tokens().px(metric::ICON_TINY);
+            const f32 scale = kit.tokens().scale;
+            const colour_token text = ink(colour_token::BODY_TEXT);
+            if (message.width() >= size) {
+                const math::vec2 at(message.min.x, centre_in(message.min.y, message.height(), size));
+                const icon_turn turn = line.expanded ? icon_turn::NONE : icon_turn::QUARTER;
+                paint.icon("chevron.down", at, size, text, turn);
+            }
+            std::array<char, 24> buffer = {'('};
+            const auto result = std::to_chars(buffer.data() + 1, buffer.data() + buffer.size() - 1, line.occurrences);
+            *result.ptr = ')';
+            const std::string_view count(buffer.data(), static_cast<usize>(result.ptr - buffer.data()) + 1);
+            message.min.x = std::min(message.max.x, message.min.x + size + 5.0f * scale);
+            const f32 width = kit.metrics().measure(type_role::LOG, count).x;
+            paint.text_in(type_role::LOG, message, text, count);
+            message.min.x = std::min(message.max.x, message.min.x + width + 7.0f * scale);
+        }
         // A log line is one line (the clipper's rows are even): a message of several shows its first, ending in an
         // ellipsis, drawn without recording it, so the record and the tooltip keep the message whole.
         const bool several = line.message.find_first_of("\r\n") != std::string_view::npos;
         detail::log_line_buffer firstLine = {};
         const std::string_view shown = detail::shown_log_message(line.message, firstLine);
         if (paint.draw_list() != nullptr) {
-            painter(*paint.draw_list(), kit).text_in(type_role::LOG, message, ink(colours.message), shown);
+            painter(*paint.draw_list(), kit).text_in(type_role::LOG, message, messageInk, shown);
         }
         kit.record().append_text(item.record_index(), line.message);
         // A message cut by its column, or of several lines, shows whole while the pointer rests on its line (measured

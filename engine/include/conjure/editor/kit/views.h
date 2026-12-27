@@ -848,6 +848,10 @@ namespace conjure::editor::kit {
         std::string_view message = {};
         core::log_level level = core::log_level::INFO;
         bool pressable = false;     // the line shows it is under the pointer and list_view::line tells of a click
+        u64 sequence = 0;           // stable across reordering, 0 for a list keyed by row
+        usize occurrences = 0;      // more than one shows a disclosure arrow and a count
+        bool expanded = false;
+        bool occurrence = false;    // nested timestamp and indented text only
     };
 
     /// <summary>

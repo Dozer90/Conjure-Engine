@@ -135,6 +135,12 @@ namespace conjure::editor {
     [[nodiscard]] CONJURE_API std::optional<box_selection> parse_box_selection(std::string_view text) noexcept;
 
     /// <summary>
+    /// One bit per level from Trace to Fatal. Info through Fatal by default.
+    /// </summary>
+    inline constexpr u32 DEFAULT_CONSOLE_LEVELS = 0b111100u;
+    inline constexpr u32 ALL_CONSOLE_LEVELS = 0b111111u;
+
+    /// <summary>
     /// The per-user preferences of the editor.
     /// </summary>
     struct editor_user_settings {
@@ -153,6 +159,8 @@ namespace conjure::editor {
                                                                     // "<component>.<field>"
         assets_view assetsView = assets_view::LIST;                 // the Assets panel's view, as last chosen
         box_selection boxSelection = box_selection::ENCOMPASS;      // what a box in the Scene view selects
+        u32 consoleLevels = DEFAULT_CONSOLE_LEVELS;
+        bool groupDuplicates = true;
         bool showOnPlay = true;                                   // bring Game forward at the start of Play
         bool matchGameExposure = true;                            // the lit Scene view follows the game camera
 

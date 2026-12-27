@@ -1,26 +1,32 @@
 #include "conjure/editor/ui/panels/console_panel.h"
 
-#include "editor/ui/display_text.h"
 #include "editor/ui/ui_common.h"
 
 #include "conjure/editor/console_buffer.h"
 #include "conjure/editor/kit/kit.h"
+#include "conjure/editor/log_category.h"
+#include "conjure/editor/user_settings.h"
 
 #include "conjure/core/json/document.h"
+#include "conjure/core/log.h"
 
-#include <algorithm>
 #include <array>
+#include <bit>
 #include <charconv>
-#include <optional>
+#include <cstddef>
+#include <functional>
+#include <memory>
 #include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace conjure::editor::ui {
 
     namespace {
         constexpr std::string_view CONSOLE_PANEL_STRIP_KEY = "tools";
 
-        // The least level a line needs to be listed, in the order the dropdown's list shows them: every line, then
-        // each level and those above it.
+        // Independent ticks, in the order shown in Levels.
         constexpr std::array<core::log_level, 6> LEVELS = {
             core::log_level::TRACE,
             core::log_level::DEBUG,
@@ -29,25 +35,12 @@ namespace conjure::editor::ui {
             core::log_level::ERR,
             core::log_level::FATAL,
         };
-        constexpr std::array<kit::list_row, LEVELS.size()> LEVEL_ROWS = {{
-            {.text = "All levels"},
-            {.text = "Debug"},
-            {.text = "Info"},
-            {.text = "Warning"},
-            {.text = "Error"},
-            {.text = "Fatal"},
-        }};
+        constexpr std::array<std::string_view, LEVELS.size()> LEVEL_NAMES = {
+            "Trace", "Debug", "Info", "Warning", "Error", "Fatal",
+        };
 
-        /// <summary>
-        /// The dropdown's row of a level: the first level at or above it (a level past FATAL shows as Fatal).
-        /// </summary>
-        [[nodiscard]] usize level_row(core::log_level level) noexcept {
-            for (usize index = 0; index < LEVELS.size(); ++index) {
-                if (level <= LEVELS[index]) {
-                    return index;
-                }
-            }
-            return LEVELS.size() - 1;
+        [[nodiscard]] u32 level_bit(core::log_level level) noexcept {
+            return level < core::log_level::OFF ? 1u << static_cast<u32>(level) : 0u;
         }
 
         /// <summary>
@@ -58,6 +51,149 @@ namespace conjure::editor::ui {
               math::vec2(area.min.x, kit::centre_in(area.min.y, area.height(), height)),
               math::vec2(std::max(0.0f, area.width()), height)
             );
+        }
+    }
+
+    /// <summary>
+    /// Only the latest member of a group occupies rows: its headline and, when open, each occurrence. Index these
+    /// row counts by sequence number modulo a power of two at least as large as the ring. A repeat moves its weight
+    /// from the old slot to the new one. Subtree sums find a clipped row without sorting groups or scanning hidden
+    /// lines on a busy frame. The ring lets go in order, so two live lines never share a slot.
+    /// </summary>
+    struct console_panel::groups {
+        struct hash {
+            [[nodiscard]] usize operator()(const console_record &record) const noexcept {
+                const std::hash<std::string_view> digest = {};
+                return (digest(record.category) * 31u + digest(record.text)) * 7u + static_cast<usize>(record.level);
+            }
+        };
+
+        struct equal {
+            [[nodiscard]] bool operator()(const console_record &a, const console_record &b) const noexcept {
+                return a.level == b.level && a.category == b.category && a.text == b.text;
+            }
+        };
+
+        struct group {
+            const console_record *key = nullptr;
+            std::vector<u64> members = {};
+            usize start = 0;
+            bool expanded = false;
+
+            [[nodiscard]] usize size() const noexcept {
+                return members.size() - start;
+            }
+
+            [[nodiscard]] usize rows() const noexcept {
+                return expanded && size() > 1 ? size() + 1 : 1;
+            }
+        };
+
+        struct row {
+            u64 seq = 0;
+            group *heading = nullptr;
+            bool detail = false;
+        };
+
+        // The map owns the key bytes. Its addresses, unlike iterators, survive a rehash.
+        std::unordered_map<console_record, group, hash, equal> byMessage = {};
+        std::vector<group *> slots = {};
+        std::vector<usize> weights = {};   // root 1, leaves starting at slots.size()
+
+        explicit groups(usize capacity) :
+            slots(std::bit_ceil(capacity), nullptr),
+            weights(slots.size() * 2, 0) {}
+
+        [[nodiscard]] usize slot(u64 seq) const noexcept {
+            return static_cast<usize>(seq) & (slots.size() - 1);
+        }
+
+        void set_rows(u64 seq, usize count) {
+            usize node = slots.size() + slot(seq);
+            weights[node] = count;
+            while (node > 1) {
+                node /= 2;
+                weights[node] = weights[2 * node] + weights[2 * node + 1];
+            }
+        }
+
+        void add(const console_record &record) {
+            auto [entry, inserted] = byMessage.try_emplace(record);
+            group &item = entry->second;
+            if (inserted) {
+                item.key = &entry->first;
+            } else {
+                set_rows(item.members.back(), 0);
+            }
+            item.members.push_back(record.seq);
+            slots[slot(record.seq)] = &item;
+            set_rows(record.seq, item.rows());
+        }
+
+        void expire(u64 seq) {
+            group &item = *std::exchange(slots[slot(seq)], nullptr);
+            ++item.start;
+            if (item.size() == 0) {
+                set_rows(seq, 0);
+                byMessage.erase(byMessage.find(*item.key));
+                return;
+            }
+            if (item.expanded) {
+                item.expanded = item.size() > 1;
+                set_rows(item.members.back(), item.rows());
+            }
+            if (item.start >= item.size()) {
+                const auto first = item.members.begin() + static_cast<std::ptrdiff_t>(item.start);
+                std::vector<u64>(first, item.members.end()).swap(item.members);
+                item.start = 0;
+            }
+        }
+
+        // The rows before the oldest slot in storage are the newest rows after a wrap.
+        [[nodiscard]] usize offset(u64 oldest) const noexcept {
+            usize before = 0;
+            for (usize node = slots.size() + slot(oldest); node > 1; node /= 2) {
+                if (node % 2 != 0) {
+                    before += weights[node - 1];
+                }
+            }
+            return before;
+        }
+
+        [[nodiscard]] row at(usize index) const {
+            index %= weights[1];
+            usize node = 1;
+            while (node < slots.size()) {
+                node *= 2;
+                if (index >= weights[node]) {
+                    index -= weights[node];
+                    ++node;
+                }
+            }
+            group &item = *slots[node - slots.size()];
+            if (index == 0) {
+                return {.seq = item.members.back(), .heading = &item};
+            }
+            return {.seq = item.members[item.members.size() - index], .detail = true};
+        }
+    };
+
+    core::log_level console_panel::min_level() const noexcept {
+        for (const auto level : LEVELS) {
+            if ((mLevels & level_bit(level)) != 0) {
+                return level;
+            }
+        }
+        return core::log_level::OFF;
+    }
+
+    void console_panel::set_min_level(core::log_level level) noexcept {
+        mLevelOverride = true;
+        mLevels = 0;
+        for (const auto candidate : LEVELS) {
+            if (candidate >= level) {
+                mLevels |= level_bit(candidate);
+            }
         }
     }
 
@@ -90,18 +226,22 @@ namespace conjure::editor::ui {
         // Each line with the time it was logged at, in the time column (12 cells); Auto-scroll keeps the list at its
         // newest line while it is there. The time, level and category columns drag wider or narrower (#327).
         const kit::list_view_props props = {
-          .rows = lines_listed(),
+          .rows = mGroups == nullptr ? lines_listed() : mGroups->weights[1],
           .look = kit::list_look::LOG,
           .follow = mAutoScroll,
           .showTime = true,
           .resizable = true,
           .persistScope = "log:console",
         };
+        const usize offset = mGroups != nullptr && lines_listed() > 0 ? mGroups->offset(mMatches[mMatchStart]) : 0;
+        groups::group *toggle = nullptr;
         kit::list_view lines(LINES_KEY, props);
         while (lines.step()) {
             for (usize index = lines.first(); index < lines.last(); ++index) {
+                const groups::row row = mGroups == nullptr ?
+                  groups::row{.seq = mMatches[mMatchStart + index]} : mGroups->at(index + offset);
                 usize timeLength = 0;
-                if (console.read_one(mMatches[mMatchStart + index], mLine)) {
+                if (console.read_one(row.seq, mLine)) {
                     // Into a buffer the panel keeps: a steady frame allocates nothing.
                     timeLength = core::format_log_time(mLine.time, mTimeText);
                 } else {
@@ -111,15 +251,29 @@ namespace conjure::editor::ui {
                     mLine.text.clear();
                     mLine.level = core::log_level::INFO;
                 }
+                const usize count = row.heading != nullptr ? row.heading->size() : 0;
                 const kit::log_line line = {
                   .time = std::string_view(mTimeText.data(), timeLength),
                   .category = mLine.category,
                   .message = mLine.text,
                   .level = mLine.level,
+                  .pressable = count > 1,
+                  // Keep a press with its group even as more copies arrive under a held pointer.
+                  .sequence = row.heading != nullptr ? row.heading->key->seq : row.seq,
+                  .occurrences = count,
+                  .expanded = count > 1 && row.heading->expanded,
+                  .occurrence = row.detail,
                 };
-                lines.line(index, line);
+                if (lines.line(index, line)) {
+                    toggle = row.heading;
+                }
                 ++mLinesDrawn;
             }
+        }
+        // Keep the list's indices stable through the last clipped row of this frame.
+        if (toggle != nullptr) {
+            toggle->expanded = !toggle->expanded;
+            mGroups->set_rows(toggle->members.back(), toggle->rows());
         }
     }
 
@@ -127,20 +281,32 @@ namespace conjure::editor::ui {
         kit::toolbar_strip strip(CONSOLE_PANEL_STRIP_KEY, kit::strip_size::TOOL);
         const kit::token_set &tokens = kit::require_kit().tokens();
 
-        // The least level shown: a dropdown whose list opens on the current one.
-        const usize current = level_row(mMinLevel);
+        if (!mLevelOverride) {
+            mLevels = context.user_settings().consoleLevels;
+        }
+        mGrouped = context.user_settings().groupDuplicates;
         const kit::dropdown_props level = {
-          .label = LEVEL_ROWS[current].text,
-          .height = kit::control_height::TINY,
+          .label = "Levels",
+          .height = kit::control_height::SMALL,
           .open = kit::is_popup_open(LEVEL_LIST_KEY),
         };
         if (kit::dropdown(LEVEL_KEY, level)) {
             kit::open_popup(LEVEL_LIST_KEY);
         }
-        (void) kit::tooltip("Lists the lines at this level and above");
-        const kit::popup_list_props listProps = {.selected = current};
-        if (const std::optional<usize> chosen = kit::popup_list(LEVEL_LIST_KEY, LEVEL_ROWS, listProps)) {
-            mMinLevel = LEVELS[*chosen];
+        {
+            const kit::popup_menu menu(LEVEL_LIST_KEY);
+            if (menu.open()) {
+                for (usize index = 0; index < LEVELS.size(); ++index) {
+                    const u32 bit = level_bit(LEVELS[index]);
+                    const kit::menu_item_props props = {.label = LEVEL_NAMES[index], .checked = (mLevels & bit) != 0};
+                    if (kit::menu_item(LEVEL_NAMES[index], props)) {
+                        mLevels ^= bit;
+                        mLevelOverride = false;
+                        context.user_settings().consoleLevels = mLevels;
+                        save_choice(context, bit);
+                    }
+                }
+            }
         }
 
         // The category filter takes the room the other items leave; a line is listed when its category contains the
@@ -158,50 +324,83 @@ namespace conjure::editor::ui {
           console_panel_centred_field(room, tokens.px(kit::metric::ROW))
         );
 
+        if (kit::checkbox(GROUP_KEY, {.label = "Group duplicates", .checked = mGrouped})) {
+            mGrouped = !mGrouped;
+            context.user_settings().groupDuplicates = mGrouped;
+            save_choice(context, 0);
+        }
         if (kit::checkbox(FOLLOW_KEY, {.label = "Auto-scroll", .checked = mAutoScroll})) {
             mAutoScroll = !mAutoScroll;
         }
         (void) kit::tooltip("Keeps the list at its newest line while it is there");
-        if (kit::button(CLEAR_KEY, {.label = "Clear", .height = kit::control_height::TINY})) {
+        if (kit::button(CLEAR_KEY, {.label = "Clear", .height = kit::control_height::SMALL})) {
             support::fire_command(context, "console.clear", core::json::document::object());
         }
+    }
 
-        // The ring's entry count, in a fixed buffer: the strip is drawn every frame and allocates nothing.
-        const usize entries = context.console().size();
-        const std::to_chars_result written = std::to_chars(mCountText.data(), mCountText.data() + 20, entries);
-        const usize digits = static_cast<usize>(written.ptr - mCountText.data());
-        // As people read a count: "1 entry", "2 entries".
-        const std::string_view suffix = display::noun_for(entries, " entry", " entries");
-        std::copy_n(suffix.data(), suffix.size(), mCountText.data() + digits);
-        const std::string_view count(mCountText.data(), digits + suffix.size());
-        kit::label({.text = count, .role = kit::type_role::CAPTION, .colour = kit::colour_token::MUTED});
+    void console_panel::save_choice(editor_context &context, u32 levelBit) {
+        if (!context.keeps_column_widths()) {
+            return;
+        }
+        const auto &folder = context.user_config_directory();
+        const auto saved = update_user_settings(folder, [this, levelBit](editor_user_settings &settings) {
+            if (levelBit == 0) {
+                settings.groupDuplicates = mGrouped;
+            } else {
+                settings.consoleLevels = (settings.consoleLevels & ~levelBit) | (mLevels & levelBit);
+            }
+        });
+        if (!saved.has_value() && !folder.empty() && !std::exchange(mSaveWarned, true)) {
+            CONJURE_LOG_WARN(LOG_EDITOR, "Could not save Console preferences: {}", saved.get_error().to_string());
+        }
     }
 
     void console_panel::refresh_matches(const console_buffer &console) {
-        // Another filter starts the matches over: one walk of the ring, in the frame the filter changes.
-        const bool sameFilter = mMatchesKnown && mMatched.minLevel == mMinLevel && mMatched.category == mCategoryFilter;
-        if (!sameFilter) {
-            mMatched.minLevel = mMinLevel;
+        if (!mMatchesKnown || mMatchedLevels != mLevels || mMatchedGrouped != mGrouped ||
+            mMatched.category != mCategoryFilter) {
+            mMatched.minLevel = min_level();
+            mMatchedLevels = mLevels;
+            mMatchedGrouped = mGrouped;
             mMatched.category.assign(mCategoryFilter);
             mMatched.categoryPart = true;
             mMatches.clear();
+            mGroups.reset();
             mMatchStart = 0;
             mMatchedThrough = 0;
             mMatchesKnown = true;
         }
-        // The lines the ring let go (overwritten by new ones, or cleared) leave the front; the front's memory is
-        // handed back once it is half the list, so a busy log costs a constant amount a line.
+        mMatched.sinceSeq = mMatchedThrough;
+        const usize previous = mMatches.size();
+        mMatchedThrough = console.match(mMatched, mMatches);
+        // Take the first live number after matching. A writer may have wrapped the ring during the match.
         const u64 first = console.first_seq();
-        while (mMatchStart < mMatches.size() && mMatches[mMatchStart] < first) {
+        while (mMatchStart < previous && mMatches[mMatchStart] < first) {
+            if (mGroups != nullptr) {
+                mGroups->expire(mMatches[mMatchStart]);
+            }
             ++mMatchStart;
         }
+        // Keep only the newly arrived lines whose individual level is ticked. Read one at a time, so grouping and
+        // allocation stay outside the ring lock and records a writer has already overwritten just drop out.
+        usize kept = previous;
+        for (usize index = previous; index < mMatches.size(); ++index) {
+            const u64 seq = mMatches[index];
+            if (seq < first || !console.read_one(seq, mLine) || (mLevels & level_bit(mLine.level)) == 0) {
+                continue;
+            }
+            mMatches[kept++] = seq;
+            if (mGrouped) {
+                if (mGroups == nullptr) {
+                    mGroups = std::make_unique<groups>(console.entry_capacity());
+                }
+                mGroups->add(mLine);
+            }
+        }
+        mMatches.resize(kept);
         if (mMatchStart > 0 && mMatchStart * 2 >= mMatches.size()) {
             mMatches.erase(mMatches.begin(), mMatches.begin() + static_cast<std::ptrdiff_t>(mMatchStart));
             mMatchStart = 0;
         }
-        // Then the lines pushed since the last look, and only those.
-        mMatched.sinceSeq = mMatchedThrough;
-        mMatchedThrough = console.match(mMatched, mMatches);
         mNewestSeqShown = mMatches.size() > mMatchStart ? mMatches.back() : 0;
     }
 }

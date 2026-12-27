@@ -20,6 +20,7 @@
 #include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/console_panel.h"
+#include "conjure/editor/user_settings.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -31,8 +32,8 @@
 #include <string_view>
 #include <vector>
 
-// console_panel.h: the console ring drawn with the widget kit (04b 3.16.3, 3.16.11 phase 3): the tool strip (the least
-// level, the category filter, Auto-scroll, Clear, the entry count), the lines in the LOG look read by number, the tab's
+// console_panel.h: the console ring drawn with the widget kit (04b 3.16.3, 3.16.11 phase 3): the tool strip (levels,
+// category, grouping, Auto-scroll, Clear), the lines in the LOG look read by number, the tab's
 // badge, steady frames without an allocation and the enforcement sweep.
 
 using namespace conjure;
@@ -402,7 +403,7 @@ TEST_SUITE("editor/ui/panels/console_panel") {
         CHECK(badge().badge == "1234");
     }
 
-    TEST_CASE("console_panel - the level dropdown lists the levels, opens on the current one and sets the least") {
+    TEST_CASE("console_panel - Levels lists six independent ticks and saves their combination") {
         editor_test::headless_editor editor = {};
         console_buffer &console = editor.context().console();
         console.clear();
@@ -414,27 +415,35 @@ TEST_SUITE("editor/ui/panels/console_panel") {
         frames(editor, panel, scope, 2);
         const kit::record_item *level = record().find(console_panel::LEVEL_KEY);
         REQUIRE(level != nullptr);
-        CHECK(record().text_of(*level).starts_with("Info"));
+        CHECK(record().text_of(*level).starts_with("Levels"));
+        editor.context().set_keeps_column_widths(true);
         choose(editor, panel, scope, level->id);
-        const std::vector<kit::record_item> rows = items_of(kit::widget_kind::LIST_ROW);
+        const auto rows = items_of(kit::widget_kind::MENU_ITEM);
         REQUIRE(rows.size() == 6);
-        const std::array<std::string_view, 6> names = {"All levels", "Debug", "Info", "Warning", "Error", "Fatal"};
+        const std::array<std::string_view, 6> names = {"Trace", "Debug", "Info", "Warning", "Error", "Fatal"};
         for (usize index = 0; index < names.size(); ++index) {
             CAPTURE(index);
             CHECK(record().text_of(rows[index]) == names[index]);
         }
-        // The list opens on Info, drawn selected.
-        CHECK(rows[2].text == kit::colour_token::ACCENT_TEXT);
-        CHECK(rows[1].text != kit::colour_token::ACCENT_TEXT);
+        // Trace and Debug start off. Turning off Error leaves Info and Warning alone.
+        CHECK(editor.context().user_settings().consoleLevels == 0b111100u);
         choose(editor, panel, scope, rows[4].id);
-        CHECK(panel.min_level() == core::log_level::ERR);
+        CHECK(panel.min_level() == core::log_level::INFO);
         CHECK(panel.lines_listed() == 1);
-        CHECK(record().text_of(*record().find(console_panel::LEVEL_KEY)).starts_with("Error"));
-        // All levels lists every line.
+        CHECK(record().text_of(*record().find(console_panel::LEVEL_KEY)).starts_with("Levels"));
+        CHECK(load_user_settings(editor.user_config_directory()).settings.consoleLevels == 0b101100u);
+        console.push(core::log_level::TRACE, "test", "trace");
         choose(editor, panel, scope, id_of(console_panel::LEVEL_KEY));
-        choose(editor, panel, scope, items_of(kit::widget_kind::LIST_ROW)[0].id);
+        const auto again = items_of(kit::widget_kind::MENU_ITEM);
+        REQUIRE(again.size() == 6);
+        choose(editor, panel, scope, again[0].id);
         CHECK(panel.min_level() == core::log_level::TRACE);
         CHECK(panel.lines_listed() == 2);
+        CHECK(load_user_settings(editor.user_config_directory()).settings.consoleLevels == 0b101101u);
+        const auto lines = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE(lines.size() == 2);
+        CHECK(record().text_of(lines[0]).ends_with("info"));
+        CHECK(record().text_of(lines[1]).ends_with("trace"));
     }
 
     TEST_CASE("console_panel - the category filter lists the matching categories' lines, applied as it is typed") {
@@ -554,7 +563,7 @@ TEST_SUITE("editor/ui/panels/console_panel") {
         CHECK(lines_window()->Scroll.y == doctest::Approx(lines_window()->ScrollMax.y));
     }
 
-    TEST_CASE("console_panel - Clear empties the ring through console.clear, and the strip counts its entries") {
+    TEST_CASE("console_panel - Clear empties the ring through console.clear without a strip count") {
         editor_test::headless_editor editor = {};
         console_buffer &console = editor.context().console();
         console.clear();
@@ -564,18 +573,18 @@ TEST_SUITE("editor/ui/panels/console_panel") {
         imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
         editor_test::ui_kit uiKit;
         frames(editor, panel, scope, 2);
-        CHECK(label_shown(std::to_string(console.size()) + " entries"));
+        CHECK_FALSE(label_shown(std::to_string(console.size()) + " entries"));
         CHECK(panel.lines_listed() == 2);
         choose(editor, panel, scope, id_of(console_panel::CLEAR_KEY));
         draw(editor, panel, scope);
         CHECK(console.size() == 0);
         CHECK(console.warning_count() == 0);
         CHECK(panel.lines_listed() == 0);
-        CHECK(label_shown("0 entries"));
+        CHECK_FALSE(label_shown("0 entries"));
     }
 
-    TEST_CASE("regression - phase4b follow-6 the strip counts one entry as people read it") {
-        // A fixed " entries" followed every count: after Clear, the first line logged read "1 entries".
+    TEST_CASE("regression - phase4b follow-6 the strip omits both singular and plural entry counts") {
+        // The tab badge remains the only count beside the controls.
         editor_test::headless_editor editor = {};
         console_buffer &console = editor.context().console();
         console.clear();
@@ -585,11 +594,95 @@ TEST_SUITE("editor/ui/panels/console_panel") {
         imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
         editor_test::ui_kit uiKit;
         frames(editor, panel, scope, 2);
-        CHECK(label_shown("1 entry"));
+        CHECK_FALSE(label_shown("1 entry"));
         CHECK_FALSE(label_shown("1 entries"));
         console.push(core::log_level::WARN, "test", "two");
         frames(editor, panel, scope, 2);
-        CHECK(label_shown("2 entries"));
+        CHECK_FALSE(label_shown("2 entries"));
+    }
+
+    TEST_CASE("console_panel - #276 intervening messages move a repeat to its latest time and expand newest first") {
+        editor_test::headless_editor editor = {};
+        editor.context().set_keeps_column_widths(true);
+        console_buffer &console = editor.context().console();
+        console.clear();
+        const std::chrono::system_clock::time_point first(std::chrono::milliseconds(1'700'000'000'118));
+        const auto second = first + std::chrono::seconds(1);
+        const auto last = second + std::chrono::seconds(1);
+        console.push(core::log_level::WARN, "game", "missing", first);
+        console.push(core::log_level::INFO, "game", "missing", second);
+        console.push(core::log_level::WARN, "other", "missing", second);
+        console_panel panel;
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        CHECK(panel.lines_drawn() == 3);
+        console.push(core::log_level::WARN, "game", "missing", last);
+        frames(editor, panel, scope, 2);
+        const auto timestamp = [](std::chrono::system_clock::time_point time) {
+            std::array<char, core::LOG_TIME_LENGTH> text = {};
+            const usize length = core::format_log_time(time, text);
+            return std::string(text.data(), length);
+        };
+        const auto rows = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE(rows.size() == 3);
+        CHECK(record().text_of(rows[0]).find("INFO") != std::string_view::npos);
+        CHECK(record().text_of(rows[1]).find("other") != std::string_view::npos);
+        CHECK(record().text_of(rows[2]).starts_with(timestamp(last)));
+        CHECK(record().text_of(rows[2]).ends_with("(2) missing"));
+        const auto where = rows.back().bounds.centre();
+        scope.set_mouse(where, false);
+        draw(editor, panel, scope);
+        scope.set_mouse(where, true);
+        draw(editor, panel, scope);
+        scope.set_mouse(where, false);
+        frames(editor, panel, scope, 2);
+        const auto details = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE(details.size() == 5);
+        CHECK(record().text_of(details[3]).starts_with(timestamp(last)));
+        CHECK(record().text_of(details[4]).starts_with(timestamp(first)));
+        CHECK(record().text_of(details[4]).find("WARN") == std::string_view::npos);
+        CHECK(details[4].text == kit::colour_token::MUTED);
+        console.push(core::log_level::WARN, "game", "missing", last);
+        frames(editor, panel, scope, 2);
+        CHECK(panel.lines_drawn() == 6);
+        choose(editor, panel, scope, id_of(console_panel::GROUP_KEY));
+        CHECK(panel.lines_drawn() == 5);
+        CHECK_FALSE(load_user_settings(editor.user_config_directory()).settings.groupDuplicates);
+        choose(editor, panel, scope, id_of(console_panel::GROUP_KEY));
+        CHECK(panel.lines_drawn() == 3);
+        CHECK(load_user_settings(editor.user_config_directory()).settings.groupDuplicates);
+        console.clear();
+        console.push(core::log_level::WARN, "game", "missing", last);
+        frames(editor, panel, scope, 2);
+        REQUIRE(panel.lines_drawn() == 1);
+        CHECK(record().text_of(items_of(kit::widget_kind::LOG_ROW).front()).find('(') == std::string_view::npos);
+    }
+
+    TEST_CASE("console_panel - #276 eviction removes just the oldest occurrence and a wrapped ring stays ordered") {
+        editor_test::headless_editor editor = {};
+        console_buffer &console = editor.context().console();
+        console.clear();
+        console.push(core::log_level::INFO, "a", "twice");
+        for (usize index = 1; index + 1 < console.entry_capacity(); ++index) {
+            console.push(core::log_level::INFO, "a", "many");
+        }
+        console.push(core::log_level::INFO, "a", "twice");
+        console_panel panel;
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 3);
+        REQUIRE(panel.lines_drawn() == 2);
+        CHECK(record().text_of(items_of(kit::widget_kind::LOG_ROW).back()).ends_with("(2) twice"));
+        console.push(core::log_level::INFO, "a", "many");
+        frames(editor, panel, scope, 3);
+        const auto lines = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE(lines.size() == 2);
+        CHECK(record().text_of(lines[0]).ends_with("twice"));
+        CHECK(record().text_of(lines[0]).find('(') == std::string_view::npos);
+        const std::string count = "(" + std::to_string(console.entry_capacity() - 1) + ") many";
+        CHECK(record().text_of(lines[1]).ends_with(count));
+        CONJURE_CHECK_NO_ALLOCATIONS(draw(editor, panel, scope));
     }
 
     TEST_CASE("console_panel - lines the ring lets go leave the list, the newest stay listed") {
@@ -661,7 +754,7 @@ TEST_SUITE("editor/ui/panels/console_panel") {
         frames(editor, panel, scope, 2);
         // The level list open over the strip.
         choose(editor, panel, scope, id_of(console_panel::LEVEL_KEY));
-        REQUIRE(items_of(kit::widget_kind::LIST_ROW).size() == 6);
+        REQUIRE(items_of(kit::widget_kind::MENU_ITEM).size() == 6);
         kit_test::kit_probe_scope probe;
         for (const std::string_view name : kit_test::builtin_theme_names()) {
             editor.context().user_settings().activeTheme = std::string(name);

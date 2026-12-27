@@ -483,6 +483,22 @@ TEST_SUITE("editor/user_settings") {
         }
     }
 
+    TEST_CASE("user_settings - #276 Console levels include none and reject out-of-range and fractional masks") {
+        const auto parsed = parse_user_settings(R"({"consoleLevels":0,"groupDuplicates":false})");
+        CONJURE_REQUIRE_OK(parsed);
+        CHECK(parsed.value().consoleLevels == 0);
+        CHECK_FALSE(parsed.value().groupDuplicates);
+        const auto saved = parse_user_settings(serialise_user_settings(parsed.value()));
+        CONJURE_REQUIRE_OK(saved);
+        CHECK(saved.value() == parsed.value());
+        for (const auto text : {"-1", "64", "1.5", "false"}) {
+            const auto invalid = parse_user_settings(std::string("{\"consoleLevels\":") + text + "}");
+            CONJURE_REQUIRE_OK(invalid);
+            CHECK(invalid.value().consoleLevels == 0b111100u);
+            CHECK(invalid.value().groupDuplicates);
+        }
+    }
+
     TEST_CASE("user_settings - #495 Game comes forward by default and remembers an explicit opt-out") {
         CHECK(editor_user_settings{}.showOnPlay);
         const auto unknown = parse_user_settings(R"({"showOnPlay":"future"})");

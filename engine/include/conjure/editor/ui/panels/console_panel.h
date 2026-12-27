@@ -3,24 +3,22 @@
 #include "conjure/editor/console_buffer.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/ui/editor_panel.h"
+#include "conjure/editor/user_settings.h"
 
 #include "conjure/core/api.h"
 #include "conjure/core/log.h"
 #include "conjure/core/types.h"
 
 #include <array>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
-// The console (docs/design/04b_editor_widget_kit.md 3.16.3), drawn with the widget kit alone: a tool strip (the least
-// level shown, a category filter, Auto-scroll, Clear and the ring's entry count) over a kit::list_view of the
-// console_buffer's lines in the LOG look (the local time each was logged at, "12:02:41.118", its level, category and
-// message). The panel keeps the sequence numbers of the lines its filter matches, adds those of the lines
-// pushed since the last frame and drops those the ring let go, and reads only the lines it shows, by number, into one
-// reused record: a frame's work follows the new lines and the visible ones, never the ring, and steady frames allocate
-// nothing (3.16.10). Every matching line the ring holds is listed. Its tab's badge counts the warnings and errors since
-// the last clear, in the play tone.
+// The Console: per-user Levels and Group duplicates, a category filter, Auto-scroll and Clear. Keep matching
+// sequence numbers in arrival order. A repeat moves its group to the latest occurrence. Only arrivals, evictions
+// and clicks update the row index. Steady frames read the visible rows by number and allocate nothing (3.16.10).
+// The tab's badge still counts the warnings and errors since the last clear.
 
 namespace conjure::editor::ui {
 
@@ -29,22 +27,30 @@ namespace conjure::editor::ui {
             /// <summary>
             /// The keys of the panel's kit widgets (tests and automation find them in the frame record): the level
             /// dropdown and its list, the category field (its edit's id is kit::field_id(CATEGORY_KEY)), the
-            /// Auto-scroll checkbox, the Clear button and the lines.
+            /// Group duplicates and Auto-scroll checkboxes, the Clear button and the lines.
             /// </summary>
             static constexpr std::string_view LEVEL_KEY = "level";
             static constexpr std::string_view LEVEL_LIST_KEY = "level_list";
             static constexpr std::string_view CATEGORY_KEY = "category";
+            static constexpr std::string_view GROUP_KEY = "group";
             static constexpr std::string_view FOLLOW_KEY = "follow";
             static constexpr std::string_view CLEAR_KEY = "clear";
             static constexpr std::string_view LINES_KEY = "lines";
 
         private:
-            core::log_level mMinLevel = core::log_level::INFO;
+            struct groups;
+
+            std::unique_ptr<groups> mGroups{};
+            u32 mLevels = DEFAULT_CONSOLE_LEVELS;
+            u32 mMatchedLevels = 0;
+            bool mLevelOverride = false;
+            bool mGrouped = true;
+            bool mMatchedGrouped = false;
+            bool mSaveWarned = false;
             std::string mCategoryFilter = "";
             console_query mMatched = {};                // the filter mMatches was made with (category, level)
             std::vector<u64> mMatches = {};             // the matching lines' numbers, oldest first, from mMatchStart
             console_record mLine = {};                  // the line being drawn, its strings reused frame to frame
-            std::array<char, 32> mCountText = {};       // "1234 entries"
             std::array<char, core::LOG_TIME_LENGTH> mTimeText = {};     // the drawn line's time, "12:02:41.118"
             usize mMatchStart = 0;
             u64 mMatchedThrough = 0;                    // the newest line number the matches looked at
@@ -90,13 +96,11 @@ namespace conjure::editor::ui {
                 return mNewestSeqShown;
             }
 
-            [[nodiscard]] core::log_level min_level() const noexcept {
-                return mMinLevel;
-            }
+            /// <summary>The lowest ticked level, OFF if none.</summary>
+            [[nodiscard]] core::log_level min_level() const noexcept;
 
-            void set_min_level(core::log_level level) noexcept {
-                mMinLevel = level;
-            }
+            /// <summary>For this panel, select this level and all higher ones.</summary>
+            void set_min_level(core::log_level level) noexcept;
 
             /// <summary>
             /// The text the lines are filtered by ("" for every category): a line is listed when its category contains
@@ -122,6 +126,7 @@ namespace conjure::editor::ui {
 
         private:
             void draw_strip(editor_context &context);
+            void save_choice(editor_context &context, u32 levelBit);
             void refresh_matches(const console_buffer &console);
     };
 }

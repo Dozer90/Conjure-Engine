@@ -212,6 +212,11 @@ namespace conjure::editor {
             }
             const std::optional<box_selection> box = parse_box_selection(root["boxSelection"].as_string());
             settings.boxSelection = box.value_or(settings.boxSelection);
+            const auto levels = root["consoleLevels"];
+            if (levels.is_integer() && levels.as_u64(ALL_CONSOLE_LEVELS + 1) <= ALL_CONSOLE_LEVELS) {
+                settings.consoleLevels = static_cast<u32>(levels.as_u64());
+            }
+            settings.groupDuplicates = root["groupDuplicates"].as_bool(true);
             settings.showOnPlay = root["showOnPlay"].as_bool(true);
             settings.matchGameExposure = root["matchGameExposure"].as_bool(true);
             if (!root.contains("recentProjects")) {
@@ -294,6 +299,12 @@ namespace conjure::editor {
             if (settings.boxSelection != box_selection::ENCOMPASS || document.root().contains("boxSelection")) {
                 document.set("boxSelection", to_string(settings.boxSelection));
             }
+            if (settings.consoleLevels != DEFAULT_CONSOLE_LEVELS || document.root().contains("consoleLevels")) {
+                document.set("consoleLevels", settings.consoleLevels);
+            }
+            if (!settings.groupDuplicates || document.root().contains("groupDuplicates")) {
+                document.set("groupDuplicates", settings.groupDuplicates);
+            }
             if (!settings.showOnPlay || document.root().contains("showOnPlay")) {
                 document.set("showOnPlay", settings.showOnPlay);
             }
@@ -306,6 +317,9 @@ namespace conjure::editor {
         /// The checks a save makes so the editor never writes a file it would refuse to read back.
         /// </summary>
         [[nodiscard]] core::result<void> validate_for_save(const editor_user_settings &settings) {
+            if (settings.consoleLevels > ALL_CONSOLE_LEVELS) {
+                return invalid_settings("consoleLevels: expected one bit per log level");
+            }
             if (settings.activeTheme.empty()) {
                 return invalid_settings("activeTheme: a theme name is required");
             }
