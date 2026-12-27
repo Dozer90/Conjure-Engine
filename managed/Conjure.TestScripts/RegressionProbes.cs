@@ -203,6 +203,8 @@ public sealed class FieldMetaProbe : ScriptBehaviour
     public TerrainMask Terrain = TerrainMask.Ground | TerrainMask.Air;
     public HighUnsigned Unsigned = HighUnsigned.High;
     public List<SparseCode> Codes = new List<SparseCode>();
+    public LayerMask Targets = LayerMask.All;
+    public LayerMask[] Filters = new LayerMask[] { LayerMask.FromIndex(31) };
     public int Plain = 1;
 }
 

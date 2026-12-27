@@ -144,7 +144,8 @@ internal static class JsonText
                 builder.Append(value is true ? "true" : "false");
                 return;
             case ScriptFieldKind.Int32:
-                builder.Append(value is int i ? i.ToString(CultureInfo.InvariantCulture) : "0");
+                int integer = value is LayerMask mask ? unchecked((int)mask.Bits) : value is int i ? i : 0;
+                builder.Append(integer.ToString(CultureInfo.InvariantCulture));
                 return;
             case ScriptFieldKind.Enum:
             {

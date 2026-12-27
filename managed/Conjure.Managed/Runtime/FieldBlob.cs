@@ -404,6 +404,10 @@ internal static class FieldPayload
             case ScriptFieldKind.Bool:
                 return payload[0] != 0;
             case ScriptFieldKind.Int32:
+                if (targetType == typeof(LayerMask))
+                {
+                    return new LayerMask(BinaryPrimitives.ReadUInt32LittleEndian(payload));
+                }
                 return BinaryPrimitives.ReadInt32LittleEndian(payload);
             case ScriptFieldKind.Enum:
                 return Enum.ToObject(targetType, (long)BinaryPrimitives.ReadInt32LittleEndian(payload));
@@ -445,7 +449,7 @@ internal static class FieldPayload
                 writer.WriteU8(value is true ? (byte)1 : (byte)0);
                 return;
             case ScriptFieldKind.Int32:
-                writer.WriteI32(value is int i ? i : 0);
+                writer.WriteI32(value is LayerMask mask ? unchecked((int)mask.Bits) : value is int i ? i : 0);
                 return;
             case ScriptFieldKind.Enum:
                 writer.WriteI32(value == null ? 0 : unchecked((int)Convert.ToInt64(value, System.Globalization.CultureInfo.InvariantCulture)));

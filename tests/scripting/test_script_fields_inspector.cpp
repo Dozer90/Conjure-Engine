@@ -296,6 +296,41 @@ TEST_SUITE("scripting/script_fields_inspector") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("script fields - LayerMask keeps bit 31 through the Int32 blob and leaves integers plain [dotnet]" *
+      doctest::timeout(120)
+    ) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        dotnet_fixture fixture = {};
+        const auto *probe = fixture.runtime.classes().find(FIELD_META_PROBE);
+        REQUIRE(probe != nullptr);
+        const auto *mask = probe->find_field("Targets");
+        const auto *list = probe->find_field("Filters");
+        const auto *plain = probe->find_field("Plain");
+        REQUIRE(mask != nullptr);
+        REQUIRE(list != nullptr);
+        REQUIRE(plain != nullptr);
+        CHECK(mask->kind == script_field_kind::INT32);
+        CHECK(mask->meta.root()["layerMask"].as_bool());
+        CHECK(mask->defaultValue.root().as_i64() == -1);
+        CHECK(list->elementKind == script_field_kind::INT32);
+        CHECK(list->meta.root()["layerMask"].as_bool());
+        CHECK(list->defaultValue.root()[0].as_i64() == std::numeric_limits<i32>::min());
+        CHECK_FALSE(plain->meta.root().contains("layerMask"));
+        const auto script = fixture.add_script(
+          fixture.create_entity(),
+          FIELD_META_PROBE,
+          R"({"Targets":-2147483647,"Filters":[0,-1,-2147483648],"Plain":-3})"
+        );
+        const auto saved = fixture.fields_of(script);
+        CHECK(saved.root()["Targets"].as_i64() == -2147483647);
+        CHECK(saved.root()["Plain"].as_i64() == -3);
+        REQUIRE(saved.root()["Filters"].size() == 3);
+        CHECK(saved.root()["Filters"][1].as_i64() == -1);
+        CHECK(saved.root()["Filters"][2].as_i64() == std::numeric_limits<i32>::min());
+        const auto restored = fixture.add_script(fixture.create_entity(), FIELD_META_PROBE, saved.to_string());
+        CHECK(fixture.fields_of(restored).root()["Targets"].as_i64() == -2147483647);
+    }
+
     TEST_CASE(
       "regression - sweep-2026-11-12 F673: assetType is the registered name and enumValues the blob int32 [dotnet]" *
       doctest::timeout(120)

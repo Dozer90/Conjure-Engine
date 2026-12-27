@@ -213,6 +213,11 @@ public sealed class FieldAccessor
             any = true;
         }
 
+        if (Field.FieldType == typeof(LayerMask) || ElementType == typeof(LayerMask))
+        {
+            Separator();
+            builder.Append("\"layerMask\":true");
+        }
         TooltipAttribute? tooltip = Field.GetCustomAttribute<TooltipAttribute>();
         if (tooltip != null)
         {
@@ -360,7 +365,7 @@ public sealed class FieldAccessor
     {
         kind = ScriptFieldKind.Int32;
         if (type == typeof(bool)) { kind = ScriptFieldKind.Bool; return true; }
-        if (type == typeof(int)) { kind = ScriptFieldKind.Int32; return true; }
+        if (type == typeof(int) || type == typeof(LayerMask)) { kind = ScriptFieldKind.Int32; return true; }
         if (type == typeof(long)) { kind = ScriptFieldKind.Int64; return true; }
         if (type == typeof(float)) { kind = ScriptFieldKind.Float; return true; }
         if (type == typeof(double)) { kind = ScriptFieldKind.Double; return true; }
