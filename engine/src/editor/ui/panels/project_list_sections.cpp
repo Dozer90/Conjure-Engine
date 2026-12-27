@@ -33,6 +33,8 @@
 namespace conjure::editor::ui {
 
 namespace {
+    constexpr std::string_view RUNNING_NOTE = "Stop the game to change this list.";
+
     // Split one line without taking a second row on a narrow dock.
     [[nodiscard]] kit::rect list_part(const kit::rect &line, usize index, usize count) {
         const f32 gap = 4.0f * kit::require_kit().tokens().scale;
@@ -54,6 +56,17 @@ namespace {
             }
             ++index;
         }
+    }
+
+    [[nodiscard]] std::string joined_names(const std::vector<std::string_view> &names) {
+        std::string text = {};
+        for (usize index = 0; index < names.size(); ++index) {
+            if (index != 0) {
+                text += index + 1 < names.size() ? ", " : names.size() > 2 ? ", and " : " and ";
+            }
+            text += names[index];
+        }
+        return text;
     }
 
     // A right click still copies the file path of the item. Rename commits on Enter or leaving the field.
@@ -178,19 +191,29 @@ bool project_list_sections::apply(editor_context &context) {
 }
 
 std::string project_list_sections::impacts(editor_context &context) const {
-    std::bitset<32> objectSlots = {};
-    std::bitset<32> collisionSlots = {};
+    std::bitset<32> cleared = {};
+    std::bitset<32> removed = {};
     std::vector<core::string_id> groups = {};
-    std::string details = {};
+    std::vector<std::string_view> layerNames = {};
+    std::vector<std::string_view> groupNames = {};
+    std::string routes = {};
     for (usize index = 0; index < mBase.objects.size(); ++index) {
-        if (!mBase.objects[index].empty() && mBase.objects[index] != mDraft.objects[index]) {
-            objectSlots.set(index);
+        const auto &old = mBase.objects[index];
+        if (old.empty() || old == mDraft.objects[index]) {
+            continue;
+        }
+        cleared.set(index, mDraft.objects[index].empty());
+        if (std::ranges::find(mDraft.objects, old) == mDraft.objects.end()) {
+            layerNames.push_back(old);
         }
     }
     for (usize index = 0; index < mBase.collisions.size(); ++index) {
-        if (mBase.collisions[index] != mDraft.collisions[index] ||
-            (!mBase.retired[index] && mDraft.retired[index])) {
-            collisionSlots.set(index);
+        if (mBase.retired[index]) {
+            continue;
+        }
+        removed.set(index, mDraft.retired[index]);
+        if (mDraft.retired[index] || mBase.collisions[index] != mDraft.collisions[index]) {
+            layerNames.push_back(mBase.collisions[index]);
         }
     }
     for (const auto &old : mBase.groups) {
@@ -198,20 +221,21 @@ std::string project_list_sections::impacts(editor_context &context) const {
             continue;
         }
         groups.push_back(core::string_id::intern(old.name));
+        groupNames.push_back(old.name);
         for (const auto &child : mBase.groups) {
-            if (child.parent == old.name) {
-                const auto found = std::ranges::find(mDraft.groups, child.name, &sound_group_row::name);
-                if (found != mDraft.groups.end()) {
-                    details += std::format(" {} will route through {}.", child.name, mDraft.sound_label(found->parent));
-                }
+            const auto found = std::ranges::find(mDraft.groups, child.name, &sound_group_row::name);
+            if (child.parent == old.name && found != mDraft.groups.end()) {
+                routes += std::format("{} will play through {}. ", child.name, mDraft.sound_label(found->parent));
             }
         }
     }
-    if (objectSlots.none() && collisionSlots.none() && groups.empty()) {
+    if (layerNames.empty() && groupNames.empty() && cleared.none()) {
         return {};
     }
     // Only count when the user asks to apply or close. Include switched-off objects and components.
-    usize uses = 0;
+    usize unnamed = 0;
+    usize bodies = 0;
+    usize sounds = 0;
     if (context.has_scene()) {
         const auto &scene = context.scene();
         std::vector<ecs::entity> entities = {};
@@ -222,15 +246,15 @@ std::string project_list_sections::impacts(editor_context &context) const {
 #endif
         for (const auto entity : entities) {
             const auto object = scene.layer_of(entity);
-            if (object < objectSlots.size() && objectSlots[object]) {
-                ++uses;
+            if (object < cleared.size() && cleared[object]) {
+                ++unnamed;
             }
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
             const auto count = [&]<typename Body>() {
                 if (context.components().id_of<Body>().is_valid()) {
                     const auto *body = scene.world().get<Body>(entity);
-                    if (body != nullptr && body->layer < collisionSlots.size() && collisionSlots[body->layer]) {
-                        ++uses;
+                    if (body != nullptr && body->layer < removed.size() && removed[body->layer]) {
+                        ++bodies;
                     }
                 }
             };
@@ -241,16 +265,38 @@ std::string project_list_sections::impacts(editor_context &context) const {
             if (!groups.empty() && sourceId.is_valid()) {
                 const auto *source = static_cast<const audio::audio_source *>(scene.world().get_raw(entity, sourceId));
                 if (source != nullptr && std::ranges::find(groups, source->group) != groups.end()) {
-                    ++uses;
+                    ++sounds;
                 }
             }
 #endif
         }
     }
-    return std::format(
-      "Open scene uses of changed names: {}. Layer numbers stay in place. Missing collision layers use slot 0. "
-      "Missing sound groups use Master. Check closed scenes, prefabs, and scripts for old names.{}", uses, details
-    );
+    // One short sentence per thing that changes, and nothing about what stays as it is.
+    std::string text = {};
+    if (unnamed > 0) {
+        text += std::format("In this scene, {} without a layer name. ",
+          unnamed == 1 ? std::string("1 object is left") : std::format("{} objects are left", unnamed));
+    }
+    if (bodies > 0) {
+        text += std::format("In this scene, {} the collisions of {}. ",
+          bodies == 1 ? std::string("1 object changes to") : std::format("{} objects change to", bodies),
+          mDraft.collisions.front());
+    }
+    if (sounds > 0) {
+        text += std::format("In this scene, {} through Master. ",
+          sounds == 1 ? std::string("1 sound plays") : std::format("{} sounds play", sounds));
+    }
+    text += routes;
+    if (!layerNames.empty()) {
+        text += std::format("Scripts may still use {}. ", joined_names(layerNames));
+    }
+    if (!groupNames.empty()) {
+        text += std::format("Other scenes, prefabs, and scripts may still use {}. ", joined_names(groupNames));
+    }
+    if (!text.empty()) {
+        text.pop_back();
+    }
+    return text;
 }
 
 std::string project_list_sections::question(editor_context &context) const {
@@ -268,14 +314,7 @@ std::string project_list_sections::question(editor_context &context) const {
     if (patch.root().contains("audio")) {
         items.push_back("Sound Groups");
     }
-    std::string result = "Apply changes to ";
-    for (usize i = 0; i < items.size(); ++i) {
-        if (i != 0) {
-            result += i + 1 < items.size() ? ", " : items.size() > 2 ? ", and " : " and ";
-        }
-        result += items[i];
-    }
-    result += "?";
+    std::string result = std::format("Apply changes to {}?", joined_names(items));
     if (const auto warning = impacts(context); !warning.empty()) {
         result += " " + warning;
     }
@@ -505,7 +544,7 @@ void project_list_sections::draw(editor_context &context, kit::property_grid &gr
         kit::property_section section(grid, "layers", {.title = "Object Layers"});
         if (section.open()) {
             if (running) {
-                section.note("Stop the game to edit lists.");
+                section.note(RUNNING_NOTE);
             }
             const kit::disabled_scope locked(running);
             draw_objects(section, shown, next);
@@ -517,6 +556,9 @@ void project_list_sections::draw(editor_context &context, kit::property_grid &gr
         kit::property_section section(grid, "collision_layers", {.title = "Collision Layers"});
         if (section.open()) {
             showPairs = true;
+            if (running) {
+                section.note(RUNNING_NOTE);
+            }
             {
                 const kit::disabled_scope locked(running);
                 draw_collisions(section, shown, next);
@@ -545,6 +587,9 @@ void project_list_sections::draw(editor_context &context, kit::property_grid &gr
     {
         kit::property_section section(grid, "sound_groups", {.title = "Sound Groups"});
         if (section.open()) {
+            if (running) {
+                section.note(RUNNING_NOTE);
+            }
             const kit::disabled_scope locked(running);
             draw_groups(section, shown, next);
         }
