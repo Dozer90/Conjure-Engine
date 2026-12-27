@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -161,12 +162,37 @@ TEST_SUITE("runtime/runtime_boot") {
         CHECK(runtime::player_log_file("relative", "No Home").empty());
     }
 
+    TEST_CASE("player_log_file - a redirected home or AppData keeps a writable game log") {
+        temp_directory directory("runtime_redirected_log");
+        const auto target = directory.path() / "other";
+        const auto home = directory.path() / "home";
+        REQUIRE(std::filesystem::create_directory(target));
+        const auto error = link_folder(target, home);
+        REQUIRE_MESSAGE(error.empty(), error);
+        const auto key = std::format("Example-{:016x}", core::hash::fnv1a64("Example"));
+        for (const auto *relative : {"Conjure", ".local/state/conjure", "Library/Application Support/Conjure"}) {
+            CAPTURE(relative);
+            const auto file = runtime::player_log_file(home / relative, "Example");
+            REQUIRE_FALSE(file.empty());
+            {
+                std::ofstream stream(file, std::ios::app | std::ios::binary);
+                REQUIRE(stream.is_open());
+                stream << "game started";
+            }
+            CHECK(read_text_file(target / relative / "games" / key / "conjure_runtime.log") == "game started");
+        }
+    }
+
     TEST_CASE("player_log_file - links and occupied names never redirect the default log") {
         temp_directory directory("runtime_unsafe_log");
         const auto state = directory.path() / "Conjure";
         const auto leaf = std::format("Example-{:016x}", core::hash::fnv1a64("Example"));
         const auto target = directory.path() / "target";
         CONJURE_REQUIRE_OK(directory.write_text("target/keep", "unchanged"));
+        SUBCASE("the Conjure directory is a link") {
+            const auto error = link_folder(target, state);
+            REQUIRE_MESSAGE(error.empty(), error);
+        }
         SUBCASE("the games directory is a link") {
             REQUIRE(std::filesystem::create_directory(state));
             const auto error = link_folder(target, state / "games");
@@ -175,6 +201,11 @@ TEST_SUITE("runtime/runtime_boot") {
         SUBCASE("a file blocks the state folder") {
             CONJURE_REQUIRE_OK(directory.write_text("Conjure", "mine"));
         }
+        SUBCASE("the game's own folder is a link") {
+            REQUIRE(std::filesystem::create_directories(state / "games"));
+            const auto error = link_folder(target, state / "games" / leaf);
+            REQUIRE_MESSAGE(error.empty(), error);
+        }
         SUBCASE("the log itself is a link") {
             const auto parent = state / "games" / leaf;
             REQUIRE(std::filesystem::create_directories(parent));
@@ -182,7 +213,9 @@ TEST_SUITE("runtime/runtime_boot") {
             REQUIRE_MESSAGE(error.empty(), error);
         }
         CHECK(runtime::player_log_file(state, "Example").empty());
+        CHECK_FALSE(std::filesystem::exists(target / "games"));
         CHECK_FALSE(std::filesystem::exists(target / leaf));
+        CHECK_FALSE(std::filesystem::exists(target / "conjure_runtime.log"));
         CHECK(read_text_file(target / "keep") == "unchanged");
     }
 

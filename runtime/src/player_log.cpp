@@ -21,13 +21,14 @@ namespace conjure::runtime {
         }
         const std::string key = std::format("{}-{:016x}", engine::game_file_stem(name), core::hash::fnv1a64(name));
         const auto folder = state / "games" / std::u8string(key.begin(), key.end());
-        // Inspect every step before traversing it. A link, a non-directory, or an inaccessible parent stops here.
-        std::filesystem::path current = folder.root_path();
-        for (const auto &part : folder.relative_path()) {
-            if (part == "..") {
-                return {};
-            }
-            current /= part;
+        // The user's home or state location may be on another drive. Follow that layout up to Conjure.
+        std::error_code parentError = {};
+        std::filesystem::create_directories(core::native_path(state.parent_path()), parentError);
+        if (parentError) {
+            return {};
+        }
+        // Only the three directories owned by the game and the log itself must be free of links.
+        for (const auto &current : {state, state / "games", folder}) {
             auto kind = core::vfs::native_kind_of(current);
             if (!kind.has_value() && kind.get_error().generic_code() == core::error_code::NOT_FOUND) {
                 // A simultaneous launch can create this folder between the two checks.
