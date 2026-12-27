@@ -1351,7 +1351,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "entity.set_enabled",
-            "Set Entity State",
+            "Turn Entity On or Off",
             "Enables or disables an entity (and thereby its subtree).",
             std::format(R"({{"type":"object","properties":{{"entity":{},"enabled":{{"type":"boolean"}}}},)"
             R"("required":["entity","enabled"]}})", entityRef),

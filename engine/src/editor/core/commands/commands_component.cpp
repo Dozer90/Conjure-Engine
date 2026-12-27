@@ -1178,7 +1178,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "component.set_enabled",
-            "Set Component State",
+            "Turn Component On or Off",
             "Changes one component's own switch. For scripts, supply the zero-based entry index in script.",
             std::format(
               R"({{"type":"object","properties":{{"entity":{},"type":{{"type":"string"}},)"
