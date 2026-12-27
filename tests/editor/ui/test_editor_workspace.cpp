@@ -2260,7 +2260,14 @@ TEST_SUITE("editor/ui/editor_workspace") {
         bool closed = false;
         SUBCASE("Save scene as") {
             dialog = true;
-            SUBCASE("already docked") {}
+            SUBCASE("already docked") {
+                REQUIRE(shown_in_node("viewport"));
+                ImGui::FocusWindow(panel_window("viewport"));
+                settle();
+                const auto *focused = ImGui::GetCurrentContext()->NavWindow;
+                REQUIRE(focused != nullptr);
+                REQUIRE(focused->RootWindow == panel_window("viewport"));
+            }
             SUBCASE("opening Game would take the focus") {
                 workspace.find_panel("game")->set_open(false);
                 closed = true;
@@ -2291,12 +2298,56 @@ TEST_SUITE("editor/ui/editor_workspace") {
           (dialog ? "scenes/wipx" : "renderx"));
         if (dialog) {
             CHECK(workspace.save_as_pending());
-        }
-        if (closed) {
+            if (closed) {
+                CHECK_FALSE(workspace.find_panel("game")->is_open());
+            } else {
+                CHECK(shown_in_node("viewport"));
+            }
             click_dialog_button(editor, workspace, scope, "save_scene_as", "cancel");
             settle();
+            CHECK_FALSE(workspace.save_as_pending());
         }
         CHECK(shown_in_node("game"));
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("editor_workspace - #495 Play raises a floating Game only after Save scene as closes") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        const auto settle = [&] {
+            for (int frame = 0; frame < 4; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+        };
+        settle();
+        ImGui::DockBuilderDockWindow("###game", 0);
+        ImGui::DockBuilderDockWindow("###history", 0);
+        REQUIRE(workspace.open_panel("history"));
+        settle();
+        ImGuiWindow *game = panel_window("game");
+        ImGuiWindow *history = panel_window("history");
+        REQUIRE(game != nullptr);
+        REQUIRE(history != nullptr);
+        REQUIRE(game->DockNode == nullptr);
+        ImGui::BringWindowToDisplayFront(history);
+        workspace.request_save_scene_as(editor.context());
+        REQUIRE(popup_open(editor, workspace, scope, "save_scene_as"));
+        ImGuiWindow *dialog = ImGui::GetTopMostPopupModal();
+        REQUIRE(dialog != nullptr);
+        REQUIRE(ImGui::FindWindowDisplayIndex(history) > ImGui::FindWindowDisplayIndex(game));
+
+        (void) editor.ok("play.start");
+        settle();
+        REQUIRE(ImGui::GetTopMostPopupModal() == dialog);
+        CHECK(ImGui::FindWindowDisplayIndex(dialog) > ImGui::FindWindowDisplayIndex(game));
+        CHECK(ImGui::FindWindowDisplayIndex(history) > ImGui::FindWindowDisplayIndex(game));
+        click_dialog_button(editor, workspace, scope, "save_scene_as", "cancel");
+        settle();
+        CHECK_FALSE(workspace.save_as_pending());
+        CHECK(ImGui::FindWindowDisplayIndex(game) > ImGui::FindWindowDisplayIndex(history));
         (void) editor.ok("play.stop");
     }
 

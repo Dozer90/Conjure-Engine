@@ -452,11 +452,16 @@ namespace conjure::editor::ui {
     }
 
     bool editor_workspace::can_reveal_game() {
-        if (!kit::text_input_active() && !kit::any_popup_open()) {
+        // Closing a popup restores its previous tab. Wait for that, and never raise a floating
+        // Game above a dialog while its buttons still need the pointer.
+        if (kit::any_popup_open()) {
+            return false;
+        }
+        if (!kit::text_input_active()) {
             return true;
         }
-        // A newly appearing window takes focus before settle_front_panel can restore it. Also defer a tab
-        // switch that would hide the active field. Other nodes can switch immediately, even under a dialog.
+        // A newly appearing window takes focus before settle_front_panel can restore it. Also defer
+        // a tab switch that would hide the active field. Other nodes can switch immediately.
         const editor_panel *panel = find_panel("game");
         const ImGuiWindow *game = ImGui::FindWindowByID(panel_window_id("game"));
         const ImGuiWindow *focused = ImGui::GetCurrentContext()->NavWindow;
