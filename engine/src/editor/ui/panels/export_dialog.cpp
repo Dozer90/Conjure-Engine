@@ -11,6 +11,7 @@
 #include "conjure/editor/protocol/protocol_message.h"
 
 #include "conjure/core/json/value.h"
+#include "conjure/engine/engine_config.h"
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 
@@ -191,6 +192,12 @@ namespace conjure::editor::ui {
               .height = kit::field_height::REGULAR,
             };
             (void) kit::path_field(DIRECTORY_KEY, mDirectory, folder);
+        }
+        if (const auto *project = context.project()) {
+            const auto &scripts = project->description().scripting;
+            if (scripts.enabled && scripts.exportMode == engine::script_export_mode::FRAMEWORK_DEPENDENT) {
+                support::hint_line("Players need the .NET 10 Runtime for scripts.");
+            }
         }
         draw_buttons(context);
         if (mRunning) {
