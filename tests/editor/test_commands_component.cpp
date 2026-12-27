@@ -21,6 +21,11 @@
 #include "editor/core/commands/command_support.h"
 #include "editor/core/component_access.h"
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER && defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #include "conjure/assets/asset_manager.h"
+    #include "gltf_test_builder.h"
+#endif
+
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     #include "conjure/scripting/native_api.h"
     #include "conjure/scripting/script_runtime.h"
@@ -918,6 +923,117 @@ TEST_SUITE("editor/commands_component") {
         const auto after = editor_test::capture_snapshot(editor);
         CHECK_MESSAGE(before == after, editor_test::describe_difference(before, after));
     }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER && defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("component.add - fit omitted collider fields in mesh space once before recording history") {
+        using testing::gltf_builder::gltf_test_builder;
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(context.assets());
+        gltf_test_builder builder = {};
+        auto geometry = gltf_test_builder::cube(1.0f);
+        for (auto &point : geometry.positions) {
+            point = math::vec3(1.0f, 4.0f, 2.0f) * point + math::vec3(5.0f, 3.0f, -7.0f);
+        }
+        builder.add_node({.mesh = builder.add_mesh(geometry)});
+        const auto source = builder.build_embedded();
+        CONJURE_REQUIRE_OK(context.filesystem().write_text_file("assets://chair.gltf", source));
+        (void) editor.ok("asset.import", core::json::object({
+          {"source", "chair.gltf"}, {"options", core::json::object({{"collision", "simplified"}})}
+        }));
+        const auto mesh = database.find_by_path("assets://chair.gltf#mesh/0");
+        const auto shape = database.find_by_path("assets://chair.gltf#collision/0");
+        REQUIRE(mesh.has_value());
+        REQUIRE(shape.has_value());
+        const auto loaded = manager.load_blocking(*mesh, assets::blocking_load_warning::EXPECTED);
+        CONJURE_REQUIRE_OK(loaded);
+        const auto guid = editor.create_entity("Chair");
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", guid}, {"scale", core::json::array({10, 5, 2})}
+        }));
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", guid}, {"type", "mesh_renderer"}, {"value", core::json::object({{"mesh", mesh->to_string()}})}
+        }));
+        (void) editor.ok("history.clear");
+        const auto add = [&](std::string_view type, const core::json::document &value) {
+            return editor.ok("component.add", core::json::object({{"entity", guid}, {"type", type}, {"value", value}}));
+        };
+        const auto empty = core::json::document::object();
+        SUBCASE("box size and centre ignore local scale and Redo survives a source edit") {
+            const auto box = editor.ok("component.add", core::json::object({
+              {"entity", guid}, {"type", "box_collider"}, {"entityRefs", core::json::document::array()}
+            }));
+            const auto value = box.root()["value"];
+            const auto size = value["halfExtents"];
+            CHECK(size[0].as_f32() == 1.0f);
+            CHECK(size[1].as_f32() == 4.0f);
+            CHECK(size[2].as_f32() == 2.0f);
+            CHECK(value["offset"][0].as_f32() == 5.0f);
+            CHECK(value["offset"][1].as_f32() == 3.0f);
+            CHECK(value["offset"][2].as_f32() == -7.0f);
+            REQUIRE(context.undo().size() == 1);
+            (void) editor.ok("history.undo");
+            const auto entity = core::json::object({{"entity", guid}});
+            const auto undone = editor.ok("entity.get", entity);
+            CHECK_FALSE(undone.root()["components"].contains("conjure.physics.box_collider"));
+            CONJURE_REQUIRE_OK(context.filesystem().write_text_file("assets://chair.gltf", source + " "));
+            (void) editor.ok("history.redo");
+            const auto redone = editor.ok("entity.get", entity);
+            CHECK(redone.root()["components"]["conjure.physics.box_collider"] == value);
+        }
+        SUBCASE("individual choices survive fitting") {
+            const auto sphere = add("sphere_collider", core::json::object({{"offset", core::json::array({2, 0, 0})}}));
+            CHECK(sphere.root()["value"]["offset"][0].as_f32() == 2.0f);
+            CHECK(sphere.root()["value"]["radius"].as_f32() == 4.0f);
+            const auto box = add("box_collider", core::json::object({{"halfExtents", core::json::array({2, 2, 2})}}));
+            CHECK(box.root()["value"]["halfExtents"][1].as_f32() == 2.0f);
+            CHECK(box.root()["value"]["offset"][1].as_f32() == 3.0f);
+            const auto capsule = add("capsule_collider", empty);
+            CHECK(capsule.root()["value"]["radius"].as_f32() == 2.0f);
+            CHECK(capsule.root()["value"]["halfHeight"].as_f32() == 2.0f);
+            CHECK(capsule.root()["value"]["offset"][2].as_f32() == -7.0f);
+        }
+        SUBCASE("both asset colliders start with the matching geometry") {
+            for (const auto type : {"mesh_collider", "convex_collider"}) {
+                const auto result = add(type, empty);
+                CHECK(result.root()["value"]["mesh"].as_string() == shape->to_string());
+            }
+        }
+        SUBCASE("a changed model refuses the fit without adding a component") {
+            CONJURE_REQUIRE_OK(context.filesystem().write_text_file("assets://chair.gltf", source + " "));
+            const auto failed = editor.send("component.add", core::json::object({
+              {"entity", guid}, {"type", "box_collider"}
+            }));
+            CHECK_FALSE(failed.ok);
+            CHECK(context.undo().size() == 0);
+            const auto info = editor.ok("entity.get", core::json::object({{"entity", guid}}));
+            CHECK_FALSE(info.root()["components"].contains("conjure.physics.box_collider"));
+        }
+    }
+
+    TEST_CASE("component.add - keep a metre without a mesh and refuse an unresolved fit without changing history") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Empty");
+        const auto box = editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "box_collider"}}));
+        CHECK(box.root()["value"]["halfExtents"][0].as_f32() == 0.5f);
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", guid}, {"type", "mesh_renderer"},
+          {"value", core::json::object({{"mesh", core::uuid::generate().to_string()}})}
+        }));
+        const auto before = editor.context().undo().size();
+        const auto failed = editor.send("component.add", core::json::object({
+          {"entity", guid}, {"type", "sphere_collider"}
+        }));
+        CHECK_FALSE(failed.ok);
+        CHECK(editor.context().undo().size() == before);
+        const auto chosen = editor.ok("component.add", core::json::object({
+          {"entity", guid}, {"type", "sphere_collider"},
+          {"value", core::json::object({{"radius", 3.0}, {"offset", core::json::array({1, 0, 0})}})}
+        }));
+        CHECK(chosen.root()["value"]["radius"].as_f32() == 3.0f);
+    }
+#endif
 
     TEST_CASE("component.add / remove / set - each is undoable and restores the serialised scene") {
         editor_test::headless_editor editor = {};

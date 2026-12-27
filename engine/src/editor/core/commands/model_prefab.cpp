@@ -2,6 +2,7 @@
 
 #include "conjure/assets/asset_cache.h"
 #include "conjure/assets/asset_importer.h"
+#include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_meta.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/json/writer.h"
@@ -10,18 +11,21 @@
 #include "conjure/core/vfs/path_utils.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/entity_archive.h"
+#include "conjure/ecs/world.h"
 #include "conjure/engine/model_prefab.h"
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
     #include "conjure/physics/collision_mesh_asset.h"
 #endif
 #include "conjure/renderer/components.h"
 #include "conjure/renderer/gltf_importer.h"
+#include "conjure/renderer/mesh_asset.h"
 #include "conjure/renderer/model_asset.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/register.h"
 #include "conjure/scene/scene_serializer.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <format>
@@ -450,6 +454,117 @@ namespace conjure::editor::support {
         }
 
     }
+
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    core::result<void> fit_model_collider(
+      editor_context &context,
+      ecs::entity entity,
+      std::string_view type,
+      core::json::document &value
+    ) {
+        const bool box = type == "conjure.physics.box_collider";
+        const bool sphere = type == "conjure.physics.sphere_collider";
+        const bool capsule = type == "conjure.physics.capsule_collider";
+        const bool shape = type == "conjure.physics.mesh_collider" || type == "conjure.physics.convex_collider";
+        if (!box && !sphere && !capsule && !shape) {
+            return core::status::success();
+        }
+        const auto given = value.root();
+        if (shape ? given.contains("mesh") :
+          given.contains("offset") && given.contains(box ? "halfExtents" : "radius") &&
+          (!capsule || given.contains("halfHeight"))) {
+            return core::status::success();
+        }
+        const auto &world = context.scene().world();
+        const auto meshType = world.registry().find(core::string_id(renderer::MESH_RENDERER_COMPONENT_TYPE_NAME));
+        const auto *model = meshType.is_valid() ?
+          static_cast<const renderer::mesh_renderer_component *>(world.get_raw(entity, meshType)) : nullptr;
+        if (model == nullptr || model->mesh.id().is_null()) {
+            return core::status::success();
+        }
+        const auto id = model->mesh.id();
+        auto *database = context.asset_database();
+        const auto part = database == nullptr ? std::nullopt : database->find(id);
+        if (!part || part->status != assets::asset_record_status::OK ||
+          part->type != assets::asset_type_traits<renderer::mesh_asset>::id()) {
+            return not_available("The mesh is not ready. Try adding the collider after it loads.");
+        }
+        const auto owner = part->is_sub_asset() ? database->find(part->parentId) : part;
+        if (!owner || owner->status != assets::asset_record_status::OK || database->is_stale(owner->id) ||
+          database->is_import_deferred(owner->id)) {
+            return not_available("The mesh needs a fresh import. Reimport it and try again.");
+        }
+        const auto file = database->file_path_of(owner->id);
+        const auto meta = database->read_meta(owner->id);
+        if (!file || !meta.has_value() || meta->id != owner->id || meta->importerId != owner->importerId ||
+          assets::canonical_settings_hash(meta->settings.root()) != owner->settingsHash) {
+            return not_available("The mesh settings changed. Reimport it and try again.");
+        }
+        const auto stat = source_files(*database, owner->id).stat(*file);
+        const auto *entry = meta->find_sub_asset(part->subPath);
+        if (!stat.has_value() || !stat->isRegular || stat->size != owner->sourceSize ||
+          static_cast<i64>(stat->writeTimeNanoseconds) != owner->sourceWriteTime ||
+          (part->is_sub_asset() && (entry == nullptr || entry->id != id))) {
+            return not_available("The mesh changed. Reimport it and try again.");
+        }
+        if (shape) {
+            // Only the first material part stands for the whole mesh in the generated hierarchy.
+            std::string path = {};
+            if (owner->importerId == renderer::GLTF_IMPORTER_ID && part->subPath.starts_with("mesh/")) {
+                if (const auto split = mesh_part_of(part->subPath)) {
+                    if (split->number == 1) {
+                        path = std::format("collision/{}", split->mesh);
+                    }
+                } else {
+                    path = "collision/" + part->subPath.substr(5);
+                }
+            }
+            const auto *reserved = path.empty() ? nullptr : meta->find_sub_asset(path);
+            const auto asset = reserved == nullptr ? std::nullopt : database->find(reserved->id);
+            if (!asset || asset->parentId != owner->id || asset->subPath != path ||
+              asset->type != assets::asset_type_traits<physics::collision_mesh_asset>::id() ||
+              asset->status != assets::asset_record_status::OK) {
+                return invalid_args("Choose a collision mesh or set Collision on the model in Properties and Apply.");
+            }
+            value.set("mesh", asset->id.to_string());
+            return core::status::success();
+        }
+
+        // Never fit a stale local_bounds component, a world-space box, or a previous version
+        // still displayed during a reload. The scene holds the mesh while it is in use.
+        auto *manager = context.assets();
+        if (manager == nullptr || manager->state_of(id) != assets::asset_state::LOADED ||
+          manager->last_error(id) != nullptr) {
+            return not_available("The mesh is not ready. Try adding the collider after it loads.");
+        }
+        const auto hold = manager->make_handle(id);
+        const auto *mesh = hold.get<renderer::mesh_asset>();
+        if (mesh == nullptr || !mesh->bounds().is_valid()) {
+            return not_available("The mesh has no usable bounds. Check the mesh and try again.");
+        }
+        const auto &bounds = mesh->bounds();
+        constexpr f32 MIN_SIZE = 0.0001f;
+        const auto half = glm::max(bounds.extents(), math::vec3(MIN_SIZE));
+        if (!value.root().contains("offset")) {
+            value.set("offset", vec3_json(bounds.center()));
+        }
+        if (box) {
+            if (!value.root().contains("halfExtents")) {
+                value.set("halfExtents", vec3_json(half));
+            }
+        } else {
+            const f32 radius = sphere ? std::max({half.x, half.y, half.z}) : std::max(half.x, half.z);
+            if (!value.root().contains("radius")) {
+                value.set("radius", radius);
+            }
+            if (capsule && !value.root().contains("halfHeight")) {
+                const f32 chosen = value.root()["radius"].as_f32(radius);
+                value.set("halfHeight", std::max(half.y - std::abs(chosen), MIN_SIZE));
+            }
+        }
+        return core::status::success();
+    }
+#endif
 
     std::string model_prefab_path(std::string_view modelPath) {
         const auto leaf = core::vfs::path_utils::filename(modelPath);

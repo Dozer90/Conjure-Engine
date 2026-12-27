@@ -53,6 +53,9 @@
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/physics/collision_mesh_asset.h"
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #include "conjure/physics/physics_world.h"
+#endif
 #include "conjure/renderer/mesh_asset.h"
 #include "conjure/renderer/model_asset.h"
 #include "conjure/renderer/texture_asset.h"
@@ -11789,6 +11792,60 @@ TEST_SUITE("editor/commands_asset_prefab") {
     }
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("prefab.instantiate - exact model leaves an opening and simplified children share one moving body") {
+        using testing::gltf_builder::gltf_test_builder;
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        gltf_test_builder builder = {};
+        const auto post = builder.add_mesh(gltf_test_builder::cube(0.5f));
+        builder.add_node({.name = "Left", .mesh = post, .translation = math::vec3(-1.0f, 0.0f, 0.0f)});
+        builder.add_node({.name = "Right", .mesh = post, .translation = math::vec3(1.0f, 0.0f, 0.0f)});
+        write_file(editor.project_directory() / "posts.gltf", builder.build_embedded());
+        std::string_view mode = "none";
+        SUBCASE("doorway at twice the original scale") {
+            mode = "exact";
+        }
+        SUBCASE("two legs of a falling chair") {
+            mode = "simplified";
+        }
+        SUBCASE("decoration") {}
+        (void) editor.ok("asset.import", core::json::object({
+          {"source", "posts.gltf"}, {"options", core::json::object({{"collision", mode}, {"scale", 2.0}})}
+        }));
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", "posts.prefab.json"}}));
+        REQUIRE(placed.root()["guids"].size() == 1);
+        if (mode == "simplified") {
+            (void) editor.ok("component.add", core::json::object({
+              {"entity", placed.root()["guids"][0].as_string()}, {"type", "rigid_body"}
+            }));
+        }
+        editor.pump(1);
+        CONJURE_REQUIRE_NOT_NULL(context.assets()).flush();
+        editor.pump(1);
+        auto &simulation = CONJURE_REQUIRE_NOT_NULL(context.physics());
+        constexpr f32 DT = 1.0f / 60.0f;
+        simulation.push_transforms(DT);
+        const auto probe = [&](f32 x) {
+            return simulation.raycast({math::vec3(x, 0.25f, 5.0f), math::vec3(0.0f, 0.0f, -1.0f)}, 10.0f);
+        };
+        CHECK_FALSE(probe(0.0f).has_value());
+        CHECK(probe(-2.0f).has_value() == (mode != "none"));
+        CHECK(probe(2.0f).has_value() == (mode != "none"));
+        CHECK_FALSE(probe(3.5f).has_value());
+        if (mode == "simplified") {
+            REQUIRE(simulation.body_count() == 1);
+            for (u32 frame = 0; frame < 40; ++frame) {
+                simulation.step(DT);
+                simulation.pull_transforms();
+                simulation.collect_contact_events();
+                simulation.push_transforms(DT);
+            }
+            CHECK_FALSE(probe(-2.0f).has_value());
+            CHECK_FALSE(probe(2.0f).has_value());
+            CHECK(simulation.body_count() == 1);
+        }
+    }
+
     TEST_CASE("asset.import - a failed collision cook leaves the model and settings unchanged") {
         using testing::gltf_builder::gltf_test_builder;
         editor_test::headless_editor editor = {};

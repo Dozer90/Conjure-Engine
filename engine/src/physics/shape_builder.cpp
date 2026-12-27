@@ -246,7 +246,10 @@ namespace {
         if (found == nullptr) {
             core::result<JPH::RefConst<JPH::Shape>> built = detail::build_convex_shape(*mesh, convexRadius);
             if (!built.has_value()) {
-                CONJURE_LOG_WARN(LOG_PHYSICS, "entity {}: {}", input.entity, built.get_error().to_string());
+                CONJURE_LOG_WARN(
+                  LOG_PHYSICS, "entity {}, mesh {}: {}. For a thin piece try a Box Collider.",
+                  input.entity, convex.mesh.id().to_string(), built.get_error().to_string()
+                );
                 return;
             }
             found = std::move(built).value();
@@ -272,7 +275,8 @@ namespace {
         if (input.motion == motion_type::DYNAMIC) {
             CONJURE_LOG_WARN(
               LOG_PHYSICS,
-              "entity {}: mesh_collider on a DYNAMIC body is ignored (UNSUPPORTED_SHAPE_FOR_MOTION)",
+              "entity {}: mesh_collider on a DYNAMIC body is ignored (UNSUPPORTED_SHAPE_FOR_MOTION). "
+              "Choose Simplified for the model or use a primitive collider.",
               input.entity
             );
             return;

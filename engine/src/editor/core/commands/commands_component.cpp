@@ -335,16 +335,24 @@ namespace conjure::editor::support {
                 return invalid_args("enabled is a boolean for switchable components only");
             }
             const core::json::value given = invocation.args["value"];
+            const std::string registered = access::component_name(context.components(), id);
             const core::json::document empty = core::json::document::object();
             // A rendering-settings component that comes without a value (absent, null or not an object) starts as the
             // settings in effect, so adding it never changes the picture; an object, even {}, is taken as given.
             std::optional<core::json::document> seeded = std::nullopt;
             if (!given.is_object()) {
-                seeded = seed_render_settings_value(context, access::component_name(context.components(), id));
+                seeded = seed_render_settings_value(context, registered);
             }
             const core::json::document &fallback = seeded.has_value() ? *seeded : empty;
             const core::json::value value = given.is_object() ? given : fallback.root();
             CONJURE_TRY_ASSIGN(core::json::document written, with_entity_refs(invocation, value));
+            bool fitted = false;
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER && defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+            if (!invocation.takingBack && !context.dispatcher().replaying()) {
+                CONJURE_TRY(fit_model_collider(context, entity, registered, written));
+                fitted = written.root().size() != value.size();
+            }
+#endif
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
             CONJURE_TRY(mark_script_references(invocation, id, "", written));
 #endif
@@ -361,7 +369,6 @@ namespace conjure::editor::support {
             ));
             CONJURE_TRY_ASSIGN(const std::string guid, guid_string(scene, entity));
             CONJURE_TRY_ASSIGN(const core::json::document stored, access::read_component(scene, entity, id));
-            const std::string registered = access::component_name(context.components(), id);
             command_outcome outcome = {};
             outcome.label = std::format("Add {}", registered);
             outcome.result = core::json::object({{"guid", guid}, {"type", registered}, {"value", stored}});
@@ -372,7 +379,7 @@ namespace conjure::editor::support {
             command_request replay = {};
             replay.name = "component.add";
             const core::json::value refs = invocation.args["entityRefs"];
-            if (refs.is_valid() && id != scene.ids().localTransform) {
+            if (refs.is_valid() && !fitted && id != scene.ids().localTransform) {
                 // The stored value holds the ids of now: the redo resolves the guids again.
                 replay.args = core::json::object({{"entity", guid}, {"type", registered}, {"value", value}});
                 replay.args.set("entityRefs", refs);

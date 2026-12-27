@@ -479,6 +479,14 @@ namespace conjure::editor::support {
 
     [[nodiscard]] std::string model_prefab_path(std::string_view modelPath);
 
+    /// <summary>Fit only omitted values when adding a collider to a mesh object, before recording the edit.</summary>
+    [[nodiscard]] core::result<void> fit_model_collider(
+      editor_context &context,
+      ecs::entity entity,
+      std::string_view type,
+      core::json::document &value
+    );
+
     /// <summary>
     /// Find a placed model's sibling or its one custom prefab by the two stamped identities.
     /// Edits and moves do not break this association. No match means the drop can try prefab.create.

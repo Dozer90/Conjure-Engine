@@ -499,6 +499,7 @@ TEST_SUITE("physics/collision_mesh_asset") {
             f.run_step();
             CHECK(hit(3.0f).is_null());
             CHECK(logs.contains("UNSUPPORTED_SHAPE_FOR_MOTION"));
+            CHECK(logs.contains("Simplified"));
         }
         SUBCASE("withdraw and republish the slot without editing the collider") {
             initial.handle.reset();
@@ -1450,6 +1451,8 @@ TEST_SUITE("physics/collision_mesh_asset") {
         fixture.run_steps(30);
         // Refused once, then parked.
         REQUIRE(warnings_with(logs, "convex hull") == 1);
+        CHECK(logs.contains("Box Collider"));
+        CHECK(logs.contains(sliver.id.to_string()));
         CHECK_FALSE(fixture.physics.has_body(prop));
         CHECK(fixture.physics.stats().bodiesWithoutShape == 1);
 
