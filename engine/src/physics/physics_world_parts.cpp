@@ -446,15 +446,12 @@ shape_build_result physics_world::state::body_shape(const shape_build_input &inp
     auto &group = found->second;
     group.pieces.clear();
     group.retired = 0;
-    if (group.children.empty()) {
-        auto result = build_shape(input, shapes);
-        // The final part was detached. The old shape can no longer stand in for this one.
-        result.refused = false;
-        return result;
+    if (creating && group.children.empty()) {
+        return build_shape(input, shapes);
     }
     // Resolve waiting inputs before building or warning about any piece. Remember failed IDs too,
     // so a later successful publication restores a previously omitted collider.
-    group.load = load_state(enabled_colliders(*world, input.entity), input.motion);
+    group.load = load_state({.convex = input.convex, .mesh = input.mesh}, input.motion);
     bool waiting = group.load.pending != 0;
     for (const auto entity : group.children) {
         auto &part = childColliders.find(entity.to_u64())->second;
@@ -479,6 +476,24 @@ shape_build_result physics_world::state::body_shape(const shape_build_input &inp
     }
     group.failedWarning = group.load.failed;
     auto result = build_piece(available(input, group.load), group.geometry, shapes);
+    // Keep the omitted sources on the row even after the compound record goes away.
+    const auto omitted = group.load.pending | group.load.failed;
+    if ((omitted & 1) != 0) {
+        result.convexAsset = input.convex->mesh.id();
+    }
+    if ((omitted & 2) != 0) {
+        result.meshAsset = input.mesh->mesh.id();
+    }
+    if (group.children.empty()) {
+        // The last child left a live assembly. Keep the ready owner geometry, but
+        // never use the old compound as a fallback for a refused replacement.
+        result.refused = false;
+        if (waiting && result.shape == nullptr) {
+            result.pendingAsset = true;
+            result.hasCollider = true;
+        }
+        return result;
+    }
     group.jointScale = finite_vector(input.scale) && input.scale.x != 0.0f && input.scale.y != 0.0f
         && input.scale.z != 0.0f ? input.scale : math::vec3(1.0f);
     if (result.shape != nullptr) {

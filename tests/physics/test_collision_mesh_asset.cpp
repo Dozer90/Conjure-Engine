@@ -326,6 +326,56 @@ TEST_SUITE("physics/collision_mesh_asset") {
         check(ecs::NULL_ENTITY);
     }
 
+    TEST_CASE("collision_mesh_asset - a cart keeps its box after the last wheel leaves with a failed hull") {
+        core::jobs::job_system jobs = {};
+        const loaded_mesh repaired(box_mesh(math::vec3(0.5f)));
+        assets::asset_slot slot = {};
+        slot.id = repaired.id;
+        slot.state.store(assets::asset_state::FAILED);
+        auto settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture f(jobs, settings);
+        const auto cart = f.spawn_box(math::vec3(0.0f));
+        physics::convex_collider hull = {};
+        hull.offset.x = 5.0f;
+        hull.mesh = assets::asset_ref<physics::collision_mesh_asset>(slot.id, &slot);
+        CONJURE_REQUIRE_OK(f.world.add<physics::convex_collider>(cart, hull));
+        const auto wheel = f.create_at(math::vec3(3.0f, 0.0f, 0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(wheel, scene::parent{cart}));
+        CONJURE_REQUIRE_OK(f.world.add<physics::box_collider>(wheel));
+        const auto hit = [&](f32 x) {
+            const math::ray ray = {math::vec3(x, 5.0f, 0.0f), math::vec3(0.0f, -1.0f, 0.0f)};
+            const auto result = f.physics.raycast(ray, 10.0f);
+            return result ? result->entity : ecs::NULL_ENTITY;
+        };
+        testing::log_capture logs = {};
+        f.run_step();
+        REQUIRE(hit(0.0f) == cart);
+        REQUIRE(hit(3.0f) == cart);
+        SUBCASE("remove before push") {
+            CONJURE_REQUIRE_OK(f.world.destroy_entity(wheel));
+        }
+        SUBCASE("remove between push and step") {
+            f.physics.push_transforms(STEP);
+            CONJURE_REQUIRE_OK(f.world.destroy_entity(wheel));
+            f.physics.step(STEP);
+            f.physics.pull_transforms();
+            f.physics.collect_contact_events();
+            CHECK(hit(0.0f) == cart);
+            CHECK(hit(3.0f).is_null());
+        }
+        f.run_steps(3);
+        REQUIRE(f.physics.has_body(cart));
+        CHECK(hit(0.0f) == cart);
+        CHECK(hit(3.0f).is_null());
+        CHECK(hit(5.0f).is_null());
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        f.world.get<physics::convex_collider>(cart)->mesh = repaired.ref();
+        f.physics.on_asset_reloaded(slot.id);
+        f.run_step();
+        CHECK(hit(5.0f) == cart);
+    }
+
     TEST_CASE("collision_mesh_asset - a failed child leaves the body usable and can recover") {
         core::jobs::job_system jobs = {};
         const loaded_mesh repaired(box_mesh(math::vec3(0.5f)));
