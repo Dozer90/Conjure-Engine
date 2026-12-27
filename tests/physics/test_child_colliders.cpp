@@ -232,6 +232,76 @@ TEST_SUITE("physics/child_colliders") {
         CONJURE_CHECK_OK(f.physics.validate());
     }
 
+    TEST_CASE("child colliders - the last solid leaves every query before the next step") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto owner = f.spawn_box(math::vec3(0.0f), physics::motion_type::STATIC);
+        const auto rail = add_part(f, owner, 3.0f);
+        physics::sphere_collider trigger = {};
+        trigger.isTrigger = true;
+        CONJURE_REQUIRE_OK(f.world.add<physics::sphere_collider>(rail, trigger));
+        f.physics.push_transforms(STEP);
+        REQUIRE(owner_at(f, 3.0f) == owner);
+        SUBCASE("remove the last solid") {
+            CONJURE_REQUIRE_OK(f.world.remove<physics::box_collider>(rail));
+        }
+        SUBCASE("disable the last solid") {
+            const auto id = f.registry.id_of<physics::box_collider>();
+            CONJURE_REQUIRE_OK(f.world.set_component_enabled(rail, id, false));
+        }
+        CHECK_FALSE(above(f, 3.0f));
+        const auto sensor = above(f, 3.0f, true);
+        REQUIRE(sensor.has_value());
+        CHECK(sensor->entity == rail);
+        CHECK(sensor->isTrigger);
+        const math::vec3 center(3.0f, 0.0f, 0.0f);
+        const math::ray ray = {center + math::vec3(0.0f, 3.0f, 0.0f), math::vec3(0.0f, -1.0f, 0.0f)};
+        std::array<physics::raycast_hit, 1> hits = {};
+        CHECK(f.physics.raycast_all(ray, 6.0f, hits) == 0);
+        math::transform start = {};
+        start.position = ray.origin;
+        CHECK_FALSE(f.physics.shape_cast(physics::sphere_shape_desc{}, start, ray.direction, 6.0f));
+        std::array<ecs::entity, 1> owners = {};
+        const math::quat identity(1.0f, 0.0f, 0.0f, 0.0f);
+        CHECK(f.physics.overlap_sphere(center, 0.2f, owners) == 0);
+        CHECK(f.physics.overlap_box(center, math::vec3(0.2f), identity, owners) == 0);
+        f.physics.step(STEP);
+        f.physics.pull_transforms();
+        f.physics.collect_contact_events();
+        CHECK_FALSE(above(f, 3.0f));
+        CHECK(owner_at(f, 0.0f) == owner);
+        f.run_step();
+        CHECK_FALSE(above(f, 3.0f));
+        CONJURE_CHECK_OK(f.physics.validate());
+    }
+
+    TEST_CASE("child colliders - a burst of removals leaves no contact on the very next step") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto owner = f.spawn_box(math::vec3(0.0f), physics::motion_type::STATIC);
+        std::array<ecs::entity, 32> parts = {};
+        for (usize i = 0; i < parts.size(); ++i) {
+            parts[i] = add_part(f, owner, 2.0f + static_cast<f32>(i) * 2.0f);
+        }
+        const auto load = f.spawn_box(math::vec3(2.0f, 0.95f, 0.0f));
+        f.physics.push_transforms(STEP);
+        REQUIRE(owner_at(f, 4.0f) == owner);
+        for (const auto part : parts) {
+            CONJURE_REQUIRE_OK(f.world.destroy_entity(part));
+        }
+        CHECK_FALSE(above(f, 4.0f));
+        CHECK(owner_at(f, 2.0f) == load);
+        f.physics.step(STEP);
+        f.physics.pull_transforms();
+        f.physics.collect_contact_events();
+        CHECK(f.physics.contact_events().empty());
+        CHECK(owner_at(f, 0.0f) == owner);
+        CHECK_FALSE(above(f, 4.0f));
+        f.run_step();
+        CHECK(f.physics.body_count() == 2);
+        CONJURE_CHECK_OK(f.physics.validate());
+    }
+
     TEST_CASE("child colliders - a sensor never touches its owner and keeps its own identity with outsiders") {
         core::jobs::job_system jobs = {};
         physics_fixture f(jobs, still_world());

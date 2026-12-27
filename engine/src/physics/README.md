@@ -131,7 +131,9 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   omits that collider until repair. Valid siblings survive. Each contributor keeps its own built geometry
   until its inputs change, so an animated part need not rebuild a static sibling or repeat its warnings.
   Edits to relative transforms, switches, and mesh reloads dirty the affected groups. A moving assembly
-  keeps its shape. An object switched off between push and step leaves the installed pieces immediately.
+  keeps its shape. Removing a child's last solid collider or disabling its object hides that
+  piece from queries at once. Its installed subshape index stays stable for readers until the next push
+  or step, which rebuilds each affected body once. Removing the last piece destroys the body immediately.
   Colliders left without a `rigid_body` make an implicit static body whose rebuilds compare against a
   STATIC description (adding a collider to a resting floor is a `SetShape`, not a new body);
   `rigid_body` without colliders has no body (`stats().bodiesWithoutShape`); `rigid_body` +

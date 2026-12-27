@@ -41,6 +41,7 @@ namespace {
     struct hit_part {
         ecs::entity entity = {};
         u32 order = 0;
+        bool retired = false;
     };
 
     // Resolve the outer compound only. Lower bits in the remainder can select a
@@ -57,7 +58,7 @@ namespace {
                 const auto &pieces = found->second.pieces;
                 if (pieces.size() == 1) {
                     // Jolt folds a single entry into a positioned shape.
-                    return {pieces.front().entity, 0};
+                    return {pieces.front().entity, 0, pieces.front().retired};
                 }
                 if (!pieces.empty() && body.GetShape()->GetSubType() == JPH::EShapeSubType::StaticCompound) {
                     const auto *compound = static_cast<const JPH::CompoundShape *>(body.GetShape());
@@ -65,7 +66,7 @@ namespace {
                     const auto index = compound->GetSubShapeIndexFromID(id, remainder);
                     const u32 part = compound->GetCompoundUserData(index);
                     if (part < pieces.size()) {
-                        return {pieces[part].entity, part};
+                        return {pieces[part].entity, part, pieces[part].retired};
                     }
                 }
             }
@@ -121,7 +122,7 @@ namespace {
                     return;
                 }
                 const auto part = part_of(mTable, *mBody, result.mSubShapeID2);
-                if (part.entity == mIgnoredPart) {
+                if (part.retired || part.entity == mIgnoredPart) {
                     return;
                 }
                 raycast_hit &hit = mOut[slot];
@@ -198,7 +199,7 @@ namespace {
                     return;
                 }
                 const auto part = part_of(mTable, *mBody, result.mSubShapeID2);
-                if (part.entity == mIgnoredPart) {
+                if (part.retired || part.entity == mIgnoredPart) {
                     return;
                 }
                 if (mAddedCurrent) {
@@ -267,7 +268,7 @@ namespace {
                     return;
                 }
                 const auto part = part_of(mTable, *mBody, result.mSubShapeID2);
-                if (part.entity == mIgnoredPart) {
+                if (part.retired || part.entity == mIgnoredPart) {
                     return;
                 }
                 UpdateEarlyOutFraction(earlyOut);
@@ -348,7 +349,8 @@ std::optional<raycast_hit> physics_world::raycast(
     const math::vec3 direction = math::safe_normalize(ray.direction) * distance;
     const JPH::RRayCast cast(jolt::to_jolt(ray.origin), jolt::to_jolt(direction));
     // A joined child shares its owner's body. Keep searching past that piece even on a closest ray.
-    if (!filter.ignore.is_null() && s.childColliders.contains(filter.ignore.to_u64())) {
+    if (!s.retiredGroups.empty()
+      || (!filter.ignore.is_null() && s.childColliders.contains(filter.ignore.to_u64()))) {
         raycast_hit nearest = {};
         span_ray_collector collector(s.compounds, filter.ignore, std::span(&nearest, 1), cast, distance);
         const JPH::RayCastSettings settings = {};

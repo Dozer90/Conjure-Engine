@@ -193,6 +193,12 @@ void physics_world::push_transforms(f32 fixedDeltaTime, ecs::command_buffer *def
         s.check_folder_links(since);
     }
     if (!s.childColliders.empty() || !s.compounds.empty()) {
+        if (!s.retiredGroups.empty()) {
+            for (const auto owner : s.retiredGroups) {
+                s.change_owner(ecs::entity::from_u64(owner));
+            }
+            s.retiredGroups.clear();
+        }
         s.resolve_children(buffer);
     }
     s.push_collider_changes(since);
@@ -246,6 +252,9 @@ void physics_world::step(f32 fixedDeltaTime) {
         return;
     }
     const u64 start = core::ticks_now();
+    if (!s.retiredGroups.empty()) {
+        s.flush_retired();
+    }
     s.contacts.ensure_slots(s.jobSystem.contact_slot_count());
     // After a step that lost the start of a contact, the listener hands over the pairs that go on without
     // being in the table, as long as the table can take them (code sweep F063).

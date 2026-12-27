@@ -441,6 +441,7 @@ shape_build_result physics_world::state::body_shape(const shape_build_input &inp
     }
     auto &group = found->second;
     group.pieces.clear();
+    group.retired = 0;
     if (group.children.empty()) {
         auto result = build_shape(input, shapes);
         // The final part was detached. The old shape can no longer stand in for this one.
@@ -525,50 +526,107 @@ shape_build_result physics_world::state::body_shape(const shape_build_input &inp
     return result;
 }
 
-// Object activity and destruction can change between push and step. Use the already
-// installed pieces, without rereading siblings or stepping a removed support once more.
-void physics_world::state::retire_child(ecs::entity target, ecs::command_buffer &deferred) {
+// Keep the installed subshape indices valid for read-only queries. Removed pieces are
+// invisible immediately. A push or step replaces the shape once for all the removals.
+void physics_world::state::retire_child(
+  ecs::entity target, ecs::command_buffer &deferred, ecs::component_id removed
+) {
     const auto found = childColliders.find(target.to_u64());
     if (found == childColliders.end()) {
         return;
     }
     auto &child = found->second;
-    disconnect_sensor(child);
-    const auto plan = std::exchange(child.plan, child_collider_plan());
+    const auto plan = child.plan;
+    if (removed.is_valid()) {
+        if (!plan.joined) {
+            return;
+        }
+        // The observer can still see the component being removed.
+        auto set = enabled_colliders(*world, target);
+        if (removed == ids.box) {
+            set.box = nullptr;
+        } else if (removed == ids.sphere) {
+            set.sphere = nullptr;
+        } else if (removed == ids.capsule) {
+            set.capsule = nullptr;
+        } else if (removed == ids.convex) {
+            set.convex = nullptr;
+        } else if (removed == ids.mesh) {
+            set.mesh = nullptr;
+        }
+        if (set.matching(false).any()) {
+            return;
+        }
+        child.plan.joined = false;
+        child.plan.sensor = set.matching(true).any();
+    } else {
+        child.plan = {};
+    }
+    if (!child.plan.sensor) {
+        disconnect_sensor(child);
+    }
     if (!plan.joined) {
         return;
     }
-    const auto group = compounds.find(plan.owner.to_u64());
-    if (group == compounds.end()) {
-        return;
-    }
-    std::erase(group->second.children, target);
+    const auto entry = compounds.find(plan.owner.to_u64());
     auto *row = find_row(plan.owner);
-    if (row == nullptr) {
+    if (entry == compounds.end() || row == nullptr) {
         return;
     }
-    auto &pieces = group->second.pieces;
-    if (std::erase_if(pieces, [target](const auto &piece) { return piece.entity == target; }) == 0) {
+    auto &group = entry->second;
+    // Child pieces follow the optional owner in handle order, as in resolve_children.
+    auto &pieces = group.pieces;
+    auto first = pieces.begin();
+    if (first != pieces.end() && first->entity == plan.owner) {
+        ++first;
+    }
+    const auto part = std::lower_bound(first, pieces.end(), target.to_u64(), [](const auto &piece, u64 key) {
+        return piece.entity.to_u64() < key;
+    });
+    if (part == pieces.end() || part->entity != target || part->retired) {
         return;
     }
     if (contactPhase == contact_phase::AFTER_STEP) {
         collect_events();
         contactPhase = contact_phase::COLLECTED_EARLY;
     }
-    const auto shape = assemble(plan.owner, pieces);
-    if (shape == nullptr) {
+    part->retired = true;
+    ++group.retired;
+    if (group.retired == pieces.size()) {
+        retiredGroups.erase(plan.owner.to_u64());
         destroy_body(row->bodyId.GetIndex(), &deferred, true);
         mark_pending_create(plan.owner);
         return;
     }
-    const auto before = support_state_of(*row);
-    if (!joints.empty()) {
-        release_joints(row->entity, false);
+    retiredGroups.insert(plan.owner.to_u64());
+}
+
+void physics_world::state::flush_retired() {
+    for (const auto key : retiredGroups) {
+        auto *row = find_row(ecs::entity::from_u64(key));
+        const auto entry = compounds.find(key);
+        if (row == nullptr || entry == compounds.end()) {
+            continue;
+        }
+        auto &group = entry->second;
+        std::erase_if(group.pieces, [](const auto &piece) { return piece.retired; });
+        group.retired = 0;
+        const auto shape = assemble(row->entity, group.pieces);
+        if (shape == nullptr) {
+            destroy_body(row->bodyId.GetIndex(), nullptr, true);
+            mark_pending_create(ecs::entity::from_u64(key));
+            continue;
+        }
+        const auto before = support_state_of(*row);
+        if (!joints.empty()) {
+            release_joints(row->entity, false);
+        }
+        physicsSystem->GetBodyInterface().SetShape(row->bodyId, shape.GetPtr(), false, JPH::EActivation::Activate);
+        apply_mass_properties(*row, row->mirror);
+        reset_platform(row->entity);
+        note_support_change(before, support_state_of(*row));
     }
-    physicsSystem->GetBodyInterface().SetShape(row->bodyId, shape.GetPtr(), false, JPH::EActivation::Activate);
-    apply_mass_properties(*row, row->mirror);
-    reset_platform(row->entity);
-    note_support_change(before, support_state_of(*row));
+    retiredGroups.clear();
     wake_resting_bodies();
 }
 
@@ -582,6 +640,7 @@ void physics_world::state::disconnect_sensor(child_collider &child) {
     if (sensor != nullptr && owner != nullptr) {
         connections->exclude(*sensor, *owner, false);
     }
+    --connectedSensors;
     child.sensorId = {};
     child.ownerId = {};
 }
@@ -609,6 +668,7 @@ void physics_world::state::connect_sensors() {
         if (connections == nullptr) {
             connections = jolt::make_jolt_ref<joint_filter>();
         }
+        ++connectedSensors;
         child.sensorId = sensor->bodyId;
         child.ownerId = owner->bodyId;
         connections->exclude(*locks.TryGetBody(child.sensorId), *locks.TryGetBody(child.ownerId), true);

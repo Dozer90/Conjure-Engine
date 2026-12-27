@@ -336,6 +336,7 @@ namespace conjure::physics {
         math::vec3 position = math::vec3(0.0f);
         math::quat rotation = math::quat(1.0f, 0.0f, 0.0f, 0.0f);
         JPH::RefConst<JPH::Shape> shape = {};
+        bool retired = false;
     };
 
     struct compound_body {
@@ -344,6 +345,7 @@ namespace conjure::physics {
         u8 failedWarning = 0;
         math::vec3 jointScale = math::vec3(1.0f);
         std::vector<ecs::entity> children = {};
+        usize retired = 0;
         std::vector<compound_piece> pieces = {};  // The shape installed in Jolt, including the owner's own piece.
     };
 
@@ -485,6 +487,8 @@ namespace conjure::physics {
         std::map<u64, folder_path> folderPaths = {};
         std::optional<ecs::query> folderLinks = std::nullopt;
         std::map<u64, child_collider> childColliders = {};
+        std::set<u64> retiredGroups = {};
+        u32 connectedSensors = 0;
         std::map<u64, compound_body> compounds = {};
         std::vector<joint_record> joints = {};  // ordered by full holder id, empty until the first joint
         std::vector<platform_record> platforms = {};
@@ -765,7 +769,8 @@ namespace conjure::physics {
         void check_folder_links(u64 since);
         void resolve_children(ecs::command_buffer &deferred);
         void change_owner(ecs::entity owner);
-        void retire_child(ecs::entity target, ecs::command_buffer &deferred);
+        void retire_child(ecs::entity target, ecs::command_buffer &deferred, ecs::component_id removed = {});
+        void flush_retired();
         void connect_sensors();
         void disconnect_sensor(child_collider &child);
         void disconnect_sensors(JPH::BodyID id);

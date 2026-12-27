@@ -546,6 +546,8 @@ void physics_world::detach() {
     mState->folderLinks.reset();
     mState->folderPaths.clear();
     mState->childColliders.clear();
+    mState->retiredGroups.clear();
+    mState->connectedSensors = 0;
     mState->compounds.clear();
     mState->connections = nullptr;
     mState->destroy_all_bodies();

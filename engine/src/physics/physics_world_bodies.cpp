@@ -333,6 +333,9 @@ void physics_world::state::on_component_removed(
         }
         return;
     }
+    if (!childColliders.empty() && ids.is_collider(id)) {
+        retire_child(target, deferred, id);
+    }
     ecs::component_mask remaining = world->active_mask_of(target);
     remaining.clear(id);
     const bool bodyRemains = remaining.test(ids.rigidBody) || remaining.test(ids.character) || remaining.test(ids.box)
@@ -992,7 +995,7 @@ void physics_world::state::destroy_body(u32 rowIndex, ecs::command_buffer *defer
     if (row.is_free()) {
         return;
     }
-    if (!childColliders.empty() && connections != nullptr) {
+    if (connectedSensors != 0) {
         disconnect_sensors(row.bodyId);
     }
     if (!joints.empty()) {
