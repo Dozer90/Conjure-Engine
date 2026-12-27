@@ -69,6 +69,58 @@ TEST_SUITE("physics/moving_platform") {
         CHECK(std::abs(speed_of(f, load).x - 2.0f) < 0.001f);
     }
 
+    TEST_CASE("moving_platform - replacing the only plate keeps the rider's previous motion") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto lift = f.create_at(math::vec3(0.0f, -0.5f, 0.0f));
+        physics::rigid_body driven = {};
+        driven.motionType = physics::motion_type::KINEMATIC;
+        CONJURE_REQUIRE_OK(f.world.add<physics::rigid_body>(lift, driven));
+        CONJURE_REQUIRE_OK(f.world.add<physics::moving_platform>(lift));
+        const auto plate = f.create_at(math::vec3(0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(plate, scene::parent{lift}));
+        physics::box_collider surface = {};
+        surface.halfExtents = math::vec3(3.0f, 0.5f, 3.0f);
+        CONJURE_REQUIRE_OK(f.world.add<physics::box_collider>(plate, surface));
+        const auto load = slippery_box(f, math::vec3(1.5f, 0.497f, 0.0f));
+        f.run_steps(10);
+
+        bool keepMoving = false;
+        bool turn = false;
+        SUBCASE("move again at the same speed") {
+            keepMoving = true;
+        }
+        SUBCASE("stop after a sideways move") {}
+        SUBCASE("stop turning with the new plate off centre") {
+            turn = true;
+        }
+        math::transform target = {};
+        target.position = f.position_of(lift);
+        if (turn) {
+            target.rotation = glm::angleAxis(2.0f * STEP, math::vec3(0.0f, 1.0f, 0.0f));
+        } else {
+            target.position.x += 2.0f * STEP;
+        }
+        CONJURE_REQUIRE_OK(f.physics.move_kinematic(lift, target));
+        f.run_step();
+        const auto first = speed_of(f, load);
+        REQUIRE(std::abs(first.x - (turn ? 0.0f : 2.0f)) < 0.01f);
+        REQUIRE(std::abs(first.z - (turn ? -3.0f : 0.0f)) < 0.01f);
+
+        CONJURE_REQUIRE_OK(f.world.remove<physics::box_collider>(plate));
+        REQUIRE_FALSE(f.physics.has_body(lift));
+        surface.offset.x = turn ? 1.0f : 0.0f;
+        CONJURE_REQUIRE_OK(f.world.add<physics::box_collider>(plate, surface));
+        if (keepMoving) {
+            target.position.x += 2.0f * STEP;
+            CONJURE_REQUIRE_OK(f.physics.move_kinematic(lift, target));
+        }
+        f.run_step();
+        const auto second = speed_of(f, load);
+        CHECK(std::abs(second.x - (keepMoving ? 2.0f : 0.0f)) < 0.01f);
+        CHECK(std::abs(second.z) < 0.01f);
+    }
+
     TEST_CASE("moving_platform - an animated door keeps the load riding through shape changes") {
         core::jobs::job_system jobs = {};
         physics_fixture f(jobs);

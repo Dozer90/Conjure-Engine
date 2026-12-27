@@ -65,8 +65,8 @@
 namespace conjure::physics {
 
     /// <summary>
-    /// Only an object switched off with a one-step move or START_ASLEEP needs a record. The component keeps
-    /// the velocities. The saved values distinguish the last move from edits made since.
+    /// Distinguishes a completed move from velocity edits during suspension. Piece changes also
+    /// preserve the previous point velocity of a platform whose body comes back before the next step.
     /// </summary>
     struct suspended_motion {
         math::vec3 linear = math::vec3(0.0f);
@@ -74,6 +74,8 @@ namespace conjure::physics {
         bool expireLinear = false;
         bool expireAngular = false;
         bool wasAwake = false;
+        JPH::BodyID platformId = {};
+        math::vec3 platformCenter = math::vec3(0.0f);
     };
 
     /// <summary>
@@ -758,7 +760,8 @@ namespace conjure::physics {
         /// components are removed, and it waits for none.
         /// </summary>
         void on_entity_switched_off(ecs::entity target, ecs::command_buffer &deferred);
-        void suspend_motion(const body_record &row);
+        void suspend_motion(const body_record &row, bool piecesChanged);
+        void destroy_for_piece_change(const body_record &row, ecs::command_buffer *deferred);
 
         /// <summary>
         /// One of the two tags leaves the entity: the next push looks at what it has then. Not here, because the

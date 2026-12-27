@@ -395,10 +395,14 @@ void physics_world::state::forget_told_entity_off(ecs::entity target) noexcept {
 
 // A switch or loss of the last child shape can recreate the same rigid body. Its
 // initial sleep flag and the velocities of a completed move must not replay.
-void physics_world::state::suspend_motion(const body_record &row) {
+void physics_world::state::suspend_motion(const body_record &row, bool piecesChanged) {
     if (row.kind != record_kind::BODY || row.motion == motion_type::STATIC
-      || (!row.showsMoveLinear && !row.showsMoveAngular && !has_flag(row.mirror.flags, rigid_body_flags::START_ASLEEP))
-      || has_flag(row.dirty, record_dirty_flags::RIGID_BODY_REMOVED)
+      || has_flag(row.dirty, record_dirty_flags::RIGID_BODY_REMOVED)) {
+        return;
+    }
+    const auto *platform = piecesChanged && !platforms.empty() ? platform_of(row.entity) : nullptr;
+    const bool saveSleep = has_flag(row.mirror.flags, rigid_body_flags::START_ASLEEP);
+    if ((platform == nullptr && !row.showsMoveLinear && !row.showsMoveAngular && !saveSleep)
       || !world->is_component_enabled(row.entity, ids.rigidBody)) {
         return;
     }
@@ -407,8 +411,19 @@ void physics_world::state::suspend_motion(const body_record &row) {
     saved.angular = row.mirror.angularVelocity;
     saved.expireLinear = row.showsMoveLinear;
     saved.expireAngular = row.showsMoveAngular;
-    saved.wasAwake = is_awake(row);
+    // A new shape wakes its owner, just as SetShape does when the body survives.
+    saved.wasAwake = piecesChanged || is_awake(row);
+    if (platform != nullptr && platform->id == row.bodyId) {
+        const auto *body = physicsSystem->GetBodyLockInterfaceNoLock().TryGetBody(row.bodyId);
+        saved.platformId = row.bodyId;
+        saved.platformCenter = jolt::from_jolt(body->GetShape()->GetCenterOfMass());
+    }
     suspended.insert_or_assign(row.entity, saved);
+}
+
+void physics_world::state::destroy_for_piece_change(const body_record &row, ecs::command_buffer *deferred) {
+    suspend_motion(row, true);
+    destroy_body(row.bodyId.GetIndex(), deferred, true);
 }
 
 void physics_world::state::on_entity_switched_off(ecs::entity target, ecs::command_buffer &deferred) {
@@ -434,7 +449,7 @@ void physics_world::state::on_entity_switched_off(ecs::entity target, ecs::comma
             collect_events();
             contactPhase = contact_phase::COLLECTED_EARLY;
         }
-        suspend_motion(*row);
+        suspend_motion(*row, false);
         destroy_body(static_cast<u32>(row - records.data()), &deferred, true);
         return;
     }
@@ -874,6 +889,7 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
     const bool takesVelocity = motion != motion_type::STATIC;
     creation.mLinearVelocity = takesVelocity ? jolt::to_jolt(authored.linearVelocity) : JPH::Vec3::sZero();
     creation.mAngularVelocity = takesVelocity ? jolt::to_jolt(authored.angularVelocity) : JPH::Vec3::sZero();
+    const suspended_motion *riderMotion = nullptr;
     bool resumeAwake = false;
     bool expireLinear = false;
     bool expireAngular = false;
@@ -881,6 +897,9 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
         const auto saved = suspended.find(target);
         if (saved != suspended.end()) {
             const suspended_motion &previous = saved->second;
+            if (!previous.platformId.IsInvalid()) {
+                riderMotion = &previous;
+            }
             const bool linearEdited = authored.linearVelocity != previous.linear;
             const bool angularEdited = authored.angularVelocity != previous.angular;
             resumeAwake = previous.wasAwake || linearEdited || angularEdited;
@@ -937,17 +956,24 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
         return false;
     }
 
-    body_record &row = claim_row(created->GetID(), target);
     if (!platforms.empty()) {
-        // Creation can already include motion. Only subsequent changes, including commands in this push,
-        // should reach the loads. Take the final velocities after suspension and axis locks are resolved.
         if (auto *platform = platform_of(target); platform != nullptr) {
+            if (riderMotion != nullptr && platform->id == riderMotion->platformId) {
+                // The riders still have the previous step's motion. Keep its rotation and velocities,
+                // adjusting the lever arm as in shift_platform_center. A step without the body clears id.
+                const auto shift = created->GetShape()->GetCenterOfMass() - jolt::to_jolt(riderMotion->platformCenter);
+                platform->linear += platform->angular.Cross(platform->rotation * shift);
+            } else {
+                // Only changes after initial creation should reach the loads.
+                platform->linear = created->GetLinearVelocity();
+                platform->angular = created->GetAngularVelocity();
+                platform->rotation = created->GetRotation();
+            }
             platform->id = created->GetID();
-            platform->linear = created->GetLinearVelocity();
-            platform->angular = created->GetAngularVelocity();
-            platform->rotation = created->GetRotation();
         }
     }
+    // Claiming the row consumes the suspended motion.
+    body_record &row = claim_row(created->GetID(), target);
     row.kind = record_kind::BODY;
     row.motion = motion;
     row.layer = layer;
@@ -1602,14 +1628,6 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
                 // the assets of the shape it keeps, and the reload of the right one would pass it by.
                 row->sources = collision_sources(input);
             }
-            if (!built.hasCollider) {
-                const u32 index = static_cast<u32>(row - records.data());
-                destroy_body(index, &deferred, true);
-                if (body != nullptr) {
-                    mark_pending_create(target);
-                }
-                continue;
-            }
             // No collider has anything to build: the asset of a convex or mesh collider was cleared, or the
             // colliders that made the shape were removed and a mesh_collider on a DYNAMIC body is all that is
             // left. That is an authored state, not a failed build, so the body does not keep the shape of
@@ -1617,17 +1635,20 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
             // keeps the one it has, and the WARN says why.
             const bool nothingToBuild = built.shape == nullptr && !built.pendingAsset && !built.refused;
             const bool lostParts = !compounds.empty() && compounds.contains(target.to_u64());
-            if (built.shape == nullptr && (shapeFirst || nothingToBuild || lostParts)) {
+            if (!built.hasCollider || (built.shape == nullptr && (shapeFirst || nothingToBuild || lostParts))) {
                 // Nor can the body keep a shape that was built for another motion type. Either way it goes, as
                 // it would not have been created: with an asset still loading the entity waits in the pending
                 // list, otherwise it is parked until its colliders, its motion type or an asset they name
                 // change (code sweep F061). Its contacts end with EXIT.
-                const u32 index = static_cast<u32>(row - records.data());
-                destroy_body(index, &deferred, true);
-                if (built.pendingAsset) {
-                    mark_pending_create(target);
+                if (lostParts) {
+                    destroy_for_piece_change(*row, &deferred);
                 } else {
+                    destroy_body(row->bodyId.GetIndex(), &deferred, true);
+                }
+                if (built.hasCollider && !built.pendingAsset) {
                     park(target, input, deferred);
+                } else if (body != nullptr || built.pendingAsset) {
+                    mark_pending_create(target);
                 }
                 continue;
             }

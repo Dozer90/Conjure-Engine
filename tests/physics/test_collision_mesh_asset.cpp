@@ -13,6 +13,7 @@
 #include "conjure/assets/cooked_blob.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/math/ray.h"
+#include "conjure/core/math/transform.h"
 #include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/physics/collision_mesh_asset.h"
 #include "conjure/physics/components.h"
@@ -411,6 +412,62 @@ TEST_SUITE("physics/collision_mesh_asset") {
         REQUIRE(hit.has_value());
         CHECK(hit->entity == cart);
         CHECK(logs.count(core::log_level::WARN) == 1);
+    }
+
+    TEST_CASE("collision_mesh_asset - a pending replacement for the only child hull preserves motion") {
+        core::jobs::job_system jobs = {};
+        const loaded_mesh initial(box_mesh(math::vec3(0.5f)));
+        const loaded_mesh replacement(box_mesh(math::vec3(0.4f)), core::uuid(13, 27));
+        physics_fixture f(jobs);
+        const auto owner = f.create_at(math::vec3(0.0f, 5.0f, 0.0f));
+        const auto part = f.create_at(math::vec3(0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(part, scene::parent{owner}));
+        physics::convex_collider hull = {};
+        hull.mesh = initial.ref();
+        CONJURE_REQUIRE_OK(f.world.add<physics::convex_collider>(part, hull));
+
+        physics::rigid_body body = {};
+        SUBCASE("the lift has finished moving") {
+            body.motionType = physics::motion_type::KINEMATIC;
+        }
+        SUBCASE("the crate was woken and is falling") {
+            body.flags |= physics::rigid_body_flags::START_ASLEEP;
+        }
+        CONJURE_REQUIRE_OK(f.world.add<physics::rigid_body>(owner, body));
+        f.run_step();
+        if (body.motionType == physics::motion_type::KINEMATIC) {
+            math::transform move = {};
+            move.position.y = 5.1f;
+            move.rotation = glm::angleAxis(0.1f, math::vec3(0.0f, 1.0f, 0.0f));
+            CONJURE_REQUIRE_OK(f.physics.move_kinematic(owner, move));
+            f.run_step();
+            REQUIRE(f.position_of(owner).y == doctest::Approx(5.1f));
+        } else {
+            REQUIRE(f.settled(owner));
+            CONJURE_REQUIRE_OK(f.physics.wake(owner));
+            f.run_steps(4);
+            REQUIRE(f.position_of(owner).y < 5.0f);
+        }
+        const f32 height = f.position_of(owner).y;
+        const f32 speed = f.world.get<physics::rigid_body>(owner)->linearVelocity.y;
+        f.world.get<physics::convex_collider>(part)->mesh = assets::asset_ref<physics::collision_mesh_asset>(
+          replacement.id
+        );
+        f.run_steps(3);
+        REQUIRE_FALSE(f.physics.has_body(owner));
+        f.world.get<physics::convex_collider>(part)->mesh = replacement.ref();
+        f.run_step();
+        REQUIRE(f.physics.has_body(owner));
+        const auto &resumed = CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(owner));
+        if (body.motionType == physics::motion_type::KINEMATIC) {
+            CHECK(resumed.linearVelocity == math::vec3(0.0f));
+            CHECK(resumed.angularVelocity == math::vec3(0.0f));
+            CHECK(f.position_of(owner).y == doctest::Approx(height));
+        } else {
+            CHECK_FALSE(f.physics.is_sleeping(owner));
+            CHECK(resumed.linearVelocity.y < speed);
+            CHECK(f.position_of(owner).y < height);
+        }
     }
 
     TEST_CASE("collision_mesh_asset - a waiting child defers every leaf and its warnings") {

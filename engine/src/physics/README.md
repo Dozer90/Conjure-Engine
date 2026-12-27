@@ -112,8 +112,8 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   the body IDs lose their rows. The next step reports the exits. On return the next push creates a new body
   from the components that are on. A body with `START_ASLEEP` that had woken, or whose speed changed while off,
   resumes awake. For a one-step move the pull marks which velocities it showed. Even if the next pull misses
-  the stop, those parts expire on return unless edited or released to dynamic motion. Only those two cases
-  need a `suspended` entry. Removing the rigid body clears it, so a replacement starts fresh.
+  the stop, those parts expire on return unless edited or released to dynamic motion. Removing the rigid
+  body clears its suspended motion, so a replacement starts fresh.
 - **Bodies follow components.** ADDED / REMOVED observers on the eight physics components and
   `scene::parent`, plus `observe_destroyed`, keep a pending-create list and per-row rebuild flags; the
   bodies are created, rebuilt and destroyed inside `push_transforms` (never from an observer, except that
@@ -140,6 +140,9 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   keeps its shape. Removing a child's last solid collider or disabling its object hides that
   piece from queries at once. Its installed subshape index stays stable for readers until the next push
   or step, which rebuilds each affected body once. Removing the last piece destroys the body immediately.
+  Replacing a piece wakes the recreated body and preserves the end of a one-step move even if the new
+  hull takes several steps to load. A platform recreated before the next step keeps the motion its
+  riders already received, measured about the new centre of mass.
   Colliders left without a `rigid_body` make an implicit static body whose rebuilds compare against a
   STATIC description (adding a collider to a resting floor is a `SetShape`, not a new body);
   `rigid_body` without colliders has no body (`stats().bodiesWithoutShape`); `rigid_body` +

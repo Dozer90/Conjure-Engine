@@ -395,6 +395,44 @@ TEST_SUITE("physics/child_colliders") {
         CHECK(f.position_of(crate).y < height);
     }
 
+    TEST_CASE("child colliders - switching the owner back on with the same piece preserves sleep") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto crate = f.create_at(math::vec3(0.0f, 4.0f, 0.0f));
+        physics::rigid_body body = {};
+        body.flags |= physics::rigid_body_flags::START_ASLEEP;
+        CONJURE_REQUIRE_OK(f.world.add<physics::rigid_body>(crate, body));
+        (void)add_part(f, crate, 0.0f);
+        f.run_step();
+        REQUIRE(f.settled(crate));
+        CONJURE_REQUIRE_OK(f.world.add<scene::disabled>(crate));
+        REQUIRE_FALSE(f.physics.has_body(crate));
+        CONJURE_REQUIRE_OK(f.world.remove<scene::disabled>(crate));
+        f.run_step();
+        CHECK(f.settled(crate));
+        CHECK(f.position_of(crate).y == doctest::Approx(4.0f));
+    }
+
+    TEST_CASE("child colliders - replacing a sleeping crate's only piece wakes it above the floor") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        (void)f.spawn_ground();
+        const auto crate = f.create_at(math::vec3(0.0f, 0.5f, 0.0f));
+        physics::rigid_body body = {};
+        body.flags |= physics::rigid_body_flags::START_ASLEEP;
+        CONJURE_REQUIRE_OK(f.world.add<physics::rigid_body>(crate, body));
+        const auto panel = add_part(f, crate, 0.0f);
+        f.run_step();
+        REQUIRE(f.settled(crate));
+        CONJURE_REQUIRE_OK(f.world.remove<physics::box_collider>(panel));
+        physics::sphere_collider smaller = {};
+        smaller.radius = 0.25f;
+        CONJURE_REQUIRE_OK(f.world.add<physics::sphere_collider>(panel, smaller));
+        f.run_step();
+        CHECK_FALSE(f.physics.is_sleeping(crate));
+        CHECK(f.position_of(crate).y < 0.5f);
+    }
+
     TEST_CASE("child colliders - swapping the sole piece expires a lift's completed move") {
         core::jobs::job_system jobs = {};
         physics_fixture f(jobs);
