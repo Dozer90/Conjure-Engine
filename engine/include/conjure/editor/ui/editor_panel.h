@@ -39,7 +39,7 @@ namespace conjure::editor::ui {
         private:
             kit::panel_chrome mChrome;
             asset_picker *mSharedPicker = nullptr;
-            std::unique_ptr<asset_picker> mLocalPicker = {};
+            std::unique_ptr<asset_picker> mLocalPicker{};
             bool mOpen = true;
 
         public:
