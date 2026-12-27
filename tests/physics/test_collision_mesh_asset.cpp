@@ -600,6 +600,9 @@ TEST_SUITE("physics/collision_mesh_asset") {
         const auto other = f.create_at(math::vec3(6.0f, 0.0f, 0.0f));
         CONJURE_REQUIRE_OK(f.world.add<scene::parent>(first, scene::parent{owner}));
         CONJURE_REQUIRE_OK(f.world.add<scene::parent>(other, scene::parent{owner}));
+        const auto kept = f.create_at(math::vec3(9.0f, 0.0f, 0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(kept, scene::parent{owner}));
+        CONJURE_REQUIRE_OK(f.world.add<physics::box_collider>(kept));
         physics::convex_collider convex = {};
         convex.mesh = hull.ref();
         CONJURE_REQUIRE_OK(f.world.add<physics::convex_collider>(first, convex));
@@ -616,6 +619,7 @@ TEST_SUITE("physics/collision_mesh_asset") {
         };
         REQUIRE(at(3.0f) == owner);
         REQUIRE(at(6.0f) == owner);
+        REQUIRE(at(9.0f) == owner);
         f.physics.on_asset_reloaded(hull.id);
         f.physics.on_asset_reloaded(second.id);
         f.run_step();
@@ -627,6 +631,7 @@ TEST_SUITE("physics/collision_mesh_asset") {
         CHECK(at(0.0f) == owner);
         CHECK(at(3.0f) == first);
         CHECK(at(6.0f).is_null());
+        CHECK(at(9.0f) == owner);
         CONJURE_CHECK_OK(f.physics.validate());
     }
 
