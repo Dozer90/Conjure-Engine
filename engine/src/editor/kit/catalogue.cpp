@@ -183,7 +183,7 @@ namespace conjure::editor::kit {
             {"marks", FLAGS, "none", FIELD_MARK_BITS, BOUND, "A field's marks (field look only)."},
             {"placeholder", BOOL, "false", {}, BOUND, "The value is a hint, in faint (field look only)."},
             {"icon", ICON, "", {}, BOUND, "The value's leading icon (field look only); none when empty."},
-            {"destructive", BOOL, "false", {}, BOUND, "The chosen value removes data, in the error colour (field look only)."},
+            {"destructive", BOOL, "false", {}, BOUND, "The chosen value removes data, in red (field look only)."},
         }};
 
         constexpr std::array<prop_desc, 3> PROGRESS_PROPS = {{

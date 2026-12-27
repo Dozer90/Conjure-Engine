@@ -464,6 +464,7 @@ set(CONJURE_EDITOR_KIT_SOURCES
     kit/list_view.cpp
     kit/paint.cpp
     kit/popups.cpp
+    kit/prompt_box.cpp
     kit/record.cpp
     kit/shaded_line.cpp
     kit/shaded_line.h

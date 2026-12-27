@@ -1271,7 +1271,7 @@ namespace conjure::editor::ui {
             kit::painter::window().icon("entity.scene", icon, size, kit::colour_token::STRONG);
             const f32 start = icon.x + size + tokens.px(kit::metric::GAP_ICON_TEXT);
             kit::label(
-              {title, kit::type_role::TITLE, kit::colour_token::STRONG},
+              {title, kit::type_role::HEADING, kit::colour_token::STRONG},
               kit::rect{{start, top}, {std::max(start, heading.max.x - side), heading.max.y}}
             );
         }

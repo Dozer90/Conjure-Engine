@@ -7,6 +7,7 @@
 #include "editor/ui/ui_forms.h"
 
 #include "conjure/editor/kit/kit.h"
+#include "conjure/editor/ui/prompt.h"
 #include "conjure/editor/ui/theme_applier.h"
 
 #include "conjure/core/json/document.h"
@@ -1402,39 +1403,30 @@ namespace conjure::editor::ui {
         if (!dialog.open()) {
             return;
         }
-        dialog.headline(
-          std::format("Delete the Theme {}?", mPendingDelete), "This can't be undone.", kit::prompt_sign::WARNING
-        );
-        // Destructive: only a press of the button deletes, never an Enter meant to dismiss the dialog.
-        const kit::dialog_buttons buttons = {.confirm = "Delete", .cancel = "Cancel", .destructive = true};
-        switch (dialog.buttons(buttons)) {
-            case kit::dialog_choice::CONFIRM: {
-                // editor.theme.delete finds the theme by name: only while that still finds the file asked about.
-                const theme_entry *target = context.themes().find(mPendingDelete);
-                if (target != nullptr && target->fileName == mPendingDeleteFile) {
-                    (void) remove(context, mPendingDelete);
-                } else {
-                    const std::string why = std::format(
-                      "{} is no longer the theme named {}: nothing was deleted.",
-                      mPendingDeleteFile,
-                      mPendingDelete
-                    );
-                    fail(core::error(core::error_code::INVALID_STATE, why));
-                }
-                mPendingDelete.clear();
-                mPendingDeleteFile.clear();
-                dialog.close();
-                break;
-            }
-            case kit::dialog_choice::CANCEL:
-                mPendingDelete.clear();
-                mPendingDeleteFile.clear();
-                dialog.close();
-                break;
-            case kit::dialog_choice::ALTERNATIVE:
-            case kit::dialog_choice::NONE:
-            default:
-                break;
+        prompt question = prompts::delete_prompt({
+          .subject = prompt_subject::THEME,
+          .names = {mPendingDelete},
+          .permanent = true,
+          .confirm = [&] {
+              // editor.theme.delete finds the theme by name: only while that still finds the file asked about.
+              const theme_entry *target = context.themes().find(mPendingDelete);
+              if (target != nullptr && target->fileName == mPendingDeleteFile) {
+                  (void) remove(context, mPendingDelete);
+              } else {
+                  const std::string why = std::format(
+                    "{} is no longer the theme named {}: nothing was deleted.",
+                    mPendingDeleteFile,
+                    mPendingDelete
+                  );
+                  fail(core::error(core::error_code::INVALID_STATE, why));
+              }
+              return true;
+          }
+        });
+        if (question.draw(dialog)) {
+            mPendingDelete.clear();
+            mPendingDeleteFile.clear();
+            dialog.close();
         }
     }
 }

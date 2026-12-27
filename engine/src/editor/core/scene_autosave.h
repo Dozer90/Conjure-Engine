@@ -91,6 +91,13 @@ namespace conjure::editor {
 
             [[nodiscard]] core::result<void> open_copy(editor_context &context);
             [[nodiscard]] core::result<void> discard_copy();
+
+            /// <summary>
+            /// The saved file the open recovered scene was made from; empty for a scene that never had one.
+            /// </summary>
+            [[nodiscard]] const std::string &original() const noexcept {
+                return mOriginal;
+            }
             void later();
 
         private:

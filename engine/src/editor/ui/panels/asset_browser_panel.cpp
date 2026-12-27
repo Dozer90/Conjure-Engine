@@ -20,6 +20,7 @@
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/protocol/protocol_message.h"
+#include "conjure/editor/ui/prompt.h"
 #include "conjure/editor/user_settings.h"
 
 #include "conjure/assets/asset_database.h"
@@ -272,15 +273,18 @@ namespace conjure::editor::ui {
             return "This folder is read-only.";
         }
 
-        void reference_list(kit::modal_dialog &dialog, std::string_view key, std::span<const std::string> names) {
-            if (names.size() > 5) {
-                dialog.files(key, names, std::format("{} Files", names.size()));
-                return;
+        /// <summary>
+        /// "Line 2", "Lines 2 and 3" or "Lines 2, 3, and 5".
+        /// </summary>
+        [[nodiscard]] std::string line_numbers(const std::vector<u64> &lines) {
+            std::string text = lines.size() == 1 ? "Line " : "Lines ";
+            for (usize i = 0; i < lines.size(); ++i) {
+                if (i != 0) {
+                    text += i + 1 < lines.size() ? ", " : lines.size() == 2 ? " and " : ", and ";
+                }
+                text += std::to_string(lines[i]);
             }
-            for (const auto &name : names) {
-                kit::label({.text = name, .role = kit::type_role::MONO});
-                (void) kit::tooltip(name);
-            }
+            return text;
         }
 
         /// <summary>
@@ -477,58 +481,49 @@ namespace conjure::editor::ui {
                 }
             }
 
-            void draw(editor_context &context, std::string_view browser) {
-                // A choice may replace the preview and expose another user in a kept or moved file.
-                const auto before = preview;
-                std::vector<std::pair<core::json::value, usize>> lines = {};
+            /// <summary>
+            /// A row for each asset in use: its name, what to do with it, and which files use it.
+            /// </summary>
+            void add_rows(prompt &question, editor_context &context, std::string_view browser) {
+                question.begin_content_box({.visibleRows = 14});
                 std::set<std::string> warnings = {};
-                for (const auto item : before.root()["referenceRows"]) {
-                    for (usize i = 0; i < item["users"].size(); ++i) {
-                        lines.emplace_back(item, i);
-                    }
-                    const auto why = item["reason"].as_string();
-                    if (!why.empty()) {
-                        warnings.insert(std::format("{}: {}", item["path"].as_string(), why));
-                    }
-                }
-                constexpr std::array<kit::table_column, 3> columns = {{
-                    {.header = "Asset", .track = {kit::slot_kind::FILL, 0.0f, 1.0f}},
-                    {.header = "Referenced by", .track = {kit::slot_kind::FILL, 0.0f, 1.0f}},
-                    {.header = "Action", .track = {kit::slot_kind::FIXED, 220.0f}},
-                }};
-                assets.begin(context);
-                {
-                    const auto height = 26.0f + 31.0f * static_cast<f32>(std::min<usize>(lines.size(), 6));
-                    kit::table_view table("references", {
-                      .columns = columns, .rows = lines.size(),
-                      .size = {kit::available_width(), height * kit::require_kit().tokens().scale}
-                    });
-                    while (table.step()) {
-                        for (usize i = table.first(); i < table.last(); ++i) {
-                            const auto &[item, index] = lines[i];
-                            const kit::table_row row(table, i);
-                            if (index == 0) {
-                                const auto path = item["path"].as_string();
-                                const auto part = item["part"].as_string();
-                                const auto name = part.empty() ? path : part;
-                                const auto icon = look_of_asset(item["type"].as_string()).icon;
-                                kit::label({.text = name}, row.draw_icon(0, icon));
-                                (void) kit::tooltip(path);
-                                action_cell(context, item, row.cell(2), browser);
+                for (const auto item : preview.root()["referenceRows"]) {
+                    const auto path = item["path"].as_string();
+                    const auto part = item["part"].as_string();
+                    string_builder name = {};
+                    name.append_asset_ref(part.empty() ? path : part, {look_of_asset(item["type"].as_string()).icon});
+                    // A choice replaces the preview, so the cell finds its row again.
+                    const std::string asset(item["asset"].as_string());
+                    question.add_cell(std::move(name), [this, asset, &context, browser](const kit::rect &area) {
+                        const auto current = preview;
+                        for (const auto row : current.root()["referenceRows"]) {
+                            if (row["asset"].as_string() == asset) {
+                                action_cell(context, row, area, browser);
+                                return;
                             }
-                            const auto user = item["users"][index].as_string();
-                            kit::label({.text = user}, row.cell(1));
-                            (void) kit::tooltip(user);
                         }
+                    });
+                    const auto users = item["users"];
+                    string_builder used = {};
+                    used.append_note("Used by ");
+                    const usize named = std::min<usize>(users.size(), 2);
+                    for (usize i = 0; i < named; ++i) {
+                        used.append_note(i == 0 ? "" : users.size() > named ? ", " : " and ");
+                        used.append_asset_ref(users[i].as_string());
+                    }
+                    if (users.size() > named) {
+                        used.append_note(std::format(", and {} more", users.size() - named));
+                    }
+                    question.add_text_line(std::move(used));
+                    if (const auto why = item["reason"].as_string(); !why.empty()) {
+                        warnings.insert(std::format("{}: {}", path.substr(path.find_last_of('/') + 1), why));
                     }
                 }
-                (void) assets.end();
+                question.end_content_box();
                 for (const auto &warning : warnings) {
-                    support::problem_line(warning);
+                    question.add_problem(warning);
                 }
-                if (!problem.empty()) {
-                    support::problem_line(problem);
-                }
+                question.add_problem(problem);
             }
         };
 
@@ -924,48 +919,63 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// The question's name and the places that use the old path: those that can follow in a list, the rest in
-        /// view as work left to do. True for a rename.
+        /// The question about scripts that use an old path: those Conjure can update, and those left to do by hand.
         /// </summary>
-        [[nodiscard]] bool ask(kit::modal_dialog &dialog) const {
+        [[nodiscard]] prompt ask() {
             const auto moves = request.root()["moves"];
             const auto from = moves[usize(0)]["from"].as_string();
-            const auto name = core::vfs::path_utils::filename(from);
             const bool renames = moves.size() == 1 && core::vfs::path_utils::parent(from) ==
               core::vfs::path_utils::parent(moves[usize(0)]["to"].as_string());
-            const std::string_view verb = renames ? "Rename " : "Move ";
             const bool folder = moves.size() == 1 && expectedFiles.empty();
-            const auto title = moves.size() == 1 ? std::format("{}{}?", verb, name) :
-              std::format("Move {} Items?", moves.size());
+            const std::string_view verb = renames ? "Rename" : "Move";
+            const std::string_view subject = folder ? "Folder" : moves.size() == 1 ? "File" : "Files";
 
-            std::vector<std::string> follow = {};
-            std::vector<std::string> places = {};
-            const auto uses = preview.root()["uses"];
-            places.reserve(uses.size());
-            std::vector<kit::prompt_fact> left = {};
-            for (const auto use : uses) {
-                const auto line = use["line"].as_u64();
-                if (use["rewrites"].as_bool()) {
-                    follow.push_back(std::format("{}, line {}", use["file"].as_string(), line));
-                    continue;
+            std::map<std::string, std::vector<u64>, std::less<>> follow = {};
+            std::map<std::string, std::vector<u64>, std::less<>> left = {};
+            for (const auto use : preview.root()["uses"]) {
+                auto &lines = use["rewrites"].as_bool() ? follow : left;
+                lines[std::string(use["file"].as_string())].push_back(use["line"].as_u64());
+            }
+            prompt question(std::format("{} {}", verb, subject));
+            if (moves.size() == 1) {
+                string_builder line("The following scripts load ");
+                line.append_asset_ref(from, folder ? icons::FOLDER : icons::of_asset(from));
+                question.add_text_line(std::move(line.append(" by its path:")));
+            } else {
+                question.add_text_line("The following scripts use the old paths:");
+            }
+            const auto add = [&](const auto &files) {
+                for (const auto &[file, lines] : files) {
+                    string_builder line = {};
+                    line.append_asset_ref(file);
+                    // Line 0 stands for a file that could not be read.
+                    line.append_note("   " + (lines.front() == 0 ? std::string("Can't be read") : line_numbers(lines)));
+                    question.add_text_line(std::move(line));
                 }
-                places.push_back(line == 0 ? "Can't be read" : std::format("Line {}", line));
-                left.push_back({use["file"].as_string(), places.back()});
-            }
-            dialog.headline(
-              title,
-              follow.empty() ? std::string_view() : "These scripts use the old path:",
-              kit::prompt_sign::NONE,
-              folder ? kit::prompt_span{verb.size(), name.size()} : kit::prompt_span{}
-            );
-            dialog.files("script_paths", follow, follow.size() > 5 ? std::format("{} Paths", follow.size()) : "");
+            };
+            question.begin_content_box();
+            add(follow);
             if (!left.empty()) {
-                const bool one = left.size() == 1;
-                dialog.skipped(
-                  std::format("{} {} changing by hand", left.size(), one ? "path needs" : "paths need"), left
-                );
+                question.add_subtitle("Change by Hand");
+                add(left);
             }
-            return renames;
+            question.end_content_box();
+            const auto apply = [this](bool updates) {
+                return [this, updates] {
+                    if (updates) {
+                        request.set("updateScripts", true);
+                    }
+                    step = phase::APPLY;
+                };
+            };
+            if (preview.root()["scriptPaths"].as_u64() > 0) {
+                question.add_button(std::format("{} and Update Paths", verb), button_look::PRIMARY, apply(true));
+                question.add_button(std::format("{} Anyway", verb), button_look::PLAIN, apply(false));
+            } else {
+                question.add_button(std::format("{} Anyway", verb), button_look::PRIMARY, apply(false));
+            }
+            question.add_button("Cancel", button_look::PLAIN, [this] { step = phase::IDLE; });
+            return question;
         }
 
         void draw(editor_context &context, asset_browser_panel &panel) {
@@ -1038,20 +1048,7 @@ namespace conjure::editor::ui {
             if (step == phase::QUESTION) {
                 kit::modal_dialog dialog(DIALOG);
                 if (dialog.open()) {
-                    const bool renames = ask(dialog);
-                    const bool updates = preview.root()["scriptPaths"].as_u64() > 0;
-                    const std::string_view anyway = renames ? "Rename Anyway" : "Move Anyway";
-                    const std::string_view both = renames ? "Rename and Update Paths" : "Move and Update Paths";
-                    const auto choice = dialog.buttons({
-                      .confirm = updates ? both : anyway,
-                      .alternative = updates ? anyway : std::string_view(),
-                      .cancel = "Cancel"
-                    });
-                    if (choice != kit::dialog_choice::NONE) {
-                        if (updates && choice == kit::dialog_choice::CONFIRM) {
-                            request.set("updateScripts", true);
-                        }
-                        step = choice == kit::dialog_choice::CANCEL ? phase::IDLE : phase::APPLY;
+                    if (ask().draw(dialog)) {
                         dialog.close();
                     }
                 } else if (!kit::is_popup_open(DIALOG)) {
@@ -2526,10 +2523,7 @@ namespace conjure::editor::ui {
         if (mPendingFolder && std::exchange(mPendingFolder->requested, false)) {
             kit::open_popup(FOLDER_DIALOG_KEY);
         }
-        const bool table = mPendingFolder && mPendingFolder->choices.preview.root()["referenceRows"].size() != 0;
-        kit::modal_dialog dialog(FOLDER_DIALOG_KEY, {
-          .minWidth = table ? 512.0f : kit::DIALOG_MIN_WIDTH, .prompt = true
-        });
+        kit::modal_dialog dialog(FOLDER_DIALOG_KEY);
         if (!dialog.open()) {
             if (mPendingFolder && !kit::is_popup_open(FOLDER_DIALOG_KEY)) {
                 mPendingFolder.reset();
@@ -2556,59 +2550,79 @@ namespace conjure::editor::ui {
         const auto count = preview["fileCount"].as_u64();
         const auto used = preview["referenceRows"].size();
         const bool permanent = !used && preview["permanent"].as_bool();
-        const auto folder = path.substr(path.find_last_of('/') + 1);
-        const auto title = std::format("{} {}?", permanent ? "Permanently Delete" : "Delete", folder);
-        const auto line = used != 0 ? std::string("References that need resolving:") :
-          std::format("Are you sure you want to delete this folder and {} file{}?", count, count == 1 ? "" : "s");
-        const kit::prompt_span name = single ? kit::prompt_span{} :
-          kit::prompt_span{title.size() - folder.size() - 1, folder.size()};
-        dialog.headline(title, line, permanent ? kit::prompt_sign::WARNING : kit::prompt_sign::NONE, name);
+        const std::string_view subject = single ? "File" : "Folder";
+        prompt question(
+          std::format("{} {}", permanent ? "Permanently Delete" : "Delete", subject),
+          permanent ? icons::IMPORTANT : icons::NONE
+        );
+        string_builder line = {};
         if (used != 0) {
-            choices.draw(context, mFolder);
+            line.append(used == 1 ? "The following file is still in use:" : "The following files are still in use:");
+        } else {
+            line.append("Delete ").append_asset_ref(path, single ? icons::of_asset(path) : icons::FOLDER);
+            if (!single && count != 0) {
+                line.append(std::format(" and {} file{} in it", count, count == 1 ? "" : "s"));
+            }
+            line.append("?");
         }
-        if (!single && (used != 0 || count == 0)) {
-            support::hint_line(std::format("{} {}, {} in use", count, count == 1 ? "file" : "files", used));
+        question.add_text_line(std::move(line));
+        if (used != 0) {
+            choices.add_rows(question, context, mFolder);
+        }
+        if (!single) {
+            if (used != 0) {
+                question.begin_content_box({.visibleRows = 4});
+                question.add_subtitle("All Files in the Folder");
+            } else {
+                question.begin_content_box();
+            }
+            question.add_asset_lines(mPendingFolder->files);
+            question.end_content_box();
         }
         if (preview["missingInUse"].as_bool()) {
-            support::hint_line("Some files in use are already missing.");
+            question.add_text_line("Some files in use are already missing.");
         }
         if (count == 0 && preview["fileCountWithMeta"].as_u64() != 0) {
-            support::hint_line("The .meta files go with the folder.");
+            question.add_text_line("The .meta files go with the folder.");
         }
         if (preview["links"].as_u64() != 0) {
-            support::hint_line(mDiskFolders->is_link(path.substr(ASSET_PATH_SCHEME.size())) ?
+            question.add_text_line(mDiskFolders->is_link(path.substr(ASSET_PATH_SCHEME.size())) ?
               "Only the link is removed. Its target stays." : "Links go with the folder. Their targets stay.");
         }
         if (preview["startupScene"].as_bool()) {
-            support::hint_line("This folder contains the project's startup scene.");
+            question.add_text_line("This folder contains the project's startup scene.");
         }
         if (preview["missingScripts"].size() != 0) {
-            support::problem_line("Keep or move these scripts to avoid Missing Script.");
+            question.add_problem("Keep or move these scripts to avoid Missing Script.");
         }
         if (permanent) {
-            support::problem_line(preview["reason"].as_string());
-            support::problem_line("This cannot be undone. Undo history will be cleared.");
-        } else if (!used && !preview["reason"].as_string().empty()) {
-            support::hint_line(preview["reason"].as_string());
+            question.add_problem(preview["reason"].as_string());
+            question.add_text_line("This can't be undone. It also clears your undo history.");
+        } else if (used == 0 && !preview["reason"].as_string().empty()) {
+            question.add_text_line(preview["reason"].as_string());
         }
-        if (!single) {
-            dialog.files("show_files", mPendingFolder->files, std::format("{} File{}", count, count == 1 ? "" : "s"));
+        const bool editing = context.play().is_editing();
+        if (used != 0 && !editing) {
+            question.add_problem("Stop Play before resolving references.");
         }
-        const bool enabled = !used || (choices.ready() && context.play().is_editing());
-        if (used && !context.play().is_editing()) {
-            support::problem_line("Stop Play before resolving references.");
+        bool confirmed = false;
+        const bool enabled = used == 0 || (choices.ready() && editing);
+        question.add_button(used != 0 ? choices.caption() : std::string("Delete"), button_look::DESTRUCTIVE, [&] {
+            confirmed = true;
+        }, enabled);
+        question.add_button("Cancel");
+        choices.assets.begin(context);
+        const bool answered = question.draw(dialog);
+        (void) choices.assets.end();
+        if (!answered) {
+            return;
         }
-        const auto label = permanent ? "Permanently Delete" : used ? choices.caption() : std::string("Delete");
-        const auto choice = dialog.buttons({
-            .confirm = label, .cancel = "Cancel", .confirmEnabled = enabled, .destructive = true
-        });
-        if (choice == kit::dialog_choice::CONFIRM && enabled) {
+        if (confirmed) {
             confirm_folder_delete(context);
-            dialog.close();
-        } else if (choice == kit::dialog_choice::CANCEL) {
+        } else {
             mPendingFolder.reset();
-            dialog.close();
         }
+        dialog.close();
     }
 
     void asset_browser_panel::draw_delete_confirmation(editor_context &context) {
@@ -2636,46 +2650,32 @@ namespace conjure::editor::ui {
             return;
         }
         const bool lost = gone || context.scene_dirty();
-        const std::string_view line = gone ?
-          "Its file is gone: the open scene is the only copy left. Save writes the file back." :
-          lost ? "Its unsaved changes are lost, even if you undo." : "Deleting the file closes the scene.";
-        dialog.headline(
-          gone ? "Remove the Open Scene?" : "Delete the Open Scene?",
-          line,
-          lost ? kit::prompt_sign::WARNING : kit::prompt_sign::NONE
-        );
+        prompt question(gone ? "Remove Open Scene" : "Delete Open Scene", lost ? icons::IMPORTANT : icons::NONE);
+        string_builder line = {};
         if (gone) {
-            support::hint_line("After Remove, undo can't bring the scene back.");
+            line.append("The file of ").append_asset_ref(context.scene().name(), icons::SCENE);
+            line.append(" is gone, so the open scene is the only copy left. Save writes the file back.");
+        } else {
+            line.append("Deleting ").append_asset_ref(context.scene().name(), icons::SCENE).append(" closes it.");
+            line.append(lost ? " Its unsaved changes are lost, even if you undo." : "");
         }
-        dialog.facts({{"", context.scene().name()}});
+        question.add_text_line(std::move(line));
+        if (gone) {
+            question.add_text_line("After Remove, Undo can't bring the scene back.");
+        }
         // The command closes the scene, which it refuses while playing or paused: the button says so up front.
         const bool editing = context.play().is_editing();
         if (!editing) {
-            support::problem_line(gone ? "Stop playing before removing the open scene." :
+            question.add_problem(gone ? "Stop playing before removing the open scene." :
               "Stop playing before deleting the open scene.");
         }
-        // Destructive: only a press of the button deletes, never an Enter meant to dismiss the dialog.
-        const kit::dialog_buttons buttons = {
-          .confirm = gone ? "Remove" : "Delete",
-          .cancel = "Cancel",
-          .confirmEnabled = editing,
-          .destructive = true,
-        };
-        switch (dialog.buttons(buttons)) {
-            case kit::dialog_choice::CONFIRM:
-                confirm_pending_delete(context);
-                if (!has_pending_delete()) {
-                    dialog.close();
-                }
-                break;
-            case kit::dialog_choice::CANCEL:
-                cancel_pending_delete();
-                dialog.close();
-                break;
-            case kit::dialog_choice::ALTERNATIVE:
-            case kit::dialog_choice::NONE:
-            default:
-                break;
+        question.add_button(gone ? "Remove" : "Delete", button_look::DESTRUCTIVE, [&] {
+            confirm_pending_delete(context);
+            return !has_pending_delete();
+        }, editing);
+        question.add_button("Cancel", button_look::PLAIN, [&] { cancel_pending_delete(); });
+        if (question.draw(dialog)) {
+            dialog.close();
         }
     }
 
@@ -2702,53 +2702,48 @@ namespace conjure::editor::ui {
             return;
         }
         auto &state = *mPendingMissing;
-        const auto count = state.users.size();
         const auto &path = state.path;
-        dialog.headline(
-          std::format("Cannot Find File {}", path.substr(path.find_last_of('/') + 1)),
-          std::format("It is referenced by {} file{}:", count, count == 1 ? "" : "s"),
-          closes ? kit::prompt_sign::WARNING : kit::prompt_sign::NONE
-        );
-        if (state.taken) {
-            support::hint_line("Another asset now has its name.");
-        }
-        reference_list(dialog, "missing_users", state.users);
-        if (closes) {
-            support::hint_line("Remove References closes the open scene, and Undo can't bring it back.");
-        }
         const bool editing = context.play().is_editing();
-        if (!editing) {
-            support::problem_line("Stop playing before removing the asset.");
-        }
         auto &choices = state.choices;
         const auto row = choices.preview.root()["referenceRows"][0];
         const auto why = row["reason"].as_string();
-        const bool canReplace = editing && why.empty() && !row["type"].as_string().empty() && !state.taken;
-        if (!why.empty()) {
-            support::problem_line(why);
+        const bool canRemove = editing && why.empty() && !state.taken;
+        const bool canReplace = canRemove && !row["type"].as_string().empty();
+        bool replace = false;
+        bool remove = false;
+        prompts::broken_reference broken = {.missing = path, .users = state.users};
+        broken.remove = [&] { return remove = true; };
+        if (canReplace) {
+            broken.replace = [&] {
+                replace = true;
+                return false;
+            };
         }
-        if (!choices.problem.empty()) {
-            support::problem_line(choices.problem);
+        prompt question = prompts::broken_reference_prompt(std::move(broken));
+        question.set_button_enabled("Remove References", canRemove);
+        if (state.taken) {
+            question.add_text_line("Another asset now has its name.");
         }
-        dialog.message("What do you want to do?");
-        const auto choice = dialog.buttons({
-            .confirm = "Remove References", .alternative = canReplace ? "Replace..." : "", .cancel = "Cancel",
-            .confirmEnabled = editing && why.empty() && !state.taken, .destructive = true, .primaryAlternative = true
-        });
-        if (choice == kit::dialog_choice::CANCEL) {
-            cancel_missing_delete();
-            dialog.close();
-            return;
+        if (closes) {
+            question.add_text_line("Remove References closes the open scene, and Undo can't bring it back.");
         }
-        if (choice == kit::dialog_choice::CONFIRM && editing && why.empty() && !state.taken) {
-            confirm_missing_delete(context);
+        if (!editing) {
+            question.add_problem("Stop playing before removing the asset.");
+        }
+        question.add_problem(why);
+        question.add_problem(choices.problem);
+        if (question.draw(dialog)) {
+            if (remove) {
+                confirm_missing_delete(context);
+            } else {
+                cancel_missing_delete();
+            }
             dialog.close();
             return;
         }
         if (canReplace) {
             choices.assets.begin(context);
-            const auto id = choices.assets.replacement(row["type"].as_string(), path, std::nullopt,
-              choice == kit::dialog_choice::ALTERNATIVE);
+            const auto id = choices.assets.replacement(row["type"].as_string(), path, std::nullopt, replace);
             (void) choices.assets.end();
             if (id && choices.choose(context, row, "replace", *id) && choices.ready()) {
                 support::fire_command(context, "asset.delete", choices.confirmed());
@@ -2775,42 +2770,50 @@ namespace conjure::editor::ui {
             dialog.close();
             return;
         }
-        const drop_question question = question_for(*mPendingPlan, IMPORT_COUNT_CAP);
+        const drop_question limits = question_for(*mPendingPlan, IMPORT_COUNT_CAP);
         const drop_plan &plan = *mPendingPlan;
         const usize skippedFiles = plan.takenNames.size() + plan.unavailable.size() + plan.blockedFiles.size() +
           plan.unnamable.size() - plan.unnamableFolders;
         const usize skippedFolders = plan.unreadable.size() + plan.folderLinks.size() + plan.unnamableFolders +
           plan.blockedFolders.size();
         const usize count = plan.files.size();
-        const auto files = std::format("{} File{}", count, count == 1 ? "" : "s");
-        if (!question.canImport) {
-            dialog.headline("Cannot Import Files", {}, kit::prompt_sign::FAILURE);
-            for (const auto &line : question.lines) {
-                support::problem_line(line);
+        prompt question("Import Files", limits.canImport ? icons::NONE : icons::FAILED);
+        if (limits.canImport) {
+            const auto size = core::str::format_short_bytes(plan.bytes);
+            const usize inPlace = count - std::min<usize>(count, plan.copied);
+            string_builder line(count == 1 ? "The following file" : "The following files");
+            line.append_note(std::format(" ({})", size));
+            if (inPlace == count) {
+                line.append(" will be imported where they are:");
+            } else {
+                line.append(" will be copied to ");
+                line.append_asset_ref(plan.folder.empty() ? "assets" : plan.folder, icons::FOLDER).append(":");
             }
-        } else if (skippedFiles > 0) {
-            dialog.headline(std::format("Import {} of {} Files?", count, count + skippedFiles));
+            question.add_text_line(std::move(line));
+            question.begin_content_box();
+            question.add_asset_lines(plan.reviewNames);
+            question.end_content_box();
+            if (inPlace != 0 && inPlace != count) {
+                question.add_text_line(std::format("{} of them stay where they are.", inPlace));
+            }
         } else {
-            dialog.headline(std::format("Import {}?", files));
+            for (const auto &line : limits.lines) {
+                question.add_problem(line);
+            }
         }
         if (skippedFiles != 0 || skippedFolders != 0) {
-            std::string skipped = {};
-            if (skippedFiles != 0) {
-                skipped = std::format("{} file{}", skippedFiles, skippedFiles == 1 ? "" : "s");
-            }
-            if (skippedFolders != 0) {
-                if (!skipped.empty()) {
-                    skipped += " and ";
-                }
-                skipped += std::format("{} folder{}", skippedFolders, skippedFolders == 1 ? "" : "s");
-            }
-            std::vector<kit::prompt_fact> reasons = {};
-            reasons.reserve(skippedFiles + skippedFolders);
             const auto show = [&](const auto &names, std::string_view why) {
                 for (const auto &name : names) {
-                    reasons.push_back({name, why});
+                    string_builder line = {};
+                    line.append_asset_ref(name);
+                    if (!why.empty()) {
+                        line.append_note(std::format("   {}", why));
+                    }
+                    question.add_text_line(std::move(line));
                 }
             };
+            question.begin_content_box();
+            question.add_subtitle("Will Not Be Imported");
             show(plan.takenNames, "This name is already taken");
             show(plan.unavailable, "Not a file or folder");
             show(plan.unreadable, {});
@@ -2818,45 +2821,23 @@ namespace conjure::editor::ui {
             show(plan.folderLinks, "Link to a folder");
             show(plan.blockedFiles, "The destination contains '#'");
             show(plan.blockedFolders, "The destination contains '#'");
-            dialog.skipped(skipped + " will not be imported", reasons);
-        }
-        if (question.canImport) {
-            const std::string size = kit::prompt_size(plan.bytes);
-            const auto into = plan.folder.empty() ? std::string("assets") : std::format("assets / {}", plan.folder);
-            if (plan.copied == 0 && count != 0) {
-                dialog.facts({{"In place", std::to_string(count)}, {"Size", size}});
-            } else if (plan.copied < count) {
-                const std::string here = std::to_string(count - plan.copied);
-                dialog.facts({{"Into", into, true}, {"In place", here}, {"Size", size}});
-            } else {
-                dialog.facts({{"Into", into, true}, {"Size", size}});
-            }
-            dialog.files("show_files", plan.reviewNames, files);
+            question.end_content_box();
         }
         // Past the cap, or without the room on disk, there is nothing to answer but Close.
-        kit::dialog_buttons buttons = {.cancel = "Close"};
-        if (question.canImport) {
-            buttons = {.confirm = "Import", .cancel = "Cancel"};
+        bool accepted = false;
+        if (limits.canImport) {
+            question.add_button("Import", button_look::PRIMARY, [&] { accepted = true; });
         }
-        switch (dialog.buttons(buttons)) {
-            case kit::dialog_choice::CONFIRM: {
-                // The plan the question showed: the drop is not listed again.
-                std::unique_ptr<drop_plan> accepted = std::move(mPendingPlan);
-                cancel_pending_import();
-                dialog.close();
-                if (question.canImport) {
-                    start_import(context, std::move(*accepted));
-                }
-                break;
-            }
-            case kit::dialog_choice::CANCEL:
-                cancel_pending_import();
-                dialog.close();
-                break;
-            case kit::dialog_choice::ALTERNATIVE:
-            case kit::dialog_choice::NONE:
-            default:
-                break;
+        question.add_button(limits.canImport ? "Cancel" : "Close");
+        if (!question.draw(dialog)) {
+            return;
+        }
+        // The plan the question showed: the drop is not listed again.
+        std::unique_ptr<drop_plan> chosen = std::move(mPendingPlan);
+        cancel_pending_import();
+        dialog.close();
+        if (accepted) {
+            start_import(context, std::move(*chosen));
         }
     }
 
@@ -2886,13 +2867,15 @@ namespace conjure::editor::ui {
             return;
         }
         const auto [done, total] = import_progress();
-        dialog.headline(
-          mImport->copies ? "Copying Files" : "Importing Assets",
-          mImport->cancelRequested ? "Cancelling: the files are being taken back." : ""
-        );
-        dialog.progress(done, total);
-        if (dialog.buttons({.cancel = "Cancel"}) == kit::dialog_choice::CANCEL) {
-            cancel_import();
+        prompt question(mImport->copies ? "Copying Files" : "Importing Assets");
+        if (mImport->cancelRequested) {
+            question.add_text_line("Cancelling: the files are being taken back.");
         }
+        question.add_progress(done, total);
+        question.add_button("Cancel", button_look::PLAIN, [&] {
+            cancel_import();
+            return false;
+        });
+        (void) question.draw(dialog);
     }
 }

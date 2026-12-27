@@ -117,7 +117,6 @@ namespace conjure::editor::ui {
         constexpr std::string_view TRUST_DIALOG_KEY = "trust_project";
         constexpr std::string_view IMPORT_WAIT_KEY = "import_wait";
         constexpr std::string_view UNRECORDED_DIALOG_KEY = "unrecorded_change";
-        constexpr std::string_view UNRECORDED_UNASKED_KEY = "unasked";
     }
 
     editor_workspace::editor_workspace() :
@@ -646,75 +645,74 @@ namespace conjure::editor::ui {
         if (autosave) {
             autosave->set_dragging(kit::mouse_dragging(kit::mouse_button::LEFT));
         }
-        const auto *copy = autosave ? autosave->offer() : nullptr;
-        const bool asked = copy && !mPending && !mSaveAsPending && mDialog == dialog_kind::NONE &&
-          !asks_person(context) && !context.rename_prompt() && !assets_importing() &&
-          !context.imports().running() && !context.imports().has_waiting_action() &&
-          !context.script_compile_pending() && context.play().is_editing() && !context.scene_dirty() &&
-          !context.undo().has_open_transaction() &&
-          (!context.host() || !context.host()->has_pending_project_open()) &&
-          context.pending_import_files().empty() && context.pending_list_question().empty();
-        if (!kit::is_popup_open(KEY)) {
-            if (!asked || kit::any_popup_open()) {
+        if (!mRecovery) {
+            const auto *copy = autosave ? autosave->offer() : nullptr;
+            const bool ready = copy && !mPending && !mSaveAsPending && mDialog == dialog_kind::NONE &&
+              !asks_person(context) && !context.rename_prompt() && !assets_importing() &&
+              !context.imports().running() && !context.imports().has_waiting_action() &&
+              !context.script_compile_pending() && context.play().is_editing() && !context.scene_dirty() &&
+              !context.undo().has_open_transaction() &&
+              (!context.host() || !context.host()->has_pending_project_open()) &&
+              context.pending_import_files().empty() && context.pending_list_question().empty() &&
+              !kit::any_popup_open();
+            if (!ready) {
                 return;
             }
-            mConfirmDiscardCopy = false;
-            mRecoveryError.clear();
+            // The scene comes back first, as unsaved changes. Its file stays as it is until the next save.
+            mRecovery = std::make_unique<prompts::recovery>();
+            mRecovery->files = {{copy->path.empty() ? copy->name : copy->path, copy->local_time()}};
+            const auto opened = autosave->open_copy(context);
+            mRecoveryError = opened ? std::string() : opened.get_error().message();
+            mRecoveryScene = context.moment().generation;
             kit::open_popup(KEY);
         }
         const kit::stock_canary_scope canary;
-        kit::modal_dialog dialog(KEY);
-        if (!dialog.open()) {
+        const bool failed = !mRecoveryError.empty();
+        if (!kit::is_popup_open(KEY) || !autosave || (!failed && context.moment().generation != mRecoveryScene)) {
+            // Another scene was opened meanwhile, so there is nothing left to decide.
+            prompt::close(KEY);
+            mRecovery.reset();
             return;
         }
-        if (!asked) {
-            dialog.close();
-            return;
-        }
-
-        const auto name = copy->name.empty() ? std::string_view("Untitled") : std::string_view(copy->name);
-        const auto time = copy->local_time();
-        if (mConfirmDiscardCopy) {
-            dialog.headline(
-              std::format("Discard the Unsaved Changes to {}?", name), "This can't be undone.",
-              kit::prompt_sign::WARNING
-            );
-        } else {
-            dialog.headline(
-              std::format("Recover Unsaved Changes to {}?", name), "The scene's file stays as it is until you save."
-            );
-        }
-        dialog.facts({{"Last Copy", time}});
-        support::problem_line(mRecoveryError);
-        const kit::dialog_buttons row = mConfirmDiscardCopy ?
-          kit::dialog_buttons{.confirm = "Discard", .cancel = "Cancel", .destructive = true} :
-          kit::dialog_buttons{.confirm = "Recover", .alternative = "Discard...", .cancel = "Later"};
-        switch (dialog.buttons(row)) {
-            case kit::dialog_choice::CONFIRM: {
-                const auto result = mConfirmDiscardCopy ? autosave->discard_copy() : autosave->open_copy(context);
-                if (result.has_value()) {
-                    dialog.close();
-                } else {
-                    mRecoveryError = result.get_error().message();
+        const auto later = [&] {
+            autosave->later();
+            mRecovery.reset();
+        };
+        const auto &file = mRecovery->files.front();
+        if (failed) {
+            prompt question("File Recovery", icons::FAILED);
+            string_builder line("The unsaved changes to ");
+            question.add_text_line(std::move(line.append_asset_ref(file.path).append(" could not be opened.")));
+            question.add_text_line(mRecoveryError);
+            question.add_button("Discard", button_look::DESTRUCTIVE, [&] {
+                const auto discarded = autosave->discard_copy();
+                if (!support::succeeded(discarded, mRecoveryError)) {
+                    return false;
                 }
-                break;
+                mRecovery.reset();
+                return true;
+            });
+            question.add_button("Later", button_look::PLAIN, later);
+            question.draw(KEY);
+            return;
+        }
+        auto request = *mRecovery;
+        request.keep = [&] {
+            mRecovery.reset();
+            return true;
+        };
+        request.discard = [&] {
+            mRecovery.reset();
+            const auto saved = autosave->original();
+            const auto answer = saved.empty() || !context.filesystem().exists(saved) ?
+              support::run_status(context, "scene.new", core::json::object({{"name", "Untitled"}, {"discard", true}})) :
+              support::run_status(context, "scene.open", core::json::object({{"path", saved}, {"discard", true}}));
+            if (!answer) {
+                show_message(answer.get_error().message());
             }
-            case kit::dialog_choice::ALTERNATIVE:
-                mConfirmDiscardCopy = true;
-                mRecoveryError.clear();
-                break;
-            case kit::dialog_choice::CANCEL:
-                if (mConfirmDiscardCopy) {
-                    mConfirmDiscardCopy = false;
-                    mRecoveryError.clear();
-                } else {
-                    autosave->later();
-                    dialog.close();
-                }
-                break;
-            case kit::dialog_choice::NONE:
-                break;
-        }
+            return true;
+        };
+        prompts::recovery_prompt(std::move(request)).draw(KEY);
     }
 
     void editor_workspace::draw_trust_prompt(editor_context &context) {
@@ -743,43 +741,35 @@ namespace conjure::editor::ui {
         }
         const project_trust *trust = context.trust();
         if (askRename) {
-            const auto source = support::utf8_from_path(rename->source.filename());
-            const auto target = support::utf8_from_path(rename->target.filename());
-            dialog.headline(
-              std::format("Rename {} to {}?", source, target),
-              "The project stays the same, but older editors can't open it."
-            );
-            const auto choice = dialog.buttons({.confirm = "Rename and Open", .cancel = "Cancel"});
-            if (choice == kit::dialog_choice::CANCEL) {
-                (void) answer_trust_prompt(context, false);
-                dialog.close();
-            } else if (choice == kit::dialog_choice::CONFIRM) {
+            prompt question("Project Update");
+            string_builder line("The project file will be renamed to ");
+            line.append_asset_ref(support::utf8_from_path(rename->target.filename()), icons::PROJECT);
+            question.add_text_line(std::move(line.append(". Older editors can't open it.")));
+            question.add_button("Open", button_look::PRIMARY, [&] {
                 mConfirmedRename = rename;
                 dialog.close();
                 if (trust != nullptr && trust->is_trusted(rename->source.parent_path())) {
                     (void) answer_trust_prompt(context, true);
                 }
+                return false;
+            });
+            question.add_button("Cancel", button_look::PLAIN, [&] { (void) answer_trust_prompt(context, false); });
+            if (question.draw(dialog)) {
+                dialog.close();
             }
             return;
         }
         const std::string path = support::utf8_from_path(*context.trust_prompt());
-        dialog.headline(
-          "Do You Trust This Project?", "It can run any code on your computer.", kit::prompt_sign::WARNING
-        );
-        dialog.facts({{"", path, true}});
-        support::problem_line(mTrustPromptError);
-        const kit::dialog_buttons row = {.confirm = "Trust and Open", .cancel = "Cancel"};
-        switch (dialog.buttons(row)) {
-            case kit::dialog_choice::CONFIRM:
-                (void) answer_trust_prompt(context, true);
-                break;
-            case kit::dialog_choice::CANCEL:
-                (void) answer_trust_prompt(context, false);
-                break;
-            case kit::dialog_choice::ALTERNATIVE:
-            case kit::dialog_choice::NONE:
-                break;
-        }
+        prompt question("Trust This Project", icons::IMPORTANT);
+        string_builder line("The project in ");
+        line.append_asset_ref(path, icons::FOLDER).append(" can run any code on your computer.");
+        question.add_text_line(std::move(line));
+        question.add_text_line("Only open it if you know where it comes from.");
+        question.add_problem(mTrustPromptError);
+        question.set_enter_presses(false);
+        question.add_button("Trust and Open", button_look::PRIMARY, [&] { (void) answer_trust_prompt(context, true); });
+        question.add_button("Cancel", button_look::PLAIN, [&] { (void) answer_trust_prompt(context, false); });
+        (void) question.draw(dialog);
         if (!context.trust_prompt().has_value()) {
             dialog.close();
         }
@@ -815,27 +805,11 @@ namespace conjure::editor::ui {
         }
         const bool saving = state.action == layout_action::SAVE;
         const bool removing = state.action == layout_action::REMOVE;
-        if (removing) {
-            dialog.headline(
-              std::format("Remove {}?", state.field), "The current arrangement will stay in place.",
-              kit::prompt_sign::WARNING
-            );
-        } else {
-            dialog.headline(saving ? "Save This Layout" : "Rename Layout");
-            dialog.form_row("Name");
-            (void) kit::text_field("name", state.field, {
-              .role = kit::type_role::BODY, .height = kit::field_height::REGULAR, .takeFocus = dialog.appearing()
-            });
-        }
-        support::problem_line(state.error);
-        const auto choice = dialog.buttons({
-          .confirm = saving ? "Save" : removing ? "Remove" : "Rename", .cancel = "Cancel", .destructive = removing
-        });
-        if (choice == kit::dialog_choice::CONFIRM) {
+        const auto apply = [&] {
             const auto result = saving ? state.library.save(state.field, capture_layout()) :
               removing ? state.library.remove(state.target) : state.library.rename(state.target, state.field);
             if (!support::succeeded(result, state.error)) {
-                return;
+                return false;
             }
             if (saving) {
                 state.active = state.library.entries().back().id;
@@ -843,7 +817,21 @@ namespace conjure::editor::ui {
                 state.active = "custom";
             }
             mark_layout_changed();
-        } else if (choice != kit::dialog_choice::CANCEL) {
+            return true;
+        };
+        prompt question(saving ? "Save Layout" : "Rename Layout");
+        if (removing) {
+            question = prompts::delete_prompt({
+              .subject = prompt_subject::LAYOUT, .names = {state.field}, .permanent = true, .confirm = apply
+            });
+            question.add_text_line("Your panels stay where they are now.");
+        } else {
+            question.add_text_field("Name", state.field, [&](std::string_view text) { state.field = text; });
+            question.add_button(saving ? "Save" : "Rename", button_look::PRIMARY, apply);
+            question.add_button("Cancel");
+        }
+        question.add_problem(state.error);
+        if (!question.draw(dialog)) {
             return;
         }
         state.action = layout_action::NONE;
@@ -895,48 +883,50 @@ namespace conjure::editor::ui {
             name.remove_prefix(name.find_last_of('/') + 1);
             action = action.substr(0, quote);
         }
-        const std::string subject = name.empty() ? asked.label : std::format("{} {}", action, name);
-        const auto title = asked.deletes ? std::format("Permanently {}?", subject) :
-          std::format("{} Without Undo?", subject);
-        dialog.headline(title, "This also clears your undo history.", kit::prompt_sign::WARNING);
+        prompt question(asked.deletes ? "Permanently Delete" : "Continue Without Undo", icons::IMPORTANT);
+        string_builder line = {};
+        if (name.empty()) {
+            line.append(std::format("{} can't be undone.", asked.label));
+        } else {
+            line.append(action).append(" ").append_asset_ref(name).append(" can't be undone.");
+        }
+        question.add_text_line(std::move(line.append(" It also clears your undo history.")));
         if (asked.neededBytes != 0) {
-            dialog.facts({
-              {"Needs", kit::prompt_size(asked.neededBytes)},
-              {"Your limit", kit::prompt_size(asked.limitBytes)}
-            });
+            question.begin_content_box();
+            question.add_label_line("Needs", core::str::format_short_bytes(asked.neededBytes));
+            question.add_label_line("Your Limit", core::str::format_short_bytes(asked.limitBytes));
+            question.end_content_box();
         }
         if (!asked.neededSizeMib) {
-            support::hint_line(asked.reason);
+            question.add_text_line(asked.reason);
         }
         if (!asked.deletes) {
-            dialog.choice(
-              UNRECORDED_UNASKED_KEY,
-              "Don't ask again",
+            question.add_checkbox(
+              "Don't Ask Again",
               mUnrecordedUnasked,
+              [&](bool checked) { mUnrecordedUnasked = checked; },
               "Changes this large will run without undo. Deleting still asks. Turn the question back on in Preferences."
             );
         }
-        const auto confirm = asked.deletes ? std::string("Permanently Delete") :
-          std::format("{} Anyway", action.substr(0, action.find(' ')));
-        const kit::dialog_buttons row = {
-          .confirm = confirm,
-          .alternative = asked.neededSizeMib != 0 ? "Change Limit..." : "",
-          .cancel = "Cancel",
-          .destructive = true,
-          .alternativeLeft = asked.neededSizeMib != 0,
-        };
-        const kit::dialog_choice choice = dialog.buttons(row);
-        if (choice == kit::dialog_choice::CANCEL || choice == kit::dialog_choice::ALTERNATIVE) {
-            if (choice == kit::dialog_choice::ALTERNATIVE) {
-                open_dialog(context, dialog_kind::UNDO_HISTORY);
-                mUndoSizeField = static_cast<i64>(asked.neededSizeMib);
-            }
+        bool confirmed = false;
+        const auto dismiss = [&] {
             mUnrecordedUnasked = false;
             context.dismiss_unrecorded_prompt();
-            dialog.close();
+        };
+        question.add_button(asked.deletes ? "Delete" : "Continue", button_look::DESTRUCTIVE, [&] { confirmed = true; });
+        if (asked.neededSizeMib) {
+            question.add_button("Change Limit...", button_look::PLAIN, [&, needed = asked.neededSizeMib] {
+                open_dialog(context, dialog_kind::UNDO_HISTORY);
+                mUndoSizeField = static_cast<i64>(needed);
+                dismiss();
+            });
+        }
+        question.add_button("Cancel", button_look::PLAIN, dismiss);
+        if (!question.draw(dialog)) {
             return;
         }
-        if (choice != kit::dialog_choice::CONFIRM) {
+        if (!confirmed) {
+            dialog.close();
             return;
         }
         dialog.close();
@@ -978,10 +968,13 @@ namespace conjure::editor::ui {
             dialog.close();
             return;
         }
-        dialog.headline("Importing Assets", imports.large_source());
-        dialog.progress(wait->done, wait->total);
-        if (dialog.buttons({.cancel = "Cancel"}) == kit::dialog_choice::CANCEL) {
-            imports.cancel_wait();
+        prompt question("Importing Assets");
+        if (const auto source = imports.large_source(); !source.empty()) {
+            question.add_text_line(source);
+        }
+        question.add_progress(wait->done, wait->total);
+        question.add_button("Cancel", button_look::PLAIN, [&] { imports.cancel_wait(); });
+        if (question.draw(dialog)) {
             dialog.close();
         }
     }
@@ -1014,10 +1007,11 @@ namespace conjure::editor::ui {
             dialog.close();
             return;
         }
-        dialog.headline(std::format("Compiling {} Script{}", *wait, *wait == 1 ? "" : "s"));
-        dialog.progress();
-        if (dialog.buttons({.cancel = "Cancel"}) == kit::dialog_choice::CANCEL) {
-            scripts->cancel_play();
+        prompt question("Compiling Scripts");
+        question.add_text_line(std::format("{} script{}", *wait, *wait == 1 ? "" : "s"));
+        question.add_progress();
+        question.add_button("Cancel", button_look::PLAIN, [&] { scripts->cancel_play(); });
+        if (question.draw(dialog)) {
             dialog.close();
         }
 #else

@@ -33,6 +33,9 @@ namespace conjure::editor::ui {
         inline constexpr prompt_icon IMPORTANT = {"asset.problem", kit::colour_token::WARNING};
         inline constexpr prompt_icon FAILED = {"asset.problem", kit::colour_token::ERR};
         inline constexpr prompt_icon FOLDER = {"asset.folder"};
+        inline constexpr prompt_icon SCRIPT = {"entity.script"};
+        inline constexpr prompt_icon SCENE = {"entity.scene"};
+        inline constexpr prompt_icon PROJECT = {"asset.file"};
 
         /// <summary>
         /// The icon the Assets panel shows for a file with this name, told by its ending. A name without one is a
@@ -81,6 +84,7 @@ namespace conjure::editor::ui {
             /// A quiet note, such as the line numbers after a script's name.
             /// </summary>
             string_builder &append_note(std::string_view text);
+            string_builder &append_problem(std::string_view text);
 
             /// <summary>
             /// An asset, a file or a folder by its path: its icon and its name. The name is never split between lines.
@@ -150,9 +154,12 @@ namespace conjure::editor::ui {
     /// then draw(key) in every frame. Then its callbacks change the caller's own values.
     /// </summary>
     class CONJURE_API prompt final {
+        public:
+            static constexpr usize MAX_ASSET_LINES = 500;
+
         private:
             enum class line_kind : u8 {
-                TEXT = 0,
+                WORDS = 0,
                 SUBTITLE,
                 DROPDOWN,
                 CHECKBOX,
@@ -164,7 +171,7 @@ namespace conjure::editor::ui {
             };
 
             struct line {
-                line_kind kind = line_kind::TEXT;
+                line_kind kind = line_kind::WORDS;
                 bool labelled = false;
                 bool checked = false;
                 string_builder label = {};
@@ -224,9 +231,15 @@ namespace conjure::editor::ui {
             void set_enter_presses(bool presses) noexcept;
 
             /// <summary>
-            /// A line of text, wrapped between words. Lines that start with a reference stand close together, as a list.
+            /// A line of text, wrapped between words. Lines that start with a reference stand close together, as a
+            /// list.
             /// </summary>
             void add_text_line(string_builder text);
+
+            /// <summary>
+            /// What went wrong, in the error colour. Nothing for an empty text.
+            /// </summary>
+            void add_problem(std::string_view text);
 
             /// <summary>
             /// A small heading above the lines that follow.
@@ -239,7 +252,7 @@ namespace conjure::editor::ui {
             void add_label_line(std::string_view label, string_builder text);
 
             /// <summary>
-            /// One line for each path, as a reference.
+            /// One line for each path, as a reference. After MAX_ASSET_LINES a last line says how many more there are.
             /// </summary>
             void add_asset_lines(const std::vector<std::string> &paths);
 
@@ -314,6 +327,12 @@ namespace conjure::editor::ui {
             /// </summary>
             void add_button(std::string_view label, button_look look = button_look::PLAIN);
 
+            /// <summary>
+            /// Turns the button with this label on or off. A field may call it while it is drawn: the buttons come
+            /// after it in the same frame.
+            /// </summary>
+            void set_button_enabled(std::string_view label, bool enabled) noexcept;
+
             [[nodiscard]] const std::string &title() const noexcept {
                 return mTitle;
             }
@@ -322,6 +341,12 @@ namespace conjure::editor::ui {
             /// Draws the prompt while the popup of this key is open, and closes the popup after a button that says so.
             /// </summary>
             void draw(std::string_view key);
+
+            /// <summary>
+            /// Draws the prompt into a dialog the caller has open. True: a button was pressed that closes it, which
+            /// is the caller's to do.
+            /// </summary>
+            [[nodiscard]] bool draw(kit::modal_dialog &dialog);
 
             /// <summary>
             /// Closes the popup of this key: what it asked about is gone.
@@ -351,7 +376,7 @@ namespace conjure::editor::ui {
     };
 
     /// <summary>
-    /// The prompts the editor asks again and again. Each returns a finished prompt: show it as it is, or add lines to it
+    /// The prompts the editor asks again and again. Each returns a finished prompt: show it as it is, or add lines
     /// first.
     /// </summary>
     namespace prompts {

@@ -73,8 +73,6 @@ namespace conjure::editor::ui {
         constexpr std::string_view FOLDER_FIELD = "folder";
         constexpr std::string_view NAME_FIELD = "name";
         constexpr std::string_view FILE_FIELD = "file";
-        constexpr std::string_view SCENE_KEY = "scene";
-        constexpr std::string_view SCENE_LIST_KEY = "scenes";
         constexpr std::string_view STEPS_FIELD = "steps";
         constexpr std::string_view SIZE_FIELD = "size";
 
@@ -96,21 +94,21 @@ namespace conjure::editor::ui {
             {},
             {.key = "open_project", .title = "Open Project"},
             {.key = "new_project", .title = "New Project"},
-            {.key = "open_scene", .title = "Open a Scene"},
-            {.key = "import_asset", .title = "Import an Asset"},
+            {.key = "open_scene", .title = "Open Scene"},
+            {.key = "import_asset", .title = "Import Asset"},
             {.key = "new_folder", .title = "New Folder"},
             {.key = "new_material", .title = "New Material"},
             {.key = "new_music", .title = "New Music"},
             {.key = "new_sound", .title = "New Sound"},
             {.key = "new_script", .title = "New Script"},
-            {.key = "script_errors", .title = "Script errors"},
-            {.key = "attach_script", .title = "Attach script"},
-            {.key = "which_script", .title = "Which script?"},
-            {.key = "copy_script", .title = "Copy this script into the project?"},
-            {.key = "create_prefab", .title = "Create prefab"},
-            {.key = "unsaved_changes", .title = "Unsaved changes"},
-            {.key = "stop_export", .title = "Export running"},
-            {.key = "import_settings", .title = "Import settings"},
+            {.key = "script_errors", .title = "Script Errors"},
+            {.key = "attach_script", .title = "Attach Script"},
+            {.key = "which_script", .title = "Locate Script"},
+            {.key = "copy_script", .title = "Copy Script"},
+            {.key = "create_prefab", .title = "Create Prefab"},
+            {.key = "unsaved_changes", .title = "Unsaved Changes"},
+            {.key = "stop_export", .title = "Cancel Export"},
+            {.key = "import_settings", .title = "Unsaved Settings"},
             {.key = "about", .title = "About Conjure"},
             {.key = "undo_history", .title = "Undo History"},
             {.key = "message", .title = "Conjure"},
@@ -938,30 +936,26 @@ namespace conjure::editor::ui {
             dialog.close();
             return;
         }
-        dialog.headline(SAVE_AS_DIALOG.title);
-        const auto previous = mSaveName;
-        const bool valid = mSaveLocation->named(
-          context, dialog, open_assets_folder(context), support::new_item::SCENE, mSaveName, mSaveAsError
-        );
-        const auto trimmed = core::str::trim(mSaveName, " ");
-        if (previous != mSaveName || mSaveLocation->chosen() || trimmed != mSaveName) {
-            mSaveAsPath = mSaveLocation->child(trimmed);
-        }
-        switch (dialog.buttons({.confirm = "Save", .cancel = "Cancel", .confirmEnabled = valid})) {
-            case kit::dialog_choice::CONFIRM:
-                if (save_scene_as(context, mSaveAsPath)) {
-                    dialog.close();
-                }
-                break;
-            case kit::dialog_choice::CANCEL:
-                // Cancelling the save also cancels what the unsaved-changes prompt held for it.
-                mSaveAsPending = false;
-                mPending.reset();
-                dialog.close();
-                break;
-            case kit::dialog_choice::ALTERNATIVE:
-            case kit::dialog_choice::NONE:
-                break;
+        prompt question(SAVE_AS_DIALOG.title);
+        question.add_widgets([&] {
+            const auto previous = mSaveName;
+            const bool valid = mSaveLocation->named(
+              context, dialog, open_assets_folder(context), support::new_item::SCENE, mSaveName, mSaveAsError
+            );
+            const auto trimmed = core::str::trim(mSaveName, " ");
+            if (previous != mSaveName || mSaveLocation->chosen() || trimmed != mSaveName) {
+                mSaveAsPath = mSaveLocation->child(trimmed);
+            }
+            question.set_button_enabled("Save", valid);
+        });
+        question.add_button("Save", button_look::PRIMARY, [&] { return save_scene_as(context, mSaveAsPath); });
+        question.add_button("Cancel", button_look::PLAIN, [&] {
+            // Cancelling the save also cancels what the unsaved-changes prompt held for it.
+            mSaveAsPending = false;
+            mPending.reset();
+        });
+        if (question.draw(dialog)) {
+            dialog.close();
         }
     }
 
@@ -1454,33 +1448,39 @@ namespace conjure::editor::ui {
             return;
         }
         if (mPending->imports == import_step::ASK) {
-            dialog.message(mDialogField);
+            prompt question("Unsaved Settings");
+            question.add_text_line(mDialogField);
             if (!mDialogSecondField.empty()) {
-                dialog.facts({{"Import Settings", mDialogSecondField}});
+                question.begin_content_box();
+                question.add_label_line("Import Settings", mDialogSecondField);
+                question.end_content_box();
             }
-            switch (dialog.buttons({.confirm = "Apply", .alternative = "Discard", .cancel = "Cancel"})) {
-                case kit::dialog_choice::CONFIRM:
-                    mPending->imports = import_step::SHOW_PROGRESS;
-                    return;
-                case kit::dialog_choice::ALTERNATIVE:
-                    mPending->imports = import_step::DISCARD;
-                    break;
-                case kit::dialog_choice::CANCEL:
-                    mPending.reset();
-                    mDialog = dialog_kind::NONE;
-                    return;
-                case kit::dialog_choice::NONE:
-                    return;
+            question.add_button("Apply", button_look::PRIMARY, [&] {
+                mPending->imports = import_step::SHOW_PROGRESS;
+                return false;
+            });
+            question.add_button("Discard", button_look::PLAIN, [&] {
+                mPending->imports = import_step::DISCARD;
+                return false;
+            });
+            question.add_button("Cancel", button_look::PLAIN, [&] {
+                mPending.reset();
+                mDialog = dialog_kind::NONE;
+                return false;
+            });
+            (void) question.draw(dialog);
+            if (!mPending.has_value() || mPending->imports != import_step::DISCARD) {
+                return;
             }
         }
         if (mPending->imports == import_step::SHOW_PROGRESS) {
             const auto files = properties != nullptr ? properties->apply_progress(context) : std::string{};
-            if (mListsQuestion) {
-                dialog.headline("Applying Project Settings...", files);
-            } else {
-                dialog.headline(files);
+            prompt question("Applying Settings");
+            if (!files.empty()) {
+                question.add_text_line(files);
             }
-            dialog.progress();
+            question.add_progress();
+            (void) question.draw(dialog);
             mPending->imports = import_step::APPLY;
             return;
         }
@@ -1512,172 +1512,145 @@ namespace conjure::editor::ui {
         // A dialog's first field has the keyboard as the dialog appears, so the user can type at once.
         const bool appearing = dialog.appearing();
         bool close = false;
+        prompt question(text.title);
         switch (kind) {
             case dialog_kind::OPEN_PROJECT: {
-                dialog.headline(text.title);
-                system_path_field(
-                  dialog, FOLDER_FIELD, "Project File", mDialogField, "full path of the project file or its folder",
-                  kit::path_kind::OPEN_FILE, appearing, {.name = "Conjure Project", .extensions = "cnjr"}
-                );
-                support::problem_line(mDialogProblem);
-                const kit::dialog_choice choice = dialog.buttons({.confirm = "Open", .cancel = "Cancel"});
-                if (choice == kit::dialog_choice::CONFIRM) {
-                    close = support::succeeded(request_open_project(context, mDialogField), mDialogProblem);
-                } else {
-                    close = choice == kit::dialog_choice::CANCEL;
-                }
+                question.add_widgets([&] {
+                    system_path_field(
+                      dialog, FOLDER_FIELD, "Project File", mDialogField, "full path of the project file or its folder",
+                      kit::path_kind::OPEN_FILE, appearing, {.name = "Conjure Project", .extensions = "cnjr"}
+                    );
+                });
+                question.add_problem(mDialogProblem);
+                question.add_button("Open", button_look::PRIMARY, [&] {
+                    return support::succeeded(request_open_project(context, mDialogField), mDialogProblem);
+                });
+                question.add_button("Cancel");
+                close = question.draw(dialog);
                 break;
             }
             case dialog_kind::NEW_PROJECT: {
-                dialog.headline(text.title);
-                dialog.form_row("Name");
-                (void) kit::text_field(NAME_FIELD, mDialogField, {
-                  .placeholder = "My Game", .role = kit::type_role::BODY,
-                  .height = kit::field_height::REGULAR, .takeFocus = appearing
-                });
-                const std::string_view hint = "folder to create it in";
-                system_path_field(
-                  dialog, FOLDER_FIELD, "Location", mDialogSecondField, hint, kit::path_kind::PICK_FOLDER
-                );
-                support::hint_line("The project gets a folder of its own, named after it, inside that folder.");
-                project_flow::choose_scene(mEmptyScene);
-                support::problem_line(mDialogProblem);
-                const kit::dialog_choice choice = dialog.buttons({.confirm = "Create", .cancel = "Cancel"});
-                if (choice == kit::dialog_choice::CONFIRM) {
-                    const core::result<void> created = request_create_project(
-                      context,
-                      mDialogSecondField,
-                      mDialogField
+                question.add_widgets([&] {
+                    dialog.form_row("Name");
+                    (void) kit::text_field(NAME_FIELD, mDialogField, {
+                      .placeholder = "My Game", .role = kit::type_role::BODY,
+                      .height = kit::field_height::REGULAR, .takeFocus = appearing
+                    });
+                    const std::string_view hint = "folder to create it in";
+                    system_path_field(
+                      dialog, FOLDER_FIELD, "Location", mDialogSecondField, hint, kit::path_kind::PICK_FOLDER
                     );
-                    close = support::succeeded(created, mDialogProblem);
-                } else {
-                    close = choice == kit::dialog_choice::CANCEL;
-                }
+                    support::hint_line("The project gets a folder of its own, named after it, inside that folder.");
+                    project_flow::choose_scene(mEmptyScene);
+                });
+                question.add_problem(mDialogProblem);
+                question.add_button("Create", button_look::PRIMARY, [&] {
+                    const auto created = request_create_project(context, mDialogSecondField, mDialogField);
+                    return support::succeeded(created, mDialogProblem);
+                });
+                question.add_button("Cancel");
+                close = question.draw(dialog);
                 break;
             }
             case dialog_kind::OPEN_SCENE: {
-                dialog.headline(text.title);
                 const bool hasScenes = !mSceneList.empty();
                 if (!hasScenes) {
-                    support::hint_line("This project has no scene yet: File > New scene makes one.");
+                    question.add_text_line("This project has no scene yet. File > New Scene makes one.");
                 } else {
                     mSceneChoice = std::min(mSceneChoice, mSceneList.size() - 1);
-                    // The scene to open, chosen from the project's scenes in a list under the field.
-                    const auto labels = display::prompt_choices(mSceneList, '/');
-                    const kit::dropdown_props props = {
-                      .value = labels[mSceneChoice],
-                      .look = kit::dropdown_look::FIELD,
-                      .open = kit::is_popup_open(SCENE_LIST_KEY),
-                      .fill = true,
-                    };
-                    if (kit::dropdown(SCENE_KEY, props)) {
-                        kit::open_popup(SCENE_LIST_KEY);
+                    std::vector<prompt_option> scenes = {};
+                    for (const std::string_view label : display::prompt_choices(mSceneList, '/')) {
+                        scenes.push_back({.text = std::string(label)});
                     }
-                    std::vector<kit::list_row> rows = {};
-                    rows.reserve(mSceneList.size());
-                    for (const std::string_view label : labels) {
-                        rows.push_back(kit::list_row{.text = label});
-                    }
-                    if (const std::optional<usize> chosen = kit::popup_list(SCENE_LIST_KEY, rows); chosen.has_value()) {
-                        mSceneChoice = *chosen;
-                    }
+                    question.add_dropdown(
+                      "Scene", std::move(scenes), mSceneChoice, [&](usize chosen) { mSceneChoice = chosen; }
+                    );
                 }
-                support::problem_line(mDialogProblem);
-                const kit::dialog_choice choice = dialog.buttons({
-                  .confirm = "Open",
-                  .cancel = "Cancel",
-                  .confirmEnabled = hasScenes,
-                });
-                if (choice == kit::dialog_choice::CONFIRM && hasScenes) {
-                    const core::result<void> opened = request_open_scene(context, mSceneList[mSceneChoice]);
-                    close = support::succeeded(opened, mDialogProblem);
-                } else {
-                    close = choice == kit::dialog_choice::CANCEL;
-                }
+                question.add_problem(mDialogProblem);
+                question.add_button("Open", button_look::PRIMARY, [&] {
+                    return support::succeeded(request_open_scene(context, mSceneList[mSceneChoice]), mDialogProblem);
+                }, hasScenes);
+                question.add_button("Cancel");
+                close = question.draw(dialog);
                 break;
             }
             case dialog_kind::IMPORT_ASSET:
             case dialog_kind::IMPORT_MUSIC:
             case dialog_kind::IMPORT_SOUND: {
-                dialog.headline(text.title);
                 const bool audio = kind != dialog_kind::IMPORT_ASSET;
-                const std::string_view fileHint = "file to import (full path, or relative to assets://)";
-                system_path_field(
-                  dialog,
-                  FILE_FIELD,
-                  "File",
-                  mDialogField,
-                  fileHint,
-                  kit::path_kind::OPEN_FILE,
-                  appearing,
-                  audio ? AUDIO_FILES : file_type{}
-                );
-                // Left empty, the file goes to the Assets panel's open folder, which the hint names.
-                const bool valid = mLocation->draw(context, dialog, open_assets_folder(context), mDialogProblem);
-                if (valid) {
-                    support::problem_line(mDialogProblem);
-                }
-                const kit::dialog_choice choice = dialog.buttons({
-                  .confirm = "Import", .cancel = "Cancel", .confirmEnabled = valid
-                });
-                if (choice != kit::dialog_choice::CONFIRM) {
-                    close = choice == kit::dialog_choice::CANCEL;
-                    break;
-                }
-                const std::string_view source = support::trim_path_text(mDialogField);
-                if (source.empty()) {
-                    mDialogProblem = "Enter the file to import.";
-                    break;
-                }
-                if (audio && !is_audio_file(source)) {
-                    mDialogProblem = "Choose an audio file: .wav, .ogg, .mp3 or .flac.";
-                    break;
-                }
-                const std::string spelledSource = spelled_asset_path(context, source);
-                core::json::document args = core::json::object({{"source", std::string_view(spelledSource)}});
-                if (audio) {
-                    const std::string_view chosen = kind == dialog_kind::IMPORT_MUSIC ? "music" : "sound";
-                    args.set("options", core::json::object({{"kind", chosen}}));
-                }
-                if (mLocation->chosen()) {
-                    const auto name = support::utf8_from_path(support::path_from_utf8(source).filename());
-                    args.set("destination", spelled_asset_path(context, mLocation->child(name)));
-                } else {
-                    const auto to = import_destination(context, source, mLocation->folder());
-                    if (to.has_value()) {
-                        args.set("destination", std::string_view(*to));
+                question.add_widgets([&] {
+                    system_path_field(
+                      dialog,
+                      FILE_FIELD,
+                      "File",
+                      mDialogField,
+                      "file to import (full path, or relative to assets://)",
+                      kit::path_kind::OPEN_FILE,
+                      appearing,
+                      audio ? AUDIO_FILES : file_type{}
+                    );
+                    // Left empty, the file goes to the Assets panel's open folder, which the hint names.
+                    const bool valid = mLocation->draw(context, dialog, open_assets_folder(context), mDialogProblem);
+                    if (valid) {
+                        support::problem_line(mDialogProblem);
                     }
-                }
-                seed_model_collision(context, args);
-                const core::result<void> imported = support::run_status(context, "asset.import", std::move(args));
-                close = support::succeeded(imported, mDialogProblem);
+                    question.set_button_enabled("Import", valid);
+                });
+                question.add_button("Import", button_look::PRIMARY, [&] {
+                    const std::string_view source = support::trim_path_text(mDialogField);
+                    if (source.empty()) {
+                        mDialogProblem = "Enter the file to import.";
+                        return false;
+                    }
+                    if (audio && !is_audio_file(source)) {
+                        mDialogProblem = "Choose an audio file: .wav, .ogg, .mp3, or .flac.";
+                        return false;
+                    }
+                    const std::string spelledSource = spelled_asset_path(context, source);
+                    core::json::document args = core::json::object({{"source", std::string_view(spelledSource)}});
+                    if (audio) {
+                        const std::string_view chosen = kind == dialog_kind::IMPORT_MUSIC ? "music" : "sound";
+                        args.set("options", core::json::object({{"kind", chosen}}));
+                    }
+                    if (mLocation->chosen()) {
+                        const auto name = support::utf8_from_path(support::path_from_utf8(source).filename());
+                        args.set("destination", spelled_asset_path(context, mLocation->child(name)));
+                    } else {
+                        const auto to = import_destination(context, source, mLocation->folder());
+                        if (to.has_value()) {
+                            args.set("destination", std::string_view(*to));
+                        }
+                    }
+                    seed_model_collision(context, args);
+                    const auto imported = support::run_status(context, "asset.import", std::move(args));
+                    return support::succeeded(imported, mDialogProblem);
+                });
+                question.add_button("Cancel");
+                close = question.draw(dialog);
                 break;
             }
             case dialog_kind::CREATE_FOLDER:
             case dialog_kind::CREATE_MATERIAL: {
-                dialog.headline(text.title);
                 const bool folder = kind == dialog_kind::CREATE_FOLDER;
                 const auto item = folder ? support::new_item::FOLDER : support::new_item::MATERIAL;
-                const bool valid = mLocation->named(
-                  context, dialog, open_assets_folder(context), item, mDialogField, mDialogProblem
-                );
-                const kit::dialog_choice choice = dialog.buttons({
-                  .confirm = "Create", .cancel = "Cancel", .confirmEnabled = valid
+                question.add_widgets([&] {
+                    const bool valid = mLocation->named(
+                      context, dialog, open_assets_folder(context), item, mDialogField, mDialogProblem
+                    );
+                    question.set_button_enabled("Create", valid);
                 });
-                if (choice != kit::dialog_choice::CONFIRM) {
-                    close = choice == kit::dialog_choice::CANCEL;
-                    break;
-                }
-                const std::string_view command = folder ? "asset.create_folder" : "asset.create_material";
-                const auto name = core::str::trim(mDialogField, " ");
-                const std::string target = spelled_asset_path(context, mLocation->child(name));
-                core::json::document args = core::json::object({{"path", std::string_view(target)}});
-                const core::result<void> created = support::run_status(context, command, std::move(args));
-                close = support::succeeded(created, mDialogProblem);
+                question.add_button("Create", button_look::PRIMARY, [&] {
+                    const std::string_view command = folder ? "asset.create_folder" : "asset.create_material";
+                    const auto name = core::str::trim(mDialogField, " ");
+                    const std::string target = spelled_asset_path(context, mLocation->child(name));
+                    core::json::document args = core::json::object({{"path", std::string_view(target)}});
+                    return support::succeeded(support::run_status(context, command, std::move(args)), mDialogProblem);
+                });
+                question.add_button("Cancel");
+                close = question.draw(dialog);
                 break;
             }
             case dialog_kind::NEW_SCRIPT:
-                dialog.headline(text.title);
                 close = draw_new_script_dialog(context, dialog);
                 break;
             case dialog_kind::SCRIPT_ERRORS:
@@ -1711,24 +1684,21 @@ namespace conjure::editor::ui {
                     scene.remove_prefix(slash + 1);
                 }
                 const std::string_view subject = scene.empty() ? "Untitled" : scene;
-                constexpr std::string_view PREFIX = "Save your changes to ";
-                dialog.message(std::format("{}{}?", PREFIX, subject), {PREFIX.size(), subject.size()});
-                support::problem_line(mDialogProblem);
+                string_builder line("Save your changes to ");
+                question.add_text_line(std::move(line.append_asset_ref(subject, icons::SCENE).append("?")));
+                question.add_problem(mDialogProblem);
                 // resolve_unsaved_prompt ends the dialog (mDialog moves on), which closes the popup below; a failed
                 // save keeps it up with the reason.
-                switch (dialog.buttons({.confirm = "Save", .alternative = "Discard", .cancel = "Cancel"})) {
-                    case kit::dialog_choice::CONFIRM:
-                        (void) resolve_unsaved_prompt(context, unsaved_choice::SAVE);
-                        break;
-                    case kit::dialog_choice::ALTERNATIVE:
-                        (void) resolve_unsaved_prompt(context, unsaved_choice::DISCARD);
-                        break;
-                    case kit::dialog_choice::CANCEL:
-                        (void) resolve_unsaved_prompt(context, unsaved_choice::CANCEL);
-                        break;
-                    case kit::dialog_choice::NONE:
-                        break;
-                }
+                const auto answer = [&](unsaved_choice choice) {
+                    return [&, choice] {
+                        (void) resolve_unsaved_prompt(context, choice);
+                        return false;
+                    };
+                };
+                question.add_button("Save", button_look::PRIMARY, answer(unsaved_choice::SAVE));
+                question.add_button("Don't Save", button_look::PLAIN, answer(unsaved_choice::DISCARD));
+                question.add_button("Cancel", button_look::PLAIN, answer(unsaved_choice::CANCEL));
+                (void) question.draw(dialog);
                 break;
             }
             case dialog_kind::STOP_EXPORT: {
@@ -1738,22 +1708,19 @@ namespace conjure::editor::ui {
                     (void) resolve_export_question(context, false);
                     break;
                 }
-                dialog.headline(
-                  "Cancel Export?",
+                question.add_text_line(
                   context.replacing_export() ? "Your previously exported game remains unchanged." :
                     "You will need to start a new export later."
                 );
-                switch (dialog.buttons({.confirm = "Cancel Export", .cancel = "Keep Going", .destructive = true})) {
-                    case kit::dialog_choice::CONFIRM:
-                        (void) resolve_export_question(context, true);
-                        break;
-                    case kit::dialog_choice::CANCEL:
-                        (void) resolve_export_question(context, false);
-                        break;
-                    case kit::dialog_choice::ALTERNATIVE:
-                    case kit::dialog_choice::NONE:
-                        break;
-                }
+                const auto answer = [&](bool stop) {
+                    return [&, stop] {
+                        (void) resolve_export_question(context, stop);
+                        return false;
+                    };
+                };
+                question.add_button("Cancel Export", button_look::DESTRUCTIVE, answer(true));
+                question.add_button("Keep Going", button_look::PLAIN, answer(false));
+                (void) question.draw(dialog);
                 break;
             }
             case dialog_kind::IMPORT_SETTINGS:
@@ -1762,42 +1729,43 @@ namespace conjure::editor::ui {
             case dialog_kind::ABOUT: {
                 const std::string adapter = support::gpu_adapter_name(context);
                 const u16 port = protocol_port(context);
-                const std::string version = std::format("Conjure {}", engine::engine_release_version_string());
-                dialog.headline(version);
-                dialog.fact_table({
-                  {"Build", CONJURE_CONFIGURATION_NAME},
-                  {"Graphics card", adapter.empty() ? "None" : adapter},
-                  {"AI port", port != 0 ? std::to_string(port) : "off"},
-                });
-                close = dialog.buttons({.cancel = "Close"}) != kit::dialog_choice::NONE;
+                question.set_title(std::format("Conjure {}", engine::engine_release_version_string()));
+                question.begin_content_box();
+                question.add_label_line("Build", CONJURE_CONFIGURATION_NAME);
+                question.add_label_line("Graphics Card", adapter.empty() ? std::string_view("None") : adapter);
+                question.add_label_line("AI Port", port != 0 ? std::to_string(port) : std::string("Off"));
+                question.end_content_box();
+                question.add_button("Close");
+                close = question.draw(dialog);
                 break;
             }
-            case dialog_kind::UNDO_HISTORY: {
-                dialog.headline(text.title);
+            case dialog_kind::UNDO_HISTORY:
                 close = draw_undo_history(context, dialog);
                 break;
-            }
             case dialog_kind::MESSAGE: {
                 if (mMissingRecent.empty()) {
-                    dialog.message(mMessage);
-                    close = dialog.buttons({.confirm = "Close"}) != kit::dialog_choice::NONE;
-                } else {
-                    dialog.headline(
-                      std::format("{} Can't Be Opened", mMessage),
-                      "There is no project in this folder anymore.",
-                      kit::prompt_sign::FAILURE
-                    );
-                    dialog.facts({{"", support::utf8_from_path(mMissingRecent), true}});
-                    const auto choice = dialog.buttons({.confirm = "Remove from List", .cancel = "Close"});
-                    close = choice != kit::dialog_choice::NONE;
-                    if (choice == kit::dialog_choice::CONFIRM) {
-                        const auto removed = mStartScreen.remove_recent(context, mMissingRecent);
-                        if (!removed) {
-                            show_message(removed.get_error().message());
-                            close = false;
-                        }
-                    }
+                    question.add_text_line(mMessage);
+                    question.add_button("Close", button_look::PRIMARY);
+                    close = question.draw(dialog);
+                    break;
                 }
+                question.set_title("Project Not Found");
+                question.set_title_icon(icons::FAILED);
+                question.add_text_line(std::format("There is no project called {} in this folder anymore:", mMessage));
+                question.begin_content_box();
+                question.add_text_line(
+                  string_builder().append_asset_ref(support::utf8_from_path(mMissingRecent), icons::FOLDER)
+                );
+                question.end_content_box();
+                question.add_button("Remove from List", button_look::PRIMARY, [&] {
+                    const auto removed = mStartScreen.remove_recent(context, mMissingRecent);
+                    if (!removed) {
+                        show_message(removed.get_error().message());
+                    }
+                    return removed.has_value();
+                });
+                question.add_button("Close");
+                close = question.draw(dialog);
                 break;
             }
             case dialog_kind::NONE:
@@ -1826,54 +1794,58 @@ namespace conjure::editor::ui {
         const std::string sizeRange = std::format(
           "Size takes a whole number of MB from {} to {}.", MIN_UNDO_SIZE_MIB, MAX_UNDO_SIZE_MIB
         );
-        take_edit(
-          STEPS_FIELD,
-          number_row(dialog, STEPS_FIELD, "Steps", mUndoStepsField, MIN_UNDO_STEPS, MAX_UNDO_STEPS, {.speed = 1.0}),
-          stepsRange
-        );
-        // The editable quantity stays in whole MB so even limits between GB steps round-trip exactly.
-        const std::string unit = mUndoSizeField >= 1024 && mUndoSizeField <= i64{MAX_UNDO_SIZE_MIB} ?
-          std::format("MB ({})", kit::prompt_size(static_cast<u64>(mUndoSizeField) * 1024 * 1024)) : "MB";
-        take_edit(
-          SIZE_FIELD,
-          number_row(
-            dialog, SIZE_FIELD, "Size", mUndoSizeField, MIN_UNDO_SIZE_MIB, MAX_UNDO_SIZE_MIB,
-            {.speed = 16.0, .unit = unit}
-          ),
-          sizeRange
-        );
-        support::hint_line("Lowering a limit can drop older steps immediately.");
-        support::problem_line(mDialogProblem);
-        const kit::dialog_choice choice = dialog.buttons({.confirm = "Apply", .cancel = "Cancel"});
-        if (choice != kit::dialog_choice::CONFIRM) {
-            return choice == kit::dialog_choice::CANCEL;
-        }
-        // The Enter or the click that ends an edit is the one that applies, so what the field did not take is told
-        // here, once: the number it shows again is applied by the next Apply.
-        if (!std::exchange(mUndoRefusedField, {}).empty()) {
-            return false;
-        }
-        if (mUndoStepsField < i64{MIN_UNDO_STEPS} || mUndoStepsField > i64{MAX_UNDO_STEPS}) {
-            mDialogProblem = stepsRange;
-            return false;
-        }
-        if (mUndoSizeField < i64{MIN_UNDO_SIZE_MIB} || mUndoSizeField > i64{MAX_UNDO_SIZE_MIB}) {
-            mDialogProblem = sizeRange;
-            return false;
-        }
-        // Only what was changed: the settings file is shared, and another editor may have written the other limit.
-        core::json::document args = core::json::document::object();
-        if (mUndoStepsField != i64{context.user_settings().undoSteps}) {
-            args.set("undoSteps", mUndoStepsField);
-        }
-        if (mUndoSizeField != i64{context.user_settings().undoSizeMib}) {
-            args.set("undoSizeMib", mUndoSizeField);
-        }
-        if (args.root().size() == 0) {
-            return true;
-        }
-        return support::succeeded(
-          support::run_status(context, "editor.preferences.set", std::move(args)), mDialogProblem
-        );
+        prompt question("Undo History");
+        question.add_widgets([&] {
+            take_edit(
+              STEPS_FIELD,
+              number_row(dialog, STEPS_FIELD, "Steps", mUndoStepsField, MIN_UNDO_STEPS, MAX_UNDO_STEPS, {.speed = 1.0}),
+              stepsRange
+            );
+            // The editable quantity stays in whole MB so even limits between GB steps round-trip exactly.
+            const std::string unit = mUndoSizeField >= 1024 && mUndoSizeField <= i64{MAX_UNDO_SIZE_MIB} ?
+              std::format("MB ({})", core::str::format_short_bytes(static_cast<u64>(mUndoSizeField) * 1024 * 1024)) :
+              "MB";
+            take_edit(
+              SIZE_FIELD,
+              number_row(
+                dialog, SIZE_FIELD, "Size", mUndoSizeField, MIN_UNDO_SIZE_MIB, MAX_UNDO_SIZE_MIB,
+                {.speed = 16.0, .unit = unit}
+              ),
+              sizeRange
+            );
+            support::hint_line("Lowering a limit can drop older steps immediately.");
+            support::problem_line(mDialogProblem);
+        });
+        question.add_button("Apply", button_look::PRIMARY, [&] {
+            // The Enter or the click that ends an edit is the one that applies, so what the field did not take is told
+            // here, once: the number it shows again is applied by the next Apply.
+            if (!std::exchange(mUndoRefusedField, {}).empty()) {
+                return false;
+            }
+            if (mUndoStepsField < i64{MIN_UNDO_STEPS} || mUndoStepsField > i64{MAX_UNDO_STEPS}) {
+                mDialogProblem = stepsRange;
+                return false;
+            }
+            if (mUndoSizeField < i64{MIN_UNDO_SIZE_MIB} || mUndoSizeField > i64{MAX_UNDO_SIZE_MIB}) {
+                mDialogProblem = sizeRange;
+                return false;
+            }
+            // Only what was changed: the settings file is shared, and another editor may have written the other limit.
+            core::json::document args = core::json::document::object();
+            if (mUndoStepsField != i64{context.user_settings().undoSteps}) {
+                args.set("undoSteps", mUndoStepsField);
+            }
+            if (mUndoSizeField != i64{context.user_settings().undoSizeMib}) {
+                args.set("undoSizeMib", mUndoSizeField);
+            }
+            if (args.root().size() == 0) {
+                return true;
+            }
+            return support::succeeded(
+              support::run_status(context, "editor.preferences.set", std::move(args)), mDialogProblem
+            );
+        });
+        question.add_button("Cancel");
+        return question.draw(dialog);
     }
 }

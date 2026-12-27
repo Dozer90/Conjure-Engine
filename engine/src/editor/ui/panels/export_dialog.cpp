@@ -9,6 +9,7 @@
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/protocol/protocol_message.h"
+#include "conjure/editor/ui/prompt.h"
 #include "conjure/editor/user_settings.h"
 
 #include "conjure/core/json/value.h"
@@ -327,16 +328,16 @@ namespace conjure::editor::ui {
             dialog.close();
             return;
         }
-        dialog.headline(
-          "Cancel Export?",
+        prompt question("Cancel Export");
+        question.add_text_line(
           context.replacing_export() ? "Your previously exported game remains unchanged." :
             "You will need to start a new export later."
         );
-        const auto answer = dialog.buttons({.confirm = "Cancel Export", .cancel = "Keep Going", .destructive = true});
-        if (answer == kit::dialog_choice::CONFIRM) {
+        question.add_button("Cancel Export", button_look::DESTRUCTIVE, [&] {
             support::fire_command(context, "project.cancel_export", core::json::document::object());
-        }
-        if (answer != kit::dialog_choice::NONE) {
+        });
+        question.add_button("Keep Going");
+        if (question.draw(dialog)) {
             mStopping.reset();
             dialog.close();
         }
@@ -356,16 +357,20 @@ namespace conjure::editor::ui {
             return;
         }
         const auto &failure = *mReview->failure;
-        const std::string_view reason = failure.status == "timedOut" ? "The game didn't start in time." :
-          "The game stopped with an error when it started.";
-        dialog.headline(
-          "Keep This Export?", std::format("{}{}", reason, replaces ? " Keeping it replaces the earlier one." : "")
+        prompt question("Startup Check Failed", icons::FAILED);
+        question.add_text_line(failure.status == "timedOut" ? "The game didn't start in time." :
+          "The game stopped with an error when it started:");
+        question.add_problem(failure.cause);
+        question.add_text_line(
+          replaces ? "Keep this export? It replaces the earlier one." : "Keep this export?"
         );
-        support::warning_line(failure.cause);
         // Only a kept export that takes an earlier one's place loses something.
-        const auto answer = dialog.buttons({.confirm = "Keep", .cancel = "Discard", .destructive = replaces});
-        if (answer != kit::dialog_choice::NONE) {
-            mReview->keep = answer == kit::dialog_choice::CONFIRM;
+        const auto answer = [&](bool keep) {
+            return [&, keep] { mReview->keep = keep; };
+        };
+        question.add_button("Keep", replaces ? button_look::DESTRUCTIVE : button_look::PRIMARY, answer(true));
+        question.add_button("Discard", button_look::PLAIN, answer(false));
+        if (question.draw(dialog)) {
             dialog.close();
         }
     }
@@ -378,24 +383,22 @@ namespace conjure::editor::ui {
         if (!dialog.open()) {
             return;
         }
-        dialog.headline("Replace the Exported Game?", "The old one stays if the export fails.");
-        dialog.facts({{"", mReplaceFolder, true}});
-        // Destructive: only a press of the button replaces the game. An Enter meant for something else does nothing, or
-        // cancels when the keyboard opened the question.
-        switch (dialog.buttons({.confirm = "Replace", .cancel = "Cancel", .destructive = true})) {
-            case kit::dialog_choice::CONFIRM:
-                mReplaceFolder.clear();
-                dialog.close();
-                send_export(context, true);
-                break;
-            case kit::dialog_choice::CANCEL:
-                mReplaceFolder.clear();
-                mReview.reset();
-                dialog.close();
-                break;
-            case kit::dialog_choice::ALTERNATIVE:
-            case kit::dialog_choice::NONE:
-                break;
+        prompt question("Replace Export");
+        string_builder line("There is already a game in ");
+        question.add_text_line(std::move(line.append_asset_ref(mReplaceFolder, icons::FOLDER).append(".")));
+        question.add_text_line("The old one stays if the export fails.");
+        bool replace = false;
+        question.add_button("Replace", button_look::DESTRUCTIVE, [&] { replace = true; });
+        question.add_button("Cancel");
+        if (!question.draw(dialog)) {
+            return;
+        }
+        mReplaceFolder.clear();
+        dialog.close();
+        if (replace) {
+            send_export(context, true);
+        } else {
+            mReview.reset();
         }
     }
 

@@ -5,6 +5,7 @@
 #include "conjure/editor/kit/catalogue.h"
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/log_category.h"
+#include "conjure/editor/ui/prompt.h"
 
 #include "conjure/core/assert.h"
 #include "conjure/core/json/document.h"
@@ -351,9 +352,13 @@ namespace conjure::editor::ui {
             if (!dialog.open()) {
                 return;
             }
-            dialog.message("Save your changes to grid_sweeper?");
-            const kit::dialog_buttons buttons = {.confirm = "Save", .alternative = "Discard", .cancel = "Cancel"};
-            if (dialog.buttons(buttons) != kit::dialog_choice::NONE) {
+            prompt question("Unsaved Changes");
+            string_builder line("Save your changes to ");
+            question.add_text_line(std::move(line.append_asset_ref("grid_sweeper", icons::SCENE).append("?")));
+            question.add_button("Save", button_look::PRIMARY);
+            question.add_button("Don't Save");
+            question.add_button("Cancel");
+            if (question.draw(dialog)) {
                 dialog.close();
             }
         }

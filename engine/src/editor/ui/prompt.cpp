@@ -6,14 +6,12 @@
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/widget.h"
 #include "editor/kit/item_probe.h"
-#include "editor/kit/view_frame.h"
+#include "editor/kit/prompt_box.h"
 #include "editor/kit/widget_look.h"
 #include "editor/ui/panels/asset_tile.h"
 
 #include "conjure/core/assert.h"
 #include "conjure/core/string_utils.h"
-
-#include <imgui.h>
 
 #include <algorithm>
 #include <array>
@@ -30,7 +28,7 @@ namespace conjure::editor::ui {
         constexpr f32 REFERENCE_GAP = 5.0f;
         constexpr f32 LIST_GAP = 5.0f;
         constexpr f32 SUBTITLE_GAP = 10.0f;
-        constexpr f32 COLUMN_GAP = 16.0f;
+        constexpr f32 BOX_COLUMN_GAP = 16.0f;
         constexpr f32 FORM_LABEL = 90.0f;
         constexpr f32 FORM_GAP = 14.0f;
         constexpr f32 REFERENCE_CELL = 190.0f;
@@ -53,7 +51,7 @@ namespace conjure::editor::ui {
         };
 
         [[nodiscard]] kit::type_role role_of(const string_builder::piece &piece) noexcept {
-            return piece.strong ? kit::type_role::TITLE : kit::type_role::BODY;
+            return piece.strong ? kit::type_role::HEADING : kit::type_role::BODY;
         }
 
         // Wrap the pieces as one text. A reference stays whole, and is cut only when it is wider than a row.
@@ -239,6 +237,13 @@ namespace conjure::editor::ui {
         return *this;
     }
 
+    string_builder &string_builder::append_problem(std::string_view text) {
+        if (!text.empty()) {
+            mPieces.push_back({.text = std::string(text), .colour = kit::colour_token::ERR});
+        }
+        return *this;
+    }
+
     string_builder &string_builder::append_asset_ref(std::string_view path) {
         return append_asset_ref(path, icons::of_asset(path));
     }
@@ -286,7 +291,7 @@ namespace conjure::editor::ui {
         [[nodiscard]] static bool is_row(const line &item) {
             return item.kind != line_kind::BOX && item.kind != line_kind::WIDGETS &&
               item.kind != line_kind::PROGRESS && item.kind != line_kind::SUBTITLE &&
-              (item.kind != line_kind::TEXT || item.labelled || starts_with_reference(item.text));
+              (item.kind != line_kind::WORDS || item.labelled || starts_with_reference(item.text));
         }
 
         [[nodiscard]] static bool full_width(const line &item) {
@@ -309,12 +314,12 @@ namespace conjure::editor::ui {
             if (widest == 0.0f) {
                 return 0.0f;
             }
-            return form ? std::max(widest, px(FORM_LABEL)) + px(FORM_GAP) : widest + px(COLUMN_GAP);
+            return form ? std::max(widest, px(FORM_LABEL)) + px(FORM_GAP) : widest + px(BOX_COLUMN_GAP);
         }
 
         [[nodiscard]] f32 height_of(const line &item, f32 width, f32 label) const {
             switch (item.kind) {
-                case line_kind::TEXT: {
+                case line_kind::WORDS: {
                     const f32 lead = item.labelled ? label : 0.0f;
                     return text_height(item.text, std::max(1.0f, width - lead), kit);
                 }
@@ -368,7 +373,7 @@ namespace conjure::editor::ui {
                 const f32 lead = reference ? area.width() - cell : label;
                 rest.min.x = std::min(area.min.x + lead, area.max.x);
                 const f32 text = px(TEXT_LINE);
-                const f32 top = item.kind == line_kind::TEXT ? 0.0f :
+                const f32 top = item.kind == line_kind::WORDS ? 0.0f :
                   std::floor((area.height() - text) * 0.5f);
                 const math::vec2 at(area.min.x, area.min.y + top);
                 const f32 width = std::max(1.0f, lead - (reference ? px(FORM_GAP) : 0.0f));
@@ -378,7 +383,7 @@ namespace conjure::editor::ui {
                 }
             }
             switch (item.kind) {
-                case line_kind::TEXT:
+                case line_kind::WORDS:
                 case line_kind::SUBTITLE:
                     draw_text(item.text, rest, align);
                     break;
@@ -438,7 +443,7 @@ namespace conjure::editor::ui {
             const usize columns = std::max<usize>(1, box.columns);
             const f32 side = px(BOX_SIDE);
             const f32 top = px(BOX_TOP);
-            const f32 gap = px(COLUMN_GAP);
+            const f32 gap = px(BOX_COLUMN_GAP);
             const f32 width = std::max(1.0f, kit::available_width());
             const f32 room = std::max(1.0f, width - 2.0f * side);
             const auto spaces = static_cast<f32>(columns - 1);
@@ -476,45 +481,21 @@ namespace conjure::editor::ui {
             // Half a line at the end shows that there is more below.
             const f32 row = px(TEXT_LINE + LIST_GAP);
             const f32 most = (static_cast<f32>(std::max<usize>(1, box.visibleRows)) + 0.5f) * row;
-            const bool scrolls = y > most;
-            const f32 shown = scrolls ? most : y;
-            const math::vec2 size(width, shown + 2.0f * top);
-            kit::widget_scope frame("content", size, kit::detail::frame_options(kit::widget_kind::CONTAINER));
-            frame.describe(
-              kit::colour_token::SUNKEN, kit::colour_token::CLEAR, kit::colour_token::STRONG, kit::type_role::BODY
-            );
-            const auto area = frame.bounds();
-            frame.paint().fill(area, kit::colour_token::SUNKEN, px(5.0f));
+            const f32 shown = std::min(y, most);
+            const kit::detail::prompt_box frame(y, shown, {side, top}, px(5.0f));
+            if (!frame.open()) {
+                return;
+            }
             const kit::layout_guard guard;
-            const auto draw_lines = [&](const math::vec2 &origin) {
-                usize column = 0;
-                for (usize i = 0; i < lines.size(); ++i) {
-                    column = places[i].min.x == 0.0f ? 0 : column + 1;
-                    const kit::id_scope scope(static_cast<u64>(i));
-                    const kit::rect place{origin + places[i].min, origin + places[i].max};
-                    if (ImGui::IsRectVisible({place.min.x, place.min.y}, {place.max.x, place.max.y})) {
-                        draw_line(lines[i], place, full_width(lines[i]) ? 0.0f : labels[column], box.align);
-                    }
+            usize column = 0;
+            for (usize i = 0; i < lines.size(); ++i) {
+                column = places[i].min.x == 0.0f ? 0 : column + 1;
+                const kit::id_scope scope(static_cast<u64>(i));
+                const kit::rect place{frame.origin() + places[i].min, frame.origin() + places[i].max};
+                if (kit::detail::prompt_box::shows(place)) {
+                    draw_line(lines[i], place, full_width(lines[i]) ? 0.0f : labels[column], box.align);
                 }
-            };
-            if (!scrolls) {
-                draw_lines(area.min + math::vec2(side, top));
-                return;
             }
-            auto *view = kit::detail::acquire_view_frame();
-            if (view == nullptr) {
-                return;
-            }
-            ImGui::SetCursorScreenPos({area.min.x, area.min.y + top});
-            const auto height = static_cast<usize>(std::ceil(y));
-            // The rows only give the view its height: the lines differ in theirs.
-            if (kit::detail::open_view(*view, "lines", {width, shown}, kit::colour_token::CLEAR, 1.0f, height)) {
-                const auto origin = kit::layout_cursor();
-                const kit::layout_guard inner;
-                draw_lines({origin.x + side, origin.y});
-            }
-            kit::detail::close_view(*view);
-            kit::detail::release_view_frame(view);
         }
 
         void draw_lines() {
@@ -526,7 +507,7 @@ namespace conjure::editor::ui {
                 const kit::id_scope scope(static_cast<u64>(i));
                 const bool row = is_row(item);
                 if (row && afterRow) {
-                    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(LIST_GAP) - ImGui::GetStyle().ItemSpacing.y);
+                    kit::detail::set_line_gap(px(LIST_GAP));
                 }
                 afterRow = row;
                 if (item.kind == line_kind::BOX) {
@@ -597,7 +578,13 @@ namespace conjure::editor::ui {
     }
 
     void prompt::add_text_line(string_builder text) {
-        append_line(line_kind::TEXT).text = std::move(text);
+        append_line(line_kind::WORDS).text = std::move(text);
+    }
+
+    void prompt::add_problem(std::string_view text) {
+        if (!text.empty()) {
+            append_line(line_kind::WORDS).text.append_problem(text);
+        }
     }
 
     void prompt::add_subtitle(std::string_view text) {
@@ -605,16 +592,21 @@ namespace conjure::editor::ui {
     }
 
     void prompt::add_label_line(std::string_view label, string_builder text) {
-        auto &item = append_line(line_kind::TEXT);
+        auto &item = append_line(line_kind::WORDS);
         item.labelled = true;
         item.label.append_note(label);
         item.text = std::move(text);
     }
 
     void prompt::add_asset_lines(const std::vector<std::string> &paths) {
-        mLines.reserve(mLines.size() + paths.size());
-        for (const auto &path : paths) {
-            append_line(line_kind::TEXT).text.append_asset_ref(path);
+        // The prompt is laid out again in every frame, so a list of thousands stops where nobody reads on.
+        const usize shown = std::min(paths.size(), MAX_ASSET_LINES);
+        mLines.reserve(mLines.size() + shown + 1);
+        for (usize i = 0; i < shown; ++i) {
+            append_line(line_kind::WORDS).text.append_asset_ref(paths[i]);
+        }
+        if (shown < paths.size()) {
+            append_line(line_kind::WORDS).text.append_note(std::format("and {} more", paths.size() - shown));
         }
     }
 
@@ -705,11 +697,22 @@ namespace conjure::editor::ui {
         dialog.close();
     }
 
+    void prompt::set_button_enabled(std::string_view label, bool enabled) noexcept {
+        for (auto &item : mButtons) {
+            if (item.label == label) {
+                item.enabled = enabled;
+            }
+        }
+    }
+
     void prompt::draw(std::string_view key) {
         kit::modal_dialog dialog(key, {.minWidth = mWidth, .prompt = true});
-        if (!dialog.open()) {
-            return;
+        if (dialog.open() && draw(dialog)) {
+            dialog.close();
         }
+    }
+
+    bool prompt::draw(kit::modal_dialog &dialog) {
         dialog.title(mTitle, mIcon.name, mIcon.colour, !mEnterPresses);
         drawing drawn = {*this, kit::require_kit(), dialog.appearing()};
         drawn.draw_lines();
@@ -749,13 +752,11 @@ namespace conjure::editor::ui {
             case kit::dialog_choice::CONFIRM: pressed = main; break;
             case kit::dialog_choice::ALTERNATIVE: pressed = other; break;
             case kit::dialog_choice::CANCEL: pressed = leave != none ? leave : primary; break;
-            case kit::dialog_choice::NONE: return;
+            case kit::dialog_choice::NONE: return false;
         }
         // An action may replace this prompt's owner, so nothing of it is read after that.
         const auto action = pressed != none ? pressed->action : prompt_action();
-        if (!action || action()) {
-            dialog.close();
-        }
+        return !action || action();
     }
 
     /*-----------------------------------------------------------------------*/

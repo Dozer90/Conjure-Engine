@@ -7,6 +7,7 @@
 #include "conjure/editor/ui/editor_panel.h"
 #include "conjure/editor/ui/gizmo_controller.h"
 #include "conjure/editor/ui/panels/toolbar_panel.h"
+#include "conjure/editor/ui/prompt.h"
 #include "conjure/editor/ui/property_drawer.h"
 #include "conjure/editor/ui/start_screen.h"
 #include "conjure/editor/ui/status_bar.h"
@@ -285,8 +286,9 @@ namespace conjure::editor::ui {
             std::string mTrustPromptError = "";         // why the last "Trust and open" recorded no answer
             std::weak_ptr<const project_rename> mConfirmedRename = {};
             std::vector<std::string> mRecentPaths = {}; // the File menu resolves each folder once per opening
+            std::unique_ptr<prompts::recovery> mRecovery{}; // the recovered scene the prompt tells about
+            u64 mRecoveryScene = 0;                     // the scene generation it was opened as
             std::string mRecoveryError = "";
-            bool mConfirmDiscardCopy = false;
             std::string mDialogField = "";
             std::string mDialogSecondField = "";
             bool mEmptyScene = false;

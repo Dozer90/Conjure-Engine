@@ -73,17 +73,12 @@ namespace conjure::editor::ui {
 #endif
 
         // New Script's template dropdown and Script Errors' list.
-        constexpr std::string_view TEMPLATE_KEY = "template";
-        constexpr std::string_view TEMPLATE_LIST_KEY = "templates";
         constexpr std::string_view ERRORS_LIST_KEY = "errors";
 
         // The question about scripts outside the assets folder, and its list of files.
         constexpr std::string_view SCRIPT_MOVE_DIALOG_KEY = "move_scripts";
-        constexpr std::string_view SCRIPT_MOVE_LIST_KEY = "files";
 
         // The kit keys of Attach script's class dropdown and of its list.
-        constexpr std::string_view SCRIPT_KEY = "script";
-        constexpr std::string_view SCRIPT_LIST_KEY = "scripts";
 
         /// <summary>
         /// What the person is told when a change they let run without undo is refused after all, because something
@@ -524,37 +519,29 @@ namespace conjure::editor::ui {
     bool editor_workspace::draw_locate_dialog(editor_context &context, kit::modal_dialog &dialog) {
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         const bool copying = mDialog == dialog_kind::COPY_SCRIPT;
+        bool valid = !mScriptClasses.empty();
+        prompt question(copying ? "Copy Script" : "Locate Script");
         if (copying) {
-            const auto file = support::utf8_from_path(mLocate.picked.filename());
             const auto folder = context.project() == nullptr ? std::string("assets") :
               support::utf8_from_path(context.project()->description().assetsRoot);
-            dialog.headline(
-              std::format("Copy {} into the Project?", file),
-              std::format("Only scripts in {} are used.", folder),
-              kit::prompt_sign::NONE,
-              {},
-              {std::string_view("Only scripts in ").size(), folder.size()}
-            );
-            dialog.facts({{"To", mLocate.folder, true}});
+            string_builder line = {};
+            line.append_asset_ref(support::utf8_from_path(mLocate.picked.filename()), icons::SCRIPT);
+            line.append(" is outside ").append_asset_ref(folder, icons::FOLDER);
+            line.append(". Conjure only uses scripts in there, so a copy goes to ");
+            question.add_text_line(std::move(line.append_asset_ref(mLocate.folder, icons::FOLDER).append(".")));
+        } else if (!valid) {
+            question.add_text_line("There are no scripts in this project.");
         } else {
-            dialog.headline("Which Script Is It?");
+            question.add_widgets([&] {
+                valid = mLocateTree->scripts(mScriptClasses, mScriptChoice, dialog.appearing());
+                question.set_button_enabled("Use", valid);
+            });
         }
-        bool valid = !mScriptClasses.empty();
-        if (!copying && !valid) {
-            support::hint_line("There are no scripts in this project.");
-        } else if (!copying) {
-            valid = mLocateTree->scripts(mScriptClasses, mScriptChoice, dialog.appearing());
-        }
-        const kit::dialog_choice choice = dialog.buttons({
-          .confirm = copying ? "Copy" : "Use This Script",
-          .cancel = "Cancel",
-          .confirmEnabled = valid,
-        });
-        if (choice == kit::dialog_choice::CONFIRM && valid) {
+        question.add_button(copying ? "Copy" : "Use", button_look::PRIMARY, [&] {
             finish_locate(context, copying);
-            return true;
-        }
-        return choice == kit::dialog_choice::CANCEL;
+        }, copying || valid);
+        question.add_button("Cancel");
+        return question.draw(dialog);
 #else
         (void) context;
         (void) dialog;
@@ -802,42 +789,31 @@ namespace conjure::editor::ui {
     // Dialogs
 
     bool editor_workspace::draw_new_script_dialog(editor_context &context, kit::modal_dialog &dialog) {
-        const bool valid = mLocation->named(
-          context, dialog, open_assets_folder(context), support::new_item::SCRIPT, mDialogField, mDialogProblem
-        );
         mScriptTemplate = std::min(mScriptTemplate, SCRIPT_TEMPLATES.size() - 1);
-        dialog.form_row("Template");
-        const kit::dropdown_props props = {
-          .value = SCRIPT_TEMPLATES[mScriptTemplate],
-          .look = kit::dropdown_look::FIELD,
-          .open = kit::is_popup_open(TEMPLATE_LIST_KEY),
-          .fill = true,
-        };
-        if (kit::dropdown(TEMPLATE_KEY, props)) {
-            kit::open_popup(TEMPLATE_LIST_KEY);
-        }
-        const std::array<kit::list_row, SCRIPT_TEMPLATES.size()> rows = {
-            kit::list_row{.text = SCRIPT_TEMPLATES[0]},
-            kit::list_row{.text = SCRIPT_TEMPLATES[1]},
-        };
-        const kit::popup_list_props listProps = {.selected = mScriptTemplate};
-        const std::optional<usize> chosen = kit::popup_list(TEMPLATE_LIST_KEY, rows, listProps);
-        if (chosen.has_value()) {
-            mScriptTemplate = *chosen;
-        }
-        const kit::dialog_choice choice = dialog.buttons({
-          .confirm = "Create", .cancel = "Cancel", .confirmEnabled = valid
+        prompt question("New Script");
+        question.add_widgets([&] {
+            const bool valid = mLocation->named(
+              context, dialog, open_assets_folder(context), support::new_item::SCRIPT, mDialogField, mDialogProblem
+            );
+            question.set_button_enabled("Create", valid);
         });
-        if (choice != kit::dialog_choice::CONFIRM) {
-            return choice == kit::dialog_choice::CANCEL;
-        }
-        // The command's own check, said as a sentence first, so a typo is not an error in the log.
-        core::json::document args = core::json::object({
-          {"name", core::str::trim(mDialogField)},
-          {"location", mLocation->folder()},
-          {"template", SCRIPT_TEMPLATES[mScriptTemplate]},
+        question.add_dropdown(
+          "Template",
+          {{std::string(SCRIPT_TEMPLATES[0])}, {std::string(SCRIPT_TEMPLATES[1])}},
+          mScriptTemplate,
+          [&](usize chosen) { mScriptTemplate = chosen; }
+        );
+        question.add_button("Create", button_look::PRIMARY, [&] {
+            // The command's own check, said as a sentence first, so a typo is not an error in the log.
+            core::json::document args = core::json::object({
+              {"name", core::str::trim(mDialogField)},
+              {"location", mLocation->folder()},
+              {"template", SCRIPT_TEMPLATES[mScriptTemplate]},
+            });
+            return support::succeeded(support::run_status(context, "script.create", std::move(args)), mDialogProblem);
         });
-        return support::succeeded(support::run_status(context, "script.create", std::move(args)), mDialogProblem);
+        question.add_button("Cancel");
+        return question.draw(dialog);
     }
 
     void editor_workspace::draw_script_move_prompt(editor_context &context) {
@@ -868,74 +844,57 @@ namespace conjure::editor::ui {
         }
         const bool hasScripts = offer->scripts > 0;
         const bool failed = !mScriptMoveProblem.empty();
-        const std::string count = std::format("{} Script{}", offer->scripts, offer->scripts == 1 ? "" : "s");
+        prompt question(hasScripts ? "Move Scripts" : "Move Game.csproj", failed ? icons::FAILED : icons::NONE);
         if (failed) {
-            dialog.headline(
-              hasScripts ? "The Scripts Weren't Moved" : "Game.csproj Wasn't Moved",
-              mScriptMovePair.empty() ? mScriptMoveProblem : "Rename or delete one of these two, then try again:",
-              kit::prompt_sign::FAILURE
+            question.add_text_line(
+              mScriptMovePair.empty() ? std::string_view(mScriptMoveProblem) :
+                std::string_view("These two are in each other's way. Rename or delete one, then try again:")
             );
         } else if (hasScripts) {
-            const auto title = std::format("Move {} into {}?", count, assetsFolder);
-            dialog.headline(
-              title,
-              std::format("Only scripts in {} are used.", assetsFolder),
-              kit::prompt_sign::NONE,
-              {title.size() - assetsFolder.size() - 1, assetsFolder.size()},
-              {std::string_view("Only scripts in ").size(), assetsFolder.size()}
-            );
+            string_builder line("Conjure only uses scripts in ");
+            line.append_asset_ref(assetsFolder, icons::FOLDER).append(". The following files will be moved there:");
+            question.add_text_line(std::move(line));
         } else {
-            dialog.headline("Move Game.csproj to the Project Folder?");
+            question.add_text_line("The following file will be moved to the project's folder:");
         }
-        const std::string files = offer->files.size() == offer->scripts ? count :
-          std::format("{} Files", offer->files.size());
-        if (!mScriptMovePair.empty()) {
-            dialog.files(SCRIPT_MOVE_LIST_KEY, mScriptMovePair);
-        } else {
-            dialog.files(SCRIPT_MOVE_LIST_KEY, offer->files, offer->files.size() > 1 ? files : "");
-        }
-        switch (dialog.buttons({.confirm = failed ? "Try Again" : "Move", .cancel = "Not Now"})) {
-            case kit::dialog_choice::CONFIRM: {
-                mScriptMovePair.clear();
-                protocol_request request = {};
-                request.command = "project.move_scripts";
-                request.args = core::json::document::object();
-                const auto answer = context.dispatcher().dispatch(request);
-                if (answer.has_value() && !answer->ok) {
-                    mScriptMoveProblem = answer->errorMessage;
-                    const auto details = answer->errorDetails.root();
-                    if (details["from"].is_string() && details["to"].is_string()) {
-                        mScriptMovePair.emplace_back(details["from"].as_string());
-                        mScriptMovePair.emplace_back(details["to"].as_string());
-                    }
-                    if (!answer->asked) {
-                        CONJURE_LOG_WARN(LOG_EDITOR, "ui: project.move_scripts failed: {}", mScriptMoveProblem);
-                    }
-                    return;
+        question.begin_content_box();
+        question.add_asset_lines(mScriptMovePair.empty() ? offer->files : mScriptMovePair);
+        question.end_content_box();
+        question.add_button(failed ? "Try Again" : "Move", button_look::PRIMARY, [&] {
+            mScriptMovePair.clear();
+            protocol_request request = {};
+            request.command = "project.move_scripts";
+            request.args = core::json::document::object();
+            const auto answer = context.dispatcher().dispatch(request);
+            if (answer.has_value() && !answer->ok) {
+                mScriptMoveProblem = answer->errorMessage;
+                const auto details = answer->errorDetails.root();
+                if (details["from"].is_string() && details["to"].is_string()) {
+                    mScriptMovePair.emplace_back(details["from"].as_string());
+                    mScriptMovePair.emplace_back(details["to"].as_string());
                 }
-                dialog.close();
-                if (SCRIPTING_BUILT && hasScripts) {
-                    start_script_compile(context);
+                if (!answer->asked) {
+                    CONJURE_LOG_WARN(LOG_EDITOR, "ui: project.move_scripts failed: {}", mScriptMoveProblem);
                 }
-                break;
+                return false;
             }
-            case kit::dialog_choice::CANCEL:
-                context.dismiss_script_move_prompt();
-                dialog.close();
-                break;
-            case kit::dialog_choice::ALTERNATIVE:
-            case kit::dialog_choice::NONE:
-                break;
+            // The popup closes before the compile, which may ask for a prompt of its own.
+            dialog.close();
+            if (SCRIPTING_BUILT && hasScripts) {
+                start_script_compile(context);
+            }
+            return false;
+        });
+        question.add_button("Not Now", button_look::PLAIN, [&] { context.dismiss_script_move_prompt(); });
+        if (question.draw(dialog)) {
+            dialog.close();
         }
     }
 
     bool editor_workspace::draw_script_errors_dialog(editor_context &context, kit::modal_dialog &dialog) {
         const usize errors = script_error_count();
-        dialog.headline(
-          std::format("{} Error{} in Your Scripts", errors, errors == 1 ? "" : "s"),
-          {},
-          kit::prompt_sign::FAILURE
-        );
+        prompt question("Script Errors", icons::FAILED);
+        question.add_text_line(std::format("Your scripts have {} error{}:", errors, errors == 1 ? "" : "s"));
         const auto open = [&](usize index) {
             mOpenDiagnostic = index;
             const auto opened = support::run_status(
@@ -954,7 +913,7 @@ namespace conjure::editor::ui {
           .follow = false,
           .showTime = false,
         };
-        {
+        question.add_widgets([&] {
             kit::list_view list(ERRORS_LIST_KEY, props);
             if (dialog.appearing() && mOpenDiagnostic < mScriptDiagnostics.size()) {
                 list.reveal(mOpenDiagnostic);
@@ -975,93 +934,81 @@ namespace conjure::editor::ui {
                     }
                 }
             }
-        }
-        const auto answer = dialog.buttons({
-          .confirm = "Open Script", .cancel = "Close", .confirmEnabled = mOpenDiagnostic < mScriptDiagnostics.size(),
-          .focusConfirm = true
         });
-        if (answer == kit::dialog_choice::CONFIRM && mOpenDiagnostic < mScriptDiagnostics.size()) {
+        question.add_button("Open Script", button_look::PRIMARY, [&] {
             open(mOpenDiagnostic);
-        }
-        return answer == kit::dialog_choice::CANCEL;
+            return false;
+        }, mOpenDiagnostic < mScriptDiagnostics.size());
+        question.add_button("Close");
+        return question.draw(dialog);
     }
 
     bool editor_workspace::draw_attach_script_dialog(editor_context &context, kit::modal_dialog &dialog) {
         // An entity without a name goes by its guid's first group, as the Hierarchy shows it.
         const std::string shownName = mDialogEntityName.empty() ? display::short_guid(mDialogEntity) :
           mDialogEntityName;
-        dialog.headline(std::format("Attach a Script to {}", shownName));
+        prompt question("Attach Script");
         const bool hasClasses = !mScriptClasses.empty();
-        if (!hasClasses) {
-            // Without a class Attach is disabled, so the only problem is script.list's refusal, which says why the
-            // list is empty; the hint would not be true then.
-            if (mDialogProblem.empty()) {
-                support::hint_line(
-                  "No script found. A script is a class that derives from ScriptBehaviour: Assets > Create > Script "
-                  "makes one. If its base class comes from a library, compile the scripts first."
-                );
-            }
-        } else {
+        if (hasClasses) {
             mScriptChoice = std::min(mScriptChoice, mScriptClasses.size() - 1);
-            const auto labels = display::prompt_choices(mScriptClasses, '.');
-            const kit::dropdown_props props = {
-              .value = labels[mScriptChoice],
-              .look = kit::dropdown_look::FIELD,
-              .open = kit::is_popup_open(SCRIPT_LIST_KEY),
-              .fill = true,
-            };
-            if (kit::dropdown(SCRIPT_KEY, props)) {
-                kit::open_popup(SCRIPT_LIST_KEY);
+            std::vector<prompt_option> scripts = {};
+            for (const std::string_view label : display::prompt_choices(mScriptClasses, '.')) {
+                scripts.push_back({.text = std::string(label)});
             }
-            std::vector<kit::list_row> rows = {};
-            rows.reserve(mScriptClasses.size());
-            for (const std::string_view label : labels) {
-                rows.push_back(kit::list_row{.text = label});
+            question.add_label_line("Entity", shownName);
+            question.add_dropdown(
+              "Script", std::move(scripts), mScriptChoice, [&](usize chosen) { mScriptChoice = chosen; }
+            );
+        } else if (mDialogProblem.empty()) {
+            // Without a class Attach is disabled, so the only problem is script.list's refusal, which says why the
+            // list is empty; this line would not be true then.
+            question.add_text_line(
+              "No script found. A script is a class that derives from ScriptBehaviour: Assets > Create > Script "
+              "makes one. If its base class comes from a library, compile the scripts first."
+            );
+        }
+        question.add_problem(mDialogProblem);
+        question.add_button("Attach", button_look::PRIMARY, [&] {
+            if (!entity_exists(context, mDialogEntity)) {
+                mDialogProblem = ENTITY_GONE;
+                return false;
             }
-            const kit::popup_list_props listProps = {.selected = mScriptChoice};
-            const std::optional<usize> chosen = kit::popup_list(SCRIPT_LIST_KEY, rows, listProps);
-            if (chosen.has_value()) {
-                mScriptChoice = *chosen;
-            }
-        }
-        support::problem_line(mDialogProblem);
-        const kit::dialog_choice choice = dialog.buttons({
-          .confirm = "Attach",
-          .cancel = "Cancel",
-          .confirmEnabled = hasClasses,
-        });
-        if (choice != kit::dialog_choice::CONFIRM || !hasClasses) {
-            return choice == kit::dialog_choice::CANCEL;
-        }
-        if (!entity_exists(context, mDialogEntity)) {
-            mDialogProblem = ENTITY_GONE;
-            return false;
-        }
-        // A class that is not compiled yet may be attached: the component keeps its name's hash until a build loads
-        // it. Undo comes from the command's inverse (component.remove, or component.set of the previous set).
-        core::json::document args = core::json::object({
-          {"entity", mDialogEntity},
-          {"className", mScriptClasses[mScriptChoice]},
-        });
-        return support::succeeded(support::run_status(context, "script.attach", std::move(args)), mDialogProblem);
+            // A class that is not compiled yet may be attached: the component keeps its name's hash until a build
+            // loads it. Undo comes from the command's inverse (component.remove, or component.set of the previous
+            // set).
+            core::json::document args = core::json::object({
+              {"entity", mDialogEntity},
+              {"className", mScriptClasses[mScriptChoice]},
+            });
+            return support::succeeded(support::run_status(context, "script.attach", std::move(args)), mDialogProblem);
+        }, hasClasses);
+        question.add_button("Cancel");
+        return question.draw(dialog);
     }
 
     bool editor_workspace::draw_create_prefab_dialog(editor_context &context, kit::modal_dialog &dialog) {
-        const std::string name = mDialogEntityName.empty() ? display::short_guid(mDialogEntity) : mDialogEntityName;
-        dialog.headline(std::format("Create a Prefab from {}", name));
         // While the request waits for its prefab to load, Create waits too; Cancel only closes the dialog (the request
         // still completes, and its success is an ordinary undoable edit).
         const bool waiting = mPrefabRequest != nullptr && mPrefabRequest->waiting();
-        const bool valid = mLocation->named(
-          context, dialog, open_assets_folder(context), support::new_item::PREFAB, mDialogField, mDialogProblem, waiting
-        );
-        const kit::dialog_choice choice = dialog.buttons({
-          .confirm = "Create",
-          .cancel = "Cancel",
-          .confirmEnabled = valid,
+        bool create = false;
+        prompt question("Create Prefab");
+        question.add_widgets([&] {
+            const bool valid = mLocation->named(
+              context, dialog, open_assets_folder(context), support::new_item::PREFAB, mDialogField, mDialogProblem,
+              waiting
+            );
+            question.set_button_enabled("Create", valid && !waiting);
         });
-        if (choice != kit::dialog_choice::CONFIRM || waiting) {
-            return choice == kit::dialog_choice::CANCEL;
+        question.add_button("Create", button_look::PRIMARY, [&] {
+            create = true;
+            return false;
+        });
+        question.add_button("Cancel");
+        if (question.draw(dialog)) {
+            return true;
+        }
+        if (!create) {
+            return false;
         }
         const auto path = mLocation->child(core::str::trim(mDialogField, " "));
         if (!entity_exists(context, mDialogEntity)) {
