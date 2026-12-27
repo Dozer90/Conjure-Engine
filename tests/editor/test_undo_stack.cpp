@@ -7,6 +7,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/editor/command_dispatcher.h"
+#include "conjure/editor/editor_command.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/undo_stack.h"
 #include "editor/core/undo_payload_store.h"
@@ -141,6 +142,72 @@ namespace {
 }
 
 TEST_SUITE("editor/undo_stack") {
+    TEST_CASE("light_handles - only one exactly restored scalar pair in the same session can be dropped") {
+        const testing::temp_directory project("light_history");
+        undo_payload_store store(project.path());
+        undo_stack stack = {};
+        constexpr u32 CLIENT = 3;
+        constexpr u64 SESSION = 17;
+        CONJURE_REQUIRE_OK(stack.begin_transaction("Range", CLIENT));
+        command_request replay = {};
+        command_inverse inverse = {};
+        replay.name = "component.set";
+        inverse.name = replay.name;
+        const auto args = [] {
+            return core::json::object({{"entity", "Lamp"}, {"path", "light.lightData.range"}, {"value", 2.0f}});
+        };
+        replay.args = args();
+        inverse.args = args();
+        u64 key = SESSION;
+        bool discard = false;
+        SUBCASE("exact") {
+            discard = true;
+        }
+        SUBCASE("changed entity") {
+            replay.args.set("entity", "Other");
+        }
+        SUBCASE("changed field") {
+            replay.args.set("path", "light.lightData.innerRange");
+        }
+        SUBCASE("changed number") {
+            replay.args.set("value", 2.01f);
+        }
+        SUBCASE("matching strings") {
+            replay.args.set("value", "2");
+            inverse.args.set("value", "2");
+        }
+        SUBCASE("extra arguments") {
+            replay.args.set("entityRefs", true);
+            inverse.args.set("entityRefs", true);
+        }
+        SUBCASE("other command") {
+            replay.name = "entity.set_transform";
+            inverse.name = replay.name;
+        }
+        SUBCASE("payload") {
+            inverse.payloads.push_back(store.reserve(undo_payload_use::UNDO, "assets://lamp.bin"));
+        }
+        SUBCASE("unkeyed") {
+            key = 0;
+        }
+        SUBCASE("another step") {
+            command_request other = {};
+            other.name = "component.set";
+            other.args = args();
+            command_inverse back = {};
+            back.name = other.name;
+            back.args = args();
+            stack.record(std::move(other), std::move(back), "Other", CLIENT, 9);
+        }
+        stack.record(std::move(replay), std::move(inverse), "Range", CLIENT, key);
+        CHECK_FALSE(stack.discard_restored_step(CLIENT + 1, key));
+        CHECK_FALSE(stack.discard_restored_step(CLIENT, SESSION + 1));
+        CHECK(stack.discard_restored_step(CLIENT, key) == discard);
+        REQUIRE(stack.has_transaction(CLIENT));
+        CONJURE_REQUIRE_OK(stack.end_transaction(CLIENT));
+        CHECK(stack.size() == (discard ? 0 : 1));
+    }
+
 
     TEST_CASE("undo_stack - records entries and pops them for undo in reverse, then redo forwards") {
         undo_stack stack = {};
