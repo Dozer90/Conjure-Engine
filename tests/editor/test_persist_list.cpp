@@ -463,6 +463,73 @@ TEST_SUITE("editor/persist_list") {
         CHECK(editor.context().undo().byte_size() == 0);
     }
 
+    TEST_CASE("regression - #439 rows that nobody needs go again before a step does") {
+        editor_test::headless_editor editor = {};
+        auto &history = editor.context().undo();
+        const auto parent = editor.create_entity("Parent");
+        for (u32 index = 0; index < 40; ++index) {
+            (void) editor.create_entity("Part", parent);
+        }
+        history.clear();
+        (void) editor.ok("entity.destroy", args({{"entity", parent}}));
+        (void) editor.ok("history.undo");
+        const auto trim = [&]() {
+            const usize before = history.byte_size();
+            history.set_byte_budget(before - 1);
+            REQUIRE(history.size() == 1);
+            REQUIRE(history.byte_size() < before);
+        };
+        SUBCASE("after a second Play") {
+            (void) editor.ok("play.start");
+            (void) editor.ok("play.stop");
+            trim();
+            history.set_byte_budget(history.byte_size());
+            REQUIRE(history.size() == 1);
+            (void) editor.ok("play.start");
+            (void) editor.ok("play.stop");
+            CHECK(history.size() == 1);
+            CHECK(history.byte_size() <= history.byte_budget());
+        }
+        SUBCASE("after the step that named them went") {
+            (void) editor.ok("history.redo");
+            trim();
+            history.set_byte_budget(64 * KIB * KIB);
+            for (const char *name : {"One", "Two", "Three"}) {
+                (void) editor.create_entity(name);
+            }
+            const auto entries = history.entries();
+            REQUIRE(entries.size() == 4);
+            usize rest = 0;
+            for (usize index = 1; index < entries.size(); ++index) {
+                rest += entries[index]->byteSize;
+            }
+            const usize table = history.byte_size() - rest - entries.front()->byteSize;
+            history.set_byte_budget(rest + table / 2);
+            CHECK(history.size() == 3);
+        }
+    }
+
+    TEST_CASE("regression - #439 a limit lowered during Play takes its steps at Stop") {
+        editor_test::headless_editor editor = {};
+        auto &history = editor.context().undo();
+        std::vector<std::string> guids = {};
+        for (const char *name : {"One", "Two", "Three"}) {
+            guids.push_back(editor.create_entity(name));
+        }
+        history.clear();
+        for (const std::string &guid : guids) {
+            (void) editor.ok("entity.destroy", args({{"entity", guid}}));
+        }
+        (void) editor.ok("play.start");
+        const usize budget = history.byte_size() / 2;
+        history.set_byte_budget(budget);
+        CHECK(history.size() == 3);
+        (void) editor.ok("play.stop");
+        CHECK(history.size() > 0);
+        CHECK(history.size() < 3);
+        CHECK(history.byte_size() <= budget);
+    }
+
     TEST_CASE("regression - #439 one lower limit drops as few steps as lowering it bit by bit") {
         // Each step deletes a parent of another size, so its identities weigh differently in the shared table.
         static constexpr u32 STEPS = 9;

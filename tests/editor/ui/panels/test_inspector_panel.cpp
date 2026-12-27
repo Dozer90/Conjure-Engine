@@ -5490,6 +5490,15 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(editor.context().undo().size() == steps + 2);
         (void) editor.ok("history.undo");
         CHECK(mesh() == rockMesh);
+        // The model imported again with a mesh more: the list shows it.
+        editor_test::write_file_with_folders(
+          folder / "cart.gltf",
+          model_of(mesh_of("Body") + ", " + mesh_of("Wheel") + ", " + mesh_of("Door"))
+        );
+        REQUIRE(import("cart.gltf") == cart);
+        drop(cart);
+        REQUIRE(listed().size() == 3);
+        CHECK(text_of(listed()[2]) == "Door");
     }
 
     TEST_CASE("inspector_panel - #417 the read-only Prefab row takes no dropped prefab") {
