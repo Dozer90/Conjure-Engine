@@ -134,6 +134,14 @@ namespace conjure::editor::resolving {
 
     }   // namespace
 
+    core::result<u64> target_stamp(const moving::location &root, const std::string &path) {
+        const auto target = path.substr(0, path.find('#'));
+        std::vector<std::string> facts = {};
+        CONJURE_TRY(check_file(root, target, facts, true));
+        CONJURE_TRY(check_file(root, target + ".meta", facts, false));
+        return core::hash::fnv1a64(facts.back(), core::hash::fnv1a64(facts.front()));
+    }
+
     core::result<plan> preview(
       command_invocation &invocation, command_outcome &outcome, inventory items,
       std::string_view folder, std::string_view listing
@@ -233,13 +241,9 @@ namespace conjure::editor::resolving {
         }
         for (const auto &[key, answer] : work.choices) {
             if (answer.action == "replace") {
-                const auto target = answer.destination.substr(0, answer.destination.find('#'));
-                std::vector<std::string> replacement = {};
-                CONJURE_TRY(check_file(root, target, replacement, true));
-                CONJURE_TRY(check_file(root, target + ".meta", replacement, false));
-                for (const auto &fact : replacement) {
-                    signature = core::hash::fnv1a64(fact, signature);
-                }
+                CONJURE_TRY_ASSIGN(const auto stamp, target_stamp(root, answer.destination));
+                work.targets.push_back({*core::uuid::parse(answer.to), answer.destination, stamp});
+                signature = core::hash::fnv1a64(std::to_string(stamp), signature);
             }
         }
         if (!moved.empty()) {

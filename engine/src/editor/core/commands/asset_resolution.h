@@ -19,10 +19,17 @@ namespace conjure::editor::resolving {
         std::string destination = "";
     };
 
+    struct replacement_target {
+        assets::asset_id id = {};
+        std::string path = "";
+        u64 stamp = 0;
+    };
+
     struct plan {
         std::string folder = "";
         inventory items = {};
         std::map<std::string, choice> choices = {};
+        std::vector<replacement_target> targets = {};
         std::set<std::string> retained = {};
         std::set<std::string> removed = {};
         moving::changes moves = {};
@@ -45,6 +52,7 @@ namespace conjure::editor::resolving {
         moving::location root = {};
         std::vector<moving::replacement> documents = {};
         std::vector<component_change> live = {};
+        std::vector<replacement_target> targets = {};
         std::vector<std::pair<std::string, std::string>> relocations = {};
         std::vector<parking> parked = {};
         std::vector<assets::asset_database::folder_records> records = {};
@@ -64,6 +72,7 @@ namespace conjure::editor::resolving {
         [[nodiscard]] usize memory() const noexcept;
     };
 
+    [[nodiscard]] core::result<u64> target_stamp(const moving::location &root, const std::string &path);
     [[nodiscard]] core::result<void> collect_edits(editor_context &context, plan &work, history &saved);
     [[nodiscard]] core::result<void> apply_live(editor_context &context, const history &saved, bool undo);
     [[nodiscard]] core::result<void> prepare_files(editor_context &context, plan &work, history &saved);

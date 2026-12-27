@@ -52,6 +52,10 @@ namespace conjure::editor::resolving {
 
     usize history::memory() const noexcept {
         usize total = sizeof(history) + scene.capacity() + folder.capacity();
+        total += targets.capacity() * sizeof(replacement_target);
+        for (const auto &target : targets) {
+            total += target.path.capacity();
+        }
         total += ids.capacity() * sizeof(assets::asset_id);
         total += documents.capacity() * sizeof(moving::replacement) + live.capacity() * sizeof(component_change);
         total += (relocations.capacity() + transfers.capacity()) * sizeof(std::pair<std::string, std::string>);

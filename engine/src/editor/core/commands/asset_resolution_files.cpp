@@ -234,6 +234,7 @@ namespace conjure::editor::resolving {
 
     core::result<void> prepare_files(editor_context &context, plan &work, history &saved) {
         auto &database = *context.asset_database();
+        saved.targets = std::move(work.targets);
         saved.folder = work.folder;
         saved.relocations = work.moves.paths;
         for (const auto &entry : work.moves.entries) {
@@ -319,6 +320,18 @@ namespace conjure::editor::resolving {
             for (const auto &id : saved.ids) {
                 if (context.is_open_scene(id)) {
                     return changed(context.scene_path());
+                }
+            }
+            for (const auto &target : saved.targets) {
+                const auto &database = *context.asset_database();
+                const auto record = database.find(target.id);
+                if (!record || record->status != assets::asset_record_status::OK ||
+                    database.asset_path_of(target.id) != target.path) {
+                    return changed(target.path);
+                }
+                CONJURE_TRY_ASSIGN(const auto stamp, target_stamp(root, target.path));
+                if (stamp != target.stamp) {
+                    return changed(target.path);
                 }
             }
             const auto now = inspect(context, saved.ids, saved.names);

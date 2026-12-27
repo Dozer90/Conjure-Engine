@@ -12,10 +12,16 @@
 #include "conjure/core/json/document.h"
 #include "conjure/engine/project.h"
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/script_class_registry.h"
+    #include "conjure/scripting/script_runtime.h"
+#endif
+
 #include <filesystem>
 #include <format>
 #include <string>
 #include <string_view>
+#include <utility>
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -239,6 +245,82 @@ TEST_SUITE("editor/asset_resolution") {
         CHECK(std::filesystem::exists(paint));
     }
 
+    TEST_CASE("asset.delete - an unknown class vetoes guessing about a list of UUID strings") {
+        resolution_fixture test;
+        (void) test.editor.ok("prefab.create", core::json::object({{"entity", test.sprite}, {"path", "item"}}));
+        const auto file = test.assets / "item.prefab.json";
+        auto saved = core::json::document::parse_file(file);
+        CONJURE_REQUIRE_OK(saved);
+        const auto script = core::json::object({
+          {"class", "Game.Unavailable"}, {"fields", core::json::object({{"values", core::json::array({test.sky})}})}
+        });
+        REQUIRE(saved.value().set_pointer(
+          "/archive/entities/0/components/conjure.scripting.script_component",
+          core::json::object({{"scripts", core::json::array({script})}})
+        ));
+        CONJURE_REQUIRE_OK(saved.value().write_file(file, true));
+        const auto original = editor_test::read_text_file(file);
+        const auto preview = test.editor.ok("asset.delete", test.ask(""));
+        const auto row = preview.root()["referenceRows"][0];
+        CHECK_FALSE(row["reason"].as_string().empty());
+        CHECK_FALSE(test.editor.send("asset.delete", test.ask("clear")).ok);
+        CHECK(editor_test::read_text_file(file) == original);
+        CHECK(test.current() == test.sky);
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("asset.delete - a known script list in a prefab and the live scene leaves ordinary strings alone") {
+        using kind = scripting::script_field_kind;
+        resolution_fixture test;
+        auto &editor = test.editor;
+        auto &classes = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting()).classes_mutable();
+        scripting::script_class_info type = {};
+        type.fullName = "Game.Art";
+        type.hash = scripting::script_name_hash(type.fullName);
+        const auto add = [&](std::string_view name, kind fieldKind) {
+            auto &field = type.fields.emplace_back();
+            field.name = std::string(name);
+            field.hash = scripting::script_name_hash(name);
+            field.kind = fieldKind;
+        };
+        add("label", kind::STRING);
+        add("icons", kind::LIST);
+        type.fields.back().elementKind = kind::ASSET;
+        classes.begin_staging();
+        CONJURE_REQUIRE_OK(classes.stage_class(std::move(type)));
+        classes.commit_staging();
+        const auto fields = core::json::object({
+          {"icons", core::json::array({"", test.sky})}, {"label", test.sky}
+        });
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", test.sprite}, {"className", "Game.Art"}, {"fields", fields}
+        }));
+        (void) editor.ok("prefab.create", core::json::object({{"entity", test.sprite}, {"path", "banner"}}));
+        const auto file = test.assets / "banner.prefab.json";
+        const auto before = editor_test::read_text_file(file);
+        const auto verify = [&](std::string_view expected) {
+            const auto disk = core::json::document::parse_file(file);
+            CONJURE_REQUIRE_OK(disk);
+            const auto saved = disk.value().root().at_pointer(
+              "/archive/entities/0/components/conjure.scripting.script_component/scripts/0/fields"
+            );
+            const auto live = editor.ok("component.get", core::json::object({
+              {"entity", test.sprite}, {"path", "script"}
+            }));
+            for (const auto view : {saved, live.root()["value"]["scripts"][0]["fields"]}) {
+                REQUIRE(view["icons"].size() == 2);
+                CHECK(view["icons"][1].as_string() == expected);
+                CHECK(view["label"].as_string() == test.sky);
+            }
+        };
+        (void) editor.ok("asset.delete", test.confirm(test.ask("clear")));
+        verify("");
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == before);
+        verify(test.sky);
+    }
+#endif
+
     TEST_CASE("asset.delete - removing a texture clears both material slots and preserves neighbouring bytes") {
         resolution_fixture test;
         const std::string original = "{ \"textures\" : { \"normal\":\"" + test.sky +
@@ -262,6 +344,21 @@ TEST_SUITE("editor/asset_resolution") {
         CHECK(test.current() == test.sky);
         CHECK(std::filesystem::exists(test.assets / "box/sky.png"));
         CHECK(editor_test::read_text_file(test.assets / "stone.png.meta") == "outside");
+    }
+
+    TEST_CASE("asset.delete - Redo rechecks the replacement before writing any references") {
+        resolution_fixture test;
+        const auto stone = test.texture("stone.png");
+        (void) test.editor.ok("asset.delete", test.confirm(test.ask("replace", stone)));
+        (void) test.editor.ok("history.undo");
+        const auto file = test.assets / "stone.png";
+        std::filesystem::rename(file, test.assets / "away.png");
+        CHECK_FALSE(test.editor.send("history.redo").ok);
+        CHECK(test.current() == test.sky);
+        CHECK(std::filesystem::exists(test.assets / "box/sky.png"));
+        std::filesystem::rename(test.assets / "away.png", file);
+        (void) test.editor.ok("history.redo");
+        CHECK(test.current() == stone);
     }
 
     TEST_CASE("asset.delete - a new user outside the editor blocks Redo until restored") {
