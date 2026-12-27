@@ -1020,6 +1020,13 @@ namespace conjure::editor::support {
             return project_setting_name(std::move(path));
         }
 
+        // These three keys are one table. Merging one editor's rename with a second editor's pair edit
+        // could lose a new pair or even give it a different meaning. Other extension keys remain independent.
+        [[nodiscard]] bool same_collision_lists(const core::json::value &left, const core::json::value &right) {
+            return left["names"] == right["names"] && left["ignore"] == right["ignore"]
+              && left["retired"] == right["retired"];
+        }
+
         [[nodiscard]] std::string setting_conflict(
           const core::json::value &expected,
           const core::json::value &current,
@@ -1029,6 +1036,10 @@ namespace conjure::editor::support {
         ) {
             if (expected == current || (kept.is_valid() && kept == current)) {
                 return {};
+            }
+            if (path == "extensions/physics_layers" && !same_collision_lists(expected, current)
+              && (patch.contains("names") || patch.contains("ignore") || patch.contains("retired"))) {
+                return "Collision Layers";
             }
             if (!patch.is_object() || !expected.is_object() || !current.is_object()) {
                 return project_setting_name(path);
@@ -1067,6 +1078,10 @@ namespace conjure::editor::support {
                 }
                 const auto live = current[key];
                 const auto child = path.empty() ? std::string(key) : std::format("{}/{}", path, key);
+                if (child == "extensions/physics_layers" && !same_collision_lists(before, after)
+                  && !same_collision_lists(live, before) && !same_collision_lists(live, after)) {
+                    return "Collision Layers";
+                }
                 if (before.is_object() && after.is_object() && live.is_object()) {
                     auto nested = core::json::document::from_value(result.root()[key]);
                     auto conflict = restore_project_keys(before, after, live, written[key], nested, child);
@@ -1178,12 +1193,39 @@ namespace conjure::editor::support {
         return removed.empty() ? "Project settings" : removed;
     }
 
+    core::result<core::file_lock> lock_project_settings(const std::filesystem::path &root) {
+        // Never unlink an existing sibling. The OS releases the lock even on an unclean shutdown.
+        const auto path = root / "project.json.lock";
+        const auto kind = core::vfs::native_kind_of(path);
+        if (kind.has_value() && kind.value() != core::vfs::native_entry_kind::REGULAR_FILE) {
+            return io_error("Cannot lock project.json. The lock path is not a regular file.");
+        }
+        auto lock = core::file_lock::try_acquire(path, core::file_lock_open::CREATE);
+        if (!lock.has_value()) {
+            return io_error(std::format("Cannot lock project.json. {}", lock.get_error().message()));
+        }
+        if (!lock.value().held()) {
+            return io_error("Another editor is saving project.json. Try again.");
+        }
+        return lock;
+    }
+
     core::result<project_settings_file> read_project_settings(
       const engine::project &project,
       const core::json::value &patch,
       bool replace,
       bool replay
     ) {
+        project_settings_file file = {};
+        if (!replay) {
+            auto lock = lock_project_settings(project.root_directory());
+            if (!lock.has_value()) {
+                return io_error(std::format(
+                  "{} '{}' was not saved.", lock.get_error().message(), first_project_setting(patch)
+                ));
+            }
+            file.lock = std::move(lock).value();
+        }
         const auto kind = core::vfs::native_kind_of(project.file_path());
         core::vfs::native_file_system files(project.root_directory(), true);
         if (!kind.has_value() || kind.value() != core::vfs::native_entry_kind::REGULAR_FILE) {
@@ -1197,7 +1239,6 @@ namespace conjure::editor::support {
               "project.json could not be read. '{}' was not saved.", first_project_setting(patch)
             ));
         }
-        project_settings_file file = {};
         file.text.assign(reinterpret_cast<const char *>(bytes.value().data()), bytes.value().size());
         const auto raw = core::json::document::parse(file.text);
         auto onDisk = engine::project::parse(
@@ -1211,7 +1252,7 @@ namespace conjure::editor::support {
         }
         file.settings = project_settings_for_write(onDisk.value(), raw.value().root());
         if (!replay) {
-            const auto opened = project_settings_for_comparison(project, {});
+            auto opened = project_settings_for_comparison(project, {});
             const auto normalized = project_settings_for_comparison(onDisk.value(), {});
             const auto reading = project_settings_for_comparison(onDisk.value(), raw.value().root());
             // A full save has no patch. A replacement must also account for raw members which the
@@ -1235,6 +1276,14 @@ namespace conjure::editor::support {
                 }
             }
             if (!replace) {
+                // Group edits keep the raw members of every retained row, including abbreviated defaults.
+                // Compare the whole list with the copy opened by this editor before replacing it.
+                if (patch["audio"].contains("groups")) {
+                    if (project.description().sourceGroups != onDisk.value().description().sourceGroups) {
+                        return project_write_refused("Sound Groups");
+                    }
+                    (void)opened.set_pointer("/audio/groups", reading.root()["audio"]["groups"]);
+                }
                 const auto conflict = setting_conflict(opened.root(), reading.root(), patch);
                 if (!conflict.empty()) {
                     return project_write_refused(conflict);

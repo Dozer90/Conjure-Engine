@@ -824,6 +824,8 @@ namespace conjure::editor {
                 applied.push_back(index);
             }
         }
+        // A failed write may still own the sibling lock. The compensating history step takes its own.
+        step.projectLock.release();
         if (failure.cause.has_value() && step.applied) {
             // Halfway: back to where the step began, the newest change first. What cannot be taken back stays.
             failure.unchanged = failure.unchanged && !applied.empty() && opposites.size() == requests.size();

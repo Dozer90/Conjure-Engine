@@ -5467,6 +5467,15 @@ namespace conjure::editor::support {
           std::span<const command_inverse> independent,
           const core::json::value &opposite
         ) {
+            // Keep history's comparison and the resulting write under one lock. ui.create also guards
+            // project.json, as a sibling of the document it creates.
+            if (edit && context.project() != nullptr) {
+                const auto file = context.project()->file_path();
+                if (edit->native == file || std::ranges::find(edit->together, file, &asset_edit::native)
+                  != edit->together.end()) {
+                    CONJURE_TRY_ASSIGN(step.projectLock, lock_project_settings(context.project()->root_directory()));
+                }
+            }
             if (!edit || edit->relocation) {
                 // asset.move checks the whole selection before touching a single name.
                 return true;
@@ -5646,6 +5655,7 @@ namespace conjure::editor::support {
       std::span<const command_inverse> independent,
       const core::json::value &opposite
     ) {
+        projectLock.release();
         outsideSettings = false;
         auto checked = prepare_history_request(*this, context, edit, undo, request, independent, opposite);
         if (checked.has_value() || !applied || !edit || !independent.empty()) {
@@ -5666,6 +5676,7 @@ namespace conjure::editor::support {
     }
 
     void history_step::complete(editor_context &context, const std::shared_ptr<asset_edit> &edit, bool undo) {
+        projectLock.release();
         applied = true;
         if (!edit) {
             return;

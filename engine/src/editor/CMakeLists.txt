@@ -135,6 +135,8 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/persist_list.cpp
     core/picker.cpp
     core/play_controller.cpp
+    core/project_lists.cpp
+    core/project_lists.h
     core/play_edit_log.cpp
     core/project_trust.cpp
     core/property_help.cpp

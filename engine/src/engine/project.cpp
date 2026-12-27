@@ -958,6 +958,9 @@ core::result<project> project::parse(
     CONJURE_TRY(read_physics(root, description));
     CONJURE_TRY(read_rendering(root, description, warnings));
     CONJURE_TRY(read_audio(root, description.audio));
+    if (root["audio"]["groups"].is_array()) {
+        description.sourceGroups = core::json::document::from_value(root["audio"]["groups"]);
+    }
     CONJURE_TRY(read_assets(root, description));
     CONJURE_TRY(read_scripting(root, description.scripting));
     CONJURE_TRY(read_ui(root, description.ui));

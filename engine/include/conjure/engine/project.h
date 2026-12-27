@@ -130,6 +130,8 @@ namespace conjure::engine {
         scripting_settings scripting = {};
         ui_project_settings ui = {};                // the "ui" section: registry, default_font, text
         std::vector<std::string> layers = {};       // scene layer names, index order (at most 32)
+        // Keep abbreviated values and private group members for lossless editing in Project Settings.
+        core::json::document sourceGroups = core::json::document::array();
         core::json::document physicsSection = core::json::document::object();   // the raw "physics" object (R53)
         // The raw "rendering" object as the file has it: "defaults" (read by the renderer subsystem and checked by
         // the export, never by parse()) and every key the engine does not read survive to_json(). parse() and

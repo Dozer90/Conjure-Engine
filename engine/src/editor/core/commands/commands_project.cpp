@@ -3,6 +3,7 @@
 #include "editor/core/commands/starting_objects.h"
 #include "editor/core/component_access.h"
 #include "editor/core/export_note.h"
+#include "editor/core/project_lists.h"
 #include "editor/core/script_move.h"
 
 #include "conjure/editor/log_category.h"
@@ -28,6 +29,7 @@
 #include "conjure/engine/project.h"
 #include "conjure/engine/project_scripts.h"
 #include "conjure/scene/scene.h"
+#include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_serializer.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
@@ -260,6 +262,11 @@ namespace conjure::editor::support {
             core::result<engine::project> project = engine::project::parse(description.to_string(), root);
             if (!project.has_value()) {
                 return wrap(project.get_error());
+            }
+            CONJURE_TRY_ASSIGN(const auto lock, lock_project_settings(root));
+            const auto current = core::vfs::native_kind_of(root / "project.json");
+            if (current.has_value() || current.get_error().generic_code() != core::error_code::NOT_FOUND) {
+                return invalid_args("The destination of project.json is no longer free.");
             }
             if (choice.is_valid()) {
                 core::vfs::native_file_system files(assetsRoot);
@@ -856,6 +863,20 @@ namespace conjure::editor::support {
                 // The in-memory copy and the exact file should agree, including any original path spellings.
                 parsed = std::move(fromText);
             }
+            const auto &before = project->description();
+            const auto &after = parsed.value().description();
+            const bool objectNamesChanged = before.layers != after.layers;
+            const bool listsChanged = objectNamesChanged || before.audio.groups != after.audio.groups
+              || before.extensions.root()["physics_layers"] != after.extensions.root()["physics_layers"];
+            if (listsChanged && !invocation.takingBack) {
+                if (!context.play().is_editing()) {
+                    return core::make_error(
+                      protocol_error_code::WRONG_PLAY_STATE,
+                      "Stop Play before changing Object Layers, Collision Layers, or Sound Groups."
+                    );
+                }
+                CONJURE_TRY(project_lists::read(after));
+            }
             // Refused now, under the row that was edited, instead of at the next opening, when only an edit of the file
             // mends it. Never a replace: an undo or a batch rollback must be able to put back what was there.
             if (!replace) {
@@ -885,6 +906,15 @@ namespace conjure::editor::support {
                 return io_error(std::format(
                   "Cannot write project.json. '{}' was not saved. {}", label, saved.get_error().message()
                 ));
+            }
+            if (objectNamesChanged) {
+                auto &table = context.scene_manager().layers();
+                const auto &names = project->description().layers;
+                for (u8 slot = 0; slot < scene::layer_table::LAYER_COUNT; ++slot) {
+                    const auto id = slot < names.size() && !names[slot].empty()
+                      ? core::string_id::intern(names[slot]) : core::string_id::null();
+                    table.set_name(slot, id);
+                }
             }
             warn_about_unknown_startup_scene(context, previousStartupScene);
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
@@ -1210,6 +1240,8 @@ namespace conjure::editor::support {
                   )
                 );
             }
+            // A move can also rewrite the assembly path in project.json, including on the way back.
+            CONJURE_TRY_ASSIGN(const auto lock, lock_project_settings(project.root));
             if (const core::json::value back = invocation.args["back"]; back.is_object()) {
                 return move_scripts_back(invocation, project, back);
             }

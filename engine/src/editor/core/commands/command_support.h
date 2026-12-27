@@ -10,6 +10,7 @@
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_types.h"
+#include "conjure/core/file_lock.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/math.h"
@@ -604,10 +605,16 @@ namespace conjure::editor::support {
     [[nodiscard]] undo_entry take_blocked_restores(undo_entry &entry);
 
     /// <summary>
+    /// One exclusive owner from the first project.json read to the atomic replacement, including history checks.
+    /// </summary>
+    [[nodiscard]] core::result<core::file_lock> lock_project_settings(const std::filesystem::path &root);
+
+    /// <summary>
     /// Records progress through one undo, redo or rollback so a read failure before the first change
     /// can be retried. A later failure skips just that file.
     /// </summary>
     struct history_step {
+        core::file_lock projectLock = {};
         bool applied = false;
         bool outsideSettings = false;
         bool modelGone = false;
@@ -709,6 +716,7 @@ namespace conjure::editor::support {
     /// The verified disk contents to edit, and the request that restores them on undo.
     /// </summary>
     struct project_settings_file {
+        core::file_lock lock = {};
         core::json::document settings = {};
         engine::project loaded = {};
         core::json::document inverse = {};
