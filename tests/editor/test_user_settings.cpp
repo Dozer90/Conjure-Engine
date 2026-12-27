@@ -426,6 +426,25 @@ TEST_SUITE("editor/user_settings") {
         CHECK(logs.count(core::log_level::WARN) == 0);
     }
 
+    TEST_CASE("user settings - a bad Inspector default falls back independently of the other form") {
+        const auto rotation = parse_user_settings(
+          R"({"activeTheme":"Dusk","rotationForm":"quaternion","colourForm":"xyz"})"
+        );
+        CONJURE_REQUIRE_OK(rotation);
+        CHECK(rotation.value().rotationForm == "quaternion");
+        CHECK(rotation.value().colourForm == "rgba");
+        const auto colour = parse_user_settings(
+          R"({"activeTheme":"Dusk","rotationForm":"hsva","colourForm":"rgba255"})"
+        );
+        CONJURE_REQUIRE_OK(colour);
+        CHECK(colour.value().colourForm == "rgba255");
+        CHECK(colour.value().rotationForm == "angles");
+        const auto missing = parse_user_settings(R"({"activeTheme":"Dusk"})");
+        CONJURE_REQUIRE_OK(missing);
+        CHECK(missing.value().colourForm == "rgba");
+        CHECK(missing.value().rotationForm == "angles");
+    }
+
     TEST_CASE("user settings - #430 valueForms keeps its good entries, set_value_form forgets one for an empty form") {
         testing::log_capture logs = {};
         const std::string text = std::format(

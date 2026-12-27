@@ -4733,6 +4733,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
                     CHECK(text == "Attach Script...");
                 } else if (key == "Create prefab...") {
                     CHECK(text == "Create Prefab...");
+                } else if (key == "Default Inspector Mode") {
+                    CHECK(text == "Default Inspector Mode");
                 } else if (key == "ai_session") {
                     CHECK(text == "AI Session");
                 } else {
@@ -9764,6 +9766,29 @@ TEST_SUITE("editor/ui/editor_workspace") {
             CHECK(editor.context().user_settings().boxSelection == style);
             CHECK(load_user_settings(editor.user_config_directory()).settings.boxSelection == style);
         }
+    }
+
+    TEST_CASE("editor_workspace - Default Inspector Mode saves Rotation and Colour independently") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        const auto &settings = editor.context().user_settings();
+        CHECK(settings.rotationForm == "angles");
+        CHECK(settings.colourForm == "rgba");
+        click_menu(editor, workspace, scope, "Edit", "Preferences > Default Inspector Mode > Rotation > quaternion");
+        CHECK(settings.rotationForm == "quaternion");
+        CHECK(settings.colourForm == "rgba");
+        click_menu(editor, workspace, scope, "Edit", "Preferences > Default Inspector Mode > Colour > hsva");
+        CHECK(settings.rotationForm == "quaternion");
+        CHECK(settings.colourForm == "hsva");
+        const auto saved = load_user_settings(editor.user_config_directory());
+        REQUIRE(saved.state == user_settings_state::LOADED);
+        CHECK(saved.settings.rotationForm == "quaternion");
+        CHECK(saved.settings.colourForm == "hsva");
+        CHECK(saved.settings.valueForms.empty());
     }
 
     TEST_CASE("editor_workspace - Edit > Preferences > Code ligatures switches the setting and saves it") {

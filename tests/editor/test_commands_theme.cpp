@@ -689,6 +689,55 @@ TEST_SUITE("editor/commands_theme") {
         CHECK(std::filesystem::is_directory(settings));
     }
 
+    TEST_CASE("editor.preferences.set - changing one Inspector default preserves another editor's choices") {
+        editor_test::headless_editor editor = {};
+        const auto get = [&] { return editor.ok("editor.preferences.get"); };
+        CHECK(get().root()["rotationForm"].as_string() == "angles");
+        CHECK(get().root()["colourForm"].as_string() == "rgba");
+        const auto &config = editor.context().user_config_directory();
+        CONJURE_REQUIRE_OK(update_user_settings(config, [](editor_user_settings &settings) {
+            settings.rotationForm = "quaternion";
+            set_value_form(settings, "theme.colour", "integer");
+        }));
+        const usize steps = editor.context().undo().size();
+        const u64 revision = editor.context().revision();
+        for (const std::string_view form : {"rgba255", "hsva", "hex", "integer", "rgba"}) {
+            CAPTURE(form);
+            const auto result = editor.ok("editor.preferences.set", core::json::object({{"colourForm", form}}));
+            CHECK(result.root()["persisted"].as_bool(false));
+            CHECK(get().root()["colourForm"].as_string() == form);
+            const auto stored = settings_file(editor);
+            REQUIRE(stored.has_value());
+            CHECK(stored->colourForm == form);
+            CHECK(stored->rotationForm == "quaternion");
+            const auto themeForm = stored->valueForms.find("theme.colour");
+            REQUIRE(themeForm != stored->valueForms.end());
+            CHECK(themeForm->second == "integer");
+        }
+        const auto bad = core::json::object({{"colourForm", "hsva"}, {"rotationForm", "hex"}});
+        CHECK(editor.fail("editor.preferences.set", bad) == protocol_error_code::INVALID_ARGS);
+        CHECK(get().root()["colourForm"].as_string() == "rgba");
+        CHECK(editor.fail("editor.preferences.set", core::json::object({{"colourForm", "angles"}})) ==
+              protocol_error_code::INVALID_ARGS);
+        CHECK(editor.context().undo().size() == steps);
+        CHECK(editor.context().revision() == revision);
+    }
+
+    TEST_CASE("editor.preferences.set - both Inspector defaults stay live after one failed save") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor.context().user_config_directory() / USER_SETTINGS_FILE_NAME;
+        std::error_code error = {};
+        REQUIRE(std::filesystem::create_directories(file, error));
+        const auto args = core::json::object({{"rotationForm", "quaternion"}, {"colourForm", "hex"}});
+        const auto result = editor.ok("editor.preferences.set", args);
+        CHECK_FALSE(result.root()["persisted"].as_bool(true));
+        const auto live = editor.ok("editor.preferences.get");
+        CHECK(live.root()["rotationForm"].as_string() == "quaternion");
+        CHECK(live.root()["colourForm"].as_string() == "hex");
+        CHECK(warnings_about(editor, "the default Inspector mode could not be saved") == 1);
+        CHECK(std::filesystem::is_directory(file));
+    }
+
     TEST_CASE("editor.preferences.set - chooses what a box selects, and leaves what is not given (#381)") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("editor.preferences.set", ligatures(false));
