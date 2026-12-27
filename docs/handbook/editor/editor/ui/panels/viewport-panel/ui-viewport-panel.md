@@ -78,6 +78,7 @@ class CONJURE_API viewport_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mGridLines</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mHulls</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../viewport-panel.html">convex_<wbr>hull_<wbr>cache</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mItems</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../viewport-panel.html">scene_<wbr>view_<wbr>items</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Light<wbr>Handles</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../viewport-panel.html">light_<wbr>handles</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMenuAnchor</code></td><td><code class="signature"><a href="../../../kit/layout/kit-rect.html">kit::rect</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMenuMoment</code></td><td><code class="signature"><a href="../../../protocol/protocol-message/scene-moment.html">scene_moment</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMenuOpen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -305,6 +306,13 @@ class CONJURE_API viewport_panel final : public editor_panel
 <div class="function-declaration" id="function-draw-grid-1"><pre><code><span class="k">void</span> draw_grid(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;picture);</code></pre></div>
+
+#### `draw_light_handles` {#function-draw-light-handles}
+
+<div class="function-declaration" id="function-draw-light-handles-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> draw_light_handles(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;picture,
+    <span class="k">bool</span> canPress);</code></pre></div>
 
 #### `draw_object_shapes` {#function-draw-object-shapes}
 

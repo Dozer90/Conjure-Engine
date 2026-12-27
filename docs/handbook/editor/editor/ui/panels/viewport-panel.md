@@ -60,6 +60,12 @@ class scene_view_items;
 struct box_drag;
 ```
 
+### `ui::light_handles` {#symbol-ui-light-handles}
+
+```cpp
+class light_handles;
+```
+
 ### `ui::scene_navigation` {#symbol-ui-scene-navigation}
 
 ```cpp

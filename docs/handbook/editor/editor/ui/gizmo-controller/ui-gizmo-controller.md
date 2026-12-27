@@ -133,6 +133,12 @@ class CONJURE_API gizmo_controller
 
 <p>The tool chosen; the one an open drag uses is <code><a href="#function-active-operation-1">active_operation</a>()</code>.</p>
 
+#### `pivot_position` {#function-pivot-position}
+
+<div class="function-declaration" id="function-pivot-position-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a>&gt; pivot_position() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>World centre of the handles, including the shared pivot of a multiple selection. Other Scene tools leave the gizmo&#x27;s centre clear even when their own object is away from that pivot.</p>
+
 #### `set_operation` {#function-set-operation}
 
 <div class="function-declaration" id="function-set-operation-1"><pre><code><span class="k">void</span> set_operation(

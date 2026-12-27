@@ -119,6 +119,14 @@ class CONJURE_API undo_stack
 
 <p>Removes the entry a failed undo or redo just popped (the one at the cursor for a failed undo, the one below it for a failed redo). False when there is no such entry.</p>
 
+#### `discard_restored_step` {#function-discard-restored-step}
+
+<div class="function-declaration" id="function-discard-restored-step-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> discard_restored_step(
+    <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId,
+    <a href="../../../engine/core/types.html#symbol-u64">u64</a> coalesceKey);</code></pre></div>
+
+<p>After a drag restored its original number, forget the client&#x27;s sole staged <code>component.set</code> pair only if its session key and both directions match. The transaction stays open. Ending it empty keeps the cursor, the redo tail, and both history budgets untouched.</p>
+
 #### `disk_size` {#function-disk-size}
 
 <div class="function-declaration" id="function-disk-size-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u64">u64</a> disk_size() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
