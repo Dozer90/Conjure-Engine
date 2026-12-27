@@ -199,7 +199,7 @@ TEST_SUITE("editor/undo_payload_store") {
         CHECK_FALSE(std::filesystem::exists(kept));
     }
 
-    TEST_CASE("undo_payload_store - restoring a folder notes its slot before the command ends") {
+    TEST_CASE("undo_payload_store - a folder notes its slot both ways until the command ends") {
         const testing::temp_directory project("folder_restore");
         const testing::temp_directory outside("unrelated");
         undo_payload_store store(project.path());
@@ -208,6 +208,9 @@ TEST_SUITE("editor/undo_payload_store") {
         {
             const undo_move_scope scope(store);
             CONJURE_REQUIRE_OK(store.move_folder(*payload, "assets/box", 4, false));
+            const auto taken = undo_files(project.path());
+            REQUIRE(taken.size() == 1);
+            CHECK(text_of(taken.front().parent_path() / "moving.txt").find(payload->name()) != std::string::npos);
         }
         const auto files = undo_files(project.path());
         REQUIRE(files.size() == 1);

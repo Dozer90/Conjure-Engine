@@ -728,6 +728,7 @@ public sealed class SwitchQueryProbe : ScriptBehaviour
     public int Ordinary;
     public int Together;
     public int Active;
+    public int Kept;
     public int Full;
     public int Missing;
     public int ReadOnly;
@@ -750,6 +751,10 @@ public sealed class SwitchQueryProbe : ScriptBehaviour
             {
                 ReadOnly = !chunk.IsWritable(0) && chunk.IsWritable(1) ? 1 : 0;
             }
+        }
+        using (ComponentQuery kept = ComponentQuery.Begin<Score>(QueryExclude.NothingSwitchedOff.And<TestVelocity>()))
+        {
+            Kept = kept.EntityCount;
         }
         QueryExclude full = QueryExclude.NothingSwitchedOff;
         for (int i = 0; i < QueryExclude.MaxCount; ++i)

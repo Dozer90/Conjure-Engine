@@ -1481,6 +1481,7 @@ TEST_SUITE("scripting/dod_query") {
         CHECK(fixture.field_i64(probe, "Ordinary") == 1);
         CHECK(fixture.field_i64(probe, "Together") == 3);
         CHECK(fixture.field_i64(probe, "Active") == 2);
+        CHECK(fixture.field_i64(probe, "Kept") == 3);
         CHECK(fixture.field_i64(probe, "Full") == 3);
         CHECK(fixture.field_i64(probe, "Missing") == 1);
         CHECK(fixture.field_i64(probe, "ReadOnly") == 1);
