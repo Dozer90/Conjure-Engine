@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `4b0f91d845587944`
+- schemaHash: `528234561204b10a`
 - commands: 137
 
 ## `asset.create_folder`

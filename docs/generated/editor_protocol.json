@@ -3,6 +3,7 @@
     "commands": [
         {
             "name": "asset.create_folder",
+            "title": "Create Folder",
             "summary": "Creates a directory under assets://.",
             "flags": [
                 "mutates",
@@ -35,6 +36,7 @@
         },
         {
             "name": "asset.create_material",
+            "title": "Create Material",
             "summary": "Writes and imports a .cmat from factors and textures, or copies a model material beside its source. Supply one of baseColor and baseColourFactor (RGB or RGBA). baseColorNames lists both spellings.",
             "flags": [
                 "mutates",
@@ -153,6 +155,7 @@
         },
         {
             "name": "asset.delete",
+            "title": "Delete Asset",
             "summary": "Pass one asset, or a non-empty assets array of distinct primary assets for a single atomic delete. For a missing source, removes its record and remaining .meta, or its record alone when another asset has its path now. If scenes or prefabs reference it, requires force and reports missingSource, path, count and up to 20 paths in references on refusal. Deletes an asset (source, .meta and cooked blobs) or an empty folder; undo restores it with the same uuid. The file behind the open scene is refused unless closeOpenScene is true, which also closes the scene (unsaved changes are dropped and the undo history cleared; undoing the delete restores the file without reopening it). When that file is missing, the open scene is the only copy: scene.save writes it back, and undoing the delete restores the record alone. Deleting the project's startup scene succeeds and emits warning {code: \"STARTUP_SCENE_DELETED\"}. previous is what an import's undo passes: the .meta (metaBase64) and the record (registered) that were there before the file came, which are left as they were. keepFiles is history's too: the undo files that get the deleted files.",
             "flags": [
                 "mutates",
@@ -203,6 +206,7 @@
         },
         {
             "name": "asset.delete_folder",
+            "title": "Delete Folder",
             "summary": "Move one folder below assets:// into Undo, including loose files, sidecars and empty folders. Links move without their targets. dryRun lists assets, counts with and without .meta, uses, Missing Scripts, bytes and whether removal would be permanent. Send expected from that preview to refuse a changed listing or uses. Used files require force. Permanent deletion also requires allowUnrecorded. Close the open scene and apply or revert changes in Properties for files inside the folder first. Cannot run in a batch.",
             "flags": [
                 "mutates",
@@ -239,6 +243,7 @@
         },
         {
             "name": "asset.import",
+            "title": "Import Asset",
             "summary": "Imports a source file (copied under assets:// when outside) and cooks it; options merge into the .meta settings. A null value removes a key, including an unknown key present in the .meta. For described settings, other unknown keys and invalid values are refused by name. expectedUuid and expectedImporter guard an in-place edit against a changed target. source is an asset path or a file on disk; a relative one that is no asset is looked up under the project root. A file that comes back for an asset whose source is missing is that asset again, with its uuid. importer names the importer to use instead of the one chosen by extension (a .glb as \"conjure.physics.collision_mesh_importer\"); switching resets the settings to that importer's defaults. A copy onto a file that is already there is refused unless overwrite is true (result.replaced); a copy whose import fails leaves the destination as it was. With keepUnclaimed, a copied file no importer reads is kept as a record with no importer (status NO_IMPORTER) instead of being refused: the caller gets a file no importer reads (a glTF's .bin, a text file); in place, such a file is registered with no importer, and left so when its record already names none. A name with '#' is refused: it separates a sub-asset's name. Undo removes a copied file (a .meta that was there without its file is put back), or writes back the file it replaced. Assigning or changing an importer or its settings in place records undo only if the .meta changes. Undo and redo use the current source and sub-asset ids. The saved importer and settings overwrite changes made outside the editor. Refreshes the asset and changed sub-assets, retrying failed loads. Switching importers can change the slot's type. A copied glTF model also creates a sibling prefab when the name is free. Importing in place can renew an unchanged generated sibling. A skipped prefab leaves the model imported.",
             "flags": [
                 "mutates",
@@ -286,6 +291,7 @@
         },
         {
             "name": "asset.importers",
+            "title": "List Importers",
             "summary": "Registered importers, their extensions, defaults and ordered settings with labels, help and limits.",
             "flags": [
                 "requires_project",
@@ -309,6 +315,7 @@
         },
         {
             "name": "asset.info",
+            "title": "Get Asset Details",
             "summary": "One asset's record, dependencies, sub-assets, settings, sourceSize in bytes, sourceWriteTime, lastFailure and warnings. The facts describe the last cooked file when a worker can read it.",
             "flags": [
                 "requires_project",
@@ -333,6 +340,7 @@
         },
         {
             "name": "asset.list",
+            "title": "List Assets",
             "summary": "Every asset record, optionally filtered by path substring and type name.",
             "flags": [
                 "requires_project",
@@ -367,6 +375,7 @@
         },
         {
             "name": "asset.reimport",
+            "title": "Reimport Asset",
             "summary": "Cooks the asset again. Refreshes it and changed sub-assets, retrying failed loads. The importer argument assigns a registered importer first. A switch keeps the uuid, resets the settings to the new importer's defaults and can change the slot's type. If the switch changes the .meta, undo and redo keep current sub-asset ids but restore the saved importer and settings, overwriting external changes to those settings. They cook the current source when an importer is assigned. A sub-asset shares its primary's importer. Reimport renews a model's unchanged generated sibling prefab. An unchanged reimport records nothing.",
             "flags": [
                 "mutates",
@@ -395,6 +404,7 @@
         },
         {
             "name": "asset.restore",
+            "title": "Restore Asset",
             "summary": "History alone may restore a deleted group via deleted or a missing record via missingUuid and missingBase64, and name undo files: contentFile in place of contentBase64, and keepFile for the file that is replaced, or replaces when that one need not be kept. Without either, a file that history brings back replaces nothing. Other requests require contentBase64 or metaBase64 or both. Metadata alone restores only the .meta of a registered asset with the same uuid. It keeps current sub-asset ids and restores old paths only if their ids are unused in this .meta. It overwrites external changes to the importer and settings and imports the current source unless the saved importer is empty. A failed metadata restore reports unchanged when it preserved the previous settings. With content, replaces the source and optionally its .meta. A failed import restores previous files or keeps a new file marked failed for another attempt. Undo restores the replaced bytes or deletes a new asset. Refreshes it and changed sub-assets, retrying failed loads. Restoring a different importer can change the slot's type.",
             "flags": [
                 "mutates",
@@ -463,6 +473,7 @@
         },
         {
             "name": "asset.set",
+            "title": "Change Asset Value",
             "summary": "Sets a member of a JSON asset (.cmat, .scene.json, .prefab.json) by property path, written as component paths are (\"textures.albedo\", \"baseColourFactor[1]\"), and reimports it; a value the import refuses leaves the file as it was. For materials baseColorNames lists baseColor and baseColourFactor (RGBA). A literal baseColor member takes precedence. With materialEdit, name a material by UUID and supply its asset path and the source and sidecar stamps (byte count, colon, 16 lowercase hex digits of FNV-1a 64). Only the specified material value changes. A missing member is inserted and returns null as previous.",
             "flags": [
                 "mutates",
@@ -521,6 +532,7 @@
         },
         {
             "name": "asset.unload_unused",
+            "title": "Unload Unused Assets",
             "summary": "Unloads unused assets and returns the number unloaded. Keeps pinned assets, assets held by handles and assets referenced by the edit scene. Stop Play and finish importing first.",
             "flags": [
                 "requires_project",
@@ -545,6 +557,7 @@
         },
         {
             "name": "component.add",
+            "title": "Add Component",
             "summary": "Adds a component (by registered name or alias) with an optional initial value. Without one (absent or null) the component has its defaults, except render_settings, which starts as the scene-level rendering settings in effect (all four groups) with priority 0, and post_process, which starts with the post-process and SSAO groups in effect; every override flag is false, so adding either never changes the picture. entity.create and entity.create_many seed the same way. Seeding happens only while the engine has published its rendering defaults (otherwise both have their type's defaults too).",
             "flags": [
                 "mutates",
@@ -624,6 +637,7 @@
         },
         {
             "name": "component.expect",
+            "title": "Check Component Value",
             "summary": "Reads like component.get. Fails with INVALID_ARGS and details.actual and details.expected on a mismatch. Numbers compare at the field's precision with an optional absolute tolerance (default 0).",
             "flags": [
                 "requires_scene",
@@ -679,6 +693,7 @@
         },
         {
             "name": "component.get",
+            "title": "Get Component",
             "summary": "Reads a property (or a whole component) by reflection path. For fields of loaded scripts, scriptKind uses the names from script.list and elementKind describes a list's items. kind stays the reflection kind.",
             "flags": [
                 "requires_scene",
@@ -728,6 +743,7 @@
         },
         {
             "name": "component.list",
+            "title": "List Components",
             "summary": "The editable component types an entity carries.",
             "flags": [
                 "requires_scene",
@@ -763,6 +779,7 @@
         },
         {
             "name": "component.remove",
+            "title": "Remove Component",
             "summary": "Removes a component (undo restores its value).",
             "flags": [
                 "mutates",
@@ -803,6 +820,7 @@
         },
         {
             "name": "component.set",
+            "title": "Change Component Value",
             "summary": "Sets a property by reflection path (\"transform.position.x\"); a bare type name replaces the whole component.",
             "flags": [
                 "mutates",
@@ -878,6 +896,7 @@
         },
         {
             "name": "component.set_enabled",
+            "title": "Turn Component On or Off",
             "summary": "Changes one component's own switch. For scripts, supply the zero-based entry index in script.",
             "flags": [
                 "mutates",
@@ -928,6 +947,7 @@
         },
         {
             "name": "component.set_many",
+            "title": "Change Component Values",
             "summary": "Sets several properties at once as one undo entry (all or nothing).",
             "flags": [
                 "mutates",
@@ -983,6 +1003,7 @@
         },
         {
             "name": "console.clear",
+            "title": "Clear Console",
             "summary": "Empties the console ring.",
             "flags": [],
             "owner": "editor",
@@ -1000,6 +1021,7 @@
         },
         {
             "name": "console.read",
+            "title": "Read Console",
             "summary": "Log lines after a sequence number, filtered by level and category: {seq, frame, timeMs, level, category, message} each, timeMs the moment the line was logged in milliseconds since the Unix epoch (UTC).",
             "flags": [
                 "read_only"
@@ -1046,6 +1068,7 @@
         },
         {
             "name": "editor.batch",
+            "title": "Run Commands in One Step",
             "summary": "Runs several commands as one undo entry; atomic batches roll back on the first failure.",
             "flags": [
                 "mutates",
@@ -1102,6 +1125,7 @@
         },
         {
             "name": "editor.begin_transaction",
+            "title": "Begin Transaction",
             "summary": "Opens an undo transaction for the client; mutating commands until end_transaction form one entry.",
             "flags": [
                 "not_in_batch"
@@ -1126,6 +1150,7 @@
         },
         {
             "name": "editor.end_transaction",
+            "title": "End Transaction",
             "summary": "Closes the client's undo transaction.",
             "flags": [
                 "not_in_batch"
@@ -1145,6 +1170,7 @@
         },
         {
             "name": "editor.exec_file",
+            "title": "Run Command File",
             "summary": "Runs a command file (JSON array or NDJSON; a relative path is relative to the project root) and answers with the execution summary.",
             "flags": [
                 "async",
@@ -1188,6 +1214,7 @@
         },
         {
             "name": "editor.layout.reset",
+            "title": "Reset Layout",
             "summary": "Rebuilds the default docked workspace layout, replacing the project's saved one (PROJECT_NOT_OPEN on the start screen, NOT_AVAILABLE without a workspace UI, e.g. headless).",
             "flags": [
                 "requires_project"
@@ -1202,6 +1229,7 @@
         },
         {
             "name": "editor.preferences.get",
+            "title": "Get Preferences",
             "summary": "The user's editor preferences as this editor holds them: the chosen theme, the UI scale, the code ligatures switch, what a box in the Scene view selects, the limits of the undo history and the question before a change that cannot be undone.",
             "flags": [],
             "owner": "editor",
@@ -1250,6 +1278,7 @@
         },
         {
             "name": "editor.preferences.set",
+            "title": "Change Preferences",
             "summary": "Changes the preferences given, at least one, and saves them in the user settings: codeLigatures switches the code font's ligatures (Edit > Preferences > Code ligatures), boxSelection chooses what a box in the Scene view selects (Edit > Preferences > Box selection), undoSteps and undoSizeMib limit the undo history, and lowering one drops the oldest undo steps at once; warnUnrecorded switches the question the editor window asks before a change of its own that is too large to undo (off, such a change runs at once and clears the undo history, but one that deletes still asks). In memory only without a user configuration folder, or when the file cannot be written (one warning). Works headless too. Per-user UI state, not undoable.",
             "flags": [],
             "owner": "editor",
@@ -1328,6 +1357,7 @@
         },
         {
             "name": "editor.quit",
+            "title": "Quit Editor",
             "summary": "Stops the editor process after the current frame, saving the scene first when asked (a play session is stopped before the save, so the edited scene is written, not the playing one). A scene with unsaved changes is refused unless saveChanges or discard is true; saveChanges on a scene without a file is refused (scene.save_as first). Unapplied import settings require discard: true even with saveChanges.",
             "flags": [
                 "not_in_batch"
@@ -1359,6 +1389,7 @@
         },
         {
             "name": "editor.schema",
+            "title": "Get Command List",
             "summary": "The whole command catalogue with argument and result schemas, or one command's descriptor.",
             "flags": [
                 "read_only"
@@ -1379,6 +1410,7 @@
         },
         {
             "name": "editor.state",
+            "title": "Get Editor State",
             "summary": "Project, scene, play state, revision, selection, transport, script host, and the count of attached scripts without a working .NET host or class.",
             "flags": [
                 "read_only"
@@ -1402,6 +1434,7 @@
         },
         {
             "name": "editor.theme.delete",
+            "title": "Delete Theme",
             "summary": "Deletes a user theme's file (built-in themes are read-only); deleting the chosen theme chooses Midnight and theme.changed follows.",
             "flags": [],
             "owner": "editor",
@@ -1435,6 +1468,7 @@
         },
         {
             "name": "editor.theme.get",
+            "title": "Get Theme",
             "summary": "One theme as a theme document with its problems, or without a name the active theme as the editor shows it. theme is null for a user file that is not a theme document.",
             "flags": [],
             "owner": "editor",
@@ -1504,6 +1538,7 @@
         },
         {
             "name": "editor.theme.list",
+            "title": "List Themes",
             "summary": "Every theme: the built-ins (read-only) and the user themes of <user config>/themes, each valid or listed with its problems, and the active and requested theme names.",
             "flags": [],
             "owner": "editor",
@@ -1576,6 +1611,7 @@
         },
         {
             "name": "editor.theme.save",
+            "title": "Save Theme",
             "summary": "Validates a theme document and writes it as a user theme to <user config>/themes (atomically; a theme of the same name keeps its file, a file that names no theme is never replaced); theme.changed follows when it is the active theme. Built-in names are refused (read-only: save a copy under another name); NOT_AVAILABLE without a user configuration folder.",
             "flags": [],
             "owner": "editor",
@@ -1615,6 +1651,7 @@
         },
         {
             "name": "editor.theme.set",
+            "title": "Change Theme",
             "summary": "Chooses the active theme and saves the choice in the user settings (in memory only without a user configuration folder); theme.changed follows when the active theme changes. An invalid theme cannot be chosen. NOT_AVAILABLE without a workspace UI (headless). Per-user UI state, not undoable.",
             "flags": [],
             "owner": "editor",
@@ -1645,6 +1682,7 @@
         },
         {
             "name": "editor.wait_frames",
+            "title": "Wait for Frames",
             "summary": "Answers once the engine ran the given number of frames.",
             "flags": [
                 "async",
@@ -1672,6 +1710,7 @@
         },
         {
             "name": "entity.bounds",
+            "title": "Get Entity Bounds",
             "summary": "The world bounds of an entity's subtree (a 1 m box around every entity of the subtree when nothing has render bounds). waitForMesh waits for all referenced meshes and uses their loaded bounds. A load failure or changed target fails the request. With no mesh the usual answer applies.",
             "flags": [
                 "requires_scene",
@@ -1712,6 +1751,7 @@
         },
         {
             "name": "entity.create",
+            "title": "Add New Entity to Scene",
             "summary": "Creates an entity. Use kind for a ready-made object at an optional local position, or supply components. A new camera is main if no active main camera exists. A render_settings or post_process component given without a value (null or not an object) is seeded as component.add seeds it, from the settings in effect when it is added; redo puts back the value it was given.",
             "flags": [
                 "mutates",
@@ -1789,6 +1829,7 @@
         },
         {
             "name": "entity.create_many",
+            "title": "Add Entities to Scene",
             "summary": "Creates count entities sharing the components, named by nameFormat ({i} = index), with per-entity overrides. render_settings and post_process given without a value, in components or an override, are seeded as entity.create seeds them.",
             "flags": [
                 "mutates",
@@ -1851,6 +1892,7 @@
         },
         {
             "name": "entity.destroy",
+            "title": "Delete Entity",
             "summary": "Destroys an entity and its subtree (undo restores it exactly).",
             "flags": [
                 "mutates",
@@ -1884,6 +1926,7 @@
         },
         {
             "name": "entity.destroy_many",
+            "title": "Delete Entities",
             "summary": "Destroys several entities and their subtrees.",
             "flags": [
                 "mutates",
@@ -1920,6 +1963,7 @@
         },
         {
             "name": "entity.duplicate",
+            "title": "Duplicate Entity",
             "summary": "Copies an entity's subtree count times next to it, each copy offset further.",
             "flags": [
                 "mutates",
@@ -1964,6 +2008,7 @@
         },
         {
             "name": "entity.find",
+            "title": "Find Entities",
             "summary": "Entities matching every given filter (name, tag, layer, component), in hierarchy order.",
             "flags": [
                 "requires_scene",
@@ -2007,6 +2052,7 @@
         },
         {
             "name": "entity.get",
+            "title": "Get Entity",
             "summary": "Returns identity, parent, children, enabled state, components, and switchedOff names and script indices.",
             "flags": [
                 "requires_scene",
@@ -2038,6 +2084,7 @@
         },
         {
             "name": "entity.rename",
+            "title": "Rename Entity",
             "summary": "Changes an entity's name.",
             "flags": [
                 "mutates",
@@ -2077,6 +2124,7 @@
         },
         {
             "name": "entity.restore",
+            "title": "Restore Entity",
             "summary": "Re-creates a subtree from a prefab-format archive keeping its guids (the inverse of entity.destroy).",
             "flags": [
                 "mutates",
@@ -2123,6 +2171,7 @@
         },
         {
             "name": "entity.set_enabled",
+            "title": "Turn Entity On or Off",
             "summary": "Enables or disables an entity (and thereby its subtree).",
             "flags": [
                 "mutates",
@@ -2162,6 +2211,7 @@
         },
         {
             "name": "entity.set_parent",
+            "title": "Change Parent",
             "summary": "Moves an entity under another (null = root) at a sibling index, keeping its world transform by default.",
             "flags": [
                 "mutates",
@@ -2218,6 +2268,7 @@
         },
         {
             "name": "entity.set_transform",
+            "title": "Move Entity",
             "summary": "Sets position, rotation ([x,y,z,w] or euler degrees) and scale in local or world space.",
             "flags": [
                 "mutates",
@@ -2279,6 +2330,7 @@
         },
         {
             "name": "history.clear",
+            "title": "Clear History",
             "summary": "Forgets every undo entry; refused while play freezes the stack.",
             "flags": [],
             "owner": "editor",
@@ -2296,6 +2348,7 @@
         },
         {
             "name": "history.list",
+            "title": "List History",
             "summary": "The undo entries (newest last) and the cursor. bytes is about what an entry takes in memory, diskBytes what its files take in the project's undo folder.",
             "flags": [
                 "read_only"
@@ -2324,6 +2377,7 @@
         },
         {
             "name": "history.redo",
+            "title": "Redo",
             "summary": "Redoes the most recently undone entries. A blocked metadata restore or a refused prefab.apply at the start of an entry reports blockedLabel and willSkip if nothing changed. A second failure without a history change skips the whole entry. BUSY, for one that has to wait for script.compile, skips nothing. Results and partial errors report applied, labels and skipped. With countSkipped, a skipped step uses up one of count.",
             "flags": [
                 "not_in_batch"
@@ -2368,6 +2422,7 @@
         },
         {
             "name": "history.undo",
+            "title": "Undo",
             "summary": "Undoes the most recent entries. A blocked metadata restore reports blockedLabel and willSkip. A second failure without a history change skips the whole entry. BUSY, for one that has to wait for script.compile, skips nothing. Results and partial errors report applied, labels and skipped. With countSkipped, a skipped step uses up one of count. The undo of dropped files goes on past one it cannot remove (a folder something else wrote into) and the message names what stayed. That, and an import whose files could not be kept for redo (no room for them, or deleted outside the editor), drops the redo steps: redoDropped counts them and the message says so, for each step of count.",
             "flags": [
                 "not_in_batch"
@@ -2412,6 +2467,7 @@
         },
         {
             "name": "input.clear",
+            "title": "Clear Input",
             "summary": "Releases every held key and button.",
             "flags": [],
             "owner": "editor",
@@ -2432,6 +2488,7 @@
         },
         {
             "name": "input.inject",
+            "title": "Send Input",
             "summary": "Injects synthetic input: a key, mouse button or gamepad button (press, release or tap held for holdFrames; a tap releases every control it pressed), a gamepad axis value, a mouse position (logical units from the top left corner of the editor's window, not of the Game panel's picture), scroll or UTF-8 text (one text event per code point). Nothing is injected when any argument is invalid.",
             "flags": [],
             "owner": "editor",
@@ -2500,6 +2557,7 @@
         },
         {
             "name": "module.build",
+            "title": "Build Module",
             "summary": "Runs the project's CMake build (extensions.build preset, or <module>/build) for the editor's configuration with the cmake on the PATH, then reloads the module.",
             "flags": [
                 "requires_project",
@@ -2543,6 +2601,7 @@
         },
         {
             "name": "module.discover",
+            "title": "Discover Modules",
             "summary": "Registers every <directory>/*/module.json (relative to the project root when not absolute).",
             "flags": [],
             "owner": "editor",
@@ -2577,6 +2636,7 @@
         },
         {
             "name": "module.list",
+            "title": "List Modules",
             "summary": "Every registered module with its state, version, last error, dependencies, command count and editor UI records (panels with their record and stock ImGui items, icon and drawer counts).",
             "flags": [
                 "read_only"
@@ -2605,6 +2665,7 @@
         },
         {
             "name": "module.load",
+            "title": "Load Module",
             "summary": "Enqueues a load; the engine applies it at the next frame start and module.state reports the outcome.",
             "flags": [
                 "mutates",
@@ -2631,6 +2692,7 @@
         },
         {
             "name": "module.reload",
+            "title": "Reload Module",
             "summary": "Enqueues a reload of the module and its dependents (play stops and a dirty scene is saved first).",
             "flags": [
                 "mutates",
@@ -2663,6 +2725,7 @@
         },
         {
             "name": "module.unload",
+            "title": "Unload Module",
             "summary": "Enqueues an unload (play stops and a dirty scene is saved first); refused while the module is in use unless policy is remove_instances.",
             "flags": [
                 "mutates",
@@ -2695,6 +2758,7 @@
         },
         {
             "name": "physics.overlap_sphere",
+            "title": "Find Colliders in Sphere",
             "summary": "The entities whose bodies overlap a sphere.",
             "flags": [
                 "requires_scene",
@@ -2751,6 +2815,7 @@
         },
         {
             "name": "physics.raycast",
+            "title": "Cast Ray",
             "summary": "Casts a ray against the physics bodies: the closest hit, or every hit sorted by distance with all:true.",
             "flags": [
                 "requires_scene",
@@ -2814,6 +2879,7 @@
         },
         {
             "name": "play.pause",
+            "title": "Pause Play",
             "summary": "PLAYING -> PAUSED: the fixed loop stops, UPDATE systems flagged RUNS_WHILE_PAUSED still run.",
             "flags": [
                 "requires_scene",
@@ -2856,6 +2922,7 @@
         },
         {
             "name": "play.persist",
+            "title": "Keep Play Changes",
             "summary": "Pins a value so play.stop keeps it (PLAYING or PAUSED): no component and no path pins the entity (children: its subtree too), a component pins it whole, a path pins one field. The value is read at play.stop, not now. A pin on an entity created during play is promoted to the entity, one inside a component added during play to the component (promoted); a pin a wider one covers changes nothing (added false). Pins are not undoable and end with the play session.",
             "flags": [
                 "requires_scene",
@@ -2975,6 +3042,7 @@
         },
         {
             "name": "play.persisted",
+            "title": "List Kept Changes",
             "summary": "The pins of the play session (PLAYING or PAUSED) with the entity's name, whether it is alive and existed before play, who changed what it keeps last in play (changedBy), and for field and component pins the value now (current) and when play started (before). Switchable component and script section pins also report enabled and beforeEnabled.",
             "flags": [
                 "requires_scene",
@@ -3060,6 +3128,7 @@
         },
         {
             "name": "play.resume",
+            "title": "Resume Play",
             "summary": "PAUSED -> PLAYING.",
             "flags": [
                 "requires_scene",
@@ -3102,6 +3171,7 @@
         },
         {
             "name": "play.start",
+            "title": "Start Play",
             "summary": "Snapshots the scene and runs the simulation (EDITING -> PLAYING); the undo stack is frozen until play.stop: a scene edit is executed without being recorded, an on_disk command (a file change) is kept for play.stop. Starts the game UI first (the project's ui.registry; its STARTUP instances exist before any OnCreate); a registry that names no asset answers ASSET_NOT_FOUND and one that cannot be read or is not a registry answers IO_ERROR, the editor still editing. play.stop stops the game UI after OnDestroy. With the .NET script host it answers BUSY while a script.compile runs and STALE_STATE, naming the files, when the scripts changed since they were compiled or the build was not loaded. Without a .NET SDK and without loaded scripts it starts without them and says so in the log. requireScripts refuses with NOT_AVAILABLE before Play if any attachment lacks a working .NET host or class. The count is taken before callbacks run.",
             "flags": [
                 "requires_scene",
@@ -3156,6 +3226,7 @@
         },
         {
             "name": "play.state",
+            "title": "Get Play State",
             "summary": "The play state, engine frame and the clocks of the play session: simulation frames, simulated time and fixed steps.",
             "flags": [
                 "read_only"
@@ -3197,6 +3268,7 @@
         },
         {
             "name": "play.step",
+            "title": "Step Forward",
             "summary": "PAUSED only: the next frame advances fixedSteps fixed steps of unscaled time at the time scale (at TimeScale 0.5 four steps run two, a fraction carries to the next play.step, at 0 none run) and answers once that frame ran.",
             "flags": [
                 "requires_scene",
@@ -3248,6 +3320,7 @@
         },
         {
             "name": "play.stop",
+            "title": "Stop Play",
             "summary": "Stops the simulation and restores the scene snapshot taken by play.start (guids preserved), which discards the scene edits made while playing. The file changes made while playing (on_disk commands) stay on disk and become one undo entry, 'File changes during play'; fileChanges counts them. The values pinned with play.persist are read before the restore and applied after it as one more undo entry, undoLabel; applied counts them and skipped says why the others were not. A script's anti-aliasing override (Rendering.AntiAliasing) ends with the session.",
             "flags": [
                 "requires_scene",
@@ -3328,6 +3401,7 @@
         },
         {
             "name": "play.unpersist",
+            "title": "Stop Keeping Play Changes",
             "summary": "Removes pins (PLAYING or PAUSED): the entity's entity pin, its pin of a component or of a path, every pin of the entity with all, or every pin with all alone. Narrower pins a removed one replaced do not come back.",
             "flags": [
                 "requires_scene",
@@ -3400,6 +3474,7 @@
         },
         {
             "name": "prefab.apply",
+            "title": "Apply Prefab Changes",
             "summary": "Writes an instance's current state back into its prefab asset. While playing the file change is kept: play.stop records it for undo with the session's other file changes. Asynchronous: it answers once the prefab is loaded (at once when it is resident or inside editor.batch) and applies the instance as it is then, with STALE_STATE when the scene or the play state changed or the entity left the instance. An instance of a prefab in the engine's or a module's read-only content is READ_ONLY_MOUNT.",
             "flags": [
                 "mutates",
@@ -3442,6 +3517,7 @@
         },
         {
             "name": "prefab.create",
+            "title": "Create Prefab",
             "summary": "Editing state only. Pass asset (a glTF model path or uuid) to create a prefab without changing the scene. Its path defaults to <model>.prefab.json beside the model. An existing name is refused. Pass entity and path to save an open scene's subtree and mark it as the prefab's first instance. The entity form answers once the new prefab has loaded (inside editor.batch at once), with STALE_STATE and the file removed when the scene, the play state, the entity or its subtree changed meanwhile. A path in the engine's or a module's read-only content is READ_ONLY_MOUNT.",
             "flags": [
                 "mutates",
@@ -3489,6 +3565,7 @@
         },
         {
             "name": "prefab.instantiate",
+            "title": "Place Prefab",
             "summary": "Instantiates a prefab (uuid or path) count times under a parent, with an optional root name, transform and root guids (one per instance). With guids, every other entity of an instance, nested instances included, gets a guid derived from its root's guid (a v8 uuid), so replaying the same commands gives the same member guids; without them the members get fresh random guids. Asynchronous: it answers once the prefab is loaded (at once when it is resident or inside editor.batch), with STALE_STATE when the scene, the play state, the parent or a requested guid changed meanwhile.",
             "flags": [
                 "mutates",
@@ -3548,6 +3625,7 @@
         },
         {
             "name": "prefab.revert",
+            "title": "Revert Prefab Changes",
             "summary": "Replaces a prefab instance (any entity of it names it) with a fresh one from its asset at the same place, keeping the root's guid, name and local transform: the instance's overrides (overrides counts them: each entity added or removed and each component changed, the root's name, transform and parent left out) are dropped and every other entity gets a fresh guid. Undo puts the instance back as it was. Asynchronous: it answers once the prefab is loaded (at once when it is resident or inside editor.batch) and reverts the instance as it is then, with STALE_STATE when the scene or the play state changed or the entity left the instance.",
             "flags": [
                 "mutates",
@@ -3592,6 +3670,7 @@
         },
         {
             "name": "prefab.unpack",
+            "title": "Unpack Prefab",
             "summary": "Removes the prefab markers of an instance so it becomes plain entities.",
             "flags": [
                 "mutates",
@@ -3630,6 +3709,7 @@
         },
         {
             "name": "profiler.frame_stats",
+            "title": "Get Frame Statistics",
             "summary": "Frame timings: the latest frame's CPU time (cpuMs), its average over the last n frames (averageCpuMs) and its history, all without the frame pacer's sleep (pacerSleepMs), per-system ({name, phase, ms}) and per-phase milliseconds, the GPU time when the device reports it, fixed steps, renderer counters, the entity count and the managed heap figures (managed*: the latest frame's main-thread allocation, heap size and collections; 0 without a ready script host). simulationTime and fixedStepIndex are the engine's clocks (engine_time.time and fixedStepIndex) since the engine started, which project.open restarts; they are not the play session's clocks play.state reports.",
             "flags": [
                 "read_only"
@@ -3718,6 +3798,7 @@
         },
         {
             "name": "project.cancel_export",
+            "title": "Cancel Export",
             "summary": "Stops the running project.export, whoever started it: that request answers CANCELLED, and its directory is as it was before the export. cancelling is false when no export runs.",
             "flags": [
                 "requires_project"
@@ -3740,6 +3821,7 @@
         },
         {
             "name": "project.create",
+            "title": "Create Project",
             "summary": "Writes a project without opening it. Set scene to simple (ground, sun, sky, and camera) or empty to write assets/scenes/main.scene.json as startup. Omit scene for no scene. A project created in a folder that did not exist is trusted (result.trust); one created in an existing folder, even an empty one, is not, see project.trust.",
             "flags": [
                 "mutates",
@@ -3776,6 +3858,7 @@
         },
         {
             "name": "project.export",
+            "title": "Export Project",
             "summary": "Exports the current project settings into a directory, with progress events. After changes to assets_root or modules, reopen to reload those services first (NOT_AVAILABLE). runtimePath names the copied runtime executable, null when the runtime was not copied. An export is always a Distribution export: distributionDirectory names the Distribution build whose runtime is copied; without it an installed editor copies the player/ folder beside it, and answers PATH_NOT_FOUND naming the first missing file when that folder is incomplete (unless copyRuntime is false). Relative directories are relative to the project root. A directory that holds an exported game is refused (INVALID_ARGS, details.exportedGame names it) unless overwrite is true: ask the person first. A Conjure project's directory is always refused. The earlier game stays whole until the new one is complete, and after an export that fails; one that still runs refuses the export (IO_ERROR naming the file in use), and one started meanwhile is waited for: the progress event's waitingFor then says what the person has to close (with --exec or --export, which nobody watches, it fails after a moment). The export runs over many frames and answers when it ends, without a time limit; a second one meanwhile answers BUSY. project.cancel_export stops it: CANCELLED, with the directory as it was before. An editor.quit or project.open sent meanwhile waits until it has ended. It goes on when its client leaves, and the log then has the result. publishManaged (default: the project enables scripting) copies the prebuilt SDK of the editor's managed/ folder when that folder holds its manifest (an installed editor), otherwise publishes Conjure.Bootstrap from the engine source the editor was built from, and builds the scripts in the project's assets, writing a missing Game.csproj first; scripts still lying in the project's scripts folder refuse the export. Publishing and building need a .NET SDK: without a usable one the export fails naming the version global.json asks for and Microsoft's download page. An editor with neither the source nor the prebuilt SDK answers NOT_AVAILABLE, and an editor run with --no-scripting refuses a project that enables scripting.",
             "flags": [
                 "requires_project",
@@ -3842,6 +3925,7 @@
         },
         {
             "name": "project.info",
+            "title": "Get Project Details",
             "summary": "The open project's description.",
             "flags": [
                 "requires_project",
@@ -3858,6 +3942,7 @@
         },
         {
             "name": "project.list_scenes",
+            "title": "List Scenes",
             "summary": "Every .scene.json under assets://.",
             "flags": [
                 "requires_project",
@@ -3881,6 +3966,7 @@
         },
         {
             "name": "project.move_scripts",
+            "title": "Move Scripts",
             "summary": "Moves the C# scripts of a project made by an earlier editor from scripts/ to assets/scripts and its Game.csproj, with the NuGet and Directory.Build files beside it, to the project folder. Also moves a Game.csproj out of assets/scripts. Game.csproj keeps everything but the lines the editor wrote. Nothing is moved, INVALID_ARGS naming the files, when another file is at a target, or when Game.csproj has its own Compile lines. notes says what stays and what to check. One undo step takes the move back, except for files that changed since, and one redo step repeats it as long as the files are the same. back, files and metas are what undo and redo send. PATH_NOT_FOUND when there is nothing to move; BUSY while script.compile runs.",
             "flags": [
                 "mutates",
@@ -3911,6 +3997,7 @@
         },
         {
             "name": "project.open",
+            "title": "Open Project",
             "summary": "Opens a project: the engine restarts over it at the next frame boundary. Opening runs the project's scripts and native modules, so a project nobody answered for on this machine is refused with PROJECT_NOT_TRUSTED (details {path, state, prompt}); send project.trust first. Unsaved scene changes or unapplied import settings in Properties require discard: true, which drops them.",
             "flags": [
                 "not_in_batch"
@@ -3937,6 +4024,7 @@
         },
         {
             "name": "project.revoke_trust",
+            "title": "Revoke Project Trust",
             "summary": "Takes the answer for a project back, for the session and in the trust store. The folder need not exist any more. A project that is open stays open; it is asked about the next time it is opened.",
             "flags": [
                 "not_in_batch"
@@ -3978,6 +4066,7 @@
         },
         {
             "name": "project.save",
+            "title": "Save Project",
             "summary": "Writes project.json.",
             "flags": [
                 "mutates",
@@ -3999,6 +4088,7 @@
         },
         {
             "name": "project.set_settings",
+            "title": "Change Project Settings",
             "summary": "Merges members into project.json (startup_scene, window, time, ...) as a JSON merge patch and saves it; replace puts the whole document in place of the file's. A null leaf removes the key; under rendering.defaults that means the engine default. With the renderer, a changed rendering.defaults never fails worse: INVALID_ARGS naming the slash path, nothing saved, when a merge adds a problem at a new path or leaves one in a leaf it sets, or when a replace (an undo) holds a problem the rendering.defaults the project was opened with did not; problems already in the file stay until fixed, their leaves at the engine default. The result applies live from the next frame; a build without the renderer saves rendering.defaults unchecked. The legacy rendering.anti_aliasing (msaa) is moved into rendering.defaults.anti_aliasing (msaa_sample_count), and is INVALID_ARGS when the resulting document also holds rendering.defaults.anti_aliasing. text (with replace) must describe the same settings without the legacy key, else INVALID_ARGS. Undo supplies the earlier file as text, restoring its exact bytes, only while that file still matched the editor's settings at the change; otherwise it writes the editor's earlier settings. Either way undo overwrites any hand edit made to project.json after the change. A startup_scene changed to a path that is no known asset, or to an asset that is no scene, is saved and emits warning {code: \"STARTUP_SCENE_UNKNOWN\"}.",
             "flags": [
                 "mutates",
@@ -4031,6 +4121,7 @@
         },
         {
             "name": "project.trust",
+            "title": "Trust Project",
             "summary": "Answers yes for a project: its scripts and native modules may run with the rights of the user who runs the editor, and project.open then opens it. project.open never answers by itself. With remember (the default) the answer is kept in the per-user trust store of this machine, outside the project; otherwise, or when there is no store or it cannot be written, it holds until the editor exits (state says which). The path must hold a project.",
             "flags": [
                 "not_in_batch"
@@ -4074,6 +4165,7 @@
         },
         {
             "name": "project.trust_state",
+            "title": "Check Project Trust",
             "summary": "Whether a project is trusted: untrusted, session (until the editor exits) or remembered (in the trust store). Without path, or with an empty one, the open project. Changes nothing and asks nobody.",
             "flags": [
                 "read_only"
@@ -4109,6 +4201,7 @@
         },
         {
             "name": "reflection.asset_types",
+            "title": "List Asset Types",
             "summary": "The registered asset types with the importers and extensions seen in the project and their settings schema.",
             "flags": [
                 "requires_project",
@@ -4132,6 +4225,7 @@
         },
         {
             "name": "reflection.components",
+            "title": "List Component Types",
             "summary": "Every component type with its module, flags, aliases and reflected fields (type, default, attributes).",
             "flags": [
                 "read_only"
@@ -4165,6 +4259,7 @@
         },
         {
             "name": "reflection.type",
+            "title": "Get Type Details",
             "summary": "The field tree of a component (name, alias or suffix), a reflected struct or an enumeration.",
             "flags": [
                 "read_only"
@@ -4188,6 +4283,7 @@
         },
         {
             "name": "render.resolved_settings",
+            "title": "Get Resolved Render Settings",
             "summary": "Returns the rendering settings and source of each group, including anti-aliasing. Omitting camera or using \"editor\" gives the Scene panel's settings from engine defaults, the project's rendering.defaults and each group's winning render_settings component. In 2D the Scene panel skips post-processing, so postProcessDisabled is true for the editor camera. For \"game\" or a camera entity (guid, path or name), the camera's post_process groups apply on top and its own post-processing switch determines postProcessDisabled. The settings retain their configured values in both cases. sources name the layer of each group (\"project\", \"scene\" or \"camera\"; shadows and antiAliasing have no camera layer), sceneEntities the guid of the scene layer's winner per group (null when none wins or it has no guid), ambiguous whether two components share that group's top priority. The antiAliasing group is the layers' value: a script's run-time override (renderer::set_anti_aliasing) is not reflected here. The MSAA sample count actually in use, after a script override and the device's fallback, shows as profiler.frame_stats renderer.msaaSampleCount. Without a scene the omitted or editor camera gives the project level, any other SCENE_NOT_OPEN; NOT_AVAILABLE without the renderer or before the engine has published its rendering defaults.",
             "flags": [
                 "read_only"
@@ -4225,6 +4321,7 @@
         },
         {
             "name": "scene.close",
+            "title": "Close Scene",
             "summary": "Closes the open scene (discard: true drops unsaved changes).",
             "flags": [
                 "editing_only",
@@ -4250,6 +4347,7 @@
         },
         {
             "name": "scene.get_hierarchy",
+            "title": "Get Scene Hierarchy",
             "summary": "The scene tree as nested {guid, name, children} nodes.",
             "flags": [
                 "requires_scene",
@@ -4282,6 +4380,7 @@
         },
         {
             "name": "scene.info",
+            "title": "Get Scene Details",
             "summary": "Path, name, entity count, structure version, dirty flag and settings of the open scene.",
             "flags": [
                 "requires_scene",
@@ -4298,6 +4397,7 @@
         },
         {
             "name": "scene.new",
+            "title": "Create Scene",
             "summary": "Replaces the open scene with an empty one. A scene with unsaved changes is refused unless discard is true, which drops them.",
             "flags": [
                 "mutates",
@@ -4338,6 +4438,7 @@
         },
         {
             "name": "scene.open",
+            "title": "Open Scene",
             "summary": "Loads a scene file (asset path or path relative to assets://) in place of the open one. A scene with unsaved changes is refused unless discard is true, which drops them.",
             "flags": [
                 "requires_project",
@@ -4373,6 +4474,7 @@
         },
         {
             "name": "scene.query",
+            "title": "Find Entities by Component",
             "summary": "Entities carrying every 'with' type and none of the 'without' types, with the asked field values.",
             "flags": [
                 "requires_scene",
@@ -4424,6 +4526,7 @@
         },
         {
             "name": "scene.save",
+            "title": "Save Scene",
             "summary": "Writes the open scene to its path. Editing state only: while playing, the scene holds the play session's state, which play.stop discards. A scene whose path is in the engine's or a module's read-only content is READ_ONLY_MOUNT. The first saved scene in the project's assets becomes the startup scene if none is set. A project.json failure warns and leaves the scene saved.",
             "flags": [
                 "mutates",
@@ -4446,6 +4549,7 @@
         },
         {
             "name": "scene.save_as",
+            "title": "Save Scene As",
             "summary": "Writes the open scene to a new path, which becomes its path. Editing state only, like scene.save. A path in the engine's or a module's read-only content is READ_ONLY_MOUNT. The same startup scene rule as scene.save applies.",
             "flags": [
                 "mutates",
@@ -4476,6 +4580,7 @@
         },
         {
             "name": "scene.set_settings",
+            "title": "Change Scene Settings",
             "summary": "Merges members into the scene settings (ambient, gravity, ...).",
             "flags": [
                 "mutates",
@@ -4512,6 +4617,7 @@
         },
         {
             "name": "script.attach",
+            "title": "Attach Script",
             "summary": "Attaches a script class to an entity with optional initial fields (sugar over the script component). entityRefs name the entity fields by guid: each pointer of fields ('/<field>' or '/<field>/<index>') becomes the packed id of the entity carrying the guid when the command runs (null: the null entity), and the field is saved and loaded as an entity reference even without the class's metadata; every element of an array field it marks needs an entry.",
             "flags": [
                 "mutates",
@@ -4566,6 +4672,7 @@
         },
         {
             "name": "script.compile",
+            "title": "Compile Scripts",
             "summary": "Compiles the C# files in the project's assets with dotnet build and answers with the diagnostics. It writes a missing Game.csproj into the project's folder, and the build goes to .conjure/scripts. A C# file from outside the assets folder stops it. A script the Assets panel can't list is refused by name before the build starts: one in a linked folder, or with # or another letter in its path that not every system allows. BUSY while another editor compiles the project. A Game.csproj that references Conjure.Managed but not Conjure.Ui (one written before Conjure.Ui existed) gains the Conjure.Ui reference first. Neither edit is an undo entry. Without a usable .NET SDK it answers NOT_AVAILABLE naming the version global.json asks for and Microsoft's download page.",
             "flags": [
                 "requires_project",
@@ -4598,6 +4705,7 @@
         },
         {
             "name": "script.create",
+            "title": "Create Script",
             "summary": "Creates assets://scripts/<Name>.cs from a template (Behaviour or Empty), and Game.csproj in the project's folder when it is missing.",
             "flags": [
                 "mutates",
@@ -4643,6 +4751,7 @@
         },
         {
             "name": "script.delete",
+            "title": "Delete Script",
             "summary": "Deletes a script with its .meta (undo writes both back). path is an asset path or relative to assets://scripts; project=true also removes an unchanged Game.csproj when no script is left.",
             "flags": [
                 "mutates",
@@ -4682,6 +4791,7 @@
         },
         {
             "name": "script.gc",
+            "title": "Collect Script Garbage",
             "summary": "Asks the managed side to collect garbage and reports zombie assemblies.",
             "flags": [
                 "requires_project"
@@ -4704,6 +4814,7 @@
         },
         {
             "name": "script.list",
+            "title": "List Scripts",
             "summary": "The C# files in the project's assets, each with its asset path and the classes it declares, read from the text: className as the runtime names it (Game.Swing, Game.Board+Cell for a class in a class), its line, whether it is partial, whether it is a script (a component can name it), and the fields the runtime knows of it. A script whose base class comes from a library counts once the runtime has loaded it. Constructors aren't checked: the runtime skips a class without a public one that takes no parameters. Classes in every branch of an #if are listed. A file that cannot be read has an error and no classes, and one that a build leaves out says why in notCompiled. loadedClasses are the script classes the runtime has loaded.",
             "flags": [
                 "requires_project",
@@ -4767,6 +4878,7 @@
         },
         {
             "name": "script.open",
+            "title": "Open Script",
             "summary": "Opens a script in the program the person's system uses for .cs files, or with showInFolder shows it in the file manager. path is an asset path, or relative to assets://scripts; class (Game.Swing), or hash as a script component's entries give it, finds the file that declares it, of a partial class the file that names its base. INVALID_ARGS names the files when several declare the class. NOT_AVAILABLE without a person at the editor's window (--headless, --exec, --export).",
             "flags": [
                 "requires_project"
@@ -4800,6 +4912,7 @@
         },
         {
             "name": "script.read",
+            "title": "Read Script",
             "summary": "Reads a script: an asset path (assets://enemies/Slime.cs), or a path relative to assets://scripts.",
             "flags": [
                 "requires_project",
@@ -4831,6 +4944,7 @@
         },
         {
             "name": "script.relink",
+            "title": "Relink Script",
             "summary": "Replaces every entry of script class from with to in the open scene, keeping its values. Editing only. changed counts entries and entities counts objects. Identical names change nothing.",
             "flags": [
                 "mutates",
@@ -4873,6 +4987,7 @@
         },
         {
             "name": "script.reload",
+            "title": "Reload Scripts",
             "summary": "Loads the output of the last script.compile that succeeded into the script runtime (hot reload), or the Debug output before any. STALE_STATE when a script, the project file or a referenced DLL has changed since: run script.compile first.",
             "flags": [
                 "requires_project"
@@ -4898,6 +5013,7 @@
         },
         {
             "name": "script.write",
+            "title": "Write Script",
             "summary": "Writes a script anywhere in the project's assets, creating it when new: path is an asset path (assets://enemies/Slime.cs) or relative to assets://scripts. A new script gets its .meta like any asset; meta is the text of the .meta to give it, which the undo of script.delete sends.",
             "flags": [
                 "mutates",
@@ -4943,6 +5059,7 @@
         },
         {
             "name": "selection.box",
+            "title": "Select in Box",
             "summary": "Selects with a box in the Scene view, as a drag with the Select tool does: from and to are opposite corners in normalised viewport coordinates (0, 0 top left, 1, 1 bottom right; from is where the drag begins), seen by the editor camera at the panel's aspect unless aspect is given. style: intersect takes what the box touches but not what fills all of it, origin what has its origin in it, encompass what lies in it whole; the user's preference by default. mode replace, add (Shift) or toggle (Ctrl). Takes what a click can pick, things hidden behind others too, and in an orthographic view cameras and lights at any depth. picked lists what the box took.",
             "flags": [
                 "requires_scene"
@@ -5024,6 +5141,7 @@
         },
         {
             "name": "selection.clear",
+            "title": "Clear Selection",
             "summary": "Empties the selection.",
             "flags": [
                 "requires_scene"
@@ -5055,6 +5173,7 @@
         },
         {
             "name": "selection.get",
+            "title": "Get Selection",
             "summary": "The selected entities.",
             "flags": [
                 "requires_scene",
@@ -5087,6 +5206,7 @@
         },
         {
             "name": "selection.set",
+            "title": "Change Selection",
             "summary": "Replaces, extends or reduces the selection.",
             "flags": [
                 "requires_scene"
@@ -5138,6 +5258,7 @@
         },
         {
             "name": "session.hello",
+            "title": "Agent Connected",
             "summary": "Handshake: reports the protocol and engine versions, the schema hash, the client id and the access the token grants. The first request of a TCP client, with a token the editor wrote under <project>/.conjure: ai_token opens every command (access full_control), ai_token_inspect the commands flagged read_only (access inspect). A later hello with the other token changes the access.",
             "flags": [
                 "read_only"
@@ -5184,6 +5305,7 @@
         },
         {
             "name": "session.ping",
+            "title": "Ping Editor",
             "summary": "The current frame and scene revision.",
             "flags": [
                 "read_only"
@@ -5206,6 +5328,7 @@
         },
         {
             "name": "session.subscribe",
+            "title": "Subscribe to Events",
             "summary": "Replaces the client's event subscriptions and, optionally, the minimum level of log events.",
             "flags": [
                 "read_only"
@@ -5250,6 +5373,7 @@
         },
         {
             "name": "ui.create",
+            "title": "Create UI",
             "summary": "Creates a UI document with an empty root panel and its contract (the path's stem in PascalCase unless contract names one). When ui.registry is empty it also writes the empty registry assets://ui/project.uiregistry.json (unless that file exists) and sets ui.registry to it, and sets ui.default_font to the engine font when that is empty too; values already set are kept. A contract name another document of the project uses, UiLibrary, a name the generated code takes, Conjure, System or the name of a Conjure SDK type (Log, Time...) is UI_CONTRACT_NAME_TAKEN; a path in the engine's or a module's read-only content is READ_ONLY_MOUNT. This version creates SCREEN documents. Undo removes what it wrote.",
             "flags": [
                 "mutates",
@@ -5307,6 +5431,7 @@
         },
         {
             "name": "ui.edit",
+            "title": "Edit UI",
             "summary": "Applies ops to a UI document in order, all or nothing: add_node {parent, node, index?}, remove_node {node} (with its children, bindings and routes), set {node, prop, value} (prop a dotted path such as layout.x.position; null clears it), bind {node, prop, source, convert?, mode?}, unbind {node, prop}, add_member {category: PROPERTY or EVENT, member}, set_member {member, values}, remove_member {member} and set_route {node, on, do} (do null removes the route). A node is named by its id or its name, a member by its name; ids are assigned by the editor. expectedRevision is the revision ui.get gave: another one is STALE_STATE with details.revision. A document the edit leaves invalid is refused with every problem in details.diagnostics. The reply's documentRevision is the next expectedRevision; contractChanged says when ui.generate has new code to write. Edit, undo and redo refresh the loaded document. A path in the engine's or a module's read-only content is READ_ONLY_MOUNT.",
             "flags": [
                 "mutates",
@@ -5368,6 +5493,7 @@
         },
         {
             "name": "ui.generate",
+            "title": "Generate UI",
             "summary": "Writes the C# of the project's UI documents (a facade per contract, UiInstances.g.cs, GlobalUsings.g.cs, ui.contracts.json) and removes generated files no document makes any more. The files go where the last generation's ui.contracts.json lies, or into assets://scripts/Generated/UI; two such files are refused. An existing Game.csproj without a Conjure.Ui reference gains one. All or nothing: any problem (two documents with one contract name is UI_CONTRACT_NAME_TAKEN, naming both files) writes nothing and lists every problem in details.diagnostics. One undo entry; a generation that changes nothing records none. restore is the form undo and redo send.",
             "flags": [
                 "mutates",
@@ -5401,6 +5527,7 @@
         },
         {
             "name": "ui.get",
+            "title": "Get UI",
             "summary": "Reads a UI document, the engine's included: its JSON tree (form TREE, the default) or its text (form SOURCE), its revision for ui.edit's expectedRevision, and readOnly for the engine's content and a module's.",
             "flags": [
                 "requires_project",
@@ -5451,6 +5578,7 @@
         },
         {
             "name": "view.debug_draw",
+            "title": "Change Scene Overlays",
             "summary": "Toggles the Scene view's own overlays, drawn in the Scene panel alone, never in the Game view, a game or any screenshot (the editor camera's included): the collision shapes (physics), each entity's bounds, the grid, icons (for lights, cameras, and sound sources, with the shape of each light and camera), the gizmos (the transform gizmo and the game camera's frame; the selection outline stays), and the info readouts (the stats card and the cursor chip). Grid, icons, and gizmos start on, the rest off; only the flags given change. NOT_AVAILABLE headless without --offscreen.",
             "flags": [],
             "owner": "editor",
@@ -5503,6 +5631,7 @@
         },
         {
             "name": "view.debug_view",
+            "title": "Get Debug View",
             "summary": "The shading mode set for the Scene panel (editor state): \"lit\" or \"ambient_occlusion\" (the ambient-occlusion term alone as grey). The Scene panel draws in it, and a screenshot takes its own debugView (default \"lit\").",
             "flags": [
                 "read_only"
@@ -5526,6 +5655,7 @@
         },
         {
             "name": "view.focus",
+            "title": "Focus Scene View",
             "summary": "Frames an entity's subtree, several entities, the selection or the whole scene.",
             "flags": [
                 "requires_scene"
@@ -5554,6 +5684,7 @@
         },
         {
             "name": "view.get_camera",
+            "title": "Get Scene Camera",
             "summary": "The editor camera (fov in degrees), the view's mode, and in 2d its zoom in percent (100 at the orthographic height view.set_mode 2d sets; null in 3d). When autoFar is true, far is the default limit. Sending that number fixes it. Restore automatic fitting with far set to null.",
             "flags": [
                 "read_only"
@@ -5613,6 +5744,7 @@
         },
         {
             "name": "view.mode",
+            "title": "Get View Mode",
             "summary": "The viewport projection mode (3d or 2d), and in 2d its zoom in percent (null in 3d).",
             "flags": [
                 "read_only"
@@ -5641,6 +5773,7 @@
         },
         {
             "name": "view.pick",
+            "title": "Pick Entity",
             "summary": "Picks the entity under a normalised viewport position (x, y with the editor camera) or along a world ray; mode mesh (triangles), bounds or physics.",
             "flags": [
                 "requires_scene",
@@ -5712,6 +5845,7 @@
         },
         {
             "name": "view.screenshot",
+            "title": "Take Screenshot",
             "summary": "Renders width x height pixels through the chosen camera after waitFrames frames and writes a PNG, or a lossless JPEG XL when format is \"jxl\" or the path ends in .jxl (a relative path is relative to the project root). debugView (default \"lit\") is the picture's own shading, whatever view.set_debug_view set for the Scene panel: \"ambient_occlusion\" shows the ambient-occlusion term alone as grey. Camera \"game\" frames the picture to the project's window.aspect_ratio, black bars filling the rest. \"game\" while a game runs in a scene with no camera is the game UI alone, at the game UI surface's size (not width x height; the reply gives the captured size); it answers STALE_STATE when the game stops, its game UI stops painting or the Game panel is hidden while it waits.",
             "flags": [
                 "async",
@@ -5785,6 +5919,7 @@
         },
         {
             "name": "view.set_camera",
+            "title": "Move Scene Camera",
             "summary": "Moves the editor camera: position, target, vertical fov (degrees, 0 < fov < 180), orthographic mode and planes. A number for far fixes the limit. Send null to fit the scene again.",
             "flags": [],
             "owner": "editor",
@@ -5866,6 +6001,7 @@
         },
         {
             "name": "view.set_debug_view",
+            "title": "Change Debug View",
             "summary": "Sets the shading mode for the Scene panel (editor state, no undo): \"lit\" or \"ambient_occlusion\" (the ambient-occlusion term alone as grey, white where nothing occludes, without shadows: for tuning SSAO). The Scene panel draws in it (its Shaded menu sends this command), and a screenshot takes its own debugView (default \"lit\").",
             "flags": [],
             "owner": "editor",
@@ -5899,6 +6035,7 @@
         },
         {
             "name": "view.set_mode",
+            "title": "Change View Mode",
             "summary": "Switches the viewport between the 3d orbit camera and the 2d orthographic camera, which looks down the z axis at the target at a zoom of 100 % (an orthographic height of 10).",
             "flags": [],
             "owner": "editor",
@@ -5984,5 +6121,5 @@
         "UNDO_TOO_LARGE",
         "INTERNAL"
     ],
-    "schemaHash": "4b0f91d845587944"
+    "schemaHash": "528234561204b10a"
 }
