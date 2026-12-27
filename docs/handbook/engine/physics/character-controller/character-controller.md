@@ -42,8 +42,10 @@ struct character_controller
 <tr><td>public</td><td><code class="signature">maxStrength</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">100.0</span>f</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">padding</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.02</span>f</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">radius</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.3</span>f</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">ride<wbr>Moving<wbr>Ground</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">stepHeight</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.4</span>f</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">velocity</code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a></code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a>(<span class="mi">0.0</span>f)</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">when<wbr>Leaving<wbr>APlatform</code></td><td><code class="signature"><a href="../character-controller.html#symbol-platform-leave">platform_leave</a></code></td><td><code class="signature">platform_<wbr>leave::<wbr>KEEP_<wbr>SIDEWAYS_<wbr>SPEED</code></td><td></td></tr>
 </tbody>
 </table>
 

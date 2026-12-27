@@ -49,6 +49,19 @@ enum class ground_state : u8 {
 
 Where the character stands (<code>CharacterBase::EGroundState</code>).
 
+### `platform_leave` {#symbol-platform-leave}
+
+```cpp
+enum class platform_leave : u8 {
+    KEEP_SIDEWAYS_SPEED,
+    KEEP_ALL_SPEED,
+    KEEP_ALL_BUT_DOWNWARD_SPEED,
+    DROP_SPEED
+};
+```
+
+The share of a moving surface&#x27;s velocity kept on departure.
+
 ## Macros
 
 ### `CONJURE_COMPONENT` {#symbol-conjure-component}
@@ -78,7 +91,7 @@ CONJURE_REFLECT_FLAGS(conjure::physics::character_flags, "conjure.physics.charac
 ### `CONJURE_REFLECT_STRUCT` {#symbol-conjure-reflect-struct}
 
 ```cpp
-CONJURE_REFLECT_STRUCT(conjure::physics::character_controller, "conjure.physics.character_controller", CONJURE_FIELD(radius, .min = 0.0), CONJURE_FIELD(height, .min = 0.0), CONJURE_FIELD(maxSlopeAngleRadians, .min = 0.0, .max = std::numbers::pi / 2.0, .unit = conjure::core::reflect::field_unit::RADIANS), CONJURE_FIELD(stepHeight, .min = 0.0), CONJURE_FIELD(mass, .min = 0.0), CONJURE_FIELD(maxStrength, .min = 0.0), CONJURE_FIELD(padding, .min = 0.0), CONJURE_FIELD(layer, .min = 0.0, .max = 31.0), CONJURE_FIELD(flags), CONJURE_FIELD(velocity), CONJURE_FIELD(ground, .readOnly = true), CONJURE_FIELD(groundNormal, .readOnly = true), CONJURE_FIELD(groundEntity, .readOnly = true))
+CONJURE_REFLECT_STRUCT(conjure::physics::character_controller, "conjure.physics.character_controller", CONJURE_FIELD(radius, .min = 0.0), CONJURE_FIELD(height, .min = 0.0), CONJURE_FIELD(maxSlopeAngleRadians, .min = 0.0, .max = std::numbers::pi / 2.0, .unit = conjure::core::reflect::field_unit::RADIANS), CONJURE_FIELD(stepHeight, .min = 0.0), CONJURE_FIELD(mass, .min = 0.0), CONJURE_FIELD(maxStrength, .min = 0.0), CONJURE_FIELD(padding, .min = 0.0), CONJURE_FIELD(layer, .min = 0.0, .max = 31.0), CONJURE_FIELD(flags), CONJURE_FIELD(rideMovingGround), CONJURE_FIELD(whenLeavingAPlatform), CONJURE_FIELD(velocity), CONJURE_FIELD(ground, .readOnly = true), CONJURE_FIELD(groundNormal, .readOnly = true), CONJURE_FIELD(groundEntity, .readOnly = true))
 ```
 
 ## Functions

@@ -24,6 +24,7 @@ kind: header
 | [`convex_collider`](components/convex-collider.md) | Convex hull of a collision mesh asset. &quot;<code>conjure.physics.<a href="components/convex-collider.html">convex_collider</a></code>&quot;. |
 | [`joint`](components/joint.md) | Connect a body&#x27;s local pivot to the world or a second body. If <code>toWorld</code> is <code>false</code> an empty Other means the chosen partner is missing and the <code><a href="components/joint.html">joint</a></code> waits. |
 | [`mesh_collider`](components/mesh-collider.md) | Triangle mesh of a collision mesh asset; <code>STATIC</code> and <code>KINEMATIC</code> bodies only. &quot;<code>conjure.physics.<a href="components/mesh-collider.html">mesh_collider</a></code>&quot;. |
+| [`moving_platform`](components/moving-platform.md) | Give touching loads a change in support velocity. Switching this component off leaves only friction. |
 | [`physics_material`](components/physics-material.md) | Optional surface properties; combined as <code>sqrt(f1 * f2)</code> and <code>max(r1, r2)</code>. &quot;<code>conjure.physics.<a href="components/physics-material.html">physics_material</a></code>&quot;. |
 | [`rigid_body`](components/rigid-body.md) | A rigid body. &quot;<code>conjure.physics.<a href="components/rigid-body.html">rigid_body</a></code>&quot;, 52 bytes, 4-aligned; mirrored by C# RigidBodyData. |
 | [`sphere_collider`](components/sphere-collider.md) | Sphere in entity space. &quot;<code>conjure.physics.<a href="components/sphere-collider.html">sphere_collider</a></code>&quot;. |

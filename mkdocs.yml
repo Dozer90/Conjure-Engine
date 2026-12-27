@@ -1175,6 +1175,7 @@ nav:
                   - "convex_collider": handbook/engine/physics/components/convex-collider.md
                   - "joint": handbook/engine/physics/components/joint.md
                   - "mesh_collider": handbook/engine/physics/components/mesh-collider.md
+                  - "moving_platform": handbook/engine/physics/components/moving-platform.md
                   - "physics_material": handbook/engine/physics/components/physics-material.md
                   - "rigid_body": handbook/engine/physics/components/rigid-body.md
                   - "sphere_collider": handbook/engine/physics/components/sphere-collider.md
