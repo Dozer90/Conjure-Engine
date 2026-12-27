@@ -936,6 +936,40 @@ TEST_SUITE("runtime/runtime_boot") {
         CHECK(contains(all_output(result), SCRIPT_MARKER));
     }
 
+    TEST_CASE("conjure_runtime - startup report rejects an early quit and script faults [dotnet]"
+      * doctest::timeout(240)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        temp_directory directory("runtime_startup_refused");
+        const auto projectDir = directory.path() / "project";
+        const auto receipt = directory.path() / "receipt.json";
+        std::string_view script = {};
+        std::string_view cause = {};
+        SUBCASE("a game can return success before it finishes 60 frames") {
+            script = "Conjure.TestScripts.QuitProbe";
+            cause = "of 60 frames";
+        }
+        SUBCASE("a callback failure need not terminate the game") {
+            script = "Conjure.TestScripts.CreateThrower";
+            cause = "CreateThrower faults in OnCreate";
+        }
+        SUBCASE("a loaded assembly can still lack a class the scene needs") {
+            script = "Conjure.TestScripts.UnavailableAtStartup";
+            cause = "could not run";
+        }
+        write_scripted_project(projectDir, test_scripts_assembly(), script);
+        const auto result = run_runtime({
+          "--project", path_argument(projectDir), "--headless", "--scripting", "--frames", "60",
+          "--log-file", path_argument(directory.path() / "check.log"), "--startup-report", path_argument(receipt),
+        });
+        CAPTURE(all_output(result));
+        CHECK(result.exitCode != 0);
+        CHECK(contains(result.standardError, cause));
+        const auto report = core::json::document::parse_file(receipt);
+        CONJURE_REQUIRE_OK(report);
+        CHECK_FALSE(report->root()["complete"].as_bool(true));
+    }
+
     TEST_CASE(
       "regression - code sweep F075 --headless --scripting runs the C# scripts of a project [dotnet]"
       * doctest::timeout(240)

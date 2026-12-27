@@ -185,6 +185,9 @@ namespace conjure::scripting {
         u32 zombieAssemblies = 0;
         u32 cachedQueries = 0;      // ecs::query objects kept per (with, without) set pair for the DOD scopes
         u32 pendingActivityChanges = 0;     // entities an activity tag observer recorded, not yet processed
+        // An eligible instance entered its first update dispatch since initialisation. The attempt counts
+        // even if the instance destroys itself in that same call. Callback faults are reported separately.
+        bool dispatchedStart = false;
     };
 
     class CONJURE_API script_runtime {
@@ -317,6 +320,7 @@ namespace conjure::scripting {
             u32 mNextScopeId = 1;
             u32 mReloadCount = 0;
             u32 mZombieAssemblies = 0;
+            bool mDispatchedStart = false;
             std::vector<u64> mWarnedMissingClasses = {};
             std::vector<u64> mWarnedMirrorNames = {};
             std::vector<faulted_slot> mFaultedBeforeMapped = {};            // faults inside create_instances

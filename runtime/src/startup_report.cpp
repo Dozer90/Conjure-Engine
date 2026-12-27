@@ -45,8 +45,10 @@ core::status startup_report::attach(const std::filesystem::path &file, engine::a
     // alone would miss it because most callbacks are disabled only on their third fault.
     mFault = std::make_shared<fault>();
     mSink = std::make_shared<core::callback_log_sink>([first = mFault](const core::log_message &message) {
-        if (message.level >= core::log_level::ERR && message.category == "scripting"
-            && message.text.find(" threw: ") != std::string_view::npos) {
+        const bool exception = message.level >= core::log_level::ERR
+          && message.text.find(" threw: ") != std::string_view::npos;
+        const bool rejected = message.level == core::log_level::WARN && message.text.starts_with("run_phase(");
+        if (message.category == "scripting" && (exception || rejected)) {
             const std::scoped_lock lock(first->mutex);
             if (first->message.empty()) {
                 first->message = message.text.substr(0, message.text.find('\n'));
@@ -103,7 +105,10 @@ void startup_report::inspect_scripts(const engine::engine_context &context) {
         mFailure = "The game's script assembly did not load.";
         return;
     }
-    if (mScripts == "pending") {
+    if (scripts->stats().dispatchedStart) {
+        // The first update can already have destroyed the last live instance.
+        mScripts = "started";
+    } else if (mScripts == "pending") {
         mScripts = "ready";
     }
     scripts->store().for_each_set([&](u32, scripting::script_set &set) {
@@ -156,5 +161,13 @@ core::status startup_report::finish() {
     if (mFrames != 60) {
         return core::make_error(core::error_code::BACKEND_FAILURE, "Game quit after {} of 60 frames.", mFrames);
     }
-    return publish(true);
+    // The supervisor can have the previous milestone open when the final replace runs on Windows.
+    core::steady_clock clock = {};
+    for (int attempt = 0;; ++attempt) {
+        auto written = publish(true);
+        if (written.has_value() || !written.get_error().is(core::error_code::IO_FAILURE) || attempt == 10) {
+            return written;
+        }
+        clock.sleep_until(clock.now_seconds() + 0.01);
+    }
 }

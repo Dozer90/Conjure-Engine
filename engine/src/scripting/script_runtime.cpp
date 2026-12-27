@@ -420,6 +420,7 @@ void script_runtime::shutdown() {
         mHost->shutdown();
     }
     mStatus = script_host_status::UNINITIALISED;
+    mDispatchedStart = false;
     mHasManagedMemoryBaseline = false;
     mAssemblyLoaded = false;
     mAssemblyPath.clear();
@@ -1673,6 +1674,7 @@ script_runtime_stats script_runtime::stats() const noexcept {
     result.zombieAssemblies = mZombieAssemblies;
     result.cachedQueries = static_cast<u32>(mQueryCache.size());
     result.pendingActivityChanges = static_cast<u32>(mActivityChanges.size());
+    result.dispatchedStart = mDispatchedStart;
     return result;
 }
 
@@ -2278,16 +2280,18 @@ core::result<void> script_runtime::apply_entry_fields_with(
 }
 
 void script_runtime::mark_started_entries() {
-    mStore.for_each_set([](u32, script_set &set) {
+    mStore.for_each_set([this](u32, script_set &set) {
         for (script_entry &entryValue : set.entries) {
             // A live entry without CREATED is one whose OnCreate threw: the managed guard disabled every callback,
             // so its OnStart is never attempted, and the OnCreate a reload runs again is followed by OnStart. An
             // inactive instance attempts OnStart after its first activation (managed keeps it out of the pending
             // starts until then), so it is not marked either.
-            const bool attempts = entryValue.is_live() && entryValue.has_flag(script_entry_flags::CREATED)
-              && !entryValue.has_flag(script_entry_flags::INACTIVE);
-            if (attempts) {
+            // Test all three bits together. An already started instance needs no more writes.
+            using flags = script_entry_flags;
+            const auto state = entryValue.flags & (flags::CREATED | flags::INACTIVE | flags::STARTED);
+            if (entryValue.is_live() && state == flags::CREATED) {
                 entryValue.flags |= script_entry_flags::STARTED;
+                mDispatchedStart = true;
             }
         }
     });

@@ -345,7 +345,11 @@ namespace runtime_test {
         return root / "v1" / "Conjure.TestScripts.dll";
     }
 
-    void write_scripted_project(const std::filesystem::path &projectDir, const std::filesystem::path &gameAssembly) {
+    void write_scripted_project(
+      const std::filesystem::path &projectDir,
+      const std::filesystem::path &gameAssembly,
+      std::string_view scriptClass
+    ) {
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         const std::string scripting = std::format(
           R"("scripting": {{ "enabled": true, "assembly": "{}", "hot_reload": false }})",
@@ -370,7 +374,7 @@ namespace runtime_test {
         CONJURE_REQUIRE_OK(scripted);
         const scripting::script_entry_id entry = authoring.context().scripting->add_script(
           scripted.value(),
-          scripting::script_name_hash(SCRIPT_CLASS),
+          scripting::script_name_hash(scriptClass),
           core::json::value()
         );
         REQUIRE(entry.is_valid());
@@ -380,6 +384,7 @@ namespace runtime_test {
 #else
         static_cast<void>(projectDir);
         static_cast<void>(gameAssembly);
+        static_cast<void>(scriptClass);
         FAIL("write_scripted_project needs the scripting module; check scripting_built() first");
 #endif
     }

@@ -492,6 +492,30 @@ TEST_SUITE("scripting/script_runtime") {
         CHECK(fixture.null_host().recorder().phases().back().deltaTime == 0.1f);
     }
 
+    TEST_CASE("script_runtime - startup evidence survives a destroy in the first eligible dispatch") {
+        loaded_fixture fixture = {};
+        auto &runtime = fixture.runtime;
+        runtime.set_mode(script_mode::PLAY);
+        const auto entity = fixture.create_entity();
+        REQUIRE(runtime.add_script(entity, hash_of(PLAYER), {}).is_valid());
+        CONJURE_REQUIRE_OK(runtime.set_entry_enabled(entity, 0, false));
+        runtime.flush_pending();
+        runtime.run_phase(script_phase::UPDATE, 0.1f);
+        CHECK_FALSE(runtime.stats().dispatchedStart);
+        CONJURE_REQUIRE_OK(runtime.set_entry_enabled(entity, 0, true));
+        runtime.run_phase(script_phase::LATE_UPDATE, 0.1f);
+        CHECK_FALSE(runtime.stats().dispatchedStart);
+        runtime.request_entity_destroy(entity);
+        runtime.run_phase(script_phase::FIXED_UPDATE, 0.1f);
+        CHECK_FALSE(fixture.world.is_alive(entity));
+        CHECK(runtime.stats().liveInstances == 0);
+        CHECK(runtime.stats().dispatchedStart);
+        runtime.run_phase(script_phase::UPDATE, 0.1f);
+        CHECK(runtime.stats().dispatchedStart);
+        runtime.shutdown();
+        CHECK_FALSE(runtime.stats().dispatchedStart);
+    }
+
     TEST_CASE("script_runtime - Entity.Destroy from a script runs OnDestroy while the entity is alive") {
         loaded_fixture fixture = {};
         fixture.runtime.set_mode(script_mode::PLAY);

@@ -150,12 +150,16 @@ namespace runtime_test {
     [[nodiscard]] std::filesystem::path test_scripts_assembly();
 
     /// <summary>
-    /// The tiny project with scripting enabled: its startup scene carries one entity with the SCRIPT_CLASS
+    /// The tiny project with scripting enabled: its startup scene carries one entity with the requested
     /// script, and project.json names 'gameAssembly' (absolute, or relative to the project) with hot reload
     /// off. The assembly need not exist: only a run that starts the script runtime opens it. Fails the case
     /// when the build has no scripting module (ask scripting_built() first).
     /// </summary>
-    void write_scripted_project(const std::filesystem::path &projectDir, const std::filesystem::path &gameAssembly);
+    void write_scripted_project(
+      const std::filesystem::path &projectDir,
+      const std::filesystem::path &gameAssembly,
+      std::string_view scriptClass = SCRIPT_CLASS
+    );
 
     /// <summary>
     /// True when this build copies the toolchain's Visual C++ runtime DLLs next to conjure_runtime: an MSVC
