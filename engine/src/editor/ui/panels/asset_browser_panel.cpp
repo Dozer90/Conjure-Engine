@@ -2491,7 +2491,7 @@ namespace conjure::editor::ui {
         }
         if (question.canImport) {
             const auto into = plan.folder.empty() ? std::string("assets") : std::format("assets / {}", plan.folder);
-            dialog.facts({{"Into", into, true}, {"Size", core::str::format_bytes(plan.bytes)}});
+            dialog.facts({{"Into", into, true}, {"Size", kit::prompt_size(plan.bytes)}});
             dialog.files("show_files", plan.reviewNames, files);
         }
         // Past the cap, or without the room on disk, there is nothing to answer but Close.

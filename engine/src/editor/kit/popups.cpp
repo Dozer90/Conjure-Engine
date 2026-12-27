@@ -2288,6 +2288,18 @@ namespace conjure::editor::kit {
         }
     }
 
+    std::string prompt_size(u64 bytes) {
+        // Share rounding and carry at unit boundaries with command diagnostics. Only the display differs.
+        std::string value = core::str::format_bytes(bytes);
+        if (const auto unit = value.find("iB"); unit != std::string::npos) {
+            value.erase(unit, 1);
+        }
+        if (const auto fraction = value.find(".0 "); fraction != std::string::npos) {
+            value.erase(fraction, 2);
+        }
+        return value;
+    }
+
     void modal_dialog::headline(
       std::string_view text,
       std::string_view line,

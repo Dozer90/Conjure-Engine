@@ -675,6 +675,11 @@ namespace conjure::editor::kit {
     };
 
     /// <summary>
+    /// A compact size for a prompt. Counts in 1024s, with labels such as 100 MB and 5.2 GB.
+    /// </summary>
+    [[nodiscard]] std::string prompt_size(u64 bytes);
+
+    /// <summary>
     /// A fact in a prompt. A path or name on its own has no label.
     /// </summary>
     struct prompt_fact {

@@ -3,6 +3,7 @@
 #include "editor/ui/ui_common.h"
 
 #include "conjure/editor/command_dispatcher.h"
+#include "conjure/editor/kit/popups.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
@@ -620,7 +621,7 @@ namespace conjure::editor::ui {
             const std::string what = std::format(
               "{} ({})",
               plural(plan.files.size(), "file", "files"),
-              core::str::format_bytes(plan.bytes)
+              kit::prompt_size(plan.bytes)
             );
             const std::string where = plan.folder.empty() ? "the project's assets" : "assets/" + plan.folder;
             question.lines.push_back(
@@ -658,8 +659,8 @@ namespace conjure::editor::ui {
         if (!fits_on_disk(plan)) {
             question.lines.push_back(std::format(
               "The files need {} of disk space, and the project's drive has {} free.",
-              core::str::format_bytes(plan.copiedBytes),
-              core::str::format_bytes(plan.freeBytes.value_or(0))
+              kit::prompt_size(plan.copiedBytes),
+              kit::prompt_size(plan.freeBytes.value_or(0))
             ));
             question.canImport = false;
             return question;

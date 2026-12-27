@@ -675,8 +675,8 @@ namespace conjure::editor::ui {
         dialog.headline(title, "This also clears your undo history.", kit::prompt_sign::WARNING);
         if (asked.neededBytes != 0) {
             dialog.facts({
-              {"Needs", core::str::format_bytes(asked.neededBytes)},
-              {"Your limit", core::str::format_bytes(asked.limitBytes)}
+              {"Needs", kit::prompt_size(asked.neededBytes)},
+              {"Your limit", kit::prompt_size(asked.limitBytes)}
             });
         }
         if (!asked.neededSizeMib) {

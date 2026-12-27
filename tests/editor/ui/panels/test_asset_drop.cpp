@@ -148,15 +148,14 @@ TEST_SUITE("editor/ui/panels/asset_drop") {
         CHECK(many.lines.front() == std::format(
           "Import {} files ({}) into the project's assets?",
           THRESHOLD + 1,
-          core::str::format_bytes((THRESHOLD + 1) * 10)
+          "2 KB"
         ));
         CHECK(many.hint == "One undo removes the files it copies.");
         // Size alone: two files over 100 MiB.
         constexpr u64 HALF = asset_browser_panel::IMPORT_QUESTION_BYTES / 2;
         const drop_question large = question_for(made_up_plan(2, HALF + 1), CAP);
         CHECK(large.needed);
-        CHECK(large.lines.front().find(core::str::format_bytes(asset_browser_panel::IMPORT_QUESTION_BYTES + 2)) !=
-              std::string::npos);
+        CHECK(large.lines.front().find("100 MB") != std::string::npos);
         // Nothing copied (all in place): no hint.
         drop_plan inPlace = made_up_plan(THRESHOLD + 1, 1);
         for (drop_file &file : inPlace.files) {
@@ -200,8 +199,8 @@ TEST_SUITE("editor/ui/panels/asset_drop") {
         REQUIRE(noRoom.lines.size() == 1);
         CHECK(noRoom.lines.back() == std::format(
           "The files need {} of disk space, and the project's drive has {} free.",
-          core::str::format_bytes(3 * 4096),
-          core::str::format_bytes(1024)
+          "12 KB",
+          "1 KB"
         ));
         full.freeBytes = 3 * 4096;
         CHECK(fits_on_disk(full));

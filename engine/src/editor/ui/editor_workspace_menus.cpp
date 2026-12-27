@@ -1823,18 +1823,21 @@ namespace conjure::editor::ui {
           "Steps takes a whole number from {} to {}.", MIN_UNDO_STEPS, MAX_UNDO_STEPS
         );
         const std::string sizeRange = std::format(
-          "Size takes a whole number of MiB from {} to {}.", MIN_UNDO_SIZE_MIB, MAX_UNDO_SIZE_MIB
+          "Size takes a whole number of MB from {} to {}.", MIN_UNDO_SIZE_MIB, MAX_UNDO_SIZE_MIB
         );
         take_edit(
           STEPS_FIELD,
           number_row(dialog, STEPS_FIELD, "Steps", mUndoStepsField, MIN_UNDO_STEPS, MAX_UNDO_STEPS, {.speed = 1.0}),
           stepsRange
         );
+        // The editable quantity stays in whole MB so even limits between GB steps round-trip exactly.
+        const std::string unit = mUndoSizeField >= 1024 && mUndoSizeField <= i64{MAX_UNDO_SIZE_MIB} ?
+          std::format("MB ({})", kit::prompt_size(static_cast<u64>(mUndoSizeField) * 1024 * 1024)) : "MB";
         take_edit(
           SIZE_FIELD,
           number_row(
             dialog, SIZE_FIELD, "Size", mUndoSizeField, MIN_UNDO_SIZE_MIB, MAX_UNDO_SIZE_MIB,
-            {.speed = 16.0, .unit = "MiB"}
+            {.speed = 16.0, .unit = unit}
           ),
           sizeRange
         );

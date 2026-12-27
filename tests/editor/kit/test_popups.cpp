@@ -9,6 +9,7 @@
 #include "editor/kit/typography.h"
 
 #include "conjure/core/math.h"
+#include "conjure/core/string_utils.h"
 #include "conjure/core/types.h"
 #include "conjure/editor/kit/containers.h"
 #include "conjure/editor/kit/controls.h"
@@ -1996,6 +1997,17 @@ TEST_SUITE("editor/kit/popups") {
 
     /*=======================================================================*/
     // Modal dialogs
+
+    TEST_CASE("prompt_size - binary steps with decimal labels trim only a trailing zero") {
+        constexpr u64 MB = 1024 * 1024;
+        constexpr u64 GB = 1024 * MB;
+        CHECK(prompt_size(201) == "201 B");
+        CHECK(prompt_size(1024) == "1 KB");
+        CHECK(prompt_size(100 * MB) == "100 MB");
+        CHECK(prompt_size(4 * GB) == "4 GB");
+        CHECK(prompt_size(5325 * MB) == "5.2 GB");
+        CHECK(core::str::format_bytes(4 * GB) == "4.0 GiB");
+    }
 
     TEST_CASE("modal_dialog - a prompt aligns fields and facts and never confirms a warning with Enter") {
         kit_test::kit_test_frame frame;

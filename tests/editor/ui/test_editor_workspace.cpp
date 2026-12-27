@@ -10207,7 +10207,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         click_submenu(editor, workspace, scope, "Edit", "Preferences", "Undo history...");
         REQUIRE(popup_open(editor, workspace, scope, HISTORY_DIALOG));
         const char *field = "size";
-        std::string_view problem = "Size takes a whole number of MiB from 64 to 65536.";
+        std::string_view problem = "Size takes a whole number of MB from 64 to 65536.";
         std::string_view good = "8192";
         std::string_view text = "";
         bool isNumber = true;
