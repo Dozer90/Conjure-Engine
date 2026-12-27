@@ -11,6 +11,7 @@
 #include "conjure/scene/components.h"
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/native_api.h"
     #include "conjure/scripting/script_class_registry.h"
     #include "conjure/scripting/script_runtime.h"
 #endif
@@ -836,6 +837,49 @@ namespace conjure::editor::support {
             return outcome;
         }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        // Script fields are stored in opaque JSON. Their types come from the attached class, never the value
+        // (a number might equally be a speed, an enum or a packed entity id).
+        void describe_script_field(
+          editor_context &context,
+          const resolved_path &resolved,
+          const core::json::value &component,
+          core::json::document &result
+        ) {
+            const auto *runtime = context.scripting();
+            const auto path = resolved.path.fields();
+            if (runtime == nullptr || resolved.component != runtime->script_component_id() || path.size() != 3 ||
+                path[0].name != "scripts" || !path[0].index.has_value() || path[1].name != "fields" ||
+                path[1].index.has_value()) {
+                return;
+            }
+            const auto entry = component["scripts"][*path[0].index];
+            const auto hash = entry["hash"];
+            const auto *type = hash.is_number() ? runtime->classes().find(hash.as_u64()) :
+              runtime->classes().find(entry["class"].as_string());
+            const auto *field = type == nullptr ? nullptr : type->find_field(path[2].name);
+            if (field == nullptr) {
+                return;
+            }
+            using scripting::script_field_kind;
+            script_field_kind kind = field->kind;
+            if (path[2].index.has_value()) {
+                if (kind == script_field_kind::LIST) {
+                    kind = field->elementKind;
+                } else if (kind == script_field_kind::VEC2 || kind == script_field_kind::VEC3 ||
+                           kind == script_field_kind::VEC4 || kind == script_field_kind::QUAT ||
+                           kind == script_field_kind::COLOR) {
+                    kind = script_field_kind::FLOAT;
+                } else {
+                    return;
+                }
+            } else if (kind == script_field_kind::LIST) {
+                result.set("elementKind", scripting::to_string(field->elementKind));
+            }
+            result.set("scriptKind", scripting::to_string(kind));
+        }
+#endif
+
         core::result<command_outcome> component_get(command_invocation &invocation) {
             scene::scene &scene = invocation.context.scene();
             CONJURE_TRY_ASSIGN(const ecs::entity entity, resolve_entity(invocation, invocation.args["entity"]));
@@ -856,6 +900,9 @@ namespace conjure::editor::support {
             if (scene.world().registry().info(resolved.component).is_switchable()) {
                 outcome.result.set("enabled", scene.world().is_component_enabled(entity, resolved.component));
             }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            describe_script_field(invocation.context, resolved, current.root(), outcome.result);
+#endif
             return outcome;
         }
 
@@ -1029,11 +1076,13 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "component.get",
-            "Reads a property (or a whole component) by reflection path.",
+            "Reads a property (or a whole component) by reflection path. For fields of loaded scripts, scriptKind "
+            "uses the names from script.list and elementKind describes a list's items. kind stays the reflection kind.",
             std::format(R"({{"type":"object","properties":{{"entity":{},"path":{{"type":"string"}}}},)"
             R"("required":["entity","path"]}})", entityRef),
             R"({"type":"object","properties":{"value":{},"type":{"type":"string"},"path":{"type":"string"},)"
-            R"("enabled":{"type":"boolean"},"kind":{"type":"string"}}})",
+            R"("enabled":{"type":"boolean"},"kind":{"type":"string"},"scriptKind":{"type":"string"},)"
+            R"("elementKind":{"type":"string"}}})",
             command_flags::REQUIRES_SCENE | command_flags::READ_ONLY,
             &component_get
           )

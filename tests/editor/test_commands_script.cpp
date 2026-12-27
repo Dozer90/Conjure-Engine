@@ -1187,6 +1187,46 @@ TEST_SUITE("editor/commands_script") {
     }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("component.get - known script field types agree with script.list without changing reflection kinds") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Follower"}}));
+        set_known_script_classes(editor, {follower_class()});
+        const auto list = editor.ok("script.list");
+        const auto fields = list.root()["scripts"][0]["classes"][0]["fields"];
+        REQUIRE(fields.size() == 2);
+        const std::string guid = editor.create_entity("Scout");
+        const u64 packed = editor.scene().find_guid(core::uuid::parse(guid).value()).to_u64();
+        for (const std::string_view name : {"Game.Missing", "Game.Follower"}) {
+            (void) editor.ok("script.attach", core::json::object({
+              {"entity", guid}, {"className", name},
+              {"fields", core::json::object({{"Target", packed}, {"Others", core::json::array({packed})}})},
+            }));
+        }
+        const auto get = [&](std::string_view path) {
+            return editor.ok("component.get", core::json::object({{"entity", guid}, {"path", path}}));
+        };
+        const auto target = get("script.scripts[1].fields.Target");
+        CHECK(target.root()["kind"].as_string() == "UNKNOWN");
+        CHECK(target.root()["scriptKind"].as_string() == "ENTITY");
+        CHECK_FALSE(target.root().contains("elementKind"));
+        const auto others = get("script.scripts[1].fields.Others");
+        CHECK(others.root()["scriptKind"].as_string() == "LIST");
+        CHECK(others.root()["elementKind"].as_string() == "ENTITY");
+        for (const auto field : fields) {
+            CHECK(field["kind"] == (field["name"].as_string() == "Target" ?
+              target.root()["scriptKind"] : others.root()["scriptKind"]));
+        }
+        const auto indexed = get("script.scripts[1].fields.Others[0]");
+        CHECK(indexed.root()["scriptKind"].as_string() == "ENTITY");
+        CHECK(indexed.root()["value"].as_u64() == packed);
+        CHECK_FALSE(indexed.root().contains("elementKind"));
+        CHECK_FALSE(get("script.scripts[0].fields.Target").root().contains("scriptKind"));
+        CHECK_FALSE(get("script.scripts[1].fields").root().contains("scriptKind"));
+        CHECK_FALSE(get("transform.position").root().contains("scriptKind"));
+        set_known_script_classes(editor, {});
+        CHECK_FALSE(get("script.scripts[1].fields.Target").root().contains("scriptKind"));
+    }
+
     TEST_CASE("script.list - a class whose base comes from a library is a script once the runtime has loaded it") {
         editor_test::headless_editor editor = {};
         (void) editor.ok(
