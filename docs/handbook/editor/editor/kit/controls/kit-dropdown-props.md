@@ -31,6 +31,7 @@ struct dropdown_props
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">destructive</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">fill</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">height</code></td><td><code class="signature"><a href="../controls.html#symbol-kit-control-height">control_height</a></code></td><td><code class="signature">control_<wbr>height::<wbr>REGULAR</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">icon</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>

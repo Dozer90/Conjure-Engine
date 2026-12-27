@@ -172,6 +172,16 @@ class CONJURE_API modal_dialog final
 
 <p>Show skipped names and reasons together, outside any folded list. The action remains available.</p>
 
+#### `title` {#function-title}
+
+<div class="function-declaration" id="function-title-1"><pre><code><span class="k">void</span> title(
+    std::string_view text,
+    std::string_view icon,
+    <a href="../tokens.html#symbol-kit-colour-token">colour_token</a> colour,
+    <span class="k">bool</span> guarded = false);</code></pre></div>
+
+<p>A prompt&#x27;s short name with an optional icon in its colour before it. <code>guarded</code> keeps Enter from pressing the default button.</p>
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->

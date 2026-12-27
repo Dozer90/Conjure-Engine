@@ -1986,7 +1986,6 @@ nav:
                   - "ui::asset_browser_panel::asset_row": handbook/editor/editor/ui/panels/asset-browser-panel/ui-asset-browser-panel-asset-row.md
                   - "ui::asset_browser_panel::folder_row": handbook/editor/editor/ui/panels/asset-browser-panel/ui-asset-browser-panel-folder-row.md
                   - "ui::asset_browser_panel::listed_asset": handbook/editor/editor/ui/panels/asset-browser-panel/ui-asset-browser-panel-listed-asset.md
-                  - "ui::asset_browser_panel::missing_delete": handbook/editor/editor/ui/panels/asset-browser-panel/ui-asset-browser-panel-missing-delete.md
                   - "ui::asset_browser_panel::worded_title": handbook/editor/editor/ui/panels/asset-browser-panel/ui-asset-browser-panel-worded-title.md
                   - "ui::properties_request": handbook/editor/editor/ui/panels/asset-browser-panel/ui-properties-request.md
               - "asset_properties_panel.h":
@@ -2079,6 +2078,21 @@ nav:
                   - handbook/editor/editor/ui/panels/project-settings-panel.md
                   - "ui::project_settings_panel": handbook/editor/editor/ui/panels/project-settings-panel/ui-project-settings-panel.md
                   - "ui::project_settings_panel::defaults_problem": handbook/editor/editor/ui/panels/project-settings-panel/ui-project-settings-panel-defaults-problem.md
+              - "prompt.h":
+                  - handbook/editor/editor/ui/prompt.md
+                  - "ui::content_box": handbook/editor/editor/ui/prompt/ui-content-box.md
+                  - "ui::prompt": handbook/editor/editor/ui/prompt/ui-prompt.md
+                  - "ui::prompt::button": handbook/editor/editor/ui/prompt/ui-prompt-button.md
+                  - "ui::prompt::line": handbook/editor/editor/ui/prompt/ui-prompt-line.md
+                  - "ui::prompt_icon": handbook/editor/editor/ui/prompt/ui-prompt-icon.md
+                  - "ui::prompt_option": handbook/editor/editor/ui/prompt/ui-prompt-option.md
+                  - "ui::prompts::broken_reference": handbook/editor/editor/ui/prompt/ui-prompts-broken-reference.md
+                  - "ui::prompts::deletion": handbook/editor/editor/ui/prompt/ui-prompts-deletion.md
+                  - "ui::prompts::moving": handbook/editor/editor/ui/prompt/ui-prompts-moving.md
+                  - "ui::prompts::recovered_file": handbook/editor/editor/ui/prompt/ui-prompts-recovered-file.md
+                  - "ui::prompts::recovery": handbook/editor/editor/ui/prompt/ui-prompts-recovery.md
+                  - "ui::string_builder": handbook/editor/editor/ui/prompt/ui-string-builder.md
+                  - "ui::string_builder::piece": handbook/editor/editor/ui/prompt/ui-string-builder-piece.md
               - "property_drawer.h":
                   - handbook/editor/editor/ui/property-drawer.md
                   - "ui::asset_kind": handbook/editor/editor/ui/property-drawer/ui-asset-kind.md

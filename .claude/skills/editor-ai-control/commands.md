@@ -13,8 +13,8 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `330f5a2b5a6d4b1b`
-- commands: 138
+- schemaHash: `52f1d0b692c5715b`
+- commands: 139
 
 ## `asset.create_folder`
 
@@ -80,9 +80,11 @@ refusal. Deletes an asset (source, .meta and cooked blobs) or an empty folder; u
 The file behind the open scene is refused unless closeOpenScene is true, which also closes the scene (unsaved
 changes are dropped and the undo history cleared; undoing the delete restores the file without reopening it). When
 that file is missing, the open scene is the only copy: scene.save writes it back, and undoing the delete restores
-the record alone. Deleting the project's startup scene succeeds and emits warning {code: "STARTUP_SCENE_DELETED"}.
-previous is what an import's undo passes: the .meta (metaBase64) and the record (registered) that were there before
-the file came, which are left as they were. keepFiles is history's too: the undo files that get the deleted files.
+the record alone. dryRun previews references. To resolve them, preview resolutions (asset and action: clear or
+replace with a same-type UUID in to), then repeat with expected. Legacy calls list brokenReferences. Deleting the
+project's startup scene succeeds and emits warning {code: "STARTUP_SCENE_DELETED"}. previous is what an import's
+undo passes: the .meta (metaBase64) and the record (registered) that were there before the file came, which are left
+as they were. keepFiles is history's too: the undo files that get the deleted files.
 
 Arguments:
 
@@ -92,6 +94,10 @@ Arguments:
 | `closeOpenScene` | `boolean` | no | |
 | `assets` | `array<string>` | no | |
 | `force` | `boolean` | no | |
+| `resolutions` | `array<object>` | no | |
+| `referenceRevision` | `string` | no | |
+| `dryRun` | `boolean` | no | |
+| `expected` | `string` | no | |
 | `keepFiles` | `map<string,any>` | no | |
 | `previous` | `object` | no | |
 | `previous.metaBase64` | `string` | no | |
@@ -105,11 +111,13 @@ Result:
 
 Flags: `mutates`, `requires_project`, `not_in_batch`, `on_disk`, `deletes`
 
-Move one folder below assets:// into Undo, including loose files, sidecars and empty folders. Links move without
-their targets. dryRun lists assets, counts with and without .meta, uses, Missing Scripts, bytes and whether removal
-would be permanent. Send expected from that preview to refuse a changed listing or uses. Used files require force.
-Permanent deletion also requires allowUnrecorded. Close the open scene and apply or revert changes in Properties for
-files inside the folder first. Cannot run in a batch.
+Move one folder below assets:// into Undo, including loose files, sidecars and empty folders. Provide resolutions:
+[] with dryRun to list referenceRows. Preview choices (asset and action: keep, move to a folder, replace with a UUID
+via to, or clear) and send expected to apply them. Links move without their targets. dryRun lists assets, counts
+with and without .meta, uses, Missing Scripts, bytes and whether removal would be permanent. Send expected from that
+preview to refuse a changed listing or uses. Without resolutions, used files require force and brokenReferences
+lists the users left behind. Permanent deletion also requires allowUnrecorded. Close the open scene and apply or
+revert changes in Properties for files inside the folder first. Cannot run in a batch.
 
 Arguments:
 
@@ -117,8 +125,26 @@ Arguments:
 |---|---|---|---|
 | `path` | `string` | yes | |
 | `force` | `boolean` | no | |
+| `resolutions` | `array<object>` | no | |
+| `referenceRevision` | `string` | no | |
 | `dryRun` | `boolean` | no | |
 | `expected` | `string` | no | |
+
+Result:
+
+(none listed: type `map<string,any>`)
+
+## `asset.duplicate`
+
+Flags: `mutates`, `requires_project`, `async`, `not_in_batch`, `on_disk`
+
+Copy files and folders to free sibling names with new asset IDs. Returns copies (from, to) and files.
+
+Arguments:
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `assets` | `array<string>` | yes | |
 
 Result:
 
@@ -220,7 +246,8 @@ Flags: `mutates`, `requires_project`, `not_in_batch`, `on_disk`
 
 Move files or folders under assets:// together with their identities and update supported paths. Use dryRun to check
 script references. Send expected from that preview to accept its warnings. updateScripts also rewrites the paths it
-lists in the scripts; scriptPaths counts those it can.
+lists in the scripts; scriptPaths counts those it can. uses lists each place with its file and line, and whether
+updateScripts rewrites it.
 
 Arguments:
 
@@ -1891,9 +1918,10 @@ Result:
 
 Flags: `mutates`, `not_in_batch`, `no_undo`
 
-Writes a project without opening it. Set scene to simple (ground, sun, sky, and camera) or empty to write
-assets/scenes/main.scene.json as startup. Omit scene for no scene. A project created in a folder that did not exist
-is trusted (result.trust); one created in an existing folder, even an empty one, is not, see project.trust.
+Pass a folder to derive a .cnjr filename from the project name, or a .cnjr path to choose the file. Writes without
+opening. Set scene to simple (ground, sun, sky, and camera) or empty to write assets/scenes/main.scene.json as
+startup. Omit scene for no scene. A project created in a folder that did not exist is trusted (result.trust); one
+created in an existing folder, even an empty one, is not, see project.trust.
 
 Arguments:
 
@@ -1916,24 +1944,26 @@ modules, reopen to reload those services first (NOT_AVAILABLE). runtimePath name
 null when the runtime was not copied. An export is always a Distribution export: distributionDirectory names the
 Distribution build whose runtime is copied; without it an installed editor copies the player/ folder beside it, and
 answers PATH_NOT_FOUND naming the first missing file when that folder is incomplete (unless copyRuntime is false).
-Relative directories are relative to the project root. A directory that holds an exported game is refused
-(INVALID_ARGS, details.exportedGame names it) unless overwrite is true: ask the person first. A Conjure project's
-directory is always refused. The earlier game stays whole until the new one is complete, and after an export that
-fails; one that still runs refuses the export (IO_ERROR naming the file in use), and one started meanwhile is waited
-for: the progress event's waitingFor then says what the person has to close (with --exec or --export, which nobody
-watches, it fails after a moment). Before replacing any files, checkStartup (default true) runs the copied game
-without a window for 60 frames. This runs trusted project code. Failure or 30 seconds without progress leaves the
-previous game in place. Read startupCheck in the result or error details. Set checkStartup false to skip this run.
-The export runs over many frames and answers when it ends, without an overall limit; a second one answers BUSY.
-project.cancel_export stops it: CANCELLED, with the directory as it was before. An editor.quit or project.open sent
-meanwhile waits until it has ended. It goes on when its client leaves, and the log then has the result.
-publishManaged (default: the project enables scripting) copies the prebuilt SDK of the editor's managed/ folder when
-that folder holds its manifest (an installed editor), otherwise publishes Conjure.Bootstrap from the engine source
-the editor was built from, and builds the scripts in the project's assets, writing a missing Game.csproj first;
-scripts still lying in the project's scripts folder refuse the export. Publishing and building need a .NET SDK:
-without a usable one the export fails naming the version global.json asks for and Microsoft's download page. An
-editor with neither the source nor the prebuilt SDK answers NOT_AVAILABLE, and an editor run with --no-scripting
-refuses a project that enables scripting.
+Relative directories are relative to the project root. A nonblank name changes only the exported game and adds its
+safe filename as a subfolder. appendTimecode uses a fresh subfolder with the game name and local time, even with
+overwrite. graphicsBackend overrides the exported game's graphics choice only. A directory that holds an exported
+game is refused (INVALID_ARGS, details.exportedGame names it) unless overwrite is true: ask the person first. A
+Conjure project's directory is always refused. The earlier game stays whole until the new one is complete, and after
+an export that fails; one that still runs refuses the export (IO_ERROR naming the file in use), and one started
+meanwhile is waited for: the progress event's waitingFor then says what the person has to close (with --exec or
+--export, which nobody watches, it fails after a moment). Before replacing any files, checkStartup (default true)
+runs the copied game without a window for 60 frames. This runs trusted project code. Failure or 30 seconds without
+progress leaves the previous game in place. Read startupCheck in the result or error details. Set checkStartup false
+to skip this run. The export runs over many frames and answers when it ends, without an overall limit; a second one
+answers BUSY. project.cancel_export stops it: CANCELLED, with the directory as it was before. An editor.quit or
+project.open sent meanwhile waits until it has ended. It goes on when its client leaves, and the log then has the
+result. publishManaged (default: the project enables scripting) copies the prebuilt SDK of the editor's managed/
+folder when that folder holds its manifest (an installed editor), otherwise publishes Conjure.Bootstrap from the
+engine source the editor was built from, and builds the scripts in the project's assets, writing a missing
+Game.csproj first; scripts still lying in the project's scripts folder refuse the export. Publishing and building
+need a .NET SDK: without a usable one the export fails naming the version global.json asks for and Microsoft's
+download page. An editor with neither the source nor the prebuilt SDK answers NOT_AVAILABLE, and an editor run with
+--no-scripting refuses a project that enables scripting.
 
 Arguments:
 
@@ -1944,6 +1974,9 @@ Arguments:
 | `copyRuntime` | `boolean` | no | |
 | `buildNativeModule` | `boolean` | no | |
 | `publishManaged` | `boolean` | no | |
+| `name` | `string` | no | |
+| `appendTimecode` | `boolean` | no | |
+| `graphicsBackend` | `string` | no | |
 | `checkStartup` | `boolean` | no | |
 | `overwrite` | `boolean` | no | |
 
@@ -1971,7 +2004,7 @@ Notes: other keys: `any`
 
 Flags: `requires_project`, `read_only`
 
-The open project's description.
+The open project's description, with path for its folder and projectFile for its file.
 
 Arguments:
 
@@ -2024,9 +2057,9 @@ Result:
 
 Flags: `not_in_batch`
 
-Opens a project: the engine restarts over it at the next frame boundary. Opening runs the project's scripts and
-native modules, so a project nobody answered for on this machine is refused with PROJECT_NOT_TRUSTED (details {path,
-state, prompt}); send project.trust first. Unsaved scene changes or unapplied import settings in Properties require
+Opens a .cnjr file or its folder at the next frame boundary. Opening runs the project's scripts and native modules,
+so a project nobody answered for on this machine is refused with PROJECT_NOT_TRUSTED (details {path, state,
+prompt}); send project.trust first. Unsaved scene changes or unapplied import settings in Properties require
 discard: true, which drops them.
 
 Arguments:
@@ -2064,7 +2097,7 @@ Result:
 
 Flags: `mutates`, `requires_project`, `no_undo`
 
-Writes project.json.
+Writes the open project file.
 
 Arguments:
 
@@ -2078,7 +2111,7 @@ Result:
 
 Flags: `mutates`, `requires_project`, `on_disk`
 
-Merges members into project.json (startup_scene, window, time, ...) as a JSON merge patch and saves it; replace puts
+Merges members into the project (startup_scene, window, time, ...) as a JSON merge patch and saves it; replace puts
 the whole document in place of the file's. A null leaf removes the key; under rendering.defaults that means the
 engine default. With the renderer, a changed rendering.defaults never fails worse: INVALID_ARGS naming the slash
 path, nothing saved, when a merge adds a problem at a new path or leaves one in a leaf it sets, or when a replace
@@ -2089,8 +2122,8 @@ rendering.defaults.anti_aliasing (msaa_sample_count), and is INVALID_ARGS when t
 rendering.defaults.anti_aliasing. text (with replace) must describe the same settings without the legacy key, else
 INVALID_ARGS. Undo supplies the earlier file as text, restoring its exact bytes, only while that file still matched
 the editor's settings at the change; otherwise it writes the editor's earlier settings. Either way undo overwrites
-any hand edit made to project.json after the change. A startup_scene changed to a path that is no known asset, or to
-an asset that is no scene, is saved and emits warning {code: "STARTUP_SCENE_UNKNOWN"}.
+any hand edit made to the file after the change. A startup_scene changed to a path that is no known asset, or to an
+asset that is no scene, is saved and emits warning {code: "STARTUP_SCENE_UNKNOWN"}.
 
 Arguments:
 
@@ -2439,8 +2472,8 @@ Result:
 
 Flags: `mutates`, `requires_project`, `on_disk`
 
-Creates assets://scripts/\<Name>.cs from a template (Behaviour or Empty), and Game.csproj in the project's folder
-when it is missing.
+Creates \<Name>.cs from a template (Behaviour or Empty) under assets in location (default scripts, empty for the
+root) and creates Game.csproj in the project's folder when missing.
 
 Arguments:
 
@@ -2449,6 +2482,7 @@ Arguments:
 | `name` | `string` | yes | |
 | `template` | `"Behaviour" \| "Empty"` | no | |
 | `namespace` | `string` | no | |
+| `location` | `string` | no | |
 
 Result:
 

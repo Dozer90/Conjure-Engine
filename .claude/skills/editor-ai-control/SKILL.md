@@ -198,8 +198,9 @@ therefore opens a project only after an explicit answer, and opening never impli
 The asynchronous commands, and those of them that answer at once inside `editor.batch`:
 
 <!-- BEGIN GENERATED async (python tools/generate_agent_skills.py) -->
-- `async`: `editor.exec_file`, `editor.wait_frames`, `entity.bounds`, `module.build`, `play.step`, `prefab.apply`,
-  `prefab.create`, `prefab.instantiate`, `prefab.revert`, `project.export`, `script.compile`, `view.screenshot`
+- `async`: `asset.duplicate`, `editor.exec_file`, `editor.wait_frames`, `entity.bounds`, `module.build`,
+  `play.step`, `prefab.apply`, `prefab.create`, `prefab.instantiate`, `prefab.revert`, `project.export`,
+  `script.compile`, `view.screenshot`
 - `sync_in_batch`: `entity.bounds`, `prefab.apply`, `prefab.create`, `prefab.instantiate`, `prefab.revert`
 <!-- END GENERATED async -->
 
@@ -358,17 +359,18 @@ in the window), `read_only` (the command changes nothing, so an inspect-only ses
 The commands that change the project's files (flag `on_disk`):
 
 <!-- BEGIN GENERATED on-disk (python tools/generate_agent_skills.py) -->
-`asset.create_folder`, `asset.create_material`, `asset.delete`, `asset.delete_folder`, `asset.import`, `asset.move`,
-`asset.reimport`, `asset.restore`, `asset.set`, `prefab.apply`, `project.move_scripts`, `project.set_settings`,
-`script.create`, `script.delete`, `script.write`, `ui.create`, `ui.edit`, `ui.generate`
+`asset.create_folder`, `asset.create_material`, `asset.delete`, `asset.delete_folder`, `asset.duplicate`,
+`asset.import`, `asset.move`, `asset.reimport`, `asset.restore`, `asset.set`, `prefab.apply`,
+`project.move_scripts`, `project.set_settings`, `script.create`, `script.delete`, `script.write`, `ui.create`,
+`ui.edit`, `ui.generate`
 <!-- END GENERATED on-disk -->
 
 <!-- BEGIN GENERATED catalogue (python tools/generate_agent_skills.py) -->
-## 5. Catalogue (138 commands)
+## 5. Catalogue (139 commands)
 
 | Group | Commands |
 |---|---|
-| asset | `create_folder`, `create_material`, `delete`, `delete_folder`, `import`, `importers`, `info`, `list`, `move`, `reimport`, `restore`, `set`, `unload_unused` |
+| asset | `create_folder`, `create_material`, `delete`, `delete_folder`, `duplicate`, `import`, `importers`, `info`, `list`, `move`, `reimport`, `restore`, `set`, `unload_unused` |
 | component | `add`, `expect`, `get`, `list`, `remove`, `set`, `set_enabled`, `set_many` |
 | console | `clear`, `read` |
 | editor | `batch`, `begin_transaction`, `end_transaction`, `exec_file`, `layout.reset`, `preferences.get`, `preferences.set`, `quit`, `schema`, `state`, `theme.delete`, `theme.get`, `theme.list`, `theme.save`, `theme.set`, `wait_frames` |

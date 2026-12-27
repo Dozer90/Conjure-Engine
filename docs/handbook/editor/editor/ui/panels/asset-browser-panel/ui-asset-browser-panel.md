@@ -103,7 +103,7 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Delete<wbr>Path</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Delete<wbr>Uuid</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Folder</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../asset-browser-panel.html">folder_<wbr>delete</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Missing</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="ui-asset-browser-panel-missing-delete.html">missing_<wbr>delete</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Missing</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../asset-browser-panel.html">missing_<wbr>delete</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPendingPlan</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../asset-browser-panel.html">drop_<wbr>plan</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPictures</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../asset-browser-panel.html">asset_<wbr>pictures</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Progress<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -167,7 +167,7 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <div class="function-declaration" id="function-confirm-missing-delete-1"><pre><code><span class="k">void</span> confirm_missing_delete(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>The question&#x27;s &quot;Remove&quot;: takes the asset off the list though scenes or prefabs use it (undo brings it back), and closes the open scene when it is that scene&#x27;s (not while playing: the question stays then). Nothing without a pending one, or when the file is back.</p>
+<p>Remove References clears editable fields and removes the missing asset in one step. Closing an open scene also requires its separate confirmation. Nothing without a pending one, or when the file is back.</p>
 
 #### `confirm_pending_delete` {#function-confirm-pending-delete}
 
@@ -509,13 +509,14 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 
 #### `send_delete` {#function-send-delete}
 
-<div class="function-declaration" id="function-send-delete-1"><pre><code><span class="k">void</span> send_delete(
+<div class="function-declaration" id="function-send-delete-1"><pre><code><span class="k">bool</span> send_delete(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     std::string_view uuid,
     std::string_view path,
-    <span class="k">bool</span> closesScene);</code></pre></div>
+    <span class="k">bool</span> closesScene,
+    <span class="k">bool</span> confirmed);</code></pre></div>
 
-<p>Sends <code>asset.delete</code>, and puts the question for a missing asset when it is refused because others use it.</p>
+<p>Asks what happens to an asset&#x27;s references when others use it, else deletes it if that is confirmed. False when neither happened.</p>
 
 #### `shows_disk_folders` {#function-shows-disk-folders}
 

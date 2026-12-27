@@ -129,7 +129,7 @@ Which way a separator runs.
 
 #### `kit::button` {#function-kit-button}
 
-<div class="function-declaration" id="function-kit-button-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> button( std::string_view key, <span class="k">const</span> <a href="controls/kit-button-props.html">button_props</a> &amp;props, <span class="k">const</span> std::optional&lt;<a href="layout/kit-rect.html">rect</a>&gt; &amp;bounds = std::nullopt );</code></pre></div>
+<div class="function-declaration" id="function-kit-button-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> <a href="../ui/prompt/ui-prompt-button.html">button</a>( std::string_view key, <span class="k">const</span> <a href="controls/kit-button-props.html">button_props</a> &amp;props, <span class="k">const</span> std::optional&lt;<a href="layout/kit-rect.html">rect</a>&gt; &amp;bounds = std::nullopt );</code></pre></div>
 
 <p>A button (<code>widget_kind::BUTTON</code>); <code>true</code> in the frame it is pressed (by the mouse, or by keyboard or gamepad activation while it has the navigation focus).</p>
 
