@@ -291,11 +291,12 @@ namespace conjure::editor::kit {
     // Vector fields
 
     /// <summary>
-    /// What a vector field's components are tagged with: AXES "X", "Y", "Z", "W" (a position, a size), CHANNELS "R",
-    /// "G", "B", "A" (a colour's channels), both on the axis colours with W and A in muted; RECT "X", "Y", "W", "H" (a
-    /// rectangle as its corner and size, the mockup's UV rect: 3.16.12; a value stored as two corners is converted to
-    /// that first), X and Y on their axis colours, the width and height in muted; NONE, no tags (a matrix row), its
-    /// components plain fields GAP_ROW apart.
+    /// What a vector field's components are tagged with: AXES "X", "Y", "Z", "W" (a position, a size), on the axis
+    /// colours with W in muted; CHANNELS, a thin line in red, green, blue and muted before each number and no letter
+    /// (a colour's channels always read in this order, owner 2026-12-27); RECT "X", "Y", "W", "H" (a rectangle as its
+    /// corner and size, the mockup's UV rect: 3.16.12; a value stored as two corners is converted to that first), X
+    /// and Y on their axis colours, the width and height in muted; NONE, no tags (a matrix row), its components plain
+    /// fields GAP_ROW apart.
     /// </summary>
     enum class vector_tags : u8 {
         AXES = 0,
@@ -305,10 +306,15 @@ namespace conjure::editor::kit {
     };
 
     /// <summary>
+    /// The width of the coloured line before each number of a colour (vector_tags::CHANNELS), in pixels at 100 %.
+    /// </summary>
+    inline constexpr f32 COLOUR_LINE_WIDTH = 4.0f;
+
+    /// <summary>
     /// A vector field: one number field per component, each joined to its axis tag (.ax: AXIS_TAG_WIDTH 15 wide, radius
     /// RADIUS_FIELD on its outer side, AXIS text in axisText on the axis colour; 3.16.12: the tag and its field touch),
-    /// the components abutting (GAP_VECTOR is 0: each field touches the next component's tag, owner 2026-12-09). X, Y
-    /// and Z take the axis colours; a fourth, W, takes muted.
+    /// the components GAP_VECTOR apart, a little air between them (owner 2026-12-27; they abutted before). X, Y and Z
+    /// take the axis colours; a fourth, W, takes muted.
     /// </summary>
     struct vector_field_props {
         // Every component's; its width and corners are the vector field's own.
@@ -333,16 +339,17 @@ namespace conjure::editor::kit {
 
     /// <summary>
     /// Where each component's tag and field land in a vector field of 'components' (2 to 4) placed at 'bounds' (pure):
-    /// boxes 2k and 2k + 1 of the row are component k's tag and field, the components GAP_VECTOR apart (0: they abut)
-    /// and the fields taking what the tags leave. At 189 px a vector of three gives 15 px tags and 48 px fields, a
-    /// colour picker's channels; at 211 px, 55 px fields. With 'tagged' false (vector_tags::NONE) every tag box is
-    /// empty at its field's start, the field takes the whole component and the components lie GAP_ROW apart.
+    /// boxes 2k and 2k + 1 of the row are component k's tag and field, the components GAP_VECTOR apart and the fields
+    /// taking what the tags leave. At 197 px a vector of three gives 15 px tags and 48 px fields, a colour picker's
+    /// channels; at 218 px, 55 px fields. With vector_tags::CHANNELS a tag box is COLOUR_LINE_WIDTH wide. With
+    /// vector_tags::NONE every tag box is empty at its field's start, the field takes the whole component and the
+    /// components lie GAP_ROW apart.
     /// </summary>
     [[nodiscard]] CONJURE_API row_arrangement arrange_vector(
       usize components,
       const rect &bounds,
       const token_set &tokens,
-      bool tagged = true
+      vector_tags tags = vector_tags::AXES
     );
 
     /// <summary>
@@ -527,7 +534,7 @@ namespace conjure::editor::kit {
 
     /// <summary>
     /// The width of one channel in a colour picker, its tag and its field, in pixels at 100 %: a component of a vector
-    /// field of three at 189 px (15 + 48). A picker is as wide as four of them GAP_VECTOR apart, which abut (252).
+    /// field of three at 197 px. A picker is as wide as four of them GAP_VECTOR apart (264).
     /// </summary>
     inline constexpr f32 COLOUR_CHANNEL_WIDTH = 63.0f;
 

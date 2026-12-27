@@ -3154,7 +3154,7 @@ TEST_SUITE("editor/kit/fields") {
         CHECK(recorded(frame, "##x").bounds.min.x == 106.0f + 15.0f);
 
         // No tags: the components are plain fields, rounded on both sides, GAP_ROW apart across the whole width.
-        const row_arrangement untagged = arrange_vector(4, bounds, tokens, false);
+        const row_arrangement untagged = arrange_vector(4, bounds, tokens, vector_tags::NONE);
         CHECK(untagged.count == 8);
         CHECK(untagged.box(0).extent == 0.0f);
         CHECK(untagged.box(1).start == 106.0f);

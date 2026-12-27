@@ -1373,7 +1373,7 @@ namespace conjure::editor::ui {
             if (components < 2 || point.y < line.min.y || point.y > line.max.y) {
                 return std::nullopt;
             }
-            const kit::row_arrangement placed = kit::arrange_vector(components, line, tokens, true);
+            const kit::row_arrangement placed = kit::arrange_vector(components, line, tokens);
             for (usize index = 0; index < components; ++index) {
                 const f32 start = placed.box(index * 2).start;
                 const f32 end = placed.box(index * 2 + 1).end();

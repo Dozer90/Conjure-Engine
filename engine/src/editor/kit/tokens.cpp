@@ -100,7 +100,7 @@ namespace conjure::editor::kit {
             {"gap_header", 8.0f},
             {"gap_log", 10.0f},
             {"gap_check", 5.0f},
-            {"gap_vector", 0.0f},           // a vector's components abut, owner 2026-12-09
+            {"gap_vector", 4.0f},           // a little air between components, owner 2026-12-27
             {"gap_icon_text", 4.0f},
             {"tree_indent", 16.0f},
             {"tree_indent_base", 6.0f},
@@ -159,10 +159,9 @@ namespace conjure::editor::kit {
                     return false;
                 }
             }
-            // Every metric is a size above 0 but GAP_VECTOR, which is 0 (a vector's components abut); an entry the
-            // table leaves out has no name.
+            // Every metric is a size above 0; an entry the table leaves out has no name.
             for (const metric_entry &entry : METRICS) {
-                if (entry.name.empty() || !(entry.base > 0.0f || entry.name == "gap_vector")) {
+                if (entry.name.empty() || !(entry.base > 0.0f)) {
                     return false;
                 }
             }

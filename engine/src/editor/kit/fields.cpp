@@ -164,12 +164,19 @@ namespace conjure::editor::kit {
         }
 
         /// <summary>
-        /// The share of a number field's right padding its text at rest may run into before it is cut. The code font's
-        /// advances are snapped to whole pixels at each raster size, so a number that fits at 100 % (the mockup's
-        /// "-1.25" in a 48 px vector component, 0.7 px to spare) outgrew the scaled text area by about a pixel at 125,
-        /// 150 and 200 % (the phase 5 goldens). The outer half stays clear of the edge.
+        /// The share of a number field's padding its text at rest may run into before it is cut: always on the right,
+        /// and on the left too once the number doesn't fit otherwise. The code font's advances are snapped to whole
+        /// pixels at each raster size, so a number that fits at 100 % (the mockup's "-1.25" in a 48 px vector
+        /// component, 0.7 px to spare) outgrew the scaled text area by about a pixel at 125, 150 and 200 % (the phase 5
+        /// goldens). The left half makes up for the space between a vector's components (GAP_VECTOR). The outer half
+        /// stays clear of the edge.
         /// </summary>
         constexpr f32 NUMBER_TEXT_PADDING_ROOM = 0.5f;
+
+        /// <summary>
+        /// The 1/16 px the painter forgives a text measured for its rectangle (TEXT_FIT_TOLERANCE in paint.cpp).
+        /// </summary>
+        constexpr f32 NUMBER_FIT_TOLERANCE = 1.0f / 16.0f;
 
         /// <summary>
         /// Where a field shows its text: 'start' pixels in from the left (the padding, and a leading icon with its
@@ -736,6 +743,18 @@ namespace conjure::editor::kit {
         }
 
         /// <summary>
+        /// How wide a number and its unit are, as paint_number_text sets them.
+        /// </summary>
+        [[nodiscard]] f32 number_text_width(const text_metrics &metrics, std::string_view text, std::string_view unit) {
+            const f32 value = metrics.measure(type_role::MONO, text).x;
+            if (unit.empty()) {
+                return value;
+            }
+            const f32 space = unit == ANGLE_UNIT ? 0.0f : metrics.measure(type_role::MONO, " ").x;
+            return value + space + metrics.measure(type_role::MONO, unit).x;
+        }
+
+        /// <summary>
         /// Paints a number field's text at rest and, where the text and its unit both fit, the unit after it in muted
         /// (dimmed while disabled): a value is never cut for its unit, which is left out instead. One space (a code
         /// cell) parts a unit from its number, as every number and its unit read in the editor ("13 px", "0.05 ms",
@@ -754,12 +773,10 @@ namespace conjure::editor::kit {
                 paint.text_in(type_role::MONO, textArea, colour, text);
                 return;
             }
-            // The 1/16 px the painter forgives a text measured for its rectangle (TEXT_FIT_TOLERANCE in paint.cpp).
-            constexpr f32 FIT_TOLERANCE = 1.0f / 16.0f;
             const f32 value = metrics.measure(type_role::MONO, text).x;
             const f32 space = unit == ANGLE_UNIT ? 0.0f : metrics.measure(type_role::MONO, " ").x;
             const f32 suffix = metrics.measure(type_role::MONO, unit).x;
-            if (value + space + suffix > textArea.width() + FIT_TOLERANCE) {
+            if (value + space + suffix > textArea.width() + NUMBER_FIT_TOLERANCE) {
                 paint.text_in(type_role::MONO, textArea, colour, text);
                 return;
             }
@@ -941,11 +958,12 @@ namespace conjure::editor::kit {
             scope.describe(colours.fill, colours.line, colours.text, type_role::MONO);
             const painter paint = scope.paint();
             if (!editing) {
-                const rect shown = text_area_of(bounds, padding, padding * (1.0f - NUMBER_TEXT_PADDING_ROOM));
+                const f32 tight = padding * (1.0f - NUMBER_TEXT_PADDING_ROOM);
+                const rect roomy = text_area_of(bounds, tight, tight);
                 std::string_view text = {};
                 if constexpr (std::is_floating_point_v<ValueType>) {
                     text = props.rounded ?
-                      rounded_number(static_cast<f64>(value), shown.width(), kit.metrics(), buffer) :
+                      rounded_number(static_cast<f64>(value), roomy.width(), kit.metrics(), buffer) :
                       number_text(value, props, buffer);
                 } else {
                     text = number_text(value, props, buffer);
@@ -960,6 +978,10 @@ namespace conjure::editor::kit {
                     return result;
                 }
                 if (scope.visible()) {
+                    const rect usual = text_area_of(bounds, padding, tight);
+                    const bool fits = number_text_width(kit.metrics(), text, props.unit) <=
+                      usual.width() + NUMBER_FIT_TOLERANCE;
+                    const rect &shown = fits ? usual : roomy;
                     paint_number_text(paint, kit.metrics(), shown, colours.text, text, props.unit, scope.disabled());
                 }
                 return result;
@@ -1199,10 +1221,8 @@ namespace conjure::editor::kit {
 
     std::string_view rounded_number(f64 value, f32 width, const text_metrics &metrics, std::span<char> buffer) {
         constexpr i32 DECIMALS = 3;
-        // The 1/16 px the painter forgives a text measured for its rectangle (TEXT_FIT_TOLERANCE in paint.cpp).
-        constexpr f32 FIT_TOLERANCE = 1.0f / 16.0f;
         const auto fits = [&](std::string_view text) {
-            return metrics.measure(type_role::MONO, text).x <= width + FIT_TOLERANCE;
+            return metrics.measure(type_role::MONO, text).x <= width + NUMBER_FIT_TOLERANCE;
         };
         const auto rounded = [&](i32 decimals) noexcept {
             std::string_view text = format_number(value, decimals, true, buffer);
@@ -1270,15 +1290,20 @@ namespace conjure::editor::kit {
         return math::vec2(std::max(0.0f, props.width), height_of(props.number.height, tokens));
     }
 
-    row_arrangement arrange_vector(usize components, const rect &bounds, const token_set &tokens, bool tagged) {
+    row_arrangement arrange_vector(usize components, const rect &bounds, const token_set &tokens, vector_tags tags) {
         row_arrangement placed = {};
         if (components < 2 || components > 4) {
             return placed;
         }
-        // Tagged components lie GAP_VECTOR apart, which is 0: they abut, each field touching the next component's tag
-        // (owner 2026-12-09); untagged ones are plain fields GAP_ROW apart (a matrix row).
-        const f32 gap = tokens.px(tagged ? metric::GAP_VECTOR : metric::GAP_ROW);
-        const f32 tag = tagged ? tokens.px(metric::AXIS_TAG_WIDTH) : 0.0f;
+        // Tagged components lie GAP_VECTOR apart, a little air between them (owner 2026-12-27; they abutted before);
+        // untagged ones are plain fields GAP_ROW apart (a matrix row).
+        const f32 gap = tokens.px(tags == vector_tags::NONE ? metric::GAP_ROW : metric::GAP_VECTOR);
+        f32 tag = 0.0f;
+        if (tags == vector_tags::CHANNELS) {
+            tag = std::round(COLOUR_LINE_WIDTH * tokens.scale);
+        } else if (tags != vector_tags::NONE) {
+            tag = tokens.px(metric::AXIS_TAG_WIDTH);
+        }
         const f32 count = static_cast<f32>(components);
         const f32 component = std::max(0.0f, (bounds.width() - gap * (count - 1.0f)) / count);
         for (usize index = 0; index < components; ++index) {
@@ -1310,7 +1335,6 @@ namespace conjure::editor::kit {
         }
         constexpr std::array<std::string_view, 4> KEYS = {"x", "y", "z", "w"};
         constexpr std::array<std::string_view, 4> AXIS_TAGS = {"X", "Y", "Z", "W"};
-        constexpr std::array<std::string_view, 4> CHANNEL_TAGS = {"R", "G", "B", "A"};
         constexpr std::array<std::string_view, 4> RECT_TAGS = {"X", "Y", "W", "H"};
         constexpr std::array<colour_token, 4> AXES = {
             colour_token::AXIS_X, colour_token::AXIS_Y, colour_token::AXIS_Z, colour_token::MUTED,
@@ -1320,15 +1344,15 @@ namespace conjure::editor::kit {
             colour_token::AXIS_X, colour_token::AXIS_Y, colour_token::MUTED, colour_token::MUTED,
         };
         const bool tagged = props.tags != vector_tags::NONE;
+        const bool lettered = tagged && props.tags != vector_tags::CHANNELS;
         const bool rectangle = props.tags == vector_tags::RECT;
-        const std::array<std::string_view, 4> &tags = props.tags == vector_tags::CHANNELS ? CHANNEL_TAGS :
-          (rectangle ? RECT_TAGS : AXIS_TAGS);
+        const std::array<std::string_view, 4> &tags = rectangle ? RECT_TAGS : AXIS_TAGS;
         const std::array<colour_token, 4> &tagColours = rectangle ? RECT_COLOURS : AXES;
         const widget_options options = detail::frame_options(widget_kind::VECTOR_FIELD);
         return detail::with_scope(key, bounds, size, options, [&](widget_scope &scope) {
             const layout_guard layout;
             const rect &area = scope.bounds();
-            const row_arrangement placed = arrange_vector(values.size(), area, tokens, tagged);
+            const row_arrangement placed = arrange_vector(values.size(), area, tokens, props.tags);
             const painter paint = scope.paint();
             const f32 radius = tokens.px(metric::RADIUS_FIELD);
             const bool disabled = scope.disabled();
@@ -1344,7 +1368,9 @@ namespace conjure::editor::kit {
                 const colour_token fill = disabled ? colour_token::CONTROL : tagColours[index];
                 const colour_token text = disabled ? colour_token::DISABLED_TEXT : colour_token::AXIS_TEXT;
                 paint.fill(tag, fill, radius, corner_flags::LEFT);
-                paint.text_in(type_role::AXIS, tag, text, tags[index], text_align::CENTRE);
+                if (lettered) {
+                    paint.text_in(type_role::AXIS, tag, text, tags[index], text_align::CENTRE);
+                }
             }
             const id_scope ids(key);
             for (usize index = 0; index < values.size(); ++index) {
@@ -1936,7 +1962,7 @@ namespace conjure::editor::kit {
             const layout_guard layout;
             const rect &area = scope.bounds();
             const f32 square = std::min(area.width(), area.height());
-            const f32 end = std::max(area.min.x, area.max.x - square - tokens.px(metric::GAP_ROW));
+            const f32 end = std::max(area.min.x, area.max.x - square - tokens.px(metric::GAP_VECTOR));
             vector_field_props numbers = {.marks = props.marks, .tags = vector_tags::CHANNELS};
             numbers.number.speed = COLOUR_CHANNEL_SPEED;
             numbers.number.rounded = true;
