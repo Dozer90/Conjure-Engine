@@ -1,6 +1,7 @@
 #include "conjure/testing/doctest.h"
 
 #include "conjure/testing/approx.h"
+#include "conjure/testing/log_capture.h"
 
 #include "editor_test_support.h"
 
@@ -1009,6 +1010,38 @@ TEST_SUITE("editor/commands_component") {
             CHECK(context.undo().size() == 0);
             const auto info = editor.ok("entity.get", core::json::object({{"entity", guid}}));
             CHECK_FALSE(info.root()["components"].contains("conjure.physics.box_collider"));
+        }
+    }
+
+    TEST_CASE("component.add - a model with no cooked collision leaves Mesh available for a separate asset") {
+        using testing::gltf_builder::gltf_test_builder;
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        gltf_test_builder builder = {};
+        builder.add_node({.mesh = builder.add_mesh(gltf_test_builder::cube())});
+        CONJURE_REQUIRE_OK(context.filesystem().write_text_file("assets://wall.gltf", builder.build_embedded()));
+        (void) editor.ok("asset.import", core::json::object({{"source", "wall.gltf"}}));
+        const auto mesh = database.find_by_path("assets://wall.gltf#mesh/0");
+        REQUIRE(mesh.has_value());
+        const auto guid = editor.create_entity("Wall");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", guid}, {"type", "mesh_renderer"}, {"value", core::json::object({{"mesh", mesh->to_string()}})}
+        }));
+        for (const auto type : {"mesh_collider", "convex_collider"}) {
+            CAPTURE(type);
+            const auto before = context.undo().size();
+            testing::log_capture logs = {};
+            const auto added = editor.ok("component.add", core::json::object({{"entity", guid}, {"type", type}}));
+            CHECK(added.root()["value"]["mesh"].is_null());
+            CHECK(logs.contains(core::log_level::INFO, "Mesh field"));
+            CHECK(context.undo().size() == before + 1);
+            (void) editor.ok("history.undo");
+            (void) editor.ok("history.redo");
+            const auto info = editor.ok("entity.get", core::json::object({{"entity", guid}}));
+            const auto collider = info.root()["components"][std::string("conjure.physics.") + type];
+            REQUIRE(collider.is_object());
+            CHECK(collider["mesh"].is_null());
         }
     }
 

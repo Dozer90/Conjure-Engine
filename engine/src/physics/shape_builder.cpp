@@ -276,7 +276,8 @@ namespace {
             CONJURE_LOG_WARN(
               LOG_PHYSICS,
               "entity {}: mesh_collider on a DYNAMIC body is ignored (UNSUPPORTED_SHAPE_FOR_MOTION). "
-              "Choose Simplified for the model or use a primitive collider.",
+              "Add a Convex Collider or a box, sphere, or capsule to this object, or set Collision to Simplified, "
+              "click Apply, and place the model again.",
               input.entity
             );
             return;

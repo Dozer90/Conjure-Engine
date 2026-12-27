@@ -1,11 +1,14 @@
 #include "editor/core/commands/command_support.h"
 
+#include "conjure/editor/log_category.h"
+
 #include "conjure/assets/asset_cache.h"
 #include "conjure/assets/asset_importer.h"
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_meta.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/json/writer.h"
+#include "conjure/core/log.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/path_utils.h"
@@ -524,7 +527,10 @@ namespace conjure::editor::support {
             if (!asset || asset->parentId != owner->id || asset->subPath != path ||
               asset->type != assets::asset_type_traits<physics::collision_mesh_asset>::id() ||
               asset->status != assets::asset_record_status::OK) {
-                return invalid_args("Choose a collision mesh or set Collision on the model in Properties and Apply.");
+                CONJURE_LOG_INFO(
+                  LOG_EDITOR, "No matching collision mesh. Choose a separate collision asset in the Mesh field."
+                );
+                return core::status::success();
             }
             value.set("mesh", asset->id.to_string());
             return core::status::success();

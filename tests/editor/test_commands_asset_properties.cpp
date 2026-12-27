@@ -59,6 +59,14 @@ namespace {
 
 TEST_SUITE("editor/commands_asset_properties") {
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("asset.importers - Exact help explains why a double-sided sheet needs thickness") {
+        const auto help = import_setting_help("conjure.renderer.gltf", "collision");
+        CHECK(help.find("front") != std::string_view::npos);
+        CHECK(help.find("thickness") != std::string_view::npos);
+    }
+#endif
+
     TEST_CASE("read_import_facts - a main-thread call stops before opening the missing file") {
         core::vfs::memory_file_system files = {};
         const assets::asset_cache cache(files, "cache", "platform");

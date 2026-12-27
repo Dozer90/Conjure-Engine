@@ -500,6 +500,8 @@ TEST_SUITE("physics/collision_mesh_asset") {
             CHECK(hit(3.0f).is_null());
             CHECK(logs.contains("UNSUPPORTED_SHAPE_FOR_MOTION"));
             CHECK(logs.contains("Simplified"));
+            CHECK(logs.contains("Add a Convex Collider"));
+            CHECK(logs.contains("place the model again"));
         }
         SUBCASE("withdraw and republish the slot without editing the collider") {
             initial.handle.reset();
