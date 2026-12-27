@@ -18,6 +18,7 @@
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/ai_session_panel.h"
 #include "editor/core/protocol/stdio_transport.h"
+#include "editor/ui/panels/session_actions.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -135,6 +136,115 @@ namespace {
 }
 
 TEST_SUITE("editor/ui/panels/ai_session_panel") {
+
+    TEST_CASE("ai_session_panel - names and paths are snapshots from when the request was sent") {
+        editor_test::headless_editor editor = {};
+        const std::string lamp = editor.create_entity("Lamp");
+        session_actions actions = {};
+        actions.send(editor.context(), R"({"cmd":"scene.open","args":{"path":"assets://rooms/main.scene.json"}})");
+        actions.send(editor.context(), R"({"cmd":"component.set","args":{"entity":")" + lamp +
+          R"(","path":"light.intensity","value":2}})");
+        (void) editor.ok("entity.rename", core::json::object({{"entity", lamp}, {"name", "Desk"}}));
+        actions.send(editor.context(), R"({"cmd":"entity.get","args":{"entity":")" + lamp + R"("}})");
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", lamp}}));
+        actions.send(editor.context(), R"({"cmd":"entity.get","args":{"entity":")" + lamp + R"("}})");
+        REQUIRE(actions.rows.size() == 4);
+        CHECK(actions.rows[0].title == "Open Scene");
+        CHECK(actions.rows[0].subject == "main");
+        CHECK(actions.rows[1].title == "Change Component Value");
+        CHECK(actions.rows[1].subject == "Lamp > Light > Intensity");
+        CHECK(actions.rows[2].subject == "Desk");
+        CHECK(actions.rows[3].subject == "Unknown Entity");
+    }
+
+    TEST_CASE("ai_session_panel - asset UUIDs show the name and a missing asset stays readable") {
+        editor_test::headless_editor editor = {};
+        const auto made = editor.ok("asset.create_material", core::json::object({{"path", "Brick"}}));
+        const std::string id(made.root()["uuid"].as_string());
+        REQUIRE_FALSE(id.empty());
+        session_actions actions = {};
+        actions.send(editor.context(), R"({"cmd":"asset.info","args":{"asset":")" + id + R"("}})");
+        actions.send(editor.context(), R"({"cmd":"asset.info","args":{"asset":)"
+          R"("ad00fa94-dec5-471a-aec0-f122970c1942"}})");
+        CHECK(actions.rows.front().subject.find("Brick") != std::string::npos);
+        CHECK(actions.rows.back().subject == "Unknown Asset");
+    }
+
+    TEST_CASE("ai_session_panel - string and integer ids pair in place across events and unsolicited answers") {
+        editor_test::headless_editor editor = {};
+        session_actions actions = {};
+        const auto info = core::log_level::INFO;
+        actions.send(editor.context(), R"({"id":1,"cmd":"not.installed"})");
+        actions.send(editor.context(), R"({"id":"1","cmd":"session.ping"})");
+        actions.send(editor.context(), R"({"id":1,"cmd":"editor.state"})");
+        REQUIRE(actions.rows.size() == 3);
+        const u64 key = actions.rows[1].key;
+        actions.rows[1].open = true;
+        actions.receive(R"({"event":"log","id":1,"data":{"message":"Hello"}})", info);
+        actions.receive(R"({"id":5,"ok":true})", info);
+        CHECK(actions.rows[0].pending);
+        CHECK(actions.rows[1].pending);
+        actions.receive(R"({"id":"1","ok":true})", info);
+        REQUIRE(actions.rows.size() == 5);
+        CHECK(actions.rows[1].open);
+        CHECK(actions.rows[1].key == key);
+        CHECK_FALSE(actions.rows[1].pending);
+        CHECK(actions.rows[0].title == "not.installed");
+        CHECK(actions.rows[0].pending);
+        CHECK(actions.rows[3].subject == "log > Hello");
+        CHECK(actions.rows[4].title == "Unmatched Reply");
+        actions.receive(R"({"id":1,"ok":false,"error":{"message":"Missing"}})", core::log_level::ERR);
+        CHECK(actions.rows[0].failure == "Missing");
+        CHECK(actions.rows[2].pending);
+        actions.disconnect();
+        CHECK_FALSE(actions.rows[2].pending);
+        CHECK_FALSE(actions.rows[2].failure.empty());
+    }
+
+    TEST_CASE("ai_session_panel - batches show each reply and distinguish refusal from rollback") {
+        editor_test::headless_editor editor = {};
+        session_actions actions = {};
+        const auto err = core::log_level::ERR;
+        actions.send(editor.context(), R"({"cmd":"editor.batch","args":{"commands":[)"
+          R"({"cmd":"entity.create","args":{"name":"Door"}},{"cmd":"component.add","args":{"entity":"Door"}},)"
+          R"({"cmd":"entity.find"}]}})");
+        const auto &row = actions.rows.front();
+        CHECK(row.title == "3 Commands in One Step");
+        REQUIRE(row.children.size() == 3);
+        CHECK(row.children[0].subject == "Door");
+        SUBCASE("a partial success carries the actual nested replies") {
+            actions.receive(R"({"ok":true,"result":{"results":[{"ok":true},{"ok":false,)"
+              R"("error":{"message":"Missing"}},{"ok":true}],"count":3}})", core::log_level::INFO);
+            CHECK(row.status == "2 succeeded,");
+            CHECK(row.failure == "1 failed");
+            CHECK(row.children[1].failure == "Missing");
+            CHECK(row.children[1].received.text == R"({"ok":false,"error":{"message":"Missing"}})");
+            CHECK(row.children[2].received.text == R"({"ok":true})");
+        }
+        SUBCASE("an atomic rollback reports what ran without inventing a reply") {
+            actions.receive(R"({"ok":false,"error":{"message":"Missing","details":{"failedIndex":1,)"
+              R"("batchUnchanged":true}}})", err);
+            CHECK(row.children[0].status == "Rolled back");
+            CHECK(row.children[0].received.text.empty());
+            CHECK(row.children[1].failure == "Missing");
+            CHECK(row.children[2].status == "Not run");
+        }
+        SUBCASE("a rollback the editor could not confirm") {
+            actions.receive(R"({"ok":false,"error":{"message":"Missing","details":{"failedIndex":1,)"
+              R"("batchUnchanged":false}}})", err);
+            CHECK(row.children[0].failure == "Rollback unconfirmed");
+        }
+        SUBCASE("preflight rejected the second child before the first ran") {
+            actions.receive(R"({"ok":false,"error":{"message":"Missing","details":{"failedIndex":1}}})", err);
+            CHECK(row.children[0].status == "Not run");
+            CHECK(row.children[1].failure == "Missing");
+            CHECK(row.children[2].status == "Not run");
+        }
+        CHECK_FALSE(row.pending);
+        for (const auto &child : row.children) {
+            CHECK_FALSE(child.pending);
+        }
+    }
 
     TEST_CASE("ai_session_panel - constructs closed and disconnected") {
         ai_session_panel panel = {};
