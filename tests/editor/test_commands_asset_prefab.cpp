@@ -2952,6 +2952,7 @@ TEST_SUITE("editor/commands_asset_prefab") {
             (void) editor.ok("play.stop");
         }
         SUBCASE("a bad mesh cannot leave a plausible partial answer") {
+            editor.log().allow_errors();   // The asset manager reports the mesh that no source has.
             model.mesh = assets::asset_ref<renderer::mesh_asset>(core::uuid::generate());
             add(root);
             const auto before = editor.context().frame_index();
@@ -2962,6 +2963,7 @@ TEST_SUITE("editor/commands_asset_prefab") {
             const auto &failure = CONJURE_REQUIRE_NOT_NULL(manager.last_error(model.mesh.id()));
             CHECK(reply.errorCode == classify_error(failure));
             CHECK(reply.errorMessage == failure.to_string());
+            CHECK(editor.log().contains(core::log_level::ERR, model.mesh.id().to_string()));
 
             const auto terminal = client.dispatch("entity.bounds", wait);
             REQUIRE(terminal.has_value());
