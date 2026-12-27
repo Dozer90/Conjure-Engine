@@ -90,7 +90,11 @@ namespace conjure::editor::ui {
         }
         for (std::string &received : mClient.receive_all()) {
             auto line = classify_received(std::move(received));
-            mView->actions.receive(line.text, line.level);
+            // The rows are what was asked and what came of it. An event that only reports the editor's own progress
+            // (a client connected, the scene changed) stays in the transcript; a warning or an error gets its row.
+            if (line.kind != EVENT_KIND || line.level >= core::log_level::WARN) {
+                mView->actions.receive(line.text, line.level);
+            }
             append(std::move(line));
         }
         if (!mClient.is_connected()) {
