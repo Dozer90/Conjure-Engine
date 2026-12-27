@@ -719,6 +719,17 @@ namespace {
         REQUIRE_MESSAGE(menu_item(COPY_FIELD_NAME_ITEM) != nullptr, key);
     }
 
+    void open_form_menu(
+      editor_test::headless_editor &editor,
+      inspector_panel &panel,
+      imgui_frame_scope &scope,
+      std::string_view title
+    ) {
+        const auto &item = CONJURE_REQUIRE_NOT_NULL(record().find(title));
+        REQUIRE(item.kind == kit::widget_kind::MENU);
+        activate(editor, panel, scope, item.id);
+    }
+
     void close_menu(editor_test::headless_editor &editor, inspector_panel &panel, imgui_frame_scope &scope) {
         ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;       // Escape closes a popup only with it
         kit_test::key(ImGuiKey_Escape, true);
@@ -4278,8 +4289,10 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             REQUIRE(type != nullptr);
             const core::reflect::field_info *field = type->find_field(entry.field);
             REQUIRE(field != nullptr);
-            const std::string_view text = help::field_text(*type, *field);
-            REQUIRE_FALSE(text.empty());
+            const std::string_view reflected = help::field_text(*type, *field);
+            REQUIRE_FALSE(reflected.empty());
+            const std::string_view text = entry.component == LAYER ?
+              "Object Layer for finding objects in scripts. Set Collision Layer on the physics component." : reflected;
             const auto label = [&]() {
                 const kit::record_item *row = row_in(entry.section, entry.key);
                 if (row == nullptr) {
@@ -6999,6 +7012,198 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(layer() == 3);
     }
 
+    TEST_CASE("inspector_panel - Show As overrides a live default until the current default is chosen") {
+        editor_test::headless_editor editor = {};
+        const auto guid = select_lamp(editor);
+        (void) editor.ok("scene.save");
+        editor.context().set_keeps_column_widths(true);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        constexpr std::string_view KEY = "test.inspector_lamp.colour";
+        const auto before = value_of(editor, guid, KEY);
+        const usize entries = editor.context().undo().size();
+        const auto choose = [&](std::string_view form) {
+            open_field_menu(editor, panel, scope, LAMP, kit::widget_kind::PROPERTY_ROW, "/colour");
+            open_form_menu(editor, panel, scope, "Show As");
+            click_menu_item(editor, panel, scope, form);
+            draw(editor, panel, scope);
+        };
+        CHECK(text_of(number_in(LAMP, "/colour", 0)) == "0.25");
+        (void) editor.ok("editor.preferences.set", core::json::object({
+          {"colourForm", "rgba255"}, {"rotationForm", "quaternion"}
+        }));
+        draw(editor, panel, scope);
+        CHECK(text_of(number_in(LAMP, "/colour", 0)) == "64");
+        CHECK(text_of(number_in(TRANSFORM, "/rotation", 3)) == "1");
+        choose("hex");
+        const auto hex = [] {
+            const auto &row = CONJURE_REQUIRE_NOT_NULL(row_in(LAMP, "/colour"));
+            return text_of(CONJURE_REQUIRE_NOT_NULL(inside(kit::widget_kind::TEXT_FIELD, row.bounds)));
+        };
+        CHECK(hex() == "#4080bf");
+        const auto saved = load_user_settings(editor.user_config_directory()).settings;
+        REQUIRE(saved.valueForms.contains(KEY));
+        CHECK(saved.valueForms.find(KEY)->second == "hex");
+        (void) editor.ok("editor.preferences.set", core::json::object({{"colourForm", "integer"}}));
+        draw(editor, panel, scope);
+        CHECK(hex() == "#4080bf");
+        choose("integer");
+        CHECK(text_of(number_in(LAMP, "/colour", 0)) == std::to_string(0x4080bfu));
+        CHECK_FALSE(load_user_settings(editor.user_config_directory()).settings.valueForms.contains(KEY));
+        (void) editor.ok("editor.preferences.set", core::json::object({{"colourForm", "rgba"}}));
+        draw(editor, panel, scope);
+        CHECK(text_of(number_in(LAMP, "/colour", 0)) == "0.25");
+        CHECK(same_json_value(value_of(editor, guid, KEY).root(), before.root()));
+        CHECK_FALSE(editor.context().scene_dirty());
+        CHECK(editor.context().undo().size() == entries);
+    }
+
+    TEST_CASE("inspector_panel - Copy As has all five forms on the preview and the label without editing") {
+        editor_test::headless_editor editor = {};
+        const auto guid = select_lamp(editor);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        capture_clipboard();
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto entries = editor.context().undo().size();
+        const auto original = value_of(editor, guid, "test.inspector_lamp.colour");
+        struct choice {
+            std::string_view id;
+            std::string_view label;
+            std::string_view copy;
+        };
+        constexpr std::array<choice, 5> FORMS = {{
+          {"rgba", "RGBA (0-1)", "rgba(0.25, 0.5, 0.75)"},
+          {"rgba255", "RGBA (0-255)", "rgba255(64, 128, 191)"},
+          {"hsva", "HSVA", "hsva("},
+          {"hex", "Hex", "#4080bf"},
+          {"integer", "Integer", "4227263"},
+        }};
+        for (const bool preview : {false, true}) {
+            CAPTURE(preview);
+            for (const auto &item : FORMS) {
+                CAPTURE(item.id);
+                if (preview) {
+                    const auto &row = CONJURE_REQUIRE_NOT_NULL(row_in(LAMP, "/colour"));
+                    const auto *chip = inside(kit::widget_kind::COLOUR_SWATCH, row.bounds);
+                    right_click(editor, panel, scope, centre_of(CONJURE_REQUIRE_NOT_NULL(chip)));
+                } else {
+                    open_field_menu(editor, panel, scope, LAMP, kit::widget_kind::PROPERTY_ROW, "/colour");
+                }
+                REQUIRE(record().find("Show As") != nullptr);
+                open_form_menu(editor, panel, scope, "Copy As");
+                CHECK(text_of(CONJURE_REQUIRE_NOT_NULL(menu_item(item.id))) == item.label);
+                gClipboard.clear();
+                click_menu_item(editor, panel, scope, item.id);
+                if (item.id == "hsva") {
+                    CHECK(gClipboard.starts_with(item.copy));
+                    CHECK(gClipboard.ends_with(", 75)"));
+                } else {
+                    CHECK(gClipboard == item.copy);
+                }
+            }
+        }
+        CHECK(same_json_value(value_of(editor, guid, "test.inspector_lamp.colour").root(), original.root()));
+        CHECK(editor.context().undo().size() == entries);
+        CHECK(editor.context().user_settings().valueForms.empty());
+    }
+
+    TEST_CASE("inspector_panel - Paste validates colour units and Play restores the edit-time colour") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Door");
+        constexpr std::string_view MESH = "conjure.renderer.mesh_renderer";
+        constexpr std::string_view PATH = "conjure.renderer.mesh_renderer.colour";
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", MESH}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        capture_clipboard();
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto open = [&](std::string_view text) {
+            gClipboard = text;
+            open_field_menu(editor, panel, scope, MESH, kit::widget_kind::PROPERTY_ROW, "/colour");
+        };
+        const auto colour = [&] { return value_of(editor, guid, PATH); };
+        const auto white = colour();
+        const usize entries = editor.context().undo().size();
+        open("hsva(0, 100, 101, 50)");
+        CHECK_FALSE(can_choose("Paste"));
+        close_menu(editor, panel, scope);
+        open("4294967296");
+        CHECK_FALSE(can_choose("Paste"));
+        close_menu(editor, panel, scope);
+        CHECK(editor.context().undo().size() == entries);
+        open("hsva(120, 100, 100, 50)");
+        REQUIRE(can_choose("Paste"));
+        click_menu_item(editor, panel, scope, "Paste");
+        const auto green = colour();
+        REQUIRE(green.root().size() == 4);
+        CHECK(green.root()[0].as_f32() == 0.0f);
+        CHECK(green.root()[1].as_f32() == 1.0f);
+        CHECK(green.root()[2].as_f32() == 0.0f);
+        CHECK(green.root()[3].as_f32() == 0.5f);
+        CHECK(editor.context().undo().size() == entries + 1);
+        (void) editor.ok("history.undo");
+        CHECK(same_json_value(colour().root(), white.root()));
+        (void) editor.ok("history.redo");
+        CHECK(same_json_value(colour().root(), green.root()));
+        (void) editor.ok("play.start");
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        open("#ff0000");
+        REQUIRE(can_choose("Paste"));
+        click_menu_item(editor, panel, scope, "Paste");
+        CHECK(colour().root()[0].as_f32() == 1.0f);
+        CHECK(colour().root()[1].as_f32() == 0.0f);
+        CHECK(colour().root()[3].as_f32() == 0.5f);
+        (void) editor.ok("play.stop");
+        CHECK(same_json_value(colour().root(), green.root()));
+        CHECK(editor.context().undo().size() == entries + 1);
+    }
+
+    TEST_CASE("inspector_panel - a byte drag on the primary colour keeps other channels and undoes once") {
+        editor_test::headless_editor editor = {};
+        const auto guid = select_lamp(editor);
+        const auto other = editor.create_entity("Other");
+        constexpr std::string_view PATH = "test.inspector_lamp.colour";
+        (void) editor.ok("component.add", core::json::object({{"entity", other}, {"type", LAMP}}));
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", other}, {"path", PATH}, {"value", core::json::array({1.0, 0.0, 0.0})}
+        }));
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({other, guid})}}));
+        (void) editor.ok("editor.preferences.set", core::json::object({{"colourForm", "rgba255"}}));
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto secondary = value_of(editor, other, PATH);
+        const auto before = value_of(editor, guid, PATH);
+        const usize entries = editor.context().undo().size();
+        drag_number(editor, panel, scope, number_in(LAMP, "/colour", 0));
+        const auto after = value_of(editor, guid, PATH);
+        CHECK(after.root()[0].as_f32() > before.root()[0].as_f32());
+        CHECK(after.root()[1].as_f32() == 0.5f);
+        CHECK(after.root()[2].as_f32() == 0.75f);
+        CHECK(same_json_value(value_of(editor, other, PATH).root(), secondary.root()));
+        CHECK(editor.context().undo().size() == entries + 1);
+        (void) editor.ok("history.undo");
+        CHECK(same_json_value(value_of(editor, guid, PATH).root(), before.root()));
+        (void) editor.ok("history.redo");
+        CHECK(same_json_value(value_of(editor, guid, PATH).root(), after.root()));
+    }
+
     TEST_CASE("inspector_panel - #430 a rotation shows as a quaternion once chosen, for every entity, and the scene is "
       "not touched") {
         editor_test::headless_editor editor = {};
@@ -7025,13 +7230,15 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             return count;
         };
         CHECK(fields() == 3);
-        // Only a rotation has a second form, and the menu names the one it does not show.
+        // Of these two rows only Rotation offers Show As. Both choices stay in the submenu.
         open_field_menu(editor, panel, scope, TRANSFORM, row, "/position");
-        CHECK(menu_item("As quaternion") == nullptr);
+        CHECK(record().find("Show As") == nullptr);
         close_menu(editor, panel, scope);
         open_field_menu(editor, panel, scope, TRANSFORM, row, "/rotation");
-        CHECK(menu_item("As angles") == nullptr);
-        click_menu_item(editor, panel, scope, "As quaternion");
+        open_form_menu(editor, panel, scope, "Show As");
+        CHECK(text_of(CONJURE_REQUIRE_NOT_NULL(menu_item("angles"))) == "Angles");
+        CHECK(text_of(CONJURE_REQUIRE_NOT_NULL(menu_item("quaternion"))) == "Quaternion");
+        click_menu_item(editor, panel, scope, "quaternion");
         draw(editor, panel, scope);
         CHECK(fields() == 4);
         CHECK(text_of(number_in(TRANSFORM, "/rotation", 3)) == "1");
@@ -7046,7 +7253,8 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(saved.valueForms.find(KEY)->second == VALUE_FORM_QUATERNION);
         // Back to its angles: the choice is forgotten.
         open_field_menu(editor, panel, scope, TRANSFORM, row, "/rotation");
-        click_menu_item(editor, panel, scope, "As angles");
+        open_form_menu(editor, panel, scope, "Show As");
+        click_menu_item(editor, panel, scope, "angles");
         draw(editor, panel, scope);
         CHECK(fields() == 3);
         CHECK(load_user_settings(config).settings.valueForms.empty());
