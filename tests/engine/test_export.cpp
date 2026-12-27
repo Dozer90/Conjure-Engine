@@ -6910,6 +6910,34 @@ TEST_SUITE("engine/export") {
         CHECK_FALSE(std::filesystem::exists(outputDir / "modules" / "old"));
     }
 
+    TEST_CASE("export_pipeline - a fresh destination cannot replace a racing writer") {
+        log_capture logs = {};
+        temp_directory directory("export_fresh");
+        project loaded = engine_test::write_project(directory.path() / "project", "fresh");
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        const auto folder = directory.path() / "out";
+        auto settings = stepwise_settings(folder);
+        settings.requireNewDirectory = true;
+        SUBCASE("another writer got the folder first") {
+            CONJURE_REQUIRE_OK(directory.write_text("out/note", "keep"));
+            CHECK_FALSE(pipeline.begin(settings).has_value());
+            CHECK(file_text(folder / "note") == "keep");
+        }
+        SUBCASE("another writer added a file before publication") {
+            auto begun = pipeline.begin(settings);
+            CONJURE_REQUIRE_OK(begun);
+            CONJURE_REQUIRE_OK(directory.write_text("out/project.json", R"({"cooked": true})"));
+            while (!begun.value()->finished()) {
+                begun.value()->advance(export_wait::BLOCK);
+            }
+            CHECK_FALSE(begun.value()->take_result().has_value());
+            CHECK(file_text(folder / "project.json") == R"({"cooked": true})");
+        }
+        app.shutdown();
+    }
+
     TEST_CASE("export_pipeline - an earlier game is whole until the new export is complete") {
         log_capture logs = {};
         temp_directory directory("engine_export_untouched");

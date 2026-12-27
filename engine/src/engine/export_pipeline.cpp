@@ -2761,13 +2761,22 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
             CONJURE_TRY(check_prebuilt_managed_sdk(prebuilt, config.scripting));
         }
     }
-    const std::vector<std::filesystem::path> createdFolders = missing_folders(output);
-    std::filesystem::create_directories(core::native_path(output), fsError);
+    const auto parent = settings.requireNewDirectory ? output.parent_path() : output;
+    auto createdFolders = missing_folders(parent);
+    std::filesystem::create_directories(core::native_path(parent), fsError);
     if (fsError) {
         return export_error(
           "prepare",
           std::format("creating '{}': {}", output.generic_string(), core::system_error_message(fsError))
         );
+    }
+    if (settings.requireNewDirectory) {
+        const auto created = core::vfs::create_native_directory(output);
+        if (!created.has_value()) {
+            remove_created_folders(createdFolders);
+            return export_error("prepare", created.get_error());
+        }
+        createdFolders.insert(createdFolders.begin(), output);
     }
     if (!artifacts.empty()) {
         // Once the output directory exists, so that the file system decides whether two spellings name the same
@@ -3710,6 +3719,9 @@ core::result<void> export_run::state::move_into_place(export_wait wait) {
             return export_error(step, planned.get_error());
         }
         move = std::move(planned).value();
+        if (settings.requireNewDirectory && (!move.aside.empty() || !move.emptied.empty())) {
+            return export_error(step, "The new export folder has changed. Choose another folder.");
+        }
         if (use != folder_use::EXPORTED_GAME && !move.aside.empty()) {
             warnings.push_back(replaced_files_warning(folder, move.aside));
         }

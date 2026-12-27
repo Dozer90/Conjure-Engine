@@ -8,6 +8,7 @@
 
 #include "editor_test_support.h"
 
+#include "editor/core/commands/command_support.h"
 #include "editor/core/protocol/stdio_transport.h"
 
 #include "conjure/assets/asset_pack.h"
@@ -28,6 +29,7 @@
 #include "conjure/editor/protocol/protocol_server.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/engine/application.h"
+#include "conjure/engine/engine_config.h"
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 #include "conjure/modules/module_abi.h"
@@ -50,6 +52,7 @@
 
 #include <algorithm>
 #include <array>
+#include <ctime>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -1677,6 +1680,103 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(runtime.parent_path() == output);
         CHECK(runtime.stem().generic_string() == "editor_test");
         CHECK(std::filesystem::is_regular_file(runtime));
+    }
+
+    TEST_CASE("project.export - a name and graphics choice belong only to the exported game") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const auto root = editor.project_directory();
+        const auto distribution = root / "distribution";
+        std::error_code error = {};
+        REQUIRE(std::filesystem::create_directories(distribution / "shaders", error));
+        const std::array<std::string, 3> files = {
+          engine::export_pipeline::runtime_executable_name(),
+          core::dynamic_library::decorate_name("conjure_shared"),
+          "shaders/index.json"
+        };
+        for (const auto &file : files) {
+            std::ofstream stream(distribution / file, std::ios::binary);
+            REQUIRE(stream.is_open());
+            stream << "stand-in";
+        }
+        const auto *project = editor.context().project();
+        REQUIRE(project != nullptr);
+        const auto before = project->to_json().to_string();
+        const auto source = editor_test::read_text_file(project->file_path());
+        const auto result = editor.ok("project.export", core::json::object({
+          {"directory", "exported/"},
+          {"name", "Ship: Day"},
+          {"graphicsBackend", "vulkan"},
+          {"checkStartup", false},
+          {"distributionDirectory", distribution.generic_string()},
+          {"publishManaged", false}
+        }));
+        const auto folder = root / "exported" / "Ship Day";
+        CHECK(result.root()["directory"].as_string() == folder.generic_string());
+        const auto program = std::filesystem::path(std::string(result.root()["runtimePath"].as_string("")));
+        CHECK(program.parent_path() == folder);
+        CHECK(program.stem() == "Ship Day");
+        CHECK(std::filesystem::is_regular_file(program));
+        const auto shipped = engine::project::load(folder / "project.json");
+        CONJURE_REQUIRE_OK(shipped);
+        CHECK(shipped->game_name() == "Ship: Day");
+        CHECK(shipped->description().rendering.backend == engine::rhi_backend_choice::VULKAN);
+        CHECK(project->to_json().to_string() == before);
+        CHECK(editor_test::read_text_file(project->file_path()) == source);
+    }
+
+    TEST_CASE("project.export - blank keeps the exact folder and a bad graphics option writes nothing") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        auto args = plain_export_args("out");
+        args.set("name", "   ");
+        args.set("graphicsBackend", "unknown");
+        CHECK(editor.fail("project.export", args) == protocol_error_code::INVALID_ARGS);
+        const auto output = editor.project_directory() / "out";
+        CHECK_FALSE(std::filesystem::exists(output));
+        args.set("graphicsBackend", "auto");
+        const auto result = editor.ok("project.export", args);
+        CHECK(result.root()["directory"].as_string() == output.generic_string());
+        const auto shipped = engine::project::load(output / "project.json");
+        CONJURE_REQUIRE_OK(shipped);
+        CHECK(shipped->game_name() == editor.context().project()->game_name());
+    }
+
+    TEST_CASE("project.export - local timecodes skip existing files and folders in the same second") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const auto parent = editor.project_directory();
+        std::tm local = {};
+        local.tm_year = 126;
+        local.tm_mon = 11;
+        local.tm_mday = 9;
+        local.tm_hour = 8;
+        local.tm_min = 7;
+        local.tm_sec = 6;
+        const auto file = parent / "Dash_20261209-080706";
+        const auto sibling = parent / "Dash_20261209-080706_2";
+        std::ofstream(file) << "keep";
+        std::error_code error = {};
+        REQUIRE(std::filesystem::create_directory(sibling, error));
+        const auto next = support::timecoded_export_directory(parent, "Dash", local);
+        CONJURE_REQUIRE_OK(next);
+        CHECK(next.value() == parent / "Dash_20261209-080706_3");
+        auto args = plain_export_args("stamped");
+        args.set("name", "Dash");
+        args.set("appendTimecode", true);
+        args.set("overwrite", true);
+        const auto one = editor.ok("project.export", args);
+        const auto two = editor.ok("project.export", args);
+        const auto first = std::filesystem::path(std::string(one.root()["directory"].as_string()));
+        const auto second = std::filesystem::path(std::string(two.root()["directory"].as_string()));
+        CHECK(first != second);
+        for (const auto &path : {first, second}) {
+            CHECK(path.parent_path() == parent / "stamped");
+            CHECK(path.filename().generic_string().starts_with("Dash_"));
+            CHECK(std::filesystem::is_regular_file(path / "project.json"));
+        }
+        CHECK(editor_test::read_text_file(file) == "keep");
+        CHECK(std::filesystem::is_empty(sibling));
     }
 
     TEST_CASE("project.export - a player that cannot start leaves the previous game untouched by default") {

@@ -275,6 +275,8 @@ namespace conjure::engine {
         f64 processTimeoutSeconds = 1800.0;                     // per spawned tool
         // Boot the copied game before replacing any files. project.export requests this by default.
         bool checkStartup = false;
+        // A time-stamped export needs a fresh leaf, even if another writer gets there first.
+        bool requireNewDirectory = false;
     };
 
     /// <summary>

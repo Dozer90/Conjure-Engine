@@ -25,6 +25,7 @@
 #include "conjure/scene/scene.h"
 
 #include <cstddef>
+#include <ctime>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -103,6 +104,15 @@ namespace conjure::editor::support {
     /// project_relative_path for the text of a string argument.
     /// </summary>
     [[nodiscard]] std::filesystem::path project_relative_path(const editor_context &context, std::string_view text);
+
+    /// <summary>
+    /// First unused leaf for this local second. The pipeline still reserves it exclusively.
+    /// </summary>
+    [[nodiscard]] core::result<std::filesystem::path> timecoded_export_directory(
+      const std::filesystem::path &folder,
+      std::string_view stem,
+      const std::tm &local
+    );
 
     /*-----------------------------------------------------------------------*/
     // Arguments

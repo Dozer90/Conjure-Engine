@@ -11,6 +11,7 @@
 #include "conjure/editor/protocol/protocol_server.h"
 
 #include "conjure/assets/asset_meta.h"
+#include "core/foundation/local_time.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/json/writer.h"
@@ -39,6 +40,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <ctime>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -57,6 +59,35 @@
 // editor_application::request_open_project, and what is recorded lives in project_trust.
 
 namespace conjure::editor::support {
+
+    core::result<std::filesystem::path> timecoded_export_directory(
+      const std::filesystem::path &folder,
+      std::string_view stem,
+      const std::tm &local
+    ) {
+        const std::string base = std::format(
+          "{}_{:04}{:02}{:02}-{:02}{:02}{:02}",
+          stem,
+          local.tm_year + 1900,
+          local.tm_mon + 1,
+          local.tm_mday,
+          local.tm_hour,
+          local.tm_min,
+          local.tm_sec
+        );
+        for (u32 copy = 1; copy <= 1000; ++copy) {
+            const auto leaf = copy == 1 ? base : std::format("{}_{}", base, copy);
+            const auto candidate = folder / std::u8string(leaf.begin(), leaf.end());
+            const auto entry = core::vfs::native_kind_of(candidate);
+            if (!entry.has_value()) {
+                if (entry.get_error().is(core::error_code::NOT_FOUND)) {
+                    return candidate;
+                }
+                return wrap(entry.get_error());
+            }
+        }
+        return io_error("No free export folder for this second. Try again.");
+    }
 
     namespace {
         core::json::document describe_project(const engine::project &project) {
@@ -1803,7 +1834,7 @@ namespace conjure::editor::support {
                         log_unanswered(text);
                     }
                     core::json::document result = core::json::object({
-                      {"directory", mRequest.folder.generic_string()},
+                      {"directory", display_path(mRequest.folder)},
                       {"bytes", report.packBytes},
                       {"durationMs", mRequest.watch.elapsed_seconds() * 1000.0},
                       {"assetCount", report.assetCount},
@@ -1848,8 +1879,34 @@ namespace conjure::editor::support {
             }
             // Both folders follow the rule of every path argument: relative means relative to the project root,
             // not to wherever the editor was started (code sweep F187).
-            settings.outputDirectory = project_relative_path(context, directoryText);
-            settings.replaceEarlierExport = bool_or(invocation.args, "overwrite", false);
+            settings.outputDirectory = project_relative_path(context, project_argument(directoryText));
+            engine::project game = *context.project();
+            const auto name = core::str::trim(string_or(invocation.args, "name", ""));
+            if (!name.empty()) {
+                game.description().name = name;
+            }
+            if (invocation.args.contains("graphicsBackend")) {
+                const auto backend = engine::parse_rhi_backend_choice(invocation.args["graphicsBackend"].as_string());
+                if (!backend.has_value()) {
+                    return invalid_args("args.graphicsBackend: expected auto, d3d12, vulkan, or null");
+                }
+                game.description().rendering.backend = backend.value();
+            }
+            settings.requireNewDirectory = bool_or(invocation.args, "appendTimecode", false);
+            if (settings.requireNewDirectory) {
+                std::tm local = {};
+                if (!core::detail::local_time_of(std::time(nullptr), local)) {
+                    return io_error("Could not read the local time for the export folder.");
+                }
+                CONJURE_TRY_ASSIGN(
+                  settings.outputDirectory,
+                  timecoded_export_directory(settings.outputDirectory, engine::game_file_stem(game.game_name()), local)
+                );
+            } else if (!name.empty()) {
+                settings.outputDirectory /= project_argument(engine::game_file_stem(name));
+            }
+            settings.replaceEarlierExport =
+              !settings.requireNewDirectory && bool_or(invocation.args, "overwrite", false);
             const std::string_view distribution = string_or(invocation.args, "distributionDirectory", "");
             const bool runtimeRefused =
               invocation.args.contains("copyRuntime") && !bool_or(invocation.args, "copyRuntime", true);
@@ -1898,7 +1955,7 @@ namespace conjure::editor::support {
             // project.set_settings and ui.create update the editor's project: the export takes that one, not the one
             // its services opened. begin() copies the project and the configuration, so both may change meanwhile.
             engine::engine_context exportContext = context.engine_context();
-            exportContext.project = context.project();
+            exportContext.project = &game;
             // The publish steps read these switches from the configuration. Preserve the running host's availability
             // (including --no-scripting), even if the project now requests scripting.
             engine::engine_config exportConfig = *config;
@@ -2181,7 +2238,9 @@ namespace conjure::editor::support {
             "distributionDirectory names the Distribution build whose runtime is copied; without it an installed "
             "editor copies the player/ folder beside it, and answers PATH_NOT_FOUND naming the first missing file when "
             "that folder is incomplete (unless copyRuntime is false). Relative directories are relative to the "
-            "project root. "
+            "project root. A nonblank name changes only the exported game and adds its safe filename as a subfolder. "
+            "appendTimecode uses a fresh subfolder with the game name and local time, even with overwrite. "
+            "graphicsBackend overrides the exported game's graphics choice only. "
             "A directory that holds an exported game is refused (INVALID_ARGS, details.exportedGame names it) unless "
             "overwrite is true: ask the person first. A Conjure project's directory is always refused. The earlier "
             "game stays whole until the new one is complete, and after an export that fails; "
@@ -2207,6 +2266,7 @@ namespace conjure::editor::support {
             R"({"type":"object","properties":{"directory":{"type":"string"},)"
             R"("distributionDirectory":{"type":"string"},"copyRuntime":{"type":"boolean"},)"
             R"("buildNativeModule":{"type":"boolean"},"publishManaged":{"type":"boolean"},)"
+            R"("name":{"type":"string"},"appendTimecode":{"type":"boolean"},"graphicsBackend":{"type":"string"},)"
             R"("checkStartup":{"type":"boolean"},"overwrite":{"type":"boolean"}},"required":["directory"]})",
             R"({"type":"object","properties":{"directory":{"type":"string"},"runtimePath":{"type":["string","null"]},)"
             R"("bytes":{"type":"integer"},"durationMs":{"type":"number"},"assetCount":{"type":"integer"},)"
