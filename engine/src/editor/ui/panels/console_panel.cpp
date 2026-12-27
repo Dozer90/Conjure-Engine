@@ -107,6 +107,7 @@ namespace conjure::editor::ui {
             u64 seq = 0;
             usize index = 0;
             bool detail = false;
+            u64 followTail = 0;  // Follow the next group, but keep the view still for copies of this one.
         };
         anchor reading = {};
         bool changed = false;
@@ -174,8 +175,12 @@ namespace conjure::editor::ui {
 
         // Invert at() for just the top row. The group moves as a unit, and newer occurrences enter above
         // the one being read. The sequence is still in its slot if it has not left the ring.
-        [[nodiscard]] std::optional<isize> shift(u64 oldest, usize before) const {
+        [[nodiscard]] std::optional<isize> shift(u64 oldest, usize before, u64 newest) const {
             if (!changed || reading.seq == 0 || reading.seq < oldest) {
+                return std::nullopt;
+            }
+            // If the anchor survived, the tail shown with it is also still in the ring.
+            if (reading.followTail != 0 && slots[slot(reading.followTail)] != slots[slot(newest)]) {
                 return std::nullopt;
             }
             const group &item = *slots[slot(reading.seq)];
@@ -266,7 +271,7 @@ namespace conjure::editor::ui {
           .showTime = true,
           .resizable = true,
           .persistScope = "log:console",
-          .rowShift = grouped ? mGroups->shift(mMatches[mMatchStart], offset) : std::nullopt,
+          .rowShift = grouped ? mGroups->shift(mMatches[mMatchStart], offset, mNewestSeqShown) : std::nullopt,
         };
         groups::anchor top = {};
         groups::group *toggle = nullptr;
@@ -313,8 +318,11 @@ namespace conjure::editor::ui {
             // The latest copy of an open tail is at its head. Following the bottom would chase its oldest copy.
             const bool openTail = mGroups->slots[mGroups->slot(mNewestSeqShown)]->expanded;
             const bool expanding = toggle != nullptr && !toggle->expanded;
-            const bool follow = mAutoScroll && lines.at_bottom() && !expanding && !openTail;
-            mGroups->reading = follow ? groups::anchor{} : top;
+            const bool follow = mAutoScroll && lines.at_bottom() && !expanding;
+            if (follow && openTail) {
+                top.followTail = mNewestSeqShown;
+            }
+            mGroups->reading = follow && !openTail ? groups::anchor{} : top;
             mGroups->changed = false;
         }
         // Keep the list's indices stable through the last clipped row of this frame.

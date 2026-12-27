@@ -764,6 +764,54 @@ TEST_SUITE("editor/ui/panels/console_panel") {
         }
     }
 
+    TEST_CASE("console_panel - #276 Auto-scroll follows another message after an open group but holds for copies") {
+        editor_test::headless_editor editor = {};
+        console_buffer &console = editor.context().console();
+        console.clear();
+        for (int i = 0; i < 100; ++i) {
+            console.push(core::log_level::INFO, "game", std::to_string(i));
+        }
+        console.push(core::log_level::INFO, "game", "repeat");
+        console.push(core::log_level::INFO, "game", "repeat");
+        console_panel panel;
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 3);
+        const auto rows = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE_FALSE(rows.empty());
+        REQUIRE(record().text_of(rows.back()).ends_with("(2) repeat"));
+        const auto hit = rows.back().bounds.centre();
+        scope.set_mouse(hit, false);
+        draw(editor, panel, scope);
+        scope.set_mouse(hit, true);
+        draw(editor, panel, scope);
+        scope.set_mouse(hit, false);
+        frames(editor, panel, scope, 3);
+        REQUIRE(lines_window()->Scroll.y < lines_window()->ScrollMax.y);
+        ImGui::SetScrollY(lines_window(), lines_window()->ScrollMax.y);
+        frames(editor, panel, scope, 2);
+        const f32 bottom = lines_window()->ScrollMax.y;
+        REQUIRE(lines_window()->Scroll.y == bottom);
+        REQUIRE(panel.auto_scroll());
+        SUBCASE("another group and its successor") {
+            for (const auto *message : {"new group", "next group"}) {
+                console.push(core::log_level::INFO, "game", message);
+                draw(editor, panel, scope);
+                CHECK(lines_window()->ScrollMax.y > bottom);
+                CHECK(lines_window()->Scroll.y == lines_window()->ScrollMax.y);
+                const auto now = items_of(kit::widget_kind::LOG_ROW);
+                REQUIRE_FALSE(now.empty());
+                CHECK(record().text_of(now.back()).ends_with(message));
+            }
+        }
+        SUBCASE("one more copy in the open group") {
+            console.push(core::log_level::INFO, "game", "repeat");
+            frames(editor, panel, scope, 2);
+            CHECK(lines_window()->ScrollMax.y > bottom);
+            CHECK(lines_window()->Scroll.y == bottom);
+        }
+    }
+
     TEST_CASE("console_panel - #276 groups moving below a reader do not carry the row being read away") {
         editor_test::headless_editor editor = {};
         console_buffer &console = editor.context().console();
