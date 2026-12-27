@@ -648,6 +648,18 @@ namespace conjure::assets {
             [[nodiscard]] core::result<void> move_asset(const asset_id &id, std::string_view newAssetPath);
 
             /// <summary>
+            /// Moves project sources and their side files as one editor operation. Names are relative
+            /// to assets://. The main-thread callback moves the entries and their metadata on disk,
+            /// or restores the old layout on failure. It must not reenter the database. Publishes
+            /// all new paths together on success and flags rewritten sources for the next import.
+            /// </summary>
+            [[nodiscard]] core::result<void> relocate_sources(
+              std::span<const std::pair<std::string, std::string>> paths,
+              std::span<const std::string> rewritten,
+              const std::function<core::result<void>()> &move
+            );
+
+            /// <summary>
             /// Remembers that a copy took over the uuid of a primary whose own source, at 'originalPath' (an
             /// asset path), and its .meta had gone. The hot reload controller calls it; a scan() that gives a
             /// uuid to a file it knows for a copy remembers the same. The snapshot saves it, so the source

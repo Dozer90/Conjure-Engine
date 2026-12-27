@@ -331,6 +331,13 @@ namespace conjure::core::vfs {
     [[nodiscard]] CONJURE_API result<native_file_identity> identify_native_file(const std::filesystem::path &path);
 
     /// <summary>
+    /// The identity of a directory itself for a guarded rename. Check links and mount boundaries
+    /// separately. Moving the directory keeps its volume and file number. Editing its children
+    /// can change its size and times.
+    /// </summary>
+    [[nodiscard]] CONJURE_API result<native_file_identity> identify_native_directory(const std::filesystem::path &path);
+
+    /// <summary>
     /// Whether another program, or this one, holds the file at the on-disk path 'path' in a way that keeps it from
     /// being replaced or removed: ask before replacing a folder of files, rather than failing halfway. Windows: true
     /// while any handle to the file is open, whatever it shares, and while the file runs as a program or is loaded as

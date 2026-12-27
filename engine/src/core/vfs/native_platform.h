@@ -187,7 +187,8 @@ namespace conjure::core::vfs::internal {
     /// </summary>
     [[nodiscard]] result<native_file_identity> identify_file(
       const std::filesystem::path &path,
-      std::string_view displayPath
+      std::string_view displayPath,
+      bool directory = false
     );
 
     /// <summary>

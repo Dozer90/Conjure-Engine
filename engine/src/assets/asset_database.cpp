@@ -3485,6 +3485,98 @@ core::result<asset_id> asset_database::rebind_source(
     return id;
 }
 
+core::result<void> asset_database::relocate_sources(
+  std::span<const std::pair<std::string, std::string>> paths,
+  std::span<const std::string> rewritten,
+  const std::function<core::result<void>()> &move
+) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::relocate_sources is main-thread only");
+    CONJURE_TRY(ensure_open());
+    const auto mount = mount_index("assets");
+    if (!mount || !move || mImporting || has_open_batch() || !mDeferred.empty()) {
+        return core::error(core::error_code::INVALID_STATE, "Assets unavailable or an import is in progress");
+    }
+    core::flat_hash_map<std::string, std::string> rename = {};
+    core::flat_hash_set<std::string> reserved = {};
+    core::flat_hash_set<std::string> edited = {};
+    for (const auto &name : rewritten) {
+        edited.insert(name);
+    }
+    for (const auto &[from, to] : paths) {
+        for (const auto *name : {&from, &to}) {
+            if (!stays_in_mount(*name) || path_utils::normalize(*name) != *name || is_editor_source(*mount, *name) ||
+                !first_unportable_name(*name).empty() || mLeftOut.contains(make_asset_path("assets", *name))) {
+                return core::error(core::error_code::INVALID_ARGUMENT, std::format("Cannot move '{}'", *name));
+            }
+            CONJURE_TRY(ensure_writable(*mount, *name));
+        }
+        if (!rename.try_emplace(from, to).second || !reserved.insert(to).second) {
+            return core::error(core::error_code::INVALID_ARGUMENT, "An asset appears twice in the move");
+        }
+    }
+    core::flat_hash_set<asset_id> moved = {};
+    {
+        const std::shared_lock lock(mMutex);
+        for (const auto &item : mEntries) {
+            const auto &record = item.record;
+            if (record.mountIndex != *mount || record.is_sub_asset()) {
+                continue;
+            }
+            if (reserved.contains(record.relativePath)) {
+                return core::error(
+                  core::error_code::ALREADY_EXISTS, std::format("'{}' is already registered", record.relativePath)
+                );
+            }
+            if (rename.contains(record.relativePath)) {
+                if (record.status == asset_record_status::MISSING_SOURCE ||
+                    record.status == asset_record_status::META_INVALID ||
+                    record.status == asset_record_status::DUPLICATE_UUID) {
+                    return core::error(
+                      core::error_code::INVALID_STATE, std::format("Repair '{}' first", record.relativePath)
+                    );
+                }
+                moved.insert(record.id);
+            }
+        }
+    }
+    CONJURE_TRY(move());
+    {
+        // The physical move doesn't change any graph edge or generation of a loaded asset.
+        const std::unique_lock lock(mMutex);
+        for (auto &item : mEntries) {
+            auto &record = item.record;
+            if (record.mountIndex == *mount) {
+                if (edited.contains(record.relativePath) && !record.is_sub_asset()) {
+                    item.forceReimport = true;
+                    item.stale = true;
+                }
+                const auto found = rename.find(record.relativePath);
+                if (found != rename.end()) {
+                    record.relativePath = found->second;
+                    if (!record.is_sub_asset()) {
+                        record.displayName = std::string(path_utils::stem(record.relativePath));
+                    }
+                }
+            }
+            for (auto &side : item.sideFiles) {
+                if (side.starts_with("assets://")) {
+                    const auto found = rename.find(side.substr(9));
+                    if (found != rename.end()) {
+                        side = make_asset_path("assets", found->second);
+                    }
+                }
+            }
+        }
+        rebuild_indexes_locked();
+    }
+    std::erase_if(mTaken, [&](const taken_uuid &item) { return moved.contains(item.id); });
+    const auto saved = persist_snapshot();
+    if (!saved.has_value()) {
+        CONJURE_LOG_WARN(LOG_ASSETS, "{}", saved.get_error().message());
+    }
+    return core::status::success();
+}
+
 core::result<void> asset_database::move_asset(const asset_id &id, std::string_view newAssetPath) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::move_asset is main-thread only");
     CONJURE_TRY(ensure_open());

@@ -596,7 +596,11 @@ result<bool> internal::is_private_file(const std::filesystem::path &path, std::s
     return isPrivate;
 }
 
-result<native_file_identity> internal::identify_file(const std::filesystem::path &path, std::string_view displayPath) {
+result<native_file_identity> internal::identify_file(
+  const std::filesystem::path &path,
+  std::string_view displayPath,
+  bool directory
+) {
     const DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     // The flag lets a folder be opened too, so that it is refused below by what it is.
     const DWORD flags = FILE_FLAG_BACKUP_SEMANTICS;
@@ -621,8 +625,9 @@ result<native_file_identity> internal::identify_file(const std::filesystem::path
     if (!answered) {
         return io_failure("inspect", displayPath, errorCode);
     }
-    if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
-        return make_error(error_code::IO_FAILURE, std::format("'{}' is no regular file", displayPath));
+    if (((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) != directory) {
+        const auto kind = directory ? "directory" : "regular file";
+        return make_error(error_code::IO_FAILURE, std::format("'{}' is no {}", displayPath, kind));
     }
     const auto joined = [](DWORD high, DWORD low) {
         return (static_cast<u64>(high) << 32) | low;

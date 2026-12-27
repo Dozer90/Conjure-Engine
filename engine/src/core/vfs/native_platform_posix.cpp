@@ -363,7 +363,11 @@ result<bool> internal::is_private_file(const std::filesystem::path &path, std::s
     return is_owner_only(info);
 }
 
-result<native_file_identity> internal::identify_file(const std::filesystem::path &path, std::string_view displayPath) {
+result<native_file_identity> internal::identify_file(
+  const std::filesystem::path &path,
+  std::string_view displayPath,
+  bool directory
+) {
     struct stat info = {};
     if (::stat(path.c_str(), &info) != 0) {
         const int errorNumber = errno;
@@ -372,8 +376,9 @@ result<native_file_identity> internal::identify_file(const std::filesystem::path
         }
         return io_failure("inspect", displayPath, errorNumber);
     }
-    if (!S_ISREG(info.st_mode)) {
-        return make_error(error_code::IO_FAILURE, std::format("'{}' is no regular file", displayPath));
+    if (directory ? !S_ISDIR(info.st_mode) : !S_ISREG(info.st_mode)) {
+        const auto kind = directory ? "directory" : "regular file";
+        return make_error(error_code::IO_FAILURE, std::format("'{}' is no {}", displayPath, kind));
     }
 #if CONJURE_PLATFORM_MACOS
     const struct timespec written = info.st_mtimespec;
