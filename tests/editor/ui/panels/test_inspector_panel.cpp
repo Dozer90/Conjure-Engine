@@ -5847,6 +5847,10 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             kit_test::type_text("render");
             draw(editor, panel, scope);
             draw(editor, panel, scope);
+            // The pointer comes from the row above: a pointer that only appears has not moved, and a menu opened from
+            // the keyboard follows the pointer once that moves.
+            scope.set_mouse(CONJURE_REQUIRE_NOT_NULL(menu_item(RENDER)).bounds.centre(), false);
+            draw(editor, panel, scope);
             scope.set_mouse(CONJURE_REQUIRE_NOT_NULL(menu_item(MESH)).bounds.centre(), false);
             draw(editor, panel, scope);
             draw(editor, panel, scope);
