@@ -1,8 +1,11 @@
 #include "engine/export_startup.h"
 
+#include "conjure/engine/log_category.h"
+
 #include "conjure/core/clock.h"
 #include "conjure/core/error.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/log.h"
 #include "conjure/core/process.h"
 #include "conjure/core/runtime_loading.h"
 #include "conjure/core/string_utils.h"
@@ -172,15 +175,37 @@ bool export_startup::finished() const noexcept {
     return mDone.load();
 }
 
-export_startup_check export_startup::finish(bool cancel) {
+void startup_outcome::complete(
+  const core::status &checked,
+  const std::filesystem::path &scratch,
+  const core::status &removed
+) {
+    if (checked.has_value()) {
+        check.status = "passed";
+    } else {
+        check.status = checked.get_error().is(core::error_code::TIMEOUT) ? "timedOut" : "failed";
+        check.cause = checked.get_error().message();
+    }
+    if (!removed.has_value()) {
+        warning = std::format(
+          "Could not remove temporary folder '{}' ({}).", startup_path(scratch), removed.get_error().message()
+        );
+    }
+}
+
+void export_startup::finish(bool cancel, export_report &report) {
     if (cancel) {
         mThread.request_stop();
     }
     mThread.join();
     if (cancel) {
-        mResult.status = "cancelled";
+        mResult.check.status = "cancelled";
     }
-    return std::move(mResult);
+    report.startupCheck = std::move(mResult.check);
+    if (!mResult.warning.empty()) {
+        CONJURE_LOG_WARN(LOG_ENGINE, "export: {}", mResult.warning);
+        report.warnings.push_back(std::move(mResult.warning));
+    }
 }
 
 core::status export_startup::verify() const {
@@ -190,30 +215,14 @@ core::status export_startup::verify() const {
 void export_startup::run(std::stop_token stop) {
     const core::stopwatch duration = {};
     auto scratch = startup_scratch();
-    mResult.status = "failed";
     if (!scratch.has_value()) {
-        mResult.cause = scratch.get_error().message();
+        mResult.check.status = "failed";
+        mResult.check.cause = scratch.get_error().message();
     } else {
         const auto checked = launch(stop, *scratch);
-        if (checked.has_value()) {
-            mResult.status = "passed";
-        } else {
-            if (checked.get_error().is(core::error_code::TIMEOUT)) {
-                mResult.status = "timedOut";
-            }
-            mResult.cause = checked.get_error().message();
-        }
-        const auto removed = clear_startup_scratch(*scratch);
-        if (!removed.has_value()) {
-            if (mResult.status == "passed") {
-                mResult.status = "failed";
-            }
-            mResult.cause += std::format(
-              " Could not remove '{}' ({}).", startup_path(*scratch), removed.get_error().message()
-            );
-        }
+        mResult.complete(checked, *scratch, clear_startup_scratch(*scratch));
     }
-    mResult.durationMs = duration.elapsed_seconds() * 1000.0;
+    mResult.check.durationMs = duration.elapsed_seconds() * 1000.0;
     mDone.store(true);
 }
 
@@ -292,14 +301,14 @@ core::status export_startup::launch(std::stop_token stop, const std::filesystem:
         chunk.clear();
         player->read_error(chunk);
         keep_diagnostic(diagnostic, chunk);
-        watch.observe(read_milestone(file).root(), elapsed.elapsed_seconds(), mResult);
+        watch.observe(read_milestone(file).root(), elapsed.elapsed_seconds(), mResult.check);
         clock.sleep_until(clock.now_seconds() + 0.025);
     }
     CONJURE_TRY_ASSIGN(const auto ended, player->wait());
-    mResult.exitCode = ended.exitCode;
+    mResult.check.exitCode = ended.exitCode;
     keep_diagnostic(diagnostic, ended.standardError);
     const auto receipt = read_milestone(file);
-    watch.observe(receipt.root(), elapsed.elapsed_seconds(), mResult);
+    watch.observe(receipt.root(), elapsed.elapsed_seconds(), mResult.check);
     if (ended.exitCode != 0) {
         return core::error(core::error_code::BACKEND_FAILURE, startup_failure(diagnostic, ended.exitCode));
     }

@@ -47,12 +47,24 @@ namespace conjure::engine {
       const std::filesystem::path &scratch
     );
 
+    // Failure to remove a temporary profile is independent of the evidence from the game.
+    struct startup_outcome {
+        export_startup_check check = {};
+        std::string warning = {};
+
+        void complete(
+          const core::status &checked,
+          const std::filesystem::path &scratch,
+          const core::status &removed
+        );
+    };
+
     // The worker owns every launch input. The exporter reads only the two flags until join().
     class export_startup {
         private:
             std::atomic<bool> mWaiting = false;
             std::atomic<bool> mDone = false;
-            export_startup_check mResult = {};
+            startup_outcome mResult = {};
             startup_game mGame = {};
             startup_files mFiles = {};
             core::jobs::dedicated_thread mThread;
@@ -64,7 +76,7 @@ namespace conjure::engine {
         public:
             [[nodiscard]] bool waiting() const noexcept;
             [[nodiscard]] bool finished() const noexcept;
-            [[nodiscard]] export_startup_check finish(bool cancel);
+            void finish(bool cancel, export_report &report);
             [[nodiscard]] core::status verify() const;
 
         private:

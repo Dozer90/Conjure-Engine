@@ -820,6 +820,27 @@ TEST_SUITE("engine/export") {
         CHECK(result.scripts == "started");
     }
 
+    TEST_CASE("startup_check - a leftover scratch folder warns without replacing the actual outcome") {
+        startup_outcome outcome = {};
+        const auto path = absolute_path("startup scratch");
+        const core::status locked = core::error(core::error_code::IO_FAILURE, "held by a scanner");
+        SUBCASE("the game passed") {
+            outcome.check.frames = 60;
+            outcome.complete(core::status::success(), path, locked);
+            CHECK(outcome.check.status == "passed");
+            CHECK(outcome.check.frames == 60);
+            CHECK(outcome.check.cause.empty());
+        }
+        SUBCASE("the game timed out") {
+            const core::status late = core::error(core::error_code::TIMEOUT, "game stopped responding");
+            outcome.complete(late, path, locked);
+            CHECK(outcome.check.status == "timedOut");
+            CHECK(outcome.check.cause == "game stopped responding");
+        }
+        CHECK(outcome.warning.find("startup scratch") != std::string::npos);
+        CHECK(outcome.warning.find("held by a scanner") != std::string::npos);
+    }
+
     TEST_CASE("startup_check - logs and Conjure saves use only the disposable child profile") {
         const auto projectDir = absolute_path("A Game");
         const auto scratch = absolute_path("scratch");
@@ -988,6 +1009,50 @@ TEST_SUITE("engine/export") {
         CHECK(cooked.context().assets->find("assets://data/notes.bytes").has_value());
         CHECK(cooked.run() == 0);
     }
+
+#if CONJURE_PLATFORM_WINDOWS
+    TEST_CASE("export_pipeline - skip only an overlong staged launch and still warn about the final path") {
+        log_capture logs = {};
+        temp_directory directory("export_check_deep");
+        const project loaded = engine_test::write_project(directory.path() / "project", "long");
+        write_distribution(directory);
+        const auto base = long_directory(directory, 160);
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        export_settings settings = {};
+        settings.distributionDirectory = directory.path() / "dist";
+        settings.buildNativeModule = false;
+        settings.publishManaged = false;
+        settings.copyRuntime = true;
+        settings.copyShaders = false;
+        settings.checkStartup = true;
+        for (const usize length : {usize{231}, usize{232}, usize{251}, usize{252}}) {
+            CAPTURE(length);
+            const usize folderLength = length - game_program("long").size() - 1;
+            REQUIRE(base.native().size() + 2 < folderLength);
+            settings.outputDirectory = base / std::string(folderLength - base.native().size() - 1, 'o');
+            const auto program = settings.outputDirectory / game_program("long");
+            REQUIRE(program.native().size() == length);
+            const auto result = pipeline.run(settings);
+            if (length == 231) {
+                // The empty stand-in cannot run. Its staged path is still within the limit.
+                CONJURE_CHECK_ERROR(result, engine_error::EXPORT_FAILED);
+                REQUIRE_FALSE(result.has_value());
+                CHECK(result.get_error().message().find("check_startup") != std::string_view::npos);
+                continue;
+            }
+            CONJURE_REQUIRE_OK(result);
+            CHECK(result->startupCheck.status == "skipped");
+            CHECK_FALSE(result->startupCheck.exitCode.has_value());
+            REQUIRE_FALSE(result->startupCheck.cause.empty());
+            CHECK(count_warnings(*result, result->startupCheck.cause) == 1);
+            CHECK(count_warnings(*result, CANNOT_START_WARNING) == (length > 251 ? usize{1} : usize{0}));
+            CHECK(std::filesystem::is_regular_file(extended_length_path(program)));
+        }
+        app.shutdown();
+    }
+#endif
 
     TEST_CASE("regression - code sweep F190 export_pipeline warns from the first path Windows starts no program with") {
         log_capture logs = {};

@@ -3639,10 +3639,19 @@ core::result<void> export_run::state::write_project() {
     report.copiedFiles.emplace_back(PROJECT_FILE_NAME);
     current = phase::MOVE;
     if (settings.checkStartup && !report.runtimeFile.empty()) {
+        const auto program = output / program_name(shipped);
+        if (CONJURE_PLATFORM_WINDOWS && program.native().size() > LONGEST_PROGRAM_PATH) {
+            report.startupCheck.status = "skipped";
+            report.startupCheck.cause =
+              "Game startup was not checked because the program path in the staging folder is too long for Windows.";
+            CONJURE_LOG_WARN(LOG_ENGINE, "export: {}", report.startupCheck.cause);
+            report.warnings.push_back(report.startupCheck.cause);
+            return core::result<void>::success();
+        }
         current = phase::CHECK_STARTUP;
         startup.emplace(startup_game{
           output,
-          output / program_name(shipped),
+          program,
           programIdentity,
           !shipped.description().startupScene.empty(),
           shipped.description().scripting.enabled
@@ -3807,7 +3816,7 @@ void export_run::state::advance(export_wait wait) {
                     return;
                 }
                 waitingFor.clear();
-                report.startupCheck = startup->finish(false);
+                startup->finish(false, report);
                 if (report.startupCheck.status != "passed") {
                     worked = export_error("check_startup", report.startupCheck.cause);
                 }
@@ -3836,7 +3845,7 @@ void export_run::state::fail(core::error error) {
     // directory may still be in use, and then it stays with a warning (managed_export_staging).
     tool.reset();
     if (current == phase::CHECK_STARTUP) {
-        report.startupCheck = startup->finish(true);
+        startup->finish(true, report);
     }
     startup.reset();
     staging.reset();
