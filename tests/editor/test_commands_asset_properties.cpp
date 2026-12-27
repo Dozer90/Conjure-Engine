@@ -594,8 +594,10 @@ TEST_SUITE("editor/commands_asset_properties") {
         SUBCASE("renamed file") {
             std::filesystem::rename(file, file.parent_path() / "other.cmat");
         }
+        std::string_view reason = {};
         SUBCASE("read only") {
             std::filesystem::permissions(file, std::filesystem::perms::owner_read);
+            reason = "'assets/paint.cmat' is read-only";
         }
         SUBCASE("no repair or ambiguous member") {
             SUBCASE("duplicate") {
@@ -630,6 +632,7 @@ TEST_SUITE("editor/commands_asset_properties") {
             CHECK_FALSE(std::filesystem::exists(file));
         }
         CHECK_FALSE(reply.ok);
+        CHECK_MESSAGE(reply.errorMessage.find(reason) != std::string::npos, reply.errorMessage);
         CHECK(database.revision() == revision);
         CHECK(editor.context().undo().size() == 0);
         CHECK(editor_test::read_text_file(sidecar) == meta);

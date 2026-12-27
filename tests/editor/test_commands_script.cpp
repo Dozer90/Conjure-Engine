@@ -1915,6 +1915,30 @@ TEST_SUITE("editor/commands_script") {
         check();
     }
 
+    TEST_CASE("entity.create_many - every copy's script keeps its links to an object outside the copies") {
+        editor_test::headless_editor editor = {};
+        set_known_script_classes(editor, {follower_class()});
+        const std::string target = editor.create_entity("Target");
+        const u64 outside = editor.scene().find_guid(core::uuid::parse(target).value()).to_u64();
+        const std::string holder = editor.create_entity("Holder");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", holder},
+          {"className", "Game.Follower"},
+          {"fields", core::json::object({{"Target", outside}, {"Others", core::json::array({outside})}})},
+        }));
+        const auto script = editor.ok("component.get", core::json::object({{"entity", holder}, {"path", "script"}}));
+        const auto made = editor.ok("entity.create_many", core::json::object({
+          {"count", 2}, {"components", core::json::object({{"script", script.root()["value"]}})},
+        }));
+        REQUIRE(made.root()["guids"].size() == 2);
+        for (const core::json::value guid : made.root()["guids"]) {
+            const auto copy = editor.ok("component.get", core::json::object({{"entity", guid}, {"path", "script"}}));
+            const auto fields = copy.root()["value"]["scripts"][0]["fields"];
+            CHECK(fields["Target"].as_u64() == outside);
+            CHECK(fields["Others"][0].as_u64() == outside);
+        }
+    }
+
     TEST_CASE("regression - #439 undo rebinds only unchanged Missing Script links") {
         editor_test::headless_editor editor = {};
         const std::string holder = editor.create_entity("Holder");
