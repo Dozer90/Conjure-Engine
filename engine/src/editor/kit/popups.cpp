@@ -2618,7 +2618,6 @@ namespace conjure::editor::kit {
                     const rect bounds = detail::next_row(*view);
                     widget_scope item("row", bounds, detail::field_options(widget_kind::TREE_ROW));
                     item.describe(colour_token::CLEAR, colour_token::CLEAR, colour_token::STRONG, type_role::MONO);
-                    mKit->record().append_text(item.record_index(), names[i]);
                     const rect text{bounds.min + math::vec2(side, 0.0f), bounds.max - math::vec2(side, 0.0f)};
                     const painter paint = item.paint();
                     paint.text_in(type_role::MONO, text, colour_token::STRONG, names[i]);
