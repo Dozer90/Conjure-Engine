@@ -806,6 +806,42 @@ TEST_SUITE("physics/character_controller") {
         }
     }
 
+    TEST_CASE("moving_platform - enabling mid-walk never gives the head load the walker's speed twice") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto load = rest_on_head(f, 0.5f);
+        const auto id = f.registry.id_of<physics::moving_platform>();
+        bool toggle = false;
+        SUBCASE("add while walking") {}
+        SUBCASE("switch on while walking") {
+            toggle = true;
+            CONJURE_REQUIRE_OK(f.world.add<physics::moving_platform>(load.character));
+            CONJURE_REQUIRE_OK(f.world.set_component_enabled(load.character, id, false));
+        }
+        physics::physics_material ice = {};
+        ice.friction = 0.0f;
+        CONJURE_REQUIRE_OK(f.world.add<physics::physics_material>(load.crate, ice));
+        CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(load.crate)).linearDamping = 0.0f;
+        const auto speed = [&]() {
+            return CONJURE_REQUIRE_NOT_NULL(f.world.get<const physics::rigid_body>(load.crate)).linearVelocity.x;
+        };
+        const math::vec3 walk(2.0f, 0.0f, 0.0f);
+        CONJURE_REQUIRE_OK(f.physics.set_linear_velocity(load.crate, walk));
+        drive(f, load.character, walk, 5);
+        REQUIRE(still_on_head(f, load));
+        REQUIRE(std::abs(speed() - 2.0f) < 0.01f);
+        if (toggle) {
+            CONJURE_REQUIRE_OK(f.world.set_component_enabled(load.character, id, true));
+        } else {
+            CONJURE_REQUIRE_OK(f.world.add<physics::moving_platform>(load.character));
+        }
+        drive(f, load.character, walk, 1);
+        CHECK(std::abs(speed() - 2.0f) < 0.01f);
+        drive(f, load.character, math::vec3(3.0f, 0.0f, 0.0f), 1);
+        CHECK(std::abs(speed() - 3.0f) < 0.01f);
+        CHECK(still_on_head(f, load));
+    }
+
     TEST_CASE("moving_platform - a walking character lends its actual speed to a crate on its head") {
         core::jobs::job_system jobs = {};
         physics_fixture f(jobs);

@@ -194,7 +194,10 @@ void physics_world::state::track_platform(ecs::entity target, bool enabled) {
         if (const auto *row = find_row(target); row != nullptr) {
             entry.id = row->bodyId;
             const auto *body = physicsSystem->GetBodyLockInterfaceNoLock().TryGetBody(entry.id);
-            if (body != nullptr && !body->IsStatic()) {
+            if (row->kind == record_kind::CHARACTER) {
+                // Its inner body reports zero speed even mid-walk. Measure a step before lending any change.
+                entry.skip = 1;
+            } else if (body != nullptr && !body->IsStatic()) {
                 entry.linear = body->GetLinearVelocity();
                 entry.angular = body->GetAngularVelocity();
                 entry.rotation = body->GetRotation();
