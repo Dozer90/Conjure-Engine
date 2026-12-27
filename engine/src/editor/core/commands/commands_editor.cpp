@@ -239,6 +239,7 @@ namespace conjure::editor::support {
         core::result<command_outcome> editor_state(command_invocation &invocation) {
             command_outcome outcome = {};
             outcome.result = invocation.context.describe_state();
+            check_scripts(invocation.context).describe(outcome.result);
             return outcome;
         }
 
@@ -398,9 +399,11 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "editor.state",
-            "Project, scene, play state, revision, selection and transport facts.",
+            "Project, scene, play state, revision, selection, transport, script host, and the count of attached "
+            "scripts without a working .NET host or class.",
             R"({"type":"object"})",
-            ANY_OBJECT_SCHEMA.data(),
+            R"({"type":"object","properties":{"scriptHost":{"type":"string"},"nonRunningScripts":{"type":"integer"}},)"
+            R"("additionalProperties":true})",
             command_flags::READ_ONLY,
             &editor_state
           )

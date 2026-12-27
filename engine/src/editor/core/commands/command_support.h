@@ -900,6 +900,18 @@ namespace conjure::editor::support {
     void release_unreferenced_assets(editor_context &context);
     void register_prefab_commands(command_registry &registry);
     void register_script_commands(command_registry &registry);
+    /// <summary>
+    /// What can be known before Play. Count attachments without a usable C# host or class, not sleeping objects.
+    /// </summary>
+    struct script_availability {
+        std::string_view host = "NONE";
+        usize nonRunning = 0;
+
+        void describe(core::json::document &result) const;
+    };
+
+    [[nodiscard]] script_availability check_scripts(editor_context &context);
+
     void register_play_commands(command_registry &registry);
     void register_input_commands(command_registry &registry);
     void register_view_commands(command_registry &registry);

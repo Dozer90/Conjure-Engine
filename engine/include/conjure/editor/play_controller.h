@@ -13,6 +13,7 @@
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_snapshot.h"
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -123,6 +124,12 @@ namespace conjure::editor {
             /// imports the start put off are left (background_imports): a script may load any asset.
             /// </summary>
             [[nodiscard]] core::result<void> start();
+
+            /// <summary>
+            /// Like start(), with a final read-only check after refreshing the script assembly. An error refuses
+            /// Play before the snapshot or any game callback. The check runs inline and must not change the session.
+            /// </summary>
+            [[nodiscard]] core::result<void> start_checked(const std::function<core::result<void>()> &check);
 
             /// <summary>
             /// PLAYING or PAUSED -> EDITING: PAUSED engine, a forced step not run yet cancelled (its play.step

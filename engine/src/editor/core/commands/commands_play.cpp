@@ -8,6 +8,15 @@
 
 #include "conjure/engine/application.h"
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/ecs/archetype.h"
+    #include "conjure/ecs/world.h"
+    #include "conjure/scripting/script_class_registry.h"
+    #include "conjure/scripting/script_component.h"
+    #include "conjure/scripting/script_host.h"
+    #include "conjure/scripting/script_runtime.h"
+#endif
+
 #include <format>
 #include <optional>
 #include <string>
@@ -19,12 +28,74 @@
 
 namespace conjure::editor::support {
 
+    void script_availability::describe(core::json::document &result) const {
+        result.set("scriptHost", host);
+        result.set("nonRunningScripts", nonRunning);
+    }
+
+    script_availability check_scripts(editor_context &context) {
+        script_availability result = {};
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        const scripting::script_runtime *runtime = context.scripting();
+        if (runtime == nullptr) {
+            return result;
+        }
+        result.host = scripting::to_string(runtime->backend());
+        const ecs::world &world = context.world();
+        const ecs::component_id id = runtime->script_component_id();
+        if (runtime->world() != &world || !id.is_valid()) {
+            return result;
+        }
+        // A deliberately selected null host can be ready and know classes, but cannot execute game code.
+        const bool runs = runtime->backend() == scripting::script_backend::DOTNET && context.can_run_scripts() &&
+          runtime->is_assembly_loaded();
+        // The store also holds sets in undo archives. Only count entries on objects in the world.
+        for (const ecs::archetype *owner : world.archetypes()) {
+            if (!owner->has(id)) {
+                continue;
+            }
+            for (u32 chunk = 0; chunk < owner->chunk_count(); ++chunk) {
+                const auto *scripts = static_cast<const scripting::script_component *>(owner->chunk_column(chunk, id));
+                const u32 count = owner->chunk_entity_count(chunk);
+                for (u32 row = 0; row < count; ++row) {
+                    const scripting::script_set *set = runtime->store().find(scripts[row].setHandle);
+                    if (set == nullptr) {
+                        continue;
+                    }
+                    for (const scripting::script_entry &entry : set->entries) {
+                        if (!runs || runtime->classes().find(entry.classHash) == nullptr) {
+                            ++result.nonRunning;
+                        }
+                    }
+                }
+            }
+        }
+#else
+        (void) context;
+#endif
+        return result;
+    }
+
     namespace {
         core::result<command_outcome> play_start(command_invocation &invocation) {
+            script_availability scripts = {};
+            const auto preflight = [&invocation, &scripts]() -> core::result<void> {
+                scripts = check_scripts(invocation.context);
+                if (bool_or(invocation.args, "requireScripts", false) && scripts.nonRunning != 0) {
+                    scripts.describe(invocation.errorDetails);
+                    return not_available(std::format(
+                      "play.start: {} script(s) cannot run with host {}. Check the .NET host and loaded classes.",
+                      scripts.nonRunning,
+                      scripts.host
+                    ));
+                }
+                return core::result<void>::success();
+            };
             release_unreferenced_assets(invocation.context);
-            CONJURE_TRY(invocation.context.play().start());
+            CONJURE_TRY(invocation.context.play().start_checked(preflight));
             command_outcome outcome = {};
             outcome.result = invocation.context.play().describe();
+            scripts.describe(outcome.result);
             return outcome;
         }
 
@@ -257,9 +328,16 @@ namespace conjure::editor::support {
             "not a registry answers IO_ERROR, the editor still editing. play.stop stops the game UI after OnDestroy. "
             "With the .NET script host it answers BUSY while a script.compile runs and STALE_STATE, naming the files, "
             "when the scripts changed since they were compiled or the build was not loaded. Without a .NET SDK and "
-            "without loaded scripts it starts without them and says so in the log.",
-            std::string(EMPTY_SCHEMA),
-            stateSchema,
+            "without loaded scripts it starts without them and says so in the log. requireScripts refuses with "
+            "NOT_AVAILABLE before Play if any attachment lacks a working .NET host or class. The count is taken "
+            "before callbacks run.",
+            R"({"type":"object","properties":{"requireScripts":{"type":"boolean"}}})",
+            std::format(
+              R"({{"type":"object","properties":{{{},"scriptHost":{{"type":"string"}},)"
+              R"("nonRunningScripts":{{"type":"integer"}}}},{}}})",
+              stateProperties,
+              stateDescription
+            ),
             command_flags::REQUIRES_SCENE | command_flags::EDITING_ONLY | command_flags::NOT_IN_BATCH,
             &play_start
           )

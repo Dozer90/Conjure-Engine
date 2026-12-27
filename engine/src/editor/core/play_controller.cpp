@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <format>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -68,6 +69,10 @@ namespace conjure::editor {
     play_controller::~play_controller() = default;
 
     core::result<void> play_controller::start() {
+        return start_checked({});
+    }
+
+    core::result<void> play_controller::start_checked(const std::function<core::result<void>()> &check) {
         if (mState != play_state::EDITING) {
             return core::make_error(
               protocol_error_code::WRONG_PLAY_STATE,
@@ -97,6 +102,10 @@ namespace conjure::editor {
                 mContext->imports().progress().remaining
               )
             );
+        }
+        // allow_play() can unload the assembly when the last source was just deleted.
+        if (check) {
+            CONJURE_TRY(check());
         }
         core::result<scene::scene_snapshot> snapshot = scene::capture(mContext->scene());
         if (!snapshot.has_value()) {

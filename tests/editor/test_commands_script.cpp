@@ -972,6 +972,102 @@ TEST_SUITE("editor/commands_script") {
         CHECK(editor.fail("script.open", door) == protocol_error_code::IO_ERROR);
     }
 
+    TEST_CASE("play.start - requiring scripts allows a scene with no attached entries") {
+        editor_test::headless_editor editor = {};
+        const auto state = editor.ok("editor.state");
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        CHECK(state.root()["scriptHost"].as_string() == "NULL_HOST");
+#else
+        CHECK(state.root()["scriptHost"].as_string() == "NONE");
+#endif
+        CHECK(state.root()["nonRunningScripts"].as_i64(-1) == 0);
+        const auto started = editor.ok("play.start", core::json::object({{"requireScripts", true}}));
+        CHECK(started.root()["scriptHost"] == state.root()["scriptHost"]);
+        CHECK(started.root()["nonRunningScripts"].as_i64(-1) == 0);
+        (void) editor.ok("play.stop");
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("play.start - deleting the last source changes the preflight count [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);
+        editor_test::headless_editor_options options = {};
+        options.dotnetHost = true;
+        options.beforeStart = [](const std::filesystem::path &root) {
+            editor_test::write_file_with_folders(root / "assets/scripts/QuitProbe.cs", "// the test assembly");
+            editor_test::write_script_build(root, "", "Debug", editor_test::test_scripts_assembly());
+        };
+        editor_test::headless_editor editor(options);
+        const std::string entity = editor.create_entity("Exit");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", entity}, {"className", "Conjure.TestScripts.QuitProbe"}
+        }));
+        REQUIRE(editor.ok("editor.state").root()["nonRunningScripts"].as_i64(-1) == 0);
+        REQUIRE(std::filesystem::remove(editor.project_directory() / "assets/scripts/QuitProbe.cs"));
+        // No scan. The normal Play check notices the deletion and unloads the project's assembly.
+        SUBCASE("strict") {
+            const auto refused = editor.send("play.start", core::json::object({{"requireScripts", true}}));
+            REQUIRE_FALSE(refused.ok);
+            CHECK(refused.errorCode == protocol_error_code::NOT_AVAILABLE);
+            CHECK(refused.errorDetails.root()["nonRunningScripts"].as_i64(-1) == 1);
+            CHECK(editor.context().play().is_editing());
+        }
+        SUBCASE("default") {
+            CHECK(editor.ok("play.start").root()["nonRunningScripts"].as_i64(-1) == 1);
+            (void) editor.ok("play.stop");
+        }
+    }
+
+    TEST_CASE("play.start - the .NET host counts only entries without a class [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);
+        editor_test::headless_editor editor(editor_test::dotnet_test_scripts_options());
+        const std::string entity = editor.create_entity("Actor");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", entity}, {"className", "Conjure.TestScripts.QuitProbe"}
+        }));
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", entity}, {"enabled", false}}));
+        const auto ready = editor.ok("editor.state");
+        CHECK(ready.root()["scriptHost"].as_string() == "DOTNET");
+        CHECK(ready.root()["nonRunningScripts"].as_i64(-1) == 0);
+        const std::string other = editor.create_entity("Missing");
+        (void) editor.ok("script.attach", core::json::object({{"entity", other}, {"className", "Game.Missing"}}));
+        CHECK(editor.ok("editor.state").root()["nonRunningScripts"].as_i64() == 1);
+        const auto strict = core::json::object({{"requireScripts", true}});
+        CHECK(editor.fail("play.start", strict) == protocol_error_code::NOT_AVAILABLE);
+        (void) editor.ok("history.undo");
+        CHECK(editor.ok("play.start", strict).root()["nonRunningScripts"].as_i64(-1) == 0);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("play.start - report each null-host entry once and refuse only on request") {
+        editor_test::headless_editor editor = {};
+        set_known_script_classes(editor, {follower_class()});
+        const std::string entity = editor.create_entity("Player");
+        for (const std::string_view name : {"Game.Follower", "Game.Missing"}) {
+            (void) editor.ok("script.attach", core::json::object({{"entity", entity}, {"className", name}}));
+        }
+        const auto state = editor.ok("editor.state");
+        CHECK(state.root()["scriptHost"].as_string() == "NULL_HOST");
+        CHECK(state.root()["nonRunningScripts"].as_i64() == 2);
+        const usize steps = editor.context().undo().size();
+        const auto refused = editor.send("play.start", core::json::object({{"requireScripts", true}}));
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::NOT_AVAILABLE);
+        CHECK(refused.errorDetails.root()["scriptHost"].as_string() == "NULL_HOST");
+        CHECK(refused.errorDetails.root()["nonRunningScripts"].as_i64() == 2);
+        CHECK(editor.ok("play.state").root()["state"].as_string() == "editing");
+        CHECK(editor.context().undo().size() == steps);
+        const auto started = editor.ok("play.start");
+        CHECK(started.root()["scriptHost"].as_string() == "NULL_HOST");
+        CHECK(started.root()["nonRunningScripts"].as_i64() == 2);
+        CHECK(editor.ok("editor.state").root()["nonRunningScripts"].as_i64() == 2);
+        (void) editor.ok("play.stop");
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", entity}}));
+        CHECK(editor.ok("editor.state").root()["nonRunningScripts"].as_i64(-1) == 0);
+        (void) editor.ok("history.undo");
+        CHECK(editor.ok("editor.state").root()["nonRunningScripts"].as_i64() == 2);
+    }
+#endif
+
     TEST_CASE("script.list - lists sources and the classes the null runtime knows") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("script.create", core::json::object({{"name", "Beta"}}));
