@@ -424,6 +424,7 @@ namespace conjure::editor::ui {
                 if (!file.inPlace && context.filesystem().exists(file.assetPath)) {
                     // A taken name is left out, as in a folder: nothing to copy, no question, no hint, no space.
                     plan.taken = 1;
+                    plan.takenNames.push_back(file.assetPath);
                     plan.reported = true;
                     log_taken(plan.taken, file.assetPath);
                     return plan;
@@ -463,6 +464,7 @@ namespace conjure::editor::ui {
                 continue;
             }
             if (!std::filesystem::is_regular_file(core::native_path(path), error)) {
+                plan.unavailable.emplace_back(dropped);
                 CONJURE_LOG_WARN(LOG_EDITOR, "ui: the dropped '{}' is neither a file nor a folder", dropped);
                 plan.reported = true;
                 continue;
@@ -548,6 +550,7 @@ namespace conjure::editor::ui {
                     if (plan.taken == 0) {
                         firstTaken = planned.assetPath;
                     }
+                    plan.takenNames.push_back(planned.assetPath);
                     ++plan.taken;
                     continue;
                 }

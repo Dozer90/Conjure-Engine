@@ -34,6 +34,7 @@
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/project.h"
 #include "conjure/platform/file_opener.h"
+#include "conjure/scene/scene.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/gltf_importer.h"
@@ -329,6 +330,7 @@ namespace conjure::editor::ui {
 
     struct asset_browser_panel::folder_delete {
         core::json::document preview = {};
+        std::vector<std::string> files = {};
         const assets::asset_database *database = nullptr;
         std::filesystem::path assets = {};
         bool requested = true;
@@ -772,12 +774,12 @@ namespace conjure::editor::ui {
                 send(context, panel);
             }
             if (step == phase::QUESTION) {
-                kit::modal_dialog dialog(DIALOG, {.title = "Script Paths"});
+                kit::modal_dialog dialog(DIALOG);
                 if (dialog.open()) {
+                    dialog.headline("Move These Assets?", "Paths built at runtime may need manual changes.");
                     for (const auto message : preview.root()["scripts"]) {
                         kit::label({.text = message.as_string(), .role = kit::type_role::MONO});
                     }
-                    support::hint_line("Paths built at runtime may need manual changes.");
                     const bool updates = preview.root()["scriptPaths"].as_u64() > 0;
                     const auto choice = dialog.buttons({
                       .confirm = updates ? "Move and Update Paths" : "Move Anyway",
@@ -2195,6 +2197,9 @@ namespace conjure::editor::ui {
         mPendingFolder = std::make_unique<folder_delete>();
         mPendingFolder->database = context.asset_database();
         mPendingFolder->assets = context.project()->assets_directory();
+        for (const auto name : answer.value().root()["files"]) {
+            mPendingFolder->files.emplace_back(name.as_string());
+        }
         mPendingFolder->preview = std::move(answer.value());
         const auto preview = mPendingFolder->preview.root();
         if (preview["fileCountWithMeta"].as_u64() == 0 && preview["links"].as_u64() == 0 &&
@@ -2233,7 +2238,7 @@ namespace conjure::editor::ui {
         if (mPendingFolder && std::exchange(mPendingFolder->requested, false)) {
             kit::open_popup(FOLDER_DIALOG_KEY);
         }
-        kit::modal_dialog dialog(FOLDER_DIALOG_KEY, {.title = "Delete folder"});
+        kit::modal_dialog dialog(FOLDER_DIALOG_KEY);
         if (!dialog.open()) {
             if (mPendingFolder && !kit::is_popup_open(FOLDER_DIALOG_KEY)) {
                 mPendingFolder.reset();
@@ -2248,10 +2253,17 @@ namespace conjure::editor::ui {
         }
         const auto preview = mPendingFolder->preview.root();
         const auto path = preview["path"].as_string();
-        kit::label({.text = path, .role = kit::type_role::MONO});
         const auto count = preview["fileCount"].as_u64();
         const auto used = preview["usedCount"].as_u64();
-        kit::label({.text = std::format("{} {}, {} in use", count, count == 1 ? "file" : "files", used)});
+        const bool permanent = preview["permanent"].as_bool();
+        const auto folder = path.substr(path.find_last_of('/') + 1);
+        const auto title = std::format("{} {}?", permanent ? "Permanently Delete" : "Delete", folder);
+        const auto line = used != 0 ? std::string("References that need resolving:") :
+          std::format("Are you sure you want to delete this folder and {} file{}?", count, count == 1 ? "" : "s");
+        dialog.headline(title, line, permanent ? kit::prompt_sign::WARNING : kit::prompt_sign::NONE, folder);
+        if (used != 0 || count == 0) {
+            support::hint_line(std::format("{} {}, {} in use", count, count == 1 ? "file" : "files", used));
+        }
         if (preview["missingInUse"].as_bool()) {
             support::hint_line("Some files in use are already missing.");
         }
@@ -2273,17 +2285,15 @@ namespace conjure::editor::ui {
             support::problem_line("Objects using these scripts will show Missing Script.");
             folder_names("Scripts", preview["missingScripts"]);
         }
-        const bool permanent = preview["permanent"].as_bool();
         if (permanent) {
             support::problem_line(preview["reason"].as_string());
             support::problem_line("This cannot be undone. Undo history will be cleared.");
         } else if (!preview["reason"].as_string().empty()) {
             support::hint_line(preview["reason"].as_string());
-        } else {
-            support::hint_line("One Undo restores the whole folder.");
         }
+        dialog.files("show_files", mPendingFolder->files, std::format("{} File{}", count, count == 1 ? "" : "s"));
         const auto choice = dialog.buttons({
-            .confirm = permanent ? "Delete permanently" : "Delete", .cancel = "Cancel", .destructive = true
+            .confirm = permanent ? "Permanently Delete" : "Delete", .cancel = "Cancel", .destructive = true
         });
         if (choice == kit::dialog_choice::CONFIRM) {
             confirm_folder_delete(context);
@@ -2303,7 +2313,7 @@ namespace conjure::editor::ui {
             mPendingDeleteGone = file_presence(context, mPendingDeleteUuid) != editor::support::source_presence::THERE;
         }
         const bool gone = mPendingDeleteGone;
-        kit::modal_dialog dialog(DELETE_DIALOG_KEY, {.title = gone ? "Remove open scene" : "Delete open scene"});
+        kit::modal_dialog dialog(DELETE_DIALOG_KEY);
         if (!dialog.open()) {
             if (has_pending_delete() && !kit::is_popup_open(DELETE_DIALOG_KEY)) {
                 // Closed from elsewhere: nothing waits for an answer.
@@ -2318,22 +2328,19 @@ namespace conjure::editor::ui {
             dialog.close();
             return;
         }
-        kit::label({.text = mPendingDeletePath, .role = kit::type_role::MONO});
-        support::paragraph(
-          gone ? "The scene's file is gone: the open scene is the only copy left. Save writes the file back." :
-            "This is the open scene. Deleting it closes the scene.",
-          kit::type_role::BODY,
-          kit::colour_token::BODY_TEXT
+        const bool lost = gone || context.scene_dirty();
+        const std::string_view line = gone ?
+          "Its file is gone: the open scene is the only copy left. Save writes the file back." :
+          lost ? "Its unsaved changes are lost, even if you undo." : "Deleting the file closes the scene.";
+        dialog.headline(
+          gone ? "Remove the Open Scene?" : "Delete the Open Scene?",
+          line,
+          lost ? kit::prompt_sign::WARNING : kit::prompt_sign::NONE
         );
-        if (!gone && context.scene_dirty()) {
-            support::paragraph(
-              "The scene has unsaved changes, which will be lost.",
-              kit::type_role::BODY,
-              kit::colour_token::BODY_TEXT
-            );
+        if (gone) {
+            support::hint_line("After Remove, undo can't bring the scene back.");
         }
-        support::hint_line(gone ? "After Remove, undo can't bring the scene back." :
-          "Undo restores the file; it does not reopen the scene.");
+        dialog.facts({{"", context.scene().name()}});
         // The command closes the scene, which it refuses while playing or paused: the button says so up front.
         const bool editing = context.play().is_editing();
         if (!editing) {
@@ -2342,7 +2349,7 @@ namespace conjure::editor::ui {
         }
         // Destructive: only a press of the button deletes, never an Enter meant to dismiss the dialog.
         const kit::dialog_buttons buttons = {
-          .confirm = gone ? "Remove" : "Close and delete",
+          .confirm = gone ? "Remove" : "Delete",
           .cancel = "Cancel",
           .confirmEnabled = editing,
           .destructive = true,
@@ -2370,7 +2377,7 @@ namespace conjure::editor::ui {
             kit::open_popup(MISSING_DIALOG_KEY);
             mAskMissingRequested = false;
         }
-        kit::modal_dialog dialog(MISSING_DIALOG_KEY, {.title = "Remove missing asset"});
+        kit::modal_dialog dialog(MISSING_DIALOG_KEY);
         if (!dialog.open()) {
             if (has_pending_missing_delete() && !kit::is_popup_open(MISSING_DIALOG_KEY)) {
                 // Closed from elsewhere: nothing waits for an answer.
@@ -2387,16 +2394,16 @@ namespace conjure::editor::ui {
             dialog.close();
             return;
         }
-        kit::label({.text = mPendingMissing->path, .role = kit::type_role::MONO});
         const usize count = mPendingMissing->count;
-        const std::string_view lost = mPendingMissing->taken ?
-          "Its file is gone and another asset has its name now" : "Its file is gone";
-        support::paragraph(
-          count == 1 ? std::format("{}, but this still uses it:", lost) :
-            std::format("{}, but {} scenes and prefabs still use it:", lost, count),
-          kit::type_role::BODY,
-          kit::colour_token::BODY_TEXT
+        const auto &path = mPendingMissing->path;
+        dialog.headline(
+          std::format("Cannot Find File {}", path.substr(path.find_last_of('/') + 1)),
+          std::format("It is referenced by {} file{}:", count, count == 1 ? "" : "s"),
+          closes ? kit::prompt_sign::WARNING : kit::prompt_sign::NONE
         );
+        if (mPendingMissing->taken) {
+            support::hint_line("Another asset now has its name.");
+        }
         const usize named = std::min(mPendingMissing->users.size(), MISSING_USERS_SHOWN);
         for (usize index = 0; index < named; ++index) {
             kit::label({.text = mPendingMissing->users[index], .role = kit::type_role::MONO});
@@ -2407,8 +2414,10 @@ namespace conjure::editor::ui {
         if (!mPendingMissing->taken) {
             support::hint_line("If you put the file back, they find it only while the asset is still listed.");
         }
-        support::hint_line(closes ? "Remove closes the open scene, and undo can't bring it back." :
-          "Undo lists it again.");
+        support::hint_line("Remove takes it off the list and leaves these references unresolved.");
+        if (closes) {
+            support::hint_line("Remove closes the open scene, and undo can't bring it back.");
+        }
         const bool enabled = !closes || context.play().is_editing();
         if (!enabled) {
             support::problem_line("Stop playing before removing the open scene.");
@@ -2435,7 +2444,7 @@ namespace conjure::editor::ui {
             kit::open_popup(IMPORT_DIALOG_KEY);
             mImportQuestionRequested = false;
         }
-        kit::modal_dialog dialog(IMPORT_DIALOG_KEY, {.title = "Import files"});
+        kit::modal_dialog dialog(IMPORT_DIALOG_KEY);
         if (!dialog.open()) {
             if (has_pending_import() && !kit::is_popup_open(IMPORT_DIALOG_KEY)) {
                 // Closed from elsewhere: nothing waits for an answer.
@@ -2448,11 +2457,43 @@ namespace conjure::editor::ui {
             return;
         }
         const drop_question question = question_for(*mPendingPlan, IMPORT_COUNT_CAP);
-        for (const std::string &line : question.lines) {
-            support::paragraph(line, kit::type_role::BODY, kit::colour_token::BODY_TEXT);
+        const drop_plan &plan = *mPendingPlan;
+        const usize skipped = plan.takenNames.size() + plan.unavailable.size() + plan.unreadable.size() +
+          plan.unnamable.size() + plan.folderLinks.size();
+        const usize count = plan.files.size();
+        const auto files = std::format("{} File{}", count, count == 1 ? "" : "s");
+        if (!question.canImport) {
+            dialog.headline("Cannot Import Files", {}, kit::prompt_sign::FAILURE);
+            for (const auto &line : question.lines) {
+                support::problem_line(line);
+            }
+        } else if (skipped > 0) {
+            dialog.headline(std::format("Import {} of {} Files?", count, count + skipped));
+        } else {
+            dialog.headline(std::format("Import {}?", files));
         }
-        if (!question.hint.empty()) {
-            support::hint_line(question.hint);
+        if (skipped != 0) {
+            support::warning_line(std::format("{} file{} will not be imported", skipped, skipped == 1 ? "" : "s"));
+            const auto show = [](const auto &names, std::string_view reason) {
+                for (const auto &name : names) {
+                    support::warning_line(reason.empty() ? name : std::format("{}    {}", name, reason));
+                }
+            };
+            show(plan.takenNames, "This name is already taken");
+            show(plan.unavailable, "Not a file or folder");
+            show(plan.unreadable, {});
+            show(plan.unnamable, "A path cannot contain '#'");
+            show(plan.folderLinks, "Link to a folder");
+        }
+        if (question.canImport) {
+            const auto into = plan.folder.empty() ? std::string("assets") : std::format("assets / {}", plan.folder);
+            dialog.facts({{"Into", into, true}, {"Size", core::str::format_bytes(plan.bytes)}});
+            std::vector<std::string> names = {};
+            names.reserve(count);
+            for (const auto &file : plan.files) {
+                names.push_back(file.assetPath);
+            }
+            dialog.files("show_files", names, files);
         }
         // Past the cap, or without the room on disk, there is nothing to answer but Close.
         kit::dialog_buttons buttons = {.cancel = "Close"};
@@ -2488,7 +2529,7 @@ namespace conjure::editor::ui {
             kit::open_popup(PROGRESS_DIALOG_KEY);
             mProgressRequested = false;
         }
-        kit::modal_dialog dialog(PROGRESS_DIALOG_KEY, {.title = "Importing files"});
+        kit::modal_dialog dialog(PROGRESS_DIALOG_KEY);
         if (!dialog.open()) {
             if (importing() && !kit::is_popup_open(PROGRESS_DIALOG_KEY)) {
                 // Closed by another dialog while the files still go in: it comes back after that one.
@@ -2507,18 +2548,11 @@ namespace conjure::editor::ui {
             return;
         }
         const auto [done, total] = import_progress();
-        std::string_view what = "Copying the dropped files into the project's assets.";
-        if (mImport->cancelRequested) {
-            what = "Cancelling: the files are being taken back.";
-        } else if (!mImport->copies) {
-            what = "Importing the files, which are in the project's assets already.";
-        }
-        support::paragraph(what, kit::type_role::BODY, kit::colour_token::BODY_TEXT);
-        const std::string label = std::format("{} of {}", done, total);
-        kit::progress({
-          .fraction = static_cast<f32>(static_cast<f64>(done) / static_cast<f64>(std::max<usize>(total, 1))),
-          .label = label,
-        });
+        dialog.headline(
+          mImport->copies ? "Copying Files" : "Importing Assets",
+          mImport->cancelRequested ? "Cancelling: the files are being taken back." : ""
+        );
+        dialog.progress(done, total);
         if (dialog.buttons({.cancel = "Cancel"}) == kit::dialog_choice::CANCEL) {
             cancel_import();
         }

@@ -277,10 +277,12 @@ namespace {
     /// The label of the progress bar the last frame drew, "" without one.
     /// </summary>
     [[nodiscard]] std::string progress_label() {
+        bool bar = false;
         for (const kit::record_item &item : record().items()) {
-            if (item.kind == kit::widget_kind::PROGRESS) {
+            if (bar && item.kind == kit::widget_kind::LABEL) {
                 return std::string(record().text_of(item));
             }
+            bar = item.kind == kit::widget_kind::PROGRESS;
         }
         return "";
     }
@@ -2232,11 +2234,11 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         const kit::record_item *dialog = record().find(asset_browser_panel::IMPORT_DIALOG_KEY);
         REQUIRE(dialog != nullptr);
         CHECK(dialog->kind == kit::widget_kind::DIALOG);
-        CHECK(record().text_of(*dialog) == "Import files");
-        CHECK(label_holds(
-          std::format("Import {} files ({}) into the project's assets?", FILES, core::str::format_bytes(FILES))
-        ));
-        CHECK(label_holds("One undo removes the files it copies."));
+        CHECK(record().text_of(*dialog) == std::format("Import {} Files?", FILES));
+        const auto &facts = CONJURE_REQUIRE_NOT_NULL(record().find("facts"));
+        CHECK(record().text_of(facts) == std::format("Into assets Size {}", core::str::format_bytes(FILES)));
+        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("show_files"))) ==
+          std::format("Show the {} Files", FILES));
         const kit::record_item *confirm = record().find("confirm");
         REQUIRE(confirm != nullptr);
         CHECK(record().text_of(*confirm) == "Import");
@@ -2284,9 +2286,9 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         REQUIRE(panel.importing());
         const kit::record_item *progress = record().find(asset_browser_panel::PROGRESS_DIALOG_KEY);
         REQUIRE(progress != nullptr);
-        CHECK(record().text_of(*progress) == "Importing files");
+        CHECK(record().text_of(*progress) == "Copying Files");
         CHECK(progress_label() == std::format("0 of {}", FILES));
-        CHECK(label_holds("Copying the dropped files into the project's assets."));
+        CHECK(record().count(kit::widget_kind::PROGRESS) == 1);
         REQUIRE(record().find("cancel") != nullptr);
         CHECK(record().find("confirm") == nullptr);
         // Frames go on while the files go in, and the count goes up with them.
@@ -2379,7 +2381,8 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         const std::array<std::string, 1> drop = {dropped_path(assets / "Here")};
         panel.import_files(editor.context(), drop);
         frames(scope, panel, editor, 2);
-        CHECK(label_holds("Importing the files, which are in the project's assets already."));
+        const auto &title = CONJURE_REQUIRE_NOT_NULL(record().find(asset_browser_panel::PROGRESS_DIALOG_KEY));
+        CHECK(record().text_of(title) == "Importing Assets");
         CHECK_FALSE(label_holds("Copying"));
         finish_import(editor, panel);
     }
@@ -2779,7 +2782,8 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             panel.import_files(editor.context(), drop);
             REQUIRE(panel.has_pending_import());
             frames(scope, panel, editor, 2);
-            CHECK(label_holds(std::format("Import {} files", FILES)));
+            const auto &title = CONJURE_REQUIRE_NOT_NULL(record().find(asset_browser_panel::IMPORT_DIALOG_KEY));
+            CHECK(record().text_of(title) == std::format("Import {} Files?", FILES));
             CHECK_FALSE(label_holds("One undo removes"));
             const kit::record_item *confirm = record().find("confirm");
             REQUIRE(confirm != nullptr);
@@ -3546,7 +3550,9 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             ImGui::GetIO().AddKeyEvent(ImGuiKey_Delete, false);
         }
         frames(scope, panel, editor, 3);
-        CHECK(label_holds("assets://box"));
+        const auto &title = CONJURE_REQUIRE_NOT_NULL(record().find(asset_browser_panel::FOLDER_DIALOG_KEY));
+        CHECK(record().text_of(title) == "Delete box?");
+        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("show_files"))) == "Show the 3 Files");
         CHECK(label_holds("3 files, 1 in use"));
         CHECK(label_holds("assets://box/sub/image.png"));
         CHECK(label_holds(TEST_SCENE));
@@ -3619,7 +3625,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             editor.context().undo().set_size_limit(8);
             ask();
             CHECK(label_holds("Undo history will be cleared."));
-            CHECK(record().text_of(*record().find("confirm")) == "Delete permanently");
+            CHECK(record().text_of(*record().find("confirm")) == "Permanently Delete");
             ImGui::ActivateItemByID(record().find("confirm")->id);
             frames(scope, panel, editor, 3);
             CHECK_FALSE(std::filesystem::exists(box));
@@ -3805,7 +3811,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
             frames(scope, panel, editor, 2);
             const auto &confirm = CONJURE_REQUIRE_NOT_NULL(record().find("confirm"));
-            CHECK(record().text_of(confirm) == (permanent ? "Delete permanently" : "Delete"));
+            CHECK(record().text_of(confirm) == (permanent ? "Permanently Delete" : "Delete"));
             CHECK(label_holds("Undo history will be cleared.") == permanent);
             CHECK(label_holds("cannot create a folder in") == permanent);
         };
@@ -3892,7 +3898,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
             frames(scope, panel, editor, 2);
             REQUIRE(record().find("confirm") != nullptr);
-            CHECK(record().text_of(*record().find("confirm")) == "Delete permanently");
+            CHECK(record().text_of(*record().find("confirm")) == "Permanently Delete");
             CHECK(label_holds("cannot make"));
             CHECK(label_holds("Undo history will be cleared."));
         };
@@ -5498,7 +5504,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         REQUIRE(panel.has_pending_missing_delete());
         frames(scope, panel, editor, 2);
         CHECK(record().find(asset_browser_panel::MISSING_DIALOG_KEY) != nullptr);
-        CHECK(label_holds("Its file is gone, but this still uses it:"));
+        CHECK(label_holds("It is referenced by 1 file:"));
         CHECK(label_holds("test.scene.json"));
         ImGui::ActivateItemByID(record().find("cancel")->id);
         frames(scope, panel, editor, 3);
@@ -5628,12 +5634,12 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         const kit::record_item *dialog = record().find(asset_browser_panel::DELETE_DIALOG_KEY);
         REQUIRE(dialog != nullptr);
         CHECK(dialog->kind == kit::widget_kind::DIALOG);
-        CHECK(record().text_of(*dialog) == "Delete open scene");
-        CHECK(label_holds("This is the open scene. Deleting it closes the scene."));
-        CHECK(label_holds("The scene has unsaved changes, which will be lost."));
+        CHECK(record().text_of(*dialog) == "Delete the Open Scene?");
+        CHECK(record().find("facts") != nullptr);
+        CHECK(label_holds("Its unsaved changes are lost, even if you undo."));
         const kit::record_item *confirm = record().find("confirm");
         REQUIRE(confirm != nullptr);
-        CHECK(record().text_of(*confirm) == "Close and delete");
+        CHECK(record().text_of(*confirm) == "Delete");
         const kit::record_item *cancel = record().find("cancel");
         REQUIRE(cancel != nullptr);
         CHECK(record().text_of(*cancel) == "Cancel");
@@ -5743,7 +5749,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         panel.request_delete(editor.context(), used, "assets://used.png");
         frames(scope, panel, editor, 2);
         REQUIRE(panel.has_pending_missing_delete());
-        CHECK(label_holds("Its file is gone, but 10 scenes and prefabs still use it:"));
+        CHECK(label_holds("It is referenced by 10 files:"));
         for (usize index = 0; index < SCENES; ++index) {
             CAPTURE(index);
             // Only the dialog draws labels with whole asset paths.
@@ -5821,7 +5827,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             panel.request_delete(editor.context(), uuid, TEST_SCENE);
             frames(scope, panel, editor, 2);
             REQUIRE(panel.has_pending_delete());
-            CHECK(record().text_of(*record().find(asset_browser_panel::DELETE_DIALOG_KEY)) == "Remove open scene");
+            CHECK(record().text_of(*record().find(asset_browser_panel::DELETE_DIALOG_KEY)) == "Remove the Open Scene?");
             CHECK(shows_only_copy());
             CHECK(record().text_of(*record().find("confirm")) == "Remove");
             CHECK(record().text_of(*record().find("cancel")) == "Cancel");
