@@ -9,6 +9,7 @@
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_type_registry.h"
 #include "conjure/core/hash.h"
+#include "conjure/core/jobs/job_system.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/path_utils.h"
 #include "conjure/ecs/serialization.h"
@@ -23,6 +24,7 @@
 #include <algorithm>
 #include <format>
 #include <utility>
+#include <vector>
 
 namespace conjure::editor::resolving {
 
@@ -147,8 +149,29 @@ namespace conjure::editor::resolving {
                 }
             }
 
+            // Parsing every scene of a large project takes a while, and few of them name what is asked about. True when
+            // the text holds one of the ids, may use one of the scripts, or spells characters as escapes.
+            [[nodiscard]] bool may_use(std::string_view source) const {
+                if (source.find("\\u") != std::string_view::npos ||
+                    (!classes.empty() && source.find(SCRIPT_TYPE) != std::string_view::npos)) {
+                    return true;
+                }
+                constexpr usize LENGTH = 36;
+                constexpr usize FIRST_DASH = 8;
+                for (usize at = source.find('-'); at != std::string_view::npos; at = source.find('-', at + 1)) {
+                    if (at < FIRST_DASH || at - FIRST_DASH + LENGTH > source.size() || source[at + 5] != '-' ||
+                        source[at + 10] != '-' || source[at + 15] != '-') {
+                        continue;
+                    }
+                    const auto id = core::uuid::parse(source.substr(at - FIRST_DASH, LENGTH));
+                    if (id && items.contains(id->to_string())) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
             void document(const std::string &name, const std::string &source) {
-                here.stamp = core::hash::fnv1a64(source);
                 if (name.empty() || moving::editable(name) || core::str::iends_with(name, ".cs")) {
                     moving::changes probe = {};
                     probe.root.projectFile = context.project()->file_name();
@@ -244,6 +267,21 @@ namespace conjure::editor::resolving {
 
     }   // namespace
 
+    namespace {
+
+        [[nodiscard]] bool holds_ids(std::string_view name) {
+            return core::str::iends_with(name, ".scene.json") || core::str::iends_with(name, ".prefab.json") ||
+              core::str::iends_with(name, ".cmat");
+        }
+
+        // A file that may use one of the assets, read ahead on the job system.
+        struct source_text {
+            std::string text = "";
+            u64 stamp = 0;
+            bool used = false;
+        };
+    }
+
     inventory inspect(
       editor_context &context, std::span<const assets::asset_id> ids, const std::set<std::string> &files
     ) {
@@ -300,22 +338,48 @@ namespace conjure::editor::resolving {
         }
         const auto projectText = moving::read_document(root, "");
         if (projectText.has_value()) {
-            scan.here = {.owner = project.file_name()};
+            scan.here = {.owner = project.file_name(), .stamp = core::hash::fnv1a64(projectText.value())};
             scan.document("", projectText.value());
         }
-        for (const auto &record : database.records()) {
+        const auto records = database.records();
+        std::vector<source_text> sources(records.size());
+        const auto read = [&](usize begin, usize end) {
+            for (usize index = begin; index < end; ++index) {
+                const auto &record = records[index];
+                const auto &name = record.relativePath;
+                const bool ids = holds_ids(name);
+                if (record.is_sub_asset() || database.mounts()[record.mountIndex].name != "assets" ||
+                    (!ids && !core::str::iends_with(name, ".cs") && !moving::editable(name))) {
+                    continue;
+                }
+                auto text = moving::read_document(root, name);
+                if (!text.has_value()) {
+                    continue;
+                }
+                auto &source = sources[index];
+                source.stamp = core::hash::fnv1a64(text.value());
+                source.used = !ids || moving::editable(name) || scan.may_use(text.value());
+                if (source.used) {
+                    source.text = std::move(text).value();
+                }
+            }
+        };
+        // Opening the files takes longest, a few thousand of them in a large project.
+        if (core::jobs::job_system *jobs = context.engine_context().jobs; jobs != nullptr) {
+            constexpr usize FILES_AT_ONCE = 16;
+            jobs->parallel_for(records.size(), FILES_AT_ONCE, read);
+        } else {
+            read(0, records.size());
+        }
+        for (usize index = 0; index < records.size(); ++index) {
+            const auto &record = records[index];
             const auto &name = record.relativePath;
             if (database.mounts()[record.mountIndex].name != "assets") {
                 continue;
             }
-            scan.here = {.owner = "assets://" + name};
-            if (!record.is_sub_asset() && (core::str::iends_with(name, ".scene.json") ||
-                core::str::iends_with(name, ".prefab.json") || core::str::iends_with(name, ".cmat") ||
-                core::str::iends_with(name, ".cs") || moving::editable(name))) {
-                const auto text = moving::read_document(root, name);
-                if (text.has_value()) {
-                    scan.document(name, text.value());
-                }
+            scan.here = {.owner = "assets://" + name, .stamp = sources[index].stamp};
+            if (sources[index].used) {
+                scan.document(name, sources[index].text);
             }
             for (const auto &id : database.dependencies_of(record.id)) {
                 const auto found = scan.items.find(id.to_string());
