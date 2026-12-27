@@ -5,6 +5,7 @@
 #include "editor_test_support.h"
 
 #include "kit/support/kit_test_support.h"
+#include "kit/text/bundled_font_support.h"
 #include "ui/draw_test_support.h"
 #include "ui/panel_test_support.h"
 
@@ -22,12 +23,14 @@
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/ai_session_panel.h"
 #include "editor/core/protocol/stdio_transport.h"
+#include "editor/kit/typography.h"
 #include "editor/ui/panels/session_actions.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
 
 #include <array>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <sstream>
@@ -853,11 +856,17 @@ TEST_SUITE("editor/ui/panels/ai_session_panel") {
         SUBCASE("boolean") {
             request = R"({"cmd":"session.ping","allowUnrecorded":true})";
         }
+        // Text leaves vertices only with the real fonts, found before the project folder becomes the current one.
+        const std::filesystem::path folders[] = {editor_test::bundled_font_folder()};
         editor_test::headless_editor editor = {};
         ai_session_panel panel = {};
         panel.set_open(true);
         imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
         editor_test::ui_kit uiKit;
+        const auto &applied = uiKit.kit().applied_theme();
+        REQUIRE(applied.has_value());
+        CONJURE_REQUIRE_OK(uiKit.kit().type().try_rebuild(*applied, 1.0f, folders));
+        uiKit.kit().set_metrics(nullptr);
         panel.send(editor.context(), request);
         frames(editor, panel, scope, 3);
         const auto rows = items_of(kit::widget_kind::LOG_ROW);
