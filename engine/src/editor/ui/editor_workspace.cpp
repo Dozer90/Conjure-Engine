@@ -790,7 +790,9 @@ namespace conjure::editor::ui {
             }
             return;
         }
-        const std::string path = support::utf8_from_path(*context.trust_prompt());
+        const auto &asks = *context.trust_prompt();
+        const bool namesFile = asks.extension() == engine::PROJECT_EXTENSION || asks.extension() == ".json";
+        const std::string path = support::utf8_from_path(namesFile ? asks.parent_path() : asks);
         prompt question("Trust This Project", icons::IMPORTANT);
         string_builder line("The project in ");
         line.append_asset_ref(path, icons::FOLDER).append(" can run any code on your computer.");

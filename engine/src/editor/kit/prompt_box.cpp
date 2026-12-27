@@ -51,4 +51,11 @@ namespace conjure::editor::kit::detail {
     void set_line_gap(f32 gap) {
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + gap - ImGui::GetStyle().ItemSpacing.y);
     }
+
+    void ensure_line_gap() {
+        const f32 missing = ImGui::GetItemRectMax().y + ImGui::GetStyle().ItemSpacing.y - ImGui::GetCursorScreenPos().y;
+        if (missing > 0.0f) {
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + missing);
+        }
+    }
 }

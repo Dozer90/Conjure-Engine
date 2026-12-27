@@ -1,5 +1,6 @@
 #include "conjure/editor/ui/editor_workspace.h"
 
+#include "editor/core/commands/starting_objects.h"
 #include "editor/core/project_rename.h"
 #include "editor/core/script_build.h"
 #include "editor/ui/copy_name_menu.h"
@@ -68,6 +69,28 @@ namespace conjure::editor::ui {
 
     namespace {
         constexpr std::string_view EDITOR_WORKSPACE_MENUS_ASSETS_SCHEME = "assets://";
+
+        // What a command or a check says, as a sentence. An asset it quotes by its path is shown as a reference.
+        [[nodiscard]] string_builder message_line(std::string_view message) {
+            std::string text(message);
+            if (!text.empty()) {
+                text.front() = core::str::to_upper(text.front());
+            }
+            constexpr std::string_view QUOTED = "'assets://";
+            string_builder line = {};
+            std::string_view rest = text;
+            for (auto start = rest.find(QUOTED); start != std::string_view::npos; start = rest.find(QUOTED)) {
+                const auto end = rest.find('\'', start + 1);
+                if (end == std::string_view::npos) {
+                    break;
+                }
+                line.append(rest.substr(0, start)).append_asset_ref(rest.substr(start + 1, end - start - 1));
+                rest.remove_prefix(end + 1);
+            }
+            line.append(rest);
+            const bool ended = !rest.empty() && std::string_view(".!?:").find(rest.back()) != std::string_view::npos;
+            return ended ? line : std::move(line.append("."));
+        }
 
         // The kit keys of the dialogs' fields and of Open scene's list; a field's ImGui id is kit::field_id(key).
         constexpr std::string_view FOLDER_FIELD = "folder";
@@ -1540,9 +1563,18 @@ namespace conjure::editor::ui {
                     system_path_field(
                       dialog, FOLDER_FIELD, "Location", mDialogSecondField, hint, kit::path_kind::PICK_FOLDER
                     );
-                    support::hint_line("The project gets a folder of its own, named after it, inside that folder.");
-                    project_flow::choose_scene(mEmptyScene);
                 });
+                question.add_text_line(string_builder().append_note("The project gets a folder of its own in there."));
+                constexpr auto reason = editor::support::NEEDS_SHAPES;
+                mEmptyScene = mEmptyScene || !reason.empty();
+                question.add_dropdown(
+                  "Starting Scene", {{.text = "Simple", .enabled = reason.empty()}, {.text = "Empty"}},
+                  mEmptyScene ? 1 : 0, [&](usize scene) { mEmptyScene = scene == 1; }
+                );
+                question.add_text_line(string_builder().append_note(
+                  !reason.empty() ? reason :
+                    mEmptyScene ? "A scene with no objects." : "Ground, a sun, a sky, and a camera."
+                ));
                 question.add_problem(mDialogProblem);
                 question.add_button("Create", button_look::PRIMARY, [&] {
                     const auto created = request_create_project(context, mDialogSecondField, mDialogField);
@@ -1584,7 +1616,7 @@ namespace conjure::editor::ui {
                       FILE_FIELD,
                       "File",
                       mDialogField,
-                      "file to import (full path, or relative to assets://)",
+                      "full path, or relative to assets",
                       kit::path_kind::OPEN_FILE,
                       appearing,
                       audio ? AUDIO_FILES : file_type{}
@@ -1744,7 +1776,9 @@ namespace conjure::editor::ui {
                 break;
             case dialog_kind::MESSAGE: {
                 if (mMissingRecent.empty()) {
-                    question.add_text_line(mMessage);
+                    question.set_title("Something Went Wrong");
+                    question.set_title_icon(icons::FAILED);
+                    question.add_text_line(message_line(mMessage));
                     question.add_button("Close", button_look::PRIMARY);
                     close = question.draw(dialog);
                     break;

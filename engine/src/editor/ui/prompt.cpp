@@ -209,6 +209,16 @@ namespace conjure::editor::ui {
             }
         }
 
+        // The name of a control is quieter than its value, as in the forms.
+        [[nodiscard]] string_builder control_label(string_builder label) {
+            if (starts_with_reference(label)) {
+                return label;
+            }
+            string_builder quiet = {};
+            quiet.append_note(label.text());
+            return quiet;
+        }
+
         [[nodiscard]] string_builder strong_text(std::string_view text) {
             string_builder line = {};
             line.append_strong(text);
@@ -558,6 +568,7 @@ namespace conjure::editor::ui {
                 if (item.kind == line_kind::WIDGETS) {
                     // The caller's own widgets keep the keys they were given, and form one block with rows after them.
                     item.widgets();
+                    kit::detail::ensure_line_gap();
                     afterRow = true;
                     ++i;
                     continue;
@@ -678,7 +689,7 @@ namespace conjure::editor::ui {
     ) {
         auto &item = append_line(line_kind::DROPDOWN);
         item.labelled = !label.empty();
-        item.label = std::move(label);
+        item.label = control_label(std::move(label));
         item.options = std::move(options);
         item.selected = selected;
         item.chosen = std::move(chosen);
@@ -716,7 +727,7 @@ namespace conjure::editor::ui {
         CONJURE_ASSERT(draw != nullptr, "a prompt's cell needs a drawing");
         auto &item = append_line(line_kind::CELL);
         item.labelled = !label.empty();
-        item.label = std::move(label);
+        item.label = control_label(std::move(label));
         item.cell = std::move(draw);
     }
 

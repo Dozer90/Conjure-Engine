@@ -49,4 +49,9 @@ namespace conjure::editor::kit::detail {
     /// Puts the next line 'gap' below the last one instead of the window's own gap.
     /// </summary>
     void set_line_gap(f32 gap);
+
+    /// <summary>
+    /// Keeps the window's own gap below a widget that ends without one, such as a list.
+    /// </summary>
+    void ensure_line_gap();
 }
