@@ -705,6 +705,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/panels/inspector_panel.cpp
     ui/panels/persist_panel.cpp
     ui/panels/profiler_panel.cpp
+    ui/panels/project_list_sections.cpp
+    ui/panels/project_list_sections.h
     ui/panels/project_settings_panel.cpp
     ui/panels/theme_editor_panel.cpp
     ui/panels/toolbar_panel.cpp

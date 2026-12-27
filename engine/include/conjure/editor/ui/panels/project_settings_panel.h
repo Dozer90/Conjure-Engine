@@ -10,6 +10,7 @@
 #include "conjure/core/json/value.h"
 #include "conjure/core/types.h"
 
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -26,14 +27,15 @@
 // layer named, no module's extension) says "None", as an empty list does. The body runs from edge to edge
 // (kit::panel_shell::set_flush), as the Inspector's in the same dock node.
 //
-// Every edit is one project.set_settings request merging the one member that changed ({"window": {"width": 1920}}),
+// Object and collision layers, collision pairs, and sound groups share a draft. Apply sends one settings patch.
+// Other edits send one project.set_settings request merging the member that changed ({"window": {"width": 1920}}),
 // from the UI client: the engine's own parser validates it, the file is saved, and the change is undoable like any
 // other command. Text and number fields send when the edit is committed (Enter, the field losing focus, or the end of a
 // number's drag, which shows the value live meanwhile), check boxes and choices at once; a list of three numbers
 // (physics.gravity) is a vector field whose components send on commit the same way; an edit that leaves the value as it
 // was sends nothing. A refused edit keeps the stored value and shows the error, wrapped, under the row it is about.
 // Read only, as text: the project folder, the schema and engine versions, the asset and cooked roots (the editor's file
-// system is mounted on them), "cooked", extensions and lists such as layers, module paths and audio groups.
+// system is mounted on them), "cooked", other extensions, and lists such as module paths.
 // Nested settings such as ui.text have a group with one indented row per member. The Always include group edits
 // export roots as paths, with asset drops, a blank slot to append and a row menu to reorder or remove.
 //
@@ -52,6 +54,8 @@
 // problems stay (project.set_settings never fails worse).
 
 namespace conjure::editor::ui {
+
+    class project_list_sections;
 
     class CONJURE_API project_settings_panel final : public editor_panel {
         public:
@@ -97,6 +101,9 @@ namespace conjure::editor::ui {
             /// </summary>
             struct default_row;
 
+            std::unique_ptr<project_list_sections> mLists{};
+            bool mFocused = false;
+
             std::string mEditPointer = "";                  // the field being dragged ("/window/width"); "": none
             core::json::document mEditValue = core::json::document::object();  // its value while it is dragged
             std::string mLastError = "";
@@ -112,6 +119,31 @@ namespace conjure::editor::ui {
         public:
             project_settings_panel();
             ~project_settings_panel() override;
+
+            /// <summary>
+            /// Whether this panel's draft takes Undo before the global history while it has focus.
+            /// </summary>
+            [[nodiscard]] bool lists_focused() const noexcept;
+
+            /// <summary>
+            /// Undo one draft edit, leaving the project and the global history alone.
+            /// </summary>
+            bool undo_list_edit();
+
+            /// <summary>
+            /// Names each unsaved list and explains the effect on open objects. Empty without a draft.
+            /// </summary>
+            [[nodiscard]] std::string list_question(editor_context &context) const;
+
+            /// <summary>
+            /// Apply all list edits as one history item. On failure the draft remains in the panel.
+            /// </summary>
+            bool apply_lists(editor_context &context);
+
+            /// <summary>
+            /// Discard the draft once the user has confirmed leaving the project.
+            /// </summary>
+            void discard_lists();
 
         public:
             /// <summary>

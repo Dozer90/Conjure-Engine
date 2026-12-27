@@ -4,6 +4,7 @@
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_tile.h"
+#include "editor/ui/panels/project_list_sections.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 
@@ -38,6 +39,7 @@
 #include <cstddef>
 #include <format>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -59,17 +61,17 @@ namespace conjure::editor::ui {
         constexpr std::string_view EXTENSIONS_SECTION = "extensions";
 
         constexpr std::string_view FOLDER_KEY = "folder";
-        constexpr std::string_view APPLY_NOTE = "Saved to project.json at once; most settings apply when the project "
-                                                "opens next.";
+        constexpr std::string_view APPLY_NOTE =
+          "Apply saves layer and sound group lists together. Other edits save to project.json at once. "
+          "Most settings take effect when the project opens next.";
 
         // What an empty section (no member, no layer name) and an empty list say, one way for every one of them: a
         // value in the values column (an empty section's row has no label).
         constexpr std::string_view EMPTY_TEXT = "None";
         constexpr std::string_view EMPTY_ROW_KEY = "#none";
 
-        // The help of a list the panel only shows, after what it is for, and of an empty Layers section.
+        // The help of other lists the panel only shows.
         constexpr std::string_view LIST_EDIT_HINT = "To change it, close the project and edit the project file.";
-        constexpr std::string_view NO_LAYERS_HINT = "This project names no layers.";
         constexpr std::string_view LAYERS_SECTION = "layers";
 
         // A read-only flag, as the Profiler's read: an editable one is a checkbox.
@@ -549,9 +551,30 @@ namespace conjure::editor::ui {
 #endif
 
     project_settings_panel::project_settings_panel() :
-        editor_panel("Project settings") {}
+        editor_panel("Project settings"),
+        mLists(std::make_unique<project_list_sections>()) {}
 
     project_settings_panel::~project_settings_panel() = default;
+
+    bool project_settings_panel::lists_focused() const noexcept {
+        return is_open() && mFocused && mLists->pending();
+    }
+
+    bool project_settings_panel::undo_list_edit() {
+        return mLists->undo();
+    }
+
+    std::string project_settings_panel::list_question(editor_context &context) const {
+        return mLists->question(context);
+    }
+
+    bool project_settings_panel::apply_lists(editor_context &context) {
+        return mLists->apply(context);
+    }
+
+    void project_settings_panel::discard_lists() {
+        mLists->discard();
+    }
 
     std::string project_settings_panel::field_pointer(std::string_view section, std::string_view key) {
         // The section is a path. The member is a single token even in a preserved settings object.
@@ -706,6 +729,7 @@ namespace conjure::editor::ui {
 
     void project_settings_panel::draw_contents(editor_context &context, kit::panel_shell &shell) {
         mFieldsDrawn = 0;
+        mFocused = kit::window_focused();
         // A stock ImGui widget here would show the canary (04b 3.16.7): the panel draws with the kit alone.
         const kit::stock_canary_scope canary;
         if (!shell.begin_content()) {
@@ -733,7 +757,11 @@ namespace conjure::editor::ui {
               {.pinColumn = false, .labelWidth = labelWidth, .resizable = true, .persistScope = "project_settings"}
             );
             draw_project_section(context, grid, file);
+            mLists->draw(context, grid);
             for (const auto [key, item] : file.root().members()) {
+                if (key == LAYERS_SECTION) {
+                    continue;
+                }
                 if (item.is_object() || item.is_array()) {
                     draw_section(context, grid, key, item);
                 }
@@ -790,16 +818,12 @@ namespace conjure::editor::ui {
         if (members.size() == 0) {
             // An empty section, a list or an object alike (no layer named, no module's extension), says so as an empty
             // list member does: None in the values column (the v11 images: a section note beside a row's value).
-            const std::string hint = section == LAYERS_SECTION ? with_edit_hint(NO_LAYERS_HINT) : std::string();
-            const kit::property_row row(body, field_pointer(section, EMPTY_ROW_KEY), {.hint = hint});
+            const kit::property_row row(body, field_pointer(section, EMPTY_ROW_KEY), {});
             draw_read_only(row, EMPTY_TEXT);
             return;
         }
         if (members.is_array()) {
-            // A top-level list (the scene's layer names): one read-only row per entry, labelled with its number as the
-            // engine numbers them.
-            const std::string_view text = help::setting_text(section, {});
-            const std::string hint = section == LAYERS_SECTION ? with_edit_hint(text) : std::string(text);
+            const std::string_view hint = help::setting_text(section, {});
             for (usize index = 0; index < members.size(); ++index) {
                 const std::string label = std::to_string(index);
                 const kit::property_row row(body, field_pointer(section, label), {.label = label, .hint = hint});
@@ -820,6 +844,9 @@ namespace conjure::editor::ui {
         const bool renderDefaults = draws_render_defaults(context, section);
         for (const auto [key, item] : members.members()) {
             if (renderDefaults && key == DEFAULTS_KEY) {
+                continue;
+            }
+            if ((section == "audio" && key == "groups") || (section == EXTENSIONS_SECTION && key == "physics_layers")) {
                 continue;
             }
             if (section == "assets" && key == "always_include") {
