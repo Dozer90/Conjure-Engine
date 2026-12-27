@@ -123,6 +123,12 @@ Opens a file of the project in the program the person&#x27;s system uses for its
 
 ## Forward Declarations
 
+### `export_review` {#symbol-export-review}
+
+```cpp
+struct export_review;
+```
+
 ### `module_manager` {#symbol-module-manager}
 
 ```cpp

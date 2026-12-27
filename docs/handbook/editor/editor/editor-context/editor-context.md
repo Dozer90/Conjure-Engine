@@ -67,6 +67,8 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">mEngine</code></td><td><code class="signature"><a href="../../../engine/engine/application/application.html">engine::application</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEvents</code></td><td><code class="signature"><a href="../event-broadcaster/event-broadcaster.html">event_broadcaster</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Export<wbr>Cancel</code></td><td><code class="signature">std::weak_ptr&lt;<span class="k">bool</span>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Export<wbr>Review</code></td><td><code class="signature">std::<wbr>weak_<wbr>ptr&lt;<wbr><a href="../../../engine/engine/export/export-review.html">engine::<wbr>export_<wbr>review</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Export<wbr>Reviewer</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Export<wbr>Status</code></td><td><code class="signature"><a href="export-status.html">export_status</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFileOpener</code></td><td><code class="signature"><a href="../editor-context.html#symbol-file-open-fn">file_open_fn</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrameTasks</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="frame-task.html">frame_<wbr>task</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -308,6 +310,13 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-export-cancel-flag-1"><pre><code>[[<span class="na">nodiscard</span>]] std::shared_ptr&lt;<span class="k">bool</span>&gt; export_cancel_flag() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The cancel flag of the running <code>project.export</code>, <code>null</code> when none runs: set to <code>true</code>, it makes the export&#x27;s task cancel the export at its next tick.</p>
+
+#### `export_review_for` {#function-export-review-for}
+
+<div class="function-declaration" id="function-export-review-for-1"><pre><code>[[<span class="na">nodiscard</span>]] std::weak_ptr&lt;<a href="../../../engine/engine/export/export-review.html">engine::export_review</a>&gt; export_review_for(
+    <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Empty outside the matching dispatch. A task keeps only this weak reference.</p>
 
 #### `file_opener` {#function-file-opener}
 
@@ -693,6 +702,14 @@ class CONJURE_API editor_context
     <span class="k">bool</span> replacing = false) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Registers the flag the running <code>project.export</code> task owns (see <code>export_cancel_flag</code>).</p>
+
+#### `set_export_review` {#function-set-export-review}
+
+<div class="function-declaration" id="function-set-export-review-1"><pre><code><span class="k">void</span> set_export_review(
+    <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId,
+    <span class="k">const</span> std::shared_ptr&lt;<a href="../../../engine/engine/export/export-review.html">engine::export_review</a>&gt; &amp;review) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Lends a decision channel to the Export window&#x27;s own request during dispatch. Other clients cannot request an interactive wait or answer on the person&#x27;s behalf.</p>
 
 #### `set_export_status` {#function-set-export-status}
 

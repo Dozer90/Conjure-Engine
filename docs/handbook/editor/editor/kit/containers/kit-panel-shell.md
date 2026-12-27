@@ -58,6 +58,7 @@ class CONJURE_API panel_shell final
 <tr><td>private</td><td><code class="signature">mFooter</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mKit</code></td><td><code class="signature"><a href="../kit-context/kit-kit-context.html">kit_context</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOverlaid</code></td><td><code class="signature"><a href="../containers.html">ImGuiWindow</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mPrompt</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mScrollable</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mVisible</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWindow</code></td><td><code class="signature"><a href="../containers.html">ImGuiWindow</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
@@ -151,6 +152,12 @@ class CONJURE_API panel_shell final
     std::string_view icon);</code></pre></div>
 
 <p>The 12 px icon of the kit&#x27;s registry before the title (&quot;&quot; for none). Before <code><a href="#function-begin-1">begin</a>()</code> (this and the other decoration setters assert after it, and the call is ignored).</p>
+
+#### `set_prompt` {#function-set-prompt}
+
+<div class="function-declaration" id="function-set-prompt-1"><pre><code><span class="k">void</span> set_prompt() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>A floating, non-dockable window with the width and insets of a prompt. Its body supplies the heading and actions and may change in place while a command runs.</p>
 
 #### `set_scrollable` {#function-set-scrollable}
 

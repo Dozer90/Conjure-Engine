@@ -49,6 +49,7 @@ class CONJURE_API menu final
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>private</td><td><code class="signature">mChosen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mHost</code></td><td><code class="signature"><a href="../widget/kit-layout-host.html">layout_host</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mKit</code></td><td><code class="signature"><a href="../kit-context/kit-kit-context.html">kit_context</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOpen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -58,6 +59,12 @@ class CONJURE_API menu final
 ## Functions
 
 ### Public
+
+#### `chosen` {#function-chosen}
+
+<div class="function-declaration" id="function-chosen-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> chosen() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True on a split submenu when the name was clicked or activated with Enter. Right opens the actions.</p>
 
 #### `open` {#function-open}
 

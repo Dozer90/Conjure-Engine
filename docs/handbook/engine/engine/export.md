@@ -18,6 +18,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`export_report`](export/export-report.md) |  |
+| [`export_review`](export/export-review.md) | One interactive export. After a failed player check a polling host can keep the staged export (still subject to verification), discard it, or leave keep empty until the person decides. Releasing the review while waiting discards the stage. Blocking exports never ask. |
 | [`export_settings`](export/export-settings.md) |  |
 | [`export_startup_check`](export/export-startup-check.md) | Evidence from a staged player. A passed check means 60 completed headless updates and a clean exit. |
 
@@ -52,6 +53,12 @@ using progress_fn = std::function<void(std::string_view step, f32 fraction)>;
 Called before each step with its name and the fraction of steps completed so far, and with &quot;done&quot; after the last. The call comes from inside <code>export_pipeline::run()</code>, <code>begin()</code> or <code>export_run::advance()</code>: the callback must not call into the run it reports on, nor destroy it.
 
 ## Forward Declarations
+
+### `export_review::destination` {#symbol-export-review-destination}
+
+```cpp
+struct destination;
+```
 
 ### `export_run::state` {#symbol-export-run-state}
 

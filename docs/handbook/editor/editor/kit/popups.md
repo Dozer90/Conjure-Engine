@@ -250,6 +250,24 @@ class layout_host;
 
 <p>A popup constant (the values above, given at 100 %) in pixels at the tokens&#x27; scale, rounded to whole pixels.</p>
 
+#### `kit::prompt_facts` {#function-kit-prompt-facts}
+
+<div class="function-declaration" id="function-kit-prompt-facts-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> prompt_facts(std::initializer_list&lt;<a href="popups/kit-prompt-fact.html">prompt_fact</a>&gt; values);</code></pre></div>
+
+<p>A sunken group of facts, wrapping long paths inside the prompt.</p>
+
+#### `kit::prompt_form_row` {#function-kit-prompt-form-row}
+
+<div class="function-declaration" id="function-kit-prompt-form-row-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> prompt_form_row(std::string_view name, <span class="k">bool</span> first);</code></pre></div>
+
+<p>Starts a labelled prompt row. Only the first row keeps the normal gap above it.</p>
+
+#### `kit::prompt_heading` {#function-kit-prompt-heading}
+
+<div class="function-declaration" id="function-kit-prompt-heading-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> prompt_heading(std::string_view key, std::string_view text);</code></pre></div>
+
+<p>A heading inside a prompt-style panel, drawn the same way as a modal headline.</p>
+
 #### `kit::prompt_size` {#function-kit-prompt-size}
 
 <div class="function-declaration" id="function-kit-prompt-size-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string prompt_size(<a href="../../../engine/core/types.html#symbol-u64">u64</a> bytes);</code></pre></div>

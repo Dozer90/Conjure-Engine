@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/panels/export_dialog.h` |
 | C++ guides | [The editor](../../guides/index.md), [The workspace UI](../../guides/workspace-ui.md) |
 
-<p>The export dialog: the output directory, the <code>project.export</code> command and the progress events it emits. An export is always a Distribution export, so there is no configuration to choose. Each dialog owns its export&#x27;s state; the event client and response sink it registers are released when the export completes or the dialog is destroyed, whichever comes first. It is drawn with the widget kit alone: the directory field, the Export button, Cancel and a progress bar while an export runs, and the status line. An export that a client of the AI protocol started is shown the same way. A folder that holds an exported game is replaced only after a question: the command refuses it first and names it, and Replace sends the command again with &quot;overwrite&quot;.</p>
+<p>The export dialog: the output directory, the <code>project.export</code> command and the progress events it emits. An export is always a Distribution export, so there is no configuration to choose. Each dialog owns its export&#x27;s state; the event client and response sink it registers are released when the export completes or the dialog is destroyed, whichever comes first. It is drawn with the widget kit alone. The form becomes the running export&#x27;s destination, progress and Cancel action in place. An export that a client of the AI protocol started is shown the same way. A folder that holds an exported game is replaced only after a question: the command refuses it first and names it, and Replace sends the command again with &quot;overwrite&quot;.</p>
 
 
 

@@ -77,6 +77,7 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">mLayoutFile</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Layout<wbr>Loaded</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Layout<wbr>Reset<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLayouts</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-workspace.html">layout_<wbr>menu_<wbr>state</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Layout<wbr>Save<wbr>Failed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Lists<wbr>Focused</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Lists<wbr>Question</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -535,6 +536,10 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-can-reveal-game-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> can_reveal_game();</code></pre></div>
 
+#### `capture_layout` {#function-capture-layout}
+
+<div class="function-declaration" id="function-capture-layout-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../editor-workspace.html">layout_snapshot</a> capture_layout();</code></pre></div>
+
 #### `close_others` {#function-close-others}
 
 <div class="function-declaration" id="function-close-others-1"><pre><code><span class="k">void</span> close_others(
@@ -605,6 +610,10 @@ class CONJURE_API editor_workspace
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 <p>The dialog of an action that waits for the imports the start put off, with its Cancel.</p>
+
+#### `draw_layout_dialog` {#function-draw-layout-dialog}
+
+<div class="function-declaration" id="function-draw-layout-dialog-1"><pre><code><span class="k">void</span> draw_layout_dialog();</code></pre></div>
 
 #### `draw_locate_dialog` {#function-draw-locate-dialog}
 
@@ -883,6 +892,10 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-undo-from-workspace-1"><pre><code><span class="k">void</span> undo_from_workspace(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `use_layout` {#function-use-layout}
+
+<div class="function-declaration" id="function-use-layout-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> use_layout();</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

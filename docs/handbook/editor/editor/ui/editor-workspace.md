@@ -100,6 +100,18 @@ An answer to the unsaved-changes prompt.
 
 ## Forward Declarations
 
+### `ui::layout_menu_state` {#symbol-ui-layout-menu-state}
+
+```cpp
+struct layout_menu_state;
+```
+
+### `ui::layout_snapshot` {#symbol-ui-layout-snapshot}
+
+```cpp
+struct layout_snapshot;
+```
+
 ### `ui::support::folder_picker` {#symbol-ui-support-folder-picker}
 
 ```cpp

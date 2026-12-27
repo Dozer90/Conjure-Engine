@@ -48,23 +48,35 @@ class CONJURE_API export_dialog final : public editor_panel
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">BACKEND_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"graphics"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">CANCEL_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"cancel_export"</span></code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">DIRECTORY_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"directory"</span></code></td><td>The kit keys of the directory field (its id is <code>kit::field_id</code> of it), of the Export button and of Cancel, which stands beside it while an export runs.</td></tr>
+<tr><td>public</td><td><code class="signature">CHECK_<wbr>DIALOG_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"keep_export"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">DIRECTORY_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"directory"</span></code></td><td>The form fields and actions. Only Cancel remains while an export runs.</td></tr>
 <tr><td>public</td><td><code class="signature">EXPORT_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"export"</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Append<wbr>Timecode</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mBackend</code></td><td><code class="signature">std::optional&lt;<a href="../../../../../engine/core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mContext</code></td><td><code class="signature"><a href="../../../editor-context/editor-context.html">editor_context</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mDirectory</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mDirectory</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">"exported/"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFailed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFollows</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mName</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mProgress</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRefused</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">m<wbr>Replace<wbr>Directory</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Replace<wbr>Folder</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mReview</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../../../../../engine/engine/export/export-review.html">engine::<wbr>export_<wbr>review</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRunning</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mState</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../export-dialog.html">export_<wbr>state</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStatus</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mStopping</code></td><td><code class="signature">std::weak_ptr&lt;<span class="k">bool</span>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSubmitted</code></td><td><code class="signature"><a href="../../../../../engine/core/json/document/json-document.html">core::json::document</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWaiting</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mWarned</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWarnings</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">NAME_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"name"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">REPLACE_<wbr>DIALOG_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"replace_export"</span></code></td><td>The kit key of the question whether an exported game may be replaced.</td></tr>
+<tr><td>public</td><td><code class="signature">STARTUP_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"check_startup"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">STOP_<wbr>DIALOG_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"stop_export"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">TIMECODE_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"append_<wbr>timecode"</span></code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -78,13 +90,19 @@ class CONJURE_API export_dialog final : public editor_panel
 
 <p>True while the question is open whether the exported game in the folder may be replaced.</p>
 
+#### `decorate` {#function-decorate}
+
+<div class="function-declaration" id="function-decorate-1"><pre><code><span class="k">void</span> decorate(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell) <span class="k">override</span>;</code></pre></div>
+
 #### `draw_contents` {#function-draw-contents}
 
 <div class="function-declaration" id="function-draw-contents-1"><pre><code><span class="k">void</span> draw_contents(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell) <span class="k">override</span>;</code></pre></div>
 
-<p>The directory field (<code>DIRECTORY_KEY</code>) and Export (<code>EXPORT_KEY</code>), both disabled while an export runs, then Cancel (<code>CANCEL_KEY</code>), the progress and what the export does or, in the warning colour, waits for, and under that, in the error colour, that the person&#x27;s own export did not start because of it; after it the status of the last one with each of its warnings under it (in the warning colour); without a project, a hint alone. While <code><a href="#function-asks-to-replace-1">asks_to_replace</a>()</code>, the question over it all: Replace exports again and replaces the game, Cancel and Escape leave everything as it is. Drawn with the kit alone: nothing without a current kit context.</p>
+<p>Shows the form, the outcome, or a running export&#x27;s destination and progress. Only the initiating window asks whether to keep an export that failed its startup check.</p>
 
 #### `failed` {#function-failed}
 
@@ -126,9 +144,24 @@ class CONJURE_API export_dialog final : public editor_panel
 <div class="function-declaration" id="function-draw-buttons-1"><pre><code><span class="k">void</span> draw_buttons(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
+#### `draw_check_question` {#function-draw-check-question}
+
+<div class="function-declaration" id="function-draw-check-question-1"><pre><code><span class="k">void</span> draw_check_question(
+    <span class="k">bool</span> replaces);</code></pre></div>
+
+#### `draw_form` {#function-draw-form}
+
+<div class="function-declaration" id="function-draw-form-1"><pre><code><span class="k">void</span> draw_form(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
 #### `draw_replace_question` {#function-draw-replace-question}
 
 <div class="function-declaration" id="function-draw-replace-question-1"><pre><code><span class="k">void</span> draw_replace_question(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `draw_stop_question` {#function-draw-stop-question}
+
+<div class="function-declaration" id="function-draw-stop-question-1"><pre><code><span class="k">void</span> draw_stop_question(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 #### `end_export` {#function-end-export}
@@ -150,7 +183,6 @@ class CONJURE_API export_dialog final : public editor_panel
 
 <div class="function-declaration" id="function-send-export-1"><pre><code><span class="k">void</span> send_export(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
-    <span class="k">const</span> std::string &amp;directory,
     <span class="k">bool</span> replaces);</code></pre></div>
 
 #### `show_export` {#function-show-export}

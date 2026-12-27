@@ -29,6 +29,12 @@ kind: header
 class toolbar_strip;
 ```
 
+### `ui::layout_menu_state` {#symbol-ui-layout-menu-state}
+
+```cpp
+struct layout_menu_state;
+```
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
