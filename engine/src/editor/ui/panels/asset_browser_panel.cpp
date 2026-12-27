@@ -338,7 +338,7 @@ namespace conjure::editor::ui {
         struct source {
             std::string path = "";
             std::string id = "";
-            bool folder = false;
+            std::string key = "";     // the selected record's uuid or a folder's full path
         };
 
         enum class phase : u8 {
@@ -352,7 +352,8 @@ namespace conjure::editor::ui {
         std::set<std::string, std::less<>> picked = {};
         std::string anchor = "";
         std::vector<source> cut = {};
-        std::set<std::string, std::less<>> cutPaths = {};
+        std::set<std::string, std::less<>> cutKeys = {};
+        std::vector<std::pair<std::string, std::string>> expectedFiles = {};     // path and uuid at Cut or drag
         core::event_subscription folderMoves = {};
         std::vector<source> dragged = {};
         std::string dragKey = "";
@@ -373,13 +374,13 @@ namespace conjure::editor::ui {
         std::filesystem::path project = {};
         const assets::asset_database *database = nullptr;
 
-        [[nodiscard]] bool is_cut(std::string_view path) const {
-            return cutPaths.contains(path);
+        [[nodiscard]] bool is_cut(std::string_view key) const {
+            return cutKeys.contains(key);
         }
 
         void clear_cut() {
             cut.clear();
-            cutPaths.clear();
+            cutKeys.clear();
         }
 
         [[nodiscard]] bool can_delete() {
@@ -396,72 +397,71 @@ namespace conjure::editor::ui {
                 anchor.clear();
                 return;
             }
-            const auto &path = rows[row].path;
+            const auto &key = rows[row].selection_key();
             if (mode == kit::select_mode::REPLACE || mode == kit::select_mode::RANGE) {
                 picked.clear();
             }
             if (mode == kit::select_mode::RANGE || mode == kit::select_mode::RANGE_ADD) {
-                const auto found = std::ranges::find(rows, anchor, &asset_row::path);
+                const auto found = std::ranges::find(rows, anchor, &asset_row::selection_key);
                 if (found != rows.end()) {
                     const auto first = static_cast<usize>(found - rows.begin());
                     for (usize i = std::min(first, row); i <= std::max(first, row); ++i) {
-                        picked.insert(rows[i].path);
+                        picked.insert(rows[i].selection_key());
                     }
                     return;
                 }
             }
-            anchor = path;
-            if (mode != kit::select_mode::TOGGLE || picked.erase(path) == 0) {
-                picked.insert(path);
+            anchor = key;
+            if (mode != kit::select_mode::TOGGLE || picked.erase(key) == 0) {
+                picked.insert(key);
             }
         }
 
-        [[nodiscard]] core::result<source> remember(editor_context &context, const std::string &path, bool folder) {
+        [[nodiscard]] std::optional<source> remember(editor_context &context, const std::string &key) {
+            const bool folder = key.starts_with(ASSET_PATH_SCHEME);
+            std::string path = key;
+            if (!folder) {
+                const auto uuid = core::uuid::parse(key);
+                const auto current = uuid ? database->asset_path_of(*uuid) : std::nullopt;
+                if (!current || !current->starts_with(ASSET_PATH_SCHEME) || database->find_by_path(*current) != uuid) {
+                    problem = "This asset has changed. Select it again.";
+                    return std::nullopt;
+                }
+                path = *current;
+            }
             const auto relative = path.substr(ASSET_PATH_SCHEME.size());
             const auto &root = context.project()->assets_directory();
-            CONJURE_TRY_ASSIGN(auto id, moving::identity(root / moving::native(relative), folder));
-            return source{path, std::move(id), folder};
+            auto id = moving::identity(root / moving::native(relative), folder);
+            if (!id.has_value()) {
+                problem = id.get_error().message();
+                return std::nullopt;
+            }
+            return source{std::move(path), std::move(id).value(), key};
         }
 
-        [[nodiscard]] std::vector<source> capture(
-          editor_context &context,
-          const std::string &path,
-          bool folder
-        ) {
+        [[nodiscard]] std::vector<source> capture(editor_context &context, const std::string &key) {
             std::vector<source> items = {};
-            const auto add = [&](const std::string &name, bool directory) {
-                auto value = remember(context, name, directory);
-                if (!value.has_value()) {
-                    problem = value.get_error().message();
-                    return false;
-                }
-                items.push_back(std::move(value).value());
-                return true;
-            };
-            if (picked.contains(path)) {
-                for (const auto &name : picked) {
-                    if (!add(name, !context.asset_database()->find_by_path(name).has_value())) {
+            if (picked.contains(key)) {
+                for (const auto &selected : picked) {
+                    auto value = remember(context, selected);
+                    if (!value) {
                         return {};
                     }
+                    items.push_back(std::move(*value));
                 }
-            } else if (!add(path, folder)) {
-                return {};
+            } else if (auto value = remember(context, key)) {
+                items.push_back(std::move(*value));
             }
             return items;
         }
 
-        void begin_rename(editor_context &context, const std::string &path, bool folder, bool inTree) {
-            if (path == ASSET_PATH_SCHEME || context.project() == nullptr) {
+        void begin_rename(editor_context &context, const std::string &key, bool inTree) {
+            rename = remember(context, key);
+            if (!rename) {
                 return;
             }
-            auto value = remember(context, path, folder);
-            if (!value.has_value()) {
-                problem = value.get_error().message();
-                return;
-            }
-            rename = std::move(value).value();
-            const auto name = core::vfs::path_utils::filename(path);
-            buffer = folder ? std::string(name) : moving::stem(*context.asset_database(), name);
+            const auto name = core::vfs::path_utils::filename(rename->path);
+            buffer = key == rename->path ? std::string(name) : moving::stem(*context.asset_database(), name);
             ending = name.substr(buffer.size());
             tree = inTree;
             start = true;
@@ -475,11 +475,15 @@ namespace conjure::editor::ui {
             if (!folder.ends_with('/')) {
                 folder += '/';
             }
+            expectedFiles.clear();
             auto moves = core::json::document::array();
             for (const auto &item : items) {
                 const auto name = newName.empty() ? core::vfs::path_utils::filename(item.path) : newName;
                 const auto destination = folder + std::string(name);
                 if (item.path != destination) {
+                    if (item.key != item.path) {
+                        expectedFiles.emplace_back(item.path, item.key);
+                    }
                     moves.push_back(core::json::object({
                         {"from", item.path}, {"to", destination}, {"identity", item.id}
                     }));
@@ -511,7 +515,7 @@ namespace conjure::editor::ui {
         }
 
         [[nodiscard]] bool editing(const asset_row &row) const {
-            return rename && !tree && rename->path == row.path;
+            return rename && !tree && rename->key == row.selection_key();
         }
 
         void field(const kit::rect &area) {
@@ -520,7 +524,7 @@ namespace conjure::editor::ui {
             finish_rename(kit::text_field("asset_stem", buffer, props, area));
         }
 
-        void actions(editor_context &context, const std::string &path, bool folder, bool inTree, bool menu) {
+        void actions(editor_context &context, const std::string &itemKey, bool inTree, bool menu) {
             if (context.project() == nullptr || step != phase::IDLE) {
                 return;
             }
@@ -529,23 +533,24 @@ namespace conjure::editor::ui {
                 return menu ? kit::menu_item(key, {.label = label, .shortcut = shortcut, .enabled = enabled}) :
                   enabled && hit;
             };
-            const bool root = path == ASSET_PATH_SCHEME;
+            const bool root = itemKey == ASSET_PATH_SCHEME;
             if (!root && action("move_rename", "Rename", "F2", renameKey)) {
-                begin_rename(context, path, folder, inTree);
+                begin_rename(context, itemKey, inTree);
             }
             if (!root && action("move_cut", "Cut", "Ctrl+X", cutKey)) {
-                auto items = capture(context, path, folder);
+                auto items = capture(context, itemKey);
                 if (!items.empty()) {
                     clear_cut();
                     cut = std::move(items);
                     for (const auto &item : cut) {
-                        cutPaths.insert(item.path);
+                        cutKeys.insert(item.key);
                     }
                     problem.clear();
                 }
             }
-            if (folder && !cut.empty() && action("move_paste", "Paste", "Ctrl+V", pasteKey)) {
-                queue(cut, path, true);
+            if (itemKey.starts_with(ASSET_PATH_SCHEME) && !cut.empty() &&
+                action("move_paste", "Paste", "Ctrl+V", pasteKey)) {
+                queue(cut, itemKey, true);
                 pasteKey = false;
             }
         }
@@ -568,13 +573,9 @@ namespace conjure::editor::ui {
             if (dragKey != *payload) {
                 dragKey = *payload;
                 dragged.clear();
-                if (payload->starts_with(ASSET_PATH_SCHEME)) {
-                    dragged = capture(context, dragKey, true);
-                } else {
-                    const auto row = std::ranges::find(panel.mRows, dragKey, &asset_row::uuid);
-                    if (row != panel.mRows.end()) {
-                        dragged = capture(context, row->path, row->folder);
-                    }
+                if (payload->starts_with(ASSET_PATH_SCHEME) ||
+                    std::ranges::find(panel.mRows, dragKey, &asset_row::uuid) != panel.mRows.end()) {
+                    dragged = capture(context, dragKey);
                 }
             }
             if (dragged.empty() || std::ranges::find(dragged, path, &source::path) != dragged.end()) {
@@ -667,6 +668,14 @@ namespace conjure::editor::ui {
                 support::hint_line(std::format("Checking {} {}…", count, count == 1 ? "item" : "items"));
                 step = phase::PREVIEW;
             } else if (step == phase::PREVIEW) {
+                // Paste or a delayed drop must not take another record that now owns the same file.
+                for (const auto &[path, key] : expectedFiles) {
+                    if (database->find_by_path(path) != core::uuid::parse(key)) {
+                        step = phase::IDLE;
+                        problem = std::format("{} has changed. Select it again.", path);
+                        return;
+                    }
+                }
                 auto result = support::run_command(context, "asset.move", request);
                 if (!result.has_value()) {
                     step = phase::IDLE;
@@ -1073,7 +1082,7 @@ namespace conjure::editor::ui {
         if (keys && (mMove->cutKey || mMove->renameKey)) {
             const auto selected = std::ranges::find(mRows, mSelectedKey, &asset_row::key);
             if (selected != mRows.end()) {
-                mMove->actions(context, selected->path, selected->folder, false, false);
+                mMove->actions(context, selected->selection_key(), false, false);
             }
         }
     }
@@ -1327,8 +1336,15 @@ namespace conjure::editor::ui {
                     there.insert(folder.path);
                 }
             }
-            const auto vanished = [&](std::string_view path) {
-                return !path.starts_with(ASSET_PATH_SCHEME) || !there.contains(path.substr(ASSET_PATH_SCHEME.size()));
+            std::unordered_set<std::string_view> recordsShown = {};
+            for (const auto &row : mRows) {
+                if (!row.folder) {
+                    recordsShown.insert(row.uuid);
+                }
+            }
+            const auto vanished = [&](std::string_view key) {
+                return key.starts_with(ASSET_PATH_SCHEME) ? !there.contains(key.substr(ASSET_PATH_SCHEME.size())) :
+                  !recordsShown.contains(key);
             };
             std::erase_if(mMove->picked, vanished);
             if (vanished(mMove->anchor)) {
@@ -1338,8 +1354,8 @@ namespace conjure::editor::ui {
         if (mMove->rename && !mMove->tree) {
             const auto &item = *mMove->rename;
             const auto relative = std::string_view(item.path).substr(ASSET_PATH_SCHEME.size());
-            if ((!item.folder && !there.contains(relative)) ||
-                std::ranges::find(mRows, item.path, &asset_row::path) == mRows.end()) {
+            const auto row = std::ranges::find(mRows, item.key, &asset_row::selection_key);
+            if (row == mRows.end() || row->path != item.path || (!row->folder && !there.contains(relative))) {
                 mMove->rename.reset();
             }
         }
@@ -1369,9 +1385,9 @@ namespace conjure::editor::ui {
         mTreeSelection.reset();
         mMove->choose(mRows, index, mode);
         const asset_row *chosen = index < mRows.size() ? &mRows[index] : nullptr;
-        if (chosen != nullptr && !mMove->picked.contains(chosen->path)) {
+        if (chosen != nullptr && !mMove->picked.contains(chosen->selection_key())) {
             const auto other = std::ranges::find_if(mRows, [this](const asset_row &entry) {
-                return mMove->picked.contains(entry.path);
+                return mMove->picked.contains(entry.selection_key());
             });
             chosen = other == mRows.end() ? nullptr : &*other;
         }
@@ -1655,11 +1671,11 @@ namespace conjure::editor::ui {
                 return;
             }
             const auto path = std::string(ASSET_PATH_SCHEME) + mTreeMenuPath;
-            mMove->actions(context, path, true, true, true);
+            mMove->actions(context, path, true, true);
             draw_folder_delete(context, path);
         } else if (keys && (mMove->renameKey || mMove->cutKey || mMove->pasteKey) &&
                    mTreeSelection && visible(*mTreeSelection)) {
-            mMove->actions(context, std::string(ASSET_PATH_SCHEME) + *mTreeSelection, true, true, false);
+            mMove->actions(context, std::string(ASSET_PATH_SCHEME) + *mTreeSelection, true, false);
         } else if (keys && deletePressed && mMove->can_delete() && mTreeSelection && visible(*mTreeSelection)) {
             request_folder_delete(context, std::string(ASSET_PATH_SCHEME) + *mTreeSelection);
         }
@@ -1732,8 +1748,8 @@ namespace conjure::editor::ui {
             for (usize index = table.first(); index < table.last(); ++index) {
                 const asset_row &entry = mRows[index];
                 const kit::table_row_props rowProps = {
-                  .selected = is_selected(entry) || mMove->picked.contains(entry.path),
-                  .payload = entry.folder ? entry.path : entry.uuid,
+                  .selected = is_selected(entry) || mMove->picked.contains(entry.selection_key()),
+                  .payload = entry.selection_key(),
                   .dragLabel = entry.name,
                   .key = entry.key,
                 };
@@ -1769,7 +1785,7 @@ namespace conjure::editor::ui {
                 const clip_kind_shown kind = kind_of(context, entry);
                 row.text(1, kind == clip_kind_shown::UNKNOWN ? std::string_view(entry.type) : title_of_kind(kind));
                 const kit::colour_token status = entry.problem ? kit::colour_token::WARNING : kit::colour_token::MUTED;
-                row.text(2, mMove->is_cut(entry.path) ? "Cut" : std::string_view(entry.status),
+                row.text(2, mMove->is_cut(entry.selection_key()) ? "Cut" : std::string_view(entry.status),
                   kit::type_role::BODY, status);
                 ++mRowsDrawn;
             }
@@ -1814,7 +1830,7 @@ namespace conjure::editor::ui {
                     // What is wrong, or still to come, leads the tooltip: the list says it in its Status column.
                     const bool isNoted = entry.problem || entry.waiting;
                     const bool editing = mMove->editing(entry);
-                    const bool cut = mMove->is_cut(entry.path);
+                    const bool cut = mMove->is_cut(entry.selection_key());
                     const std::string noted = isNoted ? std::format("{}: {}", entry.status, entry.hint) :
                       (cut ? "Cut\n" + entry.hint : std::string());
                     grid.tile(index, {
@@ -1823,13 +1839,13 @@ namespace conjure::editor::ui {
                       .note = notes ? asset_tile_folder(entry.name) : std::string_view(),
                       .icon = kind_of(context, entry) == clip_kind_shown::MUSIC ? MUSIC_TILE_ICON : entry.tileIcon,
                       .hint = isNoted || cut ? noted : entry.hint,
-                      .payload = entry.folder ? entry.path : entry.uuid,
+                      .payload = entry.selection_key(),
                       .thumbnail = entry.picture.is_null() ? 0 :
                         mPictures->show(context, entry.picture, entry.payloadHash),
                       .key = entry.key,
                       .band = entry.tileBand,
                       .mark = entry.problem ? PROBLEM_ICON : std::string_view(),
-                      .selected = is_selected(entry) || mMove->picked.contains(entry.path),
+                      .selected = is_selected(entry) || mMove->picked.contains(entry.selection_key()),
                       .dimmed = isNoted || cut,
                       .editing = editing,
                     });
@@ -1855,11 +1871,11 @@ namespace conjure::editor::ui {
         if (events.context.has_value() && *events.context < mRows.size()) {
             // The menu acts on its tile, which it selects.
             const asset_row &entry = mRows[*events.context];
-            if (!mMove->picked.contains(entry.path)) {
+            if (!mMove->picked.contains(entry.selection_key())) {
                 mMove->choose(mRows, *events.context, kit::select_mode::REPLACE);
             }
             select(&entry);
-            mMenuTarget = entry.folder ? entry.path : entry.uuid;
+            mMenuTarget = entry.selection_key();
             mTileMenuAt = events.contextAt;
             kit::open_popup(TILE_MENU_KEY);
         }
@@ -1876,7 +1892,7 @@ namespace conjure::editor::ui {
             return;
         }
         const auto row = std::find_if(mRows.begin(), mRows.end(), [this](const asset_row &entry) {
-            return (entry.folder ? entry.path : entry.uuid) == mMenuTarget;
+            return entry.selection_key() == mMenuTarget;
         });
         if (row == mRows.end()) {
             kit::close_current_popup();
@@ -1935,7 +1951,7 @@ namespace conjure::editor::ui {
         }
         // The popup belongs to the asset, and stays where it opened. Rows that come or go above it (a folder made
         // meanwhile) put another asset beside it: the menu closes, rather than look like that one's.
-        const auto &target = row.folder ? row.path : row.uuid;
+        const auto &target = row.selection_key();
         if (mMenuTarget == target && mMenuRow != index) {
             kit::close_current_popup();
             return;
@@ -1943,7 +1959,7 @@ namespace conjure::editor::ui {
         mMenuTarget = target;
         mMenuRow = index;
         mMenuDrawn = true;
-        if (!mMove->picked.contains(row.path)) {
+        if (!mMove->picked.contains(row.selection_key())) {
             mMove->choose(mRows, index, kit::select_mode::REPLACE);
         }
         // The menu acts on its row, which it selects.
@@ -1957,7 +1973,7 @@ namespace conjure::editor::ui {
     }
 
     void asset_browser_panel::draw_menu_items(editor_context &context, const asset_row &row) {
-        mMove->actions(context, row.path, row.folder, false, true);
+        mMove->actions(context, row.selection_key(), false, true);
         if (row.folder) {
             draw_folder_delete(context, row.path);
             return;

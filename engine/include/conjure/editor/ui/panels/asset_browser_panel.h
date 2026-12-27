@@ -206,6 +206,11 @@ namespace conjure::editor::ui {
                 bool empty = false;                     // a folder with no asset in it or below it
                 bool problem = false;                   // its status is one to act on (a missing source)
                 bool waiting = false;                   // the start put its import off and it has not had its turn
+
+                // Two missing sources can have the same path. Only folders use a path as their identity.
+                [[nodiscard]] const std::string &selection_key() const noexcept {
+                    return folder ? path : uuid;
+                }
             };
 
             /// <summary>
