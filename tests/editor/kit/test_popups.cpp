@@ -2034,6 +2034,31 @@ TEST_SUITE("editor/kit/popups") {
         }
     }
 
+    TEST_CASE("modal_dialog - only the subject of a question uses the strong ink") {
+        kit_test::kit_test_frame frame;
+        const std::string_view question = "Save your changes to Untitled?";
+        const std::function<void()> body = [&] {
+            if (button("open", {.label = "Open"}, rect::at(math::vec2(20, 20), math::vec2(100, 26)))) {
+                open_popup("save");
+            }
+            modal_dialog prompt("save");
+            if (prompt.open()) {
+                prompt.message(question, {question.find("Untitled"), 8});
+                (void) prompt.buttons({.confirm = "Save", .cancel = "Cancel"});
+            }
+        };
+        open_dialog(frame, body);
+        const auto &line = CONJURE_REQUIRE_NOT_NULL(label_with(frame, question));
+        const auto &window = CONJURE_REQUIRE_NOT_NULL(popup_window(kit_id("save")));
+        const auto &tokens = frame.kit().tokens();
+        const auto &metrics = frame.kit().metrics();
+        const f32 offset = metrics.measure(type_role::TITLE, "Save your changes to ").x;
+        const auto prefix = rect::at(line.bounds.min, {offset - 3.0f, line.bounds.height()});
+        CHECK(vertices_in(*window.DrawList, tokens.colour(colour_token::BODY_TEXT), prefix) > 0);
+        CHECK(vertices_in(*window.DrawList, tokens.colour(colour_token::STRONG), prefix) == 0);
+        CHECK(vertices_in(*window.DrawList, tokens.colour(colour_token::STRONG), line.bounds) > 0);
+    }
+
     TEST_CASE("prompt_size - binary steps with decimal labels trim only a trailing zero") {
         constexpr u64 MB = 1024 * 1024;
         constexpr u64 GB = 1024 * MB;

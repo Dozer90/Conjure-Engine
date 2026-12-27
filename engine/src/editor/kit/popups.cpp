@@ -2227,7 +2227,7 @@ namespace conjure::editor::kit {
           std::string_view key,
           std::string_view text,
           type_role role,
-          prompt_span folder,
+          prompt_span span,
           prompt_sign sign,
           bool supporting = false
         ) {
@@ -2240,16 +2240,17 @@ namespace conjure::editor::kit {
             const f32 pad = popup_px(4.0f, tokens);
             const f32 indent = sign == prompt_sign::NONE ? 0.0f : popup_px(28.0f, tokens);
             const f32 width = std::max(1.0f, available_width() - indent);
-            const usize pos = std::min(folder.start, text.size());
-            const usize limit = pos + std::min(folder.length, text.size() - pos);
-            const f32 reserve = pos == limit ? 0.0f : icon + 3.0f * pad;
+            const bool subject = role == type_role::TITLE && span.length != 0;
+            const usize pos = std::min(span.start, text.size());
+            const usize limit = pos + std::min(span.length, text.size() - pos);
+            const f32 reserve = subject || pos == limit ? 0.0f : icon + 3.0f * pad;
             const f32 wrap = std::max(1.0f, (width - reserve) / scale);
             usize count = 0;
             detail::for_each_wrapped_line(text, wrap, metrics, role, [&](std::string_view) { ++count; });
             const math::vec2 size(width + indent, height * static_cast<f32>(count));
             const auto kind = heading ? widget_kind::DIALOG : widget_kind::LABEL;
             widget_scope scope(key, size, detail::frame_options(kind));
-            const colour_token ink = supporting ? colour_token::BODY_TEXT : colour_token::STRONG;
+            const colour_token ink = supporting || subject ? colour_token::BODY_TEXT : colour_token::STRONG;
             scope.describe(colour_token::CLEAR, colour_token::CLEAR, ink, role);
             kit.record().append_text(scope.record_index(), text);
             if (!scope.visible() || scope.paint().draw_list() == nullptr) {
@@ -2272,18 +2273,21 @@ namespace conjure::editor::kit {
                     const auto name = line.substr(prefix.size(), last - first);
                     prompt_text(paint, role, at, ink, prefix, scale);
                     math::vec2 part(at.x + metrics.measure(role, prefix).x * scale, at.y);
-                    if (!marked) {
+                    if (!subject && !marked) {
                         part.x += pad;
                         paint.icon("asset.folder", part, icon, colour_token::STRONG);
                         part.x += icon + pad;
                         marked = true;
                     }
-                    prompt_text(paint, role, part, colour_token::STRONG, name, scale);
-                    const f32 end = part.x + metrics.measure(role, name).x * scale;
-                    const f32 base = part.y + height;
-                    paint.line({part.x, base}, {end, base}, colour_token::STRONG);
+                    const type_role nameRole = subject ? type_role::HEADING : role;
+                    prompt_text(paint, nameRole, part, colour_token::STRONG, name, scale);
+                    const f32 end = part.x + metrics.measure(nameRole, name).x * scale;
+                    if (!subject) {
+                        const f32 base = part.y + height;
+                        paint.line({part.x, base}, {end, base}, colour_token::STRONG);
+                    }
                     const auto suffix = line.substr(prefix.size() + name.size());
-                    prompt_text(paint, role, {end + pad, at.y}, ink, suffix, scale);
+                    prompt_text(paint, role, {subject ? end : end + pad, at.y}, ink, suffix, scale);
                 } else {
                     prompt_text(paint, role, at, ink, line, scale);
                 }
@@ -2324,8 +2328,8 @@ namespace conjure::editor::kit {
         }
     }
 
-    void modal_dialog::message(std::string_view text) {
-        prompt_line(*mKit, mPromptKey, text, type_role::TITLE, {}, prompt_sign::NONE);
+    void modal_dialog::message(std::string_view text, prompt_span subject) {
+        prompt_line(*mKit, mPromptKey, text, type_role::TITLE, subject, prompt_sign::NONE);
     }
 
     void modal_dialog::facts(std::initializer_list<prompt_fact> values) {
@@ -2395,6 +2399,46 @@ namespace conjure::editor::kit {
                 y += row;
             }
         });
+    }
+
+    void modal_dialog::fact_table(std::initializer_list<prompt_fact> values) {
+        const auto &metrics = mKit->metrics();
+        const auto &tokens = mKit->tokens();
+        const f32 width = std::max(1.0f, available_width());
+        const f32 pad = popup_px(8.0f, tokens);
+        const f32 row = popup_px(18.0f, tokens);
+        f32 column = 0.0f;
+        for (const auto &fact : values) {
+            column = std::max(column, metrics.measure(type_role::BODY, fact.label).x + 2 * pad);
+        }
+        const f32 room = std::max(1.0f, width - 2 * pad - column);
+        const auto rows = [&](const prompt_fact &fact) {
+            usize count = 0;
+            detail::for_each_wrapped_line(fact.value, room, metrics, type_role::BODY, [&](auto) { ++count; });
+            return static_cast<f32>(std::max(usize{1}, count)) * row;
+        };
+        f32 height = 2 * pad;
+        for (const auto &fact : values) {
+            height += rows(fact);
+        }
+        widget_scope frame("facts", math::vec2(width, height), detail::frame_options(widget_kind::CONTAINER));
+        frame.describe(colour_token::SUNKEN, colour_token::CLEAR, colour_token::STRONG, type_role::BODY);
+        frame.paint().fill(frame.bounds(), colour_token::SUNKEN, popup_px(5.0f, tokens));
+        const layout_guard guard;
+        math::vec2 at = frame.bounds().min + math::vec2(pad, pad);
+        for (const auto &fact : values) {
+            const rect area = rect::at(at, {column + room, rows(fact)});
+            widget_scope item("fact", area, detail::frame_options(widget_kind::CONTAINER));
+            item.describe(colour_token::CLEAR, colour_token::CLEAR, colour_token::STRONG, type_role::BODY);
+            const auto paint = item.paint();
+            paint.text(type_role::BODY, at, colour_token::MUTED, fact.label);
+            math::vec2 value(at.x + column, at.y);
+            detail::for_each_wrapped_line(fact.value, room, metrics, type_role::BODY, [&](std::string_view line) {
+                paint.text(type_role::BODY, value, colour_token::STRONG, line);
+                value.y += row;
+            });
+            at.y = area.max.y;
+        }
     }
 
     void modal_dialog::skipped(std::string_view heading, std::span<const prompt_fact> reasons) {

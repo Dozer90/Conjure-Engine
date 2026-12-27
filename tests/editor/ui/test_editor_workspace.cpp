@@ -3829,6 +3829,16 @@ TEST_SUITE("editor/ui/editor_workspace") {
         draw_frame(editor, workspace, scope);
         click_menu(editor, workspace, scope, "Help", "About Conjure...");
         REQUIRE(popup_open(editor, workspace, scope, "about"));
+        // A single inset, with its labelled rows arranged in reading order.
+        const auto blocks = all_recorded("facts", kit::widget_kind::CONTAINER);
+        const auto rows = all_recorded("fact", kit::widget_kind::CONTAINER);
+        REQUIRE(blocks.size() == 1);
+        REQUIRE(rows.size() == 3);
+        CHECK(rows[0]->bounds.min.x == rows[2]->bounds.min.x);
+        CHECK(rows[0]->bounds.min.y >= blocks[0]->bounds.min.y);
+        CHECK(rows[1]->bounds.min.y >= rows[0]->bounds.max.y);
+        CHECK(rows[2]->bounds.min.y >= rows[1]->bounds.max.y);
+        CHECK(rows[2]->bounds.max.y <= blocks[0]->bounds.max.y);
         // The lines the dialog shows, as kit labels in its window.
         const ImGuiWindow *about = dialog_window("about");
         const std::string version = std::format("Conjure {}", engine::engine_release_version_string());

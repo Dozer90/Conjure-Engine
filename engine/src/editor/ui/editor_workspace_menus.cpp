@@ -1714,7 +1714,9 @@ namespace conjure::editor::ui {
                 if (slash != std::string_view::npos) {
                     scene.remove_prefix(slash + 1);
                 }
-                dialog.message(std::format("Save your changes to {}?", scene.empty() ? "Untitled" : scene));
+                const std::string_view subject = scene.empty() ? "Untitled" : scene;
+                constexpr std::string_view PREFIX = "Save your changes to ";
+                dialog.message(std::format("{}{}?", PREFIX, subject), {PREFIX.size(), subject.size()});
                 support::problem_line(mDialogProblem);
                 // resolve_unsaved_prompt ends the dialog (mDialog moves on), which closes the popup below; a failed
                 // save keeps it up with the reason.
@@ -1766,9 +1768,11 @@ namespace conjure::editor::ui {
                 const u16 port = protocol_port(context);
                 const std::string version = std::format("Conjure {}", engine::engine_release_version_string());
                 dialog.headline(version);
-                dialog.facts({{"Build", CONJURE_CONFIGURATION_NAME}});
-                dialog.facts({{"Graphics card", adapter.empty() ? "None" : adapter}});
-                dialog.facts({{"AI port", port != 0 ? std::to_string(port) : "off"}});
+                dialog.fact_table({
+                  {"Build", CONJURE_CONFIGURATION_NAME},
+                  {"Graphics card", adapter.empty() ? "None" : adapter},
+                  {"AI port", port != 0 ? std::to_string(port) : "off"},
+                });
                 close = dialog.buttons({.cancel = "Close"}) != kit::dialog_choice::NONE;
                 break;
             }

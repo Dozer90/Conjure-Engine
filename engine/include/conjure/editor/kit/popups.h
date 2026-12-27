@@ -839,14 +839,19 @@ namespace conjure::editor::kit {
             );
 
             /// <summary>
-            /// A plain question or message without a headline.
+            /// A question or message with an optional subject to emphasise.
             /// </summary>
-            void message(std::string_view text);
+            void message(std::string_view text, prompt_span subject = {});
 
             /// <summary>
             /// Centred values in a sunken strip. Long facts wrap to keep the whole value visible.
             /// </summary>
             void facts(std::initializer_list<prompt_fact> values);
+
+            /// <summary>
+            /// One inset of labelled facts with the values aligned and continuations in the value column.
+            /// </summary>
+            void fact_table(std::initializer_list<prompt_fact> values);
 
             /// <summary>
             /// Show skipped names and reasons together, outside any folded list. The action remains available.
