@@ -288,6 +288,7 @@ namespace conjure::editor::kit {
         std::string_view label = {};
         std::string_view icon = {};             // a submenu row's leading icon (a bar title draws none)
         bool enabled = true;                    // false: drawn disabled, never opens, and closes when it was open
+        bool split = false;                     // submenu only: the name chooses, the arrow opens actions
     };
 
     /// <summary>
@@ -313,6 +314,7 @@ namespace conjure::editor::kit {
             kit_context *mKit = nullptr;
             layout_host *mHost = nullptr;
             bool mOpen = false;
+            bool mChosen = false;
 
         public:
             /// <summary>
@@ -336,6 +338,13 @@ namespace conjure::editor::kit {
             /// </summary>
             [[nodiscard]] bool open() const noexcept {
                 return mOpen;
+            }
+
+            /// <summary>
+            /// True on a split submenu when the name was clicked or activated with Enter. Right opens the actions.
+            /// </summary>
+            [[nodiscard]] bool chosen() const noexcept {
+                return mChosen;
             }
     };
 

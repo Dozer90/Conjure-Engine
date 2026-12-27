@@ -888,6 +888,7 @@ namespace conjure::editor::kit {
             row_mark mark = row_mark::NONE;
             std::optional<bool> expanded = {};
             bool nested = false;
+            std::optional<rect> highlight = {};
         };
 
         /// <summary>One level for a heading's disclosure and another for each child label.</summary>
@@ -914,7 +915,7 @@ namespace conjure::editor::kit {
             const text_metrics &metrics = row.kit().metrics();
             const painter paint = row.paint();
             const rect &bounds = row.bounds();
-            paint.fill(bounds, colours.fill, tokens.px(metric::RADIUS_FIELD));
+            paint.fill(content.highlight.value_or(bounds), colours.fill, tokens.px(metric::RADIUS_FIELD));
             const bool shortcut = !content.shortcut.empty();
             const std::string_view trailing = shortcut ? content.shortcut : content.detail;
             const f32 trailingWidth = popups_text_width(metrics, type_role::CONTROL, trailing);
@@ -1199,10 +1200,29 @@ namespace conjure::editor::kit {
                 content.label = props.label;
                 content.icon = props.icon;
                 content.mark = row_mark::SUBMENU;
-                paint_menu_row(row, content, columns, menuOpen);
-                pressed = row.pressed();
                 hovered = row.mouse_hovered();
+                pressed = row.pressed();
+                if (props.split) {
+                    // One keyboard stop. Enter chooses the name, Right follows the same path as the arrow.
+                    const f32 edge = bounds.max.x - std::min(bounds.height(), bounds.width() * 0.5f);
+                    const bool arrow = hovered && context.IO.MousePos.x >= edge;
+                    rect highlight = bounds;
+                    if (arrow || (menuOpen && !hovered)) {
+                        highlight.min.x = edge;
+                    } else {
+                        highlight.max.x = edge;
+                    }
+                    content.highlight = highlight;
+                    mChosen = pressed && (!arrow || context.NavActivateId == id);
+                    hovered = arrow;
+                    pressed = pressed && !mChosen;
+                }
+                paint_menu_row(row, content, columns, menuOpen);
             }
+        }
+        if (mChosen) {
+            ImGui::CloseCurrentPopup();
+            return;
         }
         hovered = hovered && props.enabled;
 

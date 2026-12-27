@@ -1081,6 +1081,79 @@ TEST_SUITE("editor/kit/popups") {
         CHECK(shown_window(MENU_WINDOW) == nullptr);
     }
 
+    TEST_CASE("menu - a split row uses its name directly and opens actions only from the arrow or Right") {
+        kit_test::kit_test_frame frame;
+        enable_keyboard();
+        bool chosen = false;
+        bool action = false;
+        const std::function<void()> body = [&] {
+            const menu_bar bar;
+            if (!bar.open()) {
+                return;
+            }
+            if (const menu file("File", {.label = "File"}); file.open()) {
+                const menu row("Coding", {.label = "Coding", .split = true});
+                chosen = chosen || row.chosen();
+                if (row.open()) {
+                    action = menu_item("Rename", {.label = "Rename..."}) || action;
+                }
+            }
+        };
+        SUBCASE("name and arrow light separately") {
+            open_file_menu(frame, body);
+            REQUIRE(find(frame, "Coding") != nullptr);
+            const rect bounds = find(frame, "Coding")->bounds;
+            const math::vec2 name(bounds.min.x + 8.0f, bounds.centre().y);
+            const math::vec2 arrow(bounds.max.x - 8.0f, name.y);
+            rect left = bounds;
+            left.max.x = bounds.min.x + 10.0f;
+            rect right = bounds;
+            right.min.x = bounds.max.x - 10.0f;
+            const theme_colour fill = frame.kit().tokens().colour(colour_token::GHOST_HOVERED);
+            frame.set_mouse(name, false);
+            frames(frame, body, 3);
+            const ImGuiWindow *popup = shown_window(MENU_WINDOW);
+            REQUIRE(popup != nullptr);
+            CHECK(vertices_in(*popup->DrawList, fill, left) > 0);
+            CHECK(vertices_in(*popup->DrawList, fill, right) == 0);
+            CHECK(find(frame, "Rename") == nullptr);
+            SUBCASE("click name") {
+                click(frame, name, body);
+                CHECK(chosen);
+                CHECK_FALSE(action);
+                frames(frame, body);
+                CHECK(shown_window(MENU_WINDOW) == nullptr);
+            }
+            SUBCASE("click arrow") {
+                click(frame, arrow, body);
+                frames(frame, body, 2);
+                CHECK_FALSE(chosen);
+                CHECK(vertices_in(*popup->DrawList, fill, left) == 0);
+                CHECK(vertices_in(*popup->DrawList, fill, right) > 0);
+                REQUIRE(find(frame, "Rename") != nullptr);
+                click(frame, centre_of(frame, "Rename"), body);
+                CHECK(action);
+                CHECK_FALSE(chosen);
+            }
+        }
+        SUBCASE("Enter chooses the name and Right reaches the actions") {
+            frames(frame, body, 2);
+            ImGui::ActivateItemByID(title_id("File"));
+            frames(frame, body, 3);
+            REQUIRE(find(frame, "Coding") != nullptr);
+            REQUIRE(ImGui::GetCurrentContext()->NavId == find(frame, "Coding")->id);
+            press(frame, ImGuiKey_RightArrow, body);
+            frames(frame, body);
+            CHECK_FALSE(chosen);
+            REQUIRE(find(frame, "Rename") != nullptr);
+            press(frame, ImGuiKey_LeftArrow, body);
+            frames(frame, body);
+            press(frame, ImGuiKey_Enter, body);
+            CHECK(chosen);
+            CHECK_FALSE(action);
+        }
+    }
+
     TEST_CASE("menu - keyboard: Down moves between items past a disabled one, Right opens a submenu, Left closes it") {
         kit_test::kit_test_frame frame;
         enable_keyboard();
