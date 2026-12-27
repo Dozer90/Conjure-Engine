@@ -648,6 +648,9 @@ namespace {
         }, [&] {
             return location_row(name) != nullptr;
         }));
+        // The rows still move while the popup grows to its new size.
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
         click_dialog_item(editor, workspace, scope, location_row(name)->id);
         CHECK(location_row("assets") == nullptr);
         CHECK(popup_open(editor, workspace, scope, dialog));
@@ -661,11 +664,11 @@ namespace {
       const char *name
     ) {
         open_location(editor, workspace, scope, dialog);
-        // The listing can grow after the first draw. Settle it before pressing the footer.
+        // The listing can grow after the first draw. The footer is drawn once the popup has grown with it.
         REQUIRE(editor_test::step_until([&] {
             draw_frame(editor, workspace, scope);
         }, [&] {
-            return location_row("scenes") != nullptr;
+            return location_row("scenes") != nullptr && find_text(kit::widget_kind::BUTTON, "New Folder") != nullptr;
         }));
         const auto *make = find_text(kit::widget_kind::BUTTON, "New Folder");
         REQUIRE(make != nullptr);
