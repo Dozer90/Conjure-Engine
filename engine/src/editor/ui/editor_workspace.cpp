@@ -427,6 +427,7 @@ namespace conjure::editor::ui {
         draw_import_wait(context);
         draw_script_wait(context);
         draw_recovery(context);
+        draw_prompts();
         // Last, over everything ImGui drew in the tab bars this frame (3.16.8).
         paint_dock_chrome();
         // Then, with this frame decorated, the tabs of the panels hidden in it leave their bars, so the next frame
@@ -713,6 +714,36 @@ namespace conjure::editor::ui {
             return true;
         };
         prompts::recovery_prompt(std::move(request)).draw(KEY);
+    }
+
+    void editor_workspace::show(prompt question) {
+        mPrompts.push_back(std::make_unique<prompt>(std::move(question)));
+    }
+
+    void editor_workspace::draw_prompts() {
+        constexpr std::string_view KEY = "prompt";
+        if (mPrompts.empty()) {
+            return;
+        }
+        const kit::stock_canary_scope canary;
+        if (!std::exchange(mPromptShown, true)) {
+            if (kit::any_popup_open()) {
+                mPromptShown = false;
+                return;
+            }
+            kit::open_popup(KEY);
+        }
+        if (!kit::is_popup_open(KEY)) {
+            // Another popup took its place. It comes back after that one, since nobody has answered it.
+            mPromptShown = false;
+            return;
+        }
+        kit::modal_dialog dialog(KEY);
+        if (dialog.open() && mPrompts.front()->draw(dialog)) {
+            dialog.close();
+            mPrompts.erase(mPrompts.begin());
+            mPromptShown = false;
+        }
     }
 
     void editor_workspace::draw_trust_prompt(editor_context &context) {

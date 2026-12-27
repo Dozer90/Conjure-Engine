@@ -32,6 +32,7 @@
 #include "conjure/scene/scene_serializer.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <ctime>
 #include <format>
@@ -247,9 +248,18 @@ namespace conjure::editor {
             !core::detail::local_time_of(std::chrono::system_clock::to_time_t(instant), local)) {
             return "Unknown";
         }
+        // "02:00pm on December 28th 2026"
+        constexpr std::array<std::string_view, 12> MONTHS = {
+            "January", "February", "March", "April", "May", "June",
+            "July", "August", "September", "October", "November", "December"
+        };
+        const int day = local.tm_mday;
+        const int unit = day / 10 == 1 ? 0 : day % 10;
+        const std::string_view ending = unit == 1 ? "st" : unit == 2 ? "nd" : unit == 3 ? "rd" : "th";
         return std::format(
-          "{:04}-{:02}-{:02} at {:02}:{:02}",
-          local.tm_year + 1900, local.tm_mon + 1, local.tm_mday, local.tm_hour, local.tm_min
+          "{:02}:{:02}{} on {} {}{} {}",
+          (local.tm_hour + 11) % 12 + 1, local.tm_min, local.tm_hour < 12 ? "am" : "pm",
+          MONTHS[static_cast<usize>(local.tm_mon)], day, ending, local.tm_year + 1900
         );
     }
 

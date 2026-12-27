@@ -286,6 +286,8 @@ namespace conjure::editor::ui {
             std::string mTrustPromptError = "";         // why the last "Trust and open" recorded no answer
             std::weak_ptr<const project_rename> mConfirmedRename = {};
             std::vector<std::string> mRecentPaths = {}; // the File menu resolves each folder once per opening
+            std::vector<std::unique_ptr<prompt>> mPrompts = {}; // what show() was given, the one on screen first
+            bool mPromptShown = false;
             std::unique_ptr<prompts::recovery> mRecovery{}; // the recovered scene the prompt tells about
             u64 mRecoveryScene = 0;                     // the scene generation it was opened as
             std::string mRecoveryError = "";
@@ -365,6 +367,12 @@ namespace conjure::editor::ui {
             /// yet.
             /// </summary>
             bool show_panel(std::string_view name);
+
+            /// <summary>
+            /// Asks or tells something once. Prompts come one after another, and each waits until no other popup is
+            /// open. What a button does is up to its action.
+            /// </summary>
+            void show(prompt question);
 
             /// <summary>
             /// Brings a registered panel forward without taking the focus: opens it as open_panel() does, then over
@@ -766,6 +774,7 @@ namespace conjure::editor::ui {
             void draw_tab_menu(editor_context &context);
             void draw_trust_prompt(editor_context &context);
             void draw_recovery(editor_context &context);
+            void draw_prompts();
 
             /// <summary>
             /// The question about a change too large to undo ("Continue without undo?").
