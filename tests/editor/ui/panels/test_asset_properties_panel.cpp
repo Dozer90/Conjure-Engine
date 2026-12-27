@@ -536,6 +536,49 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
         CHECK(view.meta() == guard);
     }
 
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("asset_properties_panel - legacy model collision waits for Apply and Revert discards the edit") {
+        using testing::gltf_builder::gltf_test_builder;
+        properties_view view = {};
+        auto &context = view.editor.context();
+        auto &files = context.filesystem();
+        auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        gltf_test_builder builder = {};
+        builder.add_node({.mesh = builder.add_mesh(gltf_test_builder::cube())});
+        CONJURE_REQUIRE_OK(files.write_text_file("assets://crate.gltf", builder.build_embedded()));
+        (void) view.editor.ok("asset.import", core::json::object({{"source", "crate.gltf"}}));
+        const auto model = database.find_by_path("assets://crate.gltf");
+        REQUIRE(model.has_value());
+        auto original = database.read_meta(*model);
+        CONJURE_REQUIRE_OK(original);
+        (void) original->settings.erase("collision");
+        CONJURE_REQUIRE_OK(database.write_meta(*model, *original));
+        (void) view.editor.ok("asset.reimport", core::json::object({{"asset", "crate.gltf"}}));
+        (void) view.editor.ok("history.clear");
+        view.panel.show(*model, true);
+        view.wait_for("None");
+        CHECK(view.shows("Collision"));
+        view.change("collision", "exact");
+        view.frame();
+        view.activate("revert_import");
+        view.frame();
+        CHECK_FALSE(view.panel.can_undo_waiting(context));
+        CHECK_FALSE(database.find_by_path("assets://crate.gltf#collision/0").has_value());
+        CHECK(context.undo().size() == 0);
+        view.change("collision", "simplified");
+        REQUIRE(view.panel.apply_all(context));
+        const auto applied = database.read_meta(*model);
+        CONJURE_REQUIRE_OK(applied);
+        CHECK(applied->settings.root()["collision"].as_string() == "simplified");
+        CHECK(database.find_by_path("assets://crate.gltf#collision/0").has_value());
+        REQUIRE(context.undo().size() == 1);
+        (void) view.editor.ok("history.undo");
+        const auto restored = database.read_meta(*model);
+        CONJURE_REQUIRE_OK(restored);
+        CHECK_FALSE(restored->settings.root().contains("collision"));
+    }
+#endif
+
     TEST_CASE("asset_properties_panel - model paint is read-only and opens its separate numbered copy") {
         using testing::gltf_builder::gltf_test_builder;
         properties_view view = {};

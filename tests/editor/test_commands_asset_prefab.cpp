@@ -11788,6 +11788,143 @@ TEST_SUITE("editor/commands_asset_prefab") {
         }
     }
 
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("asset.import - a failed collision cook leaves the model and settings unchanged") {
+        using testing::gltf_builder::gltf_test_builder;
+        editor_test::headless_editor editor = {};
+        gltf_test_builder builder = {};
+        auto broken = gltf_test_builder::quad();
+        broken.indices = {0, 0, 0};
+        builder.add_node({.mesh = builder.add_mesh(broken)});
+        write_file(editor.project_directory() / "incoming.gltf", builder.build_embedded());
+        (void) editor.ok("asset.import", tree_import_args());
+        const auto folder = editor.project_directory() / "assets/props";
+        const auto before = read_tree(folder);
+        const auto steps = editor.context().undo().size();
+        const auto failed = editor.send("asset.import", core::json::object({
+          {"source", TREE_MODEL}, {"options", core::json::object({{"collision", "exact"}})}
+        }));
+        CHECK_FALSE(failed.ok);
+        CHECK(read_tree(folder) == before);
+        CHECK(editor.context().undo().size() == steps);
+    }
+
+    TEST_CASE("prefab.create - reject collision ids swapped outside the editor before writing") {
+        using testing::gltf_builder::gltf_test_builder;
+        editor_test::headless_editor editor = {};
+        gltf_test_builder builder = {};
+        builder.add_node({.mesh = builder.add_mesh(gltf_test_builder::cube())});
+        builder.add_node({.mesh = builder.add_mesh(gltf_test_builder::cube(2.0f))});
+        const auto root = editor.project_directory() / "assets";
+        write_file(root / "room.gltf", builder.build_embedded());
+        (void) editor.ok("asset.import", core::json::object({
+          {"source", "room.gltf"}, {"options", core::json::object({{"collision", "exact"}})}
+        }));
+        const auto file = root / "room.gltf.meta";
+        auto meta = assets::parse_asset_meta(editor_test::read_text_file(file));
+        CONJURE_REQUIRE_OK(meta);
+        auto &entries = meta->subAssets;
+        const auto first = std::ranges::find(entries, "collision/0", &assets::sub_asset_entry::subPath);
+        const auto second = std::ranges::find(entries, "collision/1", &assets::sub_asset_entry::subPath);
+        REQUIRE(first != entries.end());
+        REQUIRE(second != entries.end());
+        std::swap(first->id, second->id);
+        write_file(file, assets::serialize_asset_meta(*meta));
+        const auto refused = editor.send("prefab.create", core::json::object({
+          {"asset", "room.gltf"}, {"path", "room"}
+        }));
+        CHECK_FALSE(refused.ok);
+        CHECK(refused.errorMessage.find("sub-asset ids changed") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(root / "room.prefab.json"));
+    }
+
+    TEST_CASE("asset.import - collision alone renews a split prefab once and preserves links through history") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        write_file(editor.project_directory() / "incoming.gltf", rig_model(9));
+        (void) editor.ok("asset.import", core::json::object({
+          {"source", "incoming.gltf"}, {"destination", "models/rig.gltf"}
+        }));
+        const auto ids = model_prefab_ids(editor, {"Rig", "Rig part 2"});
+        const auto file = prefab_file(editor, "models/rig");
+        const auto original = editor_test::read_text_file(file);
+        REQUIRE(original.find("collider") == std::string::npos);
+        const auto apply = [&](std::string_view mode) {
+            (void) editor.ok("asset.import", core::json::object({
+              {"source", "models/rig.gltf"}, {"options", core::json::object({{"collision", mode}})}
+            }));
+        };
+        const auto count = context.undo().size();
+        apply("exact");
+        REQUIRE(context.undo().size() == count + 1);
+        const auto shape = database.find_by_path("assets://models/rig.gltf#collision/0");
+        REQUIRE(shape.has_value());
+        const auto verify = [&](std::string_view kind) {
+            CHECK(model_prefab_ids(editor, {"Rig", "Rig part 2"}) == ids);
+            const auto document = core::json::document::parse(editor_test::read_text_file(file));
+            CONJURE_REQUIRE_OK(document);
+            const auto entries = document->root()["archive"]["entities"];
+            REQUIRE(entries.size() == 2);
+            CHECK(entries[0]["components"][kind]["mesh"].as_string() == shape->to_string());
+            CHECK_FALSE(entries[1]["components"].contains(kind));
+        };
+        constexpr std::string_view EXACT = "conjure.physics.mesh_collider";
+        constexpr std::string_view SIMPLE = "conjure.physics.convex_collider";
+        verify(EXACT);
+        const auto prefab = database.find_by_path("assets://models/rig.prefab.json");
+        REQUIRE(prefab.has_value());
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", prefab->to_string()}}));
+        const auto guid = placed.root()["guids"][0].as_string();
+        apply("simplified");
+        verify(SIMPLE);
+        CHECK(database.find_by_path("assets://models/rig.prefab.json") == prefab);
+        const auto info = editor.ok("entity.get", core::json::object({{"entity", guid}}));
+        CHECK(info.root()["components"][EXACT]["mesh"].as_string() == shape->to_string());
+        CHECK_FALSE(info.root()["components"].contains(SIMPLE));
+        (void) editor.ok("history.undo");
+        verify(EXACT);
+        (void) editor.ok("history.redo");
+        verify(SIMPLE);
+        apply("none");
+        CHECK(editor_test::read_text_file(file) == original);
+        (void) editor.ok("history.undo");
+        verify(SIMPLE);
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(file) == original);
+    }
+
+    TEST_CASE("asset.import - collision changes do not replace a hand edit or guess between like-named nodes") {
+        editor_test::headless_editor editor = {};
+        (void) import_match_model(editor, R"([{"name":"Rig","children":[1,2]},
+          {"name":"Leg","mesh":0},{"name":"Leg","mesh":0}])");
+        const auto ids = model_prefab_ids(editor, {"Rig", "Leg", "Leg"});
+        const auto file = prefab_file(editor, "models/rig");
+        const auto apply = [&](std::string_view mode) {
+            (void) editor.ok("asset.import", core::json::object({
+              {"source", "models/rig.gltf"}, {"options", core::json::object({{"collision", mode}})}
+            }));
+        };
+        apply("exact");
+        CHECK(model_prefab_ids(editor, {"Rig", "Leg", "Leg"}) == ids);
+        auto text = core::json::document::parse(editor_test::read_text_file(file));
+        CONJURE_REQUIRE_OK(text);
+        const auto entries = text->root()["archive"]["entities"];
+        REQUIRE(entries.size() == 3);
+        constexpr std::string_view KEY = "conjure.physics.mesh_collider";
+        REQUIRE_FALSE(entries[0]["components"].contains(KEY));
+        REQUIRE(entries[1]["components"][KEY]["mesh"].is_string());
+        CHECK(entries[1]["components"][KEY] == entries[2]["components"][KEY]);
+        text->set("handEdit", true);
+        const auto edited = text->to_string();
+        write_file(file, edited);
+        const testing::log_capture logs = {};
+        apply("simplified");
+        CHECK(logs.contains(core::log_level::WARN, "edited since it was generated"));
+        CHECK(editor_test::read_text_file(file) == edited);
+    }
+#endif
+
     TEST_CASE("regression - #373 prefab creation checks the order of part ids against the sidecar") {
         editor_test::headless_editor editor = {};
         const auto root = editor.project_directory() / "assets";

@@ -6,8 +6,10 @@
 
 #include "conjure/core/api.h"
 #include "conjure/core/result.h"
+#include "conjure/renderer/gltf_importer.h"
 #include "conjure/scene/scene_serializer.h"
 
+#include <span>
 #include <string_view>
 
 namespace conjure::ecs {
@@ -28,6 +30,12 @@ namespace conjure::engine {
         /// Include camera components on camera nodes. The nodes themselves are always kept.
         /// </summary>
         bool importCameras = false;
+
+        /// <summary>What to add to each authored mesh node.</summary>
+        renderer::model_collision collision = renderer::model_collision::NONE;
+
+        /// <summary>When enabled, one id per model mesh. Null skips an extra material part.</summary>
+        std::span<const assets::asset_id> collisionMeshes = {};
     };
 
     /// <summary>

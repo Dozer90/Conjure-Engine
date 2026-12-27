@@ -11,6 +11,9 @@
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/entity_archive.h"
 #include "conjure/engine/model_prefab.h"
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #include "conjure/physics/collision_mesh_asset.h"
+#endif
 #include "conjure/renderer/components.h"
 #include "conjure/renderer/gltf_importer.h"
 #include "conjure/renderer/model_asset.h"
@@ -121,7 +124,8 @@ namespace conjure::editor::support {
         [[nodiscard]] core::result<usize> retain_model_nodes(
           const scene::prefab_document &previous,
           scene::prefab_document &next,
-          const std::set<assets::asset_id> &generatedParts
+          const std::set<assets::asset_id> &generatedParts,
+          bool sameModel
         ) {
             CONJURE_TRY_ASSIGN(const auto before, model_prefab_tree(previous, generatedParts));
             CONJURE_TRY_ASSIGN(const auto after, model_prefab_tree(next, generatedParts));
@@ -135,8 +139,20 @@ namespace conjure::editor::support {
             // The caller has checked that both roots are real or both are generated. A rename keeps the root.
             retained[0] = before[0].id;
             std::vector<std::pair<u32, u32>> parents = {{0, 0}};
+            // A collision-only change reads the very same ordered nodes. Even identical siblings
+            // have an unambiguous match. After a re-export only unique names are safe as before.
+            const bool sameOrder = sameModel && std::ranges::equal(before, after, [](const auto &a, const auto &b) {
+                return a.name == b.name && a.generatedPart == b.generatedPart && a.children == b.children;
+            });
             for (usize index = 0; index < parents.size(); ++index) {
                 const auto [oldParent, newParent] = parents[index];
+                if (sameOrder) {
+                    for (const auto child : after[newParent].children) {
+                        retained[child] = before[child].id;
+                        parents.emplace_back(child, child);
+                    }
+                    continue;
+                }
                 if (before[oldParent].children.empty() || after[newParent].children.empty()) {
                     continue;
                 }
@@ -252,7 +268,7 @@ namespace conjure::editor::support {
             }
             CONJURE_TRY_ASSIGN(previous, parse_source(text_of(source.value())));
             if (stamp["content"].as_string() != signature(previous.to_canonical_string())) {
-                return invalid_args("the prefab was edited since it was generated");
+                return invalid_args("the prefab was edited since it was generated. Create a separate model prefab");
             }
             write.previous = std::move(source).value();
             write.previousMeta = sidecar.value();
@@ -301,7 +317,8 @@ namespace conjure::editor::support {
           const assets::asset_record &record,
           std::string_view path,
           bool &syntheticRoot,
-          std::set<assets::asset_id> &generatedParts
+          std::set<assets::asset_id> &generatedParts,
+          std::string &collisionStamp
         ) {
             const auto *cache = database.cache();
             // The watcher may not yet have seen an export over the model. Never present the previous
@@ -357,6 +374,8 @@ namespace conjure::editor::support {
                 const auto found = ids.find(subPath);
                 return found != ids.end() && found->second == id;
             };
+            collisionStamp.clear();
+            std::vector<assets::asset_id> shapes = {};
             const auto matches = [&]() {
                 // Count only parts present in the cook. Rebuild their order from the live records,
                 // independently of the sidecar on disk, which may have swapped two ids.
@@ -380,6 +399,36 @@ namespace conjure::editor::support {
                 if (!std::ranges::equal(meshPaths, meshes, current)) {
                     return false;
                 }
+                if (options->collision != renderer::model_collision::NONE) {
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+                    shapes.resize(meshes.size());
+                    std::string stamp(settings->settings.root()["collision"].as_string());
+                    for (usize index = 0; index < counts.size(); ++index) {
+                        const std::string subPath = std::format("collision/{}", index);
+                        const auto shape = ids.find(subPath);
+                        if (shape == ids.end()) {
+                            return false;
+                        }
+                        const auto live = database.find(shape->second);
+                        if (!live || live->parentId != record.id || live->subPath != subPath ||
+                          live->status != assets::asset_record_status::OK ||
+                          live->type != assets::asset_type_traits<physics::collision_mesh_asset>::id()) {
+                            return false;
+                        }
+                        shapes[index] = live->id;
+                        stamp += live->id.to_string();
+                    }
+                    for (usize index = counts.size(); index < meshPaths.size(); ++index) {
+                        const auto part = mesh_part_of(meshPaths[index]);
+                        if (part && part->number == 1) {
+                            shapes[index] = shapes[part->mesh];
+                        }
+                    }
+                    collisionStamp = signature(stamp);
+#else
+                    return false;
+#endif
+                }
                 const auto materials = model.value().materials();
                 for (usize index = 0; index < materials.size(); ++index) {
                     if (!current(std::format("material/{}", index), materials[index])) {
@@ -396,7 +445,7 @@ namespace conjure::editor::support {
               std::ranges::count(nodes, renderer::INVALID_INDEX, &renderer::model_node::parent) > 1;
             return engine::convert_model_to_prefab(
               context.components(), model.value(), core::vfs::path_utils::stem(path),
-              {.importCameras = options.value().importCameras}
+              {.importCameras = options->importCameras, .collision = options->collision, .collisionMeshes = shapes}
             );
         }
 
@@ -484,9 +533,6 @@ namespace conjure::editor::support {
                 return invalid_args(std::format("a source or sidecar already occupies '{}'", path));
             }
             CONJURE_TRY_ASSIGN(meta, read_owned_prefab(context, model.id, *owner, write, previous));
-            if (meta.unknown.root()[GENERATOR]["payload"].as_string() == std::format("{:016x}", model.payloadHash)) {
-                return std::optional<model_prefab_write>{};
-            }
         } else {
             if (owner.has_value() && database.status_of(*owner) != assets::asset_record_status::MISSING_SOURCE) {
                 return invalid_args("another asset is registered at this path");
@@ -502,11 +548,19 @@ namespace conjure::editor::support {
         }
         bool syntheticRoot = false;
         std::set<assets::asset_id> generatedParts = {};
-        auto converted = convert_current_model(context, database, model, modelPath, syntheticRoot, generatedParts);
+        std::string collisionStamp = {};
+        auto converted = convert_current_model(
+          context, database, model, modelPath, syntheticRoot, generatedParts, collisionStamp
+        );
         if (!converted.has_value()) {
             return wrap(converted.get_error());
         }
         if (write.previous.has_value()) {
+            const auto stamp = meta.unknown.root()[GENERATOR];
+            const bool sameModel = stamp["payload"].as_string() == std::format("{:016x}", model.payloadHash);
+            if (sameModel && stamp["collision"].as_string() == collisionStamp) {
+                return std::optional<model_prefab_write>{};
+            }
             if (meta.unknown.root()[GENERATOR]["syntheticRoot"].as_bool() != syntheticRoot) {
                 return invalid_args("the model root changed between a real node and a generated parent");
             }
@@ -514,7 +568,9 @@ namespace conjure::editor::support {
             if (!before.has_value()) {
                 return wrap(before.get_error());
             }
-            CONJURE_TRY_ASSIGN(write.unmatched, retain_model_nodes(before.value(), converted.value(), generatedParts));
+            CONJURE_TRY_ASSIGN(write.unmatched, retain_model_nodes(
+              before.value(), converted.value(), generatedParts, sameModel
+            ));
         }
         core::json::writer out = {};
         const auto serialized = scene::scene_serializer::write_prefab(converted.value(), out);
@@ -527,11 +583,15 @@ namespace conjure::editor::support {
         if (write.previous.has_value() && canonical == previous.to_canonical_string()) {
             return std::optional<model_prefab_write>{};
         }
-        meta.unknown.set(GENERATOR, core::json::object({
+        auto stamp = core::json::object({
           {"version", 1}, {"model", model.id.to_string()}, {"prefab", meta.id.to_string()},
           {"content", signature(canonical)},
           {"payload", std::format("{:016x}", model.payloadHash)}, {"syntheticRoot", syntheticRoot},
-        }));
+        });
+        if (!collisionStamp.empty()) {
+            stamp.set("collision", collisionStamp);
+        }
+        meta.unknown.set(GENERATOR, stamp);
         write.meta = assets::serialize_asset_meta(meta);
         return std::optional<model_prefab_write>(std::move(write));
     }

@@ -9,6 +9,9 @@
 #include "conjure/core/string_id.h"
 #include "conjure/ecs/ecs_error.h"
 #include "conjure/engine/model_prefab.h"
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #include "conjure/physics/components.h"
+#endif
 #include "conjure/renderer/limits.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/prefab.h"
@@ -77,6 +80,15 @@ core::result<scene::prefab_document> model_prefab_converter::convert(
   model_prefab_options options
 ) {
     mStats = {};
+    const bool collision = options.collision != renderer::model_collision::NONE;
+    if (collision && options.collisionMeshes.size() != model.meshes().size()) {
+        return core::make_error(scene::scene_error::BUILDER_INVALID, "expected collision ids for every model mesh");
+    }
+#if !defined(CONJURE_WITH_PHYSICS) || !CONJURE_WITH_PHYSICS
+    if (collision) {
+        return core::make_error(ecs::ecs_error::UNKNOWN_COMPONENT, "model collision needs physics support");
+    }
+#endif
     scene::prefab_builder builder(*mRegistry);
     const std::string prefabName = name.empty() ? std::string(model.name()) : std::string(name);
 
@@ -126,6 +138,20 @@ core::result<scene::prefab_document> model_prefab_converter::convert(
             }
             CONJURE_TRY(add_component(builder, added, renderer::MESH_RENDERER_COMPONENT_TYPE_NAME, meshRenderer));
             ++mStats.meshRenderers;
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+            if (collision && !options.collisionMeshes[node.mesh].is_null()) {
+                const assets::asset_ref<physics::collision_mesh_asset> shape(options.collisionMeshes[node.mesh]);
+                if (options.collision == renderer::model_collision::EXACT) {
+                    CONJURE_TRY(add_component(
+                      builder, added, "conjure.physics.mesh_collider", physics::mesh_collider{.mesh = shape}
+                    ));
+                } else {
+                    CONJURE_TRY(add_component(
+                      builder, added, "conjure.physics.convex_collider", physics::convex_collider{.mesh = shape}
+                    ));
+                }
+            }
+#endif
         }
         if (node.hasLight) {
             renderer::light_component light = {};
