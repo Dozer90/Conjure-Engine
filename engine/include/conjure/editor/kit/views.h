@@ -1332,13 +1332,14 @@ namespace conjure::editor::kit {
 
             /// <summary>
             /// Paints the icon in the first ICON pixels of the cell and returns the area after its gap. Use this
-            /// for a rename field in place of the text. A dimmed icon uses DIMMED_TEXT for every paint.
+            /// for a rename field in place of the text. A dimmed icon uses DIMMED_TEXT for every paint, MUTED on a
+            /// selected or stepped row.
             /// </summary>
             [[nodiscard]] rect draw_icon(usize column, std::string_view name, bool dimmed = false) const;
 
             /// <summary>
             /// An icon (ICON, in MUTED) at the left of cell 'column', then 'text' GAP_ROW after it. The colours
-            /// follow text() except that DIMMED_TEXT dims both icon and name even on a selected row.
+            /// follow text() except that DIMMED_TEXT dims both icon and name, in MUTED on a selected or stepped row.
             /// </summary>
             void icon_text(
               usize column,
@@ -1400,6 +1401,7 @@ namespace conjure::editor::kit {
 
         private:
             [[nodiscard]] colour_token ink(colour_token colour) const noexcept;
+            [[nodiscard]] colour_token dimmed_ink() const noexcept;
     };
 
     /*-----------------------------------------------------------------------*/

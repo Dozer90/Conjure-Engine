@@ -752,7 +752,7 @@ namespace conjure::editor::kit {
         if (area.width() >= size) {
             const math::vec2 corner(area.min.x, centre_in(area.min.y, area.height(), size));
             if (dimmed && paint.draw_list() != nullptr) {
-                const auto tint = mDisabled ? colour_token::DISABLED_TEXT : colour_token::DIMMED_TEXT;
+                const auto tint = dimmed_ink();
                 (void) kit.icons().draw(
                   *paint.draw_list(), name, corner, size, tokens.colour(tint), tokens, icon_tint::CALLER
                 );
@@ -774,8 +774,7 @@ namespace conjure::editor::kit {
         const bool dimmed = colour == colour_token::DIMMED_TEXT;
         const rect area = draw_icon(column, icon, dimmed);
         if (!area.empty()) {
-            // Cut keeps the selection. The name must stay as dim as its icon on the selection fill too.
-            const auto label = dimmed && !mDisabled ? colour : ink(colour);
+            const auto label = dimmed ? dimmed_ink() : ink(colour);
             painter::window(mRecordItem).text_in(role, area, label, text);
         }
     }
@@ -819,6 +818,11 @@ namespace conjure::editor::kit {
             const widget_scope item(HINT_KEY, area, options);
         }
         (void) tooltip(text);
+    }
+
+    colour_token table_row::dimmed_ink() const noexcept {
+        // Cut keeps the selection, whose fill leaves DIMMED_TEXT too little contrast to read.
+        return mSelected && !mDisabled ? colour_token::MUTED : ink(colour_token::DIMMED_TEXT);
     }
 
     colour_token table_row::ink(colour_token colour) const noexcept {
