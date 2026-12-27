@@ -325,16 +325,17 @@ namespace conjure::editor::moving {
             }
         }
 
-        // A fresh import records every external glTF resource. Check the source stamp too,
-        // in case the editor has not yet seen an outside edit through the watcher.
+        // Only the model importer tracks both buffers and images used by textures. It can miss an image
+        // no texture uses. The collision importer only tracks buffers, so inspect its JSON on every move.
+        // Check the source stamp in case the watcher has not yet delivered an outside edit.
         [[nodiscard]] bool needs_gltf_read(
           editor_context &context,
           const changes &plan,
           const assets::asset_database &database,
           const assets::asset_record &record
         ) {
-            if (plan.names.contains(record.relativePath) || record.status != assets::asset_record_status::OK ||
-                database.is_stale(record.id)) {
+            if (record.importerId != "conjure.renderer.gltf" || plan.names.contains(record.relativePath) ||
+                record.status != assets::asset_record_status::OK || database.is_stale(record.id)) {
                 return true;
             }
             for (const auto &path : database.side_files_of(record.id)) {
@@ -348,6 +349,20 @@ namespace conjure::editor::moving {
             const auto stat = context.filesystem().stat("assets://" + record.relativePath);
             return !stat.has_value() || !stat.value().isRegular || stat.value().size != record.sourceSize ||
               static_cast<i64>(stat.value().writeTimeNanoseconds) != record.sourceWriteTime;
+        }
+
+        // Walk only the moved ancestors. Even an optional file absent from the move list (such as
+        // a font's glyph list) keeps its place relative to a source in the same moved folder.
+        [[nodiscard]] bool move_together(const changes &plan, std::string_view source, std::string_view side) {
+            for (auto folder = paths::parent(source); !folder.empty(); folder = paths::parent(folder)) {
+                if (!plan.names.contains(std::string(folder))) {
+                    break;
+                }
+                if (side.size() > folder.size() && side[folder.size()] == '/' && side.starts_with(folder)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         [[nodiscard]] core::result<void> check_layout(
@@ -364,8 +379,12 @@ namespace conjure::editor::moving {
             for (const auto &path : database.side_files_of(record.id)) {
                 if (path.starts_with("assets://")) {
                     const auto relative = std::string_view(path).substr(9);
+                    if (move_together(plan, name, relative)) {
+                        continue;
+                    }
                     const auto next = side_destination(plan, relative);
-                    if (relative_to(name, relative) != relative_to(moved, next)) {
+                    if (core::str::fold_case_unicode(relative_to(name, relative)) !=
+                        core::str::fold_case_unicode(relative_to(moved, next))) {
                         return unsupported(relative);
                     }
                 }
