@@ -216,6 +216,10 @@ std::string project_list_sections::impacts(editor_context &context) const {
         const auto &scene = context.scene();
         std::vector<ecs::entity> entities = {};
         scene::scene_serializer::collect_hierarchy_order(scene, entities);
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        // The audio module publishes the type name. Its ECS registration belongs to the engine.
+        const auto sourceId = context.components().find(core::string_id(audio::AUDIO_SOURCE_TYPE_NAME));
+#endif
         for (const auto entity : entities) {
             const auto object = scene.layer_of(entity);
             if (object < objectSlots.size() && objectSlots[object]) {
@@ -234,8 +238,8 @@ std::string project_list_sections::impacts(editor_context &context) const {
             count.operator()<physics::character_controller>();
 #endif
 #if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
-            if (!groups.empty() && context.components().id_of<audio::audio_source>().is_valid()) {
-                const auto *source = scene.world().get<audio::audio_source>(entity);
+            if (!groups.empty() && sourceId.is_valid()) {
+                const auto *source = static_cast<const audio::audio_source *>(scene.world().get_raw(entity, sourceId));
                 if (source != nullptr && std::ranges::find(groups, source->group) != groups.end()) {
                     ++uses;
                 }
