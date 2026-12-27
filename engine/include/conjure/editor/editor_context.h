@@ -345,6 +345,8 @@ namespace conjure::editor {
             background_imports mImports;
             scene_assets mSceneAssets = {};
             core::event_subscription mSceneAssetsSubscription = {};     // to the scene's on_assets_bound()
+            core::event_subscription mGravitySubscription = {};
+            bool mKeepScriptGravity = false;
             u32 mEditingWork = 0;                           // see editing_work
             editor_camera mCamera = {};
             bool mSceneFlying = false;
@@ -976,6 +978,16 @@ namespace conjure::editor {
             /// flag and advances scene_generation().
             /// </summary>
             void set_scene_state(bool open, std::string path);
+
+            /// <summary>
+            /// Edits scene settings without replacing a script's gravity for an unrelated change.
+            /// </summary>
+            void set_scene_settings(core::json::document settings);
+
+            /// <summary>
+            /// Queues the scene override or the current project's gravity for the next physics push.
+            /// </summary>
+            void refresh_scene_gravity();
 
             /// <summary>
             /// The open scene was saved under another path (scene.save_as): sets the path and clears the dirty

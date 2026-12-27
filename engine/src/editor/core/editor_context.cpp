@@ -21,6 +21,7 @@
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/core/vfs/path_utils.h"
 #include "conjure/engine/project_scripts.h"
+#include "engine/scene_gravity.h"
 #include "conjure/modules/module_manager.h"
 #include "conjure/modules/module_registry.h"
 #include "conjure/modules/module_types.h"
@@ -622,6 +623,23 @@ namespace conjure::editor {
         return wasMeantForIt || request.command == "scene.open" || request.command == "scene.new";
     }
 
+    void editor_context::set_scene_settings(core::json::document settings) {
+        constexpr auto key = engine::detail::SCENE_GRAVITY;
+        const bool previous = mKeepScriptGravity;
+        mKeepScriptGravity = settings.root()[key] == scene().settings().root()[key];
+        scene().set_settings(std::move(settings));
+        mKeepScriptGravity = previous;
+    }
+
+    void editor_context::refresh_scene_gravity() {
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+        if (auto *world = physics(); world != nullptr) {
+            const auto gravity = mProject ? mProject->description().physics.gravity : world->settings().gravity;
+            engine::detail::apply_scene_gravity(*world, scene().settings(), gravity);
+        }
+#endif
+    }
+
     void editor_context::set_scene_state(bool open, std::string path) {
         mSceneOpen = open;
         mScenePath = std::move(path);
@@ -1139,6 +1157,7 @@ namespace conjure::editor {
         }
 #endif
         mSceneAssetsSubscription.release();
+        mGravitySubscription.release();
         mSceneAssets.attach(nullptr, nullptr);
         mImports.attach(nullptr, nullptr);
     }
@@ -1246,6 +1265,14 @@ namespace conjure::editor {
         } else {
             mProject.reset();
             mOpenedRenderDefaults = core::json::document{};
+        }
+        if (context.scenes != nullptr && context.physics != nullptr) {
+            mGravitySubscription = scene().on_settings_changed().subscribe([this]() {
+                if (!mKeepScriptGravity) {
+                    refresh_scene_gravity();
+                }
+            });
+            refresh_scene_gravity();
         }
         if (mProject.has_value()) {
             const auto prepared = prepare_script_props(mProject->root_directory(), engine.managed_directory());

@@ -1,4 +1,5 @@
 #include "engine/subsystems/physics_subsystem.h"
+#include "engine/scene_gravity.h"
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
 
@@ -82,6 +83,15 @@ core::result<void> physics_subsystem::startup(engine_context &context) {
     // The unloaded bodies are destroyed inside unload; their shapes are collected at the next end_frame.
     mCollectShapes = false;
     if (mServices->scenes != nullptr) {
+        // The editor follows its own mutable project and can also start and stop Play in this scene.
+        if (!config.editor) {
+            auto &active = mServices->scenes->active();
+            mGravitySubscription = active.on_settings_changed().subscribe(
+              [world, &active, gravity = settings.gravity]() {
+                  engine::detail::apply_scene_gravity(*world, active.settings(), gravity);
+              }
+            );
+        }
         bool *pending = &mCollectShapes;
         mUnloadSubscription = mServices->scenes->on_before_unload().subscribe(
           [pending](scene::scene_id, std::span<const ecs::entity>) {
@@ -114,6 +124,7 @@ void physics_subsystem::end_frame(engine_context &context) {
 
 void physics_subsystem::shutdown(engine_context &context) {
     context.physics = nullptr;
+    mGravitySubscription = {};
     mUnloadSubscription = {};
     mCollectShapes = false;
     if (mSubscription.is_valid() && mServices->assetManager != nullptr) {

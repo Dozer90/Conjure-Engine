@@ -28,6 +28,7 @@ namespace conjure::engine {
             engine_services *mServices = nullptr;
             assets::asset_subscription mSubscription = {};
             core::event_subscription mUnloadSubscription = {};
+            core::event_subscription mGravitySubscription = {};
             u32 mReloadsForwarded = 0;
             bool mCollectShapes = false;
 

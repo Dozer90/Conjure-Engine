@@ -87,6 +87,7 @@ set(CONJURE_ENGINE_SOURCES
     main_thread_queue.cpp
     main_thread_queue.h
     project.cpp
+    scene_gravity.h
     project_scripts.cpp
     runtime_components.h
     script_source.cpp

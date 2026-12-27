@@ -8,6 +8,7 @@
 #include "conjure/assets/asset_database.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/scene/scene_manager.h"
+#include "engine/scene_gravity.h"
 #include "conjure/scene/scene_serializer.h"
 
 #include <algorithm>
@@ -84,6 +85,10 @@ namespace conjure::editor::support {
             CONJURE_TRY(require_no_transaction(context, "scene.new"));
             CONJURE_TRY(require_clean_or_discard(invocation));
             context.scene_manager().unload_all();
+            auto settings = context.scene().settings();
+            if (settings.erase(engine::detail::SCENE_GRAVITY)) {
+                context.scene().set_settings(std::move(settings));
+            }
             context.scene().set_name(name);
             context.undo().clear();
             context.selection().clear();
@@ -379,7 +384,12 @@ namespace conjure::editor::support {
             if (!bool_or(invocation.args, "replace", false) && !next.merge_patch(settings)) {
                 return internal("merging the scene settings failed");
             }
-            context.scene().set_settings(next);
+            const auto gravity = next.root()[engine::detail::SCENE_GRAVITY];
+            if (!invocation.takingBack && settings.contains(engine::detail::SCENE_GRAVITY) && gravity.is_valid()
+              && !engine::detail::scene_gravity(gravity).has_value()) {
+                return invalid_args("conjure.physics.gravity needs three numbers with magnitude at most 1000 m/s²");
+            }
+            context.set_scene_settings(std::move(next));
             command_outcome outcome = {};
             outcome.label = "Scene settings";
             outcome.result = core::json::object({{"settings", context.scene().settings()}});

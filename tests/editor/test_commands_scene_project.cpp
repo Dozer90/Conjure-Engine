@@ -31,6 +31,11 @@
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 #include "conjure/modules/module_abi.h"
+#include "conjure/scene/scene_manager.h"
+
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #include "conjure/physics/physics_world.h"
+#endif
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "editor/core/scene_view.h"
@@ -830,6 +835,77 @@ TEST_SUITE("editor/commands_scene_project") {
         REQUIRE(fromChild.root()["roots"].size() == 1);
         CHECK(fromChild.root()["roots"][0]["guid"].as_string() == child);
     }
+
+    TEST_CASE("scene.set_settings - gravity keeps legacy keys and rejects malformed overrides before history") {
+        editor_test::headless_editor editor = {};
+        constexpr std::string_view key = "conjure.physics.gravity";
+        const auto valid = core::json::object({
+          {key, core::json::array({600, 800, 0})}, {"gravity", -3}, {"sky", "blue"}
+        });
+        (void) editor.ok("scene.set_settings", core::json::object({{"settings", valid}}));
+        const usize steps = editor.context().undo().size();
+        for (const auto invalid : {"0", "[1,2]", "[1,2,3,4]", "[0,false,0]", "[0,1001,0]", "[600,801,0]"}) {
+            CAPTURE(invalid);
+            const auto number = core::json::document::parse(invalid);
+            CONJURE_REQUIRE_OK(number);
+            const auto settings = core::json::object({{key, number.value()}});
+            CHECK(editor.fail("scene.set_settings", core::json::object({{"settings", settings}}))
+              == protocol_error_code::INVALID_ARGS);
+            CHECK(editor.context().scene().settings() == valid);
+            CHECK(editor.context().undo().size() == steps);
+        }
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.new", core::json::object({{"name", "Fresh"}}));
+        CHECK_FALSE(editor.context().scene().settings().root().contains(key));
+        (void) editor.ok("scene.open", core::json::object({{"path", editor_test::TEST_SCENE}}));
+        const auto saved = editor.context().scene().settings().root();
+        CHECK(saved[key][1].as_f32() == 800.0f);
+        CHECK(saved["gravity"].as_i64() == -3);
+        CHECK(saved["sky"].as_string() == "blue");
+    }
+
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("scene.set_settings - clearing gravity follows the live project through Undo and Play") {
+        editor_test::headless_editor editor = {};
+        auto *world = editor.context().physics();
+        REQUIRE(world != nullptr);
+        const auto push = [&]() {
+            world->push_transforms(1.0f / 60.0f);
+            return world->gravity().y;
+        };
+        constexpr std::string_view key = "conjure.physics.gravity";
+        const auto settings = core::json::object({{key, core::json::array({0, -2, 0})}});
+        (void) editor.ok("scene.set_settings", core::json::object({{"settings", settings}}));
+        (void) editor.ok("scene.save");
+        (void) editor.ok("project.set_settings", member_patch("physics", "gravity", "[0,-7,0]"));
+        CHECK(push() == -2.0f);
+        const auto reset = core::json::object({{key, nullptr}});
+        (void) editor.ok("scene.set_settings", core::json::object({{"settings", reset}}));
+        CHECK(push() == -7.0f);
+        CONJURE_REQUIRE_OK(editor.context().scene_manager().load_file(
+          editor.context().filesystem(), editor_test::TEST_SCENE, scene::load_mode::ADDITIVE
+        ));
+        CHECK(push() == -7.0f);
+        (void) editor.ok("history.undo");
+        CHECK(push() == -2.0f);
+        (void) editor.ok("history.redo");
+        CHECK(push() == -7.0f);
+
+        CONJURE_REQUIRE_OK(world->set_gravity(math::vec3(0, -8, 0)));
+        CHECK(push() == -8.0f);
+        (void) editor.ok("play.start");
+        CHECK(push() == -7.0f);
+        CONJURE_REQUIRE_OK(world->set_gravity(math::vec3(0, -4, 0)));
+        const auto extra = core::json::object({{"sky", "storm"}});
+        (void) editor.ok("scene.set_settings", core::json::object({{"settings", extra}}));
+        CHECK(push() == -4.0f);
+        (void) editor.ok("scene.set_settings", core::json::object({{"settings", settings}}));
+        CHECK(push() == -2.0f);
+        (void) editor.ok("play.stop");
+        CHECK(push() == -7.0f);
+        CHECK_FALSE(editor.context().scene().settings().root().contains(key));
+    }
+#endif
 
     TEST_CASE("scene.set_settings - merges, replaces and undoes") {
         editor_test::headless_editor editor = {};

@@ -4,15 +4,18 @@
 #include "conjure/testing/world_builder.h"
 #include "integration_engine_support.h"
 
+#include "conjure/core/json/document.h"
 #include "conjure/core/types.h"
 #include "conjure/ecs/world.h"
 #include "conjure/engine/engine_time.h"
 #include "conjure/physics/components.h"
+#include "conjure/physics/physics_world.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
 
 #include <algorithm>
 #include <cmath>
+#include <string_view>
 
 // docs/design/06_engine_loop.md 10 test_engine_physics_interpolation: a falling body stepped for 300 frames renders
 // a height that never rises, always lies between the two most recent fixed-step poses and equals their lerp at the
@@ -107,6 +110,27 @@ namespace {
 }
 
 TEST_SUITE("integration/engine_physics_interpolation") {
+
+    TEST_CASE("engine_physics_interpolation - scene gravity wakes a sleeper and malformed data falls back") {
+        headless_engine engine(integration_test::physics_options());
+        constexpr std::string_view key = "conjure.physics.gravity";
+        auto &draft = engine.active_scene();
+        draft.set_settings(core::json::object({{key, core::json::array({0, 0, 0})}}));
+        const ecs::entity body = spawn_falling_body(engine, TWO_STEP_FRAME_DELTA);
+        auto &world = *engine.context().physics;
+        CHECK(world.gravity() == math::vec3(0.0f));
+        CONJURE_REQUIRE_OK(world.sleep(body));
+        engine.step_frames(1, TWO_STEP_FRAME_DELTA);
+        REQUIRE(world.is_sleeping(body));
+        draft.set_settings(core::json::object({{key, core::json::array({1, 0, 0})}}));
+        CHECK(world.is_sleeping(body));
+        engine.step_frames(1, TWO_STEP_FRAME_DELTA);
+        CHECK_FALSE(world.is_sleeping(body));
+        CHECK(world.gravity() == math::vec3(1, 0, 0));
+        draft.set_settings(core::json::object({{key, "invalid"}}));
+        engine.step_frames(1, TWO_STEP_FRAME_DELTA);
+        CHECK(world.gravity() == world.settings().gravity);
+    }
 
     TEST_CASE("engine_physics_interpolation - a falling body at a two-step frame renders its previous fixed pose") {
         headless_engine engine(integration_test::physics_options());

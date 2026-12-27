@@ -201,6 +201,7 @@ namespace conjure::editor {
                 );
             }
         }
+        mContext->refresh_scene_gravity();
         mSnapshot.emplace(std::move(snapshot).value());
         // A script may load, unload or replace scenes during play: the records go back with the snapshot (F043).
         mSceneRecords = mContext->scene_manager().capture_records();
