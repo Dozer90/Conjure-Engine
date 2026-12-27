@@ -8,6 +8,7 @@
 #include <array>
 #include <bitset>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace conjure::editor {
@@ -36,6 +37,8 @@ namespace conjure::editor {
         [[nodiscard]] bool operator==(const project_lists &) const = default;
         [[nodiscard]] bool contact(usize a, usize b) const;
         void set_contact(usize a, usize b, bool enabled);
+        [[nodiscard]] std::string collision_label(usize slot) const;
+        [[nodiscard]] std::string sound_label(std::string_view name) const;
         void rename_group(usize index, const std::string &name);
         void remove_group(usize index);
     };

@@ -2,6 +2,7 @@
 
 #include "editor/core/commands/command_support.h"
 #include "editor/core/component_access.h"
+#include "editor/core/project_lists.h"
 #include "editor/core/property_help.h"
 #include "editor/kit/widget_look.h"
 #include "editor/ui/clip_kinds.h"
@@ -372,7 +373,9 @@ namespace conjure::editor::ui {
         /// What a script's class says of a field that the field's JSON does not: that it is a list, the kind of integer
         /// it holds, and the type of asset. Nothing for a field the class does not have (nullptr).
         /// </summary>
-        [[nodiscard]] json_member_info script_member_info(const scripting::script_field_info *field) {
+        [[nodiscard]] json_member_info script_member_info(
+          const scripting::script_field_info *field, const engine::project *project
+        ) {
             json_member_info known = {};
             if (field == nullptr) {
                 return known;
@@ -386,6 +389,25 @@ namespace conjure::editor::ui {
                     break;
                 case scripting::script_field_kind::INT32:
                     known.kind = core::reflect::field_kind::I32;
+                    if (field->meta.root()["layerMask"].as_bool() && project != nullptr) {
+                        const auto current = project_lists::read(project->description());
+                        if (!current.has_value()) {
+                            break;
+                        }
+                        const auto &lists = current.value();
+                        auto &choices = known.choices.emplace();
+                        choices.isSigned = true;
+                        choices.isFlags = true;
+                        // Unnamed bits stay editable. Sign-extend bit 31 just like the stored Int32 value.
+                        for (usize slot = 0; slot < 32; ++slot) {
+                            const auto label = slot < lists.collisions.size()
+                              ? std::format("{} {}", slot, lists.collision_label(slot))
+                              : std::format("Layer {}", slot);
+                            const i32 bit = slot == 31 ? std::numeric_limits<i32>::min() : (i32{1} << slot);
+                            choices.values.emplace_back(label, bit);
+                        }
+                        known.kind = core::reflect::field_kind::ENUM;
+                    }
                     break;
                 case scripting::script_field_kind::ENTITY:
                     known.kind = core::reflect::field_kind::ENTITY;
@@ -1831,7 +1853,7 @@ namespace conjure::editor::ui {
         // layer component (one play added makes it pinnable).
         kit::property_row_props props = {};
         props.label = LAYER_LABEL;
-        props.hint = own_field_help(context.components(), scene.ids().layer, "index");
+        props.hint = "Object Layer for finding objects in scripts. Set Collision Layer on the physics component.";
         props.changeLabel = CHANGED_TEXT;
         props.marks.differs = current != 0;
         pin_state state = pin_state::OFF;
@@ -2201,6 +2223,7 @@ namespace conjure::editor::ui {
         walk.assetKind = &assetKind;
         walk.assetParts = &mPartSource;
         walk.valueScope = valueScope;
+        walk.project = context.project() != nullptr ? &context.project()->description() : nullptr;
 
         const ecs::component_info &info = context.components().info(id.value());
         // What a new component starts with, for Reset to default; nothing is reset while its module is not loaded.
@@ -2431,9 +2454,9 @@ namespace conjure::editor::ui {
                 continue;
             }
             core::json::document fields = rows.shown;
-            const json_member_fn member = [&rows, type, entry](std::string_view name) {
+            const json_member_fn member = [&rows, type, entry, &context](std::string_view name) {
                 const auto *field = type != nullptr ? type->find_field(name) : nullptr;
-                json_member_info known = script_member_info(field);
+                json_member_info known = script_member_info(field, context.project());
                 if (field == nullptr) {
                     // With a missing class, only explicit link metadata distinguishes a handle from a long.
                     for (const auto marked : entry["entityFields"]) {

@@ -1,5 +1,6 @@
 #include "conjure/editor/ui/property_drawer.h"
 
+#include "editor/core/project_lists.h"
 #include "editor/core/property_help.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
@@ -1214,6 +1215,55 @@ namespace conjure::editor::ui {
             return display::sentence_words(name);
         }
 
+        // Colliders use a slot. Sources store a group name, and Master is the null string id. A lost
+        // reference is a placeholder. Never change it just because the list of choices changed.
+        bool draw_project_choice(
+          const property_draw_context &context, core::json::document &value, const project_lists &lists, bool layer
+        ) {
+            std::vector<std::string_view> names = {};
+            std::vector<usize> slots = {};
+            usize selected = std::numeric_limits<usize>::max();
+            const auto slot = static_cast<usize>(value.root().as_u64());
+            const auto none = core::string_id::null().to_string();
+            const auto raw = value.root().as_string();
+            const auto group = raw == none ? std::string_view{} : raw;
+            if (layer) {
+                for (usize index = 0; index < lists.collisions.size(); ++index) {
+                    if (lists.retired[index]) {
+                        continue;
+                    }
+                    if (index == slot) {
+                        selected = names.size();
+                    }
+                    slots.push_back(index);
+                    names.push_back(lists.collisions[index]);
+                }
+            } else {
+                names.emplace_back("Master");
+                if (group.empty()) {
+                    selected = 0;
+                }
+                for (const auto &row : lists.groups) {
+                    if (row.name == group) {
+                        selected = names.size();
+                    }
+                    names.push_back(row.name);
+                }
+            }
+            const auto shown = layer ? lists.collision_label(slot) : lists.sound_label(group);
+            kit::enum_field_props props = {};
+            props.names = names;
+            props.placeholder = shown;
+            props.marks = context.marks;
+            const auto result = kit::enum_field(VALUE_KEY, selected, props, line_of(context, 0));
+            if (!result.committed || selected >= names.size()) {
+                return false;
+            }
+            value = layer ? scalar(static_cast<u64>(slots[selected])) :
+              scalar(selected == 0 ? std::string_view(none) : names[selected]);
+            return true;
+        }
+
         bool draw_enum(const property_draw_context &context, core::json::document &value) {
             const auto *info = context.field != nullptr ? context.field->enumType : context.choices;
             if (info == nullptr || info->values.empty()) {
@@ -1417,6 +1467,7 @@ namespace conjure::editor::ui {
         nameStart(walk.nameBase.empty() ? walk.basePath.size() : walk.nameBase.size()),
         values(walk.values),
         basePath(walk.basePath.size()),
+        project(walk.project),
         basePointer(walk.basePointer.size()) {}
 
     std::string_view property_drawer_registry::field_walk::field_name() const noexcept {
@@ -1674,7 +1725,16 @@ namespace conjure::editor::ui {
         if (module == nullptr) {
             const bool disabled = walk != nullptr && walk->values != nullptr && walk->values->disableFields;
             const kit::disabled_scope controls(disabled);
-            reply.changed = draw(kind, inner, value);
+            const bool layer = walk != nullptr && (walk->path == "conjure.physics.rigid_body.layer" ||
+              walk->path == "conjure.physics.character_controller.layer");
+            const bool group = walk != nullptr && walk->path == "conjure.audio.audio_source.group";
+            if (builtIn && (layer || group) && walk->project != nullptr) {
+                const auto lists = project_lists::read(*walk->project);
+                reply.changed = lists.has_value() ? draw_project_choice(inner, value, lists.value(), layer)
+                                                  : draw(kind, inner, value);
+            } else {
+                reply.changed = draw(kind, inner, value);
+            }
         } else if (module->draw != nullptr && !context.readOnly) {
             reply.changed = module->draw(&row, &value, module->userData);
         } else if (module->draw != nullptr) {
@@ -1819,6 +1879,13 @@ namespace conjure::editor::ui {
             property_draw_context context = {};
             context.field = &field;
             context.label = display::field_title(field.name);
+            if (field.name == "layer" && (type.name == "conjure.physics.rigid_body" ||
+                type.name == "conjure.physics.character_controller")) {
+                context.label = "Collision Layer";
+            }
+            if (type.name == "conjure.audio.audio_source" && field.name == "group") {
+                context.label = "Sound Group";
+            }
             if (light && field.name == "innerRange") {
                 context.label = "Inner Range";
             }

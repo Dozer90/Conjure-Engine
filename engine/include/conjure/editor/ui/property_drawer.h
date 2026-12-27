@@ -68,6 +68,10 @@
 // module draws as one row whose values the module's callback draws, instead of a group of its fields. Its changes are
 // written back as any row's; a read-only row's never are.
 
+namespace conjure::engine {
+    struct project_description;
+}
+
 namespace conjure::editor {
     class editor_module_consumer;
     struct module_drawer_entry;
@@ -329,6 +333,7 @@ namespace conjure::editor::ui {
         const json_member_fn *member = nullptr; // draw_json: what is known of an object's members; nullptr: nothing
         const property_values *values = nullptr;    // the rows' defaults, pastes and forms; nullptr: a row's value can
                                                     // only be copied
+        const engine::project_description *project = nullptr;   // optional collision layer and sound group names
     };
 
     /// <summary>
@@ -362,6 +367,7 @@ namespace conjure::editor::ui {
                 usize nameStart = 0;                // the length of the part of 'path' the copied names leave out
                 const property_values *values = nullptr;
                 usize basePath = 0;                 // the lengths of the walk's base path and base pointer
+                const engine::project_description *project = nullptr;
                 usize basePointer = 0;
 
                 /// <summary>

@@ -34,6 +34,22 @@ namespace {
 }
 
 TEST_SUITE("editor/project_lists") {
+    TEST_CASE("project lists - missing prefab references keep the old name and original number") {
+        project_lists lists = {};
+        lists.collisions.push_back("Glass");
+        lists.groups.push_back({.name = "Hits"});
+        CHECK(lists.collision_label(1) == "Glass");
+        CHECK(lists.collision_label(17) == "Missing · Layer 17");
+        CHECK(lists.sound_label("Hits") == "Hits");
+        lists.retired.set(1);
+        lists.rename_group(0, "Impacts");
+        CHECK(lists.collision_label(1) == "Missing · Glass (1)");
+        CHECK(lists.sound_label("Hits") == "Missing · Hits");
+        CHECK(lists.sound_label("") == "Master");
+        lists.retired.reset(1);
+        CHECK(lists.collision_label(1) == "Glass");
+    }
+
     TEST_CASE("project lists - ignore pairs are symmetric at two and 32 and Restore keeps the slot") {
         project_lists lists = {};
         lists.collisions.push_back("Player");

@@ -5,6 +5,7 @@
 #include "conjure/core/string_utils.h"
 
 #include <algorithm>
+#include <format>
 #include <string_view>
 
 namespace conjure::editor {
@@ -137,6 +138,21 @@ bool project_lists::contact(usize a, usize b) const {
 void project_lists::set_contact(usize a, usize b, bool enabled) {
     ignored[a].set(b, !enabled);
     ignored[b].set(a, !enabled);
+}
+
+std::string project_lists::collision_label(usize slot) const {
+    if (slot >= collisions.size()) {
+        return std::format("Missing · Layer {}", slot);
+    }
+    return retired[slot] ? std::format("Missing · {} ({})", collisions[slot], slot) : collisions[slot];
+}
+
+std::string project_lists::sound_label(std::string_view name) const {
+    if (name.empty()) {
+        return "Master";
+    }
+    return std::ranges::find(groups, name, &sound_group_row::name) == groups.end()
+      ? std::format("Missing · {}", name) : std::string(name);
 }
 
 void project_lists::rename_group(usize index, const std::string &name) {
