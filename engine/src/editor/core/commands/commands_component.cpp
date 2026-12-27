@@ -842,26 +842,58 @@ namespace conjure::editor::support {
             return outcome;
         }
 
+        // Only the script component and its scripts array use the registry. Each array item selects
+        // its own class, whose field types apply only inside that entry's fields object.
+        struct script_scope {
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            const scripting::script_class_registry *classes = nullptr;
+            const scripting::script_class_info *entry = nullptr;
+            const scripting::script_class_info *fields = nullptr;
+#endif
+        };
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        const scripting::script_class_info *entry_class(
+          const scripting::script_class_registry &classes,
+          const core::json::value &entry
+        ) {
+            const auto hash = entry["hash"];
+            return hash.is_number() ? classes.find(hash.as_u64()) : classes.find(entry["class"].as_string());
+        }
+
         // Script fields are stored in opaque JSON. Their types come from the attached class, never the value
         // (a number might equally be a speed, an enum or a packed entity id).
         void describe_script_field(
           editor_context &context,
           const resolved_path &resolved,
           const core::json::value &component,
-          core::json::document &result
+          core::json::document &result,
+          script_scope &scope
         ) {
             const auto *runtime = context.scripting();
             const auto path = resolved.path.fields();
-            if (runtime == nullptr || resolved.component != runtime->script_component_id() || path.size() != 3 ||
-                path[0].name != "scripts" || !path[0].index.has_value() || path[1].name != "fields" ||
-                path[1].index.has_value()) {
+            if (runtime == nullptr || resolved.component != runtime->script_component_id()) {
                 return;
             }
-            const auto entry = component["scripts"][*path[0].index];
-            const auto hash = entry["hash"];
-            const auto *type = hash.is_number() ? runtime->classes().find(hash.as_u64()) :
-              runtime->classes().find(entry["class"].as_string());
+            if (path.empty() || (path.size() == 1 && path[0].name == "scripts" && !path[0].index.has_value())) {
+                scope.classes = &runtime->classes();
+                return;
+            }
+            if (path[0].name != "scripts" || !path[0].index.has_value() || path.size() > 3) {
+                return;
+            }
+            const auto *type = entry_class(runtime->classes(), component["scripts"][*path[0].index]);
+            if (path.size() == 1) {
+                scope.entry = type;
+                return;
+            }
+            if (path[1].name != "fields" || path[1].index.has_value()) {
+                return;
+            }
+            if (path.size() == 2) {
+                scope.fields = type;
+                return;
+            }
             const auto *field = type == nullptr ? nullptr : type->find_field(path[2].name);
             if (field == nullptr) {
                 return;
@@ -914,9 +946,36 @@ namespace conjure::editor::support {
               kind == field_kind::TRANSFORM;
         }
 
+        bool script_single_precision(std::string_view kind) {
+            return kind == "FLOAT" || kind == "COLOR" ||
+              single_precision(core::reflect::parse_field_kind(kind).value_or(field_kind::COUNT));
+        }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        script_scope script_member(const script_scope &parent, std::string_view name, field_kind &kind) {
+            script_scope child = {};
+            if (parent.classes != nullptr && name == "scripts") {
+                child.classes = parent.classes;
+            } else if (parent.entry != nullptr && name == "fields") {
+                child.fields = parent.entry;
+            } else if (parent.fields != nullptr) {
+                const auto *field = parent.fields->find_field(name);
+                if (field != nullptr) {
+                    const auto item = field->kind == scripting::script_field_kind::LIST ?
+                      field->elementKind : field->kind;
+                    if (script_single_precision(scripting::to_string(item))) {
+                        kind = field_kind::F32;
+                    }
+                }
+            }
+            return child;
+        }
+#endif
+
         // The command reads the same JSON as component.get. Follow reflected types inside a whole
         // component too. Use a work list for deeply nested JSON from custom serializers.
         bool matches_expected(
+          const script_scope &scripts,
           const core::json::value &result,
           const field_ref &field,
           const core::json::value &expected,
@@ -928,22 +987,22 @@ namespace conjure::editor::support {
                 field_kind kind = field_kind::COUNT;
                 const core::reflect::type_info *type = nullptr;
                 field_kind element = field_kind::COUNT;
+                script_scope scope = {};
             };
 
             const auto *type = field.field != nullptr ? field.field->structType : field.type;
             const field_kind element = field.field != nullptr ? field.field->elementKind : field_kind::COUNT;
-            comparison root = {result["value"], expected, field.kind, type, element};
+            comparison root = {result["value"], expected, field.kind, type, element, scripts};
             const auto script = result["scriptKind"].as_string();
             if (!script.empty()) {
                 const auto kind = script == "LIST" ? result["elementKind"].as_string() : script;
-                if (kind == "FLOAT" || kind == "COLOR" ||
-                    single_precision(core::reflect::parse_field_kind(kind).value_or(field_kind::COUNT))) {
+                if (script_single_precision(kind)) {
                     root.kind = field_kind::F32;
                 }
             }
             std::vector<comparison> pending = {root};
             while (!pending.empty()) {
-                const auto [actual, wanted, kind, objectType, itemKind] = pending.back();
+                const auto [actual, wanted, kind, objectType, itemKind, scope] = pending.back();
                 pending.pop_back();
                 if (actual.is_number() && wanted.is_number()) {
                     if (single_precision(kind)) {
@@ -965,6 +1024,11 @@ namespace conjure::editor::support {
                     auto item = wanted.begin();
                     for (const auto value : actual) {
                         pending.push_back({value, *item, child, objectType});
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+                        if (scope.classes != nullptr) {
+                            pending.back().scope.entry = entry_class(*scope.classes, value);
+                        }
+#endif
                         ++item;
                     }
                 } else if (actual.is_object() && wanted.is_object() && actual.size() == wanted.size()) {
@@ -984,6 +1048,10 @@ namespace conjure::editor::support {
                               info->elementKind});
                         } else {
                             pending.push_back({member.item, match->second, kind});
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+                            auto &child = pending.back();
+                            child.scope = script_member(scope, member.key, child.kind);
+#endif
                         }
                         members.erase(match);
                     }
@@ -1014,13 +1082,14 @@ namespace conjure::editor::support {
             if (scene.world().registry().info(resolved.component).is_switchable()) {
                 outcome.result.set("enabled", scene.world().is_component_enabled(entity, resolved.component));
             }
+            script_scope scripts = {};
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-            describe_script_field(invocation.context, resolved, current.root(), outcome.result);
+            describe_script_field(invocation.context, resolved, current.root(), outcome.result, scripts);
 #endif
             if (compare) {
                 const auto expected = invocation.args["expected"];
                 const f64 tolerance = invocation.args["tolerance"].as_f64();
-                if (!matches_expected(outcome.result.root(), resolved.reference, expected, tolerance)) {
+                if (!matches_expected(scripts, outcome.result.root(), resolved.reference, expected, tolerance)) {
                     invocation.errorDetails.set("actual", value);
                     invocation.errorDetails.set("expected", expected);
                     invocation.errorDetails.set("tolerance", tolerance);

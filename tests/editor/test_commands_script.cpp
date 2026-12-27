@@ -1256,6 +1256,78 @@ TEST_SUITE("editor/commands_script") {
         (void) editor.ok("component.expect", args);
     }
 
+    TEST_CASE("component.expect - whole script values use the declared precision of each entry") {
+        using scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Mover");
+        scripting::script_class_info type = {};
+        type.fullName = "Game.Follower";
+        type.hash = scripting::script_name_hash(type.fullName);
+        const auto declare = [&](std::string_view name, script_field_kind kind, bool list, std::string_view initial) {
+            scripting::script_field_info field = {};
+            field.name = name;
+            field.hash = scripting::script_name_hash(name);
+            field.kind = list ? script_field_kind::LIST : kind;
+            if (list) {
+                field.elementKind = kind;
+            }
+            field.defaultValue = core::json::document::parse(initial).value();
+            type.fields.push_back(std::move(field));
+        };
+        declare("Speed", script_field_kind::FLOAT, false, "0");
+        auto precise = type;
+        precise.fullName = "Game.Precise";
+        precise.hash = scripting::script_name_hash(precise.fullName);
+        precise.fields.back().kind = script_field_kind::DOUBLE;
+        declare("Position", script_field_kind::VEC3, false, "[0,0,0]");
+        declare("Weights", script_field_kind::FLOAT, true, "[]");
+        declare("Colours", script_field_kind::COLOR, true, "[]");
+        set_known_script_classes(editor, {type, precise});
+
+        constexpr f64 STORED = 0.33333334;
+        constexpr f64 EXPECTED = 0.3333333333;
+        const auto fields = core::json::object({
+          {"Speed", STORED}, {"Position", core::json::array({0, STORED, 0})},
+          {"Weights", core::json::array({STORED})},
+          {"Colours", core::json::array({core::json::array({0, 0, STORED, 1})})}
+        });
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", guid}, {"className", type.fullName}, {"fields", fields}
+        }));
+        for (const std::string_view name : {"Game.Precise", "Game.Missing"}) {
+            (void) editor.ok("script.attach", core::json::object({
+              {"entity", guid}, {"className", name}, {"fields", core::json::object({{"Speed", STORED}})}
+            }));
+        }
+        const auto check = [&](std::string_view path, std::string_view prefix) {
+            CAPTURE(path);
+            auto args = core::json::object({{"entity", guid}, {"path", path}});
+            const auto read = editor.ok("component.get", args);
+            auto value = core::json::document::from_value(read.root()["value"]);
+            for (const std::string_view tail : {"/Speed", "/Position/1", "/Weights/0", "/Colours/0/2"}) {
+                REQUIRE(value.set_pointer(std::format("{}{}", prefix, tail), EXPECTED));
+            }
+            args.set("expected", value);
+            (void) editor.ok("component.expect", args);
+            REQUIRE(args.set_pointer(std::format("/expected{}/Speed", prefix), 0.34));
+            CHECK(editor.fail("component.expect", args) == protocol_error_code::INVALID_ARGS);
+        };
+        check("script", "/scripts/0/fields");
+        check("script.scripts", "/0/fields");
+        check("script.scripts[0]", "/fields");
+        check("script.scripts[0].fields", "");
+
+        for (const usize index : {1u, 2u}) {
+            auto args = core::json::object({{"entity", guid}, {"path", "script"}});
+            const auto read = editor.ok("component.get", args);
+            args.set("expected", read.root()["value"]);
+            REQUIRE(args.set_pointer(std::format("/expected/scripts/{}/fields/Speed", index), EXPECTED));
+            CHECK(editor.fail("component.expect", args) == protocol_error_code::INVALID_ARGS);
+            args.set("tolerance", 0.000001);
+            (void) editor.ok("component.expect", args);
+        }
+    }
+
     TEST_CASE("component.get - known script field types agree with script.list without changing reflection kinds") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("script.create", core::json::object({{"name", "Follower"}}));
