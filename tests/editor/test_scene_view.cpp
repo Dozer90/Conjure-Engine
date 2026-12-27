@@ -291,6 +291,73 @@ TEST_SUITE("editor/scene_view") {
         CHECK(context.camera().far_plane() == 1000.0f);
     }
 
+    TEST_CASE("scene_view_items - the icon and shape share the first enabled source and dim together") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Rig");
+        const auto component = [&](std::string_view command, std::string_view type) {
+            (void) editor.ok(command, core::json::object({{"entity", guid}, {"type", type}}));
+        };
+        const auto switch_source = [&](std::string_view type, bool enabled) {
+            (void) editor.ok("component.set_enabled", core::json::object({
+              {"entity", guid}, {"type", type}, {"enabled", enabled},
+            }));
+        };
+        scene_view_items items = {};
+        const auto expect = [&](std::string_view name, std::optional<object_shape_kind> kind, bool active) {
+            CAPTURE(name);
+            CAPTURE(active);
+            items.collect(editor.context());
+            REQUIRE(items.icons().size() == 1);
+            const auto &icon = items.icons().front();
+            CHECK(icon.name == name);
+            CHECK(icon.active == active);
+            if (!kind) {
+                CHECK(items.shapes().empty());
+                return;
+            }
+            REQUIRE(items.shapes().size() == 1);
+            const auto &shape = items.shapes().front();
+            CHECK(shape.kind == *kind);
+            CHECK(shape.guid == icon.guid);
+            CHECK(shape.active == active);
+        };
+        constexpr auto camera = object_shape_kind::FRUSTUM;
+        constexpr auto light = object_shape_kind::SPHERE;
+        component("component.add", "camera");
+        switch_source("camera", false);
+        expect("entity.camera", camera, false);
+        switch_source("camera", true);
+        component("component.add", "light");
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        constexpr std::string_view sound = "conjure.audio.audio_source";
+        component("component.add", sound);
+#endif
+        expect("entity.light.point", light, true);
+        switch_source("light", false);
+        expect("entity.camera", camera, true);
+        switch_source("camera", false);
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        expect("tile.sound", std::nullopt, true);
+        switch_source(sound, false);
+#endif
+        expect("entity.light.point", light, false);
+
+        // Both off and just the object off use the same dim state. The component order still applies.
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", guid}, {"enabled", false}}));
+        expect("entity.light.point", light, false);
+        switch_source("camera", true);
+        expect("entity.camera", camera, false);
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", guid}, {"enabled", true}}));
+        expect("entity.camera", camera, true);
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        component("component.remove", "light");
+        component("component.remove", "camera");
+        expect("tile.sound", std::nullopt, false);
+        switch_source(sound, true);
+        expect("tile.sound", std::nullopt, true);
+#endif
+    }
+
     TEST_CASE("scene_view_items - a nested mark projects and picks at its rendered origin") {
         editor_test::headless_editor editor = {};
         const auto tip = scene_view_scaled_tip(editor);

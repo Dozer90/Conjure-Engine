@@ -42,16 +42,43 @@ namespace conjure::editor {
             return math::vec3(pose * math::vec4(box.center(), 1.0f)) + reach * toward;
         }
 
-        [[nodiscard]] scene_icon icon_of(
+        struct icon_source {
+            ecs::component_id id = {};
+            bool enabled = false;
+        };
+
+        // Choose once for both the mark and its shape. Keep the first present source if all are off.
+        [[nodiscard]] icon_source choose_icon_source(
           const ecs::world &world,
           ecs::entity entity,
           const ecs::component_mask &mask,
           const pick_components &ids,
           ecs::component_id sound
         ) {
+            icon_source first = {};
+            for (const auto id : std::array{ids.light, ids.camera, sound}) {
+                if (!id.is_valid() || !mask.test(id)) {
+                    continue;
+                }
+                if (world.is_component_enabled(entity, id)) {
+                    return {id, true};
+                }
+                if (!first.id.is_valid()) {
+                    first.id = id;
+                }
+            }
+            return first;
+        }
+
+        [[nodiscard]] scene_icon icon_of(
+          const ecs::world &world, ecs::entity entity, ecs::component_id source, const pick_components &ids
+        ) {
             scene_icon icon = {};
+            if (!source.is_valid()) {
+                return icon;
+            }
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-            if (ids.light.is_valid() && mask.test(ids.light)) {
+            if (source == ids.light) {
                 const auto *lamp = static_cast<const renderer::light_component *>(world.get_raw(entity, ids.light));
                 if (lamp != nullptr) {
                     switch (lamp->lightData.type) {
@@ -66,10 +93,10 @@ namespace conjure::editor {
                             break;
                     }
                     icon.tint = lamp->lightData.colour;
-                    return icon;
                 }
+                return icon;
             }
-            if (ids.camera.is_valid() && mask.test(ids.camera)) {
+            if (source == ids.camera) {
                 icon.name = "entity.camera";
                 return icon;
             }
@@ -78,9 +105,7 @@ namespace conjure::editor {
             (void) entity;
             (void) ids;
 #endif
-            if (sound.is_valid() && mask.test(sound)) {
-                icon.name = "tile.sound";
-            }
+            icon.name = "tile.sound";
             return icon;
         }
     }
@@ -162,15 +187,18 @@ namespace conjure::editor {
                 if (local != nullptr) {
                     const auto &pose = node.pose;
                     if (icons) {
-                        auto icon = icon_of(world, entity, mask, ids, sound);
+                        const auto source = choose_icon_source(world, entity, mask, ids, sound);
+                        auto icon = icon_of(world, entity, source.id, ids);
                         if (!icon.name.empty()) {
                             const auto guid = scene.guid_of(entity);
                             if (guid) {
                                 icon.guid = *guid;
                                 icon.position = math::vec3(pose[3]);
-                                icon.active = scene.is_active(entity);
+                                icon.active = source.enabled && scene.is_active(entity);
                                 mIcons.push_back(icon);
-                                if (auto shape = object_shape_of(world, entity, mask, ids, pose)) {
+                                ecs::component_mask selected = {};
+                                selected.set(source.id);
+                                if (auto shape = object_shape_of(world, entity, selected, ids, pose)) {
                                     shape->guid = icon.guid;
                                     shape->active = icon.active;
                                     mShapes.push_back(*shape);
