@@ -46,7 +46,6 @@ namespace conjure::editor::ui {
         std::string text = "";
         std::string_view kind = {};
         core::log_level level = core::log_level::INFO;
-        std::string summaryRow = "";    // optional display only, text stays the exact line for Copy Line
     };
 
     class CONJURE_API ai_session_panel final : public editor_panel {

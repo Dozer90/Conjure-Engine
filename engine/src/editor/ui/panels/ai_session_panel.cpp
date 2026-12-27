@@ -29,32 +29,6 @@ namespace conjure::editor::ui {
         constexpr std::string_view WARNING_EVENT = "warning";
         constexpr std::string_view LOG_EVENT = "log";
 
-        // Only command-file summaries and batches have command counts. Cache the display line once on
-        // receipt. The LOG list shows the first line and puts the full multi-line message in its tooltip.
-        std::string reply_summary_row(const core::json::value &result, std::string_view text) {
-            u64 succeeded = 0;
-            u64 failed = 0;
-            if (result["executed"].is_integer() && result["succeeded"].is_integer() && result["failed"].is_integer()) {
-                succeeded = result["succeeded"].as_u64();
-                failed = result["failed"].as_u64();
-            } else if (result["results"].is_array() && result["count"].is_integer()) {
-                for (const auto child : result["results"]) {
-                    const auto ok = child["ok"];
-                    if (!ok.is_bool()) {
-                        return {};
-                    }
-                    if (ok.as_bool()) {
-                        ++succeeded;
-                    } else {
-                        ++failed;
-                    }
-                }
-            } else {
-                return {};
-            }
-            return std::format("{} failed, {} succeeded, {} run\n{}", failed, succeeded, failed + succeeded, text);
-        }
-
         /// <summary>
         /// A field of 'height' across 'area', centred in it.
         /// </summary>
@@ -105,8 +79,6 @@ namespace conjure::editor::ui {
         const core::json::value ok = root["ok"];
         if (ok.is_bool() && !ok.as_bool()) {
             line.level = core::log_level::ERR;
-        } else if (ok.as_bool()) {
-            line.summaryRow = reply_summary_row(root["result"], line.text);
         }
         return line;
     }
