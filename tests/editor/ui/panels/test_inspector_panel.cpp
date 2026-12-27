@@ -841,6 +841,65 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(text_of(*gone) == "The selected entity no longer exists.");
     }
 
+    TEST_CASE("inspector_panel - Light has its own switch, stays editable off, and marks a change during Play") {
+        editor_test::headless_editor editor = {};
+        const auto other = editor.create_entity("Other");
+        const auto guid = editor.create_entity("Lamp");
+        for (const auto &id : {other, guid}) {
+            (void) editor.ok("component.add", core::json::object({{"entity", id}, {"type", "light"}}));
+        }
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({other, guid})}}));
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        constexpr std::string_view light = "conjure.renderer.light";
+        const auto switch_item = [&] {
+            const auto *section = section_of(light);
+            REQUIRE(section != nullptr);
+            const auto *item = inside(kit::widget_kind::CHECKBOX, section->bounds);
+            REQUIRE(item != nullptr);
+            return *item;
+        };
+        const auto read = [&](const std::string &id) {
+            return editor.ok("component.get", core::json::object({
+              {"entity", id}, {"path", "light.lightData.intensity"},
+            }));
+        };
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        REQUIRE(section_of(TRANSFORM) != nullptr);
+        CHECK(inside(kit::widget_kind::CHECKBOX, section_of(TRANSFORM)->bounds) == nullptr);
+        const auto start = switch_item();
+        const auto rows = record().count(kit::widget_kind::PROPERTY_ROW);
+        const auto depth = editor.context().undo().cursor();
+        activate(editor, panel, scope, start.id);
+        CHECK(editor.context().undo().cursor() == depth + 1);
+        CHECK_FALSE(read(guid).root()["enabled"].as_bool(true));
+        CHECK(read(other).root()["enabled"].as_bool());
+        CHECK(section_of(light)->text == kit::colour_token::MUTED);
+        CHECK(record().count(kit::widget_kind::PROPERTY_ROW) == rows);
+        (void) editor.ok("history.undo");
+        CHECK(read(guid).root()["enabled"].as_bool());
+        (void) editor.ok("history.redo");
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", guid}, {"path", "light.lightData.intensity"}, {"value", 3.0f},
+        }));
+        (void) editor.ok("play.start");
+        select(editor, guid);
+        draw(editor, panel, scope);
+        CHECK(switch_item().bounds.min.x == start.bounds.min.x);
+        activate(editor, panel, scope, switch_item().id);
+        CHECK(read(guid).root()["enabled"].as_bool());
+        CHECK(read(guid).root()["value"].as_f32() == 3.0f);
+        CHECK(inside(kit::widget_kind::DOT, section_of(light)->bounds) != nullptr);
+        (void) editor.ok("play.stop");
+        select(editor, guid);
+        draw(editor, panel, scope);
+        CHECK(switch_item().bounds.min.x == start.bounds.min.x);
+        CHECK_FALSE(read(guid).root()["enabled"].as_bool(true));
+    }
+
     TEST_CASE("inspector_panel - section headers draw their title in strong on head, in High contrast and Midnight") {
         std::string_view name = "";
         SUBCASE("High contrast") {
@@ -3664,6 +3723,52 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
 #endif
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("inspector_panel - two quick script switch clicks neither fold nor open a script") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Scripted");
+        const std::string source = "using Conjure; namespace Game; class Slide : ScriptBehaviour { }";
+        (void) editor.ok("script.write", editor_test::script_write_args("Slide.cs", source));
+        register_script_class(editor, "Game.Slide", {"speed"});
+        for (const auto name : {"Game.Slide", "Game.Gone"}) {
+            (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", name}}));
+        }
+        select(editor, guid);
+        bool opened = false;
+        editor.context().set_file_opener([&opened](const std::filesystem::path &, bool) {
+            opened = true;
+            return core::result<void>::success();
+        });
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto *missing = section_of("conjure.scripting.script_component[1]");
+        REQUIRE(missing != nullptr);
+        CHECK(inside(kit::widget_kind::CHECKBOX, missing->bounds) == nullptr);
+        REQUIRE(section_of(SCRIPT_SECTION) != nullptr);
+        const auto *item = inside(kit::widget_kind::CHECKBOX, section_of(SCRIPT_SECTION)->bounds);
+        REQUIRE(item != nullptr);
+        const auto at = centre_of(*item);
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMousePosEvent(at.x, at.y);
+        draw(editor, panel, scope);
+        const auto depth = editor.context().undo().cursor();
+        for (const bool off : {true, false}) {
+            io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+            draw(editor, panel, scope);
+            io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            CHECK(script_row_names(SCRIPT_SECTION).size() == 1);
+            const auto state = editor.ok("component.list", core::json::object({{"entity", guid}}));
+            CHECK(state.root()["switchedOff"].size() == (off ? 1u : 0u));
+            CHECK_FALSE(opened);
+        }
+        CHECK(editor.context().undo().cursor() == depth + 2);
+    }
+
     TEST_CASE("inspector_panel - #422 a script opens by a double click on its name and from its menu") {
         editor_test::headless_editor editor = {};
         const std::string toys =

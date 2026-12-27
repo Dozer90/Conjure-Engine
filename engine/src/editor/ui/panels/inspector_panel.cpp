@@ -897,6 +897,25 @@ namespace conjure::editor::ui {
             return registry.is_registered(id) && access::is_editable(registry.info(id));
         }
 
+        [[nodiscard]] std::string switch_hint(std::string_view title, bool enabled) {
+            return enabled ? std::format("Enabled: click to switch {} off", title) :
+              std::format("Off: click to switch {} on", title);
+        }
+
+        void toggle_switch(
+          editor_context &context,
+          const core::uuid &guid,
+          std::string_view typeName,
+          bool enabled,
+          std::optional<usize> script = std::nullopt
+        ) {
+            auto args = core::json::object({{"entity", guid.to_string()}, {"type", typeName}, {"enabled", !enabled}});
+            if (script.has_value()) {
+                args.set("script", static_cast<u32>(*script));
+            }
+            support::fire_command(context, "component.set_enabled", std::move(args));
+        }
+
         /*-------------------------------------------------------------------*/
         // Change markers
 
@@ -1999,12 +2018,26 @@ namespace conjure::editor::ui {
         props.title = title;
         props.icon = icon_of(typeName);
         props.marks.changedByPlay = marker != nullptr && marker->changed;
+        std::string hint = {};
+        if (context.components().info(id.value()).is_switchable()) {
+            const bool enabled = scene.world().is_component_enabled(entity, id.value());
+            hint = switch_hint(title, enabled);
+            props.checked = enabled;
+            props.checkLabel = "Enabled";
+            props.checkHint = hint;
+            if (playing && context.play().snapshot_component_enabled(guid, typeName) != enabled) {
+                props.marks.changedByPlay = true;
+            }
+        }
         props.marks.pinnable = pinnable;
         props.marks.pin = componentState;
         props.pinLabel = pin_text(COMPONENT_PIN_TEXTS, componentState);
         props.changeLabel = CHANGED_TEXT;
         props.defaultOpen = true;
         kit::property_section section(grid, key, props);
+        if (section.check_pressed() && props.checked.has_value()) {
+            toggle_switch(context, guid, typeName, *props.checked);
+        }
         if (section.pin_pressed()) {
             toggle_pin(context, guid, componentState, typeName, {});
         }
@@ -2189,6 +2222,7 @@ namespace conjure::editor::ui {
 
         bool changed = false;
         bool discrete = false;
+        std::optional<usize> toggle = std::nullopt;
         const usize count = live.root()["scripts"].size();
         for (usize index = 0; index < count; ++index) {
             const core::json::value entry = live.root()["scripts"][index];
@@ -2227,8 +2261,14 @@ namespace conjure::editor::ui {
             props.icon = missing ? "asset.problem" : icon_of(typeName);
             props.tag = missing ? (className.empty() ? "unknown class" : className) : nameSpace;
             props.keepTitle = true;
+            std::string hint = {};
             if (missing) {
                 props.hint = status->tooltip;
+            } else {
+                props.checked = entry["enabled"].as_bool(true);
+                props.checkLabel = "Enabled";
+                hint = switch_hint(title, *props.checked);
+                props.checkHint = hint;
             }
             props.marks.changedByPlay = entryChanged;
             props.marks.pinnable = pinnable;
@@ -2247,6 +2287,9 @@ namespace conjure::editor::ui {
                 lostClass.emplace(hash);
             }
             kit::property_section section(grid, key, props);
+            if (section.check_pressed() && !missing) {
+                toggle = index;
+            }
             if (section.pin_pressed()) {
                 toggle_pin(context, guid, state, typeName, fieldsPath);
             }
@@ -2424,6 +2467,11 @@ namespace conjure::editor::ui {
               core::json::object({{"entity", guid.to_string()}, {"path", std::string(typeName)}, {"value", value}}),
               discrete ? 0 : support::coalesce_key(guid.to_string(), typeName)
             );
+        }
+        // A field losing focus may also have committed its whole set this frame. Switch after that write.
+        if (toggle) {
+            const bool enabled = live.root()["scripts"][*toggle]["enabled"].as_bool(true);
+            toggle_switch(context, guid, typeName, enabled, toggle);
         }
 #else
         (void) context;
