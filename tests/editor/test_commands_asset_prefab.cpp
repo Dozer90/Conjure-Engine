@@ -569,6 +569,85 @@ namespace {
 
 TEST_SUITE("editor/commands_asset_prefab") {
 
+    TEST_CASE("asset.move - a connected model keeps its mesh and generated prefab across rename and replay") {
+        editor_test::headless_editor editor = {};
+        import_tree(editor);
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto model = database.find_by_path(TREE_MODEL);
+        const auto mesh = database.find_by_path("assets://props/tree.gltf#mesh/0");
+        const auto prefab = database.find_by_path(TREE_PREFAB);
+        REQUIRE(model.has_value());
+        REQUIRE(mesh.has_value());
+        REQUIRE(prefab.has_value());
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", TREE_PREFAB}}));
+        REQUIRE(placed.root()["guids"].size() == 1);
+        const auto guid = placed.root()["guids"][0].as_string();
+        (void) editor.ok("scene.save");
+        constexpr std::string_view SOURCE = "assets://props/oak.gltf";
+        constexpr std::string_view INSTANCE = "assets://props/plant.prefab.json";
+        const auto moves = core::json::array({
+          core::json::object({{"from", TREE_MODEL}, {"to", SOURCE}}),
+          core::json::object({{"from", TREE_PREFAB}, {"to", INSTANCE}}),
+        });
+        const auto check = [&](bool moved) {
+            CHECK(database.find_by_path(moved ? SOURCE : TREE_MODEL) == model);
+            CHECK(database.find_by_path(moved ? INSTANCE : TREE_PREFAB) == prefab);
+            CHECK(database.find_by_path(moved ? "assets://props/oak.gltf#mesh/0" : "assets://props/tree.gltf#mesh/0")
+              == mesh);
+            CHECK(is_instance(editor, guid));
+            const auto info = editor.ok("entity.get", core::json::object({{"entity", guid}}));
+            const auto component = info.root()["components"]["conjure.renderer.mesh_renderer"];
+            CHECK(component["mesh"].as_string() == mesh->to_string());
+            CHECK_FALSE(editor.context().scene_dirty());
+        };
+        (void) editor.ok("asset.move", core::json::object({{"moves", moves}}));
+        check(true);
+        (void) editor.ok("history.undo");
+        check(false);
+        (void) editor.ok("history.redo");
+        check(true);
+        // The generated prefab is identified by its source even after the names cease to match.
+        const auto props = editor.project_directory() / "assets/props";
+        write_file(props / "oak.gltf", renamed_triangle());
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", SOURCE}}));
+        CHECK(database.find_by_path(INSTANCE) == prefab);
+        CHECK_FALSE(std::filesystem::exists(props / "oak.prefab.json"));
+        const auto text = editor_test::read_text_file(props / "plant.prefab.json");
+        CHECK(text.find("FreshFromExporter") != std::string::npos);
+    }
+
+    TEST_CASE("asset.move - a glTF keeps embedded data and escapes its external image and buffer paths") {
+        editor_test::headless_editor editor = {};
+        import_tree(editor);
+        const auto props = editor.project_directory() / "assets/props";
+        const auto source = props / "tree.gltf";
+        (void) editor_test::write_tiny_png(props / "art/leaf map.png");
+        write_file(props / "art/tree.bin", "abcd");
+        // An exporter added these two dependencies after import. The cached side files are stale.
+        const auto contents = [](std::string_view folder) {
+            std::string gltf(TRIANGLE_GLTF);
+            gltf.insert(gltf.find("\"scene\""), std::format(R"("images":[{{"uri":"{}/leaf%20map.png"}}],)", folder));
+            gltf.insert(gltf.find(']', gltf.find("\"buffers\"")),
+              std::format(R"(,{{"uri":"{}/tree.bin","byteLength":4}})", folder));
+            return gltf;
+        };
+        const auto before = contents("art");
+        const auto after = contents("new%20%26%20blue");
+        write_file(source, before);
+        const auto moves = core::json::array({
+          core::json::object({{"from", "assets://props/art"}, {"to", "assets://props/new & blue"}}),
+        });
+        (void) editor.ok("asset.move", core::json::object({{"moves", moves}}));
+        CHECK(editor_test::read_text_file(source) == after);
+        CHECK(std::filesystem::exists(props / "new & blue/leaf map.png"));
+        CHECK(editor_test::read_text_file(props / "new & blue/tree.bin") == "abcd");
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(source) == before);
+        CHECK(std::filesystem::exists(props / "art/leaf map.png"));
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(source) == after);
+    }
+
     TEST_CASE("asset.import - a model prefab redo that cannot cook leaves neither half and stays retryable") {
         editor_test::headless_editor editor = {};
         auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
