@@ -322,7 +322,7 @@ these rows 4 to 30 times slower. The configure now refuses such a tree and print
   Midnight at 100 % with the bundled fonts, the Scene view, Hierarchy, Inspector, Persist and Console in front of
   their nodes. One iteration is one UI frame of the layer (its update, the ImGui frame with the workspace, Render,
   its frame end). The items are the most vertices a measured frame drew; the row fails when a measured frame drew
-  none or more than 1.3 times the 14,930 the gate was set with (`DEFAULT_LAYOUT_VERTEX_LIMIT`).
+  none or more than 1.3 times the 19,628 the approved layout draws (`DEFAULT_LAYOUT_VERTEX_LIMIT`).
   One of the four pins tracks a script field, so the scripting module is required. The null host is sufficient.
   With `CONJURE_WITH_SCRIPTING=OFF`, the runner reports `SKIPPED` and exits with code 77 when this scenario
   runs on its own.

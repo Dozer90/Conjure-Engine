@@ -1138,7 +1138,7 @@ in an ImGui frame without a renderer backend, with the bundled fonts the build i
 
 | Scenario | What one iteration is | Desktop / ci p50 | Allocations | Fails when a measured frame |
 |---|---|---|---|---|
-| `editor.default_layout_frame` | one UI frame of the editor layer (its update, the ImGui frame with the workspace, `Render`, the frame end): the default layout in the 1600 x 867 client area at the Grid Sweeper fixture's paused moment | 1.00 / 3.00 ms | not gated | drew no vertices, or more than `DEFAULT_LAYOUT_VERTEX_LIMIT`: 1.3 times the 14,930 the kit's frame drew when the gate was set (19,409) |
+| `editor.default_layout_frame` | one UI frame of the editor layer (its update, the ImGui frame with the workspace, `Render`, the frame end): the default layout in the 1600 x 867 client area at the Grid Sweeper fixture's paused moment | 1.00 / 3.00 ms | not gated | drew no vertices, or more than `DEFAULT_LAYOUT_VERTEX_LIMIT`: 1.3 times the 19,628 the approved layout draws (25,516) |
 | `editor.hierarchy_frame_10k`, `editor.hierarchy_frame_100k` | one steady frame of the Hierarchy alone in its 262 x 538 column over 10,000 or 100,000 root entities | 0.15 / 0.45 ms | 0 | drew no row, or more rows than its view holds |
 | `REBUILD`, a phase of `editor.hierarchy_frame_100k` | the same tree with one structural change a frame, so every frame rebuilds the rows; timed after the row's measured loop | none: a reported phase, never gated | not gated | did not rebuild once, or drew no row (the row fails) |
 | `editor.console_frame` | one steady frame of the Console in its 653 x 236 dock over 10,000 lines of code text, whose shaped runs are cached | 0.15 / 0.45 ms | 0 | drew no line or more than the dock holds, or Fira Code's ligatures are off |

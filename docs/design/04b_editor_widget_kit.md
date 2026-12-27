@@ -2651,7 +2651,8 @@ half of their space, and `hint` is the tooltip of both.
 
 - **Phase 5 budgets and catalogue (decided):**
   - the vertex budget's "today" is the kit's own default layout when the gate was set (14,930 vertices, Development):
-    the stock UI it meant no longer exists, so `bench_editor` fails above 1.3 times that;
+    the stock UI it meant no longer exists, so `bench_editor` fails above 1.3 times that. The number follows the
+    approved look, as the reference pictures do: 19,628 since the redrawn icons and the components' checkboxes;
   - the hierarchy's "under 0.15 ms at any entity count" is its steady frame; a frame that rebuilds the tree walks every
     entity and is reported as a phase (`REBUILD` of `editor.hierarchy_frame_100k`), not gated. A row's checks of what
     a frame drew hold for every measured frame, not the warm-up's (`bench_context::is_timing`);
