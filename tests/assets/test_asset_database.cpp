@@ -21,6 +21,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -2756,6 +2757,10 @@ TEST_SUITE("assets/asset_database") {
                 lookups.fetch_add(1, std::memory_order_relaxed);
             }
         });
+        // A busy machine may start the job late. Without this the rounds could be over before the first lookup.
+        while (lookups.load() == 0) {
+            std::this_thread::yield();
+        }
         for (u32 round = 0; round < 5; ++round) {
             fixture.write_source("many/" + std::to_string(round) + ".ta", "changed " + std::to_string(round));
             CONJURE_REQUIRE_OK(fixture.database->scan());
