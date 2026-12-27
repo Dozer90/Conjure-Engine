@@ -179,6 +179,105 @@ TEST_SUITE("physics/child_colliders") {
         CONJURE_CHECK_OK(f.physics.validate());
     }
 
+    TEST_CASE("child colliders - a solid rail reports contact on the owner in both job modes") {
+        const auto slide = [](core::jobs::job_system &jobs) {
+            physics_fixture f(jobs);
+            const auto owner = f.spawn_box(math::vec3(0.0f), physics::motion_type::STATIC);
+            const auto rail = add_part(f, owner, 4.0f);
+            f.world.get<physics::box_collider>(rail)->halfExtents.x = 2.0f;
+            const auto load = f.spawn_box(math::vec3(4.0f, 0.998f, 0.0f));
+            f.run_step();
+            const auto events = f.physics.contact_events();
+            REQUIRE(events.size() == 1);
+            CHECK(events[0].kind == physics::contact_kind::ENTER);
+            CHECK(((events[0].a == owner && events[0].b == load) || (events[0].a == load && events[0].b == owner)));
+            CONJURE_REQUIRE_OK(f.physics.add_impulse(load, math::vec3(1.0f, 0.0f, 0.0f)));
+            f.run_steps(30);
+            CHECK(f.position_of(load).y > 0.95f);
+            return *f.world.get<scene::local_transform>(load);
+        };
+        core::jobs::job_system inlineJobs = {};
+        const auto serial = slide(inlineJobs);
+        core::jobs::job_system workers = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = parallel_worker_count();
+        REQUIRE(workers.start(desc).has_value());
+        const auto parallel = slide(workers);
+        workers.stop();
+        CHECK(parallel == serial);
+    }
+
+    TEST_CASE("child colliders - the owner's friction wins and a conflicting surface warns once") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto owner = f.spawn_box(math::vec3(0.0f), physics::motion_type::STATIC);
+        const auto rail = add_part(f, owner, 4.0f);
+        f.world.get<physics::box_collider>(rail)->halfExtents.x = 2.0f;
+        physics::physics_material ice = {};
+        ice.friction = 0.0f;
+        CONJURE_REQUIRE_OK(f.world.add<physics::physics_material>(owner, ice));
+        physics::physics_material rough = {};
+        rough.friction = 1.0f;
+        CONJURE_REQUIRE_OK(f.world.add<physics::physics_material>(rail, rough));
+        const auto load = f.spawn_box(math::vec3(4.0f, 0.998f, 0.0f));
+        auto &body = CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(load));
+        body.linearDamping = 0.0f;
+        body.linearVelocity.x = 1.0f;
+        testing::log_capture logs = {};
+        f.run_steps(30);
+        CHECK(f.position_of(load).y > 0.95f);
+        CHECK(f.world.get<physics::rigid_body>(load)->linearVelocity.x == doctest::Approx(1.0f).epsilon(0.001));
+        CHECK(logs.contains("uses the physics material"));
+        CHECK(logs.count(core::log_level::WARN) == 1);
+    }
+
+    TEST_CASE("child colliders - two offset cubes set the mass centre and inertia about it") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto owner = f.create_at(math::vec3(0.0f));
+        const physics::rigid_body body = {.mass = 6.0f, .linearDamping = 0.0f, .angularDamping = 0.0f};
+        CONJURE_REQUIRE_OK(f.world.add<physics::rigid_body>(owner, body));
+        (void)add_part(f, owner, 1.0f);
+        (void)add_part(f, owner, 3.0f);
+        f.run_step();
+        const math::vec3 impulse(0.0f, 6.0f, 0.0f);
+        f32 expectedSpin = 0.0f;
+        SUBCASE("through the combined centre") {
+            CONJURE_REQUIRE_OK(f.physics.add_impulse_at(owner, impulse, math::vec3(2.0f, 0.0f, 0.0f)));
+        }
+        SUBCASE("through the right cube") {
+            // Two 3 kg unit cubes, each a metre from the centre. Iz = 2 * (3/6 + 3) = 7.
+            CONJURE_REQUIRE_OK(f.physics.add_impulse_at(owner, impulse, math::vec3(3.0f, 0.0f, 0.0f)));
+            expectedSpin = 6.0f / 7.0f;
+        }
+        f.run_step();
+        const auto &pulled = CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(owner));
+        CHECK(pulled.linearVelocity.y == doctest::Approx(1.0f));
+        CHECK(pulled.angularVelocity.z == doctest::Approx(expectedSpin).epsilon(0.001));
+    }
+
+    TEST_CASE("child colliders - adding and removing a part wakes the sleeping owner") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto owner = f.spawn_box(math::vec3(0.0f));
+        f.run_step();
+        CONJURE_REQUIRE_OK(f.physics.sleep(owner));
+        f.run_step();
+        REQUIRE(f.settled(owner));
+        const auto rail = add_part(f, owner, 3.0f);
+        f.run_step();
+        CHECK_FALSE(f.physics.is_sleeping(owner));
+        CHECK(owner_at(f, 3.0f) == owner);
+        CONJURE_REQUIRE_OK(f.physics.sleep(owner));
+        f.run_step();
+        REQUIRE(f.settled(owner));
+        CONJURE_REQUIRE_OK(f.world.remove<physics::box_collider>(rail));
+        f.run_step();
+        CHECK_FALSE(f.physics.is_sleeping(owner));
+        CHECK_FALSE(above(f, 3.0f));
+        CHECK(owner_at(f, 0.0f) == owner);
+    }
+
     TEST_CASE("child colliders - owner scale and layer apply once through a grouping node") {
         core::jobs::job_system jobs = {};
         auto settings = still_world();

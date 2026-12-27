@@ -255,6 +255,8 @@ public abstract class ScriptBehaviour
     /// neither this nor OnCollisionExit. With several collision steps a fast body can touch, leave and touch again
     /// within one fixed step: a contact that begins twice calls this once, with the impulses of both hits added up, and
     /// one that was touching, left and touches again calls neither this nor OnCollisionExit.
+    /// When a child's solid collider joins a parent's body, only scripts on the entity with the Rigidbody receive
+    /// this for that side of the contact. Move the handler there to keep receiving it.
     /// </summary>
     protected virtual void OnCollisionEnter(in Collision collision)
     {
@@ -266,6 +268,8 @@ public abstract class ScriptBehaviour
     /// is destroyed (check Other.IsAlive before using it), and at the end of a contact whose collider was made a
     /// trigger while it touched. Under a short contact budget it can come late, and a pair that touches again before
     /// its late exit was reported counts as one contact, with no second OnCollisionEnter.
+    /// When a child's solid collider joins a parent's body, only scripts on the entity with the Rigidbody receive
+    /// this for that side of the contact. Move the handler there to keep receiving it.
     /// </summary>
     protected virtual void OnCollisionExit(in Collision collision)
     {
@@ -276,6 +280,8 @@ public abstract class ScriptBehaviour
     /// normal and an impulse of 0. A pair whose bodies fall asleep reports OnCollisionExit instead (and
     /// OnCollisionEnter when one wakes); triggers have no stay. The engine converts these contacts only while some
     /// loaded script overrides this method.
+    /// When a child's solid collider joins a parent's body, only scripts on the entity with the Rigidbody receive
+    /// this for that side of the contact. Move the handler there to keep receiving it.
     /// </summary>
     protected virtual void OnCollisionStay(in Collision collision)
     {
