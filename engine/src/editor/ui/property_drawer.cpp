@@ -840,10 +840,10 @@ namespace conjure::editor::ui {
             std::array<f32, 16> before = {};
             std::copy(components.begin(), components.end(), before.begin());
             if (asColour && components.size() >= 3 && all_finite(components)) {
-                kit::colour_swatch_props props = {};
+                kit::colour_field_props props = {};
                 props.marks = context.marks;
                 props.hdr = allows_hdr(context, components);
-                (void) kit::colour_swatch(key, components, props, bounds);
+                (void) kit::colour_field(key, components, props, bounds);
             } else {
                 kit::vector_field_props props = {};
                 props.number.speed = drag_speed(context, FLOAT_SPEED);

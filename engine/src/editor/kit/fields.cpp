@@ -941,7 +941,15 @@ namespace conjure::editor::kit {
             scope.describe(colours.fill, colours.line, colours.text, type_role::MONO);
             const painter paint = scope.paint();
             if (!editing) {
-                const std::string_view text = number_text(value, props, buffer);
+                const rect shown = text_area_of(bounds, padding, padding * (1.0f - NUMBER_TEXT_PADDING_ROOM));
+                std::string_view text = {};
+                if constexpr (std::is_floating_point_v<ValueType>) {
+                    text = props.rounded ?
+                      rounded_number(static_cast<f64>(value), shown.width(), kit.metrics(), buffer) :
+                      number_text(value, props, buffer);
+                } else {
+                    text = number_text(value, props, buffer);
+                }
                 // A drag shows the values it writes: the mark stands for mixed values only until they are one.
                 if (has(props.marks, field_mark_flags::MIXED) && !session.dragging(id)) {
                     if (scope.visible()) {
@@ -952,7 +960,6 @@ namespace conjure::editor::kit {
                     return result;
                 }
                 if (scope.visible()) {
-                    const rect shown = text_area_of(bounds, padding, padding * (1.0f - NUMBER_TEXT_PADDING_ROOM));
                     paint_number_text(paint, kit.metrics(), shown, colours.text, text, props.unit, scope.disabled());
                 }
                 return result;
@@ -1188,6 +1195,48 @@ namespace conjure::editor::kit {
             return {};
         }
         return std::string_view(begin, static_cast<usize>(written.ptr - begin));
+    }
+
+    std::string_view rounded_number(f64 value, f32 width, const text_metrics &metrics, std::span<char> buffer) {
+        constexpr i32 DECIMALS = 3;
+        // The 1/16 px the painter forgives a text measured for its rectangle (TEXT_FIT_TOLERANCE in paint.cpp).
+        constexpr f32 FIT_TOLERANCE = 1.0f / 16.0f;
+        const auto fits = [&](std::string_view text) {
+            return metrics.measure(type_role::MONO, text).x <= width + FIT_TOLERANCE;
+        };
+        const auto rounded = [&](i32 decimals) noexcept {
+            std::string_view text = format_number(value, decimals, true, buffer);
+            if (text.find('.') != std::string_view::npos && text.find('e') == std::string_view::npos) {
+                text = text.substr(0, text.find_last_not_of('0') + 1);
+                if (text.ends_with('.')) {
+                    text.remove_suffix(1);
+                }
+            }
+            return text == "-0" ? text.substr(1) : text;
+        };
+        if (!std::isfinite(value)) {
+            return format_number(value, -1, true, buffer);
+        }
+        const bool fraction = std::abs(value) < 1.0;
+        for (i32 decimals = DECIMALS; decimals >= (fraction ? 2 : 0); --decimals) {
+            const std::string_view text = rounded(decimals);
+            if (fits(text)) {
+                return text;
+            }
+        }
+        if (!fraction) {
+            return format_number(value, -1, true, buffer);
+        }
+        // "0.72" without its zero, the sign kept: "-0.72" is written over as "-.72".
+        const std::string_view text = rounded(2);
+        const usize zero = text.starts_with('-') ? 1 : 0;
+        if (!text.substr(zero).starts_with("0.")) {
+            return text;
+        }
+        if (zero == 1) {
+            buffer[1] = '-';
+        }
+        return text.substr(1);
     }
 
     std::optional<f64> parse_number(std::string_view text) noexcept {
@@ -1858,6 +1907,52 @@ namespace conjure::editor::kit {
             detail::join_results(result, exchanged);
         });
         return result;
+    }
+
+    math::vec2 measure(const colour_field_props &props, const text_metrics &metrics, const token_set &tokens) {
+        (void) metrics;
+        return math::vec2(std::max(0.0f, props.width), tokens.px(metric::CONTROL_TINY));
+    }
+
+    edit_result colour_field(
+      std::string_view key,
+      std::span<f32> channels,
+      const colour_field_props &props,
+      const std::optional<rect> &bounds
+    ) {
+        CONJURE_ASSERT(channels.size() == 3 || channels.size() == 4, "a colour field has 3 or 4 float channels");
+        if (channels.size() != 3 && channels.size() != 4) {
+            return {};
+        }
+        kit_context &kit = require_kit();
+        const token_set &tokens = kit.tokens();
+        math::vec2 size = measure(props, kit.metrics(), tokens);
+        if (props.width <= 0.0f && !bounds.has_value() && kit.host() == nullptr) {
+            size = detail::fill_size(size, 0.0f);
+        }
+        // The frame records nothing of its own: the numbers and the swatch inside it do.
+        const widget_options options = detail::frame_options(widget_kind::CUSTOM);
+        return detail::with_scope(key, bounds, size, options, [&](widget_scope &scope) {
+            const layout_guard layout;
+            const rect &area = scope.bounds();
+            const f32 square = std::min(area.width(), area.height());
+            const f32 end = std::max(area.min.x, area.max.x - square - tokens.px(metric::GAP_ROW));
+            vector_field_props numbers = {.marks = props.marks, .tags = vector_tags::CHANNELS};
+            numbers.number.speed = COLOUR_CHANNEL_SPEED;
+            numbers.number.rounded = true;
+            if (!props.hdr) {
+                numbers.number.minimum = 0.0;
+                numbers.number.maximum = 1.0;
+            }
+            const usize count = props.alpha ? channels.size() : 3;
+            const rect values{area.min, math::vec2(end, area.max.y)};
+            edit_result result = vector_field(key, channels.first(count), numbers, values);
+            const id_scope ids(key);
+            const colour_swatch_props swatch = {.marks = props.marks, .alpha = props.alpha, .hdr = props.hdr};
+            const rect last{math::vec2(area.max.x - square, area.min.y), area.max};
+            detail::join_results(result, colour_swatch(COLOUR_FIELD_SWATCH_KEY, channels, swatch, last));
+            return result;
+        });
     }
 
     theme_colour shown_colour(std::span<const f32> channels) noexcept {

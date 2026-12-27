@@ -187,6 +187,8 @@ namespace conjure::editor::kit {
                                                 // degree sign joins it: "90°"), only where the value, the space and
                                                 // the unit fit (the value is never cut for it); never part of the
                                                 // text an edit starts from or parses
+        bool rounded = false;                   // a float at rest shows to at most three decimals, and fewer where it
+                                                // is narrow (rounded_number); an edit starts from its whole text
     };
 
     /// <summary>
@@ -272,6 +274,18 @@ namespace conjure::editor::kit {
     /// or a space); "inf", "-inf", "infinity" and "nan" (any case) are the special values. nullopt for anything else.
     /// </summary>
     [[nodiscard]] CONJURE_API std::optional<f64> parse_number(std::string_view text) noexcept;
+
+    /// <summary>
+    /// The text a 'rounded' number shows at rest in 'width' pixels: at most three decimals without trailing zeros
+    /// ("0.722", "0.5", "1"), or as few as fit, a number below 1 losing its leading zero last (".72"). A value that is
+    /// not finite, and one that fits no way, keeps format_number's text. Writes into 'buffer', 32 bytes or more.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string_view rounded_number(
+      f64 value,
+      f32 width,
+      const text_metrics &metrics,
+      std::span<char> buffer
+    );
 
     /*-----------------------------------------------------------------------*/
     // Vector fields
@@ -596,6 +610,46 @@ namespace conjure::editor::kit {
     /// makes ((2.4, 1.2, 0.36) is orange, #ff8026, not the yellow #ffff5c). The alpha is not divided. Pure.
     /// </summary>
     [[nodiscard]] CONJURE_API theme_colour shown_hdr_colour(std::span<const f32> channels) noexcept;
+
+    /// <summary>
+    /// A colour field: a number field per channel, 0 to 1, joined to its R, G, B or A tag, then the colour's swatch,
+    /// a square that opens the colour picker (owner 2026-12-27). A colour without an alpha has no A. Each number shows
+    /// rounded to what its field holds (number_field_props::rounded). 'alpha' and 'hdr' are the swatch's: 'hdr' lifts
+    /// the channels' limits too.
+    /// </summary>
+    struct colour_field_props {
+        field_mark_flags marks = field_mark_flags::NONE;
+        f32 width = 0.0f;                       // at the cursor: 0 takes the width left on the line
+        bool alpha = true;                      // false: four channels show three and keep their alpha
+        bool hdr = false;                       // the channels may lie past 1 and below 0
+    };
+
+    /// <summary>
+    /// The key of a colour field's swatch, under the field's key.
+    /// </summary>
+    inline constexpr std::string_view COLOUR_FIELD_SWATCH_KEY = "swatch";
+
+    /// <summary>
+    /// A colour field's size: 'width' (0 when it fills) by CONTROL_TINY (22). Pure.
+    /// </summary>
+    [[nodiscard]] CONJURE_API math::vec2 measure(
+      const colour_field_props &props,
+      const text_metrics &metrics,
+      const token_set &tokens
+    );
+
+    /// <summary>
+    /// A colour field over 3 (RGB) or 4 (RGBA) float channels: a vector_field keyed 'key' with channel tags, and a
+    /// colour_swatch (COLOUR_FIELD_SWATCH_KEY) GAP_ROW after it. The parts' results joined. A field too narrow for
+    /// both gives the swatch its room first. Asserts on another channel count; in a build without asserts it draws
+    /// nothing.
+    /// </summary>
+    [[nodiscard]] CONJURE_API edit_result colour_field(
+      std::string_view key,
+      std::span<f32> channels,
+      const colour_field_props &props = {},
+      const std::optional<rect> &bounds = std::nullopt
+    );
 
     /// <summary>
     /// The size of an asset slot's icon in pixels at 100 % (scaled and rounded as a metric): a third of the 48 the

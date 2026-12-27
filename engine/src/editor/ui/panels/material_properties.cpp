@@ -157,8 +157,8 @@ namespace conjure::editor::ui {
                     channels[i] = current[i].as_f32();
                 }
                 const auto visible = alpha ? current.size() : usize{3};
-                const kit::colour_swatch_props props = {.alpha = alpha, .hdr = key == "emissiveFactor"};
-                const auto edit = kit::colour_swatch(name, std::span(channels).first(visible), props, bounds);
+                const kit::colour_field_props props = {.alpha = alpha, .hdr = key == "emissiveFactor"};
+                const auto edit = kit::colour_field(name, std::span(channels).first(visible), props, bounds);
                 if (edit.changed || edit.committed) {
                     answer = core::json::document::array();
                     for (usize i = 0; i < current.size(); ++i) {

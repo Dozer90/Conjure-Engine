@@ -229,7 +229,7 @@ namespace conjure::editor::kit {
             {"value", STRING, "", {}, EDITED, "The search text."},
         }};
 
-        constexpr std::array<prop_desc, 11> NUMBER_FIELD_PROPS = {{
+        constexpr std::array<prop_desc, 12> NUMBER_FIELD_PROPS = {{
             {"speed", NUMBER, "0.01", {}, FIXED, "The value's change per pixel dragged."},
             {"minimum", NUMBER, "-inf", {}, BOUND, "The smallest value a drag or an edit leaves."},
             {"maximum", NUMBER, "inf", {}, BOUND, "The largest value a drag or an edit leaves."},
@@ -240,6 +240,7 @@ namespace conjure::editor::kit {
             {"corners", FLAGS, ALL_CORNERS, CORNER_BITS, FIXED, "The rounded corners."},
             {"joinedLeft", BOOL, "false", {}, FIXED, "Leaves its left edge to the control it joins."},
             {"unit", STRING, "", {}, FIXED, "Muted after the value, a space apart (\"m/s\"; a \"°\" joins it)."},
+            {"rounded", BOOL, "false", {}, FIXED, "At rest a float shows to three decimals, or as many as fit."},
             {"value", NUMBER, "", {}, EDITED, "The number (f64, f32, i64, i32 or u64)."},
         }};
 
@@ -292,6 +293,14 @@ namespace conjure::editor::kit {
             {"alpha", BOOL, "true", {}, FIXED, "Its picker edits the alpha."},
             {"hdr", BOOL, "false", {}, FIXED, "Float channels may lie past 1 and below 0, edited unclamped."},
             {"value", COLOUR, "", {}, EDITED, "The colour (a theme colour or channels)."},
+        }};
+
+        constexpr std::array<prop_desc, 5> COLOUR_FIELD_PROPS = {{
+            {"marks", FLAGS, "none", FIELD_MARK_BITS, BOUND, "The numbers' and the swatch's marks."},
+            {"width", NUMBER, "0", {}, FIXED, "Its width in pixels; 0 takes the width left on the line."},
+            {"alpha", BOOL, "true", {}, FIXED, "Shows and edits the alpha of four channels."},
+            {"hdr", BOOL, "false", {}, FIXED, "The channels may lie past 1 and below 0."},
+            {"channels", LIST, "", {}, EDITED, "The channels (three or four)."},
         }};
 
         constexpr std::array<prop_desc, 10> ASSET_SLOT_PROPS = {{
@@ -758,6 +767,7 @@ namespace conjure::editor::kit {
         constexpr std::array<widget_kind, 2> LIST_PARTS = {widget_kind::LOG_ROW, widget_kind::HISTORY_ROW};
         constexpr std::array<widget_kind, 1> TABLE_PARTS = {widget_kind::TABLE_HEADER};
         constexpr std::array<widget_kind, 1> PATH_PARTS = {widget_kind::BUTTON};
+        constexpr std::array<widget_kind, 1> COLOUR_FIELD_PARTS = {widget_kind::COLOUR_SWATCH};
 
         constexpr std::string_view CONTROLS_H = "conjure/editor/kit/controls.h";
         constexpr std::string_view FIELDS_H = "conjure/editor/kit/fields.h";
@@ -770,7 +780,7 @@ namespace conjure::editor::kit {
         constexpr children_kind WIDGETS = children_kind::WIDGETS;
         constexpr children_kind ITEMS = children_kind::ITEMS;
 
-        constexpr std::array<widget_desc, 55> CATALOGUE = {{
+        constexpr std::array<widget_desc, 56> CATALOGUE = {{
             {"button", 1, widget_kind::BUTTON, {}, CONTROLS_H, "button_props", BUTTON_PROPS, PRESSED, NO_CHILDREN, {},
               "A button: an optional icon, the label, a muted detail, a shortcut hint and a chevron.",
               "if (kit::button(\"layout\", {.label = \"Layout\", .detail = \"Default\", .dropdown = true})) { ... }"},
@@ -832,6 +842,9 @@ namespace conjure::editor::kit {
             {"colour_swatch", 1, widget_kind::COLOUR_SWATCH, {}, FIELDS_H, "colour_swatch_props",
               COLOUR_SWATCH_PROPS, EDITED_EVENTS, NO_CHILDREN, {}, "A colour's swatch that opens the colour picker.",
               "const kit::edit_result edit = kit::colour_swatch(\"tint\", tint);"},
+            {"colour_field", 1, widget_kind::VECTOR_FIELD, COLOUR_FIELD_PARTS, FIELDS_H, "colour_field_props",
+              COLOUR_FIELD_PROPS, EDITED_EVENTS, NO_CHILDREN, {}, "A colour's channels as numbers, then its swatch.",
+              "const kit::edit_result edit = kit::colour_field(\"tint\", tint);"},
             {"asset_slot", 1, widget_kind::ASSET_SLOT, {}, FIELDS_H, "asset_slot_props", ASSET_SLOT_PROPS,
               EDITED_EVENTS, NO_CHILDREN, {}, "A thumbnail and an asset path field.",
               "(void) kit::asset_slot(\"texture\", path, {.placeholder = \"None\"});"},
