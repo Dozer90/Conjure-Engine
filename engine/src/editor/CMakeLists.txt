@@ -278,6 +278,10 @@ set_source_files_properties(
     PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
 )
 
+# So is this one: display_text.h declares conjure::editor::ui, which would hide conjure::ui, the game UI module, from
+# the ui:: names of the sources behind it.
+set_source_files_properties(core/commands/commands_component.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+
 # script.create (core/commands/commands_script.cpp) writes a script from Scripts/Behaviour.cs.template or
 # Scripts/Empty.cs.template under managed/Conjure.Templates, the one copy of each, after substituting {NAMESPACE} and
 # {NAME}. The .template extension keeps those two out of every **/*.cs glob, and they sit outside Game/, whose files
