@@ -1536,17 +1536,22 @@ namespace conjure::editor {
         for (const core::vfs::native_entry &entry : entries.value()) {
             const std::string name = utf8_of(entry.path.filename());
             std::string_view process = {};
-            if (!is_session_name(name, process) || entry.kind != core::vfs::native_entry_kind::DIRECTORY) {
+            if (!is_session_name(name, process)) {
                 continue;
             }
             if (!safe_session(*mSession, entry.path)) {
                 // An unsafe lock inside an otherwise reachable session must not let a split pair reach the scan.
-                if (startupWarnings != nullptr && safe_route(*mSession, entry.path) && moving::pending(entry.path)) {
+                if (startupWarnings != nullptr && entry.kind == core::vfs::native_entry_kind::DIRECTORY &&
+                    safe_route(*mSession, entry.path) && moving::pending(entry.path)) {
                     return undo_io_error(std::format(
                       "Cannot safely lock '{}' for move recovery. Check for redirected files and reopen the project.",
                       utf8_of(entry.path)
                     ));
                 }
+                continue;
+            }
+            // Validate before filtering by kind so a redirected session gives the same warning as its parents.
+            if (entry.kind != core::vfs::native_entry_kind::DIRECTORY) {
                 continue;
             }
             // A reused PID may delay ordinary cleanup. A pending move must be resolved before
