@@ -51,6 +51,7 @@ class CONJURE_API editor_workspace
 <tr><td>public</td><td><code class="signature">DROP_<wbr>POSITION_<wbr>WAIT_<wbr>FRAMES</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">6</span></code></td><td>How many draws a drop waits for the pointer&#x27;s position while the platform has not told it (Wayland gives none with a drop, only with the next motion): past them the drop is let go.</td></tr>
 <tr><td>private</td><td><code class="signature">mAssetPicker</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-panel.html">asset_<wbr>picker</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Compile<wbr>Request</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-workspace.html">support::<wbr>tracked_<wbr>command</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Confirm<wbr>Discard<wbr>Copy</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Confirmed<wbr>Rename</code></td><td><code class="signature">std::<wbr>weak_<wbr>ptr&lt;<wbr><span class="k">const</span> <a href="../../editor-context.html">project_<wbr>rename</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Default<wbr>Layout<wbr>Pending</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Default<wbr>Layouts<wbr>Built</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -101,6 +102,7 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">m<wbr>Prefab<wbr>Request</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-workspace.html">support::<wbr>tracked_<wbr>command</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Properties<wbr>Focused</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRecentPaths</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Recovery<wbr>Error</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRevealGame</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSaveAsError</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Save<wbr>As<wbr>Open<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -630,6 +632,11 @@ class CONJURE_API editor_workspace
 #### `draw_play_menu` {#function-draw-play-menu}
 
 <div class="function-declaration" id="function-draw-play-menu-1"><pre><code><span class="k">void</span> draw_play_menu(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `draw_recovery` {#function-draw-recovery}
+
+<div class="function-declaration" id="function-draw-recovery-1"><pre><code><span class="k">void</span> draw_recovery(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 #### `draw_save_as_modal` {#function-draw-save-as-modal}

@@ -53,6 +53,7 @@ class CONJURE_API editor_context
 <tr><td>public</td><td><code class="signature">DEFAULT_<wbr>VIEWPORT_<wbr>ASPECT</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">16.0</span>f / <span class="mi">9.0</span>f</code></td><td>The width / height a view command assumes until a viewport panel reports its own (headless sessions keep it).</td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Asset<wbr>Folder<wbr>Revision</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Asset<wbr>Folders<wbr>Moved</code></td><td><code class="signature"><a href="../../../engine/core/event/event.html">core::<wbr>event</a>&lt;<wbr><span class="k">const</span> <a href="../editor-context.html#symbol-editor-context-asset-folder-moves">asset_<wbr>folder_<wbr>moves</a> &amp;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mAutosave</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-context.html">scene_<wbr>autosave</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Bootstrap<wbr>Project</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mCamera</code></td><td><code class="signature"><a href="../editor-camera/editor-camera.html">editor_camera</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mConsole</code></td><td><code class="signature"><a href="../console-buffer/console-buffer.html">console_buffer</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -69,11 +70,13 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">m<wbr>Export<wbr>Status</code></td><td><code class="signature"><a href="export-status.html">export_status</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFileOpener</code></td><td><code class="signature"><a href="../editor-context.html#symbol-file-open-fn">file_open_fn</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrameTasks</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="frame-task.html">frame_<wbr>task</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Gravity<wbr>Subscription</code></td><td><code class="signature"><a href="../../../engine/core/event/event-subscription.html">core::event_subscription</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Held<wbr>Requests</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="editor-context-held-request.html">held_<wbr>request</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mHost</code></td><td><code class="signature"><a href="editor-host.html">editor_host</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mImports</code></td><td><code class="signature"><a href="../background-imports/background-imports.html">background_imports</a></code></td><td>—</td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mInbound</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../protocol/protocol-message/protocol-request.html">protocol_<wbr>request</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Keeps<wbr>Column<wbr>Widths</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Keep<wbr>Script<wbr>Gravity</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLastLogSeq</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Last<wbr>Script<wbr>Configuration</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">"Debug"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLeftClients</code></td><td><code class="signature">std::vector&lt;<a href="../../../engine/core/types.html#symbol-u32">u32</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -538,6 +541,12 @@ class CONJURE_API editor_context
 
 <p>Points the context at another initialised application (after <code>project.open</code> restarted the engine): scene state, undo stack and selection are cleared, every pending asynchronous request answers <code>CANCELLED</code>, the frame tasks are dropped, the UI host is forgotten (its layer belonged to the old engine) and the module consumer re-installed. The user configuration folder and the user settings are kept: they belong to the user, not to the engine, and so are the requests that <code><a href="#function-tick-1">tick</a>()</code> held back behind the <code>project.open</code>, which run on the new project.</p>
 
+#### `refresh_scene_gravity` {#function-refresh-scene-gravity}
+
+<div class="function-declaration" id="function-refresh-scene-gravity-1"><pre><code><span class="k">void</span> refresh_scene_gravity();</code></pre></div>
+
+<p>Queues the scene override or the current project&#x27;s gravity for the next physics push.</p>
+
 #### `register_response_sink` {#function-register-response-sink}
 
 <div class="function-declaration" id="function-register-response-sink-1"><pre><code><span class="k">void</span> register_response_sink(
@@ -753,6 +762,13 @@ class CONJURE_API editor_context
     std::string path);</code></pre></div>
 
 <p>The open scene was saved under another path (<code>scene.save_as</code>): sets the path and clears the dirty flag. The scene is the same one, so <code><a href="#function-scene-generation-1">scene_generation</a>()</code> does not move.</p>
+
+#### `set_scene_settings` {#function-set-scene-settings}
+
+<div class="function-declaration" id="function-set-scene-settings-1"><pre><code><span class="k">void</span> set_scene_settings(
+    <a href="../../../engine/core/json/document/json-document.html">core::json::document</a> settings);</code></pre></div>
+
+<p>Edits scene settings without replacing a script&#x27;s gravity for an unrelated change.</p>
 
 #### `set_scene_state` {#function-set-scene-state}
 

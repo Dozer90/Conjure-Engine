@@ -100,6 +100,7 @@ class CONJURE_API inspector_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mPartCache</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../inspector-panel.html">asset_<wbr>part_<wbr>cache</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPartSource</code></td><td><code class="signature"><a href="../../property-drawer/ui-asset-part-source.html">asset_part_source</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mReveal</code></td><td><code class="signature"><a href="../../../kit/containers/kit-property-reveal.html">kit::property_reveal</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSceneEdit</code></td><td><code class="signature"><a href="ui-inspector-panel-scene-edit.html">scene_edit</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">NAME_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"name"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">OPEN_<wbr>SCRIPT_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"Open script"</span></code></td><td>The items of a section&#x27;s context menu, of the entity pin&#x27;s and of the settings menu, keyed by their labels.</td></tr>
 <tr><td>public</td><td><code class="signature">OVERRIDE_<wbr>RECOUNT_<wbr>FRAMES</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">15</span></code></td><td>While playing, the prefab banner counts its instance&#x27;s overrides at most once per this many simulated frames (about a quarter of a second at 60 fixed updates a second): the game moves values without a command, and the count&#x27;s diff reads every entity of the instance and its asset.</td></tr>
@@ -293,6 +294,11 @@ class CONJURE_API inspector_panel final : public editor_panel
     <a href="../../../kit/containers/kit-property-section.html">kit::property_section</a> &amp;section,
     <span class="k">const</span> <a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;guid,
     std::string_view typeName);</code></pre></div>
+
+#### `draw_scene` {#function-draw-scene}
+
+<div class="function-declaration" id="function-draw-scene-1"><pre><code><span class="k">void</span> draw_scene(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 #### `draw_scripts` {#function-draw-scripts}
 

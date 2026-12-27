@@ -52,6 +52,7 @@ class CONJURE_API selection_set
 <tr><td>private</td><td><code class="signature">mLookups</code></td><td><code class="signature"><span class="k">mutable</span> std::atomic&lt;<a href="../../../engine/core/types.html#symbol-u64">u64</a>&gt;</code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOnChanged</code></td><td><code class="signature"><a href="../../../engine/core/event/event.html">core::event</a>&lt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPrimary</code></td><td><code class="signature"><a href="../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">core::<wbr>uuid::<wbr>null()</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Scene<wbr>Selected</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -121,6 +122,18 @@ class CONJURE_API selection_set
     std::span&lt;<span class="k">const</span> <a href="../../../engine/core/uuid/uuid.html">core::uuid</a>&gt; guids);</code></pre></div>
 
 <p>Removes guids; when the primary leaves, the lowest remaining guid takes its place. Emits <code>on_changed</code> when anything was removed.</p>
+
+#### `scene_selected` {#function-scene-selected}
+
+<div class="function-declaration" id="function-scene-selected-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> scene_selected() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True after an explicit scene selection until clear, set, or an entity is selected.</p>
+
+#### `select_scene` {#function-select-scene}
+
+<div class="function-declaration" id="function-select-scene-1"><pre><code><span class="k">void</span> select_scene();</code></pre></div>
+
+<p>Targets the scene for inspection. This clears the entity selection and keeps it empty.</p>
 
 #### `set` {#function-set}
 

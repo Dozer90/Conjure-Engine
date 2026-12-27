@@ -90,6 +90,15 @@ class CONJURE_API environment_asset
 
 <div class="function-declaration" id="function-prefiltered-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="cubemap-data.html">cubemap_data</a> &amp;prefiltered() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `read_preview` {#function-read-preview}
+
+<div class="function-declaration" id="function-read-preview-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;<a href="../texture-asset/texture-asset.html">texture_asset</a>&gt; read_preview(
+    <a href="../../core/vfs/file-system/vfs-file.html">core::vfs::file</a> &amp;file,
+    <a href="../../core/types.html#symbol-u64">u64</a> offset,
+    <a href="../../core/types.html#symbol-u32">u32</a> side);</code></pre></div>
+
+<p>Reads one +Z face of the cooked sky at <code>offset</code> for a square thumbnail, tone-mapped to sRGB. Picks the smallest mip at least <code>side</code> across, or the original if smaller. Rejects a zero side, an incomplete sky, or a selected face wider than 512 pixels.</p>
+
 #### `set_name` {#function-set-name}
 
 <div class="function-declaration" id="function-set-name-1"><pre><code><span class="k">void</span> set_name(

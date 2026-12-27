@@ -153,6 +153,12 @@ class type_registry;
 class renderer;
 ```
 
+### `scene_autosave` {#symbol-scene-autosave}
+
+```cpp
+class scene_autosave;
+```
+
 ### `script_build` {#symbol-script-build}
 
 ```cpp

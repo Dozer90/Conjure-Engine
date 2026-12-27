@@ -64,6 +64,7 @@ class CONJURE_API hierarchy_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mFooterStart</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mHintDirty</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Hint<wbr>Generation</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Inspect<wbr>Scene</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLastPrimary</code></td><td><code class="signature"><a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMenuAnchor</code></td><td><code class="signature"><a href="../../../kit/layout/kit-rect.html">kit::rect</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMenuGuid</code></td><td><code class="signature"><a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -244,6 +245,11 @@ class CONJURE_API hierarchy_panel final : public editor_panel
 <div class="function-declaration" id="function-reveal-rows-1"><pre><code><span class="k">void</span> reveal_rows(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <a href="../../../../../engine/ecs/entity/entity.html">ecs::entity</a> rename = {});</code></pre></div>
+
+#### `scene_title` {#function-scene-title}
+
+<div class="function-declaration" id="function-scene-title-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> std::string_view scene_title(
+    <span class="k">const</span> <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 #### `select_range` {#function-select-range}
 

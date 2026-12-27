@@ -2052,6 +2052,7 @@ nav:
                   - handbook/editor/editor/ui/panels/inspector-panel.md
                   - "ui::inspector_panel": handbook/editor/editor/ui/panels/inspector-panel/ui-inspector-panel.md
                   - "ui::inspector_panel::component_marker": handbook/editor/editor/ui/panels/inspector-panel/ui-inspector-panel-component-marker.md
+                  - "ui::inspector_panel::scene_edit": handbook/editor/editor/ui/panels/inspector-panel/ui-inspector-panel-scene-edit.md
               - "kit_panel_desc.h":
                   - handbook/editor/editor/kit-panel-desc.md
                   - "kit_drawer_desc": handbook/editor/editor/kit-panel-desc/kit-drawer-desc.md

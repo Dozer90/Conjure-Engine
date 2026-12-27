@@ -18,6 +18,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`ui::inspector_panel::component_marker`](inspector-panel/ui-inspector-panel-component-marker.md) | Whether one component of the selected entity differs from the snapshot of <code>play.start</code>, and that snapshot (its rows compare their values with it). |
+| [`ui::inspector_panel::scene_edit`](inspector-panel/ui-inspector-panel-scene-edit.md) |  |
 
 ## Classes
 
