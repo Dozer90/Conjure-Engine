@@ -140,6 +140,7 @@ character_capsule character_capsule_of(const character_controller &controller) n
 bool physics_world::state::create_character(
   ecs::entity target,
   const character_controller &controller,
+  const math::transform &pose,
   ecs::command_buffer &deferred
 ) {
     if (characterCount >= settings.maxCharacters) {
@@ -159,8 +160,6 @@ bool physics_world::state::create_character(
         return false;
     }
     const u8 layer = resolve_layer(target, controller.layer);
-    const math::transform pose = compose_world_pose(target);
-
     JPH::CharacterVirtualSettings characterSettings = {};
     fill_settings(characterSettings, controller, layer);
     JPH::Ref<JPH::CharacterVirtual> character = jolt::make_jolt_ref<JPH::CharacterVirtual>(

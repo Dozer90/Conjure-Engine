@@ -126,6 +126,24 @@ namespace {
         return change;
     }
 
+    // Only a rounded input has two representations. Keep the authored one across an unchanged pull,
+    // including the round trip through the parent. Ordinary simulated rotations still copy bit for bit.
+    void store_rotation(math::quat &local, const math::quat &simulated) noexcept {
+        // For every awake body in every step: one that doesn't turn ends here, and the check is inline.
+        if (local == simulated) {
+            return;
+        }
+        const auto corrected = jolt::checked_rotation(local);
+        if (!corrected) {
+            return;
+        }
+        const math::quat turn = jolt::from_jolt(*corrected);
+        if (turn != local && math::same_rotation(turn, simulated, 1.0e-6f)) {
+            return;
+        }
+        local = simulated;
+    }
+
     [[nodiscard]] f32 max_abs_component(const math::vec3 &value) noexcept {
         return std::max(std::abs(value.x), std::max(std::abs(value.y), std::abs(value.z)));
     }
@@ -447,7 +465,7 @@ void physics_world::state::push_collider_changes(u64 since) {
 }
 
 void physics_world::state::follow_root_transform(body_record &row) {
-    const math::transform pose = compose_world_pose(row.entity);
+    const math::transform pose = compose_world_pose(row.entity).value_or(row.lastPulled);
     const pose_change change = pose_difference(pose, row.lastPulled, TELEPORT_EPSILON, TELEPORT_EPSILON);
     if (!row.awaitingPull && change.any()) {
         teleport_row(row, pose, change.position);
@@ -558,7 +576,7 @@ void physics_world::state::push_changed_components(ecs::command_buffer &deferred
         if (row->hasParent) {
             return;   // push_hierarchy_rows
         }
-        const math::transform pose = compose_world_pose(target);
+        const math::transform pose = compose_world_pose(target).value_or(row->lastPulled);
         const pose_change change = pose_difference(pose, row->lastPulled, TELEPORT_EPSILON, TELEPORT_EPSILON);
         if (!row->awaitingPull && change.any()) {
             teleport_row(*row, pose, change.position);
@@ -609,7 +627,7 @@ void physics_world::state::push_hierarchy_rows(f32 fixedDeltaTime) {
             continue;
         }
         if (row.kind == record_kind::BODY && row.movesWithTransform) {
-            const math::transform pose = compose_world_pose(row.entity);
+            const math::transform pose = compose_world_pose(row.entity).value_or(row.lastPulled);
             // The push in which the plate starts to move tells the wake pass, while the plate is still where
             // the bodies on it rest (#348). lastPulled is the pose the last push moved it to.
             note_kinematic_start(
@@ -657,7 +675,7 @@ void physics_world::state::push_hierarchy_rows(f32 fixedDeltaTime) {
         // The changed filter of push_changed_components only sees the row's own columns, so a parented
         // body or character is composed every push: an ancestor moved by gameplay or by its own body
         // would otherwise never reach Jolt. Only the rows of hierarchyRows are walked (code sweep F417).
-        const math::transform pose = compose_world_pose(row.entity);
+        const math::transform pose = compose_world_pose(row.entity).value_or(row.lastPulled);
         // The pose is the pull's local = parentWorld^-1 * world recomposed, whose rounding grows with the
         // coordinates on either side of the round trip (|local| covers a far parent with a child near the
         // origin): far from the origin it exceeds the absolute tolerance and would teleport the row every push.
@@ -757,13 +775,16 @@ void physics_world::state::write_local_pose(ecs::entity target, const math::tran
     const scene::parent *link = read<scene::parent>(target);
     if (link == nullptr || link->value.is_null() || !world->is_alive(link->value)) {
         local->position = worldPose.position;
-        local->rotation = worldPose.rotation;
+        store_rotation(local->rotation, worldPose.rotation);
         return;
     }
-    const math::transform parentWorld = compose_world_pose(link->value);
-    const math::transform relative = parentWorld.inverse() * worldPose;
+    const auto parentWorld = collider_pose(*world, link->value);
+    if (!parentWorld) {
+        return;
+    }
+    const math::transform relative = parentWorld->inverse() * worldPose;
     local->position = relative.position;
-    local->rotation = relative.rotation;
+    store_rotation(local->rotation, relative.rotation);
 }
 
 void physics_world::state::apply_commands(f32 fixedDeltaTime) {
@@ -1117,7 +1138,7 @@ void physics_world::state::pull_chunk(ecs::chunk_view &chunk) {
         mirror_pulled_fields(*row, body);
 
         locals[index].position = current.position;
-        locals[index].rotation = current.rotation;
+        store_rotation(locals[index].rotation, current.rotation);
     }
 }
 

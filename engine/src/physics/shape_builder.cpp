@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <utility>
 
 namespace conjure::physics {
 
@@ -365,7 +366,7 @@ namespace {
       const math::quat &rotation,
       JPH::Vec3Arg scale
     ) noexcept {
-        const JPH::Quat turn = jolt::to_jolt(glm::normalize(rotation));
+        const JPH::Quat turn = jolt::to_jolt(rotation);
         const bool unturned = turn.IsClose(JPH::Quat::sIdentity()) || turn.IsClose(-JPH::Quat::sIdentity());
         if (unturned || JPH::ScaleHelpers::IsUniformScale(scale)) {
             return leaf_takes_scale(kind, scale);
@@ -404,10 +405,11 @@ collider_body_plan plan_collider_body(
         return plan;
     }
     plan.isTrigger = triggers == count;
-    plan.box = colliders.box != nullptr;
+    plan.box = colliders.box != nullptr && collider_rotation(colliders.box->rotation).has_value();
     plan.sphere = colliders.sphere != nullptr;
-    plan.capsule = colliders.capsule != nullptr;
-    plan.convex = colliders.convex != nullptr && !colliders.convex->mesh.id().is_null();
+    plan.capsule = colliders.capsule != nullptr && collider_rotation(colliders.capsule->rotation).has_value();
+    plan.convex = colliders.convex != nullptr && !colliders.convex->mesh.id().is_null()
+      && collider_rotation(colliders.convex->rotation).has_value();
     plan.mesh = colliders.mesh != nullptr && !colliders.mesh->mesh.id().is_null() && motion != motion_type::DYNAMIC;
     if (is_unit_scale(scale)) {
         return plan;
@@ -423,7 +425,7 @@ collider_body_plan plan_collider_body(
     std::array<planned_leaf, 5> leaves = {};
     usize leafCount = 0;
     const auto add = [&](leaf_kind kind, const math::vec3 &offset, const math::quat &rotation) {
-        leaves[leafCount] = planned_leaf{kind, offset, rotation};
+        leaves[leafCount] = planned_leaf{kind, offset, *collider_rotation(rotation)};
         ++leafCount;
     };
     if (plan.box) {
@@ -546,6 +548,22 @@ shape_build_result build_shape(const shape_build_input &input, shape_cache &cach
     }
     if (input.mesh != nullptr) {
         append_mesh(input, leaves, leafCount, out);
+    }
+    // Drop only misplaced leaves, before either the identity shortcut or the compound sees them.
+    usize kept = 0;
+    for (usize index = 0; index < leafCount; ++index) {
+        const auto rotation = collider_rotation(leaves[index].rotation);
+        if (rotation) {
+            if (kept != index) {
+                leaves[kept] = std::move(leaves[index]);
+            }
+            leaves[kept].rotation = *rotation;
+            ++kept;
+        }
+    }
+    if (kept != leafCount) {
+        CONJURE_LOG_WARN(LOG_PHYSICS, "entity {}: collider placement ignored (INVALID_ROTATION)", input.entity);
+        leafCount = kept;
     }
     out.refused = leafCount < buildable_count(input);
     if (leafCount == 0) {

@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <string>
 
@@ -17,6 +18,151 @@ using namespace conjure;
 using namespace physics_test;
 
 TEST_SUITE("physics/rigid_body") {
+
+    TEST_CASE("regression - #482 physics preserves accepted bits on both sides of the scene and Jolt tolerances") {
+        for (const f32 w : {0.9989f, 0.9991f, 0.999994f, 0.999996f, 1.000004f, 1.000006f, 1.0009f, 1.0011f}) {
+            CAPTURE(w);
+            const math::quat raw(-w, 0.0f, 0.0f, 0.0f);
+            const auto stored = scene::storable_rotation(raw);
+            REQUIRE(stored.has_value());
+            CHECK((*stored == raw) == (std::abs(w - 1.0f) < 0.001f));
+            const auto rotation = physics::collider_rotation(raw);
+            REQUIRE(rotation.has_value());
+            CHECK(std::abs(glm::dot(*rotation, *rotation) - 1.0f) <= 1.0e-5f);
+            CHECK(rotation->w == (std::abs(w - 1.0f) < 0.000005f ? -w : -1.0f));
+        }
+    }
+
+    TEST_CASE("regression - #482 a rounded box sleeps for 600 steps without rewriting or jumping") {
+        core::jobs::job_system jobs = {};
+        auto settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture f(jobs, settings);
+        const auto box = f.spawn_box(math::vec3(0.0f));
+        const math::quat typed(0.707f, 0.0f, 0.0f, 0.707f);
+        CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::local_transform>(box)).rotation = typed;
+        f.run_steps(120);
+        REQUIRE(f.settled(box));
+        const auto pose = f.physics.body_pose(box);
+        REQUIRE(pose.has_value());
+        CHECK(std::abs(pose->rotation.z - std::sqrt(0.5f)) < 1.0e-6f);
+        for (u32 step = 0; step < 600; ++step) {
+            f.run_step();
+            REQUIRE(f.settled(box));
+            CHECK(CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::local_transform>(box)).rotation == typed);
+            const auto &sample = CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::interpolated_transform>(box));
+            CHECK(sample.previous.rotation == pose->rotation);
+            CHECK(sample.current.rotation == pose->rotation);
+        }
+    }
+
+    TEST_CASE("regression - #482 rounded triggers, characters, teleports, and scripted kinematic moves") {
+        core::jobs::job_system jobs = {};
+        auto settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture f(jobs, settings);
+        const auto trigger = f.spawn_static_trigger(math::vec3(-5.0f), math::vec3(0.5f));
+        const auto actor = f.spawn_character(math::vec3(0.0f));
+        const auto plate = f.spawn_box(math::vec3(5.0f), physics::motion_type::KINEMATIC);
+        const math::quat typed(0.707f, 0.0f, 0.0f, 0.707f);
+        for (const auto entity : {actor, trigger, plate}) {
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::local_transform>(entity)).rotation = typed;
+        }
+        f.run_steps(2);
+        for (const auto entity : {actor, trigger, plate}) {
+            const auto pose = f.physics.body_pose(entity);
+            REQUIRE(pose.has_value());
+            CHECK(std::abs(pose->rotation.z - std::sqrt(0.5f)) < 1.0e-6f);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::local_transform>(entity)).rotation == typed);
+        }
+        math::transform target = {};
+        target.rotation = math::quat(0.707f, 0.0f, 0.707f, 0.0f);
+        target.position = math::vec3(0.25f);
+        CONJURE_REQUIRE_OK(f.physics.teleport(actor, target));
+        const auto actorTurn = target.rotation;
+        target.position = math::vec3(5.25f);
+        target.rotation = typed;
+        CONJURE_REQUIRE_OK(f.physics.move_kinematic(plate, target));
+        f.run_steps(3);
+        for (const auto entity : {actor, plate}) {
+            const auto pose = f.physics.body_pose(entity);
+            REQUIRE(pose.has_value());
+            const auto expected = entity == actor ? actorTurn : typed;
+            CHECK(std::abs(glm::dot(pose->rotation, glm::normalize(expected))) > 0.99999f);
+        }
+        CHECK(f.position_of(plate).x == doctest::Approx(5.25f));
+    }
+
+    TEST_CASE("regression - #482 a rounded parent carries a plate without moving a resting child's pivot") {
+        core::jobs::job_system jobs = {};
+        auto settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture f(jobs, settings);
+        const auto parent = f.create_at(math::vec3(0.0f));
+        const auto plate = f.spawn_following_plate(math::vec3(3.0f, 0.0f, 0.0f));
+        const auto child = f.spawn_box(math::vec3(-3.0f, 0.0f, 0.0f));
+        const math::quat typed(0.707f, 0.0f, 0.0f, 0.707f);
+        CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::local_transform>(parent)).rotation = typed;
+        for (const auto entity : {plate, child}) {
+            CONJURE_REQUIRE_OK(f.world.add<scene::parent>(entity, scene::parent{parent}));
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::local_transform>(entity)).rotation = typed;
+        }
+        f.run_steps(120);
+        REQUIRE(f.settled(child));
+        CHECK(glm::length(f.position_of(child) - math::vec3(0.0f, -3.0f, 0.0f)) < 1.0e-5f);
+        const auto preview = physics::collider_pose(f.world, child);
+        REQUIRE(preview.has_value());
+        CHECK(glm::length(f.position_of(child) - preview->position) < 1.0e-5f);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::local_transform>(child)).rotation == typed);
+        CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::local_transform>(plate)).position.x = 3.5f;
+        f.run_step();
+        CHECK(glm::length(f.position_of(plate) - math::vec3(0.0f, 3.5f, 0.0f)) < 1.0e-5f);
+        CHECK(f.settled(child));
+        math::transform moved = {};
+        moved.position = math::vec3(0.0f, -4.0f, 0.0f);
+        CONJURE_REQUIRE_OK(f.physics.teleport(child, moved));
+        f.run_step();
+        CHECK(CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::local_transform>(child)).rotation != typed);
+    }
+
+    TEST_CASE("regression - #482 an invalid collider placement warns once and leaves usable siblings") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto box = f.spawn_box(math::vec3(0.0f), physics::motion_type::STATIC);
+        auto &leaf = CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::box_collider>(box));
+        leaf.rotation = math::quat(0.0f, 0.0f, 0.0f, 0.0f);
+        leaf.offset.x = 10.0f;
+        CONJURE_REQUIRE_OK(f.world.add<physics::sphere_collider>(box));
+        testing::log_capture logs = {};
+        f.run_steps(5);
+        CHECK(logs.contains("INVALID_ROTATION"));
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        REQUIRE(f.physics.has_body(box));
+        CHECK(f.physics.bounds().max.x < 1.0f);
+    }
+
+    TEST_CASE("regression - #482 invalid rotations wait for repair and commands refuse them") {
+        core::jobs::job_system jobs = {};
+        for (const f32 w : {0.0f, std::numeric_limits<f32>::infinity(), std::numeric_limits<f32>::quiet_NaN()}) {
+            physics_fixture f(jobs);
+            const auto box = f.spawn_box(math::vec3(0.0f), physics::motion_type::KINEMATIC);
+            math::transform bad = {};
+            bad.rotation = math::quat(w, 0.0f, 0.0f, 0.0f);
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::local_transform>(box)).rotation = bad.rotation;
+            testing::log_capture logs = {};
+            f.run_steps(4);
+            CHECK_FALSE(physics::collider_rotation(bad.rotation).has_value());
+            CHECK_FALSE(physics::collider_pose(f.world, box).has_value());
+            CHECK_FALSE(f.physics.has_body(box));
+            CHECK(logs.contains("INVALID_ROTATION"));
+            CHECK(logs.count(core::log_level::WARN) == 1);
+            CONJURE_REQUIRE_OK(f.world.set<scene::local_transform>(box, at(math::vec3(0.0f))));
+            f.run_step();
+            REQUIRE(f.physics.has_body(box));
+            CONJURE_CHECK_ERROR(f.physics.teleport(box, bad), core::error_code::INVALID_ARGUMENT);
+            CONJURE_CHECK_ERROR(f.physics.move_kinematic(box, bad), core::error_code::INVALID_ARGUMENT);
+        }
+    }
 
     TEST_CASE("rigid_body - free fall matches the semi-implicit Euler closed form within 1 cm") {
         // Jolt integrates v += g dt, then x += v dt (semi-implicit Euler), which after n steps gives a

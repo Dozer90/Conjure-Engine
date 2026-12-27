@@ -125,7 +125,14 @@ namespace {
         math::mat4 matrix = basis.to_matrix();
         for (auto it = path.rbegin(); it != path.rend(); ++it) {
             if (*it != nullptr) {
-                const math::transform local = (*it)->to_transform();
+                math::transform local = (*it)->to_transform();
+                const auto rotation = collider_rotation(local.rotation);
+                if (!rotation) {
+                    plan.rotation = math::quat(1.0f, 0.0f, 0.0f, 0.0f);
+                    plan.invalid = true;
+                    return;
+                }
+                local.rotation = *rotation;
                 matrix *= local.to_matrix();
                 plan.rotation *= local.rotation;
             }
@@ -150,6 +157,7 @@ namespace {
           || std::abs(glm::dot(y, z)) > TOLERANCE * lengths.y * lengths.z
           || std::abs(glm::dot(z, x)) > TOLERANCE * lengths.z * lengths.x) {
             plan.unscaled = true;
+            plan.rotation = collider_rotation(plan.rotation).value_or(math::quat(1.0f, 0.0f, 0.0f, 0.0f));
             return;
         }
         const auto placement = math::transform::from_matrix(matrix);
@@ -619,7 +627,7 @@ shape_build_result physics_world::state::body_shape(const shape_build_input &inp
               "entity {}: child {} {} (INVALID_SHAPE_SCALE)",
               plan.owner,
               entity,
-              plan.invalid ? "has non-finite geometry, ignored" : "has unsupported scale, built unscaled"
+              plan.invalid ? "has invalid geometry, ignored" : "has unsupported scale, built unscaled"
             );
         }
         part.shearWarning = plan.unscaled;

@@ -377,6 +377,13 @@ core::result<void> physics_world::state::queue(body_command command) {
           std::format("non-finite value in a body command for entity {}", command.target)
         );
     }
+    if (command.type == body_command::kind::TELEPORT || command.type == body_command::kind::MOVE_KINEMATIC) {
+        const auto rotation = collider_rotation(command.rotation);
+        if (!rotation) {
+            return core::error(core::error_code::INVALID_ARGUMENT, "A body rotation must have a direction.");
+        }
+        command.rotation = *rotation;
+    }
     const core::result<void> accepted = check_command_target(command);
     if (!accepted.has_value()) {
         return accepted;
@@ -547,6 +554,7 @@ void physics_world::detach() {
     mState->partChanges.reset();
     mState->changedChildren.clear();
     mState->emptyGroups.clear();
+    mState->invalidPlacements.clear();
     mState->waitingOwners.clear();
     mState->waitingParts.clear();
     mState->waitingSensors.clear();

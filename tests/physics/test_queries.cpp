@@ -51,6 +51,38 @@ namespace {
 
 TEST_SUITE("physics/queries") {
 
+    TEST_CASE("regression - #482 rounded rays, overlaps, and casts use the same quarter turn") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, settings_without_gravity());
+        const math::vec3 half(2.0f, 0.25f, 0.25f);
+        const math::quat typed(0.707f, 0.0f, 0.0f, 0.707f);
+        const auto target = f.spawn_box(math::vec3(0.0f), physics::motion_type::STATIC, half);
+        CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::local_transform>(target)).rotation = typed;
+        f.run_step();
+        const auto hit = f.physics.raycast(down_from(5.0f), 10.0f);
+        REQUIRE(hit.has_value());
+        CHECK(hit->entity == target);
+        CHECK(std::abs(hit->distance - 3.0f) < 1.0e-4f);
+        std::array<ecs::entity, 2> out = {};
+        const math::vec3 centre(0.0f, 3.5f, 0.0f);
+        REQUIRE(f.physics.overlap_box(centre, half, typed, out) == 1);
+        CHECK(out[0] == target);
+        math::transform start = {};
+        start.position = centre + math::vec3(0.0f, 0.0f, 5.0f);
+        start.rotation = typed;
+        const math::vec3 direction(0.0f, 0.0f, -1.0f);
+        const physics::box_shape_desc box{half};
+        const auto cast = f.physics.shape_cast(box, start, direction, 10.0f);
+        REQUIRE(cast.has_value());
+        CHECK(cast->entity == target);
+        for (const f32 w : {0.0f, std::numeric_limits<f32>::infinity(), std::numeric_limits<f32>::quiet_NaN()}) {
+            start.rotation = math::quat(w, 0.0f, 0.0f, 0.0f);
+            start.position.y = 0.0f;
+            CHECK(f.physics.overlap_box(math::vec3(0.0f), half, start.rotation, out) == 0);
+            CHECK_FALSE(f.physics.shape_cast(box, start, direction, 10.0f).has_value());
+        }
+    }
+
     TEST_CASE("query_filter - defaults include every layer and static bodies but no triggers") {
         const physics::query_filter filter = {};
         CHECK(filter.layers == physics::physics_layer_mask::all());

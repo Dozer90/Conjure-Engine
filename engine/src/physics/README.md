@@ -215,7 +215,13 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   body the row becomes (#349). The properties are applied before them as well: Jolt drops the part of a
   velocity that lies on a locked axis and cuts one that is above `maxLinearVelocity` when it is set, so a
   velocity written together with the lock flag or the limit that held it back has to find the body
-  already free. A pose that differs from the last pulled pose is a teleport
+  already free. The scene keeps rounded rotations such as `[0, 0, 0.707, 0.707]` (#482). The Physics
+  overlay and the simulation share `collider_pose` and `collider_rotation`, which check each local
+  turn before composing it. Jolt's length check keeps accepted components unchanged. Other usable inputs
+  become unit rotations for the shape, pose comparison, and interpolation. An unchanged pull keeps
+  the typed local turn. An invalid pose waits for repair or leaves the live body at its simulated
+  pose, with one warning per invalid interval. Invalid collider placements follow shape refusal
+  rules. A pose that differs from the last pulled pose is a teleport
   (`SetPositionAndRotation`, `interpolated_transform.previous` reset); "differs" is `TELEPORT_EPSILON`
   (1e-4) per position component and per quaternion component (`math::same_rotation`, a turn of 2e-4 to
   4e-4 rad depending on the axis; code sweep F213 replaced a cosine tolerance that hid turns below 1.6

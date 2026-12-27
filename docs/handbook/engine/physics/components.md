@@ -146,6 +146,21 @@ CONJURE_REFLECT_STRUCT(conjure::physics::rigid_body, "conjure.physics.rigid_body
 
 ### Public
 
+#### `collider_pose` {#function-collider-pose}
+
+<div class="function-declaration" id="function-collider-pose-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::optional&lt;<a href="../core/math/transform/transform.html">math::transform</a>&gt; collider_pose(
+    <span class="k">const</span> <a href="../ecs/world/world.html">ecs::world</a> &amp;world,
+    <a href="../ecs/entity/entity.html">ecs::entity</a> target) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Composes a body&#x27;s pose with the same rotations used to simulate it, including each parent.</p>
+
+#### `collider_rotation` {#function-collider-rotation}
+
+<div class="function-declaration" id="function-collider-rotation-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::optional&lt;<a href="../core/math/glm-types.html#symbol-quat">math::quat</a>&gt; collider_rotation(
+    <span class="k">const</span> <a href="../core/math/glm-types.html#symbol-quat">math::quat</a> &amp;value) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The rotation physics uses for an authored pose or collider, empty for an invalid placement.</p>
+
 #### `plan_child_colliders` {#function-plan-child-colliders}
 
 <div class="function-declaration" id="function-plan-child-colliders-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="components/child-collider-plan.html">child_collider_plan</a> plan_child_colliders(

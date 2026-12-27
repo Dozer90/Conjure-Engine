@@ -22,6 +22,7 @@
     #include "conjure/assets/asset_ref.h"
     #include "conjure/assets/asset_slot.h"
     #include "conjure/physics/collision_mesh_asset.h"
+    #include "conjure/physics/components.h"
     #include "conjure/physics/physics_world.h"
 #endif
 
@@ -518,6 +519,39 @@ TEST_SUITE("editor/overlay_shapes") {
     }
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+
+    TEST_CASE("regression - #482 rounded body and collider place the same box as physics") {
+        editor_test::headless_editor editor = {};
+        const auto box = editor.create_entity("Crate");
+        const auto turn = core::json::array({0.0f, 0.0f, 0.707f, 0.707f});
+        (void) editor.ok("entity.set_transform", core::json::object({{"entity", box}, {"rotation", turn}}));
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", box},
+          {"type", "box_collider"},
+          {"value", core::json::object({
+            {"halfExtents", core::json::array({2.0f, 0.25f, 0.5f})},
+            {"offset", core::json::array({2.0f, 0.0f, 0.0f})},
+            {"rotation", turn},
+          })},
+        }));
+        editor.pump(1);
+        convex_hull_cache hulls = {};
+        recording_sink sink = {};
+        hulls.begin_frame();
+        REQUIRE(emit_colliders(editor.scene(), hulls, sink).complete);
+        REQUIRE(sink.count(overlay_mark::COLLIDER) == 12);
+        const auto extent = sink.extent(overlay_mark::COLLIDER);
+        CHECK(glm::length(extent.min - math::vec3(-2.0f, 1.75f, -0.5f)) < 1.0e-5f);
+        CHECK(glm::length(extent.max - math::vec3(2.0f, 2.25f, 0.5f)) < 1.0e-5f);
+
+        const auto entity = editor.scene().find_guid(*core::uuid::parse(box));
+        auto &collider = CONJURE_REQUIRE_NOT_NULL(editor.scene().world().get<physics::box_collider>(entity));
+        collider.rotation = math::quat(0.0f, 0.0f, 0.0f, 0.0f);
+        recording_sink refused = {};
+        hulls.begin_frame();
+        REQUIRE(emit_colliders(editor.scene(), hulls, refused).complete);
+        CHECK(refused.lines().empty());
+    }
 
     TEST_CASE("emit_colliders - a joined box follows the scaled and rotated owner exactly once") {
         editor_test::headless_editor editor = {};

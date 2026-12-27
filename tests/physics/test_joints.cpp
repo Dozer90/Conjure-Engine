@@ -23,6 +23,29 @@ using namespace physics_test;
 
 TEST_SUITE("physics/joints") {
 
+    TEST_CASE("regression - #482 both rounded endpoints put their anchors in world space") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto load = f.spawn_box(math::vec3(0.0f));
+        const auto hook = f.spawn_box(math::vec3(0.0f, 3.0f, 0.0f), physics::motion_type::STATIC);
+        const math::quat typed(0.707f, 0.0f, 0.0f, 0.707f);
+        for (const auto entity : {load, hook}) {
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::local_transform>(entity)).rotation = typed;
+        }
+        physics::joint link = {};
+        link.kind = physics::joint_kind::DISTANCE;
+        link.toWorld = false;
+        link.other = hook;
+        link.anchor = math::vec3(1.0f, 0.0f, 0.0f);
+        link.otherAnchor = -link.anchor;
+        CONJURE_REQUIRE_OK(f.world.add<physics::joint>(load, link));
+        f.physics.push_transforms(STEP);
+        const auto pose = f.physics.joint_pose(load);
+        REQUIRE(pose.has_value());
+        CHECK(glm::length(pose->pivot - math::vec3(0.0f, 1.0f, 0.0f)) < 1.0e-5f);
+        CHECK(glm::length(pose->origin - math::vec3(0.0f, 2.0f, 0.0f)) < 1.0e-5f);
+    }
+
     TEST_CASE("joint - releasing either endpoint order leaves no dangling holder") {
         core::jobs::job_system jobs = {};
         for (const bool frameFirst : {true, false}) {

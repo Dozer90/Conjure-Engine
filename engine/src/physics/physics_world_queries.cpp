@@ -476,7 +476,7 @@ u32 physics_world::overlap_box(
       !s.busy.load(std::memory_order_acquire),
       "physics_world::overlap_box during a push, step or pull (STEP_IN_PROGRESS)"
     );
-    if (s.busy.load(std::memory_order_acquire) || out.empty()) {
+    if (s.busy.load(std::memory_order_acquire) || out.empty() || !jolt::checked_rotation(rotation)) {
         return 0;
     }
     const body_record *ignored = s.find_row(filter.ignore);
@@ -522,7 +522,7 @@ std::optional<shape_cast_hit> physics_world::shape_cast(
     if (s.busy.load(std::memory_order_acquire) || !(maxDistance > 0.0f)) {
         return std::nullopt;
     }
-    if (!is_finite(start.position) || !is_finite(start.rotation) || !is_finite(direction)) {
+    if (!is_finite(start.position) || !jolt::checked_rotation(start.rotation) || !is_finite(direction)) {
         return std::nullopt;
     }
     const f32 distance = std::min(maxDistance, MAX_RAY_DISTANCE);

@@ -29,6 +29,7 @@
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 
 #include <algorithm>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -482,6 +483,7 @@ void physics_world::state::on_entity_switched_on(ecs::entity target) {
 }
 
 void physics_world::state::on_entity_destroyed(ecs::entity target, ecs::command_buffer &deferred) {
+    invalidPlacements.erase(target.to_u64());
     if (!folderPaths.empty()) {
         revisit_path(target);
     }
@@ -580,8 +582,12 @@ void physics_world::state::add_interpolated(ecs::entity target, ecs::command_buf
     }
     // Seeded with the current world pose: scene propagation renders an entity that carries the component
     // from it alone, so a default value would show the body at the origin until its first pull.
+    const auto pose = collider_pose(*world, target);
+    if (!pose) {
+        return;
+    }
     scene::interpolated_transform initial = {};
-    initial.current = compose_world_pose(target);
+    initial.current = *pose;
     initial.previous = initial.current;
     deferred.add_raw(
       target,
@@ -767,25 +773,44 @@ u8 physics_world::state::resolve_layer(ecs::entity target, u8 requested) const {
     return 0;
 }
 
-math::transform physics_world::state::compose_world_pose(ecs::entity target) const noexcept {
-    math::transform pose = {};
-    const scene::local_transform *local = read<scene::local_transform>(target);
-    if (local != nullptr) {
-        pose = local->to_transform();
+std::optional<math::quat> collider_rotation(const math::quat &value) noexcept {
+    const auto rotation = jolt::checked_rotation(value);
+    if (!rotation) {
+        return std::nullopt;
     }
-    const scene::parent *link = read<scene::parent>(target);
-    u32 depth = 0;
-    while (link != nullptr && !link->value.is_null() && depth < HIERARCHY_WALK_LIMIT) {
-        const ecs::entity ancestor = link->value;
-        if (!world->is_alive(ancestor)) {
+    return jolt::from_jolt(*rotation);
+}
+
+std::optional<math::transform> collider_pose(const ecs::world &world, ecs::entity target) noexcept {
+    math::transform pose = {};
+    for (u32 depth = 0; depth <= HIERARCHY_WALK_LIMIT; ++depth) {
+        const auto *local = world.get<scene::local_transform>(target);
+        if (local != nullptr) {
+            const auto rotation = collider_rotation(local->rotation);
+            if (!rotation) {
+                return std::nullopt;
+            }
+            math::transform step = local->to_transform();
+            step.rotation = *rotation;
+            pose = depth == 0 ? step : step * pose;
+        }
+        const auto *link = world.get<scene::parent>(target);
+        if (link == nullptr || link->value.is_null() || !world.is_alive(link->value)) {
             break;
         }
-        const scene::local_transform *ancestorLocal = read<scene::local_transform>(ancestor);
-        if (ancestorLocal != nullptr) {
-            pose = ancestorLocal->to_transform() * pose;
+        target = link->value;
+    }
+    return pose;
+}
+
+std::optional<math::transform> physics_world::state::compose_world_pose(ecs::entity target) {
+    const auto pose = collider_pose(*world, target);
+    if (!pose) {
+        if (invalidPlacements.insert(target.to_u64()).second) {
+            CONJURE_LOG_WARN(LOG_PHYSICS, "entity {}: placement ignored (INVALID_ROTATION)", target);
         }
-        link = read<scene::parent>(ancestor);
-        ++depth;
+    } else if (!invalidPlacements.empty()) {
+        invalidPlacements.erase(target.to_u64());
     }
     return pose;
 }
@@ -814,6 +839,13 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
         remove_interpolated(target, deferred);
         return false;
     }
+    const auto placement = compose_world_pose(target);
+    if (!placement) {
+        ++stats.bodiesWithoutShape;
+        remove_interpolated(target, deferred);
+        return false;
+    }
+    const math::transform &pose = *placement;
     const character_controller *controller = read_counting<character_controller>(target);
     const rigid_body *body = read_counting<rigid_body>(target);
     if (controller != nullptr) {
@@ -825,11 +857,10 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
               target
             );
         }
-        return create_character(target, *controller, deferred);
+        return create_character(target, *controller, pose, deferred);
     }
 
     const motion_type motion = body == nullptr ? motion_type::STATIC : body->motionType;
-    const math::transform pose = compose_world_pose(target);
     const shape_build_input input = gather_colliders(target, motion, pose.scale);
     const shape_build_result built = body_shape(input, true);
     if (!built.hasCollider) {
@@ -1621,7 +1652,7 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
             }
         }
         if (has_flag(dirty, record_dirty_flags::SHAPE)) {
-            const math::transform pose = compose_world_pose(target);
+            const math::transform pose = compose_world_pose(target).value_or(row->lastPulled);
             const motion_type shapeMotion = shapeFirst ? authored.motionType : row->motion;
             const shape_build_input input = gather_colliders(target, shapeMotion, pose.scale);
             const shape_build_result built = body_shape(input, false);

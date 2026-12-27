@@ -13,6 +13,7 @@
 #include "conjure/scene/components.h"
 
 #include <array>
+#include <cmath>
 #include <limits>
 #include <optional>
 
@@ -49,6 +50,56 @@ namespace {
 }
 
 TEST_SUITE("physics/child_colliders") {
+    TEST_CASE("regression - #482 a zero group rotation drops only that part until repaired") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto owner = f.spawn_box(math::vec3(0.0f));
+        const auto group = f.create_at(math::vec3(0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(group, scene::parent{owner}));
+        (void) add_part(f, group, 2.0f);
+        f.run_step();
+        REQUIRE(owner_at(f, 2.0f) == owner);
+        testing::log_capture logs = {};
+        auto &local = CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::local_transform>(group));
+        local.rotation = math::quat(0.0f, 0.0f, 0.0f, 0.0f);
+        f.run_steps(5);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(owner_at(f, 0.0f) == owner);
+        CHECK_FALSE(above(f, 2.0f));
+        CONJURE_REQUIRE_OK(f.world.set<scene::local_transform>(group, at(math::vec3(0.0f))));
+        f.run_step();
+        CHECK(owner_at(f, 2.0f) == owner);
+    }
+
+    TEST_CASE("regression - #482 rounded group and part rotations keep the assembly rigid") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto owner = f.create_at(math::vec3(0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<physics::rigid_body>(owner));
+        const auto group = f.create_at(math::vec3(0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(group, scene::parent{owner}));
+        const auto part = add_part(f, group, 2.0f);
+        const math::quat typed(0.707f, 0.0f, 0.0f, 0.707f);
+        for (const auto entity : {owner, group, part}) {
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::local_transform>(entity)).rotation = typed;
+        }
+        auto &leaf = CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::box_collider>(part));
+        leaf.rotation = typed;
+        leaf.halfExtents = math::vec3(1.0f, 0.25f, 0.25f);
+        f.run_steps(120);
+        REQUIRE(f.settled(owner));
+        const auto hit = above(f, -2.8f);
+        REQUIRE(hit.has_value());
+        CHECK(hit->entity == owner);
+        CHECK(hit->part == part);
+        CHECK(std::abs(hit->distance - 9.75f) < 1.0e-4f);
+        for (const auto entity : {owner, group, part}) {
+            CHECK(CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::local_transform>(entity)).rotation == typed);
+        }
+        f.run_step();
+        CHECK(f.settled(owner));
+    }
+
     TEST_CASE("child colliders - four legs give a parked body its first shape and leave no fixed copies") {
         for_each_job_mode([](core::jobs::job_system &jobs) {
             physics_fixture f(jobs, still_world());

@@ -167,10 +167,19 @@ namespace conjure::editor {
         }
 
         /// <summary>
+        /// Skip bare objects as scene::world_transform_of does. Apply the simulation's placement at each depth.
+        /// </summary>
+        [[nodiscard]] std::optional<math::transform> body_pose(const ecs::world &world, ecs::entity entity) {
+            return world.has<scene::local_transform>(entity) ? physics::collider_pose(world, entity) : std::nullopt;
+        }
+
+        /// <summary>
         /// Where a collider leaf lies in its body: its offset, then its rotation (shape_builder's compound placement).
         /// </summary>
         [[nodiscard]] math::mat4 leaf_placement(const math::vec3 &offset, const math::quat &rotation) noexcept {
-            return glm::translate(math::mat4(1.0f), offset) * glm::mat4_cast(rotation);
+            // Only leaves accepted by plan_collider_body reach this point.
+            const auto turn = physics::collider_rotation(rotation);
+            return glm::translate(math::mat4(1.0f), offset) * glm::mat4_cast(*turn);
         }
 
         /// <summary>
@@ -423,7 +432,7 @@ namespace conjure::editor {
             if (!scene.is_active(entity)) {
                 return false;
             }
-            const auto placed = scene.world_transform_of(entity);
+            const auto placed = body_pose(world, entity);
             if (!placed) {
                 return false;
             }
@@ -822,7 +831,7 @@ namespace conjure::editor {
             if (!scene.is_active(entity)) {
                 return true;
             }
-            const std::optional<math::transform> pose = scene.world_transform_of(entity);
+            const std::optional<math::transform> pose = body_pose(world, entity);
             if (!pose.has_value()) {
                 return true;
             }
@@ -837,7 +846,7 @@ namespace conjure::editor {
                 // In Play the whole assembly waits for first creation. Later edits can leave
                 // working shapes installed while an individual mesh is still loading.
                 if (part.joined && !part.invalid && (simulation == nullptr || simulation->has_body(part.owner))) {
-                    const auto owner = scene.world_transform_of(part.owner);
+                    const auto owner = body_pose(world, part.owner);
                     if (owner.has_value()) {
                         auto solids = colliders.matching(false);
                         if (simulation != nullptr) {
@@ -888,7 +897,7 @@ namespace conjure::editor {
             if (link == nullptr || !scene.is_active(entity)) {
                 return true;
             }
-            const auto pose = scene.world_transform_of(entity);
+            const auto pose = body_pose(world, entity);
             if (!pose.has_value()) {
                 return true;
             }

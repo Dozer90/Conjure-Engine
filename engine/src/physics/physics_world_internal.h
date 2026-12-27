@@ -495,6 +495,7 @@ namespace conjure::physics {
         std::map<u64, child_collider> childColliders = {};
         std::vector<u64> changedChildren = {};
         std::vector<u64> emptyGroups = {};
+        std::set<u64> invalidPlacements = {};
         std::set<u64> waitingOwners = {};
         std::set<u64> waitingParts = {};
         std::set<u64> waitingSensors = {};
@@ -942,7 +943,7 @@ namespace conjure::physics {
         /// Queues the removal of every interpolated_transform physics added (detach).
         /// </summary>
         void queue_interpolated_removals(ecs::command_buffer &deferred);
-        [[nodiscard]] math::transform compose_world_pose(ecs::entity target) const noexcept;
+        [[nodiscard]] std::optional<math::transform> compose_world_pose(ecs::entity target);
 
         /// <summary>
         /// True when a parent of the entity is disabled. An entity in the scene's hierarchy has the inactive tag
@@ -958,6 +959,7 @@ namespace conjure::physics {
         [[nodiscard]] bool create_character(
           ecs::entity target,
           const character_controller &controller,
+          const math::transform &pose,
           ecs::command_buffer &deferred
         );
         void rebuild_character(body_record &row, const character_controller &controller);

@@ -6,12 +6,14 @@
 #include "conjure/core/api.h"
 #include "conjure/core/enum_flags.h"
 #include "conjure/core/math/glm_types.h"
+#include "conjure/core/math/transform.h"
 #include "conjure/core/reflect/reflect.h"
 #include "conjure/core/types.h"
 #include "conjure/ecs/component.h"
 #include "conjure/ecs/entity.h"
 
 #include <cstddef>
+#include <optional>
 #include <type_traits>
 
 // The body components (docs/design/14_physics.md 2.3, P7). Plain reflected structs with camelCase fields
@@ -261,6 +263,19 @@ namespace conjure::physics {
             return box != nullptr || sphere != nullptr || capsule != nullptr || convex != nullptr || mesh != nullptr;
         }
     };
+
+    /// <summary>
+    /// The rotation physics uses for an authored pose or collider, empty for an invalid placement.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::optional<math::quat> collider_rotation(const math::quat &value) noexcept;
+
+    /// <summary>
+    /// Composes a body's pose with the same rotations used to simulate it, including each parent.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::optional<math::transform> collider_pose(
+      const ecs::world &world,
+      ecs::entity target
+    ) noexcept;
 
     /// <summary>
     /// Placement under the nearest rigid body. Only solid parts join, in the owner's rigid frame.
