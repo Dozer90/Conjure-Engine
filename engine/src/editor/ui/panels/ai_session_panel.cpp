@@ -1,6 +1,7 @@
 #include "conjure/editor/ui/panels/ai_session_panel.h"
 
 #include "editor/ui/display_text.h"
+#include "editor/ui/panels/session_view.h"
 #include "editor/ui/ui_common.h"
 
 #include "conjure/editor/kit/kit.h"
@@ -14,6 +15,7 @@
 #include <filesystem>
 #include <format>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <utility>
 
@@ -21,7 +23,7 @@ namespace conjure::editor::ui {
 
     namespace {
         constexpr std::string_view AI_SESSION_PANEL_STRIP_KEY = "tools";
-        constexpr std::string_view REQUEST_PLACEHOLDER = "{\"id\":1,\"cmd\":\"editor.state\"} or cmd args-json";
+        constexpr std::string_view REQUEST_PLACEHOLDER = "Command and arguments";
 
         // The wire names of the two events whose level the transcript reads (event_broadcaster.h).
         constexpr std::string_view WARNING_EVENT = "warning";
@@ -65,7 +67,8 @@ namespace conjure::editor::ui {
     }
 
     ai_session_panel::ai_session_panel() :
-        editor_panel("AI session", false) {}
+        editor_panel("AI Session", false),
+        mView(std::make_unique<session_view>()) {}
 
     ai_session_panel::~ai_session_panel() {
         if (mConnected) {
@@ -114,10 +117,13 @@ namespace conjure::editor::ui {
             return;
         }
         for (std::string &received : mClient.receive_all()) {
-            append(classify_received(std::move(received)));
+            auto line = classify_received(std::move(received));
+            mView->actions.receive(line.text, line.level);
+            append(std::move(line));
         }
         if (!mClient.is_connected()) {
             mConnected = false;
+            mView->actions.disconnect();
             note("The loopback client was disconnected.", core::log_level::WARN);
         }
     }
@@ -143,6 +149,7 @@ namespace conjure::editor::ui {
             const kit::text_field_props field = {
               .placeholder = REQUEST_PLACEHOLDER,
               .role = kit::type_role::MONO,
+              .placeholderRole = kit::type_role::BODY,
               .takeFocus = mRefocus,
               .unbounded = true,
             };
@@ -162,38 +169,29 @@ namespace conjure::editor::ui {
             }
         }
         update_footer(context);
-        shell.footer(mFooterStart, mFooterEnd);
         if (!shell.begin_content()) {
             return;
         }
+        const auto &tokens = kit::require_kit().tokens();
+        const auto origin = kit::layout_cursor();
+        const auto size = kit::available_size();
+        const f32 footer = tokens.px(kit::metric::FOOTER);
+        const f32 height = std::max(1.0f, size.y - footer);
         if (server == nullptr) {
             (void) kit::empty_state(NO_SERVER_KEY, {.text = "No protocol server in this session"});
-            return;
+        } else {
+            mView->draw(height);
         }
-        // The console's look: the level, the kind in the category's column and the line; no time column (the lines
-        // carry none), the level and kind columns resizable as the console's. The transcript follows its newest line
-        // while it is at the bottom.
-        const kit::list_view_props props = {
-          .rows = mTranscript.size(),
-          .look = kit::list_look::LOG,
-          .follow = true,
-          .showTime = false,
-          .resizable = true,
-          .persistScope = "log:ai_session",
-        };
-        kit::list_view lines(TRANSCRIPT_KEY, props);
-        while (lines.step()) {
-            for (usize index = lines.first(); index < lines.last(); ++index) {
-                const transcript_line &line = mTranscript[index];
-                const auto &message = line.summaryRow.empty() ? line.text : line.summaryRow;
-                lines.line(index, {.category = line.kind, .message = message, .level = line.level});
-                // A response longer than its row, or taller than a tooltip shows, is read whole where it is pasted:
-                // the line's context menu (the line is the item submitted last) copies it.
-                const kit::id_scope lineScope(static_cast<u64>(index));
-                const kit::context_menu menu(LINE_MENU_KEY);
-                if (menu.open() && kit::menu_item(COPY_LINE_ITEM, {.label = "Copy line"})) {
-                    kit::set_clipboard_text(line.text);
-                }
+        const kit::rect area = kit::rect::at(origin + math::vec2(0.0f, height), {size.x, footer});
+        const kit::widget_scope bar("session_status", area,
+          {.kind = kit::widget_kind::CONTAINER, .interactive = false, .hoverable = false, .focusable = false});
+        if (bar.visible()) {
+            const f32 padding = tokens.px(kit::metric::PAD_CONTROL);
+            bar.paint().line(area.min, {area.max.x, area.min.y}, kit::colour_token::LINE2);
+            const kit::rect inner{{area.min.x + padding, area.min.y}, {area.max.x - padding, area.max.y}};
+            kit::label({mFooterStart, kit::type_role::BODY, kit::colour_token::MUTED}, inner);
+            if (!mDetails.empty()) {
+                (void) kit::tooltip(mDetails);
             }
         }
     }
@@ -217,6 +215,7 @@ namespace conjure::editor::ui {
               args.empty() ? "{}" : args
             );
         }
+        mView->actions.send(context, text);
         mClient.send(text);
         ++mSent;
         append({.text = std::move(text), .kind = SENT_KIND, .level = core::log_level::INFO});
@@ -237,6 +236,7 @@ namespace conjure::editor::ui {
         // The server owns one loopback transport for every in-process client; reconnecting reuses it.
         mClient = server->local_loopback().connect();
         mConnected = true;
+        mSetup.clear();
         note("Connected through the in-process loopback transport.", core::log_level::INFO);
         // Where the tokens are, for whoever sets up a client (a token itself is never shown), and the audit log,
         // named whether or not it exists yet: the first recorded command creates it.
@@ -261,12 +261,17 @@ namespace conjure::editor::ui {
         if (presentToken) {
             args.set("token", std::string_view(server->token()));
         }
-        const core::json::document hello = core::json::object({
+        core::json::document hello = core::json::object({
           {"id", "ai_session_panel.hello"},
           {"cmd", "session.hello"},
           {"args", args},
         });
         mClient.send(hello.to_string());
+        if (presentToken) {
+            args.set("token", "(hidden)");
+            hello.set("args", args);
+        }
+        mView->actions.send(context, hello.to_string());
         const std::string_view sent = presentToken ? "session.hello (token hidden)" : "session.hello";
         append({.text = std::string(sent), .kind = SENT_KIND, .level = core::log_level::INFO});
     }
@@ -279,6 +284,12 @@ namespace conjure::editor::ui {
     }
 
     void ai_session_panel::note(std::string text, core::log_level level) {
+        if (level == core::log_level::INFO) {
+            mSetup += '\n';
+            mSetup += text;
+        } else {
+            mView->actions.warn(text);
+        }
         append({.text = std::move(text), .kind = PANEL_KIND, .level = level});
     }
 
@@ -286,7 +297,7 @@ namespace conjure::editor::ui {
         const protocol_server *server = context.server();
         if (server == nullptr) {
             mFooterStart.assign("No protocol server");
-            mFooterEnd.clear();
+            mDetails.clear();
             return;
         }
         // The agents are the status bar's clients; the connections add the in-process ones, this panel's included
@@ -300,12 +311,17 @@ namespace conjure::editor::ui {
           server->bound_port()
         );
         display::append_count(mFooterStart, server->agent_count(), "agent", "agents");
-        mFooterStart += ", ";
-        display::append_count(mFooterStart, server->client_count(), "connection", "connections");
-        mFooterStart += server->token().empty() ? ", no token" : ", token set";
-        mFooterEnd.clear();
-        if (!server->port_file().empty()) {
-            mFooterEnd.assign(support::utf8_from_path(server->port_file()));
+        mDetails.clear();
+        display::append_count(mDetails, server->client_count(), "connection", "connections");
+        mDetails += server->token().empty() ? ", no token" : ", token set";
+        if (mPortFile != server->port_file()) {
+            mPortFile = server->port_file();
+            mPortText = support::utf8_from_path(mPortFile);
         }
+        if (!mPortText.empty()) {
+            mDetails += "\nPort file: ";
+            mDetails += mPortText;
+        }
+        mDetails += mSetup;
     }
 }

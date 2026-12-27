@@ -84,7 +84,7 @@ namespace conjure::editor::ui {
             {"console", "Console", true, &make_panel<console_panel>},
             {"history", "History", false, &make_panel<history_panel>},
             {"profiler", "Profiler", false, &make_panel<profiler_panel>},
-            {"ai_session", "AI session", false, &make_panel<ai_session_panel>},
+            {"ai_session", "AI Session", false, &make_panel<ai_session_panel>},
             {"export", "Export", false, &make_panel<export_dialog>},
             {theme_editor_panel::REGISTRY_NAME, "Themes", false, &make_panel<theme_editor_panel>},
             {widget_gallery_panel::REGISTRY_NAME, "Widget gallery", false, &make_panel<widget_gallery_panel>},

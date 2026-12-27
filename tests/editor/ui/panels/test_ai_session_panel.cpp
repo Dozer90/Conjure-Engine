@@ -1,16 +1,20 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/allocation_scope.h"
+
 #include "editor_test_support.h"
 
 #include "kit/support/kit_test_support.h"
 #include "ui/draw_test_support.h"
 #include "ui/panel_test_support.h"
 
+#include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/kit/containers.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/record.h"
+#include "conjure/editor/kit/views.h"
 #include "conjure/editor/kit/widget.h"
 #include "conjure/editor/protocol/loopback_transport.h"
 #include "conjure/editor/protocol/protocol_server.h"
@@ -32,8 +36,8 @@
 #include <vector>
 
 // ai_session_panel.h: an in-process agent session through the loopback transport, drawn with the widget kit (04b
-// 3.16.11 phase 4): the request field and Send, the transcript in the console's LOG look with each line's level and
-// kind, the footer's server state, the tab's connected dot and the enforcement sweep.
+// 3.16.11 phase 4): requests and replies as expandable actions, the raw transcript, the server state, the tab's
+// connected dot, and the enforcement sweep.
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -43,13 +47,18 @@ namespace {
     /// <summary>
     /// update() and one kit frame of the panel in a window pinned at the origin, 900 x 400.
     /// </summary>
-    void draw(editor_test::headless_editor &editor, ai_session_panel &panel, imgui_frame_scope &scope) {
+    void draw(
+      editor_test::headless_editor &editor,
+      ai_session_panel &panel,
+      imgui_frame_scope &scope,
+      f32 width = 900.0f
+    ) {
         panel.update(editor.context());
         scope.begin_frame();
         {
             const editor_test::kit_frame kitFrame(editor.context());
             ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
-            ImGui::SetNextWindowSize(ImVec2(900.0f, 400.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(width, 400.0f), ImGuiCond_Always);
             panel.draw(editor.context());
         }
         scope.end_frame();
@@ -155,6 +164,8 @@ TEST_SUITE("editor/ui/panels/ai_session_panel") {
         CHECK(actions.rows[1].subject == "Lamp > Light > Intensity");
         CHECK(actions.rows[2].subject == "Desk");
         CHECK(actions.rows[3].subject == "Unknown Entity");
+        actions.send(editor.context(), R"({"cmd":"entity.find","args":{"component":"conjure.renderer.light"}})");
+        CHECK(actions.rows.back().subject == "Light");
     }
 
     TEST_CASE("ai_session_panel - asset UUIDs show the name and a missing asset stays readable") {
@@ -199,6 +210,18 @@ TEST_SUITE("editor/ui/panels/ai_session_panel") {
         actions.disconnect();
         CHECK_FALSE(actions.rows[2].pending);
         CHECK_FALSE(actions.rows[2].failure.empty());
+    }
+
+    TEST_CASE("ai_session_panel - a command file keeps the number run beside its success and failure counts") {
+        editor_test::headless_editor editor = {};
+        session_actions actions = {};
+        actions.send(editor.context(), R"({"cmd":"editor.exec_file","args":{"path":"demo.json"}})");
+        actions.receive(R"({"ok":true,"result":{"executed":3,"succeeded":2,"failed":1}})", core::log_level::INFO);
+        const auto &row = actions.rows.front();
+        CHECK(row.title == "Run Command File");
+        CHECK(row.subject == "demo.json");
+        CHECK(row.status == "2 succeeded, 3 run");
+        CHECK(row.failure == "1 failed");
     }
 
     TEST_CASE("ai_session_panel - batches show each reply and distinguish refusal from rollback") {
@@ -248,7 +271,7 @@ TEST_SUITE("editor/ui/panels/ai_session_panel") {
 
     TEST_CASE("ai_session_panel - constructs closed and disconnected") {
         ai_session_panel panel = {};
-        CHECK(panel.title() == "AI session");
+        CHECK(panel.title() == "AI Session");
         CHECK_FALSE(panel.is_open());
         CHECK_FALSE(panel.is_connected());
         CHECK(panel.sent_count() == 0);
@@ -394,7 +417,13 @@ TEST_SUITE("editor/ui/panels/ai_session_panel") {
             editor_test::ui_kit uiKit;
             frames(editor, panel, scope, 2);
             // Each count with its noun as people read it (the v10 images: "1 agent(s), 2 connection(s)").
-            CHECK(label_holds("1 agent, 2 connections, no token"));
+            CHECK(label_holds("1 agent"));
+            CHECK_FALSE(label_holds("2 connections"));
+            const auto *status = record().find("session_status");
+            REQUIRE(status != nullptr);
+            scope.set_mouse(status->bounds.centre(), false);
+            frames(editor, panel, scope, 40);
+            CHECK(label_holds("2 connections, no token"));
             CHECK_FALSE(label_holds("(s)"));
             CHECK_FALSE(label_holds("client"));
             // The agent goes: none of them, one connection left.
@@ -408,7 +437,8 @@ TEST_SUITE("editor/ui/panels/ai_session_panel") {
             REQUIRE(server.agent_count() == 0);
             REQUIRE(server.client_count() == 1);
             frames(editor, panel, scope, 2);
-            CHECK(label_holds("0 agents, 1 connection, no token"));
+            CHECK(label_holds("0 agents"));
+            CHECK(label_holds("1 connection, no token"));
             CHECK_FALSE(label_holds("(s)"));
         }
         own.disconnect();
@@ -465,7 +495,7 @@ TEST_SUITE("editor/ui/panels/ai_session_panel") {
         editor_test::headless_editor editor = {};
         ai_session_panel panel = {};
         const auto dot = [&]() {
-            kit::panel_chrome chrome("AI session", "ai_session");
+            kit::panel_chrome chrome("AI Session", "ai_session");
             kit::panel_shell shell(chrome);
             panel.decorate(editor.context(), shell);
             return chrome.decoration().statusDot;
@@ -539,20 +569,15 @@ TEST_SUITE("editor/ui/panels/ai_session_panel") {
         editor.pump(2);
         frames(editor, panel, scope, 2);
         const std::vector<kit::record_item> lines = items_of(kit::widget_kind::LOG_ROW);
-        REQUIRE(lines.size() == panel.transcript().size());
-        bool sawFailure = false;
-        for (usize index = 0; index < lines.size(); ++index) {
-            const transcript_line &line = panel.transcript()[index];
-            // The row records its level, its kind and the line.
-            CHECK(record().text_of(lines[index]).ends_with(line.text));
-            CHECK(record().text_of(lines[index]).find(line.kind) != std::string_view::npos);
-            if (line.text.find("\"ok\":false") != std::string::npos) {
-                sawFailure = true;
-                CHECK(line.level == core::log_level::ERR);
-                CHECK(lines[index].text == kit::colour_token::ERR);
-            }
-        }
-        CHECK(sawFailure);
+        REQUIRE(lines.size() == 2);
+        const auto &response = panel.transcript().back();
+        CHECK(response.text.find("\"ok\":false") != std::string::npos);
+        CHECK(response.level == core::log_level::ERR);
+        CHECK(lines.back().text == kit::colour_token::ERR);
+        const std::string_view action = record().text_of(lines.back());
+        CHECK(action.find("Get Entity Nobody") != std::string_view::npos);
+        CHECK(action.find("no entity 'Nobody'") != std::string_view::npos);
+        CHECK(action.find("\"ok\"") == std::string_view::npos);
     }
 
     TEST_CASE("ai_session_panel - Enter in the request field sends it, clears it and keeps the keyboard there") {
@@ -721,81 +746,188 @@ TEST_SUITE("editor/ui/panels/ai_session_panel") {
         CHECK(lines->Scroll.y == doctest::Approx(lines->ScrollMax.y));
         const std::vector<kit::record_item> rows = items_of(kit::widget_kind::LOG_ROW);
         REQUIRE_FALSE(rows.empty());
-        CHECK(record().text_of(rows.back()).ends_with(panel.transcript().back().text));
+        CHECK(record().text_of(rows.back()).ends_with("Ping Editor"));
+        CHECK(panel.transcript().back().kind == ai_session_panel::RESPONSE_KIND);
+        CHECK(panel.transcript().back().text.find("\"ok\":true") != std::string::npos);
     }
 
-    TEST_CASE("ai_session_panel - the level and kind columns drag by edges ruled at rest, kept on reopen") {
-        // #327, the owner's failed Inspector check (form 17c): the transcript's columns resize as the console's do.
+    TEST_CASE("ai_session_panel - the action opens two separate boxes at 860 and 420 px and stays open on reopen") {
         editor_test::headless_editor editor = {};
         ai_session_panel panel = {};
         panel.set_open(true);
         imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
         editor_test::ui_kit uiKit;
-        const kit::token_set &tokens = uiKit.kit().tokens();
-        const std::function<void()> frame = [&] {
-            draw(editor, panel, scope);
+        f32 width = 860.0f;
+        const auto frame = [&] {
+            draw(editor, panel, scope, width);
         };
         panel.send(editor.context(), "session.ping");
         editor.pump(2);
-        frames(editor, panel, scope, 3);
-        const auto grips = [] {
-            std::vector<kit::record_item> found = {};
-            for (const kit::record_item &item : items_of(kit::widget_kind::SEPARATOR)) {
-                if (record().key_of(item) == "resize") {
-                    found.push_back(item);
-                }
-            }
-            return found;
+        frame();
+        frame();
+        frame();
+        const auto rows = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE(rows.size() == 2);
+        CHECK(rows.back().bounds.height() == 24.0f);
+        CHECK(record().text_of(rows.back()).ends_with("Ping Editor"));
+        CHECK(record().find("copy_sent") == nullptr);
+        const auto at = rows.back().bounds.centre();
+        editor_ui_test::drag_with_mouse(at, at, frame);
+        const auto checkBoxes = [&] {
+            const auto *sent = record().find("sent");
+            const auto *received = record().find("received");
+            REQUIRE(sent != nullptr);
+            REQUIRE(received != nullptr);
+            CHECK(sent->bounds.max.x + 10.0f == doctest::Approx(received->bounds.min.x));
+            CHECK(sent->bounds.width() == doctest::Approx(received->bounds.width()));
+            CHECK(received->bounds.max.x < width);
+            CHECK(sent->bounds.width() > 140.0f);
+            CHECK(record().text_of(*sent).starts_with("Sent"));
+            CHECK(record().text_of(*received).starts_with("Received"));
+            CHECK(record().find("copy_sent") != nullptr);
+            CHECK(record().find("copy_received") != nullptr);
         };
-        // No time column: the level's and the kind's edges.
-        std::vector<kit::record_item> edges = grips();
-        REQUIRE(edges.size() == 2);
-        const std::vector<kit::record_item> lines = items_of(kit::widget_kind::LOG_ROW);
-        REQUIRE(lines.size() >= 2);
-        const kit::record_item *list = record().find(ai_session_panel::TRANSCRIPT_KEY);
-        REQUIRE(list != nullptr);
-        const ImGuiWindow *transcript = nullptr;
-        for (ImGuiWindow *window : ImGui::GetCurrentContext()->Windows) {
-            if (window->ChildId == list->id && (window->Flags & ImGuiWindowFlags_ChildWindow) != 0) {
-                transcript = window;
-            }
-        }
-        REQUIRE(transcript != nullptr);
-        // At rest each shows a 1 px line2 rule down the lines.
-        const f32 down = lines.back().bounds.max.y - lines.front().bounds.min.y;
-        const theme_colour line2 = tokens.colour(kit::colour_token::LINE2);
-        for (const kit::record_item &edge : edges) {
-            const kit::rect rule = editor_test::drawn_in(transcript, line2, edge.bounds);
-            CHECK(rule.width() == 1.0f);
-            CHECK(rule.height() == doctest::Approx(down));
-        }
-        // Under the pointer: the resize arrows, and the rule still line2 (the owner's round 4 look made this test's
-        // accent under the pointer faint; his round 5 look keeps it line2: "Keep the line using the dark accent colour,
-        // I don't like the changing hovered or clicked.").
-        const math::vec2 from(edges[1].bounds.centre().x, lines.front().bounds.centre().y);
-        scope.set_mouse(from, false);
-        frames(editor, panel, scope, 2);
-        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
-        const theme_colour faint = tokens.colour(kit::colour_token::FAINT);
-        CHECK(editor_test::drawn_in(transcript, line2, edges[1].bounds).width() == 1.0f);
-        CHECK(editor_test::drawn_in(transcript, faint, edges[1].bounds).empty());
-        // The kind's column dragged 40 px wider, kept when the panel closes and opens again.
-        const f32 kind = edges[1].bounds.min.x;
-        editor_ui_test::drag_with_mouse(from, from + math::vec2(40.0f, 0.0f), frame);
-        CHECK(grips()[1].bounds.min.x == kind + 40.0f);
+        checkBoxes();
+        width = 420.0f;
+        frame();
+        frame();
+        checkBoxes();
         panel.set_open(false);
         frame();
         panel.set_open(true);
-        frames(editor, panel, scope, 2);
-        CHECK(grips()[1].bounds.min.x == kind + 40.0f);
-        // A double click on the edge gives the column its own width back.
-        editor_ui_test::double_click(math::vec2(kind + 40.0f + 5.0f, from.y), frame);
-        CHECK(grips()[1].bounds.min.x == kind);
+        frame();
+        frame();
+        checkBoxes();
     }
 
-    TEST_CASE("ai_session_panel - a right click in the gap after the level or the kind opens the line's menu") {
-        // Management's check of the dividers commit: the strip down the lines takes only the left button, so a right
-        // click in a divider's gap opens the line's menu, whose Copy line copies it, as anywhere else on the line.
+    TEST_CASE("ai_session_panel - running action keeps its open state and copies both full payloads after reply") {
+        editor_test::headless_editor editor = {};
+        ai_session_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        capture_clipboard();
+        const std::string request = R"({"id":")" + std::string(10240, 'q') + R"(","cmd":"session.ping"})";
+        panel.send(editor.context(), request);
+        frames(editor, panel, scope, 3);
+        const auto rows = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE(rows.size() == 2);
+        CHECK(record().text_of(rows.back()).ends_with("Ping Editor Running"));
+        ImGui::ActivateItemByID(rows.back().id);
+        frames(editor, panel, scope, 3);
+        const auto *waiting = record().find("copy_received");
+        REQUIRE(waiting != nullptr);
+        CHECK(has_flag(waiting->state, kit::item_state_flags::DISABLED));
+        const auto *sent = record().find("copy_sent");
+        REQUIRE(sent != nullptr);
+        ImGui::ActivateItemByID(sent->id);
+        frames(editor, panel, scope, 2);
+        CHECK(sClipboard == request);
+        editor.pump(2);
+        frames(editor, panel, scope, 3);
+        const auto completed = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE(completed.size() == rows.size());
+        CHECK(completed.back().id == rows.back().id);
+        CHECK(completed.back().bounds.min.y == rows.back().bounds.min.y);
+        CHECK(record().text_of(completed.back()).ends_with("Ping Editor"));
+        const auto *received = record().find("received");
+        REQUIRE(received != nullptr);
+        CHECK(record().text_of(*received).find("...") != std::string_view::npos);
+        CHECK(record().text_of(*received).size() < request.size());
+        const auto *copy = record().find("copy_received");
+        REQUIRE(copy != nullptr);
+        ImGui::ActivateItemByID(copy->id);
+        frames(editor, panel, scope, 2);
+        REQUIRE(panel.transcript().back().text.size() > 10240);
+        CHECK(sClipboard == panel.transcript().back().text);
+    }
+
+    TEST_CASE("ai_session_panel - the connection action never copies the token") {
+        editor_test::headless_editor editor = {};
+        CONJURE_REQUIRE_OK(editor.application().server().set_token("secret"));
+        ai_session_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        capture_clipboard();
+        panel.send(editor.context(), "session.ping");
+        editor.pump(2);
+        frames(editor, panel, scope, 3);
+        const auto rows = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE(rows.size() == 2);
+        CHECK(record().text_of(rows.front()).ends_with("Agent Connected"));
+        ImGui::ActivateItemByID(rows.front().id);
+        frames(editor, panel, scope, 3);
+        const auto *copy = record().find("copy_sent");
+        REQUIRE(copy != nullptr);
+        ImGui::ActivateItemByID(copy->id);
+        frames(editor, panel, scope, 2);
+        CHECK(sClipboard.find("session.hello") != std::string::npos);
+        CHECK(sClipboard.find("(hidden)") != std::string::npos);
+        CHECK(sClipboard.find("secret") == std::string::npos);
+    }
+
+    TEST_CASE("ai_session_panel - a named batch opens to its own commands with no steady frame allocations") {
+        editor_test::headless_editor editor = {};
+        ai_session_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        panel.send(editor.context(), R"(editor.batch {"label":"Make Door","atomic":false,"commands":[)"
+          R"({"cmd":"entity.create","args":{"name":"Door"}},{"cmd":"entity.get","args":{"entity":"Nobody"}}]})");
+        editor.pump(2);
+        frames(editor, panel, scope, 4);
+        CONJURE_CHECK_NO_ALLOCATIONS(draw(editor, panel, scope));
+        const auto rows = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE(rows.size() == 2);
+        CHECK(record().text_of(rows.back()).ends_with("Make Door 1 succeeded, 1 failed"));
+        ImGui::ActivateItemByID(rows.back().id);
+        frames(editor, panel, scope, 3);
+        const auto opened = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE(opened.size() == 4);
+        CHECK(record().text_of(opened[2]) == "Add New Entity to Scene Door");
+        CHECK(opened[3].text == kit::colour_token::ERR);
+        ImGui::ActivateItemByID(opened[3].id);
+        frames(editor, panel, scope, 4);
+        REQUIRE(record().find("sent") != nullptr);
+        CHECK(record().text_of(*record().find("sent")).find("entity.get") != std::string_view::npos);
+        CONJURE_CHECK_NO_ALLOCATIONS(draw(editor, panel, scope));
+    }
+
+    TEST_CASE("ai_session_panel - new requests and eviction preserve a partially visible action being read") {
+        editor_test::headless_editor editor = {};
+        ai_session_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        for (usize index = 0; index < ai_session_panel::MAX_TRANSCRIPT_LINES; ++index) {
+            panel.send(editor.context(), "session.ping");
+        }
+        frames(editor, panel, scope, 4);
+        const auto *list = record().find(ai_session_panel::TRANSCRIPT_KEY);
+        REQUIRE(list != nullptr);
+        ImGuiWindow *window = nullptr;
+        for (ImGuiWindow *child : ImGui::GetCurrentContext()->Windows) {
+            if (child->ChildId == list->id && (child->Flags & ImGuiWindowFlags_ChildWindow) != 0) {
+                window = child;
+            }
+        }
+        REQUIRE(window != nullptr);
+        ImGui::SetScrollY(window, 251.0f);
+        frames(editor, panel, scope, 2);
+        const auto before = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE_FALSE(before.empty());
+        CHECK(before.front().bounds.min.y < window->Pos.y);
+        CHECK(before.front().bounds.max.y > window->Pos.y);
+        panel.send(editor.context(), "editor.state");
+        frames(editor, panel, scope, 2);
+        const auto after = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE_FALSE(after.empty());
+        CHECK(after.front().id == before.front().id);
+        CHECK(after.front().bounds.min.y == before.front().bounds.min.y);
+    }
+
+    TEST_CASE("ai_session_panel - a right click in either former column gap opens the action's menu") {
         editor_test::headless_editor editor = {};
         ai_session_panel panel = {};
         panel.set_open(true);
@@ -805,22 +937,16 @@ TEST_SUITE("editor/ui/panels/ai_session_panel") {
         panel.send(editor.context(), "session.ping");
         editor.pump(2);
         frames(editor, panel, scope, 3);
-        std::vector<kit::record_item> grips = {};
-        for (const kit::record_item &item : items_of(kit::widget_kind::SEPARATOR)) {
-            if (record().key_of(item) == "resize") {
-                grips.push_back(item);
-            }
-        }
-        REQUIRE(grips.size() == 2);
-        const std::vector<kit::record_item> lines = items_of(kit::widget_kind::LOG_ROW);
-        REQUIRE(lines.size() >= 2);
-        REQUIRE(lines.size() == panel.transcript().size());
-        for (usize grip = 0; grip < grips.size(); ++grip) {
-            CAPTURE(grip);
-            const math::vec2 gap(grips[grip].bounds.centre().x, lines.back().bounds.centre().y);
+        const auto lines = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE(lines.size() == 2);
+        // Exercise the very same pointer positions as the former level and kind grip centres.
+        const auto &tokens = uiKit.kit().tokens();
+        const auto columns = kit::arrange_log_line(lines.back().bounds, false, uiKit.kit().metrics(), tokens);
+        for (const f32 edge : {columns.level.max.x, columns.category.max.x}) {
+            CAPTURE(edge);
+            const math::vec2 gap(edge + 0.5f * tokens.px(kit::metric::GAP_LOG), lines.back().bounds.centre().y);
             scope.set_mouse(gap, false);
             frames(editor, panel, scope, 2);
-            CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
             ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
             draw(editor, panel, scope);
             ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);

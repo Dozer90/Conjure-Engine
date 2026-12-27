@@ -443,6 +443,7 @@ set(CONJURE_EDITOR_KIT_SOURCES
     kit/tokens.cpp
     kit/tree_view.cpp
     kit/typography.h
+    kit/action_list.h
     kit/view_frame.cpp
     kit/view_frame.h
     kit/views.cpp
@@ -667,6 +668,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/panels/ai_session_panel.cpp
     ui/panels/session_actions.cpp
     ui/panels/session_actions.h
+    ui/panels/session_view.cpp
+    ui/panels/session_view.h
     ui/panels/asset_browser_panel.cpp
     ui/panels/asset_properties_panel.cpp
     ui/panels/material_properties.cpp

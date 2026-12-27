@@ -130,7 +130,7 @@ namespace conjure::editor::ui {
                 subject = subject_name(context, name, false);
             }
             const auto path = args["path"].as_string();
-            const auto type = args["type"].as_string();
+            const auto type = args["type"].as_string(args["component"].as_string());
             const auto asset = args["asset"].as_string(args["prefab"].as_string());
             if (cmd.starts_with("component.") && !path.empty()) {
                 const auto resolved = support::resolve_path(context, path);

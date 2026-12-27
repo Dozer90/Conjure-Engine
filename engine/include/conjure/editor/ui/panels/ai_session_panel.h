@@ -9,6 +9,8 @@
 #include "conjure/core/types.h"
 
 #include <deque>
+#include <filesystem>
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -23,19 +25,17 @@
 //   the hello carries the full-control token only when the loopback requires one (--ai-token or --ai-inspect-token
 //   set one; the tokens the editor generates for its TCP port do not gate the loopback); a token never shows in the
 //   transcript.
-// - The transcript lists what was sent and what came back in the console's LOG look, oldest first, following its
-//   newest line while it is at the bottom: each line's level (INFO; ERROR for a failed response; WARN for a warning
-//   event, a log event at its own level, and the panel's own notes of a failed send or a lost connection), its kind
-//   (sent, response, event, panel) and the line itself, cut with an ellipsis and whole in a tooltip; a line's context
-//   menu copies it whole (Copy line), for a response too long for its row or taller than a tooltip shows. It keeps the
-//   newest MAX_TRANSCRIPT_LINES.
-// - The footer says whether the server runs, its port, the agents it serves (the status bar's count) and every
-//   connection (this panel's and other in-process ones included), whether a token is set, and the port file agents
-//   read the port from.
+// - A row per action, its time, title, original subject, and outcome. Open the row for the command and its reply
+//   with Copy on each, or for the commands in a batch. The context menu still copies the whole wire line. Keep the
+//   newest MAX_TRANSCRIPT_LINES actions for display and the newest MAX_TRANSCRIPT_LINES individual lines as before.
+// - The footer says whether the server runs, its port, and the agents it serves. Hover for the connections, token
+//   status, and setup paths.
 // - The tab shows the connected dot while an agent is connected.
 // - Without a protocol server the panel says so, and the strip is disabled.
 
 namespace conjure::editor::ui {
+
+    class session_view;
 
     /// <summary>
     /// One line of the AI session's transcript: the line itself, what it is ("sent", "response", "event", "panel":
@@ -62,7 +62,7 @@ namespace conjure::editor::ui {
             static constexpr std::string_view SEND_KEY = "send";
             static constexpr std::string_view TRANSCRIPT_KEY = "transcript";
             static constexpr std::string_view NO_SERVER_KEY = "no_server";
-            static constexpr std::string_view LINE_MENU_KEY = "line_menu";      // a line's menu, under its index
+            static constexpr std::string_view LINE_MENU_KEY = "line_menu";      // a line's menu, under its key
             static constexpr std::string_view COPY_LINE_ITEM = "copy_line";     // its item: the line copied whole
 
             /// <summary>
@@ -74,11 +74,15 @@ namespace conjure::editor::ui {
             static constexpr std::string_view PANEL_KIND = "panel";
 
         private:
+            std::unique_ptr<session_view> mView;
             loopback_client mClient = {};
             std::deque<transcript_line> mTranscript = {};
             std::string mInput = "";
             std::string mFooterStart = "";              // the server's state, kept so steady frames reuse its memory
-            std::string mFooterEnd = "";                // the port file
+            std::string mDetails = "";
+            std::string mSetup = "";
+            std::filesystem::path mPortFile = {};
+            std::string mPortText = "";
             u32 mSent = 0;
             bool mConnected = false;
             bool mRefocus = false;                      // Enter sent a request: the field takes the keyboard again

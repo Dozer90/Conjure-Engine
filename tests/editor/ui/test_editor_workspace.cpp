@@ -4733,6 +4733,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
                     CHECK(text == "Attach Script...");
                 } else if (key == "Create prefab...") {
                     CHECK(text == "Create Prefab...");
+                } else if (key == "ai_session") {
+                    CHECK(text == "AI Session");
                 } else {
                     CHECK(sentence_case(text));
                 }
@@ -4793,7 +4795,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(checked > 40);
         // The panel whose title was in Title Case.
         CHECK(workspace.panels().find("ai_session") != nullptr);
-        CHECK(workspace.panels().find("ai_session")->title == "AI session");
+        CHECK(workspace.panels().find("ai_session")->title == "AI Session");
         CHECK_FALSE(sentence_case("Save Scene As..."));
         CHECK(sentence_case("About Conjure..."));
     }

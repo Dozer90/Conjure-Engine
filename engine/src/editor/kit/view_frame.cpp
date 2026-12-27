@@ -1,5 +1,6 @@
 #include "editor/kit/view_frame.h"
 
+#include "editor/kit/action_list.h"
 #include "editor/kit/item_probe.h"
 
 #include "conjure/editor/kit/kit_context.h"
@@ -428,6 +429,36 @@ namespace conjure::editor::kit::detail {
           ImGui::GetColorU32(colour, alpha),
           style.ScrollbarRounding
         );
+    }
+
+    action_list::action_list(std::string_view key, const math::vec2 &size, f32 height, f32 restore) :
+        mFrame(acquire_view_frame()) {
+        if (mFrame == nullptr) {
+            return;
+        }
+        if (restore >= 0.0f) {
+            ImGui::SetNextWindowScroll(ImVec2(-1.0f, restore));
+        }
+        const auto pixels = static_cast<usize>(std::ceil(height));
+        if (open_view(*mFrame, key, size, colour_token::CLEAR, 1.0f, pixels, true)) {
+            bounds = mFrame->bounds;
+            scroll = mFrame->window->Scroll.y;
+            follow = scroll >= mFrame->window->ScrollMax.y - 1.0f;
+        }
+    }
+
+    action_list::~action_list() {
+        if (mFrame != nullptr) {
+            if (mFrame->visible && mFrame->window != nullptr) {
+                if (follow) {
+                    note_follow_scroll(*mFrame->window);
+                } else {
+                    mFrame->window->StateStorage.SetFloat(ImHashStr(OVERLAY_FOLLOW_KEY), -1.0f);
+                }
+            }
+            close_view(*mFrame);
+            release_view_frame(mFrame);
+        }
     }
 
     void close_view(view_frame &frame) {
