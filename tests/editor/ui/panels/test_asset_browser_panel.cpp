@@ -3074,6 +3074,15 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         const testing::log_capture logs;
         const std::array<std::string, 1> drop = {dropped_path(outside.path() / "Pack")};
         panel.import_files(editor.context(), drop);
+        if (linkFailure.empty()) {
+            // The link is left out, so the drop asks first and names it.
+            REQUIRE(panel.has_pending_import());
+            imgui_frame_scope scope{};
+            editor_test::ui_kit uiKit;
+            frames(scope, panel, editor, 2);
+            ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).id);
+            frames(scope, panel, editor, 2);
+        }
         finish_import(editor, panel);
         const std::string deep = "assets://" + relative + "/deep.txt";
         CHECK(editor.ok("asset.info", core::json::object({{"asset", deep}})).root()["path"].as_string() == deep);
