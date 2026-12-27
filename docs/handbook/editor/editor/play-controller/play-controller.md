@@ -262,6 +262,13 @@ class CONJURE_API play_controller
 
 <p><code>EDITING</code> -&gt; <code>PLAYING</code>: snapshot, with the scene manager&#x27;s load records (<code>capture_records</code>, whose batch copies keep the loaded scenes&#x27; assets resident until <code><a href="#function-stop-1">stop</a>()</code>), the scene&#x27;s dirty flag kept for <code><a href="#function-stop-1">stop</a>()</code>, freeze undo, <code>PLAY</code> scripts, <code>RUNNING</code> engine, the session&#x27;s clocks back to 0. <code>WRONG_PLAY_STATE</code> otherwise; a failed snapshot is <code>INTERNAL</code> and nothing changes. <code>BUSY</code> while a <code>project.open</code> is pending and while imports the start put off are left (<code><a href="../background-imports/background-imports.html">background_imports</a></code>): a script may load any asset.</p>
 
+#### `start_checked` {#function-start-checked}
+
+<div class="function-declaration" id="function-start-checked-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; start_checked(
+    <span class="k">const</span> std::function&lt;<a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt;()&gt; &amp;check);</code></pre></div>
+
+<p>Like <code><a href="#function-start-1">start</a>()</code>, with a final read-only check after refreshing the script assembly. An error refuses Play before the snapshot or any game callback. The check runs inline and must not change the session.</p>
+
 #### `state` {#function-state}
 
 <div class="function-declaration" id="function-state-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../play-controller.html#symbol-play-state">play_state</a> state() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>

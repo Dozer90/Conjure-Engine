@@ -5004,7 +5004,10 @@
           "access": "public",
           "declaration": [
             "public byte Reserved"
-          ]
+          ],
+          "doc": {
+            "summary": "Reserved for the engine: leave it 0."
+          }
         }
       ]
     },
@@ -5362,7 +5365,10 @@
           "declaration": [
             "KeepSidewaysSpeed = 0"
           ],
-          "value": "0"
+          "value": "0",
+          "doc": {
+            "summary": "Keeps the ground's speed along the ground, not its rise or fall. The default."
+          }
         },
         {
           "id": "F:Conjure.Components.PlatformLeave.KeepAllSpeed",
@@ -5372,7 +5378,10 @@
           "declaration": [
             "KeepAllSpeed = 1"
           ],
-          "value": "1"
+          "value": "1",
+          "doc": {
+            "summary": "Keeps the ground's whole speed: a rising lift throws a jump higher, a sinking one holds it back."
+          }
         },
         {
           "id": "F:Conjure.Components.PlatformLeave.KeepAllButDownwardSpeed",
@@ -5382,7 +5391,10 @@
           "declaration": [
             "KeepAllButDownwardSpeed = 2"
           ],
-          "value": "2"
+          "value": "2",
+          "doc": {
+            "summary": "Keeps the ground's speed except its fall, so a sinking lift never makes a jump lower."
+          }
         },
         {
           "id": "F:Conjure.Components.PlatformLeave.DropSpeed",
@@ -5392,7 +5404,10 @@
           "declaration": [
             "DropSpeed = 3"
           ],
-          "value": "3"
+          "value": "3",
+          "doc": {
+            "summary": "Keeps none of the ground's speed."
+          }
         }
       ]
     },

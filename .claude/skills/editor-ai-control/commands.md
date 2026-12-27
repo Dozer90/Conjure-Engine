@@ -13,8 +13,8 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `9074bf73efe11a19`
-- commands: 136
+- schemaHash: `4b0f91d845587944`
+- commands: 137
 
 ## `asset.create_folder`
 
@@ -37,7 +37,8 @@ Result:
 
 Flags: `mutates`, `requires_project`, `on_disk`
 
-Writes and imports a .cmat from factors and textures, or copies a model material beside its source.
+Writes and imports a .cmat from factors and textures, or copies a model material beside its source. Supply one of
+baseColor and baseColourFactor (RGB or RGBA). baseColorNames lists both spellings.
 
 Arguments:
 
@@ -50,6 +51,7 @@ Arguments:
 | `copyFrom.model` | `string` | yes | |
 | `copyFrom.payload` | `string` | yes | |
 | `baseColor` | `array<number>` | no | 3 to 4 items |
+| `baseColourFactor` | `array<number>` | no | 3 to 4 items |
 | `metallic` | `number` | no | minimum 0; maximum 1 |
 | `roughness` | `number` | no | minimum 0; maximum 1 |
 | `emissive` | `array<number>` | no | exactly 3 items |
@@ -64,6 +66,7 @@ Result:
 
 - `uuid`: `string`
 - `path`: `string`
+- `baseColorNames`: `array<string>`
 - `revision`: `integer`
 
 ## `asset.delete`
@@ -276,9 +279,10 @@ Flags: `mutates`, `requires_project`, `on_disk`
 
 Sets a member of a JSON asset (.cmat, .scene.json, .prefab.json) by property path, written as component paths are
 ("textures.albedo", "baseColourFactor[1]"), and reimports it; a value the import refuses leaves the file as it was.
-With materialEdit, name a material by UUID and supply its asset path and the source and sidecar stamps (byte count,
-colon, 16 lowercase hex digits of FNV-1a 64). Only the specified material value changes. A missing member is
-inserted and returns null as previous.
+For materials baseColorNames lists baseColor and baseColourFactor (RGBA). A literal baseColor member takes
+precedence. With materialEdit, name a material by UUID and supply its asset path and the source and sidecar stamps
+(byte count, colon, 16 lowercase hex digits of FNV-1a 64). Only the specified material value changes. A missing
+member is inserted and returns null as previous.
 
 Arguments:
 
@@ -294,7 +298,9 @@ Arguments:
 
 Result:
 
-(none listed: type `map<string,any>`)
+Notes: other keys: `any`
+
+- `baseColorNames`: `array<string>`
 
 ## `asset.unload_unused`
 
@@ -342,11 +348,38 @@ Result:
 - `value`: `map<string,any>`
 - `revision`: `integer`
 
+## `component.expect`
+
+Flags: `requires_scene`, `read_only`
+
+Reads like component.get. Fails with INVALID_ARGS and details.actual and details.expected on a mismatch. Numbers
+compare at the field's precision with an optional absolute tolerance (default 0).
+
+Arguments:
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `entity` | `string` | yes | guid or hierarchy path |
+| `path` | `string` | yes | |
+| `expected` | `any` | yes | |
+| `tolerance` | `number` | no | minimum 0 |
+
+Result:
+
+- `value`: `any`
+- `type`: `string`
+- `path`: `string`
+- `enabled`: `boolean`
+- `kind`: `string`
+- `scriptKind`: `string`
+- `elementKind`: `string`
+
 ## `component.get`
 
 Flags: `requires_scene`, `read_only`
 
-Reads a property (or a whole component) by reflection path.
+Reads a property (or a whole component) by reflection path. For fields of loaded scripts, scriptKind uses the names
+from script.list and elementKind describes a list's items. kind stays the reflection kind.
 
 Arguments:
 
@@ -362,6 +395,8 @@ Result:
 - `path`: `string`
 - `enabled`: `boolean`
 - `kind`: `string`
+- `scriptKind`: `string`
+- `elementKind`: `string`
 
 ## `component.list`
 
@@ -693,7 +728,8 @@ Result:
 
 Flags: `read_only`
 
-Project, scene, play state, revision, selection and transport facts.
+Project, scene, play state, revision, selection, transport, script host, and the count of attached scripts without a
+working .NET host or class.
 
 Arguments:
 
@@ -701,7 +737,10 @@ Arguments:
 
 Result:
 
-(none listed: type `map<string,any>`)
+Notes: other keys: `any`
+
+- `scriptHost`: `string`
+- `nonRunningScripts`: `integer`
 
 ## `editor.theme.delete`
 
@@ -832,16 +871,18 @@ Result:
 
 ## `entity.bounds`
 
-Flags: `requires_scene`, `read_only`
+Flags: `requires_scene`, `async`, `read_only`, `sync_in_batch`
 
 The world bounds of an entity's subtree (a 1 m box around every entity of the subtree when nothing has render
-bounds).
+bounds). waitForMesh waits for all referenced meshes and uses their loaded bounds. A load failure or changed target
+fails the request. With no mesh the usual answer applies.
 
 Arguments:
 
 | Argument | Type | Required | Notes |
 |---|---|---|---|
 | `entity` | `string` | yes | guid or hierarchy path |
+| `waitForMesh` | `boolean` | no | |
 
 Result:
 
@@ -1505,10 +1546,14 @@ asset answers ASSET_NOT_FOUND and one that cannot be read or is not a registry a
 editing. play.stop stops the game UI after OnDestroy. With the .NET script host it answers BUSY while a
 script.compile runs and STALE_STATE, naming the files, when the scripts changed since they were compiled or the
 build was not loaded. Without a .NET SDK and without loaded scripts it starts without them and says so in the log.
+requireScripts refuses with NOT_AVAILABLE before Play if any attachment lacks a working .NET host or class. The
+count is taken before callbacks run.
 
 Arguments:
 
-(none)
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `requireScripts` | `boolean` | no | |
 
 Result:
 
@@ -1519,6 +1564,8 @@ Notes: play.start sets the session clocks to 0; while editing they keep the valu
 - `simulationFrame`: `integer`; frames simulated in this play session
 - `simulationTime`: `number`; simulated seconds of this play session: fixed steps only, so it stops while paused
 - `fixedStepIndex`: `integer`; fixed steps run in this play session
+- `scriptHost`: `string`
+- `nonRunningScripts`: `integer`
 
 ## `play.state`
 

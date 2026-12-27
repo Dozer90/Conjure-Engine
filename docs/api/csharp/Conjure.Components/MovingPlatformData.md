@@ -30,6 +30,6 @@ public struct MovingPlatformData : IComponent
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="field-reserved"><td><code class="signature"><span class="k">byte</span> Reserved</code></td><td></td></tr>
+<tr id="field-reserved"><td><code class="signature"><span class="k">byte</span> Reserved</code></td><td><p>Reserved for the engine: leave it 0.</p></td></tr>
 </tbody>
 </table>

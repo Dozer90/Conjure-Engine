@@ -115,12 +115,12 @@ that user can and build and load code. Treat that token as that user's password.
 The commands an inspect-only session runs (flag `read_only`):
 
 <!-- BEGIN GENERATED read-only (python tools/generate_agent_skills.py) -->
-`asset.importers`, `asset.info`, `asset.list`, `component.get`, `component.list`, `console.read`, `editor.schema`,
-`editor.state`, `editor.wait_frames`, `entity.bounds`, `entity.find`, `entity.get`, `history.list`, `module.list`,
-`physics.overlap_sphere`, `physics.raycast`, `play.state`, `profiler.frame_stats`, `project.info`,
-`project.list_scenes`, `project.trust_state`, `reflection.asset_types`, `reflection.components`, `reflection.type`,
-`render.resolved_settings`, `scene.get_hierarchy`, `scene.info`, `scene.query`, `script.list`, `script.read`,
-`selection.get`, `session.hello`, `session.ping`, `session.subscribe`, `ui.get`, `view.debug_view`,
+`asset.importers`, `asset.info`, `asset.list`, `component.expect`, `component.get`, `component.list`,
+`console.read`, `editor.schema`, `editor.state`, `editor.wait_frames`, `entity.bounds`, `entity.find`, `entity.get`,
+`history.list`, `module.list`, `physics.overlap_sphere`, `physics.raycast`, `play.state`, `profiler.frame_stats`,
+`project.info`, `project.list_scenes`, `project.trust_state`, `reflection.asset_types`, `reflection.components`,
+`reflection.type`, `render.resolved_settings`, `scene.get_hierarchy`, `scene.info`, `scene.query`, `script.list`,
+`script.read`, `selection.get`, `session.hello`, `session.ping`, `session.subscribe`, `ui.get`, `view.debug_view`,
 `view.get_camera`, `view.mode`, `view.pick`
 <!-- END GENERATED read-only -->
 
@@ -197,9 +197,9 @@ therefore opens a project only after an explicit answer, and opening never impli
 The asynchronous commands, and those of them that answer at once inside `editor.batch`:
 
 <!-- BEGIN GENERATED async (python tools/generate_agent_skills.py) -->
-- `async`: `editor.exec_file`, `editor.wait_frames`, `module.build`, `play.step`, `prefab.apply`, `prefab.create`,
-  `prefab.instantiate`, `prefab.revert`, `project.export`, `script.compile`, `view.screenshot`
-- `sync_in_batch`: `prefab.apply`, `prefab.create`, `prefab.instantiate`, `prefab.revert`
+- `async`: `editor.exec_file`, `editor.wait_frames`, `entity.bounds`, `module.build`, `play.step`, `prefab.apply`,
+  `prefab.create`, `prefab.instantiate`, `prefab.revert`, `project.export`, `script.compile`, `view.screenshot`
+- `sync_in_batch`: `entity.bounds`, `prefab.apply`, `prefab.create`, `prefab.instantiate`, `prefab.revert`
 <!-- END GENERATED async -->
 
 The error codes:
@@ -363,12 +363,12 @@ The commands that change the project's files (flag `on_disk`):
 <!-- END GENERATED on-disk -->
 
 <!-- BEGIN GENERATED catalogue (python tools/generate_agent_skills.py) -->
-## 5. Catalogue (136 commands)
+## 5. Catalogue (137 commands)
 
 | Group | Commands |
 |---|---|
 | asset | `create_folder`, `create_material`, `delete`, `delete_folder`, `import`, `importers`, `info`, `list`, `reimport`, `restore`, `set`, `unload_unused` |
-| component | `add`, `get`, `list`, `remove`, `set`, `set_enabled`, `set_many` |
+| component | `add`, `expect`, `get`, `list`, `remove`, `set`, `set_enabled`, `set_many` |
 | console | `clear`, `read` |
 | editor | `batch`, `begin_transaction`, `end_transaction`, `exec_file`, `layout.reset`, `preferences.get`, `preferences.set`, `quit`, `schema`, `state`, `theme.delete`, `theme.get`, `theme.list`, `theme.save`, `theme.set`, `wait_frames` |
 | entity | `bounds`, `create`, `create_many`, `destroy`, `destroy_many`, `duplicate`, `find`, `get`, `rename`, `restore`, `set_enabled`, `set_parent`, `set_transform` |
