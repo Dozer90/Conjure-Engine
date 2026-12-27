@@ -1403,15 +1403,43 @@ namespace conjure::editor::ui {
     }
 
     void viewport_panel::draw_options_strip(editor_context &context, kit::rect &strip) {
-        // The view-options strip (3.16.3; editor UX round 2, item 7: icons, no text but the view's 2D or 3D): the
-        // view's mode, projection and shading, a spacer, the editor's debug-draw flags, a separator and Focus. An
-        // icon's name is its accessible name and its tooltip, with its key where it has one; the first button's name is
-        // the 2D or 3D it shows, and its tooltip "2D view" or "3D view".
         kit::toolbar_strip options(STRIP_KEY, kit::strip_size::SUB);
         strip = options.bounds();
+        const auto &kit = kit::require_kit();
+        const auto &tokens = kit.tokens();
+        const auto &metrics = kit.metrics();
+        const bool occlusion = context.current_shading_mode() == editor_context::shading_mode::AMBIENT_OCCLUSION;
+        kit::button_props shaded = {};
+        shaded.icon = occlusion ? "view.shading.occlusion" : "view.shading";
+        shaded.name = occlusion ? "Shading: Ambient occlusion" : "Shading: Lit";
+        shaded.emphasis = occlusion ? kit::tone::ACCENT : kit::tone::NONE;
+        shaded.height = kit::control_height::SMALL;
+        shaded.dropdown = true;
+        shaded.open = kit::is_popup_open(SHADED_MENU_KEY);
+
+        // Reserve all nine buttons from this frame's width. A spacer based on last frame's Speed controls can
+        // push Info out of the strip for one frame when the field comes back. Close gaps before shrinking buttons.
+        const auto small = kit::icon_button_size::SMALL;
+        const f32 side = kit::measure(kit::toggle_props{.size = small}, metrics, tokens).x;
+        const math::vec2 menu = kit::measure(shaded, metrics, tokens);
+        const f32 fixed = side * 8.0f + menu.x;
+        const f32 extra = std::max(0.0f, strip.width() - fixed);
+        const f32 pad = std::min(tokens.px(kit::metric::PAD_SEARCH), std::floor(extra * 0.5f));
+        const f32 gap = std::min(tokens.px(kit::metric::GAP_HEADER), std::floor((extra - 2.0f * pad) / 8.0f));
+        const f32 width = std::min(side, std::floor(strip.width() * side / fixed));
+        const f32 menuWidth = std::min(menu.x, strip.width() - 8.0f * width);
+        const f32 rightGroup = strip.max.x - pad - 6.0f * width - 5.0f * gap;
+        f32 cursor = strip.min.x + pad;
+        const auto take = [&](f32 w, f32 h) {
+            const f32 top = kit::centre_in(strip.min.y, strip.height(), h);
+            const kit::rect area = kit::rect::at(math::vec2(cursor, top), math::vec2(w, h));
+            cursor += w + gap;
+            return area;
+        };
+
         // A toggle's tooltip is its name, or a longer line where the name alone would not say why it is locked.
-        const auto strip_toggle = [](std::string_view key, std::string_view icon, std::string_view name, bool on,
-                                     std::string_view tip = {}) {
+        const auto strip_toggle = [&](std::string_view key, std::string_view icon, std::string_view name, bool on,
+                                      std::string_view tip = {}) {
             kit::toggle_props props = {};
             props.icon = icon;
             props.label = name;
@@ -1419,7 +1447,7 @@ namespace conjure::editor::ui {
             props.iconSize = kit::metric::ICON;
             props.emphasis = kit::tone::ACCENT;
             props.on = on;
-            const bool pressed = kit::toggle(key, props);
+            const bool pressed = kit::toggle(key, props, take(width, side));
             (void) kit::tooltip(tip.empty() ? name : tip);
             return pressed;
         };
@@ -1431,12 +1459,7 @@ namespace conjure::editor::ui {
               .size = kit::icon_button_size::SMALL,
               .showLabel = true,
             };
-            const kit::kit_context &kit = kit::require_kit();
-            const f32 side = kit::measure(kit::toggle_props{.size = view.size}, kit.metrics(), kit.tokens()).x;
-            const kit::rect slot = options.slot(side);
-            const f32 top = kit::centre_in(slot.min.y, slot.height(), side);
-            const kit::rect area = kit::rect::at(math::vec2(slot.min.x, top), math::vec2(side, side));
-            if (kit::toggle(TWO_D_KEY, view, area)) {
+            if (kit::toggle(TWO_D_KEY, view, take(width, side))) {
                 support::fire_command(context, "view.set_mode", core::json::object({{"mode", twoD ? "3d" : "2d"}}));
             }
             (void) kit::tooltip(twoD ? "2D view" : "3D view");
@@ -1451,28 +1474,39 @@ namespace conjure::editor::ui {
                 support::fire_command(context, "view.set_camera", args);
             }
         }
+        if (kit::button(SHADED_KEY, shaded, take(menuWidth, menu.y))) {
+            kit::open_popup(SHADED_MENU_KEY);
+        }
+        (void) kit::tooltip(shaded.name);
         draw_shading_menu(context);
-        if (!twoD) {
+
+        const f32 fieldWidth = std::round(62.0f * tokens.scale);
+        const f32 space = rightGroup - gap - cursor;
+        if (!twoD && space >= fieldWidth) {
             auto &navigation = *mNavigation;
             // A field that was active as the previous project closed cannot commit into the new project.
             const kit::id_scope project(navigation.projectVersion);
-            const kit::token_set &tokens = kit::require_kit().tokens();
-            kit::label({.text = "Speed", .colour = kit::colour_token::MUTED});
+            const kit::label_props label = {.text = "Speed", .colour = kit::colour_token::MUTED};
+            const math::vec2 size = kit::measure(label, metrics, tokens);
+            if (space >= size.x + gap + fieldWidth) {
+                kit::label(label, take(size.x, size.y));
+            }
             const kit::number_field_props props = {
               .speed = 0.05,
               .minimum = static_cast<f64>(editor_camera::MIN_SPEED),
               .maximum = static_cast<f64>(editor_camera::MAX_SPEED),
-              .width = std::round(62.0f * tokens.scale),
+              .width = fieldWidth,
               .unit = "m/s",
             };
-            const auto edit = kit::number_field(SPEED_KEY, navigation.speed, props);
+            const f32 height = kit::measure(props, metrics, tokens).y;
+            const auto edit = kit::number_field(SPEED_KEY, navigation.speed, props, take(fieldWidth, height));
             if (edit.committed) {
                 navigation.changed = true;
                 navigation.save(context);
             }
             (void) kit::tooltip("Fly speed in metres per second. Scroll while flying to change it.");
         }
-        (void) options.spacer();
+        cursor = rightGroup;
 
         // The flags are the editor context's own, as view.debug_draw reports them.
         editor_context::debug_draw_flags &flags = context.debug_draw();
@@ -1498,25 +1532,7 @@ namespace conjure::editor::ui {
     }
 
     void viewport_panel::draw_shading_menu(editor_context &context) {
-        // The mockup's Shaded menu (3.16.3) as an icon with its dropdown arrow (editor UX round 2, item 7). No text
-        // shows the mode, so the button's accessible name and its tooltip name it; in the accent tone while it is not
-        // the lit scene, and in its own icon then (the owner's review note on item 12). Enabled in 2D too: there the
-        // ambient-occlusion term of flat sprites simply reads white.
-        const editor_context::shading_mode mode = context.current_shading_mode();
-        const bool occlusion = mode == editor_context::shading_mode::AMBIENT_OCCLUSION;
-        const std::string_view name = occlusion ? "Shading: Ambient occlusion" : "Shading: Lit";
-        kit::button_props shaded = {};
-        shaded.icon = occlusion ? "view.shading.occlusion" : "view.shading";
-        shaded.name = name;
-        shaded.emphasis = occlusion ? kit::tone::ACCENT : kit::tone::NONE;
-        shaded.height = kit::control_height::SMALL;
-        shaded.dropdown = true;
-        shaded.open = kit::is_popup_open(SHADED_MENU_KEY);
-        if (kit::button(SHADED_KEY, shaded)) {
-            // In the strip's window, at the button's id level, where the menu below is drawn.
-            kit::open_popup(SHADED_MENU_KEY);
-        }
-        (void) kit::tooltip(name);
+        const bool occlusion = context.current_shading_mode() == editor_context::shading_mode::AMBIENT_OCCLUSION;
         // Under the button (the item submitted last; the tooltip's window gives it back).
         const kit::popup_menu menu(SHADED_MENU_KEY);
         if (!menu.open()) {

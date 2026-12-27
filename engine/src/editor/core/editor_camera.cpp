@@ -179,7 +179,14 @@ namespace conjure::editor {
         const f32 base = std::isfinite(speed) ? std::clamp(speed, MIN_SPEED, MAX_SPEED) : DEFAULT_SPEED;
         // 100 notches already covers the full range. Bound the exponent even on a faulty device.
         const f32 steps = std::isfinite(notches) ? std::clamp(notches, -100.0f, 100.0f) : 0.0f;
-        return std::clamp(base * std::pow(1.2f, steps), MIN_SPEED, MAX_SPEED);
+        if (steps == 0.0f) {
+            return base;
+        }
+        // Keep one speed for flight, the chip, and the field. Four significant digits fit even near the minimum.
+        const f64 scaled = static_cast<f64>(base) * std::pow(1.2, static_cast<f64>(steps));
+        const f64 factor = std::pow(10.0, 3.0 - std::floor(std::log10(scaled)));
+        const f32 rounded = static_cast<f32>(std::round(scaled * factor) / factor);
+        return std::clamp(rounded, MIN_SPEED, MAX_SPEED);
     }
 
     void editor_camera::pan(const math::vec2 &viewOffset) {

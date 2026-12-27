@@ -3535,6 +3535,35 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(recorded_text(FIELD) == "12 m/s");
     }
 
+    TEST_CASE("viewport_panel - two fly wheel steps show 7.2 in the chip and Speed after a narrow flight") {
+        editor_test::headless_editor editor = {};
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto narrow = [&] { draw_at(editor, panel, scope, math::vec2(338.0f, 600.0f)); };
+        narrow();
+        narrow();
+        REQUIRE_FALSE(has_recorded("##fly.speed"));
+        scope.set_mouse(picture_of(panel).centre(), false);
+        narrow();
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        narrow();
+        io.AddMouseWheelEvent(0.0f, 1.0f);
+        narrow();
+        io.AddMouseWheelEvent(0.0f, 1.0f);
+        narrow();
+        CHECK(overlay_text(viewport_panel::CURSOR_KEY) == "7.2 m/s");
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        narrow();
+        draw_pinned(editor, panel, scope);
+        CHECK(recorded_text("##fly.speed") == "7.2 m/s");
+        viewport_panel reopened = {};
+        draw_pinned(editor, reopened, scope);
+        draw_pinned(editor, reopened, scope);
+        CHECK(recorded_text("##fly.speed") == "7.2 m/s");
+    }
+
     TEST_CASE("viewport_panel - the wheel changes only flight speed and reopening the project keeps it") {
         editor_test::headless_editor editor = {};
         viewport_panel panel = {};
@@ -3920,6 +3949,58 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(recorded(viewport_panel::INFO_KEY).fill != recorded(viewport_panel::GRID_KEY).fill);
         CHECK(editor.context().debug_draw().gizmos);
         CHECK_FALSE(editor.context().debug_draw().info);
+    }
+
+    TEST_CASE("viewport_panel - narrowing drops Speed text then its field before crowding any button") {
+        editor_test::headless_editor editor = {};
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1000.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        constexpr auto FIELD = "##fly.speed";
+        constexpr std::array<std::string_view, 9> buttons = {
+            viewport_panel::TWO_D_KEY, viewport_panel::ORTHOGRAPHIC_KEY, viewport_panel::SHADED_KEY,
+            viewport_panel::GRID_KEY, viewport_panel::BOUNDS_KEY, viewport_panel::PHYSICS_KEY,
+            viewport_panel::ICONS_KEY, viewport_panel::GIZMOS_KEY, viewport_panel::INFO_KEY,
+        };
+        for (const f32 scale : {1.0f, 1.5f}) {
+            uiKit.kit().apply_theme(editor.context().themes().active(), scale);
+            const auto at = [&](f32 width) {
+                CAPTURE(width);
+                CAPTURE(scale);
+                draw_at(editor, panel, scope, math::vec2(width, 600.0f));
+                const auto strip = recorded(viewport_panel::STRIP_KEY).bounds;
+                f32 right = strip.min.x;
+                for (const auto key : buttons) {
+                    CAPTURE(key);
+                    const auto box = recorded(key).bounds;
+                    CHECK(box.width() > 0.0f);
+                    CHECK(box.min.x >= right);
+                    CHECK(box.max.x <= strip.max.x);
+                    right = box.max.x;
+                }
+                if (has_recorded(FIELD)) {
+                    const auto field = recorded(FIELD).bounds;
+                    CHECK(field.min.x >= recorded(viewport_panel::SHADED_KEY).bounds.max.x);
+                    CHECK(field.max.x <= recorded(viewport_panel::GRID_KEY).bounds.min.x);
+                }
+            };
+            at(1000.0f);
+            REQUIRE(find_text(kit::widget_kind::LABEL, "Speed") != nullptr);
+            // Remove the unused middle space and the label's width, keeping the field and its gaps.
+            const f32 slack = recorded(viewport_panel::GRID_KEY).bounds.min.x - recorded(FIELD).bounds.max.x;
+            const f32 label = find_text(kit::widget_kind::LABEL, "Speed")->bounds.width();
+            at(1000.0f - slack - label + 12.0f * scale);
+            CHECK(find_text(kit::widget_kind::LABEL, "Speed") == nullptr);
+            CHECK(has_recorded(FIELD));
+            for (const f32 width : {338.0f * scale, 260.0f}) {
+                at(width);
+                CHECK(find_text(kit::widget_kind::LABEL, "Speed") == nullptr);
+                CHECK_FALSE(has_recorded(FIELD));
+            }
+            at(1000.0f);
+            CHECK(has_recorded(FIELD));
+            CHECK(find_text(kit::widget_kind::LABEL, "Speed") != nullptr);
+        }
     }
 
     TEST_CASE("viewport_panel - every options-strip icon shows its name in a tooltip") {

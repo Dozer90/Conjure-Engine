@@ -146,6 +146,15 @@ TEST_SUITE("editor/editor_camera") {
         CHECK(editor_camera::wheel_speed(7.0f, std::numeric_limits<f32>::infinity()) == 7.0f);
     }
 
+    TEST_CASE("editor_camera - wheel steps keep four significant digits without rounding a stationary speed") {
+        const f32 first = editor_camera::wheel_speed(5.0f, 1.0f);
+        CHECK(editor_camera::wheel_speed(first, 1.0f) == 7.2f);
+        CHECK(editor_camera::wheel_speed(5.0f, 2.0f) == 7.2f);
+        CHECK(editor_camera::wheel_speed(5.0f, -1.0f) == 4.167f);
+        CHECK(editor_camera::wheel_speed(5.0f, 4.0f) == 10.37f);
+        CHECK(editor_camera::wheel_speed(1.23456f, 0.0f) == 1.23456f);
+    }
+
     TEST_CASE("editor_camera - automatic reach is finite, temporary and never overrides explicit planes") {
         editor_camera camera = {};
         camera.fit_far(3200.0);
