@@ -42,8 +42,8 @@
 // flags reach the engine configuration, a path outside the active code page survives, and --help exits 0 with
 // the whole option list on a piped standard output. One [window] case (CONJURE_TEST_WINDOW=1, never in CI) runs
 // the runtime on a real window and a real graphics device. The --scripting cases (06 D12): a scripted project
-// boots headless without a script runtime, --headless --scripting starts one, and one [dotnet] case runs C#;
-// that case exists only in a build that can run it (the scripting module and the managed SDK), so a build
+// boots headless without a script runtime, --headless --scripting starts one, and the [dotnet] cases load the CLR.
+// They exist only in builds that can run them (the scripting module and the managed SDK), so a build
 // without them has no entry that could only report itself as skipped.
 // One case holds a Windows Distribution build to the Visual C++ runtime DLLs it ships (06 3.6 step 5), and one
 // holds every build to the licence notices it writes next to the runtime and an export ships (06 D15). The runtime
@@ -710,10 +710,107 @@ TEST_SUITE("runtime/runtime_boot") {
         }
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("conjure_runtime - #454 a missing runtime gives the player remedy only when it is required") {
+        // Keep both outputs. The engine's own failed step shows a headless run reached normal startup,
+        // even though an interactive launch would already have stopped at the hostfxr probe.
+        temp_directory directory("runtime_remedy");
+        const temp_directory emptyRoot("no_dotnet");
+        const auto projectDir = directory.path() / "project";
+        const auto logFile = directory.path() / "player.log";
+        std::vector<std::string> args = {
+            "--project", path_argument(projectDir), "--headless", "--frames", "1", "--log-file", path_argument(logFile)
+        };
+        bool runScripts = true;
+        bool required = true;
+        bool selfContained = false;
+        SUBCASE("the game needs a framework-dependent runtime") {}
+        SUBCASE("the game should have supplied its own runtime") {
+            selfContained = true;
+        }
+        SUBCASE("the player can continue without optional scripts") {
+            required = false;
+        }
+        SUBCASE("plain headless automation leaves scripts off") {
+            runScripts = false;
+        }
+
+        if (runScripts) {
+            args.emplace_back("--scripting");
+        }
+        const std::string settings = std::format(
+          R"("scripting": {{"enabled": true, "required": {}, "assembly": "Game.dll", "export_mode": "{}"}})",
+          required,
+          selfContained ? "self-contained" : "framework-dependent"
+        );
+        write_file(projectDir / "project.json", project_text({}, settings));
+        write_file(projectDir / "assets" / "notes.bytes", "x");
+        const auto result = run_runtime(
+          std::move(args),
+          runtime_executable(),
+          dotnet_root_environment(emptyRoot.path())
+        );
+        const std::string logText = read_text_file(logFile);
+        INFO(all_output(result));
+        INFO(logText);
+        REQUIRE_FALSE(logText.empty());
+
+        constexpr std::string_view REMEDY =
+          "This game needs the .NET 10 Runtime. Install it from Microsoft, then start the game again.";
+        constexpr std::string_view PAGE = "https://dotnet.microsoft.com/download/dotnet/10.0";
+        if (runScripts && required) {
+            CHECK(result.exitCode == static_cast<i32>(exit_code::INIT_FAILURE));
+            CHECK(contains(logText, "startup failed: engine.SCRIPT_RUNTIME_NOT_FOUND"));
+            constexpr std::string_view FAILURE =
+              "conjure_runtime: initialisation failed: engine.SCRIPT_RUNTIME_NOT_FOUND: "
+              "no .NET runtime was found (hostfxr)";
+            CHECK(contains(result.standardError, FAILURE));
+            CHECK(contains(logText, std::format("[runtime] {}", FAILURE)));
+            if (!selfContained) {
+                const std::string line = std::format("{}. {} {}", FAILURE, REMEDY, PAGE);
+                CHECK(contains(result.standardError, line));
+                CHECK(contains(logText, std::format("[runtime] {}", line)));
+                return;
+            }
+        } else {
+            CHECK(result.exitCode == static_cast<i32>(exit_code::OK));
+            const auto expected = runScripts ? "no .NET runtime found; scripting disabled" : HEADLESS_SCRIPTING_HINT;
+            CHECK(contains(logText, expected));
+        }
+        CHECK_FALSE(contains(all_output(result), REMEDY));
+        CHECK_FALSE(contains(all_output(result), PAGE));
+        CHECK_FALSE(contains(logText, REMEDY));
+        CHECK_FALSE(contains(logText, PAGE));
+    }
+#endif
+
 // Compiled only where the build has the scripting module, the managed SDK and the test scripts
 // (tests/runtime/CMakeLists.txt): in any other build the DOTNET_RUNTIME probe could only answer no, and a
 // [dotnet] case that reports itself as skipped fails the skip check of the CI legs.
 #if defined(CONJURE_RUNTIME_TEST_HAS_DOTNET) && CONJURE_RUNTIME_TEST_HAS_DOTNET
+    TEST_CASE("conjure_runtime - #454 a missing game assembly does not request a runtime install [dotnet]") {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        temp_directory directory("runtime_missing_assembly");
+        const auto projectDir = directory.path() / "project";
+        const auto logFile = directory.path() / "player.log";
+        write_scripted_project(projectDir, "Scripts/bin/Missing.dll");
+        const auto result = run_runtime({
+            "--project", path_argument(projectDir), "--headless", "--scripting", "--frames", "1",
+            "--log-file", path_argument(logFile)
+        });
+        INFO(all_output(result));
+        CHECK(result.exitCode == static_cast<i32>(exit_code::INIT_FAILURE));
+        const auto check = [](std::string_view text) {
+            CHECK(contains(text, "conjure_runtime: initialisation failed: engine.SCRIPT_ASSEMBLY_LOAD_FAILED"));
+            CHECK(contains(text, "Missing.dll"));
+            CHECK_FALSE(contains(text, "This game needs the .NET"));
+            CHECK_FALSE(contains(text, "https://dotnet.microsoft.com/download/dotnet/"));
+        };
+        check(result.standardError);
+        check(read_text_file(logFile));
+    }
+
     TEST_CASE(
       "regression - code sweep F075 --headless --scripting runs the C# scripts of a project [dotnet]"
       * doctest::timeout(240)

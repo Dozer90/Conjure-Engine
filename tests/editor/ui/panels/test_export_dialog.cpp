@@ -10,6 +10,7 @@
 #include "conjure/core/executable_path.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/result.h"
+#include "conjure/core/types.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/command_registry.h"
 #include "conjure/editor/editor_command.h"
@@ -136,6 +137,54 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK_FALSE(dialog.is_open());
         CHECK_FALSE(dialog.is_running());
         CHECK(dialog.status().empty());
+    }
+
+    TEST_CASE("export_dialog - #454 only framework-dependent scripts show the player runtime requirement") {
+        // Export reads the game's settings, even if this editor session has no script host.
+        editor_test::headless_editor_options options = {};
+        options.scripting = false;
+        bool expected = false;
+        SUBCASE("enabled with the default export mode") {
+            options.extraProjectJson = R"("scripting": {"enabled": true})";
+            expected = true;
+        }
+        SUBCASE("enabled but optional scripts still need the runtime to run") {
+            options.extraProjectJson =
+              R"("scripting": {"enabled": true, "required": false, "export_mode": "framework-dependent"})";
+            expected = true;
+        }
+        SUBCASE("scripts disabled in the project") {
+            options.extraProjectJson = R"("scripting": {"enabled": false, "export_mode": "framework-dependent"})";
+        }
+        SUBCASE("the game ships its own runtime") {
+            options.extraProjectJson = R"("scripting": {"enabled": true, "export_mode": "self-contained"})";
+        }
+        SUBCASE("no project") {
+            options.withProject = false;
+            options.withScene = false;
+        }
+
+        editor_test::headless_editor editor(options);
+        export_dialog dialog = {};
+        dialog.set_open(true);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_dialog(editor, dialog, scope);
+        draw_dialog(editor, dialog, scope);
+
+        usize notices = 0;
+        for (const auto &item : record().items()) {
+            if (item.kind == kit::widget_kind::LABEL &&
+              record().text_of(item).find(".NET") != std::string_view::npos) {
+                ++notices;
+                CHECK(record().text_of(item) == "Players need the .NET 10 Runtime for scripts.");
+                CHECK(item.text == kit::colour_token::MUTED);
+                CHECK(item.bounds.min.y >= recorded(field_key(export_dialog::DIRECTORY_KEY)).bounds.max.y);
+                CHECK(item.bounds.max.y <= recorded(export_dialog::EXPORT_KEY).bounds.min.y);
+            }
+        }
+        CHECK(notices == (expected ? 1u : 0u));
+        CHECK_FALSE(dialog.is_running());
     }
 
     TEST_CASE("export_dialog - start_export runs project.export and reports the result") {
