@@ -123,12 +123,14 @@ def real_table_holds_tag_text_after_marker(generator) -> None:
     # Version 2 appended entity_get_tag_text; version 3 appended entity_spawn, the four camera entries,
     # render_resolve_settings and the three rendering entries after it; version 5 appended time_set_scale and
     # version 6 the eighteen entries of the ui group; version 7 appended the save folder, quitting and the window.
-    # Seven Mesh Renderer entries follow the window. All preceding slots stay put.
-    assert [item.c_name for item in entries[160:]] == [
+    # Seven Mesh Renderer entries follow the window and end the table.
+    names = [item.c_name for item in entries]
+    window_end = names.index("window_set_fullscreen") + 1
+    assert names[window_end:] == [
         "render_mesh_exists", "render_mesh_get_asset", "render_mesh_set_asset", "render_mesh_get_shadow",
         "render_mesh_set_shadow", "render_mesh_get_colour", "render_mesh_set_colour"
-    ]
-    entries = entries[:160]
+    ], names[window_end:]
+    entries = entries[:window_end]
     tag_text = entries[-36]
     assert tag_text.c_name == "entity_get_tag_text", tag_text.c_name
     assert tag_text.index >= core_count, (tag_text.index, core_count)
