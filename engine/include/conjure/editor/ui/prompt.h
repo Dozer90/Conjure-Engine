@@ -1,0 +1,404 @@
+#pragma once
+
+#include "conjure/editor/kit/layout.h"
+#include "conjure/editor/kit/paint.h"
+#include "conjure/editor/kit/popups.h"
+
+#include "conjure/core/api.h"
+#include "conjure/core/types.h"
+
+#include <concepts>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace conjure::editor::ui {
+    /*-----------------------------------------------------------------------*/
+    // Icons
+
+    /// <summary>
+    /// An icon of the kit's registry and its colour: beside a prompt's title, or in front of a name.
+    /// </summary>
+    struct prompt_icon {
+        std::string_view name = {};             // a name that outlives the prompt; empty: none
+        kit::colour_token colour = kit::colour_token::MUTED;
+    };
+
+    namespace icons {
+        inline constexpr prompt_icon NONE = {};
+        inline constexpr prompt_icon IMPORTANT = {"asset.problem", kit::colour_token::WARNING};
+        inline constexpr prompt_icon FAILED = {"asset.problem", kit::colour_token::ERR};
+        inline constexpr prompt_icon FOLDER = {"asset.folder"};
+
+        /// <summary>
+        /// The icon the Assets panel shows for a file with this name, told by its ending. A name without one is a
+        /// folder.
+        /// </summary>
+        [[nodiscard]] CONJURE_API prompt_icon of_asset(std::string_view path) noexcept;
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // Text
+
+    /// <summary>
+    /// One line of text for a prompt, put together from pieces: plain words, words that stand out, and references to
+    /// assets, each an icon and the file's underlined name. Any text converts to one.
+    /// </summary>
+    class CONJURE_API string_builder final {
+        public:
+            struct piece {
+                std::string text = {};
+                std::string path = {};          // a reference's whole path, shown when the pointer rests on its name
+                prompt_icon icon = {};
+                kit::colour_token colour = kit::colour_token::BODY_TEXT;
+                bool strong = false;
+                bool reference = false;
+            };
+
+        private:
+            std::vector<piece> mPieces = {};
+
+        public:
+            string_builder();
+            template <std::convertible_to<std::string_view> Text>
+            string_builder(const Text &text) : string_builder() {
+                append(text);
+            }
+
+        public:
+            string_builder &append(std::string_view text);
+
+            /// <summary>
+            /// Words that stand out from the rest of the line.
+            /// </summary>
+            string_builder &append_strong(std::string_view text);
+
+            /// <summary>
+            /// A quiet note, such as the line numbers after a script's name.
+            /// </summary>
+            string_builder &append_note(std::string_view text);
+
+            /// <summary>
+            /// An asset, a file or a folder by its path: its icon and its name. The name is never split between lines.
+            /// </summary>
+            string_builder &append_asset_ref(std::string_view path);
+            string_builder &append_asset_ref(std::string_view path, prompt_icon icon);
+
+            [[nodiscard]] const std::vector<piece> &pieces() const noexcept {
+                return mPieces;
+            }
+
+            [[nodiscard]] bool empty() const noexcept {
+                return mPieces.empty();
+            }
+
+            /// <summary>
+            /// The line as plain text.
+            /// </summary>
+            [[nodiscard]] std::string text() const;
+    };
+
+    /*-----------------------------------------------------------------------*/
+    // The prompt
+
+    /// <summary>
+    /// How a prompt's button looks and what the keyboard may do with it. Enter presses the PRIMARY one. A DESTRUCTIVE
+    /// one is red and only a click presses it. Escape presses the last PLAIN one, or without one the PRIMARY one.
+    /// </summary>
+    enum class button_look : u8 {
+        PLAIN = 0,
+        PRIMARY,
+        DESTRUCTIVE
+    };
+
+    /// <summary>
+    /// What a button does. It returns whether the prompt closes.
+    /// </summary>
+    using prompt_action = std::function<bool()>;
+
+    /// <summary>
+    /// One choice of a prompt's dropdown.
+    /// </summary>
+    struct prompt_option {
+        std::string text = {};
+        prompt_icon icon = {};
+        bool enabled = true;
+        bool destructive = false;               // red once it is chosen
+    };
+
+    /// <summary>
+    /// How a content box places what is added to it: in this many columns, filled from left to right (a subtitle takes
+    /// a whole row), with its text at the left, in the middle or at the right of a column. A box with more than
+    /// 'visibleRows' lines scrolls.
+    /// </summary>
+    struct content_box {
+        usize columns = 1;
+        kit::text_align align = kit::text_align::LEFT;
+        usize visibleRows = 8;
+    };
+
+    /// <summary>
+    /// One plain prompt for every question and message of the editor: a title with an optional icon, lines of text,
+    /// boxes of content, fields and buttons, in the order they are added.
+    ///
+    /// Give it to editor_workspace::show() to ask once. A caller whose question changes while it is up (a list that
+    /// grows, a button that waits for a choice) makes it again every frame and draws it itself: kit::open_popup(key),
+    /// then draw(key) in every frame. Then its callbacks change the caller's own values.
+    /// </summary>
+    class CONJURE_API prompt final {
+        private:
+            enum class line_kind : u8 {
+                TEXT = 0,
+                SUBTITLE,
+                DROPDOWN,
+                CHECKBOX,
+                TEXT_FIELD,
+                CELL,
+                PROGRESS,
+                WIDGETS,
+                BOX
+            };
+
+            struct line {
+                line_kind kind = line_kind::TEXT;
+                bool labelled = false;
+                bool checked = false;
+                string_builder label = {};
+                string_builder text = {};
+                std::string value = {};         // a field's text, or what an empty dropdown or field shows
+                std::string hint = {};
+                std::vector<prompt_option> options = {};
+                std::optional<usize> selected = {};
+                std::function<void(usize)> chosen = {};
+                std::function<void(bool)> toggled = {};
+                std::function<void(std::string_view)> edited = {};
+                std::function<void(const kit::rect &)> cell = {};
+                std::function<void()> widgets = {};
+                usize done = 0;
+                usize total = 0;
+                content_box box = {};
+                usize count = 0;                // the lines after a box that belong to it
+            };
+
+            struct button {
+                std::string label = {};
+                button_look look = button_look::PLAIN;
+                bool enabled = true;
+                prompt_action action = {};
+            };
+
+            struct drawing;
+
+            std::string mTitle = {};
+            prompt_icon mIcon = {};
+            f32 mWidth = kit::DIALOG_MIN_WIDTH;
+            bool mEnterPresses = true;
+            std::vector<line> mLines = {};
+            std::vector<button> mButtons = {};
+            std::optional<usize> mBox = {};     // the box that is open
+
+        public:
+            prompt();
+            explicit prompt(std::string_view title, prompt_icon icon = icons::NONE);
+
+        public:
+            /// <summary>
+            /// A short name for what the prompt is about: "Delete Files", "File Recovery".
+            /// </summary>
+            void set_title(std::string_view title);
+
+            void set_title_icon(prompt_icon icon);
+
+            /// <summary>
+            /// The prompt's width at 100 %. It never gets narrower than its buttons.
+            /// </summary>
+            void set_width(f32 width) noexcept;
+
+            /// <summary>
+            /// False: Enter never presses the PRIMARY button, for a step a person has to take on purpose.
+            /// </summary>
+            void set_enter_presses(bool presses) noexcept;
+
+            /// <summary>
+            /// A line of text, wrapped between words. Lines that start with a reference stand close together, as a list.
+            /// </summary>
+            void add_text_line(string_builder text);
+
+            /// <summary>
+            /// A small heading above the lines that follow.
+            /// </summary>
+            void add_subtitle(std::string_view text);
+
+            /// <summary>
+            /// A label and its text: "Recovered", "02:00 pm on December 28th 2026". The texts of neighbours line up.
+            /// </summary>
+            void add_label_line(std::string_view label, string_builder text);
+
+            /// <summary>
+            /// One line for each path, as a reference.
+            /// </summary>
+            void add_asset_lines(const std::vector<std::string> &paths);
+
+            /// <summary>
+            /// A dropdown after its label. 'placeholder' shows until something is chosen. A label that is a reference
+            /// keeps the room and the dropdown goes to the right.
+            /// </summary>
+            void add_dropdown(
+              string_builder label,
+              std::vector<prompt_option> options,
+              std::optional<usize> selected,
+              std::function<void(usize)> chosen,
+              std::string_view placeholder = "Choose..."
+            );
+
+            /// <summary>
+            /// A checkbox. 'help' shows when the pointer rests on it.
+            /// </summary>
+            void add_checkbox(
+              std::string_view label,
+              bool checked,
+              std::function<void(bool)> toggled,
+              std::string_view help = {}
+            );
+
+            void add_text_field(
+              std::string_view label,
+              std::string_view value,
+              std::function<void(std::string_view)> edited,
+              std::string_view placeholder = {}
+            );
+
+            /// <summary>
+            /// A label and a cell the caller draws with the widget kit, such as an asset picker.
+            /// </summary>
+            void add_cell(string_builder label, std::function<void(const kit::rect &)> draw);
+
+            /// <summary>
+            /// A progress bar with "3 of 8" below it, or a moving one while the total is not known (0).
+            /// </summary>
+            void add_progress(usize done = 0, usize total = 0);
+
+            /// <summary>
+            /// Widgets the caller draws at the layout cursor. Not inside a content box.
+            /// </summary>
+            void add_widgets(std::function<void()> draw);
+
+            /// <summary>
+            /// Everything added until end_content_box() goes into one darker box. Boxes do not nest.
+            /// </summary>
+            void begin_content_box(content_box box = {});
+            void end_content_box();
+
+            /// <summary>
+            /// A button. They stand at the right in the order they are added. An action that returns nothing closes the
+            /// prompt, one that returns false keeps it open. A prompt takes three buttons at most.
+            /// </summary>
+            template <std::invocable Action>
+            void add_button(std::string_view label, button_look look, Action &&action, bool enabled = true) {
+                if constexpr (std::is_void_v<std::invoke_result_t<Action>>) {
+                    append_button(label, look, enabled, [run = std::forward<Action>(action)]() mutable {
+                        run();
+                        return true;
+                    });
+                } else {
+                    append_button(label, look, enabled, prompt_action(std::forward<Action>(action)));
+                }
+            }
+
+            /// <summary>
+            /// A button that only closes the prompt.
+            /// </summary>
+            void add_button(std::string_view label, button_look look = button_look::PLAIN);
+
+            [[nodiscard]] const std::string &title() const noexcept {
+                return mTitle;
+            }
+
+            /// <summary>
+            /// Draws the prompt while the popup of this key is open, and closes the popup after a button that says so.
+            /// </summary>
+            void draw(std::string_view key);
+
+            /// <summary>
+            /// Closes the popup of this key: what it asked about is gone.
+            /// </summary>
+            static void close(std::string_view key);
+
+        private:
+            void append_button(std::string_view label, button_look look, bool enabled, prompt_action action);
+            line &append_line(line_kind kind);
+    };
+
+    /*-----------------------------------------------------------------------*/
+    // Ready-made prompts
+
+    /// <summary>
+    /// What a ready-made prompt is about, for its words.
+    /// </summary>
+    enum class prompt_subject : u8 {
+        FILE = 0,
+        FOLDER,
+        ASSET,
+        SCENE,
+        SCRIPT,
+        ENTITY,
+        THEME,
+        LAYOUT
+    };
+
+    /// <summary>
+    /// The prompts the editor asks again and again. Each returns a finished prompt: show it as it is, or add lines to it
+    /// first.
+    /// </summary>
+    namespace prompts {
+        struct deletion {
+            prompt_subject subject = prompt_subject::FILE;
+            std::vector<std::string> names = {};
+            bool permanent = false;             // Undo can't bring them back
+            prompt_action confirm = {};
+        };
+
+        struct moving {
+            prompt_subject subject = prompt_subject::FILE;
+            std::vector<std::string> names = {};
+            std::string folder = {};
+            prompt_action confirm = {};
+        };
+
+        struct recovered_file {
+            std::string path = {};
+            std::string time = {};
+        };
+
+        struct recovery {
+            std::vector<recovered_file> files = {};
+            prompt_action keep = {};
+            prompt_action discard = {};
+        };
+
+        struct broken_reference {
+            std::string missing = {};
+            std::vector<std::string> users = {};
+            prompt_action replace = {};         // empty: no such button
+            prompt_action remove = {};          // empty: no such button
+        };
+
+        [[nodiscard]] CONJURE_API prompt delete_prompt(deletion request);
+        [[nodiscard]] CONJURE_API prompt move_prompt(moving request);
+        [[nodiscard]] CONJURE_API prompt recovery_prompt(recovery request);
+        [[nodiscard]] CONJURE_API prompt broken_reference_prompt(broken_reference request);
+
+        /// <summary>
+        /// A message with one button that closes it.
+        /// </summary>
+        [[nodiscard]] CONJURE_API prompt message_prompt(
+          std::string_view title,
+          string_builder text,
+          prompt_icon icon = icons::NONE
+        );
+    }
+}

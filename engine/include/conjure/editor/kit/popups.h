@@ -853,6 +853,12 @@ namespace conjure::editor::kit {
             [[nodiscard]] dialog_choice buttons(const dialog_buttons &row);
 
             /// <summary>
+            /// A prompt's short name with an optional icon in its colour before it. 'guarded' keeps Enter from pressing
+            /// the default button.
+            /// </summary>
+            void title(std::string_view text, std::string_view icon, colour_token colour, bool guarded = false);
+
+            /// <summary>
             /// The action and optional consequence. A folder named in either sentence is marked inline.
             /// </summary>
             void headline(

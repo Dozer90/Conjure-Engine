@@ -632,6 +632,7 @@ set(CONJURE_EDITOR_UI_PUBLIC_HEADERS
     ${CONJURE_EDITOR_INCLUDE}/ui/gizmo_controller.h
     ${CONJURE_EDITOR_INCLUDE}/ui/hierarchy_cache.h
     ${CONJURE_EDITOR_INCLUDE}/ui/imgui_frame_scope.h
+    ${CONJURE_EDITOR_INCLUDE}/ui/prompt.h
     ${CONJURE_EDITOR_INCLUDE}/ui/property_drawer.h
     ${CONJURE_EDITOR_INCLUDE}/ui/start_screen.h
     ${CONJURE_EDITOR_INCLUDE}/ui/status_bar.h
@@ -679,6 +680,7 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/module_compat.h
     ui/project_flow.cpp
     ui/project_flow.h
+    ui/prompt.cpp
     ui/property_drawer.cpp
     ui/scene_overlays.cpp
     ui/scene_overlays.h

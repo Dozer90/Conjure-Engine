@@ -2329,6 +2329,37 @@ namespace conjure::editor::kit {
         return core::str::format_short_bytes(bytes);
     }
 
+    void modal_dialog::title(std::string_view text, std::string_view icon, colour_token colour, bool guarded) {
+        mWarning = guarded;
+        constexpr f32 SCALE = 1.25f;
+        constexpr type_role ROLE = type_role::HEADING;
+        const token_set &tokens = mKit->tokens();
+        const text_metrics &metrics = mKit->metrics();
+        const f32 height = popup_px(20.0f, tokens);
+        const f32 side = popup_px(18.0f, tokens);
+        const f32 lead = icon.empty() ? 0.0f : side + popup_px(8.0f, tokens);
+        const f32 width = std::max(1.0f, available_width() - lead);
+        usize count = 0;
+        detail::for_each_wrapped_line(text, width / SCALE, metrics, ROLE, [&](std::string_view) { ++count; });
+        const math::vec2 size(lead + width, height * static_cast<f32>(std::max(usize{1}, count)));
+        widget_scope scope(mPromptKey, size, detail::frame_options(widget_kind::DIALOG));
+        scope.describe(colour_token::CLEAR, colour_token::CLEAR, colour_token::STRONG, ROLE);
+        mKit->record().append_text(scope.record_index(), text);
+        if (!scope.visible() || scope.paint().draw_list() == nullptr) {
+            return;
+        }
+        const painter paint(*scope.paint().draw_list(), *mKit);
+        math::vec2 at = scope.bounds().min;
+        if (!icon.empty()) {
+            paint.icon(icon, {at.x, at.y + (height - side) * 0.5f}, side, colour);
+        }
+        at.x += lead;
+        detail::for_each_wrapped_line(text, width / SCALE, metrics, ROLE, [&](std::string_view line) {
+            prompt_text(paint, ROLE, at, colour_token::STRONG, line, SCALE);
+            at.y += height;
+        });
+    }
+
     void modal_dialog::headline(
       std::string_view text,
       std::string_view line,

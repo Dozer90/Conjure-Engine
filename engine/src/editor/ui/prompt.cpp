@@ -1,0 +1,902 @@
+#include "conjure/editor/ui/prompt.h"
+
+#include "conjure/editor/kit/controls.h"
+#include "conjure/editor/kit/fields.h"
+#include "conjure/editor/kit/input.h"
+#include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/widget.h"
+#include "editor/kit/item_probe.h"
+#include "editor/kit/view_frame.h"
+#include "editor/kit/widget_look.h"
+#include "editor/ui/panels/asset_tile.h"
+
+#include "conjure/core/assert.h"
+#include "conjure/core/string_utils.h"
+
+#include <imgui.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <format>
+#include <span>
+
+namespace conjure::editor::ui {
+    namespace {
+        // All at 100 %.
+        constexpr f32 PROMPT_WIDTH = 420.0f;
+        constexpr f32 TEXT_LINE = 18.0f;
+        constexpr f32 REFERENCE_ICON = 14.0f;
+        constexpr f32 REFERENCE_GAP = 5.0f;
+        constexpr f32 LIST_GAP = 5.0f;
+        constexpr f32 SUBTITLE_GAP = 10.0f;
+        constexpr f32 COLUMN_GAP = 16.0f;
+        constexpr f32 FORM_LABEL = 90.0f;
+        constexpr f32 FORM_GAP = 14.0f;
+        constexpr f32 REFERENCE_CELL = 190.0f;
+        constexpr f32 BOX_SIDE = 10.0f;
+        constexpr f32 BOX_TOP = 8.0f;
+        constexpr f32 BAR = 6.0f;
+
+        // Words of one piece on one line, or a whole reference.
+        struct text_strip {
+            usize piece = 0;
+            usize row = 0;
+            std::string_view text = {};
+            f32 x = 0.0f;
+            f32 width = 0.0f;
+        };
+
+        struct wrapped_text {
+            std::vector<text_strip> strips = {};
+            std::vector<f32> widths = {};       // of each row
+        };
+
+        [[nodiscard]] kit::type_role role_of(const string_builder::piece &piece) noexcept {
+            return piece.strong ? kit::type_role::TITLE : kit::type_role::BODY;
+        }
+
+        // Wrap the pieces as one text. A reference stays whole, and is cut only when it is wider than a row.
+        [[nodiscard]] wrapped_text wrap_pieces(const string_builder &text, f32 width, const kit::kit_context &kit) {
+            const auto &metrics = kit.metrics();
+            const auto &tokens = kit.tokens();
+            const f32 lead = kit::popup_px(REFERENCE_ICON + REFERENCE_GAP, tokens);
+            wrapped_text wrapped = {};
+            wrapped.widths.push_back(0.0f);
+            f32 x = 0.0f;
+            const auto next_row = [&] {
+                wrapped.widths.push_back(0.0f);
+                x = 0.0f;
+            };
+            const auto place = [&](usize piece, std::string_view words, f32 extent) {
+                const usize row = wrapped.widths.size() - 1;
+                auto &strips = wrapped.strips;
+                // Words of a piece that follow each other are drawn as one text.
+                if (!strips.empty() && strips.back().piece == piece && strips.back().row == row &&
+                    !text.pieces()[piece].reference) {
+                    auto &last = strips.back();
+                    last.text = {last.text.data(), static_cast<usize>(words.data() + words.size() - last.text.data())};
+                    last.width = metrics.measure(role_of(text.pieces()[piece]), last.text).x;
+                    x = last.x + last.width;
+                } else {
+                    strips.push_back({piece, row, words, x, extent});
+                    x += extent;
+                }
+                wrapped.widths.back() = x;
+            };
+            for (usize i = 0; i < text.pieces().size(); ++i) {
+                const auto &piece = text.pieces()[i];
+                const auto role = role_of(piece);
+                if (piece.reference) {
+                    const f32 extent = lead + metrics.measure(role, piece.text).x;
+                    if (x > 0.0f && x + extent > width) {
+                        next_row();
+                    }
+                    place(i, piece.text, std::min(extent, width));
+                    continue;
+                }
+                std::string_view rest = piece.text;
+                while (!rest.empty()) {
+                    const usize start = std::min(rest.find_first_not_of(' '), rest.size());
+                    const usize end = std::min(rest.find(' ', start), rest.size());
+                    const auto word = rest.substr(0, end);
+                    const f32 extent = metrics.measure(role, word).x;
+                    if (x + extent <= width) {
+                        place(i, word, extent);
+                    } else {
+                        if (x > 0.0f) {
+                            next_row();
+                        }
+                        // A path without spaces can be wider than a row.
+                        kit::detail::for_each_wrapped_line(
+                          word.substr(start), width, metrics, role, [&](std::string_view part) {
+                              if (x > 0.0f) {
+                                  next_row();
+                              }
+                              place(i, part, metrics.measure(role, part).x);
+                          }
+                        );
+                    }
+                    rest.remove_prefix(end);
+                }
+            }
+            return wrapped;
+        }
+
+        // Most lists hold one reference a line. They need no measuring.
+        [[nodiscard]] bool is_reference(const string_builder &text) noexcept {
+            return text.pieces().size() == 1 && text.pieces().front().reference;
+        }
+
+        [[nodiscard]] bool starts_with_reference(const string_builder &text) noexcept {
+            return !text.empty() && text.pieces().front().reference;
+        }
+
+        [[nodiscard]] f32 text_height(const string_builder &text, f32 width, const kit::kit_context &kit) {
+            const usize rows = is_reference(text) ? 1 : wrap_pieces(text, width, kit).widths.size();
+            return kit::popup_px(TEXT_LINE, kit.tokens()) * static_cast<f32>(rows);
+        }
+
+        void draw_text(const string_builder &text, const kit::rect &area, kit::text_align align) {
+            auto &kit = kit::require_kit();
+            const auto &tokens = kit.tokens();
+            const auto id = text.text();
+            kit::widget_scope scope("text", area, kit::detail::frame_options(kit::widget_kind::LABEL));
+            scope.describe(
+              kit::colour_token::CLEAR, kit::colour_token::CLEAR, kit::colour_token::BODY_TEXT, kit::type_role::BODY
+            );
+            kit.record().append_text(scope.record_index(), id);
+            if (!scope.visible() || scope.paint().draw_list() == nullptr) {
+                return;
+            }
+            const kit::painter paint(*scope.paint().draw_list(), kit);
+            const auto wrapped = wrap_pieces(text, area.width(), kit);
+            const f32 height = kit::popup_px(TEXT_LINE, tokens);
+            const f32 icon = kit::popup_px(REFERENCE_ICON, tokens);
+            const f32 lead = icon + kit::popup_px(REFERENCE_GAP, tokens);
+            const auto pointer = kit::mouse_position();
+            for (const auto &strip : wrapped.strips) {
+                const auto &piece = text.pieces()[strip.piece];
+                const f32 spare = std::max(0.0f, area.width() - wrapped.widths[strip.row]);
+                const f32 shift = align == kit::text_align::RIGHT ? spare :
+                  align == kit::text_align::CENTRE ? std::floor(spare * 0.5f) : 0.0f;
+                const math::vec2 at(
+                  area.min.x + strip.x + shift, area.min.y + height * static_cast<f32>(strip.row)
+                );
+                auto cell = kit::rect::at(at, math::vec2(strip.width, height));
+                if (!piece.reference) {
+                    cell.max.x += 1.0f;
+                    paint.text_in(role_of(piece), cell, piece.colour, strip.text);
+                    continue;
+                }
+                paint.icon(piece.icon.name, {at.x, at.y + (height - icon) * 0.5f}, icon, piece.icon.colour);
+                const kit::rect name{{at.x + lead, at.y}, {cell.max.x + 1.0f, cell.max.y}};
+                paint.text_in(role_of(piece), name, piece.colour, strip.text);
+                const f32 base = cell.max.y - kit::popup_px(2.0f, tokens);
+                paint.line({name.min.x, base}, {cell.max.x, base}, kit::colour_token::FAINT);
+                if (pointer && cell.contains(*pointer) && scope.hovered() && kit::tooltip_due() &&
+                    piece.path != piece.text) {
+                    kit::show_tooltip(piece.path);
+                }
+            }
+        }
+
+        [[nodiscard]] string_builder strong_text(std::string_view text) {
+            string_builder line = {};
+            line.append_strong(text);
+            return line;
+        }
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // Icons and text
+
+    prompt_icon icons::of_asset(std::string_view path) noexcept {
+        struct ending {
+            std::string_view text = {};
+            std::string_view icon = {};
+        };
+        constexpr std::array ENDINGS = {
+            ending{".scene.json", "entity.scene"}, ending{".prefab.json", "entity.prefab"},
+            ending{".cs", "component.script"}, ending{".cmat", "tile.material"},
+            ending{".ui.json", "tile.ui"}, ending{".font.json", "tile.font"}, ending{".ttf", "tile.font"},
+            ending{".otf", "tile.font"}, ending{".gltf", "tile.model"}, ending{".glb", "tile.model"},
+            ending{".png", TEXTURE_TILE_ICON}, ending{".jpg", TEXTURE_TILE_ICON},
+            ending{".jpeg", TEXTURE_TILE_ICON}, ending{".jxl", TEXTURE_TILE_ICON},
+            ending{".tga", TEXTURE_TILE_ICON}, ending{".bmp", TEXTURE_TILE_ICON},
+            ending{".hdr", "tile.environment"}, ending{".wav", SOUND_TILE_ICON}, ending{".ogg", SOUND_TILE_ICON},
+            ending{".flac", SOUND_TILE_ICON}, ending{".mp3", SOUND_TILE_ICON},
+        };
+        const auto name = path.substr(path.find_last_of("/\\") + 1);
+        for (const auto &[text, icon] : ENDINGS) {
+            if (core::str::iends_with(name, text)) {
+                return {icon};
+            }
+        }
+        return name.find('.') == std::string_view::npos ? FOLDER : prompt_icon{"asset.file"};
+    }
+
+    string_builder::string_builder() = default;
+
+    string_builder &string_builder::append(std::string_view text) {
+        if (!text.empty()) {
+            mPieces.push_back({.text = std::string(text)});
+        }
+        return *this;
+    }
+
+    string_builder &string_builder::append_strong(std::string_view text) {
+        if (!text.empty()) {
+            mPieces.push_back({.text = std::string(text), .colour = kit::colour_token::STRONG, .strong = true});
+        }
+        return *this;
+    }
+
+    string_builder &string_builder::append_note(std::string_view text) {
+        if (!text.empty()) {
+            mPieces.push_back({.text = std::string(text), .colour = kit::colour_token::MUTED});
+        }
+        return *this;
+    }
+
+    string_builder &string_builder::append_asset_ref(std::string_view path) {
+        return append_asset_ref(path, icons::of_asset(path));
+    }
+
+    string_builder &string_builder::append_asset_ref(std::string_view path, prompt_icon icon) {
+        while (path.size() > 1 && path.ends_with('/')) {
+            path.remove_suffix(1);
+        }
+        const auto name = path.substr(path.find_last_of("/\\") + 1);
+        mPieces.push_back({
+          .text = std::string(name),
+          .path = std::string(path),
+          .icon = icon,
+          .colour = kit::colour_token::STRONG,
+          .reference = true
+        });
+        return *this;
+    }
+
+    std::string string_builder::text() const {
+        std::string whole = {};
+        for (const auto &piece : mPieces) {
+            whole += piece.text;
+        }
+        return whole;
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // Drawing
+
+    struct prompt::drawing {
+        prompt &owner;
+        kit::kit_context &kit;
+        bool focusField = false;
+
+        [[nodiscard]] f32 px(f32 base) const {
+            return kit::popup_px(base, kit.tokens());
+        }
+
+        [[nodiscard]] f32 control_height() const {
+            return kit.tokens().px(kit::metric::CONTROL_HEIGHT);
+        }
+
+        // A line that stands close to its neighbours: a list's, a form's.
+        [[nodiscard]] static bool is_row(const line &item) {
+            return item.kind != line_kind::BOX && item.kind != line_kind::WIDGETS &&
+              item.kind != line_kind::PROGRESS && item.kind != line_kind::SUBTITLE &&
+              (item.kind != line_kind::TEXT || item.labelled || starts_with_reference(item.text));
+        }
+
+        [[nodiscard]] static bool full_width(const line &item) {
+            return item.kind == line_kind::SUBTITLE || item.kind == line_kind::PROGRESS;
+        }
+
+        // The room the labels of neighbouring lines share, 0 without any. In a form they keep a common least width.
+        [[nodiscard]] f32 label_width(std::span<const line> lines, usize columns, usize column, bool form) const {
+            f32 widest = 0.0f;
+            usize cell = 0;
+            for (const auto &item : lines) {
+                if (full_width(item)) {
+                    cell = 0;
+                    continue;
+                }
+                if (cell++ % columns == column && item.labelled && !starts_with_reference(item.label)) {
+                    widest = std::max(widest, kit.metrics().measure(kit::type_role::BODY, item.label.text()).x);
+                }
+            }
+            if (widest == 0.0f) {
+                return 0.0f;
+            }
+            return form ? std::max(widest, px(FORM_LABEL)) + px(FORM_GAP) : widest + px(COLUMN_GAP);
+        }
+
+        [[nodiscard]] f32 height_of(const line &item, f32 width, f32 label) const {
+            switch (item.kind) {
+                case line_kind::TEXT: {
+                    const f32 lead = item.labelled ? label : 0.0f;
+                    return text_height(item.text, std::max(1.0f, width - lead), kit);
+                }
+                case line_kind::SUBTITLE: return text_height(item.text, width, kit);
+                case line_kind::PROGRESS: return px(BAR) + (item.total != 0 ? px(LIST_GAP + TEXT_LINE) : 0.0f);
+                case line_kind::DROPDOWN:
+                case line_kind::CHECKBOX:
+                case line_kind::TEXT_FIELD:
+                case line_kind::CELL: return control_height();
+                case line_kind::WIDGETS:
+                case line_kind::BOX: break;
+            }
+            return 0.0f;
+        }
+
+        void draw_dropdown(line &item, const kit::rect &area) const {
+            const prompt_option *current = item.selected && *item.selected < item.options.size() ?
+              &item.options[*item.selected] : nullptr;
+            if (kit::dropdown("dropdown", {
+                  .value = current ? std::string_view(current->text) : std::string_view(item.value),
+                  .look = kit::dropdown_look::FIELD,
+                  .open = kit::is_popup_open("options"),
+                  .placeholder = current == nullptr,
+                  .icon = current ? current->icon.name : std::string_view(),
+                  .destructive = current != nullptr && current->destructive
+                }, area)) {
+                kit::open_popup("options");
+            }
+            if (!kit::is_popup_open("options")) {
+                return;
+            }
+            std::vector<kit::list_row> rows = {};
+            rows.reserve(item.options.size());
+            for (const auto &option : item.options) {
+                rows.push_back({.text = option.text, .icon = option.icon.name, .enabled = option.enabled});
+            }
+            const auto picked = kit::popup_list("options", rows, {.anchor = area, .selected = item.selected});
+            if (picked) {
+                item.selected = picked;
+                if (item.chosen) {
+                    item.chosen(*picked);
+                }
+            }
+        }
+
+        void draw_line(line &item, const kit::rect &area, f32 label, kit::text_align align) {
+            kit::rect rest = area;
+            if (item.labelled) {
+                const bool reference = starts_with_reference(item.label);
+                const f32 cell = reference ? std::min(px(REFERENCE_CELL), area.width() * 0.5f) : 0.0f;
+                const f32 lead = reference ? area.width() - cell : label;
+                rest.min.x = std::min(area.min.x + lead, area.max.x);
+                const f32 text = px(TEXT_LINE);
+                const f32 top = item.kind == line_kind::TEXT ? 0.0f :
+                  std::floor((area.height() - text) * 0.5f);
+                const math::vec2 at(area.min.x, area.min.y + top);
+                const f32 width = std::max(1.0f, lead - (reference ? px(FORM_GAP) : 0.0f));
+                if (!item.label.empty()) {
+                    const kit::id_scope scope("label");
+                    draw_text(item.label, kit::rect::at(at, {width, text}), kit::text_align::LEFT);
+                }
+            }
+            switch (item.kind) {
+                case line_kind::TEXT:
+                case line_kind::SUBTITLE:
+                    draw_text(item.text, rest, align);
+                    break;
+                case line_kind::DROPDOWN:
+                    draw_dropdown(item, rest);
+                    break;
+                case line_kind::CHECKBOX: {
+                    const auto name = item.text.text();
+                    const kit::checkbox_props props = {.label = name, .checked = item.checked};
+                    rest.min.x = std::min(area.min.x + label, area.max.x);
+                    const auto size = kit::measure(props, kit.metrics(), kit.tokens());
+                    const f32 top = std::floor((area.height() - size.y) * 0.5f);
+                    if (kit::checkbox("check", props, kit::rect::at({rest.min.x, area.min.y + top}, size))) {
+                        item.checked = !item.checked;
+                        if (item.toggled) {
+                            item.toggled(item.checked);
+                        }
+                    }
+                    (void) kit::tooltip(item.hint);
+                    break;
+                }
+                case line_kind::TEXT_FIELD: {
+                    const kit::text_field_props props = {
+                        .placeholder = item.hint,
+                        .height = kit::field_height::REGULAR,
+                        .takeFocus = std::exchange(focusField, false),
+                        .live = true
+                    };
+                    if (kit::text_field("field", item.value, props, rest).changed && item.edited) {
+                        item.edited(item.value);
+                    }
+                    break;
+                }
+                case line_kind::CELL:
+                    item.cell(rest);
+                    break;
+                case line_kind::PROGRESS: {
+                    kit::progress_props props = {};
+                    if (item.total != 0) {
+                        props.fraction = static_cast<f32>(item.done) / static_cast<f32>(item.total);
+                    }
+                    kit::progress(props, kit::rect::at(area.min, {area.width(), px(BAR)}));
+                    if (item.total != 0) {
+                        string_builder text = {};
+                        text.append_note(std::format("{} of {}", item.done, item.total));
+                        draw_text(text, {{area.min.x, area.max.y - px(TEXT_LINE)}, area.max}, align);
+                    }
+                    break;
+                }
+                case line_kind::WIDGETS:
+                case line_kind::BOX:
+                    break;
+            }
+        }
+
+        void draw_box(std::span<line> lines, const content_box &box) {
+            const usize columns = std::max<usize>(1, box.columns);
+            const f32 side = px(BOX_SIDE);
+            const f32 top = px(BOX_TOP);
+            const f32 gap = px(COLUMN_GAP);
+            const f32 width = std::max(1.0f, kit::available_width());
+            const f32 room = std::max(1.0f, width - 2.0f * side);
+            const auto spaces = static_cast<f32>(columns - 1);
+            const f32 cell = std::max(1.0f, (room - gap * spaces) / static_cast<f32>(columns));
+            std::vector<f32> labels = {};
+            for (usize i = 0; i < columns; ++i) {
+                labels.push_back(std::min(label_width(lines, columns, i, false), cell * 0.5f));
+            }
+            // Where each line goes, from the top of the box's content.
+            std::vector<kit::rect> places = {};
+            places.reserve(lines.size());
+            f32 y = 0.0f;
+            for (usize i = 0; i < lines.size();) {
+                if (i != 0) {
+                    y += px(lines[i].kind == line_kind::SUBTITLE ? SUBTITLE_GAP : LIST_GAP);
+                }
+                if (full_width(lines[i])) {
+                    const f32 height = height_of(lines[i], room, 0.0f);
+                    places.push_back(kit::rect::at({0.0f, y}, {room, height}));
+                    y += height;
+                    ++i;
+                    continue;
+                }
+                f32 height = 0.0f;
+                const usize first = i;
+                for (; i < lines.size() && i - first < columns && !full_width(lines[i]); ++i) {
+                    height = std::max(height, height_of(lines[i], cell, labels[i - first]));
+                }
+                for (usize column = 0; column < i - first; ++column) {
+                    const f32 x = (cell + gap) * static_cast<f32>(column);
+                    places.push_back(kit::rect::at({x, y}, {cell, height}));
+                }
+                y += height;
+            }
+            // Half a line at the end shows that there is more below.
+            const f32 row = px(TEXT_LINE + LIST_GAP);
+            const f32 most = (static_cast<f32>(std::max<usize>(1, box.visibleRows)) + 0.5f) * row;
+            const bool scrolls = y > most;
+            const f32 shown = scrolls ? most : y;
+            const math::vec2 size(width, shown + 2.0f * top);
+            kit::widget_scope frame("content", size, kit::detail::frame_options(kit::widget_kind::CONTAINER));
+            frame.describe(
+              kit::colour_token::SUNKEN, kit::colour_token::CLEAR, kit::colour_token::STRONG, kit::type_role::BODY
+            );
+            const auto area = frame.bounds();
+            frame.paint().fill(area, kit::colour_token::SUNKEN, px(5.0f));
+            const kit::layout_guard guard;
+            const auto draw_lines = [&](const math::vec2 &origin) {
+                usize column = 0;
+                for (usize i = 0; i < lines.size(); ++i) {
+                    column = places[i].min.x == 0.0f ? 0 : column + 1;
+                    const kit::id_scope scope(static_cast<u64>(i));
+                    const kit::rect place{origin + places[i].min, origin + places[i].max};
+                    if (ImGui::IsRectVisible({place.min.x, place.min.y}, {place.max.x, place.max.y})) {
+                        draw_line(lines[i], place, full_width(lines[i]) ? 0.0f : labels[column], box.align);
+                    }
+                }
+            };
+            if (!scrolls) {
+                draw_lines(area.min + math::vec2(side, top));
+                return;
+            }
+            auto *view = kit::detail::acquire_view_frame();
+            if (view == nullptr) {
+                return;
+            }
+            ImGui::SetCursorScreenPos({area.min.x, area.min.y + top});
+            const auto height = static_cast<usize>(std::ceil(y));
+            // The rows only give the view its height: the lines differ in theirs.
+            if (kit::detail::open_view(*view, "lines", {width, shown}, kit::colour_token::CLEAR, 1.0f, height)) {
+                const auto origin = kit::layout_cursor();
+                const kit::layout_guard inner;
+                draw_lines({origin.x + side, origin.y});
+            }
+            kit::detail::close_view(*view);
+            kit::detail::release_view_frame(view);
+        }
+
+        void draw_lines() {
+            auto &lines = owner.mLines;
+            const f32 label = outer_label_width();
+            bool afterRow = false;
+            for (usize i = 0; i < lines.size();) {
+                auto &item = lines[i];
+                const kit::id_scope scope(static_cast<u64>(i));
+                const bool row = is_row(item);
+                if (row && afterRow) {
+                    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(LIST_GAP) - ImGui::GetStyle().ItemSpacing.y);
+                }
+                afterRow = row;
+                if (item.kind == line_kind::BOX) {
+                    draw_box(std::span(lines).subspan(i + 1, item.count), item.box);
+                    i += item.count + 1;
+                    continue;
+                }
+                ++i;
+                if (item.kind == line_kind::WIDGETS) {
+                    item.widgets();
+                    continue;
+                }
+                const f32 width = std::max(1.0f, kit::available_width());
+                const math::vec2 size(width, height_of(item, width, label));
+                const auto area = kit::rect::at(kit::layout_cursor(), size);
+                {
+                    const auto options = kit::detail::frame_options(kit::widget_kind::CONTAINER);
+                    const kit::widget_scope place("line", area, options);
+                }
+                const kit::layout_guard guard;
+                draw_line(item, area, label, kit::text_align::LEFT);
+            }
+        }
+
+        // The lines outside of the boxes share one column of labels.
+        [[nodiscard]] f32 outer_label_width() const {
+            const auto &lines = owner.mLines;
+            f32 widest = 0.0f;
+            for (usize i = 0; i < lines.size(); i += lines[i].count + 1) {
+                widest = std::max(widest, label_width({&lines[i], 1}, 1, 0, true));
+            }
+            return widest;
+        }
+    };
+
+    /*-----------------------------------------------------------------------*/
+    // The prompt
+
+    prompt::prompt() : mWidth(PROMPT_WIDTH) {}
+
+    prompt::prompt(std::string_view title, prompt_icon icon) :
+        mTitle(title),
+        mIcon(icon),
+        mWidth(PROMPT_WIDTH) {}
+
+    void prompt::set_title(std::string_view title) {
+        mTitle = title;
+    }
+
+    void prompt::set_title_icon(prompt_icon icon) {
+        mIcon = icon;
+    }
+
+    void prompt::set_width(f32 width) noexcept {
+        mWidth = width;
+    }
+
+    void prompt::set_enter_presses(bool presses) noexcept {
+        mEnterPresses = presses;
+    }
+
+    prompt::line &prompt::append_line(line_kind kind) {
+        if (mBox) {
+            ++mLines[*mBox].count;
+        }
+        mLines.push_back({.kind = kind});
+        return mLines.back();
+    }
+
+    void prompt::add_text_line(string_builder text) {
+        append_line(line_kind::TEXT).text = std::move(text);
+    }
+
+    void prompt::add_subtitle(std::string_view text) {
+        append_line(line_kind::SUBTITLE).text = strong_text(text);
+    }
+
+    void prompt::add_label_line(std::string_view label, string_builder text) {
+        auto &item = append_line(line_kind::TEXT);
+        item.labelled = true;
+        item.label.append_note(label);
+        item.text = std::move(text);
+    }
+
+    void prompt::add_asset_lines(const std::vector<std::string> &paths) {
+        mLines.reserve(mLines.size() + paths.size());
+        for (const auto &path : paths) {
+            append_line(line_kind::TEXT).text.append_asset_ref(path);
+        }
+    }
+
+    void prompt::add_dropdown(
+      string_builder label,
+      std::vector<prompt_option> options,
+      std::optional<usize> selected,
+      std::function<void(usize)> chosen,
+      std::string_view placeholder
+    ) {
+        auto &item = append_line(line_kind::DROPDOWN);
+        item.labelled = !label.empty();
+        item.label = std::move(label);
+        item.options = std::move(options);
+        item.selected = selected;
+        item.chosen = std::move(chosen);
+        item.value = placeholder;
+    }
+
+    void prompt::add_checkbox(
+      std::string_view label,
+      bool checked,
+      std::function<void(bool)> toggled,
+      std::string_view help
+    ) {
+        auto &item = append_line(line_kind::CHECKBOX);
+        item.text.append(label);
+        item.checked = checked;
+        item.toggled = std::move(toggled);
+        item.hint = help;
+    }
+
+    void prompt::add_text_field(
+      std::string_view label,
+      std::string_view value,
+      std::function<void(std::string_view)> edited,
+      std::string_view placeholder
+    ) {
+        auto &item = append_line(line_kind::TEXT_FIELD);
+        item.labelled = !label.empty();
+        item.label.append_note(label);
+        item.value = value;
+        item.edited = std::move(edited);
+        item.hint = placeholder;
+    }
+
+    void prompt::add_cell(string_builder label, std::function<void(const kit::rect &)> draw) {
+        CONJURE_ASSERT(draw != nullptr, "a prompt's cell needs a drawing");
+        auto &item = append_line(line_kind::CELL);
+        item.labelled = !label.empty();
+        item.label = std::move(label);
+        item.cell = std::move(draw);
+    }
+
+    void prompt::add_progress(usize done, usize total) {
+        auto &item = append_line(line_kind::PROGRESS);
+        item.done = done;
+        item.total = total;
+    }
+
+    void prompt::add_widgets(std::function<void()> draw) {
+        CONJURE_ASSERT(draw != nullptr && !mBox, "a prompt's widgets need a drawing, outside a content box");
+        append_line(line_kind::WIDGETS).widgets = std::move(draw);
+    }
+
+    void prompt::begin_content_box(content_box box) {
+        CONJURE_ASSERT(!mBox, "content boxes do not nest");
+        mBox.reset();
+        append_line(line_kind::BOX).box = box;
+        mBox = mLines.size() - 1;
+    }
+
+    void prompt::end_content_box() {
+        mBox.reset();
+    }
+
+    void prompt::add_button(std::string_view label, button_look look) {
+        append_button(label, look, true, {});
+    }
+
+    void prompt::append_button(std::string_view label, button_look look, bool enabled, prompt_action action) {
+        CONJURE_ASSERT(mButtons.size() < 3, "a prompt takes three buttons at most");
+        mButtons.push_back({std::string(label), look, enabled, std::move(action)});
+    }
+
+    void prompt::close(std::string_view key) {
+        kit::modal_dialog dialog(key);
+        dialog.close();
+    }
+
+    void prompt::draw(std::string_view key) {
+        kit::modal_dialog dialog(key, {.minWidth = mWidth, .prompt = true});
+        if (!dialog.open()) {
+            return;
+        }
+        dialog.title(mTitle, mIcon.name, mIcon.colour, !mEnterPresses);
+        drawing drawn = {*this, kit::require_kit(), dialog.appearing()};
+        drawn.draw_lines();
+
+        // The dialog's row knows three places: the main button, another one and the way out.
+        const auto with = [&](button_look look) {
+            return std::ranges::find(mButtons, look, &button::look);
+        };
+        const auto none = mButtons.end();
+        const auto primary = with(button_look::PRIMARY);
+        const auto destructive = with(button_look::DESTRUCTIVE);
+        auto leave = none;
+        auto other = none;
+        for (auto item = mButtons.begin(); item != none; ++item) {
+            if (item->look == button_look::PLAIN) {
+                other = leave;
+                leave = item;
+            }
+        }
+        const auto main = destructive != none ? destructive : primary;
+        if (destructive != none && primary != none) {
+            other = primary;
+        }
+        const auto text = [&](auto item) {
+            return item == none ? std::string_view() : std::string_view(item->label);
+        };
+        const auto choice = dialog.buttons({
+          .confirm = text(main),
+          .alternative = text(other),
+          .cancel = text(leave),
+          .confirmEnabled = main != none && main->enabled,
+          .destructive = destructive != none,
+          .primaryAlternative = destructive != none && primary != none
+        });
+        auto pressed = none;
+        switch (choice) {
+            case kit::dialog_choice::CONFIRM: pressed = main; break;
+            case kit::dialog_choice::ALTERNATIVE: pressed = other; break;
+            case kit::dialog_choice::CANCEL: pressed = leave != none ? leave : primary; break;
+            case kit::dialog_choice::NONE: return;
+        }
+        // An action may replace this prompt's owner, so nothing of it is read after that.
+        const auto action = pressed != none ? pressed->action : prompt_action();
+        if (!action || action()) {
+            dialog.close();
+        }
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // Ready-made prompts
+
+    namespace {
+        struct subject_words {
+            std::string_view one = {};
+            std::string_view many = {};
+            prompt_icon icon = {};      // for a name that is no path
+        };
+
+        [[nodiscard]] subject_words words_of(prompt_subject subject) noexcept {
+            switch (subject) {
+                case prompt_subject::FOLDER: return {"Folder", "Folders", icons::FOLDER};
+                case prompt_subject::ASSET: return {"Asset", "Assets"};
+                case prompt_subject::SCENE: return {"Scene", "Scenes", {"entity.scene"}};
+                case prompt_subject::SCRIPT: return {"Script", "Scripts", {"component.script"}};
+                case prompt_subject::ENTITY: return {"Entity", "Entities", {"component.transform"}};
+                case prompt_subject::THEME: return {"Theme", "Themes", {"tile.ui"}};
+                case prompt_subject::LAYOUT: return {"Layout", "Layouts", {"tile.ui"}};
+                case prompt_subject::FILE: break;
+            }
+            return {"File", "Files"};
+        }
+
+        void append_name(string_builder &line, std::string_view name, const subject_words &words) {
+            if (words.icon.name.empty()) {
+                line.append_asset_ref(name);
+            } else {
+                line.append_asset_ref(name, words.icon);
+            }
+        }
+
+        void add_names(prompt &question, const std::vector<std::string> &names, const subject_words &words) {
+            question.begin_content_box();
+            for (const auto &name : names) {
+                string_builder line = {};
+                append_name(line, name, words);
+                question.add_text_line(std::move(line));
+            }
+            question.end_content_box();
+        }
+
+        [[nodiscard]] std::string lower(std::string_view word) {
+            return core::str::to_lower(word);
+        }
+    }
+
+    prompt prompts::delete_prompt(deletion request) {
+        const auto words = words_of(request.subject);
+        const bool one = request.names.size() == 1;
+        prompt question(
+          std::format("Delete {}", one ? words.one : words.many), request.permanent ? icons::IMPORTANT : icons::NONE
+        );
+        if (one) {
+            string_builder line("Delete ");
+            append_name(line, request.names.front(), words);
+            question.add_text_line(std::move(line.append("?")));
+        } else {
+            question.add_text_line(std::format("The following {} will be deleted:", lower(words.many)));
+            add_names(question, request.names, words);
+        }
+        if (request.permanent) {
+            question.add_text_line("This can't be undone.");
+        }
+        question.add_button("Delete", button_look::DESTRUCTIVE, std::move(request.confirm));
+        question.add_button("Cancel");
+        return question;
+    }
+
+    prompt prompts::move_prompt(moving request) {
+        const auto words = words_of(request.subject);
+        const bool one = request.names.size() == 1;
+        prompt question(std::format("Move {}", one ? words.one : words.many));
+        string_builder line = {};
+        if (one) {
+            append_name(line.append("Move "), request.names.front(), words);
+            line.append(" to ").append_asset_ref(request.folder, icons::FOLDER).append("?");
+        } else {
+            line.append(std::format("The following {} will be moved to ", lower(words.many)));
+            line.append_asset_ref(request.folder, icons::FOLDER).append(":");
+        }
+        question.add_text_line(std::move(line));
+        if (!one) {
+            add_names(question, request.names, words);
+        }
+        question.add_button("Move", button_look::PRIMARY, std::move(request.confirm));
+        question.add_button("Cancel");
+        return question;
+    }
+
+    prompt prompts::recovery_prompt(recovery request) {
+        prompt question("File Recovery", icons::IMPORTANT);
+        const bool one = request.files.size() == 1;
+        question.add_text_line(std::format(
+          "The following {} recovered after an unexpected shutdown:", one ? "file was" : "files were"
+        ));
+        question.begin_content_box({.columns = one ? usize{1} : usize{2}});
+        for (const auto &file : request.files) {
+            string_builder name = {};
+            name.append_asset_ref(file.path);
+            if (one) {
+                question.add_label_line("File", std::move(name));
+                question.add_label_line("Recovered", file.time);
+            } else {
+                question.add_text_line(std::move(name));
+                string_builder time = {};
+                question.add_text_line(std::move(time.append_note(file.time)));
+            }
+        }
+        question.end_content_box();
+        question.add_button("Keep", button_look::PRIMARY, std::move(request.keep));
+        question.add_button("Discard", button_look::DESTRUCTIVE, std::move(request.discard));
+        return question;
+    }
+
+    prompt prompts::broken_reference_prompt(broken_reference request) {
+        prompt question("Broken Reference", icons::IMPORTANT);
+        string_builder line("The file ");
+        question.add_text_line(std::move(line.append_asset_ref(request.missing).append(" is missing.")));
+        if (!request.users.empty()) {
+            question.begin_content_box();
+            question.add_subtitle("Used By");
+            question.add_asset_lines(request.users);
+            question.end_content_box();
+        }
+        if (request.replace) {
+            question.add_button("Replace...", button_look::PRIMARY, std::move(request.replace));
+        }
+        if (request.remove) {
+            question.add_button("Remove References", button_look::DESTRUCTIVE, std::move(request.remove));
+        }
+        question.add_button("Cancel");
+        return question;
+    }
+
+    prompt prompts::message_prompt(std::string_view title, string_builder text, prompt_icon icon) {
+        prompt message(title, icon);
+        message.add_text_line(std::move(text));
+        message.add_button("OK", button_look::PRIMARY);
+        return message;
+    }
+}
