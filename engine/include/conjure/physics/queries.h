@@ -36,6 +36,7 @@ namespace conjure::physics {
         f32 fraction = 0.0f;                              // distance / maxDistance (clamped to 1e6 m)
         u8 layer = 0;
         bool isTrigger = false;                           // a trigger volume (hit only with includeTriggers)
+        ecs::entity part = {};                            // collider object, the owner itself for a direct hit
 
         [[nodiscard]] bool operator==(const raycast_hit &) const = default;
     };
@@ -52,6 +53,7 @@ namespace conjure::physics {
         f32 penetrationDepth = 0.0f;                      // 0 from a clear start, approximate (often 0) if overlapping
         u8 layer = 0;
         bool isTrigger = false;                           // a trigger volume (hit only with includeTriggers)
+        ecs::entity part = {};                            // collider object, the owner itself for a direct hit
 
         [[nodiscard]] bool operator==(const shape_cast_hit &) const = default;
     };

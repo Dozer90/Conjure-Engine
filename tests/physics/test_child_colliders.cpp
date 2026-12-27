@@ -283,4 +283,52 @@ TEST_SUITE("physics/child_colliders") {
         CHECK(owner_at(f, 6.0f) == body);
         CHECK_FALSE(above(f, 7.0f));
     }
+
+    TEST_CASE("child colliders - casts name the object hit and overlaps choose the first contributing part") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto owner = f.spawn_box(math::vec3(0.0f), physics::motion_type::STATIC);
+        const auto front = add_part(f, owner, 5.0f);
+        const auto rear = add_part(f, owner, 2.0f);
+        CONJURE_REQUIRE_OK(f.world.add<physics::sphere_collider>(front));
+        f.world.get<physics::sphere_collider>(front)->offset.y = 2.0f;
+        f.run_step();
+        const auto own = above(f, 0.0f);
+        REQUIRE(own.has_value());
+        CHECK(own->part == owner);
+        const auto sphere = above(f, 5.0f);
+        REQUIRE(sphere.has_value());
+        CHECK(sphere->entity == owner);
+        CHECK(sphere->part == front);
+        math::transform start = {};
+        start.position = math::vec3(2.0f, 4.0f, 0.0f);
+        const math::vec3 down(0.0f, -1.0f, 0.0f);
+        const auto cast = f.physics.shape_cast(physics::sphere_shape_desc{}, start, down, 10.0f);
+        REQUIRE(cast.has_value());
+        CHECK(cast->entity == owner);
+        CHECK(cast->part == rear);
+        std::array<physics::raycast_hit, 4> hits = {};
+        const math::ray ray = {math::vec3(8.0f, 0.0f, 0.0f), math::vec3(-1.0f, 0.0f, 0.0f)};
+        REQUIRE(f.physics.raycast_all(ray, 12.0f, hits) == 3);
+        CHECK(hits[0].part == front);
+        CHECK(hits[1].part == rear);
+        CHECK(hits[2].part == owner);
+        std::array<ecs::entity, 1> owners = {};
+        std::array<ecs::entity, 1> parts = {};
+        const math::vec3 center(3.5f, 0.0f, 0.0f);
+        REQUIRE(f.physics.overlap_sphere(center, 1.6f, owners, {}, parts) == 1);
+        CHECK(owners[0] == owner);
+        CHECK(parts[0] == front);
+        const math::quat rotation(1.0f, 0.0f, 0.0f, 0.0f);
+        REQUIRE(f.physics.overlap_box(center, math::vec3(4.0f), rotation, owners, {}, parts) == 1);
+        CHECK(owners[0] == owner);
+        CHECK(parts[0] == owner);
+        CONJURE_REQUIRE_OK(f.world.remove<physics::box_collider>(owner));
+        CONJURE_REQUIRE_OK(f.world.destroy_entity(front));
+        f.run_step();
+        const auto remaining = above(f, 2.0f);
+        REQUIRE(remaining.has_value());
+        CHECK(remaining->entity == owner);
+        CHECK(remaining->part == rear);
+    }
 }

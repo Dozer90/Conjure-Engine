@@ -395,24 +395,30 @@ namespace conjure::physics {
             /// <summary>
             /// Entities whose bodies overlap the sphere, one entry per body. Returns the number written, at most
             /// out.size(); a result equal to out.size() may be truncated.
+            /// An optional parallel span receives the first overlapping part for each owner that fits,
+            /// preferring the owner's own collider, then the lowest child entity handle.
             /// </summary>
             [[nodiscard]] u32 overlap_sphere(
               const math::vec3 &center,
               f32 radius,
               std::span<ecs::entity> out,
-              const query_filter &filter = {}
+              const query_filter &filter = {},
+              std::span<ecs::entity> parts = {}
             ) const;
 
             /// <summary>
             /// Entities whose bodies overlap the oriented box, one entry per body. Returns the number written, at
             /// most out.size(); a result equal to out.size() may be truncated.
+            /// An optional parallel span receives the first overlapping part for each owner that fits,
+            /// preferring the owner's own collider, then the lowest child entity handle.
             /// </summary>
             [[nodiscard]] u32 overlap_box(
               const math::vec3 &center,
               const math::vec3 &halfExtents,
               const math::quat &rotation,
               std::span<ecs::entity> out,
-              const query_filter &filter = {}
+              const query_filter &filter = {},
+              std::span<ecs::entity> parts = {}
             ) const;
 
             /// <summary>

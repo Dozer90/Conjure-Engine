@@ -579,6 +579,9 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   A resting crate stays awake with the character. Destruction, switching off, teleporting, moving or
   tipping through the transform, and a change of capsule or layer note the old support for the wake
   pass above. This resets the crate's sleep timer so it can fall.
+- **Query identity.** Casts report the body and the object that supplied the hit shape (`part`). Overlap
+  calls can fill a parallel span of parts. Each owner appears once, preferring its own overlapping geometry,
+  then the first overlapping child by full handle. A standalone object is its own part.
 - **Queries.** `raycast`, `raycast_all` (the nearest hits that fit the span, sorted by distance: once the
   span is full a nearer hit replaces the farthest kept and the collector's early-out fraction follows the
   farthest kept), `overlap_sphere`, `overlap_box`, `shape_cast` (sphere / box / capsule) through the

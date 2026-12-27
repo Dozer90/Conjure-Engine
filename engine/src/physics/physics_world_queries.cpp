@@ -15,12 +15,15 @@
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/CompoundShape.h>
+#include <Jolt/Physics/Collision/Shape/SubShapeID.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <variant>
 
 namespace conjure::physics {
@@ -33,6 +36,43 @@ namespace {
     /// </summary>
     constexpr f32 MAX_RAY_DISTANCE = 1.0e6f;
 
+    using part_table = std::map<u64, compound_body>;
+
+    struct hit_part {
+        ecs::entity entity = {};
+        u32 order = 0;
+    };
+
+    // Resolve the outer compound only. Lower bits in the remainder can select a
+    // second collider on the object or a triangle, neither of which changes its identity.
+    [[nodiscard]] hit_part part_of(
+      const part_table &table,
+      const JPH::Body &body,
+      JPH::SubShapeID id
+    ) noexcept {
+        const u64 owner = body.GetUserData();
+        if (!table.empty()) {
+            const auto found = table.find(owner);
+            if (found != table.end()) {
+                const auto &pieces = found->second.pieces;
+                if (pieces.size() == 1) {
+                    // Jolt folds a single entry into a positioned shape.
+                    return {pieces.front().entity, 0};
+                }
+                if (!pieces.empty() && body.GetShape()->GetSubType() == JPH::EShapeSubType::StaticCompound) {
+                    const auto *compound = static_cast<const JPH::CompoundShape *>(body.GetShape());
+                    JPH::SubShapeID remainder = {};
+                    const auto index = compound->GetSubShapeIndexFromID(id, remainder);
+                    const u32 part = compound->GetCompoundUserData(index);
+                    if (part < pieces.size()) {
+                        return {pieces[part].entity, part};
+                    }
+                }
+            }
+        }
+        return {ecs::entity::from_u64(owner), 0};
+    }
+
     /// <summary>
     /// Keeps the out.size() nearest ray hits in the caller's span, unordered (raycast_all sorts them).
     /// The body under test is handed to OnBody with its lock held, so the normal and entity can be
@@ -41,6 +81,7 @@ namespace {
     /// </summary>
     class span_ray_collector final : public JPH::CastRayCollector {
         private:
+            const part_table &mTable;
             std::span<raycast_hit> mOut = {};
             const JPH::RRayCast *mRay = nullptr;
             const JPH::Body *mBody = nullptr;
@@ -48,7 +89,13 @@ namespace {
             u32 mCount = 0;
 
         public:
-            span_ray_collector(std::span<raycast_hit> out, const JPH::RRayCast &ray, f32 maxDistance) noexcept :
+            span_ray_collector(
+              const part_table &table,
+              std::span<raycast_hit> out,
+              const JPH::RRayCast &ray,
+              f32 maxDistance
+            ) noexcept :
+                mTable(table),
                 mOut(out),
                 mRay(&ray),
                 mMaxDistance(maxDistance) {}
@@ -73,6 +120,7 @@ namespace {
                 raycast_hit &hit = mOut[slot];
                 const JPH::Vec3 point = mRay->GetPointOnRay(result.mFraction);
                 hit.entity = ecs::entity::from_u64(mBody->GetUserData());
+                hit.part = part_of(mTable, *mBody, result.mSubShapeID2).entity;
                 hit.point = jolt::from_jolt(point);
                 hit.normal = jolt::from_jolt(mBody->GetWorldSpaceSurfaceNormal(result.mSubShapeID2, point));
                 hit.fraction = result.mFraction;
@@ -105,14 +153,23 @@ namespace {
     /// </summary>
     class span_overlap_collector final : public JPH::CollideShapeCollector {
         private:
+            const part_table &mTable;
             std::span<ecs::entity> mOut = {};
+            std::span<ecs::entity> mParts = {};
+            u32 mFirst = 0;
             const JPH::Body *mBody = nullptr;
             bool mAddedCurrent = false;
             u32 mCount = 0;
 
         public:
-            explicit span_overlap_collector(std::span<ecs::entity> out) noexcept :
-                mOut(out) {}
+            span_overlap_collector(
+              const part_table &table,
+              std::span<ecs::entity> out,
+              std::span<ecs::entity> parts
+            ) noexcept :
+                mTable(table),
+                mOut(out),
+                mParts(parts) {}
 
             [[nodiscard]] u32 count() const noexcept {
                 return mCount;
@@ -124,8 +181,18 @@ namespace {
             }
 
             void AddHit(const JPH::CollideShapeResult &result) override {
-                CONJURE_UNUSED(result);
-                if (mAddedCurrent || mBody == nullptr) {
+                if (mBody == nullptr) {
+                    return;
+                }
+                if (mAddedCurrent) {
+                    // One overlap per owner, independent of Jolt's traversal order.
+                    if (mFirst != 0 && mCount <= mParts.size()) {
+                        const auto part = part_of(mTable, *mBody, result.mSubShapeID2);
+                        if (part.order < mFirst) {
+                            mFirst = part.order;
+                            mParts[mCount - 1] = part.entity;
+                        }
+                    }
                     return;
                 }
                 if (mCount >= mOut.size()) {
@@ -133,6 +200,11 @@ namespace {
                     return;
                 }
                 mOut[mCount] = ecs::entity::from_u64(mBody->GetUserData());
+                if (mCount < mParts.size()) {
+                    const auto part = part_of(mTable, *mBody, result.mSubShapeID2);
+                    mFirst = part.order;
+                    mParts[mCount] = part.entity;
+                }
                 ++mCount;
                 mAddedCurrent = true;
             }
@@ -145,13 +217,15 @@ namespace {
     class closest_cast_collector final : public JPH::CastShapeCollector {
         private:
             const JPH::Body *mBody = nullptr;
+            const part_table &mTable;
             math::vec3 mBaseOffset = math::vec3(0.0f);
             f32 mDistance = 0.0f;
             bool mHasHit = false;
             shape_cast_hit mHit = {};
 
         public:
-            closest_cast_collector(const math::vec3 &baseOffset, f32 distance) noexcept :
+            closest_cast_collector(const part_table &table, const math::vec3 &baseOffset, f32 distance) noexcept :
+                mTable(table),
                 mBaseOffset(baseOffset),
                 mDistance(distance) {}
 
@@ -178,6 +252,7 @@ namespace {
                 UpdateEarlyOutFraction(earlyOut);
                 mHasHit = true;
                 mHit.entity = ecs::entity::from_u64(mBody->GetUserData());
+                mHit.part = part_of(mTable, *mBody, result.mSubShapeID2).entity;
                 mHit.point = mBaseOffset + jolt::from_jolt(result.mContactPointOn2);
                 mHit.normal = -math::safe_normalize(
                   jolt::from_jolt(result.mPenetrationAxis),
@@ -264,6 +339,7 @@ std::optional<raycast_hit> physics_world::raycast(
     const JPH::Vec3 point = cast.GetPointOnRay(result.mFraction);
     raycast_hit hit = {};
     hit.entity = ecs::entity::from_u64(body.GetUserData());
+    hit.part = part_of(s.compounds, body, result.mSubShapeID2).entity;
     hit.point = jolt::from_jolt(point);
     hit.normal = jolt::from_jolt(body.GetWorldSpaceSurfaceNormal(result.mSubShapeID2, point));
     hit.fraction = result.mFraction;
@@ -299,7 +375,7 @@ u32 physics_world::raycast_all(
     const math::vec3 direction = math::safe_normalize(ray.direction) * distance;
     const JPH::RRayCast cast(jolt::to_jolt(ray.origin), jolt::to_jolt(direction));
     JPH::RayCastSettings settings = {};
-    span_ray_collector collector(out, cast, distance);
+    span_ray_collector collector(s.compounds, out, cast, distance);
     s.physicsSystem->GetNarrowPhaseQuery().CastRay(cast, settings, collector, broadPhase, objectLayers, bodies);
 
     const u32 count = collector.count();
@@ -320,7 +396,8 @@ u32 physics_world::overlap_sphere(
   const math::vec3 &center,
   f32 radius,
   std::span<ecs::entity> out,
-  const query_filter &filter
+  const query_filter &filter,
+  std::span<ecs::entity> parts
 ) const {
     const state &s = *mState;
     CONJURE_ASSERT(
@@ -337,7 +414,7 @@ u32 physics_world::overlap_sphere(
 
     JPH::SphereShape shape(std::max(std::abs(radius), 1.0e-4f));
     shape.SetEmbedded();
-    span_overlap_collector collector(out);
+    span_overlap_collector collector(s.compounds, out, parts);
     const JPH::CollideShapeSettings settings = {};
     s.physicsSystem->GetNarrowPhaseQuery().CollideShape(
       &shape,
@@ -358,7 +435,8 @@ u32 physics_world::overlap_box(
   const math::vec3 &halfExtents,
   const math::quat &rotation,
   std::span<ecs::entity> out,
-  const query_filter &filter
+  const query_filter &filter,
+  std::span<ecs::entity> parts
 ) const {
     const state &s = *mState;
     CONJURE_ASSERT(
@@ -380,7 +458,7 @@ u32 physics_world::overlap_box(
     );
     JPH::BoxShape shape(jolt::to_jolt(extents), convexRadius);
     shape.SetEmbedded();
-    span_overlap_collector collector(out);
+    span_overlap_collector collector(s.compounds, out, parts);
     const JPH::CollideShapeSettings settings = {};
     s.physicsSystem->GetNarrowPhaseQuery().CollideShape(
       &shape,
@@ -421,7 +499,7 @@ std::optional<shape_cast_hit> physics_world::shape_cast(
     const jolt::layer_mask_object_filter objectLayers(filter);
     const jolt::query_body_filter bodies(ignored == nullptr ? JPH::BodyID() : ignored->bodyId, filter.includeTriggers);
 
-    closest_cast_collector collector(start.position, distance);
+    closest_cast_collector collector(s.compounds, start.position, distance);
     with_embedded_shape(shapeDesc, [&](const JPH::Shape &shape) {
         const JPH::RShapeCast cast = JPH::RShapeCast::sFromWorldTransform(
           &shape,
