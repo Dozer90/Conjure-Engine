@@ -5,6 +5,8 @@
 #include "editor/core/commands/command_support.h"
 #include "editor/core/undo_payload_store.h"
 
+#include "conjure/core/json/value.h"
+
 #include <algorithm>
 #include <format>
 #include <memory>
@@ -329,6 +331,32 @@ namespace conjure::editor {
             return undo_push::IGNORED;
         }
         return push_entry(std::move(entry));
+    }
+
+    bool undo_stack::discard_restored_step(u32 clientId, u64 coalesceKey) {
+        undo_entry *entry = find_transaction(clientId);
+        if (mFrozen || coalesceKey == 0 || entry == nullptr || entry->clientId != clientId ||
+          entry->undo.size() != 1 || entry->redo.size() != 1) {
+            return false;
+        }
+        const command_inverse &inverse = entry->undo.front();
+        const command_request &replay = entry->redo.front();
+        if (replay.clientId != clientId || replay.coalesceKey != coalesceKey ||
+          inverse.name != "component.set" || replay.name != inverse.name ||
+          inverse.fileEdit || replay.fileEdit || inverse.links || replay.links ||
+          !inverse.payloads.empty() || !replay.payloads.empty()) {
+            return false;
+        }
+        // Coalescing kept the first inverse and the final replay. Require the entire same three-key
+        // edit in both directions, including the exact scalar. No extra arguments such as entityRefs.
+        const core::json::value before = inverse.args.root();
+        if (!before.is_object() || before.size() != 3 || before["entity"].as_string().empty() ||
+          before["path"].as_string().empty() || !before["value"].is_number() || before != replay.args.root()) {
+            return false;
+        }
+        entry->undo.clear();
+        entry->redo.clear();
+        return true;
     }
 
     const undo_entry *undo_stack::transaction_of(u32 clientId) const noexcept {

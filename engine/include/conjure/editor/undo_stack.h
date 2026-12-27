@@ -163,6 +163,13 @@ namespace conjure::editor {
             [[nodiscard]] core::result<undo_push> end_transaction(u32 clientId);
 
             /// <summary>
+            /// After a drag restored its original number, forget the client's sole staged component.set
+            /// pair only if its session key and both directions match. The transaction stays open.
+            /// Ending it empty keeps the cursor, the redo tail, and both history budgets untouched.
+            /// </summary>
+            [[nodiscard]] bool discard_restored_step(u32 clientId, u64 coalesceKey);
+
+            /// <summary>
             /// What the client's open transaction has recorded so far; null when none is open.
             /// </summary>
             [[nodiscard]] const undo_entry *transaction_of(u32 clientId) const noexcept;

@@ -44,6 +44,10 @@ namespace conjure::editor::ui {
                 f32 last = 0.0f;
                 f32 grab = 0.0f;
                 bool transaction = false;
+                f32 original = 0.0f;   // the stored value before the first write, before any display clamp
+                bool wasDirty = false;
+                u64 expectedRevision = 0;
+                u64 expectedEdits = 0;
             };
 
             std::optional<drag> mDrag = {};

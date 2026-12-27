@@ -21,6 +21,7 @@
 
 #include "conjure/core/enum_flags.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/json/value.h"
 #include "conjure/core/math/ray.h"
 #include "conjure/ecs/world.h"
 #include "conjure/platform/key.h"
@@ -236,7 +237,8 @@ namespace conjure::editor::ui {
             return true;
         }
         const edit_origin_scope gizmoEdits(context.play(), edit_origin::GIZMO);
-        if (!held.transaction) {
+        const bool first = !held.transaction;
+        if (first) {
             // Open on the first change. Clicking a dot neither edits the scene nor consumes an Undo step.
             if (context.undo().has_transaction(0) || !support::run_command(
               context, "editor.begin_transaction", core::json::object({{"label", held.field->label}})
@@ -244,14 +246,36 @@ namespace conjure::editor::ui {
                 return false;
             }
             held.transaction = true;
+            held.wasDirty = context.scene_dirty();
+            held.expectedRevision = context.revision();
+            held.expectedEdits = context.scene_edits();
             ++mSession;
+        } else if (context.scene_edits() != held.expectedEdits) {
+            // Another edit may have arrived after the Scene walk. Never write over it on Escape.
+            const auto current = support::run_command(context, "component.get", core::json::object({
+              {"entity", held.guid.to_string()}, {"path", held.field->path}
+            }));
+            const f32 expected = held.last == held.initial ? held.original : held.last;
+            if (!current.has_value() || !current.value().root()["value"].is_number() ||
+              current.value().root()["value"].as_f32() != expected) {
+                return false;
+            }
         }
+        // The outline caps a cone at half pi. Restore the authored number even at that limit.
+        const f32 written = value == held.initial ? held.original : value;
         auto args = core::json::object({
-          {"entity", held.guid.to_string()}, {"path", held.field->path}, {"value", value}
+          {"entity", held.guid.to_string()}, {"path", held.field->path}, {"value", written}
         });
-        if (!support::run_command(context, "component.set", std::move(args), mSession).has_value()) {
+        const auto result = support::run_command(context, "component.set", std::move(args), mSession);
+        if (!result.has_value()) {
             return false;
         }
+        if (first) {
+            held.original = result.value().root()["previous"].as_f32(held.initial);
+        }
+        // Count only our own successful writes. Never adopt a later edit's or save's revision.
+        ++held.expectedRevision;
+        ++held.expectedEdits;
         held.last = value;
         return true;
     }
@@ -261,6 +285,16 @@ namespace conjure::editor::ui {
             // A scene change can already have cleared the history and its open transactions.
             const undo_entry *open = context.undo().transaction_of(0);
             if (open != nullptr && open->label == mDrag->field->label) {
+                if (mDrag->last == mDrag->initial && mDrag->moment == context.moment()) {
+                    // Do this before closing. Even a no-op step would otherwise evict the redo tail.
+                    // In Play the live edits were attributed to Gizmo but recording was frozen.
+                    const bool restored = context.undo().frozen() ? open->undo.empty() && open->redo.empty() :
+                      context.undo().discard_restored_step(0, mSession);
+                    if (restored && !mDrag->wasDirty && context.revision() == mDrag->expectedRevision &&
+                      context.scene_edits() == mDrag->expectedEdits) {
+                        context.set_scene_dirty(false);
+                    }
+                }
                 support::fire_command(context, "editor.end_transaction", core::json::document::object());
             }
         }
@@ -332,7 +366,8 @@ namespace conjure::editor::ui {
               ray, active.origin, active.forward, active.line, active.field->angle, active.range
             );
             if (at && (active.transaction || *at != active.grab)) {
-                const f32 value = constrained(shape, *active.field, gizmo, active.initial + (*at - active.grab));
+                const f32 value = *at == active.grab ? active.initial :
+                  constrained(shape, *active.field, gizmo, active.initial + (*at - active.grab));
                 if (std::isfinite(value) && !apply(context, value)) {
                     end_drag(context);
                 }
