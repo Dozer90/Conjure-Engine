@@ -275,6 +275,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "history.undo",
+            "Undo",
             "Undoes the most recent entries. A blocked metadata restore reports blockedLabel and willSkip. "
             "A second failure without a history change skips the whole entry. BUSY, for one that has to wait for "
             "script.compile, skips nothing. Results and partial errors "
@@ -293,6 +294,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "history.redo",
+            "Redo",
             "Redoes the most recently undone entries. A blocked metadata restore or a refused prefab.apply "
             "at the start of an entry reports blockedLabel and willSkip if nothing changed. "
             "A second failure without a history change skips the whole entry. BUSY, for one that has to wait for "
@@ -308,6 +310,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "history.list",
+            "List History",
             "The undo entries (newest last) and the cursor. bytes is about what an entry takes in memory, diskBytes "
             "what its files take in the project's undo folder.",
             R"({"type":"object","properties":{"limit":{"type":"integer","minimum":1}}})",
@@ -320,6 +323,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "history.clear",
+            "Clear History",
             "Forgets every undo entry; refused while play freezes the stack.",
             R"({"type":"object"})",
             R"({"type":"object","properties":{"cleared":{"type":"integer"}}})",

@@ -858,6 +858,7 @@ namespace conjure::editor::support {
 
     [[nodiscard]] command_descriptor make_command(
       std::string name,
+      std::string title,
       std::string summary,
       std::string argsSchema,
       std::string resultSchema,

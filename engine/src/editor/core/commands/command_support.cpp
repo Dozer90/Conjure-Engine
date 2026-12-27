@@ -1563,6 +1563,7 @@ namespace conjure::editor::support {
 
     command_descriptor make_command(
       std::string name,
+      std::string title,
       std::string summary,
       std::string argsSchema,
       std::string resultSchema,
@@ -1571,6 +1572,7 @@ namespace conjure::editor::support {
     ) {
         command_descriptor descriptor = {};
         descriptor.name = std::move(name);
+        descriptor.title = std::move(title);
         descriptor.summary = std::move(summary);
         descriptor.argsSchema = std::move(argsSchema);
         descriptor.resultSchema = std::move(resultSchema);

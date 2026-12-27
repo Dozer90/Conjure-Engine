@@ -360,6 +360,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "play.start",
+            "Start Play",
             "Snapshots the scene and runs the simulation (EDITING -> PLAYING); the undo stack is frozen until "
             "play.stop: a scene edit is executed without being recorded, an on_disk command (a file change) is kept "
             "for play.stop. Starts the game UI first (the project's ui.registry; its STARTUP instances exist before "
@@ -385,6 +386,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "play.stop",
+            "Stop Play",
             "Stops the simulation and restores the scene snapshot taken by play.start (guids preserved), which "
             "discards the scene edits made while playing. The file changes made while playing (on_disk commands) "
             "stay on disk and become one undo entry, 'File changes during play'; fileChanges counts them. The values "
@@ -401,6 +403,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "play.pause",
+            "Pause Play",
             "PLAYING -> PAUSED: the fixed loop stops, UPDATE systems flagged RUNS_WHILE_PAUSED still run.",
             std::string(EMPTY_SCHEMA),
             stateSchema,
@@ -412,6 +415,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "play.resume",
+            "Resume Play",
             "PAUSED -> PLAYING.",
             std::string(EMPTY_SCHEMA),
             stateSchema,
@@ -423,6 +427,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "play.step",
+            "Step Forward",
             "PAUSED only: the next frame advances fixedSteps fixed steps of unscaled time at the time scale (at "
             "TimeScale 0.5 four steps run two, a fraction carries to the next play.step, at 0 none run) and answers "
             "once that frame ran.",
@@ -439,6 +444,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "play.state",
+            "Get Play State",
             "The play state, engine frame and the clocks of the play session: simulation frames, simulated time "
             "and fixed steps.",
             std::string(EMPTY_SCHEMA),
@@ -451,6 +457,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "play.persist",
+            "Keep Play Changes",
             "Pins a value so play.stop keeps it (PLAYING or PAUSED): no component and no path pins the entity "
             "(children: its subtree too), a component pins it whole, a path pins one field. The value is read at "
             "play.stop, not now. A pin on an entity created during play is promoted to the entity, one inside a "
@@ -479,6 +486,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "play.unpersist",
+            "Stop Keeping Play Changes",
             "Removes pins (PLAYING or PAUSED): the entity's entity pin, its pin of a component or of a path, every "
             "pin of the entity with all, or every pin with all alone. Narrower pins a removed one replaced do not "
             "come back.",
@@ -499,6 +507,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "play.persisted",
+            "List Kept Changes",
             "The pins of the play session (PLAYING or PAUSED) with the entity's name, whether it is alive and existed "
             "before play, who changed what it keeps last in play (changedBy), and for field and component pins the "
             "value now (current) and when play started (before). Switchable component and script section pins also "

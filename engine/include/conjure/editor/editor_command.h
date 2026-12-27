@@ -193,6 +193,7 @@ namespace conjure::editor {
         command_flags flags = command_flags::NONE;
         std::string owner = "editor";                               // module name; module.unload removes by owner
         command_handler handler = {};
+        std::string title = "";                                    // AI Session action, name when omitted
     };
 
     /// <summary>

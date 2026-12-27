@@ -388,6 +388,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "scene.new",
+            "Create Scene",
             "Replaces the open scene with an empty one. A scene with unsaved changes is refused unless discard is "
             "true, which drops them.",
             R"({"type":"object","properties":{"name":{"type":"string"},"path":{"type":"string"},)"
@@ -403,6 +404,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "scene.open",
+            "Open Scene",
             "Loads a scene file (asset path or path relative to assets://) in place of the open one. A scene with "
             "unsaved changes is refused unless discard is true, which drops them.",
             R"({"type":"object","properties":{"path":{"type":"string"},"discard":{"type":"boolean"}},)"
@@ -416,6 +418,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "scene.save",
+            "Save Scene",
             "Writes the open scene to its path. Editing state only: while playing, the scene holds the play "
             "session's state, which play.stop discards. A scene whose path is in the engine's or a module's "
             "read-only content is READ_ONLY_MOUNT. The first saved scene in the project's assets becomes the "
@@ -431,6 +434,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "scene.save_as",
+            "Save Scene As",
             "Writes the open scene to a new path, which becomes its path. Editing state only, like scene.save. A "
             "path in the engine's or a module's read-only content is READ_ONLY_MOUNT. The same startup scene "
             "rule as scene.save applies.",
@@ -445,6 +449,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "scene.close",
+            "Close Scene",
             "Closes the open scene (discard: true drops unsaved changes).",
             R"({"type":"object","properties":{"discard":{"type":"boolean"}}})",
             R"({"type":"object","properties":{"closed":{"type":"boolean"}}})",
@@ -456,6 +461,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "scene.info",
+            "Get Scene Details",
             "Path, name, entity count, structure version, dirty flag and settings of the open scene.",
             R"({"type":"object"})",
             ANY_OBJECT_SCHEMA.data(),
@@ -467,6 +473,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "scene.query",
+            "Find Entities by Component",
             "Entities carrying every 'with' type and none of the 'without' types, with the asked field values.",
             R"({"type":"object","properties":{"with":{"type":"array","items":{"type":"string"}},)"
             R"("without":{"type":"array","items":{"type":"string"}},"fields":{"type":"array",)"
@@ -481,6 +488,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "scene.get_hierarchy",
+            "Get Scene Hierarchy",
             "The scene tree as nested {guid, name, children} nodes.",
             R"({"type":"object","properties":{"root":{"type":"string"},"depth":{"type":"integer","minimum":0}}})",
             R"({"type":"object","properties":{"roots":{"type":"array"},"entityCount":{"type":"integer"}}})",
@@ -492,6 +500,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "scene.set_settings",
+            "Change Scene Settings",
             "Merges members into the scene settings (ambient, gravity, ...).",
             R"({"type":"object","properties":{"settings":{"type":"object","additionalProperties":true},)"
             R"("replace":{"type":"boolean"}},"required":["settings"]})",

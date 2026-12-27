@@ -1782,6 +1782,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "script.create",
+            "Create Script",
             "Creates assets://scripts/<Name>.cs from a template (Behaviour or Empty), and Game.csproj in the "
             "project's folder when it is missing.",
             R"({"type":"object","properties":{"name":{"type":"string"},"template":{"type":"string",)"
@@ -1797,6 +1798,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "script.read",
+            "Read Script",
             "Reads a script: an asset path (assets://enemies/Slime.cs), or a path relative to assets://scripts.",
             R"({"type":"object","properties":{"path":{"type":"string"}},"required":["path"]})",
             R"({"type":"object","properties":{"path":{"type":"string"},"source":{"type":"string"}}})",
@@ -1808,6 +1810,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "script.write",
+            "Write Script",
             "Writes a script anywhere in the project's assets, creating it when new: path is an asset path "
             "(assets://enemies/Slime.cs) or relative to assets://scripts. A new script gets its .meta like any asset; "
             "meta is the text of the .meta to give it, which the undo of script.delete sends.",
@@ -1823,6 +1826,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "script.delete",
+            "Delete Script",
             "Deletes a script with its .meta (undo writes both back). path is an asset path or relative to "
             "assets://scripts; project=true also removes an unchanged Game.csproj when no script is left.",
             R"({"type":"object","properties":{"path":{"type":"string"},"project":{"type":"boolean"}},)"
@@ -1838,6 +1842,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "script.list",
+            "List Scripts",
             "The C# files in the project's assets, each with its asset path and the classes it declares, read from the "
             "text: className as the runtime names it (Game.Swing, Game.Board+Cell for a class in a class), its line, "
             "whether it is partial, whether it is a script (a component can name it), and the fields the runtime knows "
@@ -1861,6 +1866,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "script.open",
+            "Open Script",
             "Opens a script in the program the person's system uses for .cs files, or with showInFolder shows it in "
             "the file manager. path is an asset path, or relative to assets://scripts; class (Game.Swing), or hash "
             "as a script component's entries give it, finds the file that declares it, of a partial class the file "
@@ -1877,6 +1883,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "script.compile",
+            "Compile Scripts",
             "Compiles the C# files in the project's assets with dotnet build and answers with the diagnostics. It "
             "writes a missing Game.csproj into the project's folder, and the build goes to .conjure/scripts. A C# file "
             "from outside the assets folder stops it. A script the Assets panel can't list is refused by name before "
@@ -1896,6 +1903,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "script.reload",
+            "Reload Scripts",
             "Loads the output of the last script.compile that succeeded into the script runtime (hot reload), or the "
             "Debug output before any. STALE_STATE when a script, the project file or a referenced DLL has changed "
             "since: run script.compile first.",
@@ -1910,6 +1918,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "script.gc",
+            "Collect Script Garbage",
             "Asks the managed side to collect garbage and reports zombie assemblies.",
             R"({"type":"object"})",
             R"({"type":"object","properties":{"status":{"type":"integer"},"zombies":{"type":"integer"}}})",
@@ -1921,6 +1930,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "script.relink",
+            "Relink Script",
             "Replaces every entry of script class from with to in the open scene, keeping its values. Editing only. "
             "changed counts entries and entities counts objects. Identical names change nothing.",
             R"({"type":"object","properties":{"from":{"type":"string"},"to":{"type":"string"}},)"
@@ -1935,6 +1945,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "script.attach",
+            "Attach Script",
             "Attaches a script class to an entity with optional initial fields (sugar over the script component). "
             "entityRefs name the entity fields by guid: each pointer of fields ('/<field>' or '/<field>/<index>') "
             "becomes the packed id of the entity carrying the guid when the command runs (null: the null entity), and "

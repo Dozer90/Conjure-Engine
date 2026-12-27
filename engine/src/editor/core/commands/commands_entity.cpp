@@ -1206,6 +1206,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "entity.create",
+            "Add New Entity to Scene",
             "Creates an entity. Use kind for a ready-made object at an optional local position, or supply "
             "components. A new camera is main if no active main camera exists. A render_settings or "
             "post_process component given without a value (null or not an object) is seeded as component.add seeds "
@@ -1230,6 +1231,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "entity.create_many",
+            "Add Entities to Scene",
             "Creates count entities sharing the components, named by nameFormat ({i} = index), with per-entity "
             "overrides. render_settings and post_process given without a value, in components or an override, are "
             "seeded as entity.create seeds them.",
@@ -1251,6 +1253,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "entity.destroy",
+            "Delete Entity",
             "Destroys an entity and its subtree (undo restores it exactly).",
             std::format(R"({{"type":"object","properties":{{"entity":{}}},"required":["entity"]}})", entityRef),
             R"({"type":"object","properties":{"destroyed":{"type":"integer"},"revision":{"type":"integer"}}})",
@@ -1262,6 +1265,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "entity.destroy_many",
+            "Delete Entities",
             "Destroys several entities and their subtrees.",
             std::format(
               R"({{"type":"object","properties":{{"entities":{{"type":"array","items":{}}}}},)"
@@ -1277,6 +1281,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "entity.restore",
+            "Restore Entity",
             "Re-creates a subtree from a prefab-format archive keeping its guids (the inverse of entity.destroy).",
             std::format(
               R"({{"type":"object","properties":{{"archive":{{"type":"object","additionalProperties":true}},)"
@@ -1294,6 +1299,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "entity.duplicate",
+            "Duplicate Entity",
             "Copies an entity's subtree count times next to it, each copy offset further.",
             std::format(
               R"({{"type":"object","properties":{{"entity":{},"count":{{"type":"integer","minimum":1}},)"
@@ -1310,6 +1316,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "entity.rename",
+            "Rename Entity",
             "Changes an entity's name.",
             std::format(R"({{"type":"object","properties":{{"entity":{},"name":{{"type":"string"}}}},)"
             R"("required":["entity","name"]}})", entityRef),
@@ -1323,6 +1330,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "entity.set_parent",
+            "Change Parent",
             "Moves an entity under another (null = root) at a sibling index, keeping its world transform by default.",
             std::format(
               R"({{"type":"object","properties":{{"entity":{},"parent":{},)"
@@ -1343,6 +1351,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "entity.set_enabled",
+            "Set Entity State",
             "Enables or disables an entity (and thereby its subtree).",
             std::format(R"({{"type":"object","properties":{{"entity":{},"enabled":{{"type":"boolean"}}}},)"
             R"("required":["entity","enabled"]}})", entityRef),
@@ -1356,6 +1365,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "entity.set_transform",
+            "Move Entity",
             "Sets position, rotation ([x,y,z,w] or euler degrees) and scale in local or world space.",
             std::format(
               R"({{"type":"object","properties":{{"entity":{},"position":{{"type":"array",)"
@@ -1375,6 +1385,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "entity.get",
+            "Get Entity",
             "Returns identity, parent, children, enabled state, components, and switchedOff names and script indices.",
             std::format(
               R"({{"type":"object","properties":{{"entity":{},"components":{{"type":"array",)"
@@ -1390,6 +1401,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "entity.find",
+            "Find Entities",
             "Entities matching every given filter (name, tag, layer, component), in hierarchy order.",
             R"({"type":"object","properties":{"name":{"type":"string"},"tag":{"type":"string"},)"
             R"("layer":{"type":"integer","minimum":0,"maximum":31},"component":{"type":"string"},)"
@@ -1403,6 +1415,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "entity.bounds",
+            "Get Entity Bounds",
             "The world bounds of an entity's subtree (a 1 m box around every entity of the subtree when nothing has "
             "render bounds). waitForMesh waits for all referenced meshes and uses their loaded bounds. "
             "A load failure or changed target fails the request. With no mesh the usual answer applies.",

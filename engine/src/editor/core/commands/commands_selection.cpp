@@ -141,6 +141,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "selection.get",
+            "Get Selection",
             "The selected entities.",
             std::string(EMPTY_SCHEMA),
             resultSchema,
@@ -152,6 +153,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "selection.set",
+            "Change Selection",
             "Replaces, extends or reduces the selection.",
             std::format(
               R"({{"type":"object","properties":{{"entities":{{"type":"array","items":{}}},)"
@@ -167,6 +169,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "selection.box",
+            "Select in Box",
             "Selects with a box in the Scene view, as a drag with the Select tool does: from and to are opposite "
             "corners in normalised viewport coordinates (0, 0 top left, 1, 1 bottom right; from is where the drag "
             "begins), seen by the editor camera at the panel's aspect unless aspect is given. style: intersect takes "
@@ -190,6 +193,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "selection.clear",
+            "Clear Selection",
             "Empties the selection.",
             std::string(EMPTY_SCHEMA),
             resultSchema,

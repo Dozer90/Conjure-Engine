@@ -388,6 +388,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "editor.schema",
+            "Get Command List",
             "The whole command catalogue with argument and result schemas, or one command's descriptor.",
             R"({"type":"object","properties":{"command":{"type":"string"}}})",
             ANY_OBJECT_SCHEMA.data(),
@@ -399,6 +400,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "editor.state",
+            "Get Editor State",
             "Project, scene, play state, revision, selection, transport, script host, and the count of attached "
             "scripts without a working .NET host or class.",
             R"({"type":"object"})",
@@ -412,6 +414,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "editor.batch",
+            "Run Commands in One Step",
             "Runs several commands as one undo entry; atomic batches roll back on the first failure.",
             R"({"type":"object","properties":{"commands":{"type":"array","items":{"type":"object","properties":)"
             R"({"cmd":{"type":"string"},"args":{"type":"object","additionalProperties":true}},"required":["cmd"]}},)"
@@ -426,6 +429,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "editor.begin_transaction",
+            "Begin Transaction",
             "Opens an undo transaction for the client; mutating commands until end_transaction form one entry.",
             R"({"type":"object","properties":{"label":{"type":"string"}}})",
             R"({"type":"object","properties":{"label":{"type":"string"}}})",
@@ -437,6 +441,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "editor.end_transaction",
+            "End Transaction",
             "Closes the client's undo transaction.",
             R"({"type":"object"})",
             R"({"type":"object","properties":{"entries":{"type":"integer"}}})",
@@ -448,6 +453,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "editor.wait_frames",
+            "Wait for Frames",
             "Answers once the engine ran the given number of frames.",
             R"({"type":"object","properties":{"frames":{"type":"integer","minimum":1}}})",
             R"({"type":"object","properties":{"frame":{"type":"integer"}}})",
@@ -459,6 +465,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "editor.exec_file",
+            "Run Command File",
             "Runs a command file (JSON array or NDJSON; a relative path is relative to the project root) and "
             "answers with the execution summary.",
             R"({"type":"object","properties":{"path":{"type":"string"},"keepGoing":{"type":"boolean"}},)"
@@ -473,6 +480,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "editor.quit",
+            "Quit Editor",
             "Stops the editor process after the current frame, saving the scene first when asked (a play session is "
             "stopped before the save, so the edited scene is written, not the playing one). A scene with unsaved "
             "changes is refused unless saveChanges or discard is true; saveChanges on a scene without a file is "
@@ -488,6 +496,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "editor.layout.reset",
+            "Reset Layout",
             "Rebuilds the default docked workspace layout, replacing the project's saved one (PROJECT_NOT_OPEN on the "
             "start screen, NOT_AVAILABLE without a workspace UI, e.g. headless).",
             R"({"type":"object"})",

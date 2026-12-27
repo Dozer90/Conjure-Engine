@@ -253,6 +253,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "input.inject",
+            "Send Input",
             "Injects synthetic input: a key, mouse button or gamepad button (press, release or tap held for "
             "holdFrames; a tap releases every control it pressed), a gamepad axis value, a mouse position (logical "
             "units from the top left corner of the editor's window, not of the Game panel's picture), scroll or "
@@ -273,6 +274,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "input.clear",
+            "Clear Input",
             "Releases every held key and button.",
             std::string(EMPTY_SCHEMA),
             R"({"type":"object","properties":{"cleared":{"type":"boolean"},"frame":{"type":"integer"}}})",

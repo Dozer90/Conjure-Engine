@@ -95,6 +95,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "session.hello",
+            "Agent Connected",
             "Handshake: reports the protocol and engine versions, the schema hash, the client id and the access "
             "the token grants. The first request of a TCP client, with a token the editor wrote under "
             "<project>/.conjure: ai_token opens every command (access full_control), ai_token_inspect the "
@@ -111,6 +112,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "session.subscribe",
+            "Subscribe to Events",
             "Replaces the client's event subscriptions and, optionally, the minimum level of log events.",
             R"({"type":"object","properties":{"events":{"type":"array","items":{"type":"string"}},)"
             R"("minLogLevel":{"type":"string","enum":["trace","debug","info","warn","error","fatal"]}},)"
@@ -124,6 +126,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "session.ping",
+            "Ping Editor",
             "The current frame and scene revision.",
             R"({"type":"object"})",
             R"({"type":"object","properties":{"frame":{"type":"integer"},"revision":{"type":"integer"}}})",

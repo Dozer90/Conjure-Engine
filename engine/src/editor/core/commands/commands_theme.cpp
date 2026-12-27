@@ -437,6 +437,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "editor.theme.list",
+            "List Themes",
             "Every theme: the built-ins (read-only) and the user themes of <user config>/themes, each valid or listed "
             "with its problems, and the active and requested theme names.",
             R"({"type":"object","additionalProperties":false})",
@@ -456,6 +457,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "editor.theme.get",
+            "Get Theme",
             "One theme as a theme document with its problems, or without a name the active theme as the editor shows "
             "it. theme is null for a user file that is not a theme document.",
             R"({"type":"object","properties":{"name":{"type":"string","description":"a theme name (any letter )"
@@ -474,6 +476,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "editor.theme.set",
+            "Change Theme",
             "Chooses the active theme and saves the choice in the user settings (in memory only without a user "
             "configuration folder); theme.changed follows when the active theme changes. An invalid theme cannot be "
             "chosen. NOT_AVAILABLE without a workspace UI (headless). Per-user UI state, not undoable.",
@@ -489,6 +492,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "editor.theme.save",
+            "Save Theme",
             "Validates a theme document and writes it as a user theme to <user config>/themes (atomically; a theme of "
             "the same name keeps its file, a file that names no theme is never replaced); theme.changed follows when "
             "it is the active theme. Built-in names are refused (read-only: save a copy under another name); "
@@ -508,6 +512,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "editor.theme.delete",
+            "Delete Theme",
             "Deletes a user theme's file (built-in themes are read-only); deleting the chosen theme chooses Midnight "
             "and theme.changed follows.",
             R"({"type":"object","properties":{"name":{"type":"string"}},"required":["name"],)"
@@ -535,6 +540,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "editor.preferences.get",
+            "Get Preferences",
             "The user's editor preferences as this editor holds them: the chosen theme, the UI scale, the code "
             "ligatures switch, what a box in the Scene view selects, the limits of the undo history and the question "
             "before a change that cannot be undone.",
@@ -548,6 +554,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "editor.preferences.set",
+            "Change Preferences",
             "Changes the preferences given, at least one, and saves them in the user settings: codeLigatures switches "
             "the code font's ligatures (Edit > Preferences > Code ligatures), boxSelection chooses what a box in the "
             "Scene view selects (Edit > Preferences > Box selection), undoSteps and undoSizeMib limit the undo "

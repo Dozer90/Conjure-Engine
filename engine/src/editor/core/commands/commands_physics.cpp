@@ -210,6 +210,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "physics.raycast",
+            "Cast Ray",
             "Casts a ray against the physics bodies: the closest hit, or every hit sorted by distance with all:true.",
             std::format(
               R"({{"type":"object","properties":{{"origin":{{"type":"array","items":{{"type":"number"}},"minItems":3,)"
@@ -228,6 +229,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "physics.overlap_sphere",
+            "Find Colliders in Sphere",
             "The entities whose bodies overlap a sphere.",
             std::format(
               R"({{"type":"object","properties":{{"center":{{"type":"array","items":{{"type":"number"}},"minItems":3,)"

@@ -5669,6 +5669,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "asset.delete_folder",
+            "Delete Folder",
             "Move one folder below assets:// into Undo, including loose files, sidecars and empty folders. "
             "Links move without their targets. dryRun lists assets, counts with and without .meta, uses, "
             "Missing Scripts, bytes and whether removal would be permanent. Send expected from that preview "
@@ -5687,6 +5688,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "asset.import",
+            "Import Asset",
             "Imports a source file (copied under assets:// when outside) and cooks it; options merge into the .meta "
             "settings. A null value removes a key, including an unknown key present in the .meta. For described "
             "settings, other unknown keys and invalid values are refused by name. expectedUuid and expectedImporter "
@@ -5720,6 +5722,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "asset.unload_unused",
+            "Unload Unused Assets",
             "Unloads unused assets and returns the number unloaded. Keeps pinned assets, assets held by handles "
             "and assets referenced by the edit scene. Stop Play and finish importing first.",
             R"({"type":"object"})",
@@ -5732,6 +5735,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "asset.list",
+            "List Assets",
             "Every asset record, optionally filtered by path substring and type name.",
             R"({"type":"object","properties":{"filter":{"type":"string"},"type":{"type":"string"},)"
             R"("subAssets":{"type":"boolean"}}})",
@@ -5744,6 +5748,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "asset.importers",
+            "List Importers",
             "Registered importers, their extensions, defaults and ordered settings with labels, help and limits.",
             R"({"type":"object"})",
             R"({"type":"object","properties":{"importers":{"type":"array"},"count":{"type":"integer"}}})",
@@ -5755,6 +5760,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "asset.info",
+            "Get Asset Details",
             "One asset's record, dependencies, sub-assets, settings, sourceSize in bytes, sourceWriteTime, "
             "lastFailure and warnings. The facts describe the last cooked file when a worker can read it.",
             R"({"type":"object","properties":{"asset":{"type":"string"}},"required":["asset"]})",
@@ -5767,6 +5773,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "asset.create_folder",
+            "Create Folder",
             "Creates a directory under assets://.",
             R"({"type":"object","properties":{"path":{"type":"string"}},"required":["path"]})",
             R"({"type":"object","properties":{"path":{"type":"string"},"revision":{"type":"integer"}}})",
@@ -5778,6 +5785,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "asset.delete",
+            "Delete Asset",
             "Pass one asset, or a non-empty assets array of distinct primary assets for a single atomic delete. "
             "For a missing source, removes its record and remaining .meta, or its record alone when another asset has "
             "its path now. If scenes or prefabs reference it, "
@@ -5806,6 +5814,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "asset.reimport",
+            "Reimport Asset",
             "Cooks the asset again. Refreshes it and changed sub-assets, retrying failed loads. The importer argument "
             "assigns a registered importer first. A switch keeps the uuid, resets the settings to the "
             "new importer's defaults and can change the slot's type. If the switch changes the .meta, undo and "
@@ -5824,6 +5833,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "asset.create_material",
+            "Create Material",
             "Writes and imports a .cmat from factors and textures, or copies a model material beside its source. "
             "Supply one of baseColor and baseColourFactor (RGB or RGBA). baseColorNames lists both spellings.",
             R"({"type":"object","properties":{"path":{"type":"string"},)"
@@ -5847,6 +5857,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "asset.set",
+            "Change Asset Value",
             "Sets a member of a JSON asset (.cmat, .scene.json, .prefab.json) by property path, written as component "
             "paths are (\"textures.albedo\", \"baseColourFactor[1]\"), and reimports it; a value the import refuses "
             "leaves the file as it was. For materials baseColorNames lists baseColor and baseColourFactor (RGBA). "
@@ -5868,6 +5879,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "asset.restore",
+            "Restore Asset",
             "History alone may restore a deleted group via deleted or a missing record via missingUuid and "
             "missingBase64, and name undo files: contentFile in place of contentBase64, and keepFile for the file "
             "that is replaced, or replaces when that one need not be kept. Without either, a file that history brings "

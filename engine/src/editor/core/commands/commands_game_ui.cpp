@@ -1300,6 +1300,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "ui.create",
+            "Create UI",
             "Creates a UI document with an empty root panel and its contract (the path's stem in PascalCase unless "
             "contract names one). When ui.registry is empty it also writes the empty registry "
             "assets://ui/project.uiregistry.json (unless that file exists) and sets ui.registry to it, and sets "
@@ -1322,6 +1323,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "ui.get",
+            "Get UI",
             "Reads a UI document, the engine's included: its JSON tree (form TREE, the default) or its text (form "
             "SOURCE), its revision for ui.edit's expectedRevision, and readOnly for the engine's content and a "
             "module's.",
@@ -1338,6 +1340,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "ui.edit",
+            "Edit UI",
             "Applies ops to a UI document in order, all or nothing: add_node {parent, node, index?}, remove_node "
             "{node} (with its children, bindings and routes), set {node, prop, value} (prop a dotted path such as "
             "layout.x.position; null clears it), bind {node, prop, source, convert?, mode?}, unbind {node, prop}, "
@@ -1362,6 +1365,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "ui.generate",
+            "Generate UI",
             "Writes the C# of the project's UI documents (a facade per contract, UiInstances.g.cs, GlobalUsings.g.cs, "
             "ui.contracts.json) and removes generated files no document makes any more. The files go where the last "
             "generation's ui.contracts.json lies, or into assets://scripts/Generated/UI; two such files are refused. "

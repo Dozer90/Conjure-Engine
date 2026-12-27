@@ -691,6 +691,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "module.list",
+            "List Modules",
             "Every registered module with its state, version, last error, dependencies, command count and editor UI "
             "records (panels with their record and stock ImGui items, icon and drawer counts).",
             std::string(EMPTY_SCHEMA),
@@ -704,6 +705,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "module.discover",
+            "Discover Modules",
             "Registers every <directory>/*/module.json (relative to the project root when not absolute).",
             R"({"type":"object","properties":{"directory":{"type":"string"}},"required":["directory"]})",
             R"({"type":"object","properties":{"directory":{"type":"string"},"added":{"type":"integer"},)"
@@ -716,6 +718,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "module.load",
+            "Load Module",
             "Enqueues a load; the engine applies it at the next frame start and module.state reports the outcome.",
             R"({"type":"object","properties":{"name":{"type":"string"}},"required":["name"]})",
             moduleSchema,
@@ -727,6 +730,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "module.unload",
+            "Unload Module",
             "Enqueues an unload (play stops and a dirty scene is saved first); refused while the module is in use "
             "unless "
             "policy is remove_instances.",
@@ -741,6 +745,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "module.reload",
+            "Reload Module",
             "Enqueues a reload of the module and its dependents (play stops and a dirty scene is saved first).",
             R"({"type":"object","properties":{"name":{"type":"string"},"scope":{"type":"string","enum":["full",)"
             R"("managed_only"]}},"required":["name"]})",
@@ -753,6 +758,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "module.build",
+            "Build Module",
             "Runs the project's CMake build (extensions.build preset, or <module>/build) for the editor's "
             "configuration with the cmake on the PATH, then reloads the module.",
             R"({"type":"object","properties":{"name":{"type":"string"},"config":{"type":"string"},)"

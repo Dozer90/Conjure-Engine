@@ -59,6 +59,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "console.read",
+            "Read Console",
             "Log lines after a sequence number, filtered by level and category: {seq, frame, timeMs, level, category, "
             "message} each, timeMs the moment the line was logged in milliseconds since the Unix epoch (UTC).",
             R"({"type":"object","properties":{"sinceSeq":{"type":"integer","minimum":0},)"
@@ -73,6 +74,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "console.clear",
+            "Clear Console",
             "Empties the console ring.",
             R"({"type":"object"})",
             R"({"type":"object","properties":{"cleared":{"type":"boolean"}}})",

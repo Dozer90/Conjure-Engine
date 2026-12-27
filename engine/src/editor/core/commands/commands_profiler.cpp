@@ -168,6 +168,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "profiler.frame_stats",
+            "Get Frame Statistics",
             "Frame timings: the latest frame's CPU time (cpuMs), its average over the last n frames (averageCpuMs) "
             "and its history, all without the frame pacer's sleep (pacerSleepMs), per-system ({name, phase, ms}) and "
             "per-phase milliseconds, the GPU time when the device reports it, fixed steps, renderer counters, "

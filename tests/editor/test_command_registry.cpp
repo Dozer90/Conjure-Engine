@@ -165,6 +165,30 @@ TEST_SUITE("editor/command_registry") {
         CHECK(registry.size() == 0);
     }
 
+    TEST_CASE("command_registry - #498 every built-in action has a title on the wire and plugins can omit it") {
+        command_registry registry = {};
+        register_builtin_commands(registry);
+        CONJURE_REQUIRE_OK(registry.add(make("studio.tool", command_flags::NONE, "studio")));
+        const auto catalogue = registry.describe_all(true);
+        REQUIRE(catalogue.root()["commands"].size() == registry.size());
+        for (const auto item : catalogue.root()["commands"]) {
+            const auto name = item["name"].as_string();
+            CAPTURE(name);
+            const auto &action = CONJURE_REQUIRE_NOT_NULL(registry.find(name));
+            if (name == "studio.tool") {
+                CHECK(action.title.empty());
+                CHECK(item["title"].as_string() == name);
+            } else {
+                REQUIRE_FALSE(action.title.empty());
+                CHECK(action.title.front() >= 'A');
+                CHECK(action.title.front() <= 'Z');
+                CHECK(item["title"].as_string() == action.title);
+            }
+        }
+        CHECK(CONJURE_REQUIRE_NOT_NULL(registry.find("entity.create")).title == "Add New Entity to Scene");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(registry.find("component.set")).title == "Change Component Value");
+    }
+
     TEST_CASE("command_registry - describe_all hides UI-only commands and reports events and codes") {
         command_registry registry = {};
         CONJURE_REQUIRE_OK(registry.add(make("public.one")));

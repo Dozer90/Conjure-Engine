@@ -382,6 +382,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "reflection.components",
+            "List Component Types",
             "Every component type with its module, flags, aliases and reflected fields (type, default, attributes).",
             R"({"type":"object","properties":{"includeHidden":{"type":"boolean"},"fields":{"type":"boolean"},)"
             R"("module":{"type":"string"}}})",
@@ -394,6 +395,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "reflection.type",
+            "Get Type Details",
             "The field tree of a component (name, alias or suffix), a reflected struct or an enumeration.",
             R"({"type":"object","properties":{"name":{"type":"string"}},"required":["name"]})",
             ANY_OBJECT_SCHEMA.data(),
@@ -405,6 +407,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "reflection.asset_types",
+            "List Asset Types",
             "The registered asset types with the importers and extensions seen in the project and their settings "
             "schema.",
             std::string(EMPTY_SCHEMA),

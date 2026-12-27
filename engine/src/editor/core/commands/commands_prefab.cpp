@@ -1418,6 +1418,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "prefab.create",
+            "Create Prefab",
             "Editing state only. Pass asset (a glTF model path or uuid) to create a prefab without changing the "
             "scene. Its path defaults to <model>.prefab.json beside the model. An existing name is refused. "
             "Pass entity and path to save an open scene's subtree and mark it as the prefab's first instance. "
@@ -1441,6 +1442,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "prefab.instantiate",
+            "Place Prefab",
             "Instantiates a prefab (uuid or path) count times under a parent, with an optional root name, transform "
             "and root guids (one per instance). With guids, every other entity of an instance, nested instances "
             "included, gets a guid derived from its root's guid (a v8 uuid), so replaying the same commands gives "
@@ -1465,6 +1467,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "prefab.apply",
+            "Apply Prefab Changes",
             "Writes an instance's current state back into its prefab asset. While playing the file change is kept: "
             "play.stop records it for undo with the session's other file changes. Asynchronous: it answers once the "
             "prefab is loaded (at once when it is resident or inside editor.batch) and applies the instance as it is "
@@ -1482,6 +1485,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "prefab.revert",
+            "Revert Prefab Changes",
             "Replaces a prefab instance (any entity of it names it) with a fresh one from its asset at the same place, "
             "keeping the root's guid, name and local transform: the instance's overrides (overrides counts them: each "
             "entity added or removed and each component changed, the root's name, transform and parent left out) are "
@@ -1503,6 +1507,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "prefab.unpack",
+            "Unpack Prefab",
             "Removes the prefab markers of an instance so it becomes plain entities.",
             std::format(R"({{"type":"object","properties":{{"entity":{},"recursive":{{"type":"boolean"}}}},)"
             R"("required":["entity"]}})", entityRef),

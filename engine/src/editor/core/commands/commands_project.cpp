@@ -1830,6 +1830,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "project.create",
+            "Create Project",
             "Writes a project without opening it. Set scene to simple (ground, sun, sky, and camera) or empty to write "
             "assets/scenes/main.scene.json as startup. Omit scene for no scene. A project created in a folder "
             "that did not exist is trusted (result.trust); one created in an existing folder, even an empty one, "
@@ -1846,6 +1847,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "project.open",
+            "Open Project",
             "Opens a project: the engine restarts over it at the next frame boundary. Opening runs the project's "
             "scripts and native modules, so a project nobody answered for on this machine is refused with "
             "PROJECT_NOT_TRUSTED (details {path, state, prompt}); send project.trust first. Unsaved scene changes "
@@ -1861,6 +1863,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "project.trust",
+            "Trust Project",
             "Answers yes for a project: its scripts and native modules may run with the rights of the user who "
             "runs the editor, and project.open then opens it. project.open never answers by itself. With remember "
             "(the default) the answer is kept in the per-user trust store of this machine, outside the project; "
@@ -1879,6 +1882,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "project.revoke_trust",
+            "Revoke Project Trust",
             "Takes the answer for a project back, for the session and in the trust store. The folder need not "
             "exist any more. A project that is open stays open; it is asked about the next time it is opened.",
             R"({"type":"object","properties":{"path":{"type":"string"}},"required":["path"]})",
@@ -1893,6 +1897,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "project.trust_state",
+            "Check Project Trust",
             "Whether a project is trusted: untrusted, session (until the editor exits) or remembered (in the "
             "trust store). Without path, or with an empty one, the open project. Changes nothing and asks nobody.",
             R"({"type":"object","properties":{"path":{"type":"string"}}})",
@@ -1906,6 +1911,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "project.save",
+            "Save Project",
             "Writes project.json.",
             R"({"type":"object"})",
             R"({"type":"object","properties":{"path":{"type":"string"}}})",
@@ -1917,6 +1923,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "project.info",
+            "Get Project Details",
             "The open project's description.",
             R"({"type":"object"})",
             ANY_OBJECT_SCHEMA.data(),
@@ -1928,6 +1935,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "project.list_scenes",
+            "List Scenes",
             "Every .scene.json under assets://.",
             R"({"type":"object"})",
             R"({"type":"object","properties":{"scenes":{"type":"array"},"count":{"type":"integer"}}})",
@@ -1939,6 +1947,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "project.set_settings",
+            "Change Project Settings",
             "Merges members into project.json (startup_scene, window, time, ...) as a JSON merge patch and saves it; "
             "replace puts the whole document in place of the file's. A null leaf removes the key; under "
             "rendering.defaults that means the engine default. With the renderer, a changed rendering.defaults never "
@@ -1965,6 +1974,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "project.move_scripts",
+            "Move Scripts",
             "Moves the C# scripts of a project made by an earlier editor from scripts/ to assets/scripts and its "
             "Game.csproj, with the NuGet and Directory.Build files beside it, to the project folder. Also moves a "
             "Game.csproj out of assets/scripts. Game.csproj keeps everything but the lines the editor wrote. Nothing "
@@ -1984,6 +1994,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "project.export",
+            "Export Project",
             "Exports the current project settings into a directory, with progress events. After changes to assets_root "
             "or modules, reopen to reload those services first (NOT_AVAILABLE). runtimePath names the copied "
             "runtime executable, null when the runtime was not copied. An export is always a Distribution export: "
@@ -2025,6 +2036,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "project.cancel_export",
+            "Cancel Export",
             "Stops the running project.export, whoever started it: that request answers CANCELLED, and its directory "
             "is as it was before the export. cancelling is false when no export runs.",
             EMPTY_SCHEMA.data(),

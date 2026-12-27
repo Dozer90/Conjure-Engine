@@ -236,6 +236,8 @@ namespace conjure::editor {
         const entry *found = find_entry(descriptor.name);
         core::json::document description = core::json::document::object();
         description.set("name", std::string_view(descriptor.name));
+        const std::string &title = descriptor.title.empty() ? descriptor.name : descriptor.title;
+        description.set("title", std::string_view(title));
         description.set("summary", std::string_view(descriptor.summary));
         description.set("flags", command_flag_names(descriptor.flags));
         description.set("owner", std::string_view(descriptor.owner));

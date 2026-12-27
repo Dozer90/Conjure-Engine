@@ -1178,6 +1178,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "component.set_enabled",
+            "Set Component State",
             "Changes one component's own switch. For scripts, supply the zero-based entry index in script.",
             std::format(
               R"({{"type":"object","properties":{{"entity":{},"type":{{"type":"string"}},)"
@@ -1194,6 +1195,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "component.add",
+            "Add Component",
             "Adds a component (by registered name or alias) with an optional initial value. Without one (absent or "
             "null) the component has its defaults, except render_settings, which starts as the scene-level rendering "
             "settings in effect (all four groups) with priority 0, and post_process, which starts with the "
@@ -1220,6 +1222,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "component.remove",
+            "Remove Component",
             "Removes a component (undo restores its value).",
             std::format(R"({{"type":"object","properties":{{"entity":{},"type":{{"type":"string"}}}},)"
             R"("required":["entity","type"]}})", entityRef),
@@ -1233,6 +1236,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "component.set",
+            "Change Component Value",
             "Sets a property by reflection path (\"transform.position.x\"); a bare type name replaces the whole "
             "component.",
             std::format(
@@ -1252,6 +1256,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "component.set_many",
+            "Change Component Values",
             "Sets several properties at once as one undo entry (all or nothing).",
             std::format(
               R"({{"type":"object","properties":{{"sets":{{"type":"array","items":{{"type":"object","properties":)"
@@ -1269,6 +1274,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "component.get",
+            "Get Component",
             "Reads a property (or a whole component) by reflection path. For fields of loaded scripts, scriptKind "
             "uses the names from script.list and elementKind describes a list's items. kind stays the reflection kind.",
             std::format(R"({{"type":"object","properties":{{"entity":{},"path":{{"type":"string"}}}},)"
@@ -1284,6 +1290,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "component.expect",
+            "Check Component Value",
             "Reads like component.get. Fails with INVALID_ARGS and details.actual and details.expected on a mismatch. "
             "Numbers compare at the field's precision with an optional absolute tolerance (default 0).",
             std::format(
@@ -1302,6 +1309,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "component.list",
+            "List Components",
             "The editable component types an entity carries.",
             std::format(R"({{"type":"object","properties":{{"entity":{}}},"required":["entity"]}})", entityRef),
             R"({"type":"object","properties":{"types":{"type":"array"},"count":{"type":"integer"},)"

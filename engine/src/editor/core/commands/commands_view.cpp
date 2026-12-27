@@ -324,6 +324,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "view.screenshot",
+            "Take Screenshot",
             "Renders width x height pixels through the chosen camera after waitFrames frames and writes a PNG, or a "
             "lossless JPEG XL when format is \"jxl\" or the path ends in .jxl (a relative path is relative to the "
             "project root). debugView (default \"lit\") is the picture's own shading, whatever view.set_debug_view "
@@ -348,6 +349,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "view.set_camera",
+            "Move Scene Camera",
             "Moves the editor camera: position, target, vertical fov (degrees, 0 < fov < 180), orthographic mode and "
             "planes. A number for far fixes the limit. Send null to fit the scene again.",
             cameraArgs,
@@ -360,6 +362,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "view.get_camera",
+            "Get Scene Camera",
             "The editor camera (fov in degrees), the view's mode, and in 2d its zoom in percent (100 at the "
             "orthographic height view.set_mode 2d sets; null in 3d). When autoFar is true, far is the default "
             "limit. Sending that number fixes it. Restore automatic fitting with far set to null.",
@@ -373,6 +376,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "view.focus",
+            "Focus Scene View",
             "Frames an entity's subtree, several entities, the selection or the whole scene.",
             std::format(
               R"({{"type":"object","properties":{{"entity":{},"entities":{{"type":"array","items":{}}}}}}})",
@@ -388,6 +392,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "view.pick",
+            "Pick Entity",
             "Picks the entity under a normalised viewport position (x, y with the editor camera) or along a world ray; "
             "mode mesh (triangles), bounds or physics.",
             R"({"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"aspect":{"type":"number"},)"
@@ -405,6 +410,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "view.mode",
+            "Get View Mode",
             "The viewport projection mode (3d or 2d), and in 2d its zoom in percent (null in 3d).",
             std::string(EMPTY_SCHEMA),
             modeSchema,
@@ -416,6 +422,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "view.set_mode",
+            "Change View Mode",
             "Switches the viewport between the 3d orbit camera and the 2d orthographic camera, which looks down the "
             "z axis at the target at a zoom of 100 % (an orthographic height of 10).",
             R"({"type":"object","properties":{"mode":{"type":"string","enum":["3d","2d"]}},"required":["mode"]})",
@@ -428,6 +435,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "view.debug_view",
+            "Get Debug View",
             "The shading mode set for the Scene panel (editor state): \"lit\" or \"ambient_occlusion\" (the "
             "ambient-occlusion term alone as grey). The Scene panel draws in it, and a screenshot takes its own "
             "debugView (default \"lit\").",
@@ -441,6 +449,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "view.set_debug_view",
+            "Change Debug View",
             "Sets the shading mode for the Scene panel (editor state, no undo): \"lit\" or \"ambient_occlusion\" "
             "(the ambient-occlusion term alone as grey, white where nothing occludes, without shadows: for tuning "
             "SSAO). The Scene panel draws in it (its Shaded menu sends this command), and a screenshot takes its own "
@@ -456,6 +465,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "view.debug_draw",
+            "Change Scene Overlays",
             "Toggles the Scene view's own overlays, drawn in the Scene panel alone, never in the Game view, a game "
             "or any screenshot (the editor camera's included): the collision shapes (physics), each entity's bounds, "
             "the grid, icons (for lights, cameras, and sound sources, with the shape of each light and camera), the "

@@ -311,6 +311,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "render.resolved_settings",
+            "Get Resolved Render Settings",
             "Returns the rendering settings and source of each group, including anti-aliasing. Omitting camera or "
             "using \"editor\" gives the Scene panel's settings from engine defaults, the project's rendering.defaults "
             "and each group's winning render_settings component. In 2D the Scene panel skips post-processing, so "

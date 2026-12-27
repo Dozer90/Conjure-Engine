@@ -87,7 +87,7 @@ namespace conjure::editor {
             [[nodiscard]] std::vector<std::string> closest_names(std::string_view name, usize count) const;
 
             /// <summary>
-            /// One command as editor.schema describes it: {name, summary, flags:[...], owner, args, result}.
+            /// One command as editor.schema describes it: {name, title, summary, flags:[...], owner, args, result}.
             /// </summary>
             [[nodiscard]] core::json::document describe(const command_descriptor &descriptor) const;
 
