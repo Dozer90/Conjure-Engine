@@ -143,6 +143,8 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   Replacing a piece wakes the recreated body and preserves the end of a one-step move even if the new
   hull takes several steps to load. A platform recreated before the next step keeps the motion its
   riders already received, measured about the new centre of mass.
+  Once the last child leaves, a later edit to the owner's colliders keeps the old shape and retries
+  the rebuild on every push until the unavailable mesh loads or its reference is cleared.
   Colliders left without a `rigid_body` make an implicit static body whose rebuilds compare against a
   STATIC description (adding a collider to a resting floor is a `SetShape`, not a new body);
   `rigid_body` without colliders has no body (`stats().bodiesWithoutShape`); `rigid_body` +
