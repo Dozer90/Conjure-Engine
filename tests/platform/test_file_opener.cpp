@@ -91,7 +91,10 @@ TEST_SUITE("platform/file_opener") {
         APTTYPEQUALIFIER qualifier = APTTYPEQUALIFIER_NONE;
         REQUIRE(CoGetApartmentType(&apartment, &qualifier) == S_OK);
         SHELLEXECUTEINFOW info = {};
-        REQUIRE(prepare_folder_open(nullptr, folder.c_str(), info) == ERROR_SUCCESS);
+        // hand_to_system gives the Windows shell native separators, even for a path supplied with '/'.
+        const std::wstring shellFolder = std::filesystem::path(folder).make_preferred().wstring();
+        const std::wstring shellFile = std::filesystem::path(executable).make_preferred().wstring();
+        REQUIRE(prepare_folder_open(nullptr, shellFolder.c_str(), info) == ERROR_SUCCESS);
         CHECK(info.lpFile == nullptr);
         CHECK((info.fMask & SEE_MASK_IDLIST) != 0);
         REQUIRE(info.lpIDList != nullptr);
@@ -100,7 +103,7 @@ TEST_SUITE("platform/file_opener") {
         CoTaskMemFree(info.lpIDList);
         REQUIRE(resolved);
         CHECK(std::filesystem::equivalent(folder, parsed, error));
-        CHECK(prepare_folder_open(nullptr, executable.c_str(), info) != ERROR_SUCCESS);
+        CHECK(prepare_folder_open(nullptr, shellFile.c_str(), info) != ERROR_SUCCESS);
 #endif
     }
 
