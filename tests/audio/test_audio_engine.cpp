@@ -577,6 +577,30 @@ TEST_SUITE("audio/audio_engine") {
         CONJURE_CHECK_ERROR(settings.validate(), audio_error::INVALID_SETTINGS);
     }
 
+    TEST_CASE("audio_engine - new project groups resolve parents in either order and refuse a bad tree intact") {
+        auto settings = testing::null_settings();
+        settings.groups = {{.name = core::string_id::intern("Old")}};
+        audio_engine engine(settings);
+        const auto old = engine.find_group(settings.groups[0].name);
+        REQUIRE(old.is_valid());
+        CONJURE_REQUIRE_OK(engine.replace_project_groups(settings.groups));
+        CHECK(engine.find_group(settings.groups[0].name) == old);
+        const auto music = core::string_id::intern("Music");
+        const auto lead = core::string_id::intern("Lead");
+        CONJURE_REQUIRE_OK(engine.replace_project_groups({
+          {.name = lead, .parentName = music, .gain = 0.5f}, {.name = music, .gain = 0.5f}
+        }));
+        CHECK_FALSE(engine.group(old).has_value());
+        const auto id = engine.find_group(lead);
+        REQUIRE(engine.group(id).has_value());
+        CHECK(engine.group(id)->effectiveGain == doctest::Approx(0.25));
+        CHECK_FALSE(engine.replace_project_groups({{.name = lead, .parentName = lead}}).has_value());
+        CHECK(engine.find_group(lead) == id);
+        CHECK(engine.group(id)->effectiveGain == doctest::Approx(0.25));
+        CONJURE_REQUIRE_OK(engine.replace_project_groups({}));
+        CHECK_FALSE(engine.find_group(lead).is_valid());
+    }
+
     TEST_CASE("audio_engine - select_device restarts the null backend and keeps playing") {
         testing::log_capture logs = {};
         audio_engine engine(testing::null_settings());

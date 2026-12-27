@@ -2331,6 +2331,64 @@ const listener_state &audio_engine::listener() const noexcept {
 /*===========================================================================*/
 // Public methods: groups
 
+core::result<void> audio_engine::replace_project_groups(std::vector<group_desc> requested) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "audio_engine::replace_project_groups is main-thread only");
+    auto &current = mState->settings.groups;
+    if (requested == current) {
+        return {};
+    }
+    audio_settings proposed = {};
+    proposed.groups = std::move(requested);
+    CONJURE_TRY(proposed.validate());
+
+    // A module may have added other groups between sessions. Never retire one to make room or
+    // borrow its name. Validate the complete new tree before sending a single command to the mixer.
+    std::vector<group_id> old = {};
+    for (const auto &desc : current) {
+        if (const auto id = find_group(desc.name); id.is_valid()) {
+            old.push_back(id);
+        }
+    }
+    if (groups().size() - old.size() + proposed.groups.size() > MAX_GROUPS) {
+        return core::make_error(audio_error::GROUP_LIMIT_REACHED, "not enough free sound group slots");
+    }
+    std::vector<usize> order = {};
+    std::vector<bool> ready(proposed.groups.size(), false);
+    while (order.size() < proposed.groups.size()) {
+        const auto previous = order.size();
+        for (usize index = 0; index < proposed.groups.size(); ++index) {
+            if (ready[index]) {
+                continue;
+            }
+            const auto &desc = proposed.groups[index];
+            const auto id = find_group(desc.name);
+            if (id.is_valid() && std::ranges::find(old, id) == old.end()) {
+                return core::make_error(audio_error::DUPLICATE_GROUP, "sound group '{}' already exists", desc.name);
+            }
+            if (!desc.parentName.is_null() && !std::ranges::any_of(order, [&](usize parent) {
+                return proposed.groups[parent].name == desc.parentName;
+            })) {
+                continue;
+            }
+            ready[index] = true;
+            order.push_back(index);
+        }
+        if (order.size() == previous) {
+            return core::make_error(audio_error::GROUP_CYCLE, "could not order sound groups by parent");
+        }
+    }
+    // No fallible input remains. Use normal removal so a fading voice follows its parent and an old
+    // generation cannot address the next occupant. These operations are exclusive to the main thread.
+    for (const auto id : old) {
+        CONJURE_TRY(remove_group(id));
+    }
+    for (const auto index : order) {
+        CONJURE_TRY(create_group(proposed.groups[index]));
+    }
+    current = std::move(proposed.groups);
+    return {};
+}
+
 core::result<group_id> audio_engine::create_group(const group_desc &desc) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "audio_engine::create_group is main-thread only");
     state &engine = *mState;

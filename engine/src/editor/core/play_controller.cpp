@@ -12,11 +12,16 @@
 #include "conjure/core/platform_detect.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_config.h"
+#include "conjure/engine/engine_context.h"
 #include "conjure/engine/project.h"
 #include "conjure/scene/transform_system.h"
 
 #if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
     #include "conjure/audio/audio_engine.h"
+#endif
+
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #include "conjure/physics/physics_world.h"
 #endif
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
@@ -37,6 +42,56 @@
 #include <vector>
 
 namespace conjure::editor {
+
+    namespace {
+        core::result<void> refresh_play_lists(
+          [[maybe_unused]] editor_context &context, [[maybe_unused]] const engine::project_description &project
+        ) {
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+            physics::physics_layer_table layers = {};
+            const auto section = project.extensions.root()["physics_layers"];
+            if (section.is_valid() && !section.is_null() && context.physics() != nullptr) {
+                CONJURE_TRY_ASSIGN(layers, physics::physics_layer_table::from_json(section));
+            }
+#endif
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+            auto *sound = context.engine_context().audio;
+            std::vector<audio::group_desc> previous = {};
+            if (sound != nullptr) {
+                std::vector<audio::group_desc> groups = {};
+                for (const auto &row : project.audio.groups) {
+                    audio::group_desc group = {};
+                    group.name = core::string_id::intern(row.name);
+                    if (!row.parent.empty()) {
+                        group.parentName = core::string_id::intern(row.parent);
+                    }
+                    group.gain = row.gain;
+                    groups.push_back(group);
+                }
+                if (groups != sound->settings().groups) {
+                    previous = sound->settings().groups;
+                    CONJURE_TRY(sound->replace_project_groups(std::move(groups)));
+                } else {
+                    sound = nullptr;
+                }
+            }
+#endif
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+            if (auto *world = context.physics(); world != nullptr) {
+                const auto status = world->replace_layers(layers, context.engine().time().fixedDeltaTime);
+                if (!status.has_value()) {
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+                    if (sound != nullptr) {
+                        CONJURE_TRY(sound->replace_project_groups(std::move(previous)));
+                    }
+#endif
+                    return status.get_error();
+                }
+            }
+#endif
+            return {};
+        }
+    }
 
     struct play_controller::game_sound {
 #if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
@@ -131,6 +186,17 @@ namespace conjure::editor {
               std::format("play.start: the game UI did not start: {}", failure.to_string())
             );
         }
+        // Restore gains by their old ids before replacing any groups. No script can see half a change.
+        restore_mix_groups();
+        if (project != nullptr) {
+            const auto refresh = refresh_play_lists(*mContext, project->description());
+            if (!refresh.has_value()) {
+                mContext->engine().stop_game_ui();
+                return core::make_error(
+                  protocol_error_code::INVALID_ARGS, std::format("play.start: {}", refresh.get_error().to_string())
+                );
+            }
+        }
         mSnapshot.emplace(std::move(snapshot).value());
         // A script may load, unload or replace scenes during play: the records go back with the snapshot (F043).
         mSceneRecords = mContext->scene_manager().capture_records();
@@ -146,8 +212,6 @@ namespace conjure::editor {
         // Before the scripts start, so a time scale their OnCreate sets wins: each session starts at the project's
         // scale whatever the last one left (19_ui_system.md 4.6).
         mContext->engine().restore_configured_time_scale();
-        // A session stopped just now may still have its volumes to put back.
-        restore_mix_groups();
         remember_mix_groups();
         set_script_mode(true);
         mContext->engine().set_simulation_mode(engine::simulation_mode::RUNNING);

@@ -7,8 +7,16 @@
 #include "conjure/core/json/document.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/undo_stack.h"
+#include "conjure/engine/engine_context.h"
 #include "conjure/engine/project.h"
 #include "conjure/scene/scene_manager.h"
+
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+    #include "conjure/audio/audio_engine.h"
+#endif
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #include "conjure/physics/physics_world.h"
+#endif
 
 #include <format>
 #include <string>
@@ -173,6 +181,77 @@ TEST_SUITE("editor/project_lists") {
         }
         CHECK(editor_test::read_text_file(file) == before);
     }
+
+    TEST_CASE("project lists - Play and Pause refuse list edits but keep ordinary settings editable") {
+        editor_test::headless_editor editor = {};
+        (void)editor.ok("play.start");
+        for (int pass = 0; pass < 2; ++pass) {
+            if (pass == 1) {
+                (void)editor.ok("play.pause");
+            }
+            for (const auto text : {
+              R"({"layers":["Pickup"]})", R"({"audio":{"groups":[{"name":"FX"}]}})",
+              R"({"extensions":{"physics_layers":{"names":["Floor"]}}})"
+            }) {
+                const auto response = editor.send("project.set_settings", list_change(text));
+                CHECK_FALSE(response.ok);
+                CHECK(response.errorCode == protocol_error_code::WRONG_PLAY_STATE);
+            }
+        }
+        (void)editor.ok("project.set_settings", list_change(R"({"window":{"width":832}})"));
+        (void)editor.ok("play.stop");
+        CHECK(editor.context().project()->description().window.width == 832);
+    }
+
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+    TEST_CASE("project lists - groups refresh only on the next Play and Undo restores the earlier tree") {
+        editor_test::headless_editor editor = {};
+        auto *sound = editor.context().engine_context().audio;
+        REQUIRE(sound != nullptr);
+        const auto name = core::string_id::intern("FX");
+        (void)editor.ok("project.set_settings", list_change(R"({"audio":{"groups":[{"name":"FX","gain":0.5}]}})"));
+        CHECK_FALSE(sound->find_group(name).is_valid());
+        (void)editor.ok("play.start");
+        const auto group = sound->find_group(name);
+        REQUIRE(group.is_valid());
+        CHECK(sound->group(group)->gain == 0.5f);
+        sound->set_group_gain(group, 0.0f);
+        (void)editor.ok("play.stop");
+        (void)editor.ok("history.undo");
+        CHECK(sound->find_group(name) == group);
+        (void)editor.ok("play.start");
+        CHECK_FALSE(sound->find_group(name).is_valid());
+        (void)editor.ok("play.stop");
+    }
+#endif
+
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("project lists - the same physics service takes new collision rules at Play and Restore") {
+        editor_test::headless_editor editor = {};
+        auto *world = editor.context().physics();
+        REQUIRE(world != nullptr);
+        const auto player = core::string_id::intern("Player");
+        (void)editor.ok("project.set_settings", list_change(R"({
+          "extensions":{"physics_layers":{"names":["Floor","Player","Bullet"],"ignore":[["Player","Bullet"]]}}
+        })"));
+        CHECK_FALSE(world->layers().find(player).has_value());
+        (void)editor.ok("play.start");
+        CHECK(world == editor.context().physics());
+        CHECK(world->layers().find(player) == 1);
+        CHECK_FALSE(world->layers().collides(2, 1));
+        (void)editor.ok("play.stop");
+        (void)editor.ok("project.set_settings", list_change(R"({"extensions":{"physics_layers":{"retired":[1]}}})"));
+        CHECK(world->layers().find(player) == 1);
+        (void)editor.ok("play.start");
+        CHECK_FALSE(world->layers().find(player).has_value());
+        (void)editor.ok("play.stop");
+        (void)editor.ok("history.undo");
+        (void)editor.ok("play.start");
+        CHECK(world->layers().find(player) == 1);
+        CHECK_FALSE(world->layers().collides(2, 1));
+        (void)editor.ok("play.stop");
+    }
+#endif
 
     TEST_CASE("project lists - invalid names, pairs and parents publish nothing") {
         editor_test::headless_editor editor = {};

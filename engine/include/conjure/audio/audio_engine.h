@@ -398,6 +398,12 @@ namespace conjure::audio {
             [[nodiscard]] core::result<group_id> create_group(const group_desc &desc);
 
             /// <summary>
+            /// Between sessions, replace the groups declared in settings in parent order. Existing ids of
+            /// those groups expire only on a change. Validate before disturbing any voices or mixer slots.
+            /// </summary>
+            [[nodiscard]] core::result<void> replace_project_groups(std::vector<group_desc> groups);
+
+            /// <summary>
             /// Reparents children and moves voices to the parent before retiring the id. Children
             /// and voices follow the parent's effective pause. Playing voices ramp from the last
             /// gain heard over DEFAULT_RAMP_SECONDS. INVALID_GROUP for MASTER_GROUP or a stale id.
