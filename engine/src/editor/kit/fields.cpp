@@ -1956,9 +1956,9 @@ namespace conjure::editor::kit {
         if (props.width <= 0.0f && !bounds.has_value() && kit.host() == nullptr) {
             size = detail::fill_size(size, 0.0f);
         }
-        // The frame records nothing of its own: the numbers and the swatch inside it do.
+        // The row has no key and so no id of its own: the numbers take the key, and the swatch lies inside its scope.
         const widget_options options = detail::frame_options(widget_kind::CUSTOM);
-        return detail::with_scope(key, bounds, size, options, [&](widget_scope &scope) {
+        return detail::with_scope({}, bounds, size, options, [&](widget_scope &scope) {
             const layout_guard layout;
             const rect &area = scope.bounds();
             const f32 square = std::min(area.width(), area.height());

@@ -3248,12 +3248,16 @@ TEST_SUITE("editor/kit/fields") {
         const u32 middle = static_cast<u32>(bounds.centre().y);
         const theme_colour axisY = colour_of(frame, colour_token::AXIS_Y);
         const theme_colour axisZ = colour_of(frame, colour_token::AXIS_Z);
-        for (u32 x = static_cast<u32>(placed.box(4).start) + 1; x < static_cast<u32>(placed.box(4).end()) - 1; ++x) {
+        // The spaces between the components put a tag's edge between two pixels, so its first whole pixel counts.
+        const auto first_whole = [&placed](usize box) {
+            return static_cast<u32>(std::ceil(placed.box(box).start)) + 1;
+        };
+        for (u32 x = first_whole(4); x < static_cast<u32>(placed.box(4).end()) - 1; ++x) {
             CAPTURE(x);
             const core::rgba8 pixel = raster.pixel(x, middle - 8);
             CHECK(shows(pixel, axisZ));
         }
-        for (u32 x = static_cast<u32>(placed.box(2).start) + 1; x < static_cast<u32>(placed.box(2).end()) - 1; ++x) {
+        for (u32 x = first_whole(2); x < static_cast<u32>(placed.box(2).end()) - 1; ++x) {
             CAPTURE(x);
             CHECK(shows(raster.pixel(x, middle - 8), axisY));
         }
