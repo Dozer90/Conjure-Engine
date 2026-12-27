@@ -364,6 +364,10 @@ namespace conjure::editor::ui {
         bool start = false;
         bool renameKey = false;
         bool cutKey = false;
+        bool duplicateKey = false;
+        bool duplicateTree = false;
+        std::unique_ptr<support::tracked_command> duplicate = {};
+        std::set<std::string> copies = {};
         bool pasteKey = false;
         bool cancelled = false;
         bool paste = false;
@@ -392,6 +396,7 @@ namespace conjure::editor::ui {
         }
 
         void choose(const std::vector<asset_row> &rows, usize row, kit::select_mode mode) {
+            copies.clear();
             if (row >= rows.size()) {
                 picked.clear();
                 anchor.clear();
@@ -524,7 +529,64 @@ namespace conjure::editor::ui {
             finish_rename(kit::text_field("asset_stem", buffer, props, area));
         }
 
-        void actions(editor_context &context, const std::string &itemKey, bool inTree, bool menu) {
+        void start_duplicate(editor_context &context, const std::string &key, bool inTree) {
+            auto items = capture(context, key);
+            if (items.empty() || duplicate) {
+                return;
+            }
+            auto paths = core::json::document::array();
+            for (const auto &item : items) {
+                paths.push_back(item.path);
+            }
+            duplicate = std::make_unique<support::tracked_command>();
+            duplicateTree = inTree;
+            problem.clear();
+            const auto sent = duplicate->start(context, "asset.duplicate", core::json::object({{"assets", paths}}));
+            if (!sent.has_value()) {
+                problem = sent.get_error().message();
+                duplicate.reset();
+            }
+        }
+
+        void finish_duplicate(asset_browser_panel &panel) {
+            if (duplicate && !duplicate->waiting()) {
+                const auto answer = duplicate->take();
+                duplicate.reset();
+                if (!answer || !answer->ok) {
+                    problem = answer ? answer->errorMessage : "Duplicate did not complete.";
+                    return;
+                }
+                picked.clear();
+                anchor.clear();
+                copies.clear();
+                panel.mTreeSelection.reset();
+                for (const auto item : answer->result.root()["copies"]) {
+                    const auto path = item["to"].as_string();
+                    if (duplicateTree) {
+                        picked.emplace(path);
+                        panel.mTreeSelection = std::string(path.substr(ASSET_PATH_SCHEME.size()));
+                    } else {
+                        copies.emplace(path);
+                    }
+                }
+            }
+            if (copies.empty()) {
+                return;
+            }
+            // The folder listing can arrive a frame after the database records.
+            for (const auto &row : panel.mRows) {
+                if (copies.erase(row.path) != 0) {
+                    picked.insert(row.selection_key());
+                    anchor = row.selection_key();
+                    panel.select(&row);
+                    panel.mRevealSelected = true;
+                }
+            }
+        }
+
+        void actions(
+          editor_context &context, const std::string &itemKey, bool inTree, bool menu, bool script = false
+        ) {
             if (context.project() == nullptr || step != phase::IDLE) {
                 return;
             }
@@ -546,6 +608,19 @@ namespace conjure::editor::ui {
                         cutKeys.insert(item.key);
                     }
                     problem.clear();
+                }
+            }
+            if (!root) {
+                const bool canCopy = enabled && !script && !duplicate;
+                const bool pressed = menu ? kit::menu_item("duplicate", {
+                  .label = "Duplicate", .shortcut = "Ctrl+D", .enabled = canCopy
+                }) : canCopy && duplicateKey;
+                if (menu && script) {
+                    kit::tooltip("A second class with the same name would not compile. Create a new script instead.");
+                }
+                if (pressed) {
+                    start_duplicate(context, itemKey, inTree);
+                    duplicateKey = false;
                 }
             }
             if (itemKey.starts_with(ASSET_PATH_SCHEME) && !cut.empty() &&
@@ -648,6 +723,10 @@ namespace conjure::editor::ui {
               !kit::mouse_dragging(kit::mouse_button::LEFT) && step == phase::IDLE && !rename;
             renameKey = kit::shortcut(platform::key::F2) && allowed;
             cutKey = kit::shortcut(platform::key::X, platform::key_modifier_flags::CONTROL) && allowed;
+            duplicateKey = kit::shortcut(platform::key::D, platform::key_modifier_flags::CONTROL) && allowed;
+            if (const auto progress = context.undo_payloads().duplicate_progress()) {
+                support::hint_line(*progress);
+            }
             pasteKey = kit::shortcut(platform::key::V, platform::key_modifier_flags::CONTROL) && allowed;
             if (!kit::dragged_tile()) {
                 cancelled = false;
@@ -1031,6 +1110,7 @@ namespace conjure::editor::ui {
             mRowsBuilt = false;
         }
         collect_rows(context, *database);
+        mMove->finish_duplicate(*this);
         if (!shell.begin_content()) {
             return;
         }
@@ -1087,7 +1167,7 @@ namespace conjure::editor::ui {
         if (keys && deletePressed && mMove->can_delete()) {
             delete_selected(context);
         }
-        if (keys && (mMove->cutKey || mMove->renameKey)) {
+        if (keys && (mMove->cutKey || mMove->renameKey || mMove->duplicateKey)) {
             const auto selected = std::ranges::find(mRows, mSelectedKey, &asset_row::key);
             if (selected != mRows.end()) {
                 mMove->actions(context, selected->selection_key(), false, false);
@@ -1681,7 +1761,7 @@ namespace conjure::editor::ui {
             const auto path = std::string(ASSET_PATH_SCHEME) + mTreeMenuPath;
             mMove->actions(context, path, true, true);
             draw_folder_delete(context, path);
-        } else if (keys && (mMove->renameKey || mMove->cutKey || mMove->pasteKey) &&
+        } else if (keys && (mMove->renameKey || mMove->cutKey || mMove->pasteKey || mMove->duplicateKey) &&
                    mTreeSelection && visible(*mTreeSelection)) {
             mMove->actions(context, std::string(ASSET_PATH_SCHEME) + *mTreeSelection, true, false);
         } else if (keys && deletePressed && mMove->can_delete() && mTreeSelection && visible(*mTreeSelection)) {
@@ -1989,7 +2069,7 @@ namespace conjure::editor::ui {
     }
 
     void asset_browser_panel::draw_menu_items(editor_context &context, const asset_row &row) {
-        mMove->actions(context, row.selection_key(), false, true);
+        mMove->actions(context, row.selection_key(), false, true, row.script);
         if (row.folder) {
             draw_folder_delete(context, row.path);
             return;
