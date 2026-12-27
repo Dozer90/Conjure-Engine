@@ -38,9 +38,9 @@ namespace conjure::editor::ui {
         constexpr std::array<std::string_view, 1> BUTTON_WIDGETS = {"button"};
         constexpr std::array<std::string_view, 4> TOGGLE_WIDGETS = {"icon_button", "toggle", "pin_toggle", "checkbox"};
         constexpr std::array<std::string_view, 1> DROPDOWN_WIDGETS = {"dropdown"};
-        constexpr std::array<std::string_view, 10> FIELD_WIDGETS = {
+        constexpr std::array<std::string_view, 11> FIELD_WIDGETS = {
             "text_field", "search_field", "number_field", "vector_field", "angle_field", "enum_field",
-            "reference_field", "colour_swatch", "asset_slot", "path_field",
+            "reference_field", "colour_swatch", "colour_field", "asset_slot", "path_field",
         };
         constexpr std::array<std::string_view, 6> PASSIVE_WIDGETS = {
             "label", "badge", "dot", "segmented", "separator", "progress",
@@ -870,8 +870,8 @@ namespace conjure::editor::ui {
         state_row("untagged", "Vector, untagged", [&](usize, const kit::rect &cell) {
             (void) kit::vector_field("scale", mScale, {.tags = kit::vector_tags::NONE}, across(cell, small));
         });
-        state_row("floats", "Colour, floats", [&](usize, const kit::rect &cell) {
-            (void) kit::colour_swatch("tint", std::span<f32>(mTint), {}, across(cell, small));
+        state_row("floats", "Colour Channels", [&](usize, const kit::rect &cell) {
+            (void) kit::colour_field("tint", std::span<f32>(mTint), {}, across(cell, small));
         });
         state_row("rect", "Vector, rect", [&](usize, const kit::rect &cell) {
             (void) kit::vector_field("uv", mUvRect, {.tags = kit::vector_tags::RECT}, across(cell, small));

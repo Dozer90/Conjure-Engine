@@ -431,6 +431,7 @@ namespace {
             checked<enum_field_props>("enum_field_props"),
             checked<reference_field_props>("reference_field_props"),
             checked<colour_swatch_props>("colour_swatch_props"),
+            checked<colour_field_props>("colour_field_props"),
             checked<asset_slot_props>("asset_slot_props"),
             checked<path_field_props>("path_field_props"),
             checked<colour_picker_props>("colour_picker_props"),
@@ -524,7 +525,7 @@ namespace {
         {.header = "Type", .track = {.kind = slot_kind::FIXED, .size = 80.0f}},
     }};
 
-    const std::array<drawing, 55> DRAWINGS = {{
+    const std::array<drawing, 56> DRAWINGS = {{
         {"button", [](kit_test::kit_test_frame &frame) {
             frames(frame, [] { (void) button("button", {.label = "Layout"}); }, 2);
         }},
@@ -595,6 +596,10 @@ namespace {
         {"colour_swatch", [](kit_test::kit_test_frame &frame) {
             theme_colour value = {200, 100, 50, 255};
             frames(frame, [&] { (void) colour_swatch("tint", value); }, 2);
+        }},
+        {"colour_field", [](kit_test::kit_test_frame &frame) {
+            std::array<f32, 4> value = {0.25f, 0.722f, 1.0f, 0.5f};
+            frames(frame, [&] { (void) colour_field("tint", value); }, 2);
         }},
         {"asset_slot", [](kit_test::kit_test_frame &frame) {
             std::string value = "textures/cell.png";
@@ -969,7 +974,7 @@ namespace {
     /// stack, colour conversions, and the frame machinery a panel and the dock space run on (panel_chrome, dock_chrome,
     /// dockspace_scope, property_reveal).
     /// </summary>
-    constexpr std::array<std::string_view, 73> HELPER_ENTRY_POINTS = {
+    constexpr std::array<std::string_view, 74> HELPER_ENTRY_POINTS = {
         "any_modal_open", "any_popup_open", "arrange", "arrange_colour_picker", "arrange_columns",
         "arrange_empty_state", "arrange_gradient_stops",
         "arrange_grid_tile", "arrange_list_row", "arrange_log_line", "arrange_menu_row", "arrange_overlay",
@@ -981,7 +986,8 @@ namespace {
         "hdr_intensity", "height_of", "intensity_text", "is_popup_open", "log_line_width", "log_time_width", "measure",
         "menu_bar_height", "menu_row_width", "open_popup", "paint_checkerboard", "paint_mixed_mark", "panel_chrome",
         "parse_number", "place_overlay", "popup_id", "popup_list_size", "popup_px", "property_label_room",
-        "property_label_width", "property_reveal", "reveal_strength", "shown_colour", "shown_hdr_colour", "size_of",
+        "property_label_width", "property_reveal", "reveal_strength", "rounded_number",
+        "shown_colour", "shown_hdr_colour", "size_of",
         "sparkline_points", "sparkline_range", "sparkline_sample_at", "spell_window_name", "tab_width", "to_hsv",
         "to_rgb", "to_string", "tooltip_due", "tooltip_size", "view_px",
     };
@@ -1200,6 +1206,8 @@ namespace {
     template <typename... Args>
     constexpr bool CALLS_COLOUR_SWATCH = requires(Args &...args) { colour_swatch(args...); };
     template <typename... Args>
+    constexpr bool CALLS_COLOUR_FIELD = requires(Args &...args) { colour_field(args...); };
+    template <typename... Args>
     constexpr bool CALLS_ASSET_SLOT = requires(Args &...args) { asset_slot(args...); };
     template <typename... Args>
     constexpr bool CALLS_PATH_FIELD = requires(Args &...args) { path_field(args...); };
@@ -1233,7 +1241,7 @@ namespace {
         bool takesWithoutRequired = false;
     };
 
-    const std::array<argument_signature, 19> ARGUMENT_SIGNATURES = {{
+    const std::array<argument_signature, 20> ARGUMENT_SIGNATURES = {{
         {"text_field", {prop_kind::STRING}, 1, 1, CALLS_TEXT_FIELD<key_type, std::string, text_field_props>,
           CALLS_TEXT_FIELD<key_type, text_field_props>},
         {"search_field", {prop_kind::STRING}, 1, 1, CALLS_SEARCH_FIELD<key_type, std::string, search_field_props>,
@@ -1255,6 +1263,9 @@ namespace {
           CALLS_COLOUR_SWATCH<key_type, theme_colour, colour_swatch_props> &&
             CALLS_COLOUR_SWATCH<key_type, float_values, colour_swatch_props>,
           CALLS_COLOUR_SWATCH<key_type, colour_swatch_props>},
+        {"colour_field", {prop_kind::LIST}, 1, 1,
+          CALLS_COLOUR_FIELD<key_type, float_values, colour_field_props>,
+          CALLS_COLOUR_FIELD<key_type, colour_field_props>},
         {"asset_slot", {prop_kind::STRING}, 1, 1, CALLS_ASSET_SLOT<key_type, std::string, asset_slot_props>,
           CALLS_ASSET_SLOT<key_type, asset_slot_props>},
         {"path_field", {prop_kind::STRING}, 1, 1, CALLS_PATH_FIELD<key_type, std::string, path_field_props>,
