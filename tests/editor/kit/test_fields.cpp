@@ -1329,34 +1329,32 @@ TEST_SUITE("editor/kit/fields") {
         CHECK(large == 9000000000);
     }
 
-    TEST_CASE("vector_field - 15 px axis tags joined to 48 px fields, the components abutting at 189 px, each "
-      "component edited alone") {
-        // The owner's render (3.16.12): a 15 px tag, its 48 px field, so a 5-character value such as -1.25 shows whole.
-        // editor UX round 2, item 14g: the components abut (GAP_VECTOR 0, owner 2026-12-09), each field touching the
-        // next component's tag; three 63 px components are 189 px (199 with the old 5 px gaps).
+    TEST_CASE("vector_field - four pixels separate the components and each edits alone") {
         const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
         const rect values = rect::at(math::vec2(106.0f, 40.0f), math::vec2(189.0f, 22.0f));
         const row_arrangement placed = arrange_vector(3, values, tokens);
         REQUIRE(placed.count == 6);
+        // The original 189 px slot shares the width left after two gaps.
+        constexpr f32 STEP = 181.0f / 3.0f + 4.0f;
+        constexpr f32 FIELD = 181.0f / 3.0f - 15.0f;
         CHECK(placed.box(0) == slot_box{106.0f, 15.0f});
-        CHECK(placed.box(1) == slot_box{121.0f, 48.0f});
-        CHECK(placed.box(2) == slot_box{169.0f, 15.0f});
-        CHECK(placed.box(3) == slot_box{184.0f, 48.0f});
-        CHECK(placed.box(5) == slot_box{247.0f, 48.0f});
+        CHECK(placed.box(1) == slot_box{121.0f, FIELD});
+        CHECK(placed.box(2) == slot_box{106.0f + STEP, 15.0f});
+        CHECK(placed.box(3) == slot_box{106.0f + STEP + 15.0f, FIELD});
+        CHECK(placed.box(5) == slot_box{106.0f + 2.0f * STEP + 15.0f, FIELD});
         CHECK(placed.box(5).end() == values.max.x);
-        // editor UX round 2, item 14g: each field ends where the next component's tag starts.
-        CHECK(placed.box(1).end() == placed.box(2).start);
-        CHECK(placed.box(3).end() == placed.box(4).start);
+        CHECK(placed.box(1).end() + 4.0f == placed.box(2).start);
+        CHECK(placed.box(3).end() + 4.0f == placed.box(4).start);
         CHECK(placed.overflow == 0.0f);
-        // Two components share the width: 189 / 2 - 15 (editor UX round 2, item 14g: no gap between them).
-        CHECK(arrange_vector(2, rect::at(math::vec2(0.0f, 0.0f), math::vec2(189.0f, 22.0f)), tokens).box(1).extent ==
-          79.5f);
-        // At 150 % the tag scales and rounds as the metrics do (23); the gap stays 0 (editor UX round 2, item 14g).
+        const rect full = rect::at(values.min, math::vec2(197.0f, 22.0f));
+        CHECK(arrange_vector(3, full, tokens).box(3) == slot_box{188.0f, 48.0f});
+        CHECK(arrange_vector(2, values, tokens).box(1).extent == 77.5f);
+        // At 150 % the tag and gap scale and round as the metrics do.
         const token_set large = make_token_set(kit_test::builtin("Midnight"), 1.5f);
         const rect wideBounds = rect::at(math::vec2(0.0f, 0.0f), math::vec2(298.0f, 33.0f));
         const row_arrangement wide = arrange_vector(3, wideBounds, large);
         CHECK(wide.box(0).extent == 23.0f);
-        CHECK(wide.box(2).start == 298.0f / 3.0f);
+        CHECK(wide.box(2).start == 286.0f / 3.0f + 6.0f);
         CHECK(arrange_vector(1, values, tokens).count == 0);
         CHECK(arrange_vector(5, values, tokens).count == 0);
 
@@ -1379,8 +1377,8 @@ TEST_SUITE("editor/kit/fields") {
         CHECK(record.count(widget_kind::NUMBER_FIELD) == 3);
         const record_item *y = record.find_id(yId);
         REQUIRE(y != nullptr);
-        // editor UX round 2, item 14g: Y's field starts right after its tag, the X field abutting that tag.
-        CHECK(y->bounds == rect::at(math::vec2(184.0f, 40.0f), math::vec2(48.0f, 22.0f)));
+        CHECK(y->bounds.min == math::vec2(placed.box(3).start, 40.0f));
+        CHECK(y->bounds.max == math::vec2(placed.box(3).end(), 62.0f));
         CHECK(y->line == colour_token::PERSIST);
         CHECK(record.text_of(*y) == "-0.5");
         CHECK(record.text_of(recorded(frame, "position")) == "X Y Z");
@@ -1530,9 +1528,9 @@ TEST_SUITE("editor/kit/fields") {
         const record_item *channels = frame.kit().record().find("channels");
         REQUIRE(channels != nullptr);
         CHECK(channels->kind == widget_kind::VECTOR_FIELD);
-        CHECK(frame.kit().record().text_of(*channels) == "R G B A");
-        // editor UX round 2, item 14g: the channels abut, so the picker is 4 x 63 (the 3 x 5 px gaps are gone).
-        CHECK(channels->bounds.width() == 63.0f * 4.0f);
+        CHECK(frame.kit().record().text_of(*channels).empty());
+        CHECK(frame.kit().record().count(widget_kind::NUMBER_FIELD) == 4);
+        CHECK(channels->bounds.width() == 63.0f * 4.0f + 3.0f * 4.0f);
         // The hex field after the before and now chips, to the picker's right edge.
         CHECK(hex->bounds.max.x == channels->bounds.max.x);
         CHECK(hex->bounds.width() == channels->bounds.width() - 28.0f * 2.0f - 6.0f);
@@ -3140,18 +3138,31 @@ TEST_SUITE("editor/kit/fields") {
         frame.kit().set_metrics(nullptr);
     }
 
-    TEST_CASE("vector_field - CHANNELS tags R G B A, NONE has no tags, and mixed bits mark single components") {
+    TEST_CASE("vector_field - channels have coloured lines without letters, NONE has no tags, and mixed bits "
+      "mark single components") {
         kit_test::kit_test_frame frame;
         const fixed_text_metrics metrics;
         frame.kit().set_metrics(&metrics);
         const token_set &tokens = frame.kit().tokens();
         std::array<f32, 4> values = {1.0f, 0.5f, 0.25f, 1.0f};
         const rect bounds = rect::at(math::vec2(106.0f, 60.0f), math::vec2(266.0f, 22.0f));
-        (void) frame.frame([&] {
+        const ImGuiWindow *channelWindow = frame.frame([&] {
             (void) vector_field("colour", values, {.tags = vector_tags::CHANNELS}, bounds);
         });
-        CHECK(frame.kit().record().text_of(recorded(frame, "colour")) == "R G B A");
-        CHECK(recorded(frame, "##x").bounds.min.x == 106.0f + 15.0f);
+        CHECK(frame.kit().record().text_of(recorded(frame, "colour")).empty());
+        CHECK(recorded(frame, "##x").bounds.min.x == 106.0f + 4.0f);
+        const auto placed = arrange_vector(4, bounds, tokens, vector_tags::CHANNELS);
+        const auto &list = kit_test::window_draw_list(channelWindow);
+        constexpr std::array INKS = {
+            colour_token::AXIS_X, colour_token::AXIS_Y, colour_token::AXIS_Z, colour_token::MUTED,
+        };
+        for (usize i = 0; i < INKS.size(); ++i) {
+            CAPTURE(i);
+            const auto box = placed.box(i * 2);
+            CHECK(box.extent == 4.0f);
+            const rect tag = rect::at(math::vec2(box.start, bounds.min.y), math::vec2(4.0f, 22.0f));
+            CHECK(colour_in(list, colour_of(frame, INKS[i]), tag) > 0);
+        }
 
         // No tags: the components are plain fields, rounded on both sides, GAP_ROW apart across the whole width.
         const row_arrangement untagged = arrange_vector(4, bounds, tokens, vector_tags::NONE);
@@ -3646,14 +3657,13 @@ TEST_SUITE("editor/kit/fields") {
         CHECK(kit_test::count_vertices(swatchList, theme_colour{255, 128, 64, 255}) == 0);
         click_at(frame, bounds.centre(), draw);
         REQUIRE(ImGui::GetCurrentContext()->OpenPopupStack.Size == 1);
-        // Three channels, R G B, as wide as three; no hex.
+        // The three channels share the full picker width. HDR has no hex field.
         CHECK(frame.kit().record().find("##hex") == nullptr);
         const record_item *channels = frame.kit().record().find("channels");
         REQUIRE(channels != nullptr);
-        CHECK(frame.kit().record().text_of(*channels) == "R G B");
-        // Three channels across the picker's width (as wide as four of COLOUR_CHANNEL_WIDTH).
-        // editor UX round 2, item 14g: the channels abut, so the picker is 4 x 63 (the 3 x 5 px gaps are gone).
-        CHECK(channels->bounds.width() == 63.0f * 4.0f);
+        CHECK(frame.kit().record().text_of(*channels).empty());
+        CHECK(frame.kit().record().count(widget_kind::NUMBER_FIELD) == 3);
+        CHECK(channels->bounds.width() == 63.0f * 4.0f + 3.0f * 4.0f);
         CHECK(frame.kit().record().text_of(recorded(frame, "##x")) == "2");
         // A value brighter than white stays.
         enter_text(recorded(frame, "##y").id, "3.5", draw);
@@ -4538,6 +4548,151 @@ TEST_SUITE("editor/kit/fields") {
 // width
 
 TEST_SUITE("editor/kit/fields") {
+    TEST_CASE("rounded_number - fractions lose decimals before the leading zero and keep their sign") {
+        const fixed_text_metrics metrics;
+        std::array<char, 64> buffer = {};
+        const auto shown = [&](f64 value, std::string_view space) {
+            return rounded_number(value, metrics.measure(type_role::MONO, space).x, metrics, buffer);
+        };
+        CHECK(shown(0.72198, "0.000000") == "0.722");
+        CHECK(shown(0.72198, "0.00") == "0.72");
+        CHECK(shown(0.72198, ".00") == ".72");
+        CHECK(shown(-0.72198, "-.00") == "-.72");
+        CHECK(shown(0.5, "0.000") == "0.5");
+        CHECK(shown(-0.0001, "0.000") == "0");
+        CHECK(shown(12.3456, "00.0") == "12.3");
+    }
+
+    TEST_CASE("number_field - a long number borrows half the left padding before cutting any digits") {
+        kit_test::kit_test_frame frame;
+        const theme &midnight = kit_test::builtin("Midnight");
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        CONJURE_REQUIRE_OK(frame.kit().type().try_rebuild(midnight, 1.0f, folders));
+        frame.kit().set_metrics(nullptr);
+        const f32 width = frame.kit().metrics().measure(type_role::MONO, "-123.456").x;
+        const theme_colour ink = colour_of(frame, colour_token::STRONG);
+        f32 value = -123.456f;
+        const auto draw = [&](f32 space) -> const ImDrawList & {
+            const ImGuiWindow *window = frame.frame([&] {
+                const rect bounds = rect::at(math::vec2(20.0f, 60.0f), math::vec2(space, 22.0f));
+                (void) number_field("value", value, {}, bounds);
+            });
+            return kit_test::window_draw_list(window);
+        };
+        const auto &wide = draw(width + 24.0f);
+        const usize vertices = kit_test::count_vertices(wide, ink);
+        REQUIRE(vertices > 0);
+        const f32 left = kit_test::vertex_bounds(wide, ink).min.x;
+        // Seven spare pixels fit two three-pixel margins, but not six on the left and three on the right.
+        const auto &tight = draw(width + 7.0f);
+        CHECK(kit_test::count_vertices(tight, ink) == vertices);
+        CHECK(kit_test::vertex_bounds(tight, ink).min.x == left - 3.0f);
+    }
+
+    TEST_CASE("colour_field - the row rounds for display, edits the full value, and keeps a hidden alpha") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        std::array<f32, 4> tint = {0.72198f, 0.25f, 0.5f, 0.75f};
+        colour_field_props props = {.alpha = false};
+        const rect bounds = rect::at(math::vec2(20.0f, 60.0f), math::vec2(282.0f, 22.0f));
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                (void) colour_field("tint", tint, props, bounds);
+            });
+        };
+        frame.set_mouse(math::vec2(500.0f, 500.0f), false);
+        draw();
+        const frame_record &record = frame.kit().record();
+        CHECK(record.count(widget_kind::NUMBER_FIELD) == 3);
+        CHECK(record.find("##w") == nullptr);
+        CHECK(record.text_of(recorded(frame, "##x")) == "0.722");
+        CHECK(recorded(frame, "tint").bounds.max.x == 276.0f);
+        CHECK(recorded(frame, COLOUR_FIELD_SWATCH_KEY).bounds == rect::at({280.0f, 60.0f}, {22.0f, 22.0f}));
+        enter_on(recorded(frame, "##x").id);
+        draw();
+        draw();
+        CHECK(frame.kit().edits().buffer() == "0.72198");
+        tap(ImGuiKey_Escape, draw);
+        CHECK(tint[0] == 0.72198f);
+        enter_text(recorded(frame, "##y").id, "3.5", draw);
+        CHECK(tint[1] == 1.0f);
+        props.hdr = true;
+        draw();
+        enter_text(recorded(frame, "##y").id, "3.5", draw);
+        enter_text(recorded(frame, "##z").id, "-2", draw);
+        CHECK(tint[1] == 3.5f);
+        CHECK(tint[2] == -2.0f);
+        CHECK(tint[3] == 0.75f);
+        props.alpha = true;
+        draw();
+        CHECK(record.count(widget_kind::NUMBER_FIELD) == 4);
+        CHECK(record.text_of(recorded(frame, "##w")) == "0.75");
+        (void) frame.frame([&] {
+            (void) colour_field("rgb", std::span(tint).first(3), {}, bounds);
+        });
+        CHECK(record.count(widget_kind::NUMBER_FIELD) == 3);
+        CHECK(record.find("##w") == nullptr);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("colour_field - the previews copy and paste hex and accept a dropped colour as one edit") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        capture_clipboard();
+        std::array<f32, 4> source = {1.0f, 0.0f, 0.0f, 1.0f};
+        std::array<f32, 4> target = {0.0f, 1.0f, 0.0f, 0.5f};
+        edit_log first = {};
+        edit_log second = {};
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                first.add(colour_field("source", source, {}, rect::at({20.0f, 20.0f}, {280.0f, 22.0f})));
+                second.add(colour_field("target", target, {}, rect::at({20.0f, 100.0f}, {280.0f, 22.0f})));
+            });
+        };
+        const math::vec2 from(289.0f, 31.0f);
+        const math::vec2 to(289.0f, 111.0f);
+        frame.set_mouse(from, false);
+        draw();
+        draw();
+        SUBCASE("Copy Hex and Paste Hex") {
+            const auto choose = [&](math::vec2 position, std::string_view command) {
+                frame.set_mouse(position, false);
+                draw();
+                ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+                draw();
+                ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+                draw();
+                draw();
+                ImGui::ActivateItemByID(recorded(frame, command).id);
+                draw();
+                draw();
+            };
+            choose(from, COPY_HEX_ITEM);
+            CHECK(sClipboard == "#ff0000");
+            choose(to, PASTE_HEX_ITEM);
+        }
+        SUBCASE("Drop") {
+            frame.set_mouse(from, true);
+            draw();
+            frame.set_mouse(from + math::vec2(0.0f, 30.0f), true);
+            draw();
+            frame.set_mouse(to, true);
+            draw();
+            draw();
+            frame.set_mouse(to, false);
+            draw();
+            draw();
+        }
+        CHECK(source == std::array<f32, 4>{1.0f, 0.0f, 0.0f, 1.0f});
+        CHECK(target == source);
+        CHECK(first == edit_log{});
+        CHECK(second == edit_log{1, 1, 1, 0});
+        CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size == 0);
+        frame.kit().set_metrics(nullptr);
+    }
+
     TEST_CASE("regression - phase4b images-2 a float colour's picker holds 0 to 1 with its hex unless HDR is allowed") {
         // Every float colour opened the HDR picker (colour_swatch_props::hdr defaulted to true): a sprite's 0 to 1
         // colour had no hex and unclamped channels.

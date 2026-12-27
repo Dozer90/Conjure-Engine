@@ -661,12 +661,7 @@ TEST_SUITE("editor/kit/tokens") {
         for (usize index = 0; index < METRIC_COUNT; ++index) {
             const metric size = static_cast<metric>(index);
             CAPTURE(index);
-            if (size == metric::GAP_VECTOR) {
-                // editor UX round 2, item 14g: a vector's components abut, so its gap is the one metric of 0.
-                CHECK(metric_base_value(size) == 0.0f);
-            } else {
-                CHECK(metric_base_value(size) > 0.0f);
-            }
+            CHECK(metric_base_value(size) > 0.0f);
             names.insert(to_string(size));
         }
         CHECK(names.size() == METRIC_COUNT);
@@ -688,13 +683,12 @@ TEST_SUITE("editor/kit/tokens") {
         CHECK(metric_base_value(metric::ICON_XLARGE) > metric_base_value(metric::ICON_LARGE));
     }
 
-    TEST_CASE("metric - GAP_VECTOR is 0: a vector's components abut") {
-        // editor UX round 2, item 14g (owner 2026-12-09): no gap between a vector's components, at any scale.
-        CHECK(metric_base_value(metric::GAP_VECTOR) == 0.0f);
+    TEST_CASE("metric - GAP_VECTOR leaves four pixels between components at 100 percent") {
+        CHECK(metric_base_value(metric::GAP_VECTOR) == 4.0f);
         CHECK(to_string(metric::GAP_VECTOR) == "gap_vector");
         for (const f32 scale : {1.0f, 1.25f, 1.5f, 2.0f}) {
             CAPTURE(scale);
-            CHECK(make_token_set(builtin("Midnight"), scale).px(metric::GAP_VECTOR) == 0.0f);
+            CHECK(make_token_set(builtin("Midnight"), scale).px(metric::GAP_VECTOR) == 4.0f * scale);
         }
     }
 
