@@ -2109,7 +2109,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
             frames(editor, panel, scope, 2);
         };
         const auto before = editor.context().undo().size();
-        const auto file = editor.project_directory() / "project.json";
+        const auto file = editor.project_directory() / "project.cnjr";
         const auto original = editor_test::read_text_file(file);
         click("/startup_scene", "slot_list");
         const auto items = record().items();

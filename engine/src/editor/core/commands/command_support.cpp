@@ -1209,19 +1209,19 @@ namespace conjure::editor::support {
         std::filesystem::create_directory(core::native_path(folder), error);
         const auto directory = core::vfs::native_kind_of(folder);
         if (error || !directory.has_value() || directory.value() != core::vfs::native_entry_kind::DIRECTORY) {
-            return io_error("Cannot lock project.json. Check the project's .conjure folder.");
+            return io_error("Cannot lock the project file. Check the project's .conjure folder.");
         }
         const auto path = folder / "project.json.lock";
         const auto kind = core::vfs::native_kind_of(path);
         if (kind.has_value() && kind.value() != core::vfs::native_entry_kind::REGULAR_FILE) {
-            return io_error("Cannot lock project.json. The lock path is not a regular file.");
+            return io_error("Cannot lock the project file. The lock path is not a regular file.");
         }
         auto lock = core::file_lock::try_acquire(path, core::file_lock_open::CREATE);
         if (!lock.has_value()) {
-            return io_error(std::format("Cannot lock project.json. {}", lock.get_error().message()));
+            return io_error(std::format("Cannot lock the project file. {}", lock.get_error().message()));
         }
         if (!lock.value().held()) {
-            return io_error("Another editor is saving project.json. Try again.");
+            return io_error("Another editor is saving the project file. Try again.");
         }
         return lock;
     }

@@ -94,7 +94,7 @@ TEST_SUITE("editor/asset_duplicate") {
         (void) editor.ok("scene.save");
         const auto root = editor.project_directory() / "assets/scenes";
         const auto source = read_text_file(root / "test.scene.json");
-        const auto project = read_text_file(editor.project_directory() / "project.json");
+        const auto project = read_text_file(editor.project_directory() / "project.cnjr");
         write_file_with_folders(root / "test 2.scene.json.meta", "held");
         const auto args = duplicate_args(editor_test::TEST_SCENE);
         (void) editor.ok("asset.duplicate", args);
@@ -102,7 +102,7 @@ TEST_SUITE("editor/asset_duplicate") {
         CHECK(read_text_file(root / "test 2.scene.json.meta") == "held");
         CHECK(read_text_file(root / "test 3.scene.json") == source);
         CHECK(read_text_file(root / "test 4.scene.json") == source);
-        CHECK(read_text_file(editor.project_directory() / "project.json") == project);
+        CHECK(read_text_file(editor.project_directory() / "project.cnjr") == project);
         CHECK(editor.context().scene_path() == editor_test::TEST_SCENE);
         CHECK_FALSE(editor.context().scene_dirty());
         (void) editor.ok("history.undo");

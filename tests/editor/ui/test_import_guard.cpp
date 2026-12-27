@@ -279,7 +279,7 @@ TEST_SUITE("editor/ui/import_guard") {
         REQUIRE(slate.has_value());
         properties.show(*slate, true);
         REQUIRE(properties.stage(context, "filter", core::json::init_value("point").to_document()));
-        const auto project = root / "project.json";
+        const auto project = root / "project.cnjr";
         const auto original = editor_test::read_text_file(project);
         const auto brickMeta = root / "assets/brick.png.meta";
         const auto slateMeta = root / "assets/slate.png.meta";
@@ -294,8 +294,9 @@ TEST_SUITE("editor/ui/import_guard") {
         view.frame();
         view.frame();
         CHECK(view.shows("Unsaved Settings"));
-        CHECK(view.shows("Apply changes to Object Layers? Import settings are also waiting for "
-          "assets://brick.png, assets://slate.png."));
+        CHECK(view.shows("Apply changes to Object Layers?"));
+        CHECK(view.shows("Import Settings"));
+        CHECK(view.shows("assets://brick.png, assets://slate.png"));
         CHECK(view.shows("Apply"));
         CHECK(view.shows("Discard"));
         CHECK(view.shows("Cancel"));
@@ -316,7 +317,8 @@ TEST_SUITE("editor/ui/import_guard") {
         SUBCASE("Apply saves both before quitting") {
             view.press("confirm");
             view.frame();
-            REQUIRE(view.shows("Applying Project Settings... Importing brick.png, slate.png..."));
+            REQUIRE(view.shows("Applying Project Settings..."));
+            CHECK(view.shows("Importing brick.png, slate.png..."));
             CHECK_FALSE(view.editor.application().is_quit_requested());
             view.frame();
             saved = true;

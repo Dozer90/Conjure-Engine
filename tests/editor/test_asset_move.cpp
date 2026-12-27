@@ -300,7 +300,7 @@ TEST_SUITE("editor/asset_move") {
 
     TEST_CASE("asset.move - save and Undo follow a case-only rename of the open scene without clearing edits") {
         headless_editor editor = {};
-        const auto projectFile = editor.project_directory() / "project.json";
+        const auto projectFile = editor.project_directory() / "project.cnjr";
         (void) editor.ok("scene.save");
         auto &context = editor.context();
         const auto before = read_text_file(projectFile);

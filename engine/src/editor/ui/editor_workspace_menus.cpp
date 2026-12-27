@@ -1040,7 +1040,7 @@ namespace conjure::editor::ui {
                     } else if (!opened.has_value()) {
                         show_message(opened.get_error().message());
                         const auto file = engine::project::locate(recent[index].root);
-                        if (!file.has_value() && file.get_error().generic_code() == core::error_code::NOT_FOUND) {
+                        if (!file.has_value() && file.get_error().is(engine::engine_error::PROJECT_NOT_FOUND)) {
                             mMissingRecent = recent[index].root;
                             mMessage = name;
                         }
@@ -1473,11 +1473,12 @@ namespace conjure::editor::ui {
             }
         }
         if (mPending->imports == import_step::SHOW_PROGRESS) {
-            std::string progress = properties != nullptr ? properties->apply_progress(context) : std::string{};
-            if (progress.empty()) {
-                progress = "Applying Project Settings...";
+            const auto files = properties != nullptr ? properties->apply_progress(context) : std::string{};
+            if (mListsQuestion) {
+                dialog.headline("Applying Project Settings...", files);
+            } else {
+                dialog.headline(files);
             }
-            dialog.headline(progress);
             dialog.progress();
             mPending->imports = import_step::APPLY;
             return;

@@ -147,7 +147,7 @@ TEST_SUITE("editor/project_lists") {
         const auto patch = list_change(R"({"layers":["Pickup"]})");
         for (const auto command : {"project.set_settings", "history.undo", "history.redo"}) {
             CAPTURE(command);
-            const auto file = root / "project.json";
+            const auto file = root / "project.cnjr";
             const auto before = editor_test::read_text_file(file);
             const auto cursor = editor.context().undo().cursor();
             const auto path = root / ".conjure" / "project.json.lock";

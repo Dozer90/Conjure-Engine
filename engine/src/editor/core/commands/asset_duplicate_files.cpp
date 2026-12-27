@@ -167,7 +167,8 @@ namespace conjure::editor::duplicating {
           editor_context &context, const history &saved, const std::filesystem::path &stage, bool undo,
           plan *first, const command_outcome &outcome
         ) {
-            const moving::location base{context.project()->root_directory(), context.project()->assets_directory()};
+            const auto &project = *context.project();
+            const moving::location base{project.root_directory(), project.assets_directory(), project.file_name()};
             auto &store = context.undo_payloads();
             auto &database = *context.asset_database();
             std::vector<moving::transfer> moves = {};

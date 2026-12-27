@@ -412,7 +412,7 @@ namespace conjure::editor::duplicating {
 
     core::result<void> prepare(plan &work, editor_context &context, const core::json::value &pathsToCopy) {
         CONJURE_TRY(check_available(context));
-        work.location = {context.project()->root_directory(), context.project()->assets_directory()};
+        work.location = {context.project()->root_directory(), context.project()->assets_directory(), context.project()->file_name()};
         names roots = {};
         for (const auto value : pathsToCopy) {
             const auto path = value.as_string();
