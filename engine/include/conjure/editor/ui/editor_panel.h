@@ -32,9 +32,14 @@
 
 namespace conjure::editor::ui {
 
+    class asset_picker;
+
     class CONJURE_API editor_panel {
+        friend class editor_workspace;
         private:
             kit::panel_chrome mChrome;
+            asset_picker *mSharedPicker = nullptr;
+            std::unique_ptr<asset_picker> mLocalPicker = {};
             bool mOpen = true;
 
         public:
@@ -93,6 +98,14 @@ namespace conjure::editor::ui {
             /// not, and the shell ends the window. Does nothing while closed or outside an ImGui frame.
             /// </summary>
             void draw(editor_context &context);
+
+        protected:
+            /// <summary>
+            /// The workspace's shared asset choices and previews, private to this panel when drawn on its own.
+            /// </summary>
+            [[nodiscard]] asset_picker &asset_fields(editor_context &context);
+
+        public:
 
             /// <summary>
             /// The body between the window's begin and end, while its contents are visible. 'shell' adds header

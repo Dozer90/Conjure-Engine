@@ -6,6 +6,7 @@
 #include "editor/core/commands/command_support.h"
 #include "editor/core/undo_payload_store.h"
 #include "editor/kit/colour_forms.h"
+#include "editor/ui/asset_picker.h"
 #include "editor/ui/cooked_files.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/panels/asset_tile.h"
@@ -426,6 +427,7 @@ namespace conjure::editor::ui {
 
     void material_properties::texture(
       editor_context &context,
+      asset_picker &picker,
       kit::property_section &section,
       std::string_view key,
       std::string_view title,
@@ -454,7 +456,7 @@ namespace conjure::editor::ui {
         std::string reference(current.as_string());
         const kit::disabled_scope disabled(!editable);
         const kit::property_row line(section, key, {
-          .label = title, .hint = help, .marks = {.differs = !current.is_null()}, .valueClicks = editable
+          .label = title, .hint = help, .marks = {.differs = !current.is_null()}, .lines = 2, .valueClicks = editable
         });
         const auto dragged = kit::dragged_tile();
         const kit::asset_slot_props props = {
@@ -465,7 +467,14 @@ namespace conjure::editor::ui {
           .takesDrop = dragged && lookup(*dragged).has_value(),
           .refusal = "This slot takes a texture."
         };
-        bool changed = kit::asset_slot(std::format("{}_slot", key), reference, props, line.line(0)).committed;
+        const auto edit = picker.draw(
+          std::format("{}_slot", key),
+          reference,
+          props,
+          kit::rect{line.line(0).min, line.line(1).max},
+          {.type = asset_picker::TEXTURE, .revision = mSession}
+        );
+        bool changed = edit != asset_picker::change::NONE;
         if (!editable) {
             return;
         }
@@ -671,6 +680,7 @@ namespace conjure::editor::ui {
 
     void material_properties::draw(
       editor_context &context,
+      asset_picker &picker,
       kit::property_grid &grid,
       const assets::asset_record &file,
       u64 attempt,
@@ -720,16 +730,18 @@ namespace conjure::editor::ui {
             if (surface.open()) {
                 const kit::id_scope source(std::format("{}-{}", file.id.to_string(), mSession));
                 row(context, surface, "baseColourFactor", "Colour", "Tint the surface and its texture.", editable);
-                texture(context, surface, "baseColour", "Colour Texture", "Tint the surface with a picture.", editable);
+                texture(context, picker, surface,
+                  "baseColour", "Colour Texture", "Tint the surface with a picture.", editable);
                 row(context, surface, "metallicFactor", "Metal", "Set how much the surface acts like metal.", editable);
                 row(context, surface, "roughnessFactor", "Roughness", "Soften reflections as this rises.", editable);
-                texture(context, surface, "metallicRoughness", "Metal and Roughness Texture",
+                texture(context, picker, surface, "metallicRoughness", "Metal and Roughness Texture",
                   "Green sets roughness and blue sets metal.", editable);
                 map_warning(context, surface, 0, changes, editable);
-                texture(context, surface, "normal", "Normal Texture", "Add fine surface detail to lighting.", editable);
+                texture(context, picker, surface,
+                  "normal", "Normal Texture", "Add fine surface detail to lighting.", editable);
                 map_warning(context, surface, 1, changes, editable);
                 row(context, surface, "normalScale", "Strength", "Set the strength of the normal map.", editable);
-                texture(context, surface, "occlusion", "Occlusion Texture",
+                texture(context, picker, surface, "occlusion", "Occlusion Texture",
                   "The red channel darkens indirect light.", editable);
                 map_warning(context, surface, 2, changes, editable);
                 row(context, surface, "occlusionStrength", "Strength", "Darken crevices in indirect light.", editable);
@@ -741,7 +753,7 @@ namespace conjure::editor::ui {
                 const kit::id_scope source(std::format("{}-{}", file.id.to_string(), mSession));
                 row(context, glow, "emissiveFactor", "Colour", "Choose the light the surface gives off.", editable);
                 row(context, glow, "emissiveStrength", "Strength", "Multiply the brightness of the glow.", editable);
-                texture(context, glow, "emissive", "Texture", "Use a picture to vary the glow.", editable);
+                texture(context, picker, glow, "emissive", "Texture", "Use a picture to vary the glow.", editable);
             }
         }
         {

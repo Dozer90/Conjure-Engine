@@ -242,6 +242,7 @@ namespace conjure::editor::ui {
 
             panel_registry mPanels = {};
             property_drawer_registry mDrawers = {};
+            std::unique_ptr<asset_picker> mAssetPicker = {};
             std::vector<panel_instance> mInstances = {};
             std::shared_ptr<editor_context::pending_import_query> mPendingImportQuery = {};
             std::shared_ptr<editor_context::pending_list_query> mPendingListQuery = {};

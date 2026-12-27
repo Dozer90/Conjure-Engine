@@ -1,6 +1,7 @@
 #include "conjure/editor/ui/editor_workspace.h"
 
 #include "editor/core/script_build.h"
+#include "editor/ui/asset_picker.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 
@@ -118,7 +119,8 @@ namespace conjure::editor::ui {
         constexpr std::string_view UNRECORDED_UNASKED_KEY = "unasked";
     }
 
-    editor_workspace::editor_workspace() = default;
+    editor_workspace::editor_workspace() :
+        mAssetPicker(std::make_unique<asset_picker>()) {}
 
     editor_workspace::~editor_workspace() {
         release_settings_handler();
@@ -175,6 +177,7 @@ namespace conjure::editor::ui {
             return false;
         }
         instance.panel->set_registry_name(name);
+        instance.panel->mSharedPicker = mAssetPicker.get();
         if (auto *viewport = dynamic_cast<viewport_panel *>(instance.panel.get())) {
             // The workspace can guard F across all panels, including dialogs opened after the Scene panel drew.
             viewport->mWorkspaceShortcuts = true;
@@ -340,9 +343,18 @@ namespace conjure::editor::ui {
             inspector->mObjects.tree = valid ? source->mDragTree : 0;
             inspector->mObjects.reveal.clear();
         }
+        mAssetPicker->begin(context);
         // By index, never by iterator: a panel may open another one while it draws (open_panel appends).
         for (usize index = 0; index < mInstances.size(); ++index) {
             draw_panel(context, mInstances[index]);
+        }
+        // Opening Assets can append a panel, so take the name click after drawing all current panels.
+        const auto file = mAssetPicker->end();
+        if (!file.is_null() && show_panel(asset_browser_panel::REGISTRY_NAME)) {
+            auto *browser = dynamic_cast<asset_browser_panel *>(find_panel(asset_browser_panel::REGISTRY_NAME));
+            if (browser != nullptr) {
+                browser->reveal_file(context, file);
+            }
         }
         if (dropOffered && !withdraw_dropped_files()) {
             CONJURE_LOG_INFO(LOG_EDITOR, "{}", DROP_NOT_TAKEN_LINE);

@@ -590,6 +590,36 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
         CHECK(view.paint_file() == before);
     }
 
+    TEST_CASE("asset_properties_panel - #487 texture picker and X are two guarded material edits") {
+        properties_view view = {};
+        const auto texture = view.add("brick.png");
+        (void) view.add("sound.wav");
+        view.paint();
+        const auto before = view.paint_file();
+        const auto &record = view.uiKit.kit().record();
+        view.activate("slot_pick");
+        view.frame();
+        REQUIRE(record.count(kit::widget_kind::GRID_TILE) == 1);
+        u32 tile = 0;
+        for (const auto &item : record.items()) {
+            if (item.kind == kit::widget_kind::GRID_TILE) {
+                tile = item.id;
+            }
+        }
+        REQUIRE(tile != 0);
+        editor_ui_test::draw_kit_panel(view.editor, view.panel, view.scope, tile);
+        view.wait_for("brick.png");
+        const auto painted = view.paint_file();
+        CHECK(painted.find(texture.to_string()) != std::string::npos);
+        view.activate("slot_clear");
+        CHECK(view.paint_file() == before);
+        CHECK(view.editor.context().undo().size() == 2);
+        (void) view.editor.ok("history.undo");
+        CHECK(view.paint_file() == painted);
+        (void) view.editor.ok("history.undo");
+        CHECK(view.paint_file() == before);
+    }
+
     TEST_CASE("asset_properties_panel - a texture drop sets one slot, Clear is undoable and a sound is refused") {
         properties_view view = {};
         const auto texture = view.add("brick.png");

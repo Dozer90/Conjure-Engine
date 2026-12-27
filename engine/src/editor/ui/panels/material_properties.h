@@ -19,6 +19,7 @@ namespace conjure::editor::ui {
     struct material_read;
     struct material_map;
     class import_changes;
+    class asset_picker;
 
     // One Properties panel has one active material gesture. All drawing uses the same UUID.
     class material_properties {
@@ -51,6 +52,7 @@ namespace conjure::editor::ui {
             [[nodiscard]] bool active(assets::asset_id shown) const;
             void draw(
               editor_context &context,
+              asset_picker &picker,
               kit::property_grid &grid,
               const assets::asset_record &file,
               u64 attempt,
@@ -84,6 +86,7 @@ namespace conjure::editor::ui {
             );
             void texture(
               editor_context &context,
+              asset_picker &picker,
               kit::property_section &section,
               std::string_view key,
               std::string_view title,

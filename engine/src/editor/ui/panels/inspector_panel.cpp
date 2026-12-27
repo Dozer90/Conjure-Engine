@@ -1284,6 +1284,7 @@ namespace conjure::editor::ui {
         }
         // A stock ImGui widget here would show the canary (3.16.7): the inspector draws with the kit alone.
         const kit::stock_canary_scope canary;
+        mPartSource.picker = &asset_fields(context);
         mPartSource.find = [&context, this](std::string_view holder, std::string_view type) {
             return mPartCache->find(context.asset_database(), holder, type);
         };
@@ -2548,7 +2549,8 @@ namespace conjure::editor::ui {
                     if (declared != nullptr) {
                         using kind = scripting::script_field_kind;
                         const auto element = declared->kind == kind::LIST ? declared->elementKind : declared->kind;
-                        discrete = discrete || element == kind::ENUM || element == kind::ENTITY;
+                        discrete = discrete || element == kind::ENUM || element == kind::ENTITY ||
+                          element == kind::ASSET;
                     }
                     if (reset && !playing && same_json_value(field.item, defaults.root()[field.key])) {
                         // Back to the code's value: the entity holds none of its own, so it follows the code again. A

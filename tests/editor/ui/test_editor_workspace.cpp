@@ -1198,6 +1198,46 @@ TEST_SUITE("editor/ui/editor_workspace") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("editor_workspace - #487 the texture name reveals its source without editing the selection") {
+        editor_test::headless_editor editor = {};
+        const auto path = editor.project_directory() / "assets" / "textures" / "crate.png";
+        (void) editor_test::write_tiny_png(path);
+        const auto crate = editor.ok("asset.import", core::json::object({{"source", "textures/crate.png"}}));
+        const auto owner = editor.create_entity("Wall");
+        (void) editor.ok("component.add", core::json::object({{"entity", owner}, {"type", "sprite"}}));
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", owner}, {"path", "sprite.texture"}, {"value", crate.root()["uuid"].as_string()},
+        }));
+        select_only(editor, owner);
+        const auto before = editor.context().undo().size();
+        imgui_frame_scope scope(math::vec2(1920.0f, 1500.0f));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto frame = [&] { draw_frame(editor, workspace, scope); };
+        frame();
+        frame();
+        REQUIRE(workspace.show_panel("inspector"));
+        frame();
+        frame();
+        const auto &record = uiKit.kit().record();
+        const auto items = record.items();
+        const auto name = std::ranges::find_if(items, [&](const kit::record_item &item) {
+            return item.kind == kit::widget_kind::TEXT_FIELD &&
+              record.text_of(item).find("crate.png") != std::string_view::npos;
+        });
+        REQUIRE(name != items.end());
+        const auto at = name->bounds.centre();
+        for (const bool down : {false, true, false}) {
+            scope.set_mouse(at, down);
+            frame();
+        }
+        auto &browser = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<asset_browser_panel *>(workspace.find_panel("assets")));
+        CHECK(browser.selected_path() == "assets://textures/crate.png");
+        CHECK(editor.context().selection().primary().to_string() == owner);
+        CHECK(editor.context().undo().size() == before);
+    }
+
     TEST_CASE("editor_workspace - a texture dragged from Assets reaches the unlocked material in Properties") {
         editor_test::headless_editor editor(editor_test::one_worker_options());
         const auto path = editor.project_directory() / "assets";

@@ -2214,8 +2214,10 @@ namespace conjure::editor::kit {
         if (props.width <= 0.0f && !bounds.has_value() && kit.host() == nullptr) {
             size = detail::fill_size(size, 0.0f);
         }
-        const widget_options options = detail::frame_options(widget_kind::ASSET_SLOT);
-        return detail::with_scope(key, bounds, size, options, [&](widget_scope &scope) {
+        const bool object = props.actions != nullptr && props.actions->object;
+        const auto options = detail::frame_options(object ? widget_kind::CUSTOM : widget_kind::ASSET_SLOT);
+        const std::string_view frame = object ? std::string_view() : key;
+        return detail::with_scope(frame, bounds, size, options, [&](widget_scope &scope) {
             const layout_guard layout;
             const rect &area = scope.bounds();
             asset_slot_actions *actions = props.actions;
@@ -2225,9 +2227,11 @@ namespace conjure::editor::kit {
             rect field = rect::at(math::vec2(area.min.x, top), math::vec2(std::max(area.width(), 0.0f), height));
             const bool editable = !scope.disabled() && !has(props.marks, field_mark_flags::READ_ONLY);
             if (actions != nullptr) {
+                actions->cleared = false;
                 actions->pick = false;
                 actions->reveal = false;
                 if (editable && actions->assigned && slot_clear(key, field, tokens)) {
+                    actions->cleared = true;
                     value.clear();
                     return whole_edit();
                 }

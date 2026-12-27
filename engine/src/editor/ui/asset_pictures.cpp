@@ -90,18 +90,25 @@ namespace conjure::editor::ui {
     struct asset_pictures::reads {};
 #endif
 
-    assets::asset_id asset_pictures::picture_id(const assets::asset_id &id, bool properties) noexcept {
+    assets::asset_id asset_pictures::picture_id(
+      const assets::asset_id &id,
+      bool properties,
+      bool picker
+    ) noexcept {
         constexpr u64 TILE_HIGH = 0x7069637475726521ull;
         constexpr u64 PROPERTIES_HIGH = 0x70726f7065727479ull;
+        constexpr u64 PICKER_HIGH = 0x6669656c64706963ull;
         constexpr u64 LOW = 0x9e3779b97f4a7c15ull;
-        return assets::asset_id(id.high() ^ (properties ? PROPERTIES_HIGH : TILE_HIGH), id.low() ^ LOW);
+        const u64 salt = picker ? PICKER_HIGH : (properties ? PROPERTIES_HIGH : TILE_HIGH);
+        return assets::asset_id(id.high() ^ salt, id.low() ^ LOW);
     }
 
     asset_pictures::asset_pictures() :
         asset_pictures(false) {}
 
-    asset_pictures::asset_pictures(bool properties) :
+    asset_pictures::asset_pictures(bool properties, bool picker) :
         mReads(std::make_shared<reads>()),
+        mPicker(picker),
         mProperties(properties) {}
 
     // The textures stay with the renderer, which may be gone by now: a panel goes with its layer.
@@ -145,7 +152,8 @@ namespace conjure::editor::ui {
             return 0;
         }
         picture &entry = mPictures[id];
-        if (entry.imguiTexture != 0 && context.renderer()->find_texture(picture_id(id, mProperties)) != entry.texture) {
+        if (entry.imguiTexture != 0 &&
+          context.renderer()->find_texture(picture_id(id, mProperties, mPicker)) != entry.texture) {
             // A new renderer at the old one's address: it never had this picture.
             mBytes -= entry.bytes;
             entry = picture{};
@@ -191,6 +199,9 @@ namespace conjure::editor::ui {
                 return;
             }
             picture &entry = mPictures[id];
+            if (entry.pending) {
+                continue;   // A thumbnail and an open grid can ask for the same id in one frame.
+            }
             entry.pending = true;
             entry.wanted = false;
             ++mReading;
@@ -264,7 +275,7 @@ namespace conjure::editor::ui {
                 bytes += level.pixels.size();
             }
             // Under the id it has already when it was imported again: the renderer replaces the picture.
-            entry.texture = instance->upload_texture(picture_id(read.id, mProperties), *read.texture);
+            entry.texture = instance->upload_texture(picture_id(read.id, mProperties, mPicker), *read.texture);
             if (!entry.texture.is_valid()) {
                 continue;
             }
@@ -298,7 +309,7 @@ namespace conjure::editor::ui {
 
     bool asset_pictures::make_room(editor_context &context, u64 bytes) {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-        while (mBytes + bytes > MAX_BYTES || uploaded() + mReading >= MAX_PICTURES) {
+        while (mBytes + bytes > MAX_BYTES || uploaded() + mReading >= (mPicker ? 64u : MAX_PICTURES)) {
             auto oldest = mPictures.end();
             for (auto entry = mPictures.begin(); entry != mPictures.end(); ++entry) {
                 const picture &candidate = entry->second;

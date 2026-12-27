@@ -1454,6 +1454,30 @@ namespace conjure::editor::ui {
         }
     }
 
+    void asset_browser_panel::reveal_file(editor_context &context, const assets::asset_id &id) {
+        const auto *database = context.asset_database();
+        if (database == nullptr) {
+            return;
+        }
+        auto file = database->find(id);
+        if (file && file->is_sub_asset()) {
+            file = database->find(file->parentId);
+        }
+        if (!file || file->mountIndex >= database->mounts().size() ||
+            database->mounts()[file->mountIndex].name != "assets") {
+            return;
+        }
+        mFilter.clear();
+        open_folder(std::string(parent_folder(file->relativePath)), true);
+        mRowsBuilt = false;
+        collect_rows(context, *database);
+        const auto found = std::ranges::find(mRows, file->id.to_string(), &asset_row::uuid);
+        if (found != mRows.end()) {
+            select_for_move(static_cast<usize>(found - mRows.begin()), kit::select_mode::REPLACE);
+            mRevealSelected = true;
+        }
+    }
+
     void asset_browser_panel::select(const asset_row *row) {
         if (row != nullptr && !row->folder && (!mPropertiesRequest || !mPropertiesRequest->open)) {
             mPropertiesRequest = properties_request{row->uuid};

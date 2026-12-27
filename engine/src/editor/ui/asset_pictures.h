@@ -75,11 +75,11 @@ namespace conjure::editor::ui {
             [[maybe_unused]] u64 mFrame = 0;
             [[maybe_unused]] u32 mSide = 0;                     // the side the pictures were read for
             u32 mReading = 0;                                   // reads started whose results are not taken yet
+            [[maybe_unused]] bool mPicker = false;               // the workspace's shared field previews
             [[maybe_unused]] bool mProperties = false;          // independent of a tile of the same texture
-
         public:
             asset_pictures();
-            explicit asset_pictures(bool properties);
+            explicit asset_pictures(bool properties, bool picker = false);
             ~asset_pictures();
 
             asset_pictures(const asset_pictures &) = delete;
@@ -113,7 +113,8 @@ namespace conjure::editor::ui {
             /// </summary>
             [[nodiscard]] static assets::asset_id picture_id(
               const assets::asset_id &id,
-              bool properties = false
+              bool properties = false,
+              bool picker = false
             ) noexcept;
 
             /// <summary>

@@ -1210,7 +1210,7 @@ namespace conjure::editor::ui {
         if (material && context.project() != nullptr) {
             const bool editable = !failed && property_editable(*database, *file) && data.queued.is_null() &&
               !database->is_import_deferred(file->id);
-            data.paint.draw(context, grid, *file, messages.attempt, data.changes, editable);
+            data.paint.draw(context, asset_fields(context), grid, *file, messages.attempt, data.changes, editable);
             if (const auto texture = data.paint.take_fix(); !texture.is_null()) {
                 data.queued = texture;
                 data.linear = true;

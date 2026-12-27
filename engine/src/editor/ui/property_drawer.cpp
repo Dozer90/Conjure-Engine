@@ -3,6 +3,7 @@
 #include "editor/core/project_lists.h"
 #include "editor/core/property_help.h"
 #include "editor/kit/colour_forms.h"
+#include "editor/ui/asset_picker.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_tile.h"
@@ -437,7 +438,8 @@ namespace conjure::editor::ui {
             if (!guid.has_value()) {
                 return false;
             }
-            value = scalar(std::string_view(*guid));
+            // ECS stores an unbound asset as null. A script's serialised field stays a string.
+            value = context.field != nullptr && guid->empty() ? scalar(nullptr) : scalar(std::string_view(*guid));
             return true;
         }
 
@@ -553,7 +555,11 @@ namespace conjure::editor::ui {
         bool draw_asset(const property_draw_context &context, core::json::document &value) {
             const std::string stored = std::string(value.root().as_string(""));
             std::string current = stored;
-            const std::optional<kit::rect> bounds = line_of(context, 0);
+            asset_picker *picker = context.assetParts != nullptr ? context.assetParts->picker : nullptr;
+            auto bounds = line_of(context, 0);
+            if (picker && context.assetType == asset_picker::TEXTURE && bounds) {
+                bounds->max = context.row->line(1).max;
+            }
             const bool named = !stored.empty() && context.assetName != nullptr && *context.assetName &&
               core::uuid::parse(stored).has_value();
             std::optional<std::string> name = std::nullopt;
@@ -593,7 +599,10 @@ namespace conjure::editor::ui {
                     props.refusal = refusal;
                 }
             }
-            const bool committed = kit::asset_slot(VALUE_KEY, current, props, bounds).committed;
+            const bool committed = picker != nullptr ?
+              picker->draw(VALUE_KEY, current, props, bounds, {.type = context.assetType}) !=
+                asset_picker::change::NONE :
+              kit::asset_slot(VALUE_KEY, current, props, bounds).committed;
             if (context.assetParts != nullptr && context.assetType == MESH_TYPE) {
                 if (committed && holder && current == *dragged) {
                     if (parts.size() > 1) {
@@ -708,39 +717,40 @@ namespace conjure::editor::ui {
                 }
             }
             const auto area = line_of(context, 0);
-            kit::dropdown_props props = {};
-            props.look = kit::dropdown_look::FIELD;
-            props.height = kit::control_height::TINY;
-            props.marks = context.marks;
-            props.placeholder = empty;
+            kit::asset_slot_actions actions = {
+              .object = true, .revealName = target.has_value(), .assigned = !empty,
+            };
+            kit::asset_slot_props props = {.placeholder = NO_REFERENCE, .marks = context.marks, .actions = &actions};
             if (target) {
-                props.value = target->name.empty() ? "Unnamed" : std::string_view(target->name);
+                props.display = target->name.empty() ? "Unnamed" : std::string_view(target->name);
                 props.icon = target->icon.empty() ? "component.transform" : target->icon;
-            } else if (empty) {
-                props.value = NO_REFERENCE;
-            } else {
-                props.value = "Missing Object";
+            } else if (!empty) {
+                props.display = "Missing Object";
                 props.marks |= kit::field_mark_flags::INVALID;
             }
-
+            if (context.readOnly) {
+                props.marks |= kit::field_mark_flags::READ_ONLY;
+            }
             {
                 const object_popup_ids ids(source);
-                props.open = kit::is_popup_open("objects");
+                actions.open = kit::is_popup_open("objects");
             }
-            const bool pressed = kit::dropdown(VALUE_KEY, props, area);
-            if (pressed && target && source != nullptr && area && kit::mouse_released(kit::mouse_button::LEFT)) {
-                const auto mouse = kit::mouse_position();
-                if (mouse && kit::dropdown_text(props, *area).contains(*mouse)) {
-                    source->reveal = target->guid;
-                    return false;
-                }
+            std::string reference = {};
+            const auto edit = kit::asset_slot(VALUE_KEY, reference, props, area);
+            if (actions.reveal && target && source != nullptr) {
+                source->reveal = target->guid;
+                return false;
             }
             if (context.readOnly || kit::is_disabled()) {
                 return false;
             }
-            if (pressed || props.open) {
+            if (edit.committed) {
+                value = packed ? scalar(u64{0}) : scalar(nullptr);
+                return true;
+            }
+            if (actions.pick || actions.open) {
                 const object_popup_ids ids(source);
-                if (pressed) {
+                if (actions.pick) {
                     if (source != nullptr) {
                         open_object_list(*source);
                     }
@@ -1708,6 +1718,10 @@ namespace conjure::editor::ui {
         props.pinLabel = marks.pinLabel;
         props.changeLabel = marks.changeLabel;
         props.lines = context.choices != nullptr ? enum_lines(context.choices) : value_lines(kind, context.field);
+        if (module == nullptr && kind == field_kind::ASSET_REF && context.assetParts != nullptr &&
+          context.assetParts->picker != nullptr && context.assetType == asset_picker::TEXTURE) {
+            props.lines = 2;
+        }
         props.readOnly = context.readOnly;
         props.valueClicks = hasMenu;
         kit::property_row row(section, key, props);
@@ -2169,7 +2183,7 @@ namespace conjure::editor::ui {
         }
         const property_row_reply reply =
           draw_row_with(*walk.section, key, kind, context, value, marks, walk.valueScope, module, &walk);
-        if (reply.changed && kind == field_kind::ENTITY && walk.objects != nullptr) {
+        if (reply.changed && (kind == field_kind::ENTITY || kind == field_kind::ASSET_REF) && walk.objects != nullptr) {
             walk.objects->edited = true;
         }
         if (reply.pinPressed) {

@@ -667,6 +667,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/property_drawer.cpp
     ui/scene_overlays.cpp
     ui/scene_overlays.h
+    ui/asset_picker.cpp
+    ui/asset_picker.h
     ui/asset_pictures.cpp
     ui/asset_pictures.h
     ui/clip_kinds.cpp

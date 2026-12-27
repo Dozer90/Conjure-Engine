@@ -147,6 +147,8 @@ namespace conjure::editor::ui {
         std::string name = "";
     };
 
+    class asset_picker;
+
     /// <summary>
     /// What a slot needs to take one asset out of another that holds several. The caller owns it for as long as it
     /// draws: at most one slot has a list open.
@@ -155,6 +157,7 @@ namespace conjure::editor::ui {
         // The assets of the type registered as 'type' inside the asset 'holder', in the order to list them; valid until
         // the next call.
         std::function<std::span<const asset_part>(std::string_view holder, std::string_view type)> find = {};
+        asset_picker *picker = nullptr;         // the panel's picker for every asset field, including list rows
         std::string listed = "";                // the asset whose parts the open list shows
         math::vec2 at = math::vec2(0.0f);       // where the list opened, in screen pixels
     };

@@ -143,6 +143,23 @@ namespace {
 
 TEST_SUITE("editor/ui/asset_pictures") {
 
+    TEST_CASE("asset_pictures - #487 a slot and its grid share one read independent of Assets and Properties") {
+        picture_project project = {};
+        project.import("grass.png", 256, core::rgba8{10, 200, 30, 255});
+        const auto grass = project.record("grass.png");
+        asset_pictures picker(false, true);
+        (void) tiles_frame(project, picker, {grass, grass}, 72);
+        CHECK(picker.reading() == 1);
+        const auto ids = wait_for_pictures(project, picker, {grass, grass}, 72);
+        CHECK(ids[0] == ids[1]);
+        const auto slot = asset_pictures::picture_id(grass.id, false, true);
+        CHECK(slot != asset_pictures::picture_id(grass.id));
+        CHECK(slot != asset_pictures::picture_id(grass.id, true));
+        CHECK(project.renderer().find_texture(slot).is_valid());
+        picker.clear(project.context());
+        CHECK_FALSE(project.renderer().find_texture(slot).is_valid());
+    }
+
     TEST_CASE("asset_pictures - Properties and a tile own different pictures of the same texture") {
         picture_project project = {};
         project.import("grass.png", 256, core::rgba8{10, 200, 30, 255});

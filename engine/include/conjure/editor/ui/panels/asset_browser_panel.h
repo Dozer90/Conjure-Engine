@@ -498,6 +498,9 @@ namespace conjure::editor::ui {
             /// </summary>
             void collect_rows(const editor_context &context, const assets::asset_database &database);
 
+            friend class editor_workspace;
+            void reveal_file(editor_context &context, const assets::asset_id &id);
+
             /// <summary>
             /// Builds mFolders from the folders the listed paths (relative to assets://) lie in and those on the disk.
             /// </summary>

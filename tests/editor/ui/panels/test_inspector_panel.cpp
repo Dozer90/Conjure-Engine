@@ -3768,6 +3768,62 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(own_fields(editor, guid, 1) == core::json::object({{"count", 8}}));
     }
 
+    TEST_CASE("inspector_panel - #487 clear one object or typed asset in a script list without merging edits") {
+        using kind = scripting::script_field_kind;
+        editor_test::headless_editor editor = {};
+        (void) editor_test::write_silent_wav(editor.project_directory() / "assets" / "steps.wav", 0.1);
+        const auto added = editor.ok("asset.import", core::json::object({{"source", "steps.wav"}}));
+        const auto sound = std::string(added.root()["uuid"].as_string());
+        load_script_classes(editor, {declared_class("Game.Door", {
+          {"Target", kind::ENTITY, "0"},
+          {"sounds", kind::LIST, "[\"\", \"\"]", false, kind::ASSET, "conjure.audio.clip"},
+        })});
+        const auto holder = editor.create_entity("Owner");
+        (void) editor.create_entity("Door");
+        (void) editor.ok("script.attach", core::json::object({{"entity", holder}, {"className", "Game.Door"}}));
+        select(editor, holder);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto button = [&](std::string_view field, std::string_view key) {
+            const auto path = std::format("/scripts/0/fields/{}", field);
+            const auto bounds = CONJURE_REQUIRE_NOT_NULL(row_in(SCRIPT_SECTION, path)).bounds;
+            for (const auto &item : record().items()) {
+                if (record().key_of(item) == key && bounds.contains(item.bounds.centre())) {
+                    return item.id;
+                }
+            }
+            return u32{0};
+        };
+        const usize steps = editor.context().undo().size();
+        SUBCASE("object") {
+            activate(editor, panel, scope, script_control("Target", kit::widget_kind::DROPDOWN).id);
+            activate(editor, panel, scope, choice_id("Door"));
+            const auto clear = button("Target", "slot_clear");
+            REQUIRE(clear != 0);
+            activate(editor, panel, scope, clear);
+            CHECK(own_fields(editor, holder).root()["Target"].as_u64(1) == 0);
+            CHECK(editor.context().undo().size() == steps + 2);
+            (void) editor.ok("history.undo");
+            CHECK(own_fields(editor, holder).root()["Target"].as_u64() != 0);
+        }
+        SUBCASE("one asset") {
+            activate(editor, panel, scope, button("sounds/1", "slot_list"));
+            activate(editor, panel, scope, choice_id("steps"));
+            CHECK(own_fields(editor, holder).root()["sounds"][1].as_string() == sound);
+            CHECK(button("sounds/0", "slot_clear") == 0);
+            activate(editor, panel, scope, button("sounds/1", "slot_clear"));
+            CHECK(own_fields(editor, holder).root()["sounds"][1].as_string().empty());
+            CHECK(editor.context().undo().size() == steps + 2);
+            (void) editor.ok("history.undo");
+            CHECK(own_fields(editor, holder).root()["sounds"][1].as_string() == sound);
+        }
+    }
+
+
     TEST_CASE("inspector_panel - #417 a script's asset fields and lists are slots that take a dropped asset") {
         using kind = scripting::script_field_kind;
         editor_test::headless_editor editor = {};
@@ -4555,6 +4611,66 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             CHECK(text_of(*path) == "prefabs/cell");
         }
     }
+
+    TEST_CASE("inspector_panel - #487 texture search filters compatible tiles and rejects a stale pick") {
+        editor_test::headless_editor editor = {};
+        const auto assets = editor.project_directory() / "assets";
+        (void) editor_test::write_tiny_png(assets / "crate.png");
+        (void) editor_test::write_tiny_png(assets / "wall.png");
+        (void) editor_test::write_silent_wav(assets / "crate.wav", 0.1);
+        const auto crate = editor.ok("asset.import", core::json::object({{"source", "crate.png"}}));
+        (void) editor.ok("asset.import", core::json::object({{"source", "wall.png"}}));
+        (void) editor.ok("asset.import", core::json::object({{"source", "crate.wav"}}));
+        const auto owner = editor.create_entity("Owner");
+        const auto other = editor.create_entity("Other");
+        for (const auto &id : {owner, other}) {
+            (void) editor.ok("component.add", core::json::object({{"entity", id}, {"type", "sprite"}}));
+        }
+        select(editor, owner);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto &row = CONJURE_REQUIRE_NOT_NULL(row_in(SPRITE, "/texture"));
+        const auto &slot = CONJURE_REQUIRE_NOT_NULL(inside(kit::widget_kind::ASSET_SLOT, row.bounds));
+        CHECK(slot.bounds.height() >= 44.0f);
+        const auto steps = editor.context().undo().size();
+        activate(editor, panel, scope, CONJURE_REQUIRE_NOT_NULL(record().find("slot_pick")).id);
+        kit_test::type_text("CRATE");
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        REQUIRE(record().count(kit::widget_kind::GRID_TILE) == 1);
+        u32 tile = 0;
+        for (const auto &item : record().items()) {
+            if (item.kind == kit::widget_kind::GRID_TILE) {
+                tile = item.id;
+            }
+        }
+        REQUIRE(tile != 0);
+        SUBCASE("changed selection") {
+            select(editor, other);
+            activate(editor, panel, scope, tile);
+            CHECK(editor.context().undo().size() == steps);
+        }
+        SUBCASE("pick and clear") {
+            activate(editor, panel, scope, tile);
+            const auto get = [&] {
+                const auto data = editor.ok("component.get", core::json::object({{"entity", owner}, {"path", SPRITE}}));
+                return std::string(data.root()["value"]["texture"].as_string());
+            };
+            REQUIRE(get() == crate.root()["uuid"].as_string());
+            activate(editor, panel, scope, CONJURE_REQUIRE_NOT_NULL(record().find("slot_clear")).id);
+            CHECK(get() != crate.root()["uuid"].as_string());
+            CHECK(editor.context().undo().size() == steps + 2);
+            (void) editor.ok("history.undo");
+            CHECK(get() == crate.root()["uuid"].as_string());
+            (void) editor.ok("history.redo");
+            CHECK(get() != crate.root()["uuid"].as_string());
+        }
+    }
+
 
     TEST_CASE("inspector_panel - an asset slot shows its asset's name outside Advanced and its guid in Advanced") {
         // editor UX round 2, item 13.

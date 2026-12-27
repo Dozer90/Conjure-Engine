@@ -1,5 +1,6 @@
 #include "conjure/editor/ui/editor_panel.h"
 
+#include "editor/ui/asset_picker.h"
 #include "editor/ui/module_compat.h"
 #include "editor/ui/ui_common.h"
 
@@ -92,6 +93,18 @@ namespace conjure::editor::ui {
         } else {
             skip_contents(context, shell);
         }
+        if (mLocalPicker) {
+            (void) mLocalPicker->end();
+        }
+    }
+
+    asset_picker &editor_panel::asset_fields(editor_context &context) {
+        if (!mSharedPicker && !mLocalPicker) {
+            mLocalPicker = std::make_unique<asset_picker>();
+        }
+        auto &picker = mSharedPicker ? *mSharedPicker : *mLocalPicker;
+        picker.begin(context);
+        return picker;
     }
 
     void editor_panel::skip_contents(editor_context &context, const kit::panel_shell &shell) {
