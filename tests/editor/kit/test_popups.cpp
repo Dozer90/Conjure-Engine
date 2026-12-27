@@ -1997,6 +1997,64 @@ TEST_SUITE("editor/kit/popups") {
     /*=======================================================================*/
     // Modal dialogs
 
+    TEST_CASE("modal_dialog - a prompt aligns fields and facts and never confirms a warning with Enter") {
+        kit_test::kit_test_frame frame;
+        enable_keyboard();
+        bool checked = false;
+        dialog_choice answer = dialog_choice::NONE;
+        const std::function<void()> body = [&] {
+            if (button("open", {.label = "Open"}, rect::at(math::vec2(20, 20), math::vec2(100, 26)))) {
+                open_popup("question");
+            }
+            modal_dialog prompt("question");
+            if (!prompt.open()) {
+                return;
+            }
+            prompt.headline("Delete ui?", "This can't be undone.", prompt_sign::WARNING, "ui");
+            prompt.facts({{"Needs", "2 GB"}, {"Your limit", "1 GB"}});
+            prompt.form_row("Name");
+            (void) button("first", {.label = "One"});
+            prompt.form_row("Location");
+            (void) button("second", {.label = "Two"});
+            prompt.choice("again", "Don't ask again", checked, "Use this choice next time.");
+            const auto result = prompt.buttons({
+              .confirm = "Delete", .alternative = "Change Limit...", .cancel = "Cancel",
+              .destructive = true, .alternativeLeft = true
+            });
+            if (result != dialog_choice::NONE) {
+                answer = result;
+            }
+        };
+        open_dialog(frame, body);
+        const ImGuiWindow *window = popup_window(kit_id("question"));
+        REQUIRE(window != nullptr);
+        CHECK(window->Size.x == 420.0f);
+        CHECK(window->TitleBarHeight == 0.0f);
+        const auto *first = find(frame, "first");
+        const auto *second = find(frame, "second");
+        const auto *action = find(frame, "confirm");
+        const auto *other = find(frame, "alternative");
+        const auto *cancel = find(frame, "cancel");
+        const auto *choice = find(frame, "again");
+        REQUIRE(first != nullptr);
+        REQUIRE(second != nullptr);
+        REQUIRE(action != nullptr);
+        REQUIRE(other != nullptr);
+        REQUIRE(cancel != nullptr);
+        REQUIRE(choice != nullptr);
+        CHECK(first->bounds.min.x == window->Pos.x + 16 + 90 + 14);
+        CHECK(first->bounds.min.x == second->bounds.min.x);
+        CHECK(second->bounds.min.y == first->bounds.max.y + 5);
+        CHECK(action->text == colour_token::ERR);
+        CHECK(other->bounds.min.x == window->Pos.x + 16);
+        CHECK(action->bounds.max.x < cancel->bounds.min.x);
+        CHECK(choice->bounds.max.x == cancel->bounds.max.x);
+        press(frame, ImGuiKey_Enter, body);
+        CHECK(answer != dialog_choice::CONFIRM);
+        press(frame, ImGuiKey_Escape, body);
+        CHECK(answer == dialog_choice::CANCEL);
+    }
+
     TEST_CASE("modal_dialog - opens centred and dims behind it, the kit's title row, body and buttons fit content") {
         kit_test::kit_test_frame frame;
         const fixed_text_metrics metrics;

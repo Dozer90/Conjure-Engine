@@ -415,8 +415,9 @@ namespace conjure::editor::kit {
             {"chosen", "The index of the row clicked or entered; the list closes."},
         }};
 
-        constexpr std::array<prop_desc, 3> DIALOG_PROPS = {{
+        constexpr std::array<prop_desc, 4> DIALOG_PROPS = {{
             {"title", STRING, "", {}, BOUND, "The title row."},
+            {"prompt", BOOL, "false", {}, FIXED, "A 420 px prompt with a headline or plain question and no title bar."},
             {"minWidth", NUMBER, "360", {}, FIXED, "The narrowest it is, at 100 %."},
             {"note", STRING, "", {}, BOUND, "One muted line between the content and the buttons."},
         }};
@@ -803,7 +804,7 @@ namespace conjure::editor::kit {
 
         constexpr std::array<widget_desc, 56> CATALOGUE = {{
             {"button", 1, widget_kind::BUTTON, {}, CONTROLS_H, "button_props", BUTTON_PROPS, PRESSED, NO_CHILDREN, {},
-              "A button: an optional icon, the label, a muted detail, a shortcut hint and a chevron.",
+              "A button with optional icon, detail, shortcut, and chevron. Use the red ERR tone for loss or deletion.",
               "if (kit::button(\"layout\", {.label = \"Layout\", .detail = \"Default\", .dropdown = true})) { ... }"},
             {"icon_button", 1, widget_kind::ICON_BUTTON, {}, CONTROLS_H, "icon_button_props", ICON_BUTTON_PROPS,
               PRESSED, NO_CHILDREN, {}, "A borderless icon button, transparent at rest.",
@@ -904,8 +905,8 @@ namespace conjure::editor::kit {
               POPUP_LIST_EVENTS, ITEMS, POPUP_LIST_ITEMS, "A list of rows under its opener.",
               "if (const auto row = kit::popup_list(\"scenes\", rows, {.empty = \"No scenes\"})) { ... }"},
             {"modal_dialog", 1, widget_kind::DIALOG, {}, POPUPS_H, "dialog_props", DIALOG_PROPS, DIALOG_EVENTS,
-              WIDGETS, {}, "A modal dialog: a title row, its content and a row of buttons.",
-              "kit::modal_dialog dialog(\"save\", {.title = \"Unsaved changes\"}); if (dialog.open()) { ... }"},
+              WIDGETS, {}, "Headline, facts, lists, a choice, and actions. Enter never confirms a deletion.",
+              "kit::modal_dialog dialog(\"save\"); if (dialog.open()) { dialog.message(\"Save changes?\"); }"},
             {"tooltip", 1, widget_kind::LABEL, {}, POPUPS_H, "", TOOLTIP_PROPS, {}, NO_CHILDREN, {},
               "A tooltip over the item submitted before it.", "(void) kit::tooltip(\"Frame the selection (F)\");"},
             {"show_tooltip", 1, widget_kind::LABEL, {}, POPUPS_H, "", SHOW_TOOLTIP_PROPS, {}, NO_CHILDREN, {},

@@ -427,6 +427,19 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
         std::string missing = {};
         CHECK_MESSAGE(draws_kinds(record, PHASE_3_KINDS, missing), missing);
         CHECK_MESSAGE(draws_kinds(record, PHASE_4_KINDS, missing), missing);
+        std::vector<const kit::record_item *> red = {};
+        for (const auto &item : record.items()) {
+            if (item.kind == kit::widget_kind::BUTTON && record.text_of(item) == "Permanently Delete") {
+                red.push_back(&item);
+            }
+        }
+        REQUIRE(red.size() == 5);
+        CHECK(red[0]->fill == kit::colour_token::ERROR_SOFT);
+        CHECK(red[1]->fill == kit::colour_token::ERROR_HOVERED);
+        CHECK(red[2]->fill == kit::colour_token::ERROR_HELD);
+        CHECK(red[3]->fill == kit::colour_token::ERROR_SOFT);
+        CHECK(red[4]->has(kit::item_state_flags::DISABLED));
+        CHECK(red[4]->text == kit::colour_token::DISABLED_TEXT);
         // The framed value button's row: rest, hovered, held, focused (the rest fill and a ring), disabled.
         std::vector<const kit::record_item *> pivots = {};
         for (const kit::record_item &item : record.items()) {

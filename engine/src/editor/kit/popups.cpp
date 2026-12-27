@@ -3,6 +3,7 @@
 #include "conjure/editor/kit/controls.h"
 #include "conjure/editor/kit/fields.h"
 #include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/views.h"
 #include "conjure/editor/kit/widget.h"
 #include "editor/kit/edit_session.h"
 #include "editor/kit/item_probe.h"
@@ -19,6 +20,7 @@
 #include <array>
 #include <cfloat>
 #include <cmath>
+#include <format>
 #include <optional>
 
 // The kit's popups (docs/design/04b_editor_widget_kit.md 3.16.5): the menu bar, menus, menu items, separators,
@@ -1957,7 +1959,8 @@ namespace conjure::editor::kit {
             std::array<dialog_button, 3> row = {};
             row[0].key = "confirm";
             row[0].props.label = buttons.confirm;
-            row[0].props.look = button_look::PRIMARY;
+            row[0].props.look = buttons.destructive ? button_look::FRAMED : button_look::PRIMARY;
+            row[0].props.emphasis = buttons.destructive ? tone::ERR : tone::NONE;
             row[0].choice = dialog_choice::CONFIRM;
             row[0].enabled = buttons.confirmEnabled;
             row[1].key = "alternative";
@@ -1987,6 +1990,10 @@ namespace conjure::editor::kit {
         return math::vec2(width, tokens.px(metric::CONTROL_HEIGHT));
     }
 
+    modal_dialog::modal_dialog(std::string_view key) :
+        modal_dialog(key, {.prompt = true}) {
+    }
+
     modal_dialog::modal_dialog(std::string_view key, const dialog_props &props) :
         mKit(&require_kit()) {
         ImGuiContext &context = *ImGui::GetCurrentContext();
@@ -1998,15 +2005,21 @@ namespace conjure::editor::kit {
         }
         const token_set &tokens = mKit->tokens();
         const text_metrics &metrics = mKit->metrics();
-        const f32 padding = popup_px(DIALOG_PADDING, tokens);
-        const f32 gap = tokens.px(metric::GAP_ROW);
+        mPrompt = props.prompt;
+        const f32 padding = popup_px(mPrompt ? 16.0f : DIALOG_PADDING, tokens);
+        const f32 gap = mPrompt ? popup_px(12.0f, tokens) : tokens.px(metric::GAP_ROW);
 
         // Centred on the main viewport when it appears (ImGui applies the pivot once the size is measured), sized
         // from its content and at least its least width.
         const ImGuiViewport *viewport = ImGui::GetMainViewport();
         ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
         const f32 minimum = popup_px(std::max(0.0f, props.minWidth), tokens);
-        ImGui::SetNextWindowSizeConstraints(ImVec2(minimum, 0.0f), ImVec2(FLT_MAX, FLT_MAX));
+        if (mPrompt) {
+            const f32 width = std::min(viewport->WorkSize.x, popup_px(std::max(420.0f, props.minWidth), tokens));
+            ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.0f), ImVec2(width, viewport->WorkSize.y));
+        } else {
+            ImGui::SetNextWindowSizeConstraints(ImVec2(minimum, 0.0f), ImVec2(FLT_MAX, FLT_MAX));
+        }
         // The title row is ImGui's title bar, as tall as the kit's header and the line2 rule under it: the body then
         // scrolls under it, clipped below it, with the scrollbar beside the body (a dialog taller than the work area,
         // which ImGui caps a popup at). ImGui draws nothing in it: its fills are transparent, the window's name
@@ -2016,7 +2029,9 @@ namespace conjure::editor::kit {
         const math::vec2 inset(padding, 0.0f);
         const math::vec2 spacing(gap, gap);
         const colour_token fill = colour_token::PANEL;
-        mOpen = begin_popup_window(*mKit, mId, DIALOG_FLAGS, inset, spacing, fill, titleHeight + line, mHost);
+        const auto flags = mPrompt ? DIALOG_FLAGS | ImGuiWindowFlags_NoTitleBar : DIALOG_FLAGS;
+        const f32 header = mPrompt ? 0.0f : titleHeight + line;
+        mOpen = begin_popup_window(*mKit, mId, flags, inset, spacing, fill, header, mHost);
         if (!mOpen) {
             return;
         }
@@ -2024,6 +2039,12 @@ namespace conjure::editor::kit {
         mAppearing = window.Appearing;
         mTopmostBefore = window.StateStorage.GetBool(ImHashStr(TOPMOST_KEY, 0, mId), true);
         mNote = props.note;
+        if (mPrompt) {
+            mPromptKey = key;
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + padding);
+            mBodyTop = layout_cursor().y;
+            return;
+        }
 
         // The header over the chrome: head with the top corners rounded and the line2 rule at the title bar's foot,
         // painted across the window (outside its inner clip, which leaves out the title bar and half the padding).
@@ -2074,7 +2095,7 @@ namespace conjure::editor::kit {
         ImGuiContext &context = *ImGui::GetCurrentContext();
         ImGuiWindow &window = *ImGui::GetCurrentWindowRead();
         // DIALOG_PADDING below the last item, which left the body's spacing below it (nothing below an empty body).
-        const f32 padding = popup_px(DIALOG_PADDING, mKit->tokens());
+        const f32 padding = popup_px(mPrompt ? 16.0f : DIALOG_PADDING, mKit->tokens());
         const f32 spacing = context.Style.ItemSpacing.y;
         if (layout_cursor().y > mBodyTop) {
             ImGui::ItemSize(ImVec2(0.0f, std::max(0.0f, padding - spacing)));
@@ -2096,7 +2117,7 @@ namespace conjure::editor::kit {
         const ImGuiContext &context = *ImGui::GetCurrentContext();
         const token_set &tokens = mKit->tokens();
         const text_metrics &metrics = mKit->metrics();
-        const f32 padding = popup_px(DIALOG_PADDING, tokens);
+        const f32 padding = popup_px(mPrompt ? 16.0f : DIALOG_PADDING, tokens);
         const math::vec2 natural = measure(row, metrics, tokens);
         dialog_choice choice = dialog_choice::NONE;
         if (natural.x > 0.0f) {
@@ -2121,13 +2142,21 @@ namespace conjure::editor::kit {
                     continue;
                 }
                 const f32 buttonWidth = measure(button.props, metrics, tokens).x;
-                const rect bounds = rect::at(math::vec2(x, area.min.y), math::vec2(buttonWidth, natural.y));
+                const bool left = row.alternativeLeft && button.choice == dialog_choice::ALTERNATIVE;
+                const f32 shift = row.alternativeLeft && button.choice == dialog_choice::CONFIRM
+                  ? measure(buttons_of(row)[1].props, metrics, tokens).x + gap : 0.0f;
+                const math::vec2 origin(left ? area.min.x : x + shift, area.min.y);
+                const rect bounds = rect::at(origin, math::vec2(buttonWidth, natural.y));
                 x += buttonWidth + gap;
                 const disabled_scope off(!button.enabled);
-                if (kit::button(button.key, button.props, bounds) && choice == dialog_choice::NONE) {
+                // A focused button can be activated by ImGui before the dialog's default key path runs.
+                const bool guarded = (row.destructive || mWarning) && button.choice == dialog_choice::CONFIRM;
+                const bool enter = ImGui::IsKeyDown(ImGuiKey_Enter) || ImGui::IsKeyDown(ImGuiKey_KeypadEnter);
+                if (kit::button(button.key, button.props, bounds) && choice == dialog_choice::NONE &&
+                    !(guarded && enter)) {
                     choice = button.choice;
                 }
-                if (row.destructive && button.choice == dialog_choice::CANCEL) {
+                if ((row.destructive || mWarning) && button.choice == dialog_choice::CANCEL) {
                     // ImGui gives an opening popup's keyboard focus to its first item, which is the destructive button:
                     // the Enter that opened the dialog, pressed twice, would have pressed that too.
                     ImGui::SetItemDefaultFocus();
@@ -2159,11 +2188,256 @@ namespace conjure::editor::kit {
         // above, and any other item ImGui's activation pressed, or a field that started or goes on editing, is the
         // active item now. A field whose edit Enter ended has let go of it, so typing and Enter confirms. A destructive
         // default is never Enter's: an Enter meant to dismiss the dialog must not destroy what it asks about.
-        const bool hasDefault = !row.confirm.empty() && row.confirmEnabled && !row.destructive;
+        const bool hasDefault = !row.confirm.empty() && row.confirmEnabled && !row.destructive && !mWarning;
         if (enter_pressed() && context.ActiveId == 0 && hasDefault) {
             return dialog_choice::CONFIRM;
         }
         return dialog_choice::NONE;
+    }
+
+    namespace {
+        // Draw through the kit's typography, including its fallback fonts. Only the heading is
+        // larger than the normal semibold face and its line wraps at that same magnification.
+        void prompt_text(
+          painter paint,
+          type_role role,
+          math::vec2 origin,
+          colour_token ink,
+          std::string_view text,
+          f32 scale
+        ) {
+            ImDrawList *list = paint.draw_list();
+            const int first = list->VtxBuffer.Size;
+            paint.text(role, origin, ink, text);
+            if (scale != 1.0f) {
+                for (int i = first; i < list->VtxBuffer.Size; ++i) {
+                    ImVec2 &at = list->VtxBuffer[i].pos;
+                    at.x = origin.x + (at.x - origin.x) * scale;
+                    at.y = origin.y + (at.y - origin.y) * scale;
+                }
+            }
+        }
+
+        void prompt_line(
+          kit_context &kit,
+          std::string_view key,
+          std::string_view text,
+          type_role role,
+          std::string_view folder,
+          prompt_sign sign,
+          bool supporting = false
+        ) {
+            const token_set &tokens = kit.tokens();
+            const text_metrics &metrics = kit.metrics();
+            const bool heading = role == type_role::HEADING;
+            const f32 scale = heading ? 1.25f : 1.0f;
+            const f32 height = popup_px(heading ? 20.0f : supporting ? 17.0f : 19.0f, tokens);
+            const f32 icon = popup_px(heading ? 17.0f : 14.0f, tokens);
+            const f32 pad = popup_px(4.0f, tokens);
+            const f32 indent = sign == prompt_sign::NONE ? 0.0f : popup_px(28.0f, tokens);
+            const f32 width = std::max(1.0f, available_width() - indent);
+            const usize pos = folder.empty() ? std::string_view::npos : text.rfind(folder);
+            const f32 reserve = pos == std::string_view::npos ? 0.0f : icon + 3.0f * pad;
+            const f32 wrap = std::max(1.0f, (width - reserve) / scale);
+            usize count = 0;
+            detail::for_each_wrapped_line(text, wrap, metrics, role, [&](std::string_view) { ++count; });
+            const math::vec2 size(width + indent, height * static_cast<f32>(count));
+            widget_scope scope(key, size, detail::frame_options(supporting ? widget_kind::LABEL : widget_kind::DIALOG));
+            const colour_token ink = supporting ? colour_token::BODY_TEXT : colour_token::STRONG;
+            scope.describe(colour_token::CLEAR, colour_token::CLEAR, ink, role);
+            kit.record().append_text(scope.record_index(), text);
+            if (!scope.visible() || scope.paint().draw_list() == nullptr) {
+                return;
+            }
+            const painter paint(*scope.paint().draw_list(), kit);
+            math::vec2 at = scope.bounds().min;
+            if (!supporting && sign != prompt_sign::NONE) {
+                const auto colour = sign == prompt_sign::WARNING ? colour_token::WARNING : colour_token::ERR;
+                paint.icon("asset.problem", at, popup_px(18.0f, tokens), colour);
+            }
+            at.x += indent;
+            detail::for_each_wrapped_line(text, wrap, metrics, role, [&](std::string_view line) {
+                const usize offset = static_cast<usize>(line.data() - text.data());
+                if (pos >= offset && pos < offset + line.size()) {
+                    const auto prefix = line.substr(0, pos - offset);
+                    const auto name = line.substr(prefix.size(), folder.size());
+                    prompt_text(paint, role, at, ink, prefix, scale);
+                    math::vec2 part(at.x + metrics.measure(role, prefix).x * scale + pad, at.y);
+                    paint.icon("asset.folder", part, icon, colour_token::STRONG);
+                    part.x += icon + pad;
+                    prompt_text(paint, role, part, colour_token::STRONG, name, scale);
+                    const f32 end = part.x + metrics.measure(role, name).x * scale;
+                    const f32 base = part.y + height;
+                    paint.line({part.x, base}, {end, base}, colour_token::STRONG);
+                    const auto suffix = line.substr(prefix.size() + name.size());
+                    prompt_text(paint, role, {end + pad, at.y}, ink, suffix, scale);
+                } else {
+                    prompt_text(paint, role, at, ink, line, scale);
+                }
+                at.y += height;
+            });
+        }
+
+        void prompt_gap(f32 gap, const token_set &tokens) {
+            const f32 diff = popup_px(gap, tokens) - ImGui::GetStyle().ItemSpacing.y;
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + diff);
+        }
+    }
+
+    void modal_dialog::headline(
+      std::string_view text,
+      std::string_view line,
+      prompt_sign sign,
+      std::string_view folder
+    ) {
+        mWarning = sign == prompt_sign::WARNING;
+        prompt_line(*mKit, mPromptKey, text, type_role::HEADING, folder, sign);
+        if (!line.empty()) {
+            prompt_gap(3.0f, mKit->tokens());
+            prompt_line(*mKit, {}, line, type_role::BODY, folder, sign, true);
+        }
+    }
+
+    void modal_dialog::message(std::string_view text) {
+        prompt_line(*mKit, mPromptKey, text, type_role::TITLE, {}, prompt_sign::NONE);
+    }
+
+    void modal_dialog::facts(std::initializer_list<prompt_fact> values) {
+        const auto &metrics = mKit->metrics();
+        const auto &tokens = mKit->tokens();
+        const f32 gap = popup_px(28.0f, tokens);
+        const f32 pad = popup_px(8.0f, tokens);
+        const f32 row = popup_px(16.0f, tokens);
+        const f32 width = std::max(1.0f, available_width());
+        const f32 room = std::max(1.0f, width - 2 * pad);
+        const f32 folder = popup_px(18.0f, tokens);
+        const auto role = [](const prompt_fact &fact) {
+            return fact.label.empty() ? type_role::MONO : type_role::BODY;
+        };
+        const auto offset = [&](const prompt_fact &fact) {
+            return fact.label.empty() ? 0.0f : metrics.measure(type_role::BODY, fact.label).x + pad;
+        };
+        const auto span = [&](const prompt_fact &fact) {
+            return offset(fact) + (fact.folder ? folder : 0.0f) + metrics.measure(role(fact), fact.value).x;
+        };
+        f32 total = 0.0f;
+        for (const auto &fact : values) {
+            total += (total == 0.0f ? 0.0f : gap) + span(fact);
+        }
+        const bool stack = total > room;
+        const auto lines = [&](auto each) {
+            for (const auto &fact : values) {
+                const f32 lead = offset(fact) + (fact.folder ? folder : 0.0f);
+                bool first = true;
+                const f32 space = std::max(1.0f, room - lead);
+                detail::for_each_wrapped_line(fact.value, space, metrics, role(fact), [&](std::string_view line) {
+                    each(fact, line, first);
+                    first = false;
+                });
+            }
+        };
+        usize count = 0;
+        lines([&](const prompt_fact &, std::string_view, bool) { ++count; });
+        const f32 height = 2 * pad + row * (stack ? static_cast<f32>(count) : 1.0f);
+        widget_scope frame("facts", math::vec2(width, height), detail::frame_options(widget_kind::CONTAINER));
+        frame.describe(colour_token::SUNKEN, colour_token::CLEAR, colour_token::STRONG, type_role::BODY);
+        if (!frame.visible()) {
+            return;
+        }
+        const painter paint = frame.paint();
+        const rect area = frame.bounds();
+        paint.fill(area, colour_token::SUNKEN, popup_px(5.0f, tokens));
+        f32 x = area.min.x + (width - total) * 0.5f;
+        f32 y = area.min.y + pad;
+        lines([&](const prompt_fact &fact, std::string_view line, bool first) {
+            const f32 text = metrics.measure(role(fact), line).x;
+            if (stack) {
+                const f32 lead = first ? offset(fact) + (fact.folder ? folder : 0.0f) : 0.0f;
+                x = area.min.x + (width - lead - text) * 0.5f;
+            }
+            if (first && !fact.label.empty()) {
+                paint.text(type_role::BODY, {x, y}, colour_token::MUTED, fact.label);
+                x += offset(fact);
+            }
+            if (first && fact.folder) {
+                paint.icon("asset.folder", {x, y}, popup_px(14.0f, tokens), colour_token::STRONG);
+                x += folder;
+            }
+            paint.text(role(fact), {x, y}, colour_token::STRONG, line);
+            x += text + gap;
+            if (stack) {
+                y += row;
+            }
+        });
+    }
+
+    void modal_dialog::form_row(std::string_view name) {
+        const token_set &tokens = mKit->tokens();
+        if (mForm) {
+            prompt_gap(5.0f, tokens);
+        }
+        mForm = true;
+        const math::vec2 size(popup_px(90.0f, tokens), tokens.px(metric::CONTROL_HEIGHT));
+        label({.text = name, .colour = colour_token::MUTED}, rect::at(layout_cursor(), size));
+        ImGui::SameLine(0.0f, popup_px(14.0f, tokens));
+    }
+
+    void modal_dialog::choice(std::string_view key, std::string_view text, bool &checked, std::string_view help) {
+        if (mChoice) {
+            return;
+        }
+        mChoice = true;
+        const checkbox_props props = {.label = text, .checked = checked};
+        const auto size = measure(props, mKit->metrics(), mKit->tokens());
+        math::vec2 origin = layout_cursor();
+        origin.x += std::max(0.0f, available_width() - size.x);
+        if (checkbox(key, props, rect::at(origin, size))) {
+            checked = !checked;
+        }
+        (void) tooltip(help);
+    }
+
+    void modal_dialog::files(std::string_view key, std::span<const std::string> names, std::string_view counted) {
+        if (names.empty()) {
+            return;
+        }
+        const auto &tokens = mKit->tokens();
+        if (!counted.empty()) {
+            ImGuiStorage &state = *ImGui::GetStateStorage();
+            const ImGuiID id = ImHashStr("expanded", 0, popup_id(key));
+            bool expanded = !mAppearing && state.GetBool(id);
+            const auto text = std::format("{} the {}", expanded ? "Hide" : "Show", counted);
+            if (button(key, {.label = text, .look = button_look::GHOST, .dropdown = true})) {
+                expanded = !expanded;
+            }
+            state.SetBool(id, expanded);
+            if (!expanded) {
+                return;
+            }
+            prompt_gap(5.0f, tokens);
+        }
+        const f32 rows = static_cast<f32>(std::min<usize>(names.size(), 5));
+        const math::vec2 size(available_width(), rows * tokens.px(metric::ROW));
+        const id_scope scope(key);
+        tree_view list("files", {.rows = names.size(), .size = size});
+        while (list.step()) {
+            for (usize i = list.first(); i < list.last(); ++i) {
+                list.row(i, {.name = names[i], .drops = tree_drop_flags::NONE, .draggable = false});
+            }
+        }
+    }
+
+    void modal_dialog::progress(usize done, usize total) {
+        progress_props props = {};
+        if (total != 0) {
+            props.fraction = static_cast<f32>(done) / static_cast<f32>(total);
+        }
+        const math::vec2 size(available_width(), popup_px(6.0f, mKit->tokens()));
+        kit::progress(props, rect::at(layout_cursor(), size));
+        if (total != 0) {
+            prompt_gap(5.0f, mKit->tokens());
+            label({.text = std::format("{} of {}", done, total), .colour = colour_token::MUTED});
+        }
     }
 
     void modal_dialog::close() {

@@ -347,11 +347,11 @@ namespace conjure::editor::ui {
             if (kit::button("dialog_open", opener, at_left(cell, measured(opener)))) {
                 kit::open_popup("dialog");
             }
-            kit::modal_dialog dialog("dialog", {.title = "Unsaved changes"});
+            kit::modal_dialog dialog("dialog");
             if (!dialog.open()) {
                 return;
             }
-            kit::label({"Save the changes to the scene?"});
+            dialog.message("Save your changes to grid_sweeper?");
             const kit::dialog_buttons buttons = {.confirm = "Save", .alternative = "Discard", .cancel = "Cancel"};
             if (dialog.buttons(buttons) != kit::dialog_choice::NONE) {
                 dialog.close();
@@ -676,7 +676,7 @@ namespace conjure::editor::ui {
     void widget_gallery_panel::draw_buttons() {
         using kit::button_look;
         using kit::control_height;
-        const std::array<button_sample, 10> samples = {{
+        const std::array<button_sample, 11> samples = {{
             {"framed", "Framed", {.label = "Pivot", .detail = "Local"}},
             {"icon", "Icon, mono detail", {.label = "Snap", .icon = "snap.grid", .detail = "0.5", .monoDetail = true}},
             {"chevron", "Chevron", {.label = "Layout", .detail = "Default", .dropdown = true}},
@@ -703,6 +703,7 @@ namespace conjure::editor::ui {
               .iconSize = kit::metric::PIN_ICON,
               .open = true,
             }},
+            {"delete", "Destructive", {.label = "Permanently Delete", .emphasis = kit::tone::ERR}},
             {"play", "Play tone", {.label = "Playing", .emphasis = kit::tone::PLAY}},
         }};
         const gallery_section section(section_of("buttons"), hint_of("buttons"), STATES);

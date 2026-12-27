@@ -8,6 +8,7 @@
 #include "conjure/core/math.h"
 #include "conjure/core/types.h"
 
+#include <initializer_list>
 #include <optional>
 #include <span>
 #include <string>
@@ -665,6 +666,24 @@ namespace conjure::editor::kit {
     // Modal dialogs
 
     /// <summary>
+    /// A prompt marks an irreversible action or unsafe code with a warning and a failure with a red sign.
+    /// </summary>
+    enum class prompt_sign : u8 {
+        NONE = 0,
+        WARNING,
+        FAILURE
+    };
+
+    /// <summary>
+    /// A fact in a prompt. A path or name on its own has no label.
+    /// </summary>
+    struct prompt_fact {
+        std::string_view label = {};
+        std::string_view value = {};
+        bool folder = false;
+    };
+
+    /// <summary>
     /// A dialog's title and least width.
     /// </summary>
     struct dialog_props {
@@ -672,6 +691,7 @@ namespace conjure::editor::kit {
         f32 minWidth = DIALOG_MIN_WIDTH;        // at 100 %
         std::string_view note = {};             // one quiet line under the body, BODY in MUTED. buttons() draws it, so
                                                 // its text has to live until then
+        bool prompt = false;                    // headline in the body instead of a title bar
     };
 
     /// <summary>
@@ -686,6 +706,7 @@ namespace conjure::editor::kit {
         bool destructive = false;               // the default button destroys something ("Close and delete"): only
                                                 // its press confirms, Enter does nothing (Escape still cancels), and
                                                 // the keyboard starts on Cancel
+        bool alternativeLeft = false;           // another way out, such as changing the limit
     };
 
     /// <summary>
@@ -734,9 +755,19 @@ namespace conjure::editor::kit {
             bool mOpen = false;
             bool mAppearing = false;
             bool mTopmostBefore = true;     // nothing was open above it when the last frame ended
+            bool mPrompt = false;
+            bool mWarning = false;
+            bool mForm = false;
+            bool mChoice = false;
+            std::string mPromptKey = {};
             std::string_view mNote = {};    // dialog_props::note, which buttons() draws
 
         public:
+            /// <summary>
+            /// Opens a prompt without a title bar, ready for headline() or message().
+            /// </summary>
+            explicit modal_dialog(std::string_view key);
+
             /// <summary>
             /// Begins the dialog of this key when it is open, with its title row.
             /// </summary>
@@ -780,6 +811,46 @@ namespace conjure::editor::kit {
             /// The dialog stays open: the caller closes it once it acted on the choice.
             /// </summary>
             [[nodiscard]] dialog_choice buttons(const dialog_buttons &row);
+
+            /// <summary>
+            /// The action and optional consequence. A folder named in either sentence is marked inline.
+            /// </summary>
+            void headline(
+              std::string_view text,
+              std::string_view line = {},
+              prompt_sign sign = prompt_sign::NONE,
+              std::string_view folder = {}
+            );
+
+            /// <summary>
+            /// A plain question or message without a headline.
+            /// </summary>
+            void message(std::string_view text);
+
+            /// <summary>
+            /// Centred values in a sunken strip. Long facts wrap to keep the whole value visible.
+            /// </summary>
+            void facts(std::initializer_list<prompt_fact> values);
+
+            /// <summary>
+            /// A labelled row. The next field takes the rest of the line.
+            /// </summary>
+            void form_row(std::string_view label);
+
+            /// <summary>
+            /// The one optional check above the buttons. Its explanation appears on hover.
+            /// </summary>
+            void choice(std::string_view key, std::string_view label, bool &checked, std::string_view help);
+
+            /// <summary>
+            /// A scrolling list. Pass the counted noun ("3 Files") for a disclosure, or leave it open.
+            /// </summary>
+            void files(std::string_view key, std::span<const std::string> names, std::string_view counted = {});
+
+            /// <summary>
+            /// A moving bar, or a measured fraction and its count when total is known.
+            /// </summary>
+            void progress(usize done = 0, usize total = 0);
 
             /// <summary>
             /// Closes the dialog (from inside its scope); the focus goes back to the window that had it.
