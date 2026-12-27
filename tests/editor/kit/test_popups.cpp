@@ -1486,6 +1486,57 @@ TEST_SUITE("editor/kit/popups") {
         CHECK_FALSE(wasOpen);
     }
 
+    TEST_CASE("popup_menu - a growing group stays on its opening side and scrolls to keyboard choices") {
+        kit_test::kit_test_frame frame(math::vec2(800.0f, 420.0f));
+        enable_keyboard();
+        const rect anchor = rect::at(math::vec2(100.0f, 270.0f), math::vec2(120.0f, 26.0f));
+        bool expanded = false;
+        int chosen = -1;
+        const std::function<void()> body = [&] {
+            if (button("add", {.label = "Add"}, anchor)) {
+                open_popup("groups");
+            }
+            const popup_menu menu("groups", {.anchor = anchor, .keepSide = true});
+            if (!menu.open()) {
+                return;
+            }
+            if (menu_item("group", {.label = "Group", .expanded = expanded})) {
+                expanded = !expanded;
+            }
+            if (expanded) {
+                for (int index = 0; index < 9; ++index) {
+                    const std::string name = std::to_string(index);
+                    if (menu_item(name, {.label = name, .nested = true})) {
+                        chosen = index;
+                    }
+                }
+            }
+        };
+        frames(frame, body, 2);
+        click(frame, anchor.centre(), body);
+        frames(frame, body, 3);
+        const auto &window = CONJURE_REQUIRE_NOT_NULL(popup_window(kit_id("groups")));
+        REQUIRE(window.Pos.y == anchor.max.y);
+        const auto at = CONJURE_REQUIRE_NOT_NULL(find(frame, "group")).bounds.centre();
+        click(frame, at, body);
+        frames(frame, body, 4);
+        REQUIRE(expanded);
+        CHECK(window.Pos.y == anchor.max.y);
+        CHECK(window.Pos.y + window.Size.y <= 420.0f);
+        CHECK(window.ScrollbarY);
+        CHECK(window.ScrollMax.y > 0.0f);
+        click(frame, at, body);
+        REQUIRE_FALSE(expanded);
+        press(frame, ImGuiKey_RightArrow, body);
+        REQUIRE(expanded);
+        for (int index = 0; index < 9; ++index) {
+            press(frame, ImGuiKey_DownArrow, body);
+        }
+        CHECK(window.Scroll.y > 0.0f);
+        press(frame, ImGuiKey_Enter, body);
+        CHECK(chosen == 8);
+    }
+
     TEST_CASE("popup_menu - above its anchor where there is no room below, and nothing for an empty key") {
         kit_test::kit_test_frame frame(math::vec2(800.0f, 300.0f));
         const rect anchor = rect::at(math::vec2(100.0f, 270.0f), math::vec2(120.0f, 26.0f));

@@ -5698,6 +5698,44 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             (void) editor.ok("history.undo");
             CHECK_FALSE(has_component(editor, guid, SPRITE));
         }
+        SUBCASE("title prefixes beat substrings, which beat matching groups") {
+            constexpr std::string_view RENDER = "conjure.renderer.render_settings";
+            constexpr std::string_view MESH = "conjure.renderer.mesh_renderer";
+            constexpr std::string_view CAMERA = "conjure.renderer.camera";
+            kit_test::type_text("rENder");
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            const auto &filter = CONJURE_REQUIRE_NOT_NULL(record().find("##filter"));
+            scope.set_mouse(filter.bounds.centre(), false);
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            const auto &first = CONJURE_REQUIRE_NOT_NULL(menu_item(RENDER));
+            const auto &second = CONJURE_REQUIRE_NOT_NULL(menu_item(MESH));
+            const auto &third = CONJURE_REQUIRE_NOT_NULL(menu_item(CAMERA));
+            CHECK(first.bounds.min.y < second.bounds.min.y);
+            CHECK(second.bounds.min.y < third.bounds.min.y);
+            CHECK(first.fill != kit::colour_token::CLEAR);
+            key(ImGuiKey_Enter);
+            CHECK(has_component(editor, guid, RENDER));
+            CHECK_FALSE(has_component(editor, guid, CAMERA));
+        }
+        SUBCASE("Enter takes the highlighted result under the pointer") {
+            constexpr std::string_view RENDER = "conjure.renderer.render_settings";
+            constexpr std::string_view MESH = "conjure.renderer.mesh_renderer";
+            kit_test::type_text("render");
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            scope.set_mouse(CONJURE_REQUIRE_NOT_NULL(menu_item(MESH)).bounds.centre(), false);
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(menu_item(MESH)).has(kit::item_state_flags::HOVERED));
+            CHECK(CONJURE_REQUIRE_NOT_NULL(menu_item(RENDER)).fill == kit::colour_token::CLEAR);
+            key(ImGuiKey_Enter);
+            CHECK(has_component(editor, guid, MESH));
+            CHECK_FALSE(has_component(editor, guid, RENDER));
+            (void) editor.ok("history.undo");
+            CHECK_FALSE(has_component(editor, guid, MESH));
+        }
         SUBCASE("Entity offers Tag and Layer without a second Transform") {
             click_menu_item(editor, panel, scope, "Entity");
             const auto &tag = CONJURE_REQUIRE_NOT_NULL(menu_item("conjure.scene.tag"));

@@ -899,6 +899,7 @@ namespace conjure::editor::ui {
             std::string_view group = {};
             std::string title = {};
             bool shared = false;
+            i32 rank = 0;
         };
 
         /// <summary>Keep search by section title and module even when a group uses shorter names.</summary>
@@ -926,11 +927,18 @@ namespace conjure::editor::ui {
                 }
                 // An exact module name still finds its types, including Physics finding the Collider group.
                 const auto module = display::component_name(registered.substr(0, registered.rfind('.')));
-                if (filter.empty() || core::str::icontains_unicode(title, filter) ||
-                    core::str::icontains_unicode(group, filter) || core::str::icontains_unicode(full, filter) ||
-                    core::str::iequals(module, filter)) {
-                    rows.push_back({registered, group, title});
+                i32 rank = 0;
+                if (!filter.empty() && !core::str::istarts_with(title, filter)) {
+                    if (core::str::icontains_unicode(title, filter)) {
+                        rank = 1;
+                    } else if (core::str::icontains_unicode(group, filter) ||
+                               core::str::icontains_unicode(full, filter) || core::str::iequals(module, filter)) {
+                        rank = 2;
+                    } else {
+                        continue;
+                    }
                 }
+                rows.push_back({registered, group, title, false, rank});
             }
             for (auto &row : rows) {
                 row.shared = counts[row.title] > 1;
@@ -939,7 +947,7 @@ namespace conjure::editor::ui {
                 if (filter.empty() && a.group != b.group) {
                     return a.group < b.group;
                 }
-                return std::tie(a.title, a.registered) < std::tie(b.title, b.registered);
+                return std::tie(a.rank, a.title, a.registered) < std::tie(b.rank, b.title, b.registered);
             });
             return rows;
         }
@@ -2662,7 +2670,9 @@ namespace conjure::editor::ui {
         }
         (void) kit::tooltip("Add a component to the entity");
 
-        const kit::popup_menu menu(ADD_COMPONENT_MENU_KEY, {.anchor = button, .openerWidth = false});
+        const kit::popup_menu menu(
+          ADD_COMPONENT_MENU_KEY, {.anchor = button, .openerWidth = false, .keepSide = true}
+        );
         if (!menu.open()) {
             return;
         }
@@ -2685,6 +2695,7 @@ namespace conjure::editor::ui {
             return;
         }
         const bool searching = !mAddComponentFilter.empty();
+        const component_choice *suggestion = searching ? &rows[kit::menu_search_index(rows.size())] : nullptr;
         std::string_view group = {};
         bool expanded = false;
         for (const auto &row : rows) {
@@ -2713,12 +2724,11 @@ namespace conjure::editor::ui {
                 }
                 detail += row.registered;
             }
-            const bool first = searching && &row == &rows.front();
             const kit::menu_item_props choice = {
-              .label = row.title, .detail = detail, .nested = !searching, .suggested = first,
+              .label = row.title, .detail = detail, .nested = !searching, .suggested = &row == suggestion,
             };
             const bool picked = kit::menu_item(row.registered, choice);
-            if (picked || (first && edit.submitted)) {
+            if (picked || (choice.suggested && edit.submitted)) {
                 if (!picked) {
                     kit::close_current_popup();
                 }

@@ -352,7 +352,7 @@ namespace conjure::editor::kit {
         bool enabled = true;                    // false: drawn disabled, never pressed (inside a disabled_scope too)
         std::optional<bool> expanded = {};       // group heading with a leading chevron, toggled in place
         bool nested = false;                    // indent a child under an expanded heading
-        bool suggested = false;                 // first match accepted by Enter from a search field
+        bool suggested = false;                 // match accepted by Enter from a search field
     };
 
     /// <summary>
@@ -376,6 +376,12 @@ namespace conjure::editor::kit {
     /// shortcut shows in a build without asserts). Returns whether it was pressed this frame.
     /// </summary>
     [[nodiscard]] CONJURE_API bool menu_item(std::string_view key, const menu_item_props &props);
+
+    /// <summary>
+    /// Call just before 'count' consecutive results in a popup menu. Returns the index to highlight and accept from
+    /// the search field: the visible row under the pointer, or zero for the best match when no row has the pointer.
+    /// </summary>
+    [[nodiscard]] CONJURE_API usize menu_search_index(usize count);
 
     /// <summary>
     /// A separator between groups of a menu's items (widget_kind::SEPARATOR): a POPUP_LINE line across the rows'
@@ -440,6 +446,7 @@ namespace conjure::editor::kit {
                                                        // sizes it by its contents alone (a swatch's colour picker,
                                                        // which a wide swatch would leave half empty)
         bool alignRight = false;                      // line up right edges below the opener where it fits
+        bool keepSide = false;                        // scroll on the opening side as groups expand or collapse
     };
 
     /// <summary>

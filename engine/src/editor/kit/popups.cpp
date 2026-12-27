@@ -487,7 +487,13 @@ namespace conjure::editor::kit {
         /// Begins a popup of menu items (a popup menu, a context menu): the menu surface, POPUP_PADDING around its
         /// packed rows, which share the icon and mark columns their menu's rows had the frame before, as a menu's do.
         /// </summary>
-        [[nodiscard]] bool begin_menu_popup(kit_context &kit, ImGuiID id, f32 minWidth, layout_host *&savedHost) {
+        [[nodiscard]] bool begin_menu_popup(
+          kit_context &kit,
+          ImGuiID id,
+          f32 minWidth,
+          layout_host *&savedHost,
+          f32 maxHeight = FLT_MAX
+        ) {
             const token_set &tokens = kit.tokens();
             const f32 padding = popup_px(POPUP_PADDING, tokens);
             const math::vec2 inset(padding, padding);
@@ -495,7 +501,7 @@ namespace conjure::editor::kit {
             // At least 'minWidth' (its opener's) and at most MENU_MAX_WIDTH, or the opener's width where that is wider.
             const f32 least = std::max(0.0f, minWidth);
             const f32 most = std::max(least, popup_px(MENU_MAX_WIDTH, tokens));
-            ImGui::SetNextWindowSizeConstraints(ImVec2(least, 0.0f), ImVec2(most, FLT_MAX));
+            ImGui::SetNextWindowSizeConstraints(ImVec2(least, 0.0f), ImVec2(most, maxHeight));
             if (!begin_popup_window(kit, id, POPUP_MENU_FLAGS, inset, packed, colour_token::POPUP, 0.0f, savedHost)) {
                 return false;
             }
@@ -565,6 +571,36 @@ namespace conjure::editor::kit {
             }
             const int level = context.BeginPopupStack.Size;
             return level >= context.OpenPopupStack.Size || context.OpenPopupStack[level].Window != window;
+        }
+
+        /// <summary>
+        /// A menu with expanding groups measures its closed height once, on the hidden opening frame. Prefer below
+        /// when that fits. Keep the chosen edge of the button and let excess rows scroll instead of flipping sides.
+        /// </summary>
+        [[nodiscard]] f32 place_growing_menu(ImGuiID id, const rect &anchor, bool alignRight) {
+            ImGuiStorage &state = popups_require_window()->StateStorage;
+            const ImGuiID sideKey = ImHashStr("kit.menu.side", 0, id);
+            if (popup_appearing(id)) {
+                state.SetInt(sideKey, ImGuiDir_None);
+                ImGui::SetNextWindowPos(ImVec2(anchor.min.x, anchor.max.y));
+                return FLT_MAX;
+            }
+            ImGuiWindow *window = ImGui::FindWindowByName(popup_window_name(id).data());
+            const ImRect outer = ImGui::GetPopupAllowedExtentRect(window);
+            const ImVec2 size = ImGui::CalcWindowNextAutoFitSize(window);
+            const f32 below = outer.Max.y - anchor.max.y;
+            const f32 above = anchor.min.y - outer.Min.y;
+            int side = state.GetInt(sideKey, ImGuiDir_None);
+            if (side == ImGuiDir_None) {
+                side = size.y <= below || below >= above ? ImGuiDir_Down : ImGuiDir_Up;
+                state.SetInt(sideKey, side);
+            }
+            const bool down = side == ImGuiDir_Down;
+            const f32 x = alignRight ? anchor.max.x - size.x : anchor.min.x;
+            const f32 left = std::clamp(x, outer.Min.x, std::max(outer.Min.x, outer.Max.x - size.x));
+            const ImVec2 position(left, down ? anchor.max.y : anchor.min.y);
+            ImGui::SetNextWindowPos(position, ImGuiCond_Always, ImVec2(0.0f, down ? 0.0f : 1.0f));
+            return std::max(1.0f, down ? below : above);
         }
 
         /*-------------------------------------------------------------------*/
@@ -1292,6 +1328,22 @@ namespace conjure::editor::kit {
         return math::vec2(menu_row_width(label, shortcut, columns, tokens), tokens.px(metric::CONTROL_TINY));
     }
 
+    usize menu_search_index(usize count) {
+        const ImGuiContext &context = *ImGui::GetCurrentContext();
+        if (count < 2 || context.HoveredWindow != context.CurrentWindow || context.NavHighlightItemUnderNav) {
+            return 0;
+        }
+        // The suggestion must be known before the first row paints. Popup menus pack their rows without gaps.
+        const f32 height = require_kit().tokens().px(metric::CONTROL_TINY);
+        const rect rows = row_rect(0.0f, height * static_cast<f32>(count));
+        const ImRect bounds = to_imrect(rows);
+        if (height <= 0.0f || !ImGui::IsMouseHoveringRect(bounds.Min, bounds.Max)) {
+            return 0;
+        }
+        const f32 offset = std::max(0.0f, context.IO.MousePos.y - rows.min.y);
+        return std::min(count - 1, static_cast<usize>(offset / height));
+    }
+
     bool menu_item(std::string_view key, const menu_item_props &props) {
         kit_context &kit = require_kit();
         ImGuiContext &context = *ImGui::GetCurrentContext();
@@ -1337,7 +1389,7 @@ namespace conjure::editor::kit {
                 content.mark = props.checked ? row_mark::CHECK : row_mark::NONE;
                 content.expanded = props.expanded;
                 content.nested = props.nested;
-                const bool suggested = props.suggested && context.ActiveId != 0 && context.HoveredIdPreviousFrame == 0;
+                const bool suggested = props.suggested && context.ActiveId != 0;
                 paint_menu_row(row, content, columns, suggested);
                 pressed = row.pressed();
                 if (heading && !row.disabled() && context.NavWindow == window && context.NavId == row.id() &&
@@ -1442,8 +1494,13 @@ namespace conjure::editor::kit {
             return;
         }
         const rect anchor = props.anchor.value_or(last_item_rect());
-        place_below(id, anchor, std::nullopt, props.alignRight);
-        mOpen = begin_menu_popup(*mKit, id, props.openerWidth ? anchor.width() : 0.0f, mHost);
+        f32 maxHeight = FLT_MAX;
+        if (props.keepSide) {
+            maxHeight = place_growing_menu(id, anchor, props.alignRight);
+        } else {
+            place_below(id, anchor, std::nullopt, props.alignRight);
+        }
+        mOpen = begin_menu_popup(*mKit, id, props.openerWidth ? anchor.width() : 0.0f, mHost, maxHeight);
     }
 
     popup_menu::~popup_menu() {
