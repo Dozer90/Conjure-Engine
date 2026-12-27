@@ -1394,7 +1394,8 @@ namespace conjure::editor {
         if (!isOwnBuild) {
             CONJURE_LOG_INFO(
               LOG_EDITOR,
-              "project.json names {} for its scripts. The editor runs the scripts in {}/ and doesn't load that file.",
+              "{} names {} for its scripts. The editor runs the scripts in {}/ and doesn't load that file.",
+              mContext->project()->file_name(),
               utf8(named),
               mAssetsFolder
             );

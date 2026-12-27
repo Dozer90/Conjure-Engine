@@ -1,5 +1,6 @@
 #include "conjure/editor/ui/editor_workspace.h"
 
+#include "editor/core/project_rename.h"
 #include "editor/core/script_build.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
@@ -34,6 +35,7 @@
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
 #include "conjure/engine/engine_version.h"
+#include "conjure/engine/engine_error.h"
 #include "conjure/engine/project.h"
 #include "conjure/scene/scene.h"
 
@@ -482,6 +484,10 @@ namespace conjure::editor::ui {
         if (!context.play().is_editing()) {
             return core::make_error(core::error_code::INVALID_STATE, "Stop playing before you open another project.");
         }
+        CONJURE_TRY_ASSIGN(const auto rename, project_rename::inspect(resolved.value()));
+        if (rename) {
+            return context.offer_project_rename(rename);
+        }
         // A project nobody answered for is asked about first (D27), where the window can ask: Trust and open then
         // goes through the unsaved-changes prompt (answer_trust_prompt), so each question is asked once.
         const project_trust *trust = context.trust();
@@ -800,6 +806,12 @@ namespace conjure::editor::ui {
     core::result<void> editor_workspace::perform(editor_context &context, const pending_action &action) {
         switch (action.kind) {
             case pending_kind::OPEN_PROJECT:
+                if (action.rename) {
+                    if (context.host() == nullptr) {
+                        return core::make_error(core::error_code::INVALID_STATE, "The editor cannot switch projects.");
+                    }
+                    return context.host()->request_project_rename(action.rename);
+                }
                 return project_flow::open_project(context, support::path_from_utf8(action.path));
             case pending_kind::CREATE_PROJECT:
                 return project_flow::create_project(
@@ -995,6 +1007,7 @@ namespace conjure::editor::ui {
         const bool anyItem = any_enabled({canSwitch, canReopen, canOpenScene, canSaveScene, hasProject, true});
         const kit::menu menu("File", {.label = "File", .enabled = anyItem});
         if (!menu.open()) {
+            mRecentPaths.clear();
             return;
         }
         if (item("New project...", {}, canSwitch)) {
@@ -1005,24 +1018,37 @@ namespace conjure::editor::ui {
         }
         const kit::menu_props recentProps = {.label = "Recent projects", .enabled = canReopen};
         if (const kit::menu projects("Recent projects", recentProps); projects.open()) {
+            if (mRecentPaths.size() != recent.size()) {
+                mRecentPaths.clear();
+                for (const auto &project : recent) {
+                    const auto file = engine::project::locate(project.root);
+                    mRecentPaths.push_back(support::utf8_from_path(file.has_value() ? file.value() : project.root));
+                }
+            }
             for (usize index = 0; index < recent.size(); ++index) {
                 const std::string root = support::utf8_from_path(recent[index].root);
                 const std::string &name = recent[index].name.empty() ? root : recent[index].name;
                 // Under its index, with the folder as its detail: two projects may share a name.
                 const kit::id_scope entry(static_cast<u64>(index));
-                if (recent_project_item(name, root)) {
-                    const core::result<void> opened = request_open_project(context, root);
-                    if (!opened.has_value()) {
+                if (recent_project_item(name, mRecentPaths[index])) {
+                    // Always resolve again on selection. A file may have moved while the menu was open.
+                    const auto opened = request_open_project(context, root);
+                    if (!opened.has_value() && opened.get_error().is(engine::engine_error::PROJECT_INVALID)) {
+                        open_dialog(context, dialog_kind::OPEN_PROJECT);
+                        mDialogField = root;
+                        mDialogProblem = support::error_text(opened.get_error());
+                    } else if (!opened.has_value()) {
                         show_message(opened.get_error().message());
-                        std::error_code error = {};
-                        if (!std::filesystem::exists(core::native_path(recent[index].root / "project.json"), error) &&
-                            !error) {
+                        const auto file = engine::project::locate(recent[index].root);
+                        if (!file.has_value() && file.get_error().generic_code() == core::error_code::NOT_FOUND) {
                             mMissingRecent = recent[index].root;
                             mMessage = name;
                         }
                     }
                 }
             }
+        } else {
+            mRecentPaths.clear();
         }
         kit::menu_separator();
         if (item("New scene", {}, canOpenScene)) {
@@ -1491,9 +1517,9 @@ namespace conjure::editor::ui {
         switch (kind) {
             case dialog_kind::OPEN_PROJECT: {
                 dialog.headline(text.title);
-                const std::string_view hint = "full path of the project folder";
                 system_path_field(
-                  dialog, FOLDER_FIELD, "Folder", mDialogField, hint, kit::path_kind::PICK_FOLDER, appearing
+                  dialog, FOLDER_FIELD, "Project File", mDialogField, "full path of the project file or its folder",
+                  kit::path_kind::OPEN_FILE, appearing, {.name = "Conjure Project", .extensions = "cnjr"}
                 );
                 support::problem_line(mDialogProblem);
                 const kit::dialog_choice choice = dialog.buttons({.confirm = "Open", .cancel = "Cancel"});

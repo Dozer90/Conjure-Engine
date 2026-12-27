@@ -194,7 +194,7 @@ TEST_SUITE("engine/project") {
         CHECK(loaded.description().name == "loaded");
         CHECK(loaded.root_directory() == std::filesystem::absolute(directory.path()).lexically_normal());
         CHECK(loaded.assets_directory() == loaded.root_directory() / "assets");
-        CHECK(loaded.file_path() == loaded.root_directory() / "project.json");
+        CHECK(loaded.file_path() == loaded.root_directory() / "project.cnjr");
     }
 
     TEST_CASE("regression - code sweep F190 project in a folder past MAX_PATH is saved, loaded and lists its modules "
@@ -222,6 +222,93 @@ TEST_SUITE("engine/project") {
         CHECK(entries[0].manifestPath == root / "module.json");
         CHECK(entries[1].manifestPath == root / "modules" / "alpha" / "module.json");
         CHECK(loaded.value().to_json().to_string().find('?') == std::string::npos);
+    }
+
+    TEST_CASE("project - a selected file keeps its name and root across edits, even with another project beside it") {
+        temp_directory directory("engine_project_file");
+        const std::string leaf = "Gäst Land.CNJR";
+        const auto file = directory.path() / std::filesystem::path(std::u8string(leaf.begin(), leaf.end()));
+        CONJURE_REQUIRE_OK(core::json::object({{"name", "Title"}}).write_file(file));
+        auto game = project::load(directory.path());
+        CONJURE_REQUIRE_OK(game);
+        CHECK(game.value().file_path() == file);
+        CHECK(game.value().root_directory() == directory.path());
+        CONJURE_REQUIRE_OK(directory.write_text("A.cnjr", R"({"name":"Other"})"));
+        const auto ambiguous = project::load(directory.path());
+        REQUIRE_FALSE(ambiguous.has_value());
+        CONJURE_CHECK_ERROR(ambiguous, engine_error::PROJECT_INVALID);
+        const auto &message = ambiguous.get_error().message();
+        CHECK(message.find("A.cnjr") < message.find(leaf));
+        CHECK(message.find(leaf) != std::string::npos);
+        auto chosen = project::load(file);
+        CONJURE_REQUIRE_OK(chosen);
+        auto edited = chosen.value().reparse(R"({"name":"Another Title"})");
+        CONJURE_REQUIRE_OK(edited);
+        const project copy = edited.value();
+        CONJURE_REQUIRE_OK(copy.save());
+        const auto reopened = project::load(file);
+        CONJURE_REQUIRE_OK(reopened);
+        CHECK(reopened.value().game_name() == "Another Title");
+        CHECK_FALSE(std::filesystem::exists(directory.path() / "Another Title.cnjr"));
+        CHECK_FALSE(std::filesystem::exists(directory.path() / "project.json"));
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(file, error));
+        CHECK_FALSE(copy.save().has_value());
+        CONJURE_CHECK_ERROR(project::load(file), engine_error::PROJECT_NOT_FOUND);
+        const auto other = project::load(directory.path());
+        CONJURE_REQUIRE_OK(other);
+        CHECK(other.value().game_name() == "Other");
+    }
+
+    TEST_CASE("project - a single source wins beside project.json and only opening warns once") {
+        log_capture logs = {};
+        temp_directory directory("engine_project_legacy");
+        CONJURE_REQUIRE_OK(directory.write_text("project.json", R"({"name":"Old"})"));
+        const auto legacy = project::load(directory.path());
+        REQUIRE_FALSE(legacy.has_value());
+        CONJURE_CHECK_ERROR(legacy, engine_error::PROJECT_INVALID);
+        CHECK(legacy.get_error().message().find("Old.cnjr") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(directory.path() / "Old.cnjr"));
+        CONJURE_REQUIRE_OK(directory.write_text("New.cnjr", R"({"name":"New"})"));
+        CONJURE_REQUIRE_OK(project::locate(directory.path()));
+        CONJURE_REQUIRE_OK(project::load(directory.path(), project_parse_warnings::QUIET));
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        const auto opened = project::load(directory.path());
+        CONJURE_REQUIRE_OK(opened);
+        CHECK(opened.value().game_name() == "New");
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.contains(core::log_level::WARN, "New.cnjr"));
+        CHECK(logs.contains(core::log_level::WARN, "project.json"));
+        CHECK(std::filesystem::is_regular_file(directory.path() / "project.json"));
+    }
+
+    TEST_CASE("project - discovery refuses bad files by name, without guessing a sibling") {
+        temp_directory directory("engine_project_discovery");
+        CONJURE_REQUIRE_OK(directory.write_text("Good.cnjr", R"({"name":"Working"})"));
+        SUBCASE("malformed") {
+            CONJURE_REQUIRE_OK(directory.write_text("Bad.cnjr", "{"));
+            const auto result = project::load(directory.path() / "Bad.cnjr");
+            REQUIRE_FALSE(result.has_value());
+            CONJURE_CHECK_ERROR(result, engine_error::PROJECT_PARSE_FAILED);
+            CHECK(result.get_error().message().find("Bad.cnjr") != std::string::npos);
+        }
+        SUBCASE("newer version") {
+            CONJURE_REQUIRE_OK(directory.write_text("Later.cnjr", R"({"schema_version":999,"name":"Later"})"));
+            const auto result = project::load(directory.path() / "Later.cnjr");
+            REQUIRE_FALSE(result.has_value());
+            CONJURE_CHECK_ERROR(result, engine_error::PROJECT_SCHEMA_TOO_NEW);
+            CHECK(result.get_error().message().find("Later.cnjr") != std::string::npos);
+        }
+        SUBCASE("missing explicit file") {
+            CONJURE_CHECK_ERROR(project::load(directory.path() / "Gone.cnjr"), engine_error::PROJECT_NOT_FOUND);
+        }
+    }
+
+    TEST_CASE("project_file_name - portable names keep their spaces and unsafe ones use the game stem") {
+        CHECK(project_file_name("Grid  Sweeper") == "Grid  Sweeper.cnjr");
+        CHECK(project_file_name("Cave: Escape") == "Cave Escape.cnjr");
+        CHECK(project_file_name("NUL") == "Game NUL.cnjr");
+        CHECK(project_file_name(std::string(300, 'a')) == std::string(120, 'a') + ".cnjr");
     }
 
     TEST_CASE("project - a missing file is PROJECT_NOT_FOUND") {

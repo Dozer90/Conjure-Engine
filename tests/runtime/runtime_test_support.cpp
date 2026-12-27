@@ -308,7 +308,7 @@ namespace runtime_test {
     }
 
     void write_tiny_project(const std::filesystem::path &projectDir, std::string_view name) {
-        write_file(projectDir / "project.json", project_text(START_SCENE, {}, name));
+        write_file(projectDir / "project.cnjr", project_text(START_SCENE, {}, name));
         write_file(projectDir / "assets" / "data" / "notes.bytes", "gold:10;potion:2");
         author_start_scene(projectDir / "assets");
     }
@@ -355,7 +355,7 @@ namespace runtime_test {
           R"("scripting": {{ "enabled": true, "assembly": "{}", "hot_reload": false }})",
           path_argument(gameAssembly)
         );
-        write_file(projectDir / "project.json", project_text(START_SCENE, scripting));
+        write_file(projectDir / "project.cnjr", project_text(START_SCENE, scripting));
 
         // The script runtime on the null host is the authoring tool: it owns the script_component serializer.
         // The null host knows no class of that name, so the entry is saved by its hash, which is what the real

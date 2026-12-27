@@ -1468,6 +1468,22 @@ TEST_SUITE("editor/editor_application") {
         (void) editor.ok("entity.get", core::json::object({{"entity", entity}}));
     }
 
+    TEST_CASE("editor_application - fallback reopens the exact previous file even with a second project beside it") {
+        editor_test::headless_editor editor = {};
+        editor.log().allow_errors();
+        const auto previous = editor.context().project()->file_path();
+        editor_test::write_file_with_folders(previous.parent_path() / "Another.cnjr", R"({"name":"Neighbour"})");
+        const auto broken = previous.parent_path() / "broken";
+        write_project(broken, "broken", R"("cooked": true, "cooked_root": "nowhere")");
+        editor.trust_project(broken);
+        CONJURE_REQUIRE_OK(editor.application().request_open_project(broken));
+        editor.pump(1);
+        CHECK(editor.log().contains(core::log_level::ERR, "failed"));
+        REQUIRE(editor.context().project() != nullptr);
+        CHECK(editor.context().project()->file_path() == previous);
+        CHECK_FALSE(editor.application().is_quit_requested());
+    }
+
     TEST_CASE("regression - code sweep F187 editor_application a failed project.open reopens the previous project "
               "only while it is trusted") {
         editor_test::headless_editor editor = {};
@@ -1682,11 +1698,11 @@ TEST_SUITE("editor/editor_application") {
         std::string reason = "";
         SUBCASE("a folder without project.json") {
             options.projectPath = directory.path() / "nowhere";
-            reason = "no project.json in";
+            reason = "cannot find";
         }
         SUBCASE("a project.json that does not parse") {
             options.projectPath = directory.path() / "broken";
-            CONJURE_REQUIRE_OK(directory.write_text("broken/project.json", "{ \"schema_version\": 1, "));
+            CONJURE_REQUIRE_OK(directory.write_text("broken/project.cnjr", "{ \"schema_version\": 1, "));
             reason = "could not be opened: ";
         }
         SUBCASE("project settings that do not validate even without an engine flag") {
@@ -1726,6 +1742,34 @@ TEST_SUITE("editor/editor_application") {
         CHECK(application.context().project()->description().name == "good");
         CHECK(application.startup_problem().empty());
         application.shutdown();
+    }
+
+    TEST_CASE("editor_application - unattended startup never renames or opens a legacy project") {
+        testing::temp_directory directory = {};
+        const auto root = directory.path() / "legacy";
+        const auto file = root / "project.json";
+        const std::string before = R"({"name":"Older Game"})";
+        editor_test::write_file_with_folders(file, before);
+        editor_options options = editor_test::scratch_editor_options(user_config_in(directory));
+        options.projectPath = root;
+        options.trustProject = true;
+        SUBCASE("headless") {}
+        SUBCASE("exec with an explicit file") {
+            options.execFile = directory.path() / "commands.json";
+            options.projectPath = file;
+        }
+        SUBCASE("export") {
+            options.exportDirectory = directory.path() / "out";
+        }
+        editor_application application = {};
+        const auto opened = application.initialise(options, {});
+        CONJURE_CHECK_ERROR(opened, engine::engine_error::PROJECT_INVALID);
+        REQUIRE_FALSE(opened.has_value());
+        CHECK(opened.get_error().message().find("Older Game.cnjr") != std::string::npos);
+        CHECK(editor_test::read_text_file(file) == before);
+        CHECK_FALSE(std::filesystem::exists(root / "Older Game.cnjr"));
+        CHECK_FALSE(std::filesystem::exists(root / ".conjure"));
+        CHECK_FALSE(std::filesystem::exists(directory.path() / "out"));
     }
 
     TEST_CASE("editor_application - --headless, --exec and --export still fail the start when --project cannot be "
@@ -1978,7 +2022,7 @@ TEST_SUITE("editor/editor_application") {
         editor.trust_project(broken);
         CONJURE_REQUIRE_OK(editor.application().request_open_project(broken));
         {
-            std::ofstream stream(broken / "project.json", std::ios::binary | std::ios::trunc);
+            std::ofstream stream(broken / "project.cnjr", std::ios::binary | std::ios::trunc);
             REQUIRE(stream.is_open());
             stream << "{ not json";
         }

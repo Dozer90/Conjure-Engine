@@ -70,19 +70,19 @@ TEST_SUITE("runtime/missing_project") {
         const std::string project = path_argument(projectDir);
 
         SUBCASE("malformed JSON reports the parse failure") {
-            write_file(projectDir / "project.json", "{ \"schema_version\": 1, \"name\": ");
+            write_file(projectDir / "project.cnjr", "{ \"schema_version\": 1, \"name\": ");
             const core::process_result result = run_runtime({"--project", project, "--headless"});
             CHECK(result.exitCode == static_cast<i32>(exit_code::RUNTIME_FAILURE));
             CHECK(contains(result.standardError, "PROJECT_PARSE_FAILED"));
         }
         SUBCASE("a missing name is invalid") {
-            write_file(projectDir / "project.json", "{ \"schema_version\": 1 }");
+            write_file(projectDir / "project.cnjr", "{ \"schema_version\": 1 }");
             const core::process_result result = run_runtime({"--project", project, "--headless"});
             CHECK(result.exitCode == static_cast<i32>(exit_code::RUNTIME_FAILURE));
             CHECK(contains(result.standardError, "PROJECT_INVALID"));
         }
         SUBCASE("a newer schema is refused") {
-            write_file(projectDir / "project.json", "{ \"schema_version\": 99, \"name\": \"future\" }");
+            write_file(projectDir / "project.cnjr", "{ \"schema_version\": 99, \"name\": \"future\" }");
             const core::process_result result = run_runtime({"--project", project, "--headless"});
             CHECK(result.exitCode == static_cast<i32>(exit_code::RUNTIME_FAILURE));
             CHECK(contains(result.standardError, "PROJECT_SCHEMA_TOO_NEW"));
@@ -95,28 +95,28 @@ TEST_SUITE("runtime/missing_project") {
         const std::string project = path_argument(projectDir);
 
         SUBCASE("a zero window size is the project's fault, not the command line's") {
-            write_file(projectDir / "project.json", project_text({}, "\"window\": { \"width\": 0, \"height\": 0 }"));
+            write_file(projectDir / "project.cnjr", project_text({}, "\"window\": { \"width\": 0, \"height\": 0 }"));
             // Not headless: a headless run would keep its own null window size and validate.
             const core::process_result result = run_runtime({"--project", project, "--frames", "1"});
             CHECK(result.exitCode == static_cast<i32>(exit_code::RUNTIME_FAILURE));
             CHECK(contains(result.standardError, RUNTIME_PREFIX));
-            CHECK(contains(result.standardError, "project.json settings do not validate"));
+            CHECK(contains(result.standardError, "project.cnjr settings do not validate"));
             CHECK(contains(result.standardError, "INVALID_CONFIG"));
             CHECK(contains(result.standardError, "window"));
             CHECK_FALSE(contains(result.standardError, HELP_HINT));
         }
         SUBCASE("a frame delta cap below the fixed step is the project's fault, headless or not") {
             write_file(
-              projectDir / "project.json",
+              projectDir / "project.cnjr",
               project_text({}, "\"time\": { \"fixed_hz\": 60, \"max_frame_delta_seconds\": 0.001 }")
             );
             const core::process_result result = run_runtime({"--project", project, "--headless", "--frames", "1"});
             CHECK(result.exitCode == static_cast<i32>(exit_code::RUNTIME_FAILURE));
-            CHECK(contains(result.standardError, "project.json settings do not validate"));
+            CHECK(contains(result.standardError, "project.cnjr settings do not validate"));
             CHECK(contains(result.standardError, "maxFrameDeltaSeconds"));
         }
         SUBCASE("the same project with a flag that fixes it runs") {
-            write_file(projectDir / "project.json", project_text({}, "\"window\": { \"width\": 0, \"height\": 0 }"));
+            write_file(projectDir / "project.cnjr", project_text({}, "\"window\": { \"width\": 0, \"height\": 0 }"));
             write_file(projectDir / "assets" / "data" / "notes.bytes", "x");
             const core::process_result result =
               run_runtime({"--project", project, "--headless", "--frames", "1"});

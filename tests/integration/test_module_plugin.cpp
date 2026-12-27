@@ -129,7 +129,7 @@ namespace {
         modules.end_object();
         const std::string project =
           integration_test::project_json("plugin_host", {}, "\"modules\": " + modules.finish());
-        integration_test::write_file(directory / "project.json", project);
+        integration_test::write_file(directory / "project.cnjr", project);
     }
 
     [[nodiscard]] u32 counter_of(const ecs::world &world, ecs::entity entity, ecs::component_id id) {

@@ -70,7 +70,8 @@ namespace conjure::engine {
         /// </summary>
         [[nodiscard]] static core::result<application_desc> from_options(
           const command_line_options &options,
-          const engine_config &baseConfig
+          const engine_config &baseConfig,
+          project_parse_warnings warnings = project_parse_warnings::LOG
         );
     };
 }

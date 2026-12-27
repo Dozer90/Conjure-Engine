@@ -36,6 +36,7 @@ namespace conjure::editor {
         struct location {
             std::filesystem::path project = {};
             std::filesystem::path assets = {};
+            std::string projectFile = "project.json";   // older move records predate .cnjr
         };
 
         [[nodiscard]] std::filesystem::path native(std::string_view name);

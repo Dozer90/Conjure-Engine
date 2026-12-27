@@ -53,7 +53,7 @@
 // another project). Handlers reach everything through it. Main thread only.
 
 namespace conjure::editor {
-
+    struct project_rename;
     /// <summary>
     /// The files undo keeps on disk (editor/core/undo_payload_store.h).
     /// </summary>
@@ -125,6 +125,13 @@ namespace conjure::editor {
             /// frame boundary (the current frame finishes on the old project).
             /// </summary>
             [[nodiscard]] virtual core::result<void> request_open_project(const std::filesystem::path &directory) = 0;
+
+            /// <summary>
+            /// Queue one confirmed project-file rename for the next frame boundary.
+            /// </summary>
+            [[nodiscard]] virtual core::result<void> request_project_rename(
+              std::shared_ptr<const project_rename> request
+            ) = 0;
 
             /// <summary>
             /// True after request_open_project until the restart happened.
@@ -315,6 +322,7 @@ namespace conjure::editor {
             std::optional<engine::project> mProject = std::nullopt;
             core::json::document mOpenedRenderDefaults = {};        // see opened_render_defaults()
             std::optional<std::filesystem::path> mTrustPrompt = std::nullopt;   // the project the window asks about
+            std::shared_ptr<const project_rename> mRenamePrompt = {};
             std::optional<unrecorded_request> mUnrecordedPrompt = std::nullopt; // the change the window asks about
             std::unique_ptr<script_move_offer> mScriptMovePrompt{};             // the scripts the window offers to move
             std::filesystem::path mUserConfigDirectory = {};        // empty when none could be resolved
@@ -815,6 +823,15 @@ namespace conjure::editor {
             bool raise_trust_prompt(const std::filesystem::path &projectRoot);
 
             /// <summary>
+            /// Ask before opening an older project, even if the folder was trusted previously.
+            /// </summary>
+            [[nodiscard]] core::result<void> offer_project_rename(std::shared_ptr<const project_rename> request);
+
+            [[nodiscard]] const std::shared_ptr<const project_rename> &rename_prompt() const noexcept {
+                return mRenamePrompt;
+            }
+
+            /// <summary>
             /// The project the window asks about, as raise_trust_prompt kept it; nullopt when it asks about
             /// none.
             /// </summary>
@@ -827,6 +844,7 @@ namespace conjure::editor {
             /// </summary>
             void dismiss_trust_prompt() noexcept {
                 mTrustPrompt.reset();
+                mRenamePrompt.reset();
             }
 
             /// <summary>

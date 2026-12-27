@@ -52,7 +52,7 @@ namespace conjure::editor::moving {
         }
 
         [[nodiscard]] std::filesystem::path target(const location &root, std::string_view name) {
-            return name.empty() ? root.project / "project.json" : root.assets / native(name);
+            return name.empty() ? root.project / native(root.projectFile) : root.assets / native(name);
         }
 
         // A document can start with a BOM. Keep that and every unrelated byte for Undo.
@@ -74,7 +74,7 @@ namespace conjure::editor::moving {
         ) {
             CONJURE_TRY_ASSIGN(const auto live, read_document(root, name));
             if (live != before) {
-                return changed(name.empty() ? "project.json" : name);
+                return changed(name.empty() ? std::string_view(root.projectFile) : name);
             }
             return vfs::write_native_file_atomic(target(root, name), bytes(after));
         }
@@ -356,10 +356,11 @@ namespace conjure::editor::moving {
     }
 
     core::result<void> recover(
-      const location &root,
+      const location &folders,
       const std::filesystem::path &session,
       std::vector<std::string> *startupWarnings
     ) {
+        location root = folders;
         CONJURE_TRY_ASSIGN(const auto directory, vfs::native_kind_of(root.assets));
         if (directory != file_kind::DIRECTORY) {
             return changed(text(root.assets));
@@ -369,6 +370,15 @@ namespace conjure::editor::moving {
         const auto names = note.root()["moves"];
         const auto documents = note.root()["documents"];
         const auto assets = note.root()["assets"].as_string();
+        // Recover only the file that was originally edited, even after opening a sibling project.
+        if (note.root().contains("projectFile")) {
+            const auto leaf = note.root()["projectFile"].as_string();
+            if (!vfs::path_utils::is_portable_name(leaf) ||
+                (leaf != "project.json" && !core::str::iends_with(leaf, ".cnjr"))) {
+                return changed(text(session));
+            }
+            root.projectFile = leaf;
+        }
         if ((assets != text(root.assets.lexically_relative(root.project)) && assets != text(root.assets)) ||
             !names.is_array() || !documents.is_array()) {
             return changed(text(session));
@@ -450,7 +460,7 @@ namespace conjure::editor::moving {
         for (const auto &[name, reason] : disputes) {
             startupWarnings->push_back(std::format(
               "Interrupted move of '{}': {}. Move record and backups: '{}'.",
-              name.empty() ? "project.json" : name, reason, text(session)
+              name.empty() ? root.projectFile : name, reason, text(session)
             ));
         }
         return core::status::success();
@@ -484,6 +494,7 @@ namespace conjure::editor::moving {
         // individually moved documents are known only after the atomic replacements.
         const auto record = [&](const core::json::document &names) {
             auto note = core::json::object({
+                {"projectFile", root.projectFile},
                 {"assets", text(root.assets.lexically_relative(root.project))}, {"documents", saved}, {"moves", names}
             });
             if (copy) {

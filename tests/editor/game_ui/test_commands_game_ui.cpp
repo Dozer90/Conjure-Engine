@@ -179,7 +179,7 @@ TEST_SUITE("editor/game_ui/commands") {
         const engine::project_description &description = editor.context().project()->description();
         CHECK(description.ui.registry == FIRST_REGISTRY);
         CHECK(description.ui.defaultFont == ENGINE_FONT);
-        CHECK(contains(editor_test::read_text_file(root / "project.json"), ENGINE_FONT));
+        CHECK(contains(editor_test::read_text_file(root / "project.cnjr"), ENGINE_FONT));
         CHECK(created.root()["documentRevision"].as_string() == revision_of(editor, "ui/gameplay_hud.ui.json"));
 
         (void) editor.ok("history.undo");
@@ -197,7 +197,7 @@ TEST_SUITE("editor/game_ui/commands") {
         options.withScene = false;
         editor_test::headless_editor editor(options);
         const auto root = editor.project_directory();
-        const auto project = root / "project.json";
+        const auto project = root / "project.cnjr";
         std::filesystem::path held = {};
         SUBCASE("the document") {
             held = root / "assets" / "screens" / "score.ui.json";
@@ -249,7 +249,7 @@ TEST_SUITE("editor/game_ui/commands") {
         editor_test::headless_editor_options options = {};
         options.withScene = false;
         editor_test::headless_editor editor(options);
-        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::filesystem::path file = editor.project_directory() / "project.cnjr";
         const std::string original = editor_test::read_text_file(file);
 
         (void) editor.ok("ui.create", core::json::object({{"path", "ui/title"}, {"kind", "SCREEN"}}));
@@ -307,10 +307,10 @@ TEST_SUITE("editor/game_ui/commands") {
         editor_test::headless_editor_options options = {};
         options.withScene = false;
         editor_test::headless_editor editor(options);
-        const auto project = editor.project_directory() / "project.json";
+        const auto project = editor.project_directory() / "project.cnjr";
         const auto registry = editor.project_directory() / "assets" / "ui" / "project.uiregistry.json";
         (void) editor.ok("ui.create", core::json::object({{"path", "ui/score"}, {"kind", "SCREEN"}}));
-        std::string_view conflict = "project.json";
+        std::string_view conflict = "project.cnjr";
         SUBCASE("the registry was edited") {
             conflict = FIRST_REGISTRY;
             write_file(registry, editor_test::read_text_file(registry) + "\n");
@@ -338,7 +338,7 @@ TEST_SUITE("editor/game_ui/commands") {
         editor_test::headless_editor editor(options);
         (void) editor.ok("ui.create", core::json::object({{"path", "ui/score"}, {"kind", "SCREEN"}}));
         (void) editor.ok("history.undo");
-        const auto project = editor.project_directory() / "project.json";
+        const auto project = editor.project_directory() / "project.cnjr";
         const std::string settings = editor_test::read_text_file(project) + "\n";
         write_file(project, settings);
         const testing::log_capture logs = {};
@@ -354,7 +354,7 @@ TEST_SUITE("editor/game_ui/commands") {
         options.withScene = false;
         editor_test::headless_editor editor(options);
         const auto root = editor.project_directory();
-        const auto project = root / "project.json";
+        const auto project = root / "project.cnjr";
         const auto registry = root / "assets/ui/project.uiregistry.json";
         const auto document = root / "assets/ui/score.ui.json";
         const auto original = editor_test::read_text_file(project);
@@ -394,7 +394,7 @@ TEST_SUITE("editor/game_ui/commands") {
         REQUIRE(wrote);
         REQUIRE_FALSE(response.ok);
         CHECK(response.errorCode == protocol_error_code::IO_ERROR);
-        CHECK(contains(response.errorMessage, occupyRegistry ? "project.uiregistry.json" : "project.json"));
+        CHECK(contains(response.errorMessage, occupyRegistry ? "project.uiregistry.json" : "project.cnjr"));
         CHECK(contains(response.errorMessage, "registry"));
         CHECK(response.errorDetails.root()["willSkip"].as_bool());
         CHECK_FALSE(std::filesystem::exists(document));
@@ -483,7 +483,7 @@ TEST_SUITE("editor/game_ui/commands") {
         options.withScene = false;
         options.extraProjectJson = R"("ui": {"registry": "assets://ui/project.uiregistry.json"})";
         editor_test::headless_editor editor(options);
-        const std::filesystem::path projectFile = editor.project_directory() / "project.json";
+        const std::filesystem::path projectFile = editor.project_directory() / "project.cnjr";
         const std::string projectText = editor_test::read_text_file(projectFile);
 
         const core::json::document created =
@@ -1045,7 +1045,7 @@ TEST_SUITE("editor/game_ui/commands") {
     TEST_CASE("regression - #394 creating the first UI keeps unrelated project edits and refuses a registry conflict") {
         editor_test::headless_editor editor = {};
         const auto root = editor.project_directory();
-        const auto project = root / "project.json";
+        const auto project = root / "project.cnjr";
         auto disk = editor.context().project()->to_json();
         disk.set("name", "Outside");
         const auto args = core::json::object({{"path", "ui/score"}, {"kind", "SCREEN"}});
@@ -1063,7 +1063,7 @@ TEST_SUITE("editor/game_ui/commands") {
             write_file(project, disk.to_string());
             const auto refused = editor.send("ui.create", args);
             CHECK_FALSE(refused.ok);
-            CHECK(contains(refused.errorMessage, "project.json"));
+            CHECK(contains(refused.errorMessage, "project.cnjr"));
             CHECK(contains(refused.errorMessage, "registry"));
             CHECK(editor_test::read_text_file(project) == disk.to_string());
             CHECK_FALSE(std::filesystem::exists(root / "assets/ui/score.ui.json"));
@@ -1074,7 +1074,7 @@ TEST_SUITE("editor/game_ui/commands") {
     TEST_CASE("regression - #410 an atomic batch never replays the files a failed ui.create took back") {
         editor_test::headless_editor editor = {};
         const auto root = editor.project_directory();
-        const auto project = root / "project.json";
+        const auto project = root / "project.cnjr";
         const auto original = editor_test::read_text_file(project);
         auto disk = editor.context().project()->to_json();
         REQUIRE(disk.set_pointer("/ui/registry", "assets://ui/other.uiregistry.json"));
@@ -1106,7 +1106,7 @@ TEST_SUITE("editor/game_ui/commands") {
 
     TEST_CASE("regression - #394 first UI document saves raw project values and replays them") {
         editor_test::headless_editor editor = {};
-        const auto file = editor.project_directory() / "project.json";
+        const auto file = editor.project_directory() / "project.cnjr";
         auto disk = editor.context().project()->to_json();
         REQUIRE(disk.set_pointer("/time/fixed_hz", 72.0004));
         REQUIRE(disk.set_pointer("/ui/extra", 73));

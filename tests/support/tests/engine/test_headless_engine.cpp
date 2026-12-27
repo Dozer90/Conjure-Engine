@@ -620,7 +620,7 @@ TEST_SUITE("testing/headless_engine") {
 
     TEST_CASE("headless_engine - a project directory mounts its assets and scenes load by path, scheme and uuid") {
         temp_directory scratch("headless_project");
-        CONJURE_REQUIRE_OK(scratch.write_text("project.json", PROJECT_JSON));
+        CONJURE_REQUIRE_OK(scratch.write_text("project.cnjr", PROJECT_JSON));
         CONJURE_REQUIRE_OK(scratch.write_text("assets/scenes/start.scene.json", small_scene_json()));
         headless_engine_options options = quiet_options();
         options.projectDirectory = &scratch.path();

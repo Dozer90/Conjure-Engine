@@ -2662,7 +2662,7 @@ TEST_SUITE("editor/protocol/protocol_server") {
         const std::filesystem::path next = previous / "next";
         editor_test::write_project(next, "Next");
         editor.trust_project(next);
-        const std::string settings = editor_test::read_text_file(next / "project.json");
+        const std::string settings = editor_test::read_text_file(next / "project.cnjr");
         editor.context().imports().set_clock(&busy);
         editor_test::loopback_session session(editor);
         loopback_client &client = session.client();
@@ -2702,7 +2702,7 @@ TEST_SUITE("editor/protocol/protocol_server") {
         }
         editor.pump(3);
         CHECK(isNext());
-        CHECK(editor_test::read_text_file(next / "project.json") == settings);
+        CHECK(editor_test::read_text_file(next / "project.cnjr") == settings);
         CHECK_FALSE(std::filesystem::exists(next / "assets" / "scenes" / "left.scene.json"));
         CHECK_FALSE(std::filesystem::exists(previous / "assets" / "scenes" / "left.scene.json"));
         editor.context().imports().set_clock(nullptr);

@@ -365,7 +365,7 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CAPTURE(dialog.status());
         CHECK(dialog.status().starts_with("export failed:"));
         constexpr std::string_view FONT =
-          "\n'assets://fonts/title.font.json' (used by project.json assets.always_include): its licence is not "
+          "\n'assets://fonts/title.font.json' (used by project.cnjr assets.always_include): its licence is not "
           "declared: set 'licence.type' in the font document";
         CHECK(dialog.status().find(FONT) != std::string::npos);
         // Drawn whole, a line of the answer on a line of its own.

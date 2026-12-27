@@ -478,7 +478,7 @@ TEST_SUITE("editor/script_move") {
         editor_test::headless_editor editor(options);
         const auto root = editor.project_directory();
         write_old_project(root);
-        const auto path = root / "project.json";
+        const auto path = root / "project.cnjr";
         const auto opened = editor.context().project()->to_json();
         auto changed = opened;
         SUBCASE("an outside assembly") {
@@ -508,7 +508,7 @@ TEST_SUITE("editor/script_move") {
         const auto before = exact_files(root);
         const auto refused = editor.send("project.move_scripts");
         REQUIRE_FALSE(refused.ok);
-        CHECK(refused.errorMessage.find("project.json") != std::string::npos);
+        CHECK(refused.errorMessage.find("project.cnjr") != std::string::npos);
         CHECK(refused.errorMessage.find("script assembly") != std::string::npos);
         CHECK(refused.errorMessage.find('\n') == std::string::npos);
         CHECK(exact_files(root) == before);
@@ -526,12 +526,12 @@ TEST_SUITE("editor/script_move") {
         write_old_project(root);
         (void) editor.ok("project.move_scripts");
         (void) editor.ok("history.undo");
-        const std::string settings = editor_test::read_text_file(root / "project.json");
-        write_file(root / "project.json", "<<<<<<< a merge that is not finished");
+        const std::string settings = editor_test::read_text_file(root / "project.cnjr");
+        write_file(root / "project.cnjr", "<<<<<<< a merge that is not finished");
         const std::map<std::string, std::string> before = exact_files(root);
         editor_test::check_step_stays(editor, "history.redo");
         CHECK(exact_files(root) == before);
-        write_file(root / "project.json", settings);
+        write_file(root / "project.cnjr", settings);
         (void) editor.ok("history.redo");
         CHECK(std::filesystem::exists(root / "assets" / "scripts" / "Swing.cs"));
     }
@@ -545,12 +545,12 @@ TEST_SUITE("editor/script_move") {
         const std::map<std::string, std::string> before = exact_files(root);
         constexpr std::filesystem::perms WRITE_BITS = std::filesystem::perms::owner_write |
           std::filesystem::perms::group_write | std::filesystem::perms::others_write;
-        std::filesystem::permissions(root / "project.json", WRITE_BITS, std::filesystem::perm_options::remove);
+        std::filesystem::permissions(root / "project.cnjr", WRITE_BITS, std::filesystem::perm_options::remove);
         const protocol_response refused = editor.send("project.move_scripts");
-        std::filesystem::permissions(root / "project.json", WRITE_BITS, std::filesystem::perm_options::add);
+        std::filesystem::permissions(root / "project.cnjr", WRITE_BITS, std::filesystem::perm_options::add);
         REQUIRE_FALSE(refused.ok);
         CAPTURE(refused.errorMessage);
-        CHECK(refused.errorMessage.starts_with("Nothing was moved: project.json can't be changed ("));
+        CHECK(refused.errorMessage.starts_with("Nothing was moved: project.cnjr can't be changed ("));
         CHECK(refused.errorMessage.ends_with("). Make it writable and try again."));
         CHECK(exact_files(root) == before);
     }
@@ -839,7 +839,7 @@ TEST_SUITE("editor/script_move") {
         REQUIRE(editor.context().project() != nullptr);
         CHECK(editor.context().project()->description().scripting.gameAssembly.generic_string() ==
               ".conjure/scripts/bin/Debug/Game.dll");
-        CHECK(after.at("project.json").find("\"kept\": 1") != std::string::npos);
+        CHECK(after.at("project.cnjr").find("\"kept\": 1") != std::string::npos);
 
         (void) editor.ok("history.undo");
         CHECK(exact_files(root) == before);

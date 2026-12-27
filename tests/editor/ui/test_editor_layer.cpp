@@ -300,7 +300,7 @@ TEST_SUITE("editor/ui/editor_layer") {
         CONJURE_REQUIRE_OK(layer.on_attach(editor.context().engine_context()));
         REQUIRE(static_cast<bool>(editor.context().file_opener()));
         const core::result<void> opened =
-          editor.context().file_opener()(editor.project_directory() / "project.json", false);
+          editor.context().file_opener()(editor.project_directory() / "project.cnjr", false);
         REQUIRE_FALSE(opened.has_value());
         CHECK(opened.get_error().is(platform::platform_error::FEATURE_UNAVAILABLE));
         layer.on_detach(editor.context().engine_context());
@@ -818,7 +818,7 @@ TEST_SUITE("editor/ui/editor_layer") {
         // The layer is not on the engine's stack, so it outlives the restart that rebinds the context.
         const testing::temp_directory other = {};
         CONJURE_REQUIRE_OK(other.write_text(
-          "project.json",
+          "project.cnjr",
           R"({"schema_version": 1, "name": "other", "assets_root": "assets"})"
         ));
         editor.trust_project(other.path());

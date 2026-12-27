@@ -723,7 +723,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(label_holds(editor.project_directory().filename().generic_string()));
         const auto note = joined(note_lines(section_index(project_settings_panel::PROJECT_SECTION_KEY),
           kit::colour_token::FAINT));
-        CHECK(note.starts_with("Apply saves layer and sound group lists together. Other edits save to project.json "
+        CHECK(note.starts_with("Apply saves layer and sound group lists together. Other edits save to project.cnjr "
           "at once."));
         CHECK(record().text_of(record().items()[section_index("layers")]) == "Object Layers");
         CHECK(record().text_of(record().items()[section_index("collision_layers")]) == "Collision Layers");
@@ -1361,7 +1361,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
             const std::vector<kit::record_item> note = note_lines(project, kit::colour_token::FAINT);
             REQUIRE_FALSE(note.empty());
             CHECK(joined(note) == "Apply saves layer and sound group lists together. Other edits save to "
-              "project.json at once. Most settings take effect when the project opens next.");
+              "project.cnjr at once. Most settings take effect when the project opens next.");
             if (width < 400.0f) {
                 CHECK(note.size() > 1);
             }
@@ -1872,7 +1872,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
             REQUIRE(number != nullptr);
             CHECK(number->kind == kit::widget_kind::NUMBER_FIELD);
         }
-        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::filesystem::path file = editor.project_directory() / "project.cnjr";
         const std::string original = editor_test::read_text_file(file);
         CHECK(panel.apply_setting(
           editor.context(),
@@ -1900,7 +1900,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
     TEST_CASE("regression - #309 nested text limits use the loader and Undo restores the original bytes") {
         editor_test::headless_editor editor = {};
         project_settings_panel panel = {};
-        const auto file = editor.project_directory() / "project.json";
+        const auto file = editor.project_directory() / "project.cnjr";
         const auto original = editor_test::read_text_file(file);
         const auto before = editor.context().undo().size();
         const auto edit = [&](std::string_view key, core::json::init_value value) {
@@ -2178,7 +2178,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         project_settings_panel panel = {};
         imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
         editor_test::ui_kit uiKit;
-        const auto file = editor.project_directory() / "project.json";
+        const auto file = editor.project_directory() / "project.cnjr";
         const auto original = editor_test::read_text_file(file);
         const auto before = editor.context().undo().size();
         frames(editor, panel, scope, 2);

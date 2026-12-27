@@ -22,6 +22,7 @@
 #include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/mount_table.h"
+#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/core/vfs/path_utils.h"
 
 #include <algorithm>
@@ -42,6 +43,11 @@ using namespace conjure::engine;
 namespace {
 
     using core::json::value;
+
+    [[nodiscard]] std::string project_path_text(const std::filesystem::path &path) {
+        const std::u8string text = path.generic_u8string();
+        return std::string(text.begin(), text.end());
+    }
 
     /// <summary>
     /// The top-level keys the schema knows; everything else is preserved in extensions.
@@ -467,7 +473,7 @@ namespace {
     /// Logs one WARN for a legacy "rendering.anti_aliasing" that parse() moved, dropped or had to leave in place, so a
     /// renderer error naming "rendering/defaults/anti_aliasing" can be traced to the key the file holds.
     /// </summary>
-    void report_legacy_anti_aliasing(legacy_anti_aliasing_move outcome) {
+    void report_legacy_anti_aliasing(legacy_anti_aliasing_move outcome, std::string_view fileName) {
         switch (outcome) {
             case legacy_anti_aliasing_move::NONE: {
                 return;
@@ -475,31 +481,31 @@ namespace {
             case legacy_anti_aliasing_move::MOVED: {
                 CONJURE_LOG_WARN(
                   LOG_ENGINE,
-                  "project.json: rendering.anti_aliasing is read as rendering.defaults.anti_aliasing (msaa as "
-                  "msaa_sample_count); save the project to write it there"
+                  "{}: rendering.anti_aliasing is read as rendering.defaults.anti_aliasing (msaa as "
+                  "msaa_sample_count); save the project to write it there", fileName
                 );
                 return;
             }
             case legacy_anti_aliasing_move::MOVED_WITHOUT_MSAA: {
                 CONJURE_LOG_WARN(
                   LOG_ENGINE,
-                  "project.json: rendering.anti_aliasing is read as rendering.defaults.anti_aliasing; its msaa is "
-                  "ignored because it also has msaa_sample_count; save the project to write it there"
+                  "{}: rendering.anti_aliasing is read as rendering.defaults.anti_aliasing; its msaa is "
+                  "ignored because it also has msaa_sample_count; save the project to write it there", fileName
                 );
                 return;
             }
             case legacy_anti_aliasing_move::DROPPED_FOR_DEFAULTS: {
                 CONJURE_LOG_WARN(
                   LOG_ENGINE,
-                  "project.json: rendering.anti_aliasing is ignored because rendering.defaults.anti_aliasing is set"
+                  "{}: rendering.anti_aliasing is ignored because rendering.defaults.anti_aliasing is set", fileName
                 );
                 return;
             }
             case legacy_anti_aliasing_move::KEPT_BESIDE_DEFAULTS: {
                 CONJURE_LOG_WARN(
                   LOG_ENGINE,
-                  "project.json: rendering.anti_aliasing is ignored because rendering.defaults is not an object to "
-                  "move it into"
+                  "{}: rendering.anti_aliasing is ignored because rendering.defaults is not an object to "
+                  "move it into", fileName
                 );
                 return;
             }
@@ -516,7 +522,8 @@ namespace {
     [[nodiscard]] core::result<void> read_rendering(
       const value &root,
       project_description &description,
-      project_parse_warnings warnings
+      project_parse_warnings warnings,
+      std::string_view fileName
     ) {
         CONJURE_TRY_ASSIGN(const value section, read_object(root, "rendering"));
         if (!section.is_valid()) {
@@ -525,7 +532,7 @@ namespace {
         description.renderingSection = core::json::document::from_value(section);
         const legacy_anti_aliasing_move legacyMove = move_legacy_anti_aliasing(description.renderingSection);
         if (warnings == project_parse_warnings::LOG) {
-            report_legacy_anti_aliasing(legacyMove);
+            report_legacy_anti_aliasing(legacyMove, fileName);
         }
         rendering_settings &settings = description.rendering;
         CONJURE_TRY(read_bool(section, "enabled", settings.enabled));
@@ -868,44 +875,163 @@ std::span<const ui_text_field> conjure::engine::ui_text_fields() noexcept {
     return FIELDS;
 }
 
-core::result<project> project::load(const std::filesystem::path &directory) {
-    // Such a folder holds files of two exports, and its project.json may be either's or missing.
-    if (holds_interrupted_move(directory)) {
+std::string conjure::engine::project_file_name(std::string_view name) {
+    const bool portable =
+      name.size() <= 255 - PROJECT_EXTENSION.size() && core::vfs::path_utils::is_portable_name(name);
+    return std::format("{}{}", portable ? std::string(name) : game_file_stem(name), PROJECT_EXTENSION);
+}
+
+core::result<std::filesystem::path> project::locate(const std::filesystem::path &path) {
+    using core::vfs::native_entry_kind;
+    std::error_code error = {};
+    auto requested = std::filesystem::absolute(path, error).lexically_normal();
+    if (error || path.empty()) {
+        return core::make_error(engine_error::PROJECT_NOT_FOUND, "cannot resolve '{}'", project_path_text(path));
+    }
+    if (!requested.has_filename() && requested.has_relative_path()) {
+        requested = requested.parent_path();
+    }
+    const auto kind = core::vfs::native_kind_of(requested);
+    if (!kind.has_value() && kind.get_error().generic_code() != core::error_code::NOT_FOUND) {
+        return kind.get_error();
+    }
+    const bool directory = kind.has_value() && kind.value() == native_entry_kind::DIRECTORY;
+    const auto name = project_path_text(requested.filename());
+    const bool source = core::str::iends_with(name, PROJECT_EXTENSION);
+    const bool legacy = name == PROJECT_FILE_NAME;
+    const auto root = !directory && (source || legacy) ? requested.parent_path() : requested;
+    // Even a missing file may be part of an interrupted replacement. Check before discovering alternatives.
+    if (holds_interrupted_move(root)) {
         return core::make_error(
           engine_error::PROJECT_INVALID,
-          std::format(
-            "an export into '{}' was interrupted while it was moved into place; open the project it was exported from "
-            "in the editor, or export it again, and the earlier game is put back",
-            directory.generic_string()
-          )
+          "an export into '{}' was interrupted while it was moved into place; open the project it was exported from "
+          "in the editor, or export it again, and the earlier game is put back",
+          project_path_text(root)
         );
     }
-    std::error_code ignored = {};
-    const std::filesystem::path file = directory / std::filesystem::path(PROJECT_FILE_NAME);
-    if (!std::filesystem::is_regular_file(core::native_path(file), ignored)) {
-        return core::make_error(
-          engine_error::PROJECT_NOT_FOUND,
-          std::format("no {} in '{}'", PROJECT_FILE_NAME, directory.generic_string())
-        );
+    if (!kind.has_value()) {
+        return core::make_error(engine_error::PROJECT_NOT_FOUND, "cannot find '{}'", project_path_text(requested));
+    }
+    if (!directory) {
+        if (kind.value() != native_entry_kind::REGULAR_FILE || (!source && !legacy)) {
+            return core::make_error(
+              core::error_code::IO_FAILURE,
+              "'{}' is not a directory or a regular project file", project_path_text(requested)
+            );
+        }
+        if (source && name.size() == PROJECT_EXTENSION.size()) {
+            return core::make_error(engine_error::PROJECT_INVALID, "a project file needs a name before .cnjr");
+        }
+        return requested;
     }
 
-    std::ifstream stream(core::native_path(file), std::ios::binary);
-    if (!stream.is_open()) {
-        return core::make_error(engine_error::PROJECT_NOT_FOUND, "cannot open '{}'", file.generic_string());
+    CONJURE_TRY_ASSIGN(const auto entries, core::vfs::list_native_directory(root));
+    std::vector<std::filesystem::path> projects = {};
+    bool old = false;
+    for (const auto &entry : entries) {
+        const auto leaf = project_path_text(entry.path.filename());
+        const bool json = leaf == PROJECT_FILE_NAME;
+        if (!json && !core::str::iends_with(leaf, PROJECT_EXTENSION)) {
+            continue;
+        }
+        if (entry.kind != native_entry_kind::REGULAR_FILE) {
+            return core::make_error(
+              core::error_code::IO_FAILURE, "not a regular project file: '{}'", project_path_text(entry.path)
+            );
+        }
+        if (json) {
+            old = true;
+        } else if (leaf.size() == PROJECT_EXTENSION.size()) {
+            return core::make_error(engine_error::PROJECT_INVALID, "a project file needs a name before .cnjr");
+        } else {
+            projects.push_back(entry.path);
+        }
     }
-    std::ostringstream buffer = {};
-    buffer << stream.rdbuf();
-    std::filesystem::path root = std::filesystem::absolute(directory, ignored);
-    if (root.empty()) {
-        root = directory;
+    if (projects.size() > 1) {
+        std::sort(projects.begin(), projects.end());
+        std::string list = {};
+        for (const auto &file : projects) {
+            if (!list.empty()) {
+                list += ", ";
+            }
+            list += std::format("'{}'", project_path_text(file.filename()));
+        }
+        return core::make_error(
+          engine_error::PROJECT_INVALID, "This folder contains {}. Choose a project file.", list
+        );
     }
-    return parse(buffer.str(), root.lexically_normal());
+    if (!projects.empty()) {
+        return projects.front();
+    }
+    if (old) {
+        return root / PROJECT_FILE_NAME;
+    }
+    return core::make_error(
+      engine_error::PROJECT_NOT_FOUND, "no .cnjr project file in '{}'", project_path_text(root)
+    );
+}
+
+core::result<project> project::load(const std::filesystem::path &path, project_parse_warnings warnings) {
+    CONJURE_TRY_ASSIGN(const auto file, locate(path));
+    const auto root = file.parent_path();
+    const auto name = project_path_text(file.filename());
+    core::vfs::native_file_system files(root, true);
+    CONJURE_TRY_ASSIGN(const auto bytes, files.read_file(name));
+    const std::string_view text(bytes.empty() ? "" : reinterpret_cast<const char *>(bytes.data()), bytes.size());
+    project selected = {};
+    selected.mRootDirectory = root;
+    selected.mFileName = name;
+    selected.mOpened = true;
+    CONJURE_TRY_ASSIGN(auto loaded, selected.reparse(text, warnings));
+    if (name == PROJECT_FILE_NAME && !loaded.description().cooked) {
+        const auto proposed = project_file_name(loaded.game_name());
+        return core::make_error(
+          engine_error::PROJECT_INVALID,
+          "Open '{}' in the editor to rename it, or rename it to '{}' before opening it.",
+          project_path_text(file),
+          project_path_text(root / std::filesystem::path(std::u8string(proposed.begin(), proposed.end())))
+        );
+    }
+    if (name != PROJECT_FILE_NAME && warnings == project_parse_warnings::LOG) {
+        const auto old = core::vfs::native_kind_of(root / PROJECT_FILE_NAME);
+        if (old.has_value() && old.value() == core::vfs::native_entry_kind::REGULAR_FILE) {
+            CONJURE_LOG_WARN(LOG_ENGINE, "Opened '{}'. The adjacent project.json was left alone.", name);
+        }
+    }
+    return loaded;
+}
+
+core::result<project> project::reparse(std::string_view text, project_parse_warnings warnings) const {
+    auto parsed = parse_named(text, mRootDirectory, warnings, mFileName);
+    if (!parsed.has_value()) {
+        const auto &error = parsed.get_error();
+        if (!error.is_category<engine_error>()) {
+            return error;
+        }
+        std::string_view message = error.message();
+        if (message.starts_with("project.json ")) {
+            message.remove_prefix(PROJECT_FILE_NAME.size() + 1);
+        }
+        return core::make_error(static_cast<engine_error>(error.code()), "{} {}", mFileName, message);
+    }
+    parsed.value().mFileName = mFileName;
+    parsed.value().mOpened = mOpened;
+    return parsed;
 }
 
 core::result<project> project::parse(
   std::string_view text,
   std::filesystem::path rootDirectory,
   project_parse_warnings warnings
+) {
+    return parse_named(text, std::move(rootDirectory), warnings, PROJECT_FILE_NAME);
+}
+
+core::result<project> project::parse_named(
+  std::string_view text,
+  std::filesystem::path rootDirectory,
+  project_parse_warnings warnings,
+  std::string_view fileName
 ) {
     const bool logWarnings = warnings == project_parse_warnings::LOG;
     core::result<core::json::document> parsed = core::json::document::parse(text);
@@ -948,6 +1074,7 @@ core::result<project> project::parse(
     CONJURE_TRY(read_path(root, "cooked_root", description.cookedRoot));
     CONJURE_TRY(read_path(root, "startup_scene", description.startupScene));
     CONJURE_TRY(read_bool(root, "cooked", description.cooked));
+    result.mFileName = description.cooked ? std::string(PROJECT_FILE_NAME) : project_file_name(description.name);
     CONJURE_TRY(read_modules(root, description.modules));
     CONJURE_TRY(read_window(root, description.window));
     if (!root["window"].contains("title")) {
@@ -956,7 +1083,7 @@ core::result<project> project::parse(
     }
     CONJURE_TRY(read_time(root, description.time));
     CONJURE_TRY(read_physics(root, description));
-    CONJURE_TRY(read_rendering(root, description, warnings));
+    CONJURE_TRY(read_rendering(root, description, warnings, fileName));
     CONJURE_TRY(read_audio(root, description.audio));
     if (root["audio"]["groups"].is_array()) {
         description.sourceGroups = core::json::document::from_value(root["audio"]["groups"]);
@@ -974,7 +1101,7 @@ core::result<project> project::parse(
     } else if (root["runtime_components"].is_valid() && logWarnings) {
         CONJURE_LOG_WARN(
           LOG_ENGINE,
-          "project.json: runtime_components is read only in an exported (cooked) project; ignored"
+          "{}: runtime_components is read only in an exported (cooked) project; ignored", fileName
         );
     }
 
@@ -998,14 +1125,15 @@ core::result<project> project::parse(
             if (logWarnings) {
                 CONJURE_LOG_WARN(
                   LOG_ENGINE,
-                  "project.json: unknown key '{}' is also a member of extensions; the extensions member is kept",
+                  "{}: unknown key '{}' is also a member of extensions; the extensions member is kept",
+                  fileName,
                   entry.key
                 );
             }
             continue;
         }
         if (logWarnings) {
-            CONJURE_LOG_WARN(LOG_ENGINE, "project.json: unknown key '{}' preserved in extensions", entry.key);
+            CONJURE_LOG_WARN(LOG_ENGINE, "{}: unknown key '{}' preserved in extensions", fileName, entry.key);
         }
         description.extensions.set(entry.key, entry.item);
     }
@@ -1013,6 +1141,14 @@ core::result<project> project::parse(
 }
 
 core::result<void> project::save() const {
+    if (mOpened) {
+        const auto kind = core::vfs::native_kind_of(file_path());
+        if (!kind.has_value() || kind.value() != core::vfs::native_entry_kind::REGULAR_FILE) {
+            return core::make_error(
+              core::error_code::IO_FAILURE, "Reopen the project. Its file '{}' is no longer available.", mFileName
+            );
+        }
+    }
     const core::json::document document = to_json();
     return document.write_file(file_path(), true);
 }
@@ -1168,7 +1304,7 @@ core::json::document project::to_json() const {
 }
 
 std::filesystem::path project::file_path() const {
-    return mRootDirectory / std::filesystem::path(PROJECT_FILE_NAME);
+    return mRootDirectory / std::filesystem::path(std::u8string(mFileName.begin(), mFileName.end()));
 }
 
 std::filesystem::path project::assets_directory() const {

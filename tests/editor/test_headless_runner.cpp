@@ -659,7 +659,7 @@ TEST_SUITE("editor/headless_runner") {
         std::error_code ignored = {};
         std::filesystem::create_directories(broken / "assets", ignored);
         {
-            std::ofstream stream(broken / "project.json", std::ios::binary | std::ios::trunc);
+            std::ofstream stream(broken / "project.cnjr", std::ios::binary | std::ios::trunc);
             REQUIRE(stream.is_open());
             stream << "{\n  \"schema_version\": 1,\n  \"name\": \"broken\",\n  \"assets_root\": \"assets\",\n"
               "  \"startup_scene\": \"scenes/gone.scene.json\"\n}\n";

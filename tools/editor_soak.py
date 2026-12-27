@@ -109,6 +109,7 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import docs_screenshots as shots  # noqa: E402
+import project_file  # noqa: E402
 import docs_window  # noqa: E402
 
 ROOT = shots.ROOT
@@ -1592,8 +1593,8 @@ def check_options(options, targets: list[dict]) -> tuple[list[dict], Picker | No
     if not (math.isfinite(options.picture_minutes) and options.picture_minutes >= MIN_PICTURE_MINUTES):
         raise UsageError(f"--picture-minutes must be a number from {MIN_PICTURE_MINUTES:g} up")
     project = options.project if options.project.is_absolute() else ROOT / options.project
-    if not (project / "project.json").is_file():
-        raise UsageError(f"--project {options.project} holds no project.json")
+    if project_file.find(project) is None:
+        raise UsageError(f"--project {options.project} holds no unique .cnjr file")
     options.project = project
     options.out = options.out.absolute()
     if options.out.exists() and any(options.out.iterdir()):

@@ -27,7 +27,7 @@ TEST_SUITE("runtime/exit_codes") {
     TEST_CASE("conjure_runtime - bad arguments exit with BAD_ARGUMENTS (3)") {
         temp_directory directory("runtime_bad_arguments");
         const std::filesystem::path projectDir = directory.path() / "project";
-        write_file(projectDir / "project.json", project_text({}));
+        write_file(projectDir / "project.cnjr", project_text({}));
         const std::string project = path_argument(projectDir);
 
         SUBCASE("no --project and no project.json next to the executable") {
@@ -69,6 +69,7 @@ TEST_SUITE("runtime/exit_codes") {
             CHECK(contains(result.standardError, "INVALID_CONFIG"));
             CHECK(contains(result.standardError, HELP_HINT));
             CHECK_FALSE(contains(result.standardError, "project.json settings do not validate"));
+            CHECK_FALSE(contains(result.standardError, "project.cnjr settings do not validate"));
         }
     }
 
@@ -78,7 +79,7 @@ TEST_SUITE("runtime/exit_codes") {
         const std::string project = path_argument(projectDir);
 
         SUBCASE("the startup scene does not exist") {
-            write_file(projectDir / "project.json", project_text("scenes/missing.scene.json"));
+            write_file(projectDir / "project.cnjr", project_text("scenes/missing.scene.json"));
             write_file(projectDir / "assets" / "data" / "notes.bytes", "x");
             const core::process_result result = run_runtime({"--project", project, "--headless", "--frames", "1"});
             const std::string output = all_output(result);
@@ -90,7 +91,7 @@ TEST_SUITE("runtime/exit_codes") {
         SUBCASE("a cooked project without its cooked root") {
             const test_game game = {};
             write_file(
-              projectDir / "project.json",
+              projectDir / "project.cnjr",
               project_text({}, "\"cooked\": true, \"cooked_root\": \"cooked\"", game.name())
             );
             const core::process_result result = run_runtime({"--project", project, "--headless", "--frames", "1"});
@@ -102,7 +103,7 @@ TEST_SUITE("runtime/exit_codes") {
         SUBCASE("a cooked project whose cooked root holds no pack") {
             const test_game game = {};
             write_file(
-              projectDir / "project.json",
+              projectDir / "project.cnjr",
               project_text({}, "\"cooked\": true, \"cooked_root\": \"cooked\"", game.name())
             );
             std::error_code ignored = {};
@@ -119,7 +120,7 @@ TEST_SUITE("runtime/exit_codes") {
         temp_directory directory("runtime_init_failure_log");
         const std::filesystem::path projectDir = directory.path() / "project";
         const std::filesystem::path logFile = directory.path() / "logs" / "start.log";
-        write_file(projectDir / "project.json", project_text("scenes/missing.scene.json"));
+        write_file(projectDir / "project.cnjr", project_text("scenes/missing.scene.json"));
         write_file(projectDir / "assets" / "data" / "notes.bytes", "x");
 
         const core::process_result result = run_runtime(

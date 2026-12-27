@@ -15,7 +15,7 @@
 #include <string_view>
 #include <vector>
 
-// project.json (docs/design/06_engine_loop.md 2.10, D9, R20, R39, R52, R53): schema version 1, snake_case
+// A .cnjr project or cooked project.json (docs/design/06_engine_loop.md 2.10, D9): version 1, snake_case
 // keys. Unknown top-level keys log one WARN each and are preserved in `extensions` on save, unless `extensions`
 // already has a member of that name, which wins; relative paths resolve against the project root; "fixed_hz" is
 // stored for readability and converted to fixedDeltaSeconds. The export pipeline writes the same file with
@@ -25,7 +25,13 @@
 namespace conjure::engine {
 
     inline constexpr u32 PROJECT_SCHEMA_VERSION = 1;
-    inline constexpr std::string_view PROJECT_FILE_NAME = "project.json";
+    inline constexpr std::string_view PROJECT_FILE_NAME = "project.json";  // cooked or awaiting a rename
+    inline constexpr std::string_view PROJECT_EXTENSION = ".cnjr";
+
+    /// <summary>
+    /// The proposed UTF-8 source filename for a new or legacy project. A later title change never renames it.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string project_file_name(std::string_view name);
 
     /// <summary>
     /// One portable filename stem for the game, in UTF-8. Two display names can give the same stem.
@@ -181,9 +187,18 @@ namespace conjure::engine {
     class CONJURE_API project {
         private:
             std::filesystem::path mRootDirectory = {};
+            std::string mFileName = "project.cnjr";
+            bool mOpened = false;
             project_description mDescription = {};
             // Keep direct edits through description() even when the loaded file had no override.
             std::optional<std::string> mInheritedWindowTitle = std::nullopt;
+
+            [[nodiscard]] static core::result<project> parse_named(
+              std::string_view text,
+              std::filesystem::path rootDirectory,
+              project_parse_warnings warnings,
+              std::string_view fileName
+            );
 
             [[nodiscard]] bool inherits_window_title() const noexcept {
                 return mInheritedWindowTitle.has_value() && *mInheritedWindowTitle == mDescription.window.title;
@@ -200,13 +215,21 @@ namespace conjure::engine {
 
         public:
             /// <summary>
-            /// Reads &lt;directory&gt;/project.json. PROJECT_NOT_FOUND when the directory or file is missing,
-            /// then as parse().
+            /// Selects one existing .cnjr file or project.json, without opening or logging. An explicit filename
+            /// selects just that file. A folder must have at most one .cnjr, which takes priority over project.json.
             /// </summary>
-            [[nodiscard]] static core::result<project> load(const std::filesystem::path &directory);
+            [[nodiscard]] static core::result<std::filesystem::path> locate(const std::filesystem::path &path);
 
             /// <summary>
-            /// Parses project.json text for a project rooted at 'rootDirectory'. PROJECT_PARSE_FAILED (with
+            /// Opens the selected project. Unconverted source projects require an interactive rename first.
+            /// </summary>
+            [[nodiscard]] static core::result<project> load(
+              const std::filesystem::path &path,
+              project_parse_warnings warnings = project_parse_warnings::LOG
+            );
+
+            /// <summary>
+            /// Parses JSON text for a project rooted at 'rootDirectory'. PROJECT_PARSE_FAILED (with
             /// yyjson's line and column), PROJECT_SCHEMA_TOO_NEW, PROJECT_INVALID (a non-object root, a
             /// missing or empty "name", a member of the wrong type, a "ui" path that names no document of its kind,
             /// "ui.text.dynamic_pool_pages" 0 or over 16383, "ui.text.rasterise_per_frame" 0). A legacy
@@ -220,12 +243,16 @@ namespace conjure::engine {
             );
 
             /// <summary>
-            /// Writes &lt;root&gt;/project.json (pretty printed) from to_json() through
-            /// core::json::document::write_file, which replaces the file in one step after flushing the new
-            /// contents to the storage device (one device flush per save): a failed save leaves the previous
-            /// project.json whole. INVALID_STATE when the document cannot be serialised, INVALID_ARGUMENT when a
-            /// directory (or a link to one) is at project.json, IO_FAILURE for anything else (on Windows also a
-            /// read-only project.json, or one another program holds open without sharing deletion).
+            /// Reads edited JSON for this exact file, retaining its name independently of the new title.
+            /// </summary>
+            [[nodiscard]] core::result<project> reparse(
+              std::string_view text,
+              project_parse_warnings warnings = project_parse_warnings::QUIET
+            ) const;
+
+            /// <summary>
+            /// Atomically writes the pretty printed JSON to the selected file. If a loaded file has disappeared
+            /// or become a link, saving fails instead of recreating it or following the link.
             /// </summary>
             [[nodiscard]] core::result<void> save() const;
 
@@ -261,7 +288,14 @@ namespace conjure::engine {
             }
 
             /// <summary>
-            /// &lt;root&gt;/project.json.
+            /// The selected filename, in UTF-8.
+            /// </summary>
+            [[nodiscard]] const std::string &file_name() const noexcept {
+                return mFileName;
+            }
+
+            /// <summary>
+            /// The selected file under root_directory().
             /// </summary>
             [[nodiscard]] std::filesystem::path file_path() const;
 

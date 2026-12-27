@@ -69,7 +69,7 @@ namespace {
     /// A sample at &lt;scratch&gt;/sample with project.json, the cube's sidecar and 'commands' as its command file.
     /// </summary>
     void write_sample(const temp_directory &scratch, std::string_view commands) {
-        CONJURE_REQUIRE_OK(scratch.write_text("sample/project.json", SAMPLE_PROJECT));
+        CONJURE_REQUIRE_OK(scratch.write_text("sample/project.cnjr", SAMPLE_PROJECT));
         CONJURE_REQUIRE_OK(scratch.write_text("sample/assets/meshes/cube.gltf.meta", mesh_meta("mesh/0")));
         CONJURE_REQUIRE_OK(scratch.write_text("sample/commands/build_stress_test.json", commands));
     }
@@ -118,7 +118,7 @@ TEST_SUITE("testing/stress_sample") {
         const temp_directory scratch("stress_sample_mesh_id_errors");
 
         SUBCASE("missing") {
-            CONJURE_REQUIRE_OK(scratch.write_text("sample/project.json", SAMPLE_PROJECT));
+            CONJURE_REQUIRE_OK(scratch.write_text("sample/project.cnjr", SAMPLE_PROJECT));
             CHECK_FALSE(stress_sample_mesh_id(scratch.file("sample")).has_value());
         }
         SUBCASE("malformed") {
@@ -146,7 +146,7 @@ TEST_SUITE("testing/stress_sample") {
         const core::result<std::filesystem::path> staged =
           stage_stress_sample(scratch.file("sample"), scratch.file("staged"));
         CONJURE_REQUIRE_OK(staged);
-        CHECK(read_text(staged.value() / "project.json") == SAMPLE_PROJECT);
+        CHECK(read_text(staged.value() / "project.cnjr") == SAMPLE_PROJECT);
         CHECK(path_exists(staged.value() / STRESS_SAMPLE_MESH_META_FILE));
         CHECK(path_exists(staged.value() / "assets/scenes_kept/kept.json"));
         CHECK_FALSE(path_exists(staged.value() / STRESS_SAMPLE_GENERATED_SCENES));
@@ -204,8 +204,8 @@ TEST_SUITE("testing/stress_sample") {
         const temp_directory scratch("stress_sample_replay_errors");
 
         SUBCASE("no command file") {
-            CONJURE_REQUIRE_OK(scratch.write_text("sample/project.json", SAMPLE_PROJECT));
-            CONJURE_REQUIRE_OK(scratch.write_text("project/project.json", SAMPLE_PROJECT));
+            CONJURE_REQUIRE_OK(scratch.write_text("sample/project.cnjr", SAMPLE_PROJECT));
+            CONJURE_REQUIRE_OK(scratch.write_text("project/project.cnjr", SAMPLE_PROJECT));
             const core::result<stress_sample_replay> replay =
               replay_stress_sample(scratch.file("sample"), scratch.file("project"), scratch.file("user_config"));
             CONJURE_CHECK_ERROR(replay, editor::protocol_error_code::INVALID_ARGS);

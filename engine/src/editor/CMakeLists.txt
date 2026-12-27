@@ -116,6 +116,8 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/component_access.h
     core/console_buffer.cpp
     core/editor_application.cpp
+    core/project_rename.h
+    core/project_rename.cpp
     core/editor_camera.cpp
     core/editor_command.cpp
     core/editor_context.cpp

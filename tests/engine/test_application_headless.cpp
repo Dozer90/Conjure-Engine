@@ -927,8 +927,10 @@ TEST_SUITE("engine/application_headless") {
         // The database and the assets:// mount agree: the scene is an asset, the project file is not.
         CHECK(app.context().assets->find("assets://scenes/start.scene.json").has_value());
         CHECK_FALSE(app.context().assets->find("assets://project.json").has_value());
+        CHECK_FALSE(app.context().assets->find("assets://project.cnjr").has_value());
         CHECK(app.context().filesystem->exists("assets://scenes/start.scene.json"));
         CHECK_FALSE(app.context().filesystem->exists("assets://project.json"));
+        CHECK_FALSE(app.context().filesystem->exists("assets://project.cnjr"));
         CHECK(app.context().scenes->loaded_scenes().size() == 1);
         CHECK(app.context().world->entity_count() == 2);
         CHECK(app.run() == 0);

@@ -56,7 +56,7 @@ namespace {
                 mDirectory("integration_ai_protocol"),
                 mUserConfig("integration_user_config") {
                 integration_test::write_file(
-                  mDirectory.path() / "project.json",
+                  mDirectory.path() / "project.cnjr",
                   integration_test::project_json("grid_sweeper")
                 );
                 // The scratch project is the test's own, trusted for this editor only; the user configuration

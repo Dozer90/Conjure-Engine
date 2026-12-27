@@ -188,7 +188,8 @@ namespace conjure::editor::moving {
             auto read = core::json::document::parse(json);
             if (!read.has_value()) {
                 return unreadable(plan, name, support::invalid_args(std::format(
-                  "Repair {} before moving assets. {}", name.empty() ? "project.json" : name, read.get_error().message()
+                  "Repair {} before moving assets. {}", name.empty() ? plan.root.projectFile : name,
+                  read.get_error().message()
                 )));
             }
             const auto root = read.value().root();

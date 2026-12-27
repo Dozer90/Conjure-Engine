@@ -201,7 +201,7 @@ namespace editor_test {
             text += extraMembers;
         }
         text += "\n}\n";
-        std::ofstream stream(root / "project.json", std::ios::binary | std::ios::trunc);
+        std::ofstream stream(root / "project.cnjr", std::ios::binary | std::ios::trunc);
         REQUIRE(stream.is_open());
         stream << text;
     }
@@ -627,7 +627,7 @@ namespace editor_test {
                 buffer << input.rdbuf();
                 std::string content = buffer.str();
                 const std::string key = relative.generic_string();
-                if (key == "project.json") {
+                if (key == "project.cnjr") {
                     // The helper writes its own project.json text and project::save writes another spelling of
                     // the same settings: compare them by meaning.
                     const core::result<engine::project> parsed = engine::project::parse(content, projectRoot);
@@ -1017,7 +1017,7 @@ namespace editor_test {
 
     core::json::document rendering_on_disk(headless_editor &editor) {
         core::result<core::json::document> file =
-          core::json::document::parse_file(editor.project_directory() / "project.json");
+          core::json::document::parse_file(editor.project_directory() / "project.cnjr");
         REQUIRE_MESSAGE(file.has_value(), testing::describe_error(file));
         return core::json::document::from_value(file.value().root()["rendering"]);
     }

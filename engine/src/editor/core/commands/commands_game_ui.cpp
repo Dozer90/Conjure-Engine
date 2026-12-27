@@ -256,16 +256,16 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(auto file, read_project_settings(project, patch.root(), false));
             auto &next = file.settings;
             if (!next.set_pointer("/ui/registry", registry) || !next.set_pointer("/ui/default_font", defaultFont)) {
-                return internal("project.json's \"ui\" is not an object");
+                return internal(project.file_name() + "'s \"ui\" is not an object");
             }
-            core::result<engine::project> parsed = engine::project::parse(next.to_string(), project.root_directory());
+            auto parsed = project.reparse(next.to_string());
             if (!parsed.has_value()) {
                 return internal(std::format("the ui settings do not parse: {}", parsed.get_error().message()));
             }
             const core::result<void> saved = next.write_file(project.file_path(), true);
             if (!saved.has_value()) {
                 return io_error(std::format(
-                  "Cannot write project.json. 'UI registry' was not saved. {}", saved.get_error().message()
+                  "Cannot write {}. 'UI registry' was not saved. {}", project.file_name(), saved.get_error().message()
                 ));
             }
             project = std::move(parsed).value();

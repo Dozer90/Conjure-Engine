@@ -1,5 +1,6 @@
 #include "conjure/editor/ui/editor_workspace.h"
 
+#include "editor/core/project_rename.h"
 #include "editor/core/script_build.h"
 #include "editor/ui/asset_picker.h"
 #include "editor/ui/folder_picker.h"
@@ -475,6 +476,7 @@ namespace conjure::editor::ui {
         }
         if (!trust) {
             context.dismiss_trust_prompt();
+            mConfirmedRename.reset();
             mTrustPromptError.clear();
             return true;
         }
@@ -489,6 +491,41 @@ namespace conjure::editor::ui {
                 mTrustPromptError = "Answer the question about the open scene first, or choose Don't open.";
             }
             return false;
+        }
+        if (const auto rename = context.rename_prompt()) {
+            if (rename != mConfirmedRename.lock()) {
+                return false;
+            }
+            const auto checked = rename->verify();
+            project_trust *answers = context.trust();
+            if (!checked.has_value() || answers == nullptr || !context.play().is_editing()) {
+                context.dismiss_trust_prompt();
+                mConfirmedRename.reset();
+                mTrustPromptError.clear();
+                show_message(
+                  checked.has_value() ? "Open the project again in Edit mode." : checked.get_error().message()
+                );
+                return false;
+            }
+            const auto folder = rename->source.parent_path();
+            if (!answers->is_trusted(folder)) {
+                const auto saved = answers->trust(folder, true, "editor");
+                if (!saved.has_value()) {
+                    mTrustPromptError = support::error_text(saved.get_error());
+                    return false;
+                }
+            }
+            context.dismiss_trust_prompt();
+            mConfirmedRename.reset();
+            mTrustPromptError.clear();
+            pending_action action(pending_kind::OPEN_PROJECT);
+            action.path = support::utf8_from_path(rename->target);
+            action.rename = rename;
+            const auto opened = guard_action(context, std::move(action));
+            if (!opened.has_value()) {
+                show_message(opened.get_error().message());
+            }
+            return opened.has_value();
         }
         const std::string path = support::utf8_from_path(*context.trust_prompt());
         const core::result<core::json::document> trusted = support::run_command(
@@ -596,6 +633,8 @@ namespace conjure::editor::ui {
         if (!kit::is_popup_open(TRUST_DIALOG_KEY)) {
             return;
         }
+        const auto rename = context.rename_prompt();
+        const bool askRename = rename && rename != mConfirmedRename.lock();
         kit::modal_dialog dialog(TRUST_DIALOG_KEY);
         if (!dialog.open()) {
             return;
@@ -603,6 +642,27 @@ namespace conjure::editor::ui {
         if (!asked) {
             // Answered from elsewhere, or deferred until the held action has its answer.
             dialog.close();
+            return;
+        }
+        const project_trust *trust = context.trust();
+        if (askRename) {
+            dialog.headline("Rename Project File?", "Its contents stay the same. Older editors look for the old name.");
+            const auto source = support::utf8_from_path(rename->source.filename());
+            const auto target = support::utf8_from_path(rename->target.filename());
+            dialog.facts({
+              {"From", source}, {"To", target}, {"In", support::utf8_from_path(rename->source.parent_path()), true},
+            });
+            const auto choice = dialog.buttons({.confirm = "Rename and Open", .cancel = "Cancel"});
+            if (choice == kit::dialog_choice::CANCEL) {
+                (void) answer_trust_prompt(context, false);
+                dialog.close();
+            } else if (choice == kit::dialog_choice::CONFIRM) {
+                mConfirmedRename = rename;
+                dialog.close();
+                if (trust != nullptr && trust->is_trusted(rename->source.parent_path())) {
+                    (void) answer_trust_prompt(context, true);
+                }
+            }
             return;
         }
         const std::string path = support::utf8_from_path(*context.trust_prompt());

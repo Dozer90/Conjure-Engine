@@ -43,7 +43,7 @@ using namespace conjure::editor::ui;
 namespace {
     void write_project(const testing::temp_directory &directory, std::string_view name) {
         CONJURE_REQUIRE_OK(directory.write_text(
-          "project.json",
+          "project.cnjr",
           std::format(R"({{"schema_version": 1, "name": "{}", "assets_root": "assets"}})", name)
         ));
     }
@@ -189,7 +189,7 @@ TEST_SUITE("editor/ui/start_screen") {
         CHECK(screen.entries()[1].missing);
         std::filesystem::create_directories(present.path() / "gone");
         {
-            std::ofstream file(present.path() / "gone" / "project.json", std::ios::binary | std::ios::trunc);
+            std::ofstream file(present.path() / "gone" / "project.cnjr", std::ios::binary | std::ios::trunc);
             REQUIRE(file.is_open());
             file << R"({"schema_version": 1, "name": "Gone", "assets_root": "assets"})";
         }
@@ -242,6 +242,34 @@ TEST_SUITE("editor/ui/start_screen") {
         screen.refresh(editor.context());
         CHECK(screen.entries().size() == 1);
     }
+    TEST_CASE("start_screen - Recent resolves a renamed file and requires a choice between siblings") {
+        testing::temp_directory folder = {};
+        const auto root = folder.path().generic_string();
+        CONJURE_REQUIRE_OK(folder.write_text("Original.cnjr", R"({"name":"First"})"));
+        editor_test::headless_editor editor(without_project(settings_listing({{root, "First"}})));
+        editor.trust_project(folder.path());
+        start_screen screen = {};
+        screen.refresh(editor.context());
+        REQUIRE(screen.entries().size() == 1);
+        CHECK(screen.entries()[0].fileText == root + "/Original.cnjr");
+        std::error_code error = {};
+        std::filesystem::rename(folder.file("Original.cnjr"), folder.file("Renamed.cnjr"), error);
+        REQUIRE_FALSE(error);
+        screen.refresh(editor.context());
+        CHECK(screen.entries()[0].fileText == root + "/Renamed.cnjr");
+        CONJURE_REQUIRE_OK(folder.write_text("Other.cnjr", R"({"name":"Second"})"));
+        CHECK_FALSE(screen.open_recent(editor.context(), 0).has_value());
+        CHECK_FALSE(editor.application().has_pending_project_open());
+        screen.refresh(editor.context());
+        CHECK(screen.entries()[0].ambiguous);
+        CHECK_FALSE(screen.entries()[0].missing);
+        CONJURE_REQUIRE_OK(screen.open_project(editor.context(), root + "/Other.cnjr"));
+        editor.pump();
+        const auto &opened = CONJURE_REQUIRE_NOT_NULL(editor.context().project());
+        CHECK(opened.description().name == "Second");
+        CHECK(opened.file_name() == "Other.cnjr");
+    }
+
 
     TEST_CASE("start_screen - Open checks the folder before it sends project.open") {
         testing::temp_directory project = {};
@@ -264,7 +292,7 @@ TEST_SUITE("editor/ui/start_screen") {
           screen.open_project(editor.context(), empty.path().generic_string()),
           core::error_code::NOT_FOUND
         );
-        CHECK(screen.open_problem().find("project.json") != std::string::npos);
+        CHECK(screen.open_problem().find(".cnjr") != std::string::npos);
         CONJURE_CHECK_ERROR(
           screen.open_project(editor.context(), (empty.path() / "notes.txt").generic_string()),
           core::error_code::INVALID_ARGUMENT
@@ -274,7 +302,7 @@ TEST_SUITE("editor/ui/start_screen") {
 
         // A path pasted with quotes, naming the project.json itself, still opens the project's folder.
         editor.trust_project(project.path());
-        const std::string pasted = std::format("  \"{}\"  ", (project.path() / "project.json").generic_string());
+        const std::string pasted = std::format("  \"{}\"  ", (project.path() / "project.cnjr").generic_string());
         CONJURE_REQUIRE_OK(screen.open_project(editor.context(), pasted));
         CHECK(screen.open_problem().empty());
         editor.pump();
@@ -329,7 +357,7 @@ TEST_SUITE("editor/ui/start_screen") {
 
         CONJURE_REQUIRE_OK(screen.create_project(editor.context(), folder, "  Grid Sweeper "));
         CHECK(screen.new_problem().empty());
-        CHECK(std::filesystem::is_regular_file(parent.path() / "Grid Sweeper" / "project.json"));
+        CHECK(std::filesystem::is_regular_file(parent.path() / "Grid Sweeper" / "Grid Sweeper.cnjr"));
         CHECK(std::filesystem::is_directory(parent.path() / "Grid Sweeper" / "assets" / "scenes"));
         editor.pump();
         REQUIRE(editor.context().project() != nullptr);
@@ -395,7 +423,7 @@ TEST_SUITE("editor/ui/start_screen") {
             CHECK_FALSE(screen.new_problem().empty());
             CHECK_FALSE(editor.context().trust_prompt().has_value());
         }
-        CHECK(std::filesystem::is_regular_file(made / "project.json"));
+        CHECK(std::filesystem::is_regular_file(made / "Empty Game.cnjr"));
         CHECK_FALSE(editor.context().host()->has_pending_project_open());
     }
 
@@ -404,7 +432,7 @@ TEST_SUITE("editor/ui/start_screen") {
         // and also kept PROJECT_NOT_TRUSTED as the problem line under it. In a window the question is the answer.
         testing::temp_directory folder = {};
         CONJURE_REQUIRE_OK(folder.write_text(
-          "project.json",
+          "project.cnjr",
           R"({"schema_version": 1, "name": "downloaded", "assets_root": "assets"})"
         ));
         editor_test::headless_editor editor(without_project());
@@ -517,7 +545,7 @@ TEST_SUITE("editor/ui/start_screen") {
         CHECK(openHeading->text == kit::colour_token::STRONG);
         const kit::record_item *hint = find_text(
           kit::widget_kind::LABEL,
-          "The project's folder, the one that holds project.json."
+          "Choose a .cnjr file, or enter its folder."
         );
         REQUIRE(hint != nullptr);
         CHECK(hint->text == kit::colour_token::MUTED);
@@ -550,7 +578,9 @@ TEST_SUITE("editor/ui/start_screen") {
         CHECK(removes[0]->bounds.min.x > opens[0]->bounds.max.x);
         // The folder in the column's width, its end kept (display::elide_path).
         const std::string shownRoot =
-          display::elide_path(presentRoot, column.width(), kit::type_role::MONO_SMALL, uiKit.kit().metrics());
+          display::elide_path(
+            presentRoot + "/project.cnjr", column.width(), kit::type_role::MONO_SMALL, uiKit.kit().metrics()
+          );
         const kit::record_item *root = find_text(kit::widget_kind::LABEL, shownRoot);
         REQUIRE(root != nullptr);
         CHECK(root->role == kit::type_role::MONO_SMALL);
@@ -595,7 +625,7 @@ TEST_SUITE("editor/ui/start_screen") {
             start_screen screen = {};
             draw_frame(editor, screen, scope);
             click(editor, screen, scope, recorded(start_screen::OPEN_KEY).id);
-            CHECK(screen.open_problem().find("Enter the folder") != std::string::npos);
+            CHECK(screen.open_problem().find("Enter a .cnjr") != std::string::npos);
             CHECK_FALSE(editor.context().host()->has_pending_project_open());
             // Create with a name typed and no folder: its own sentence.
             type_into(editor, screen, scope, start_screen::NEW_NAME_KEY, "Typed Game");
@@ -606,7 +636,7 @@ TEST_SUITE("editor/ui/start_screen") {
             type_into(editor, screen, scope, start_screen::NEW_FOLDER_KEY, parent.path().generic_string());
             click(editor, screen, scope, recorded(start_screen::CREATE_KEY).id);
             CHECK(screen.new_problem().empty());
-            CHECK(std::filesystem::is_regular_file(parent.path() / "Typed Game" / "project.json"));
+            CHECK(std::filesystem::is_regular_file(parent.path() / "Typed Game" / "Typed Game.cnjr"));
             CHECK(editor.context().host()->has_pending_project_open());
             // While the switch is pending the screen says so, and nothing more can be started: the sections are
             // disabled, their sentences in the disabled text.
@@ -696,7 +726,7 @@ TEST_SUITE("editor/ui/start_screen") {
             // Enter in the Folder field creates the project and opens it.
             type_into(editor, screen, scope, start_screen::NEW_FOLDER_KEY, parent.path().generic_string());
             CHECK(screen.new_problem().empty());
-            CHECK(std::filesystem::is_regular_file(parent.path() / "Entered Game" / "project.json"));
+            CHECK(std::filesystem::is_regular_file(parent.path() / "Entered Game" / "Entered Game.cnjr"));
             CHECK(editor.context().host()->has_pending_project_open());
         }
     }
@@ -790,7 +820,7 @@ TEST_SUITE("editor/ui/start_screen") {
             const std::string name = std::format("Project {}", index);
             const std::string folder = std::format("project_{}", index);
             CONJURE_REQUIRE_OK(folders.write_text(
-              folder + "/project.json",
+              folder + "/project.cnjr",
               std::format(R"({{"schema_version": 1, "name": "{}", "assets_root": "assets"}})", name)
             ));
             recent.push_back(core::json::object({

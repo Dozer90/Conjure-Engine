@@ -559,12 +559,12 @@ class CommandFileTests(TestCase):
             "project.create makes, and follows the editor's new window"])
 
     def test_a_project_must_be_a_project_folder_of_the_repository(self) -> None:
-        write_json(self.tree.root / "samples" / "demo" / "project.json", {"name": "demo"})
+        write_json(self.tree.root / "samples" / "demo" / "project.cnjr", {"name": "demo"})
         (self.tree.root / "samples" / "empty").mkdir(parents=True)
         commands, problems = self.load({"project": "samples/demo", "requests": []})
         self.assertEqual(problems, [])
         self.assertEqual(commands.project, self.tree.root / "samples" / "demo")
-        for project, expected in (("samples/empty", "holds no project.json"), ("../outside", "must name a folder"),
+        for project, expected in (("samples/empty", "holds no unique .cnjr file"), ("../outside", "must name a folder"),
                                   ("/abs", "must name a folder"), ("", "must name a folder"), (3, "must name"),
                                   ("..\\..\\x", "must name a folder"), ("C:/x", "must name a folder"),
                                   ("C:\\x", "must name a folder"), ("C:x", "must name a folder"),
@@ -684,7 +684,7 @@ class PlanTests(TestCase):
 
     def test_a_project_run_resets_the_layout_first_and_opens_a_trusted_copy(self) -> None:
         project = self.tree.root / "samples" / "demo"
-        write_json(project / "project.json", {"name": "demo"})
+        write_json(project / "project.cnjr", {"name": "demo"})
         (project / ".conjure").mkdir()
         (project / ".conjure" / "ai_token").write_text("secret", encoding="utf-8")
         (project / "assets").mkdir()
@@ -729,7 +729,7 @@ class StagingTests(TestCase):
         write_json(sample / shots.DOWNLOADED_ASSETS_FILE, {"schema": 1, "assets": assets})
         (sample / "meta").mkdir()
         (sample / "meta" / "Helmet.glb.meta").write_text("helmet meta", encoding="utf-8")
-        write_json(copy / "project.json", {"name": "demo", "assets_root": "content"})
+        write_json(copy / "project.cnjr", {"name": "demo", "assets_root": "content"})
         (downloaded / "models").mkdir(parents=True)
         (downloaded / "models" / "Helmet.glb").write_bytes(b"glb")
         return sample, copy, downloaded
@@ -778,7 +778,7 @@ class StagingTests(TestCase):
         for assets_root in ("../out", "C:/out", "..\\out", 3):
             with self.subTest(assets_root=assets_root):
                 sample, copy, downloaded = self.sample([self.HELMET])
-                write_json(copy / "project.json", {"name": "demo", "assets_root": assets_root})
+                write_json(copy / "project.cnjr", {"name": "demo", "assets_root": assets_root})
                 with self.assertRaisesRegex(ValueError, "assets_root must be a folder of the project"):
                     shots.stage_downloaded(sample, copy, downloaded)
 
@@ -793,13 +793,13 @@ class StagingTests(TestCase):
         sample, copy, downloaded = self.sample([])
         (sample / shots.DOWNLOADED_ASSETS_FILE).unlink()
         shots.stage_downloaded(sample, copy, downloaded)
-        self.assertEqual(sorted(path.name for path in copy.iterdir()), ["project.json"])
+        self.assertEqual(sorted(path.name for path in copy.iterdir()), ["project.cnjr"])
 
     def test_a_run_stages_from_the_folder_the_variable_names(self) -> None:
         sample, _, downloaded = self.sample([self.HELMET])
         project = self.tree.root / "samples" / "demo"
         shutil.copytree(sample, project)
-        write_json(project / "project.json", {"name": "demo", "assets_root": "content"})
+        write_json(project / "project.cnjr", {"name": "demo", "assets_root": "content"})
         source = self.tree.page("tour", text="# Tour\n<!-- screenshot: tour/main-window: the editor; demo open -->\n",
                                 commands={"project": "samples/demo", "requests": [{"shot": "main-window"}]})
         page, problems = self.tree.load(source)
@@ -1601,7 +1601,7 @@ class RunTests(TestCase):
 
     def test_what_the_editor_wrote_in_the_run_root_goes_with_the_page(self) -> None:
         project = self.tree.root / "samples" / "demo"
-        write_json(project / "project.json", {"name": "demo"})
+        write_json(project / "project.cnjr", {"name": "demo"})
         self.source = self.tree.page("tour", commands={"project": "samples/demo", "requests": [
             {"shot": "main-window"}, {"shot": "inspector", "crop": INSPECTOR_CROP}]})
         made = []
@@ -1699,7 +1699,7 @@ class RunTests(TestCase):
         """Takes a page of a sample with a script, its two shots with the steps 'between' them; its problems and the
         requests sent."""
         project = self.tree.root / "samples" / "demo"
-        write_json(project / "project.json", {"name": "demo"})
+        write_json(project / "project.cnjr", {"name": "demo"})
         for folder in ("scripts", "assets"):
             (project / folder).mkdir()
             (project / folder / "Game.cs").write_text("class Game {}", encoding="utf-8")
@@ -1790,7 +1790,7 @@ class RunTests(TestCase):
 
     def test_a_page_whose_sample_lacks_a_downloaded_asset_fails_before_the_editor_starts(self) -> None:
         project = self.tree.root / "samples" / "demo"
-        write_json(project / "project.json", {"name": "demo"})
+        write_json(project / "project.cnjr", {"name": "demo"})
         write_json(project / shots.DOWNLOADED_ASSETS_FILE, {"schema": 1, "assets": [
             {"source": "models/Helmet.glb", "destination": "downloaded/Helmet.glb", "meta": "meta/Helmet.glb.meta"}]})
         self.source = self.tree.page("tour", commands={"project": "samples/demo", "requests": [

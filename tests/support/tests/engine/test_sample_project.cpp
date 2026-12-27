@@ -48,7 +48,7 @@ namespace {
     /// environment().downloadedAssetRoot, so they stage against fake downloads whatever tests/.downloaded holds.
     /// </summary>
     void write_downloaded_fixture(const temp_directory &scratch) {
-        CONJURE_REQUIRE_OK(scratch.write_text("sample/project.json", FAKE_PROJECT));
+        CONJURE_REQUIRE_OK(scratch.write_text("sample/project.cnjr", FAKE_PROJECT));
         CONJURE_REQUIRE_OK(scratch.write_text("sample/downloaded_assets.json", FAKE_DOWNLOADED_LIST));
         CONJURE_REQUIRE_OK(scratch.write_text("sample/downloaded_meta/Fake.glb.meta", "fake glb meta"));
         CONJURE_REQUIRE_OK(scratch.write_text("sample/downloaded_meta/sky.hdr.meta", "sky meta"));
@@ -69,7 +69,7 @@ TEST_SUITE("testing/sample_project") {
 
     TEST_CASE("sample_project - the copy leaves out .conjure, bin, obj, the top-level commands and the excludes") {
         temp_directory scratch("sample_project_copy");
-        CONJURE_REQUIRE_OK(scratch.write_text("sample/project.json", FAKE_PROJECT));
+        CONJURE_REQUIRE_OK(scratch.write_text("sample/project.cnjr", FAKE_PROJECT));
         CONJURE_REQUIRE_OK(scratch.write_text("sample/notes.txt", "notes"));
         CONJURE_REQUIRE_OK(scratch.write_text("sample/bin", "a file named bin is no build folder"));
         CONJURE_REQUIRE_OK(scratch.write_text("sample/content/models/primitives.gltf", "gltf"));
@@ -114,7 +114,7 @@ TEST_SUITE("testing/sample_project") {
         std::error_code error = {};
         CHECK(std::filesystem::equivalent(root, scratch.file("staged"), error));
 
-        CHECK(read_text(root / "project.json") == FAKE_PROJECT);
+        CHECK(read_text(root / "project.cnjr") == FAKE_PROJECT);
         CHECK(read_text(root / "content/models/primitives.gltf") == "gltf");
         CHECK(read_text(root / "content/scenes_extra/kept.json") == "{}");
         CHECK(read_text(root / "content/commands/kept.json") == "[]");
@@ -141,13 +141,13 @@ TEST_SUITE("testing/sample_project") {
 
     TEST_CASE("sample_project - an empty existing destination folder is used") {
         temp_directory scratch("sample_project_empty_destination");
-        CONJURE_REQUIRE_OK(scratch.write_text("sample/project.json", FAKE_PROJECT));
+        CONJURE_REQUIRE_OK(scratch.write_text("sample/project.cnjr", FAKE_PROJECT));
         std::error_code error = {};
         REQUIRE(std::filesystem::create_directories(scratch.file("staged"), error));
 
         const core::result<std::filesystem::path> staged = stage_sample_project(options_for(scratch));
         CONJURE_REQUIRE_OK(staged);
-        CHECK(read_text(staged.value() / "project.json") == FAKE_PROJECT);
+        CHECK(read_text(staged.value() / "project.cnjr") == FAKE_PROJECT);
     }
 
     TEST_CASE("sample_project - without withDownloaded no downloaded asset or meta is placed") {
@@ -182,7 +182,7 @@ TEST_SUITE("testing/sample_project") {
         CAPTURE(assetsRoot);
         const std::string project =
           R"({"schema_version": 1, "name": "fake_sample", "assets_root": ")" + std::string(assetsRoot) + "\"}";
-        CONJURE_REQUIRE_OK(scratch.write_text("sample/project.json", project));
+        CONJURE_REQUIRE_OK(scratch.write_text("sample/project.cnjr", project));
 
         sample_stage_options options = options_for(scratch);
         options.withDownloaded = true;
@@ -243,12 +243,12 @@ TEST_SUITE("testing/sample_project") {
             named = "downloaded_assets.json";
         }
         SUBCASE("project.json") {
-            removed = "sample/project.json";
-            named = "sample/project.json' does not exist";
+            removed = "sample/project.cnjr";
+            named = "sample/project.cnjr' does not exist";
         }
         SUBCASE("project.json left out by an exclude") {
-            excludes[0] = "project.json";
-            named = "sample/project.json' was left out by an exclude";
+            excludes[0] = "project.cnjr";
+            named = "sample/project.cnjr' was left out by an exclude";
         }
         CAPTURE(removed);
         CAPTURE(excludes[0]);
@@ -345,7 +345,7 @@ TEST_SUITE("testing/sample_project") {
         CAPTURE(assetsRoot);
         const std::string project =
           R"({"schema_version": 1, "name": "fake_sample", "assets_root": ")" + assetsRoot + "\"}";
-        CONJURE_REQUIRE_OK(scratch.write_text("sample/project.json", project));
+        CONJURE_REQUIRE_OK(scratch.write_text("sample/project.cnjr", project));
 
         sample_stage_options options = options_for(scratch);
         options.withDownloaded = true;
@@ -360,7 +360,7 @@ TEST_SUITE("testing/sample_project") {
 
     TEST_CASE("sample_project - the game assembly with its pdb and deps and the plugin folder are copied") {
         temp_directory scratch("sample_project_binaries");
-        CONJURE_REQUIRE_OK(scratch.write_text("sample/project.json", FAKE_PROJECT));
+        CONJURE_REQUIRE_OK(scratch.write_text("sample/project.cnjr", FAKE_PROJECT));
         CONJURE_REQUIRE_OK(scratch.write_text("build/managed/Game.dll", "dll"));
         CONJURE_REQUIRE_OK(scratch.write_text("build/managed/Other.dll", "not the game"));
         CONJURE_REQUIRE_OK(scratch.write_text("build/plugin/module.json", "{}"));
@@ -394,7 +394,7 @@ TEST_SUITE("testing/sample_project") {
 
     TEST_CASE("sample_project - a missing game assembly or plugin folder fails with NOT_FOUND and stages nothing") {
         temp_directory scratch("sample_project_missing_binaries");
-        CONJURE_REQUIRE_OK(scratch.write_text("sample/project.json", FAKE_PROJECT));
+        CONJURE_REQUIRE_OK(scratch.write_text("sample/project.cnjr", FAKE_PROJECT));
         CONJURE_REQUIRE_OK(scratch.write_text("build/managed/Game.dll", "dll"));
 
         sample_stage_options options = options_for(scratch);
@@ -419,7 +419,7 @@ TEST_SUITE("testing/sample_project") {
 
     TEST_CASE("sample_project - a failure leaves an empty existing destination empty") {
         temp_directory scratch("sample_project_failure_keeps_folder");
-        CONJURE_REQUIRE_OK(scratch.write_text("sample/project.json", FAKE_PROJECT));
+        CONJURE_REQUIRE_OK(scratch.write_text("sample/project.cnjr", FAKE_PROJECT));
         CONJURE_REQUIRE_OK(scratch.write_text("sample/content/models/primitives.gltf", "gltf"));
         std::error_code error = {};
         REQUIRE(std::filesystem::create_directories(scratch.file("staged"), error));
@@ -433,7 +433,7 @@ TEST_SUITE("testing/sample_project") {
 
     TEST_CASE("sample_project - a destination that is a file or a folder with contents fails with ALREADY_EXISTS") {
         temp_directory scratch("sample_project_occupied");
-        CONJURE_REQUIRE_OK(scratch.write_text("sample/project.json", FAKE_PROJECT));
+        CONJURE_REQUIRE_OK(scratch.write_text("sample/project.cnjr", FAKE_PROJECT));
 
         std::string_view occupant = {};
         SUBCASE("a file") {
@@ -448,6 +448,7 @@ TEST_SUITE("testing/sample_project") {
         CONJURE_CHECK_ERROR(stage_sample_project(options_for(scratch)), core::error_code::ALREADY_EXISTS);
         CHECK(read_text(scratch.file(occupant)) == "earlier");
         CHECK_FALSE(path_exists(scratch.file("staged/project.json")));
+        CHECK_FALSE(path_exists(scratch.file("staged/project.cnjr")));
     }
 
     TEST_CASE("sample_project - a missing sample folder fails with NOT_FOUND naming it") {
@@ -464,7 +465,7 @@ TEST_SUITE("testing/sample_project") {
 
     TEST_CASE("sample_project - an entry whose type cannot be read fails with IO_FAILURE and stages nothing") {
         temp_directory scratch("sample_project_dangling_link");
-        CONJURE_REQUIRE_OK(scratch.write_text("sample/project.json", FAKE_PROJECT));
+        CONJURE_REQUIRE_OK(scratch.write_text("sample/project.cnjr", FAKE_PROJECT));
         std::error_code error = {};
         std::filesystem::create_symlink("no_such_target", scratch.file("sample/dangling"), error);
         if (error) {
@@ -490,7 +491,7 @@ TEST_SUITE("testing/sample_project") {
         const core::result<std::filesystem::path> staged = stage_sample_project(options);
         if (excluded) {
             CONJURE_REQUIRE_OK(staged);
-            CHECK(read_text(staged.value() / "project.json") == FAKE_PROJECT);
+            CHECK(read_text(staged.value() / "project.cnjr") == FAKE_PROJECT);
             return;
         }
         REQUIRE_FALSE(staged.has_value());
@@ -502,9 +503,9 @@ TEST_SUITE("testing/sample_project") {
 
     TEST_CASE("sample_project - invalid options fail with INVALID_ARGUMENT") {
         temp_directory scratch("sample_project_invalid");
-        CONJURE_REQUIRE_OK(scratch.write_text("sample/project.json", FAKE_PROJECT));
+        CONJURE_REQUIRE_OK(scratch.write_text("sample/project.cnjr", FAKE_PROJECT));
         sample_stage_options options = options_for(scratch);
-        const std::string absoluteExclude = scratch.file("sample/project.json").string();
+        const std::string absoluteExclude = scratch.file("sample/project.cnjr").string();
         std::array<std::string_view, 1> excludes = {};
 
         SUBCASE("no sample folder") {
@@ -589,7 +590,7 @@ TEST_SUITE("testing/sample_project") {
             walker.increment(error);
         }
         CHECK_FALSE(error);
-        CHECK(entries == 4);  // project.json, assets, assets/imported, assets/imported/Placed.glb
+        CHECK(entries == 4);  // project.cnjr, assets, assets/imported, assets/imported/Placed.glb
     }
 
     TEST_CASE("downloaded_asset_project - a missing download fails with NOT_FOUND naming it and stages nothing") {
@@ -685,5 +686,6 @@ TEST_SUITE("testing/sample_project") {
         );
         CHECK(read_text(scratch.file(occupant)) == "earlier");
         CHECK_FALSE(path_exists(scratch.file("project/project.json")));
+        CHECK_FALSE(path_exists(scratch.file("project/project.cnjr")));
     }
 }

@@ -1,6 +1,7 @@
 #include "editor/ui/project_flow.h"
 
 #include "editor/core/commands/starting_objects.h"
+#include "editor/core/project_rename.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 
@@ -12,6 +13,7 @@
 #include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/path_utils.h"
+#include "conjure/engine/engine_error.h"
 #include "conjure/engine/project.h"
 
 #include <format>
@@ -41,21 +43,17 @@ namespace conjure::editor::ui::project_flow {
         if (trimmed.empty()) {
             return core::make_error(
               core::error_code::INVALID_ARGUMENT,
-              "Enter the folder of a project: the one that holds its project.json."
+              "Enter a .cnjr file or the folder that holds it."
             );
         }
         std::filesystem::path folder = support::path_from_utf8(trimmed).lexically_normal();
         if (!folder.is_absolute()) {
             return core::make_error(
               core::error_code::INVALID_ARGUMENT,
-              "Enter the full path of the project's folder, starting from the drive or the root folder."
+              "Enter the full path of the file or folder, starting from the drive or the root folder."
             );
         }
         std::error_code ignored = {};
-        const std::filesystem::path projectFile = std::filesystem::path(engine::PROJECT_FILE_NAME);
-        if (folder.filename() == projectFile && std::filesystem::is_regular_file(core::native_path(folder), ignored)) {
-            folder = folder.parent_path();
-        }
         // A trailing separator leaves an empty file name behind; the project's own root never has one.
         if (folder.has_relative_path() && folder.filename().empty()) {
             folder = folder.parent_path();
@@ -64,22 +62,23 @@ namespace conjure::editor::ui::project_flow {
         if (!std::filesystem::exists(core::native_path(folder), ignored)) {
             return core::make_error(core::error_code::NOT_FOUND, "'{}' does not exist.", shown);
         }
-        if (!std::filesystem::is_directory(core::native_path(folder), ignored)) {
+        const auto selected = engine::project::locate(folder);
+        if (selected.has_value()) {
+            return selected.value();
+        }
+        if (selected.get_error().is(engine::engine_error::PROJECT_NOT_FOUND)) {
             return core::make_error(
-              core::error_code::INVALID_ARGUMENT,
-              "'{}' is a file. Enter the folder that holds the project's project.json.",
-              shown
+              core::error_code::NOT_FOUND, "'{}' holds no .cnjr file. Choose the project's own folder.", shown
             );
         }
-        if (!std::filesystem::is_regular_file(core::native_path(folder / projectFile), ignored)) {
+        if (std::filesystem::is_regular_file(core::native_path(folder), ignored) &&
+            !core::str::iends_with(shown, engine::PROJECT_EXTENSION) &&
+            folder.filename() != engine::PROJECT_FILE_NAME) {
             return core::make_error(
-              core::error_code::NOT_FOUND,
-              "'{}' is not a Conjure project: it holds no project.json. Pick the project's own folder, or make a new "
-              "project.",
-              shown
+              core::error_code::INVALID_ARGUMENT, "'{}' is a file. Choose a .cnjr project file.", shown
             );
         }
-        return folder;
+        return selected.get_error();
     }
 
     core::result<std::filesystem::path> resolve_new_project(std::string_view parentFolder, std::string_view name) {
@@ -119,8 +118,7 @@ namespace conjure::editor::ui::project_flow {
         if (!std::filesystem::exists(core::native_path(folder), ignored)) {
             return folder;
         }
-        const std::filesystem::path projectFile = folder / std::filesystem::path(engine::PROJECT_FILE_NAME);
-        if (std::filesystem::is_regular_file(core::native_path(projectFile), ignored)) {
+        if (engine::project::locate(folder).has_value()) {
             return core::make_error(
               core::error_code::ALREADY_EXISTS,
               "'{}' already holds a project. Open it instead, or choose another name.",
@@ -145,19 +143,24 @@ namespace conjure::editor::ui::project_flow {
     }
 
     core::result<void> open_project(editor_context &context, const std::filesystem::path &folder) {
+        CONJURE_TRY_ASSIGN(const auto selected, engine::project::locate(folder));
+        CONJURE_TRY_ASSIGN(const auto rename, project_rename::inspect(selected));
+        if (rename) {
+            return context.offer_project_rename(rename);
+        }
         // discard: every caller has settled the open scene first (code sweep F103). The workspace asks through its
         // unsaved-changes prompt before it gets here, and the start screen has no scene open.
         const core::result<core::json::document> opened = support::run_command(
           context,
           "project.open",
-          core::json::object({{"path", support::utf8_from_path(folder)}, {"discard", true}})
+          core::json::object({{"path", support::utf8_from_path(selected)}, {"discard", true}})
         );
         if (opened.has_value()) {
             return core::result<void>::success();
         }
         // A project nobody answered for (D27) while the window asks about it: the question is what the user acts on,
         // and Trust and open completes the open, so the refusal is no failure to report beside it.
-        if (opened.get_error().is(protocol_error_code::PROJECT_NOT_TRUSTED) && trust_prompt_names(context, folder)) {
+        if (opened.get_error().is(protocol_error_code::PROJECT_NOT_TRUSTED) && trust_prompt_names(context, selected)) {
             return core::result<void>::success();
         }
         return opened.get_error();
@@ -194,7 +197,7 @@ namespace conjure::editor::ui::project_flow {
           context,
           "project.create",
           core::json::object({
-            {"path", support::utf8_from_path(folder)},
+            {"path", support::utf8_from_path(folder / "")},
             {"name", core::str::trim(name)},
             {"scene", simple ? "simple" : "empty"},
           })
@@ -202,6 +205,6 @@ namespace conjure::editor::ui::project_flow {
         if (!created.has_value()) {
             return created.get_error();
         }
-        return open_project(context, folder);
+        return open_project(context, support::path_from_utf8(created.value().root()["projectFile"].as_string()));
     }
 }

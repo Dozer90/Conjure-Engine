@@ -8,6 +8,7 @@
 #include "conjure/core/json/value.h"
 #include "conjure/core/log.h"
 #include "conjure/core/types.h"
+#include "conjure/engine/engine_error.h"
 #include "conjure/engine/project.h"
 
 #include <algorithm>
@@ -394,19 +395,22 @@ namespace {
       const std::filesystem::path &downloadedRoot
     ) {
         CONJURE_TRY_ASSIGN(const std::vector<downloaded_entry> entries, read_downloaded_list(sampleDirectory));
+        const auto chosen = engine::project::locate(sampleDirectory);
+        if (!chosen.has_value() && !chosen.get_error().is(engine::engine_error::PROJECT_NOT_FOUND)) {
+            return chosen.get_error();
+        }
+        const auto file = chosen.has_value() ? chosen.value() : sampleDirectory / "project.cnjr";
+        const auto stagedFile = root / file.filename();
         std::error_code projectError = {};
-        if (!std::filesystem::is_regular_file(root / engine::PROJECT_FILE_NAME, projectError)) {
-            // Name the file the caller can act on: the sample's own project.json, which an exclude may have left out.
-            const std::filesystem::path sampleProject = sampleDirectory / engine::PROJECT_FILE_NAME;
-            const bool sampleHasProject = std::filesystem::is_regular_file(sampleProject, projectError);
+        if (!chosen.has_value() || !std::filesystem::is_regular_file(stagedFile, projectError)) {
             return core::make_error(
               core::error_code::NOT_FOUND,
               "sample stage: '{}' {}; the downloaded assets go below its assets root",
-              sampleProject.generic_string(),
-              sampleHasProject ? "was left out by an exclude" : "does not exist"
+              file.generic_string(),
+              chosen.has_value() ? "was left out by an exclude" : "does not exist"
             );
         }
-        CONJURE_TRY_ASSIGN(const engine::project staged, engine::project::load(root));
+        CONJURE_TRY_ASSIGN(const engine::project staged, engine::project::load(stagedFile));
         if (!stays_within(staged.description().assetsRoot)) {
             return core::make_error(
               core::error_code::INVALID_ARGUMENT,
@@ -513,7 +517,7 @@ namespace {
         project.set("schema_version", engine::PROJECT_SCHEMA_VERSION);
         project.set("name", options.name);
         project.set("assets_root", DOWNLOADED_PROJECT_ASSETS_ROOT);
-        CONJURE_TRY(project.write_file(root / engine::PROJECT_FILE_NAME, true));
+        CONJURE_TRY(project.write_file(root / "project.cnjr", true));
         return copy_one_file(source, root / DOWNLOADED_PROJECT_ASSETS_ROOT / options.assetPath);
     }
 

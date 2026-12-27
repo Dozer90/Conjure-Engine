@@ -1341,7 +1341,7 @@ TEST_SUITE("editor/ui/panels/game_panel") {
     TEST_CASE("game_panel - a framed picture lies between black bars, over which the game has the mouse but no press") {
         testing::temp_directory directory("editor_game_panel_framed");
         {
-            std::ofstream project(directory.path() / "project.json", std::ios::binary);
+            std::ofstream project(directory.path() / "project.cnjr", std::ios::binary);
             project << R"({"schema_version": 1, "name": "framed", "window": {"aspect_ratio": "9:16"}})";
         }
         editor_test::picture_editor fixture(directory.path());

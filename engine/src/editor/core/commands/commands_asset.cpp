@@ -3073,9 +3073,9 @@ namespace conjure::editor::support {
             // next start of the project finds no scene to load. The event reaches protocol clients, and the
             // same words at WARN reach the Console, where someone who deleted the file in the window looks.
             const std::string message = std::format(
-              "'{}' was the project's startup scene: project.json still names it, so the project starts "
+              "'{}' was the project's startup scene: {} still names it, so the project starts "
               "without a scene until project.set_settings names another or the file is restored",
-              shownPath
+              shownPath, context.project()->file_name()
             );
             CONJURE_LOG_WARN(LOG_EDITOR, "{}", message);
             context.events().emit(
@@ -3689,7 +3689,7 @@ namespace conjure::editor::support {
                 uses.startup = startup;
             }
             if (!uses.startup.empty()) {
-                note(uses.startup, "project.json");
+                note(uses.startup, context.project()->file_name());
             }
             const auto collectOwners = [&](const std::string &file) {
                 for (const auto &owner : database.owners_of_side_file(file)) {
@@ -5130,7 +5130,10 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(const bool same, matches_edit(context, member, files.undo, check));
             if (!same || check.gone) {
                 if (!member.native.empty()) {
-                    return io_error("project.json changed outside Conjure. 'UI registry' was not saved.");
+                    const auto name = member.native.filename().u8string();
+                    return io_error(std::format(
+                      "{} changed outside Conjure. 'UI registry' was not saved.", std::string(name.begin(), name.end())
+                    ));
                 }
                 const auto path = check.sidecar ? assets::meta_path_of(member.path) : member.path;
                 return io_error(std::format("Kept '{}'. It changed during UI creation history.", path));

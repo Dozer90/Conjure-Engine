@@ -17,7 +17,7 @@
 // and the panels while no project is open (an editor started without --project, or a windowed one whose --project
 // could not be opened: the first draw shows why, editor_host::startup_problem, as the Open problem). It lists the
 // recent projects of the user configuration (editor_user_settings::recentProjects, most recent first; a project whose
-// folder no longer holds a project.json is marked missing and can be removed from the list) and offers Open (a folder
+// folder no longer holds a project file is marked missing and can be removed from it) and offers Open (a folder
 // path, project.open) and New (a name and the folder to create it in, project.create then project.open). Opening
 // restarts the engine at the end of the frame (editor_application), which brings a new UI layer, a new workspace and a
 // new start screen. It is drawn with the widget kit (docs/design/04b_editor_widget_kit.md 3.16.11), in a column centred
@@ -33,8 +33,10 @@ namespace conjure::editor::ui {
     struct start_screen_entry {
         std::filesystem::path root = {};    // the project's folder
         std::string name = "";              // its display name
-        std::string rootText = "";          // the folder as UTF-8 with forward slashes, shown with its end kept
-        bool missing = false;               // no project.json in the folder when the list was last checked
+        std::string rootText = "";          // the folder as UTF-8 with forward slashes
+        std::string fileText = "";          // the file as resolved on the last refresh
+        bool missing = false;
+        bool ambiguous = false;             // choose a file instead of guessing a sibling
     };
 
     class CONJURE_API start_screen final {
@@ -101,7 +103,7 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
-            /// What Open does: checks the typed folder (a project's folder, or its project.json; quotes around it are
+            /// What Open does: checks the typed folder (a project's folder, or its .cnjr file; quotes around it are
             /// dropped) and sends project.open. On failure the sentence for the user is kept (open_problem()) and the
             /// error returned: INVALID_ARGUMENT or NOT_FOUND from the check, or the command's error.
             /// </summary>

@@ -113,7 +113,7 @@ TEST_SUITE("editor/batch_command") {
     TEST_CASE("regression - #410 a failed inverse prevents a batch from claiming every change was taken back") {
         editor_test::headless_editor editor = {};
         editor.log().allow_errors();
-        const auto file = editor.project_directory() / "project.json";
+        const auto file = editor.project_directory() / "project.cnjr";
         const auto before = editor_test::read_text_file(file);
         std::optional<editor_test::replace_blocker> blocker = std::nullopt;
         auto &events = editor.context().events();

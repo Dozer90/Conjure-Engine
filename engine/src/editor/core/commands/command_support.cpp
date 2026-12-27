@@ -1116,10 +1116,14 @@ namespace conjure::editor::support {
             return {};
         }
 
-        [[nodiscard]] core::error project_write_refused(std::string_view setting) {
+        [[nodiscard]] core::error project_write_refused(
+          const engine::project &project,
+          std::string_view setting
+        ) {
             return core::make_error(
               protocol_error_code::STALE_STATE,
-              "project.json was changed outside Conjure. '{}' was not saved.",
+              "{} was changed outside Conjure. '{}' was not saved.",
+              project.file_name(),
               setting
             );
         }
@@ -1128,11 +1132,7 @@ namespace conjure::editor::support {
           const engine::project &project,
           const core::json::value &settings
         ) {
-            return engine::project::parse(
-              core::json::document::from_value(settings).to_string(),
-              project.root_directory(),
-              engine::project_parse_warnings::QUIET
-            );
+            return project.reparse(core::json::document::from_value(settings).to_string());
         }
 
         // Overlay the original members, including nulls. A JSON merge patch would erase those nulls.
@@ -1246,25 +1246,25 @@ namespace conjure::editor::support {
         core::vfs::native_file_system files(project.root_directory(), true);
         if (!kind.has_value() || kind.value() != core::vfs::native_entry_kind::REGULAR_FILE) {
             return io_error(std::format(
-              "project.json is missing or inaccessible. '{}' was not saved.", first_project_setting(patch)
+              "{} is missing or inaccessible. '{}' was not saved.",
+              project.file_name(), first_project_setting(patch)
             ));
         }
-        const auto bytes = files.read_file(engine::PROJECT_FILE_NAME);
+        const auto bytes = files.read_file(project.file_name());
         if (!bytes.has_value() || bytes.value().empty()) {
             return io_error(std::format(
-              "project.json could not be read. '{}' was not saved.", first_project_setting(patch)
+              "{} could not be read. '{}' was not saved.",
+              project.file_name(), first_project_setting(patch)
             ));
         }
         file.text.assign(reinterpret_cast<const char *>(bytes.value().data()), bytes.value().size());
         const auto raw = core::json::document::parse(file.text);
-        auto onDisk = engine::project::parse(
-          file.text, project.root_directory(), engine::project_parse_warnings::QUIET
-        );
+        auto onDisk = project.reparse(file.text);
         if (!raw.has_value() || !onDisk.has_value()) {
             if (replay) {
-                return io_error("project.json cannot be read yet. Project settings were not saved.");
+                return io_error(project.file_name() + " cannot be read yet. Project settings were not saved.");
             }
-            return project_write_refused(first_project_setting(patch));
+            return project_write_refused(project, first_project_setting(patch));
         }
         file.settings = project_settings_for_write(onDisk.value(), raw.value().root());
         if (!replay) {
@@ -1274,7 +1274,7 @@ namespace conjure::editor::support {
             // A full save has no patch. A replacement must also account for raw members which the
             // parsed project cannot represent. A patch keeps all members outside its own keys.
             if (replace && opened != normalized) {
-                return project_write_refused(project_setting_label(normalized.root(), opened.root()));
+                return project_write_refused(project, project_setting_label(normalized.root(), opened.root()));
             }
             if (replace && patch.is_object() && reading != normalized) {
                 // Arrays are compared as a unit. Supply the same defaults on both sides
@@ -1288,7 +1288,7 @@ namespace conjure::editor::support {
                   normalized.root(), reading.root(), reading.root(), {}, retained.root()
                 );
                 if (!rawConflict.empty()) {
-                    return project_write_refused(rawConflict);
+                    return project_write_refused(project, rawConflict);
                 }
             }
             if (!replace) {
@@ -1302,7 +1302,7 @@ namespace conjure::editor::support {
                 }
                 const auto conflict = setting_conflict(opened.root(), reading.root(), patch);
                 if (!conflict.empty()) {
-                    return project_write_refused(conflict);
+                    return project_write_refused(project, conflict);
                 }
             }
         }
@@ -1328,7 +1328,7 @@ namespace conjure::editor::support {
             return live.get_error();
         }
         if (!expected.has_value() || !target.has_value()) {
-            return io_error("project.json could not be verified. Project settings were left alone.");
+            return io_error(project.file_name() + " could not be verified. Project settings were left alone.");
         }
         const auto before = project_settings_for_comparison(expected.value(), opposite["settings"]);
         const auto after = project_settings_for_comparison(target.value(), args.root()["settings"]);
@@ -1339,7 +1339,7 @@ namespace conjure::editor::support {
           before.root(), after.root(), reading.root(), written.root(), merged
         );
         if (!conflict.empty()) {
-            CONJURE_LOG_WARN(LOG_EDITOR, "{}", project_write_refused(conflict).message());
+            CONJURE_LOG_WARN(LOG_EDITOR, "{}", project_write_refused(project, conflict).message());
             return false;
         }
         args = core::json::object({{"settings", merged}, {"replace", true}});

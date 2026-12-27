@@ -332,7 +332,7 @@ class SoakCase(unittest.TestCase):
         self.editor = launcher(base / "build", "conjure_editor", FAKE_EDITOR)
         self.project = base / "samples" / "tiny"
         self.project.mkdir(parents=True)
-        (self.project / "project.json").write_text('{"name": "Tiny"}\n', encoding="utf-8")
+        (self.project / "project.cnjr").write_text('{"name": "Tiny"}\n', encoding="utf-8")
         (self.project / "scenes").mkdir()
         (self.project / "scenes" / "main.scene.json").write_text("{}\n", encoding="utf-8")
         self.root = base / "SoakRoot"
@@ -1005,8 +1005,8 @@ class OptionTests(SoakCase):
         self.assertFalse(self.record.exists())
 
     def test_a_folder_without_a_project_is_refused(self) -> None:
-        (self.project / "project.json").unlink()
-        self.assertIn("holds no project.json", self.refused())
+        (self.project / "project.cnjr").unlink()
+        self.assertIn("holds no unique .cnjr file", self.refused())
 
     def test_a_replay_file_with_a_line_that_is_no_action_is_refused(self) -> None:
         path = pathlib.Path(self.folder.name) / "bad.jsonl"

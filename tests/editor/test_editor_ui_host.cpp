@@ -65,7 +65,7 @@ namespace {
           {"name", "other"},
           {"assets_root", "assets"},
         });
-        CONJURE_REQUIRE_OK(project.write_file(folder / "project.json", true));
+        CONJURE_REQUIRE_OK(project.write_file(folder / "project.cnjr", true));
         return folder;
     }
 }

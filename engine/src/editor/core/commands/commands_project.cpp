@@ -18,6 +18,7 @@
 #include "conjure/core/native_path.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/core/uuid.h"
 #include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/core/vfs/path_utils.h"
@@ -66,10 +67,11 @@ namespace conjure::editor::support {
             }
             return core::json::object({
               {"name", std::string_view(description.name)},
-              {"path", project.root_directory().generic_string()},
+              {"path", shown_path(project.root_directory())},
+              {"projectFile", shown_path(project.file_path())},
               {"version", std::string_view(description.version)},
               {"engineVersion", std::string_view(description.engineVersion)},
-              {"assetsRoot", description.assetsRoot.generic_string()},
+              {"assetsRoot", shown_path(description.assetsRoot)},
               {"startupScene", engine::detail::generic_path_text(description.startupScene)},
               {"cooked", description.cooked},
               {"layers", layers},
@@ -81,28 +83,23 @@ namespace conjure::editor::support {
             });
         }
 
-        /// <summary>
-        /// The project in a folder, with the errors project.open answers. The engine reports PROJECT_NOT_FOUND
-        /// for a missing project.json (PATH_NOT_FOUND here), for one that exists but cannot be opened and for a
-        /// 'root' that is a file, not a folder: the last two are IO_ERROR like every other path that exists and
-        /// cannot be used.
-        /// </summary>
-        [[nodiscard]] core::result<engine::project> load_project(const std::filesystem::path &root) {
-            core::result<engine::project> project = engine::project::load(root);
-            if (project.has_value()) {
-                return project;
+        [[nodiscard]] std::filesystem::path project_argument(std::string_view path) {
+            return std::filesystem::path(std::u8string(path.begin(), path.end()));
+        }
+
+        [[nodiscard]] core::result<engine::project> load_project(const std::filesystem::path &path) {
+            auto selected = engine::project::load(path, engine::project_parse_warnings::QUIET);
+            if (selected.has_value()) {
+                return selected;
             }
-            const bool notFound = project.get_error().is(engine::engine_error::PROJECT_NOT_FOUND);
-            const std::filesystem::path file = root / std::filesystem::path(engine::PROJECT_FILE_NAME);
-            std::error_code ignored = {};
-            if (notFound && std::filesystem::exists(core::native_path(file), ignored)) {
-                return unusable_path(file, "not a readable project file");
+            const auto &error = selected.get_error();
+            if (error.is(engine::engine_error::PROJECT_NOT_FOUND)) {
+                return path_not_found(std::string(error.message()));
             }
-            const bool isFolder = std::filesystem::is_directory(core::native_path(root), ignored);
-            if (notFound && !isFolder && std::filesystem::exists(core::native_path(root), ignored)) {
-                return unusable_path(root, "not a directory");
+            if (!error.is_category<engine::engine_error>()) {
+                return io_error(std::string(error.message()));
             }
-            return wrap(project.get_error());
+            return wrap(error);
         }
 
         /// <summary>
@@ -192,20 +189,117 @@ namespace conjure::editor::support {
             return out.finish();
         }
 
+        [[nodiscard]] core::result<void> check_creation_folder(const std::filesystem::path &root) {
+            const auto kind = core::vfs::native_kind_of(root);
+            if (!kind.has_value()) {
+                if (kind.get_error().generic_code() == core::error_code::NOT_FOUND) {
+                    return core::status::success();
+                }
+                return io_error(std::string(kind.get_error().message()));
+            }
+            if (kind.value() != core::vfs::native_entry_kind::DIRECTORY) {
+                return io_error(std::format("Not a project folder: '{}'", shown_path(root)));
+            }
+            const auto entries = core::vfs::list_native_directory(root);
+            if (!entries.has_value()) {
+                return io_error(std::string(entries.get_error().message()));
+            }
+            for (const auto &entry : entries.value()) {
+                const auto name = shown_path(entry.path.filename());
+                if (name == engine::PROJECT_FILE_NAME || core::str::iends_with(name, engine::PROJECT_EXTENSION)) {
+                    return invalid_args(std::format("'{}' already holds '{}'", shown_path(root), name));
+                }
+            }
+            return core::status::success();
+        }
+
+        // The files become visible only by an exclusive rename. A neighbour created after preflight always wins.
+        [[nodiscard]] core::result<core::vfs::native_file_identity> publish_new(
+          const std::filesystem::path &root,
+          const std::filesystem::path &relative,
+          std::string_view text
+        ) {
+            namespace vfs = core::vfs;
+            const std::filesystem::path stage = ".create-" + core::uuid::generate().to_string();
+            const auto draft = stage / "new";
+            CONJURE_TRY(vfs::create_native_directory(root / stage));
+            std::optional<vfs::native_file_identity> draftId = {};
+            const auto publish = [&]() -> core::result<vfs::native_file_identity> {
+                CONJURE_TRY(vfs::write_native_file_atomic(root / draft, std::as_bytes(std::span(text))));
+                CONJURE_TRY_ASSIGN(const auto id, vfs::identify_native_file(root / draft));
+                draftId = id;
+                if (!relative.has_parent_path()) {
+                    // Another project could have appeared while the scene was being written.
+                    CONJURE_TRY(check_creation_folder(root));
+                }
+                CONJURE_TRY(vfs::move_native_entry_below(root, draft, relative, vfs::native_move::COMMIT));
+                return id;
+            };
+            auto outcome = publish();
+            if (!outcome.has_value() && draftId.has_value()) {
+                const auto current = vfs::identify_native_file(root / draft);
+                const auto content = read_file_if_there(root / draft);
+                if (current.has_value() && current.value().same_file_and_time(*draftId) &&
+                    current.value().changeTime == draftId->changeTime &&
+                    content.has_value() && content.value() == text) {
+                    (void) vfs::remove_native_entry_below(root, draft, vfs::native_cleanup::ENTRY);
+                }
+            }
+            const auto cleanup = vfs::remove_native_entry_below(root, stage, vfs::native_cleanup::ENTRY);
+            if (!cleanup.has_value()) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "Check '{}': {}", shown_path(root / stage), cleanup.get_error().message());
+            }
+            return outcome;
+        }
+
+        [[nodiscard]] core::result<void> undo_new_scene(
+          const std::filesystem::path &root,
+          const std::filesystem::path &relative,
+          const core::vfs::native_file_identity &id,
+          std::string_view text
+        ) {
+            const auto path = root / relative;
+            CONJURE_TRY_ASSIGN(const auto current, core::vfs::identify_native_file(path));
+            CONJURE_TRY_ASSIGN(const auto content, read_file_if_there(path));
+            if (!current.same_file_and_time(id) || content != text) {
+                return io_error("The new scene changed outside Conjure and was kept.");
+            }
+            return core::vfs::remove_native_entry_below(root, relative, core::vfs::native_cleanup::ENTRY);
+        }
+
         core::result<command_outcome> project_create(command_invocation &invocation) {
             CONJURE_TRY_ASSIGN(const std::string_view pathText, require_string(invocation.args, "path"));
             CONJURE_TRY_ASSIGN(const std::string_view name, require_string(invocation.args, "name"));
             if (name.empty()) {
                 return invalid_args("args.name: a project needs a name");
             }
-            const std::filesystem::path root = std::filesystem::path(std::string(pathText));
+            std::error_code resolveError = {};
+            const auto requested = std::filesystem::absolute(project_argument(pathText), resolveError);
+            if (pathText.empty() || resolveError) {
+                return invalid_args("args.path: choose a folder or a .cnjr file");
+            }
+            const auto kind = core::vfs::native_kind_of(requested);
+            if (!kind.has_value() && kind.get_error().generic_code() != core::error_code::NOT_FOUND) {
+                return io_error(std::string(kind.get_error().message()));
+            }
+            const auto requestedLeaf = shown_path(requested.filename());
+            const bool asFile = core::str::iends_with(requestedLeaf, engine::PROJECT_EXTENSION) &&
+              (!kind.has_value() || kind.value() != core::vfs::native_entry_kind::DIRECTORY);
+            const auto leaf = asFile ? requestedLeaf : engine::project_file_name(name);
+            if (leaf.size() <= engine::PROJECT_EXTENSION.size() || leaf.size() > 255 ||
+                !core::vfs::path_utils::is_portable_name(leaf)) {
+                return invalid_args(std::format("Choose a valid filename before .cnjr instead of '{}'.", leaf));
+            }
+            const auto root = asFile ? requested.parent_path() : requested;
+            const auto fileName = std::filesystem::path(std::u8string(leaf.begin(), leaf.end()));
             const auto projectEntry = core::vfs::native_kind_of(root / "project.json");
             if (projectEntry.has_value()) {
-                return invalid_args(std::format("'{}' already holds a project.json", root.generic_string()));
+                return invalid_args(std::format("'{}' already holds a project.json", shown_path(root)));
             }
             if (projectEntry.get_error().generic_code() != core::error_code::NOT_FOUND) {
                 return io_error(std::string(projectEntry.get_error().message()));
             }
+            CONJURE_TRY(check_creation_folder(root));
             const auto choice = invocation.args["scene"];
             const bool simple = choice.as_string() == "simple";
             const auto assetsRoot = root / "assets";
@@ -221,7 +315,7 @@ namespace conjure::editor::support {
                 // A dangling link still owns the name that the atomic scene write would replace.
                 const auto mainEntry = core::vfs::native_kind_of(mainFile);
                 if (mainEntry.has_value()) {
-                    return invalid_args(std::format("'{}' already exists", mainFile.generic_string()));
+                    return invalid_args(std::format("'{}' already exists", shown_path(mainFile)));
                 }
                 if (mainEntry.get_error().generic_code() != core::error_code::NOT_FOUND) {
                     return io_error(std::string(mainEntry.get_error().message()));
@@ -242,13 +336,23 @@ namespace conjure::editor::support {
             std::error_code createFailure = {};
             const bool freshFolder =
               std::filesystem::create_directories(core::native_path(folder), createFailure) && !createFailure;
-            std::error_code ignored = {};
-            std::filesystem::create_directories(core::native_path(root / "assets" / "scenes"), ignored);
-            std::filesystem::create_directories(core::native_path(root / "assets" / "prefabs"), ignored);
-            const std::filesystem::path scripts = engine::default_scripts_folder(root / "assets");
-            std::filesystem::create_directories(core::native_path(scripts), ignored);
-            if (!std::filesystem::is_directory(core::native_path(root), ignored)) {
-                return io_error(std::format("cannot create '{}'", root.generic_string()));
+            if (createFailure) {
+                return io_error(std::format("cannot create '{}': {}", shown_path(root),
+                  core::system_error_message(createFailure)));
+            }
+            for (const auto &directory : {assetsRoot, assetsRoot / "scenes", assetsRoot / "prefabs",
+                                         engine::default_scripts_folder(assetsRoot)}) {
+                const auto made = core::vfs::create_native_directory(directory);
+                if (!made.has_value()) {
+                    const auto present = core::vfs::native_kind_of(directory);
+                    if (!present.has_value() || present.value() != core::vfs::native_entry_kind::DIRECTORY) {
+                        const auto target = choice.is_valid() ? assetsRoot / MAIN_SCENE : root / fileName;
+                        return io_error(std::format(
+                          "Cannot write '{}'. Could not create '{}': {}", shown_path(target), shown_path(directory),
+                          made.get_error().message()
+                        ));
+                    }
+                }
             }
             // Built as a document so any name (quotes, backslashes, control characters) serialises correctly.
             core::json::document description = core::json::object({
@@ -263,33 +367,31 @@ namespace conjure::editor::support {
             if (!project.has_value()) {
                 return wrap(project.get_error());
             }
+            // publish_new refuses a file that appeared at the destination meanwhile.
             CONJURE_TRY_ASSIGN(const auto lock, lock_project_settings(root));
-            const auto current = core::vfs::native_kind_of(root / "project.json");
-            if (current.has_value() || current.get_error().generic_code() != core::error_code::NOT_FOUND) {
-                return invalid_args("The destination of project.json is no longer free.");
-            }
+            const auto relative = std::filesystem::path("assets") / MAIN_SCENE;
+            std::optional<core::vfs::native_file_identity> scene = {};
             if (choice.is_valid()) {
-                core::vfs::native_file_system files(assetsRoot);
-                const auto written = files.write_file_atomic(MAIN_SCENE, std::as_bytes(std::span(sceneText)));
+                const auto written = publish_new(root, relative, sceneText);
                 if (!written.has_value()) {
                     return io_error(std::format(
                       "cannot write assets/{}: {}", MAIN_SCENE, written.get_error().message()
                     ));
                 }
+                scene = written.value();
             }
-            const core::result<void> saved = project.value().save();
+            const auto saved = publish_new(root, fileName, project.value().to_json().to_string(true));
             if (!saved.has_value()) {
-                if (choice.is_valid()) {
-                    core::vfs::native_file_system files(assetsRoot);
-                    const auto removed = files.remove(MAIN_SCENE);
+                if (scene.has_value()) {
+                    const auto removed = undo_new_scene(root, relative, *scene, sceneText);
                     if (!removed.has_value()) {
                         return io_error(std::format(
-                          "cannot write project.json: {}. Cannot remove assets/{}: {}",
-                          saved.get_error().message(), MAIN_SCENE, removed.get_error().message()
+                          "cannot write {}: {}. Cannot remove assets/{}: {}",
+                          leaf, saved.get_error().message(), MAIN_SCENE, removed.get_error().message()
                         ));
                     }
                 }
-                return io_error(std::format("cannot write project.json: {}", saved.get_error().message()));
+                return io_error(std::format("cannot write {}: {}", leaf, saved.get_error().message()));
             }
             // A project the editor wrote into a folder it made holds nothing but what the editor put there, so it
             // is trusted without a question (decision D27). One created in a folder that was already there, empty
@@ -304,7 +406,7 @@ namespace conjure::editor::support {
                     CONJURE_LOG_WARN(
                       LOG_EDITOR,
                       "project.create: the new project '{}' could not be recorded as trusted: {}",
-                      root.generic_string(),
+                      shown_path(root),
                       recorded.get_error().message()
                     );
                 }
@@ -312,6 +414,7 @@ namespace conjure::editor::support {
             command_outcome outcome = {};
             outcome.label = std::format("Create project '{}'", name);
             outcome.result = describe_project(project.value());
+            outcome.result.set("projectFile", shown_path(root / fileName));
             outcome.result.set("trust", to_string(trusted));
             return outcome;
         }
@@ -319,8 +422,8 @@ namespace conjure::editor::support {
         core::result<command_outcome> project_open(command_invocation &invocation) {
             editor_context &context = invocation.context;
             CONJURE_TRY_ASSIGN(const std::string_view pathText, require_string(invocation.args, "path"));
-            const std::filesystem::path root = std::filesystem::path(std::string(pathText));
-            CONJURE_TRY_ASSIGN(const engine::project project, load_project(root));
+            CONJURE_TRY_ASSIGN(const auto project, load_project(project_argument(pathText)));
+            const auto &root = project.root_directory();
             if (context.host() == nullptr) {
                 return not_available("project.open: this session has no process host to restart the engine");
             }
@@ -338,13 +441,13 @@ namespace conjure::editor::support {
                 CONJURE_TRY(require_applied_imports_or_discard(invocation));
                 CONJURE_TRY(require_clean_or_discard(invocation));
             }
-            const core::result<void> requested = context.host()->request_open_project(root);
+            const core::result<void> requested = context.host()->request_open_project(project.file_path());
             if (!requested.has_value()) {
                 if (requested.get_error().is(protocol_error_code::PROJECT_NOT_TRUSTED)) {
                     // Nobody answered for the project (decision D27). The client is told what to send, and where
                     // a window is open the person at it is asked as well; a refusal is never an answer.
                     const core::result<std::string> key = project_trust::project_key(root);
-                    const bool asked = context.raise_trust_prompt(root);
+                    const bool asked = context.raise_trust_prompt(project.file_path());
                     invocation.errorDetails = core::json::object({
                       {"path", key.has_value() ? std::string_view(key.value()) : std::string_view(pathText)},
                       {"state", to_string(trust_state::UNTRUSTED)},
@@ -353,7 +456,7 @@ namespace conjure::editor::support {
                     CONJURE_LOG_INFO(
                       LOG_EDITOR,
                       "project.open: '{}' is not trusted; client {} was refused{}",
-                      root.generic_string(),
+                      shown_path(root),
                       invocation.clientId,
                       asked ? " and the editor window asks" : ""
                     );
@@ -373,9 +476,8 @@ namespace conjure::editor::support {
             if (trust == nullptr) {
                 return not_available("project.trust: this session keeps no project trust");
             }
-            const std::filesystem::path root = std::filesystem::path(std::string(pathText));
-            // A project is trusted, not a folder that may become one: the same checks as project.open.
-            CONJURE_TRY(load_project(root));
+            CONJURE_TRY_ASSIGN(const auto selected, load_project(project_argument(pathText)));
+            const auto &root = selected.root_directory();
             const bool remember = bool_or(invocation.args, "remember", true);
             const std::string_view origin = trust_origin(context, invocation.clientId);
             const core::result<trust_state> state = trust->trust(root, remember, origin);
@@ -409,7 +511,7 @@ namespace conjure::editor::support {
                 return not_available("project.revoke_trust: this session keeps no project trust");
             }
             // The folder may be gone by now, so nothing is loaded: an answer can be taken back for any path.
-            const std::filesystem::path root = std::filesystem::path(std::string(pathText));
+            const std::filesystem::path root = project_argument(pathText);
             const core::result<std::string> key = project_trust::project_key(root);
             if (!key.has_value()) {
                 return wrap(key.get_error());
@@ -444,7 +546,7 @@ namespace conjure::editor::support {
                 return invalid_args("args.path: no project is open, so the request must name one");
             }
             const std::filesystem::path root =
-              pathText.empty() ? context.project()->root_directory() : std::filesystem::path(std::string(pathText));
+              pathText.empty() ? context.project()->root_directory() : project_argument(pathText);
             const core::result<std::string> key = project_trust::project_key(root);
             if (!key.has_value()) {
                 return wrap(key.get_error());
@@ -459,11 +561,11 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(const auto file, read_project_settings(*project, {}, true));
             const core::result<void> saved = file.settings.write_file(project->file_path(), true);
             if (!saved.has_value()) {
-                return io_error(std::format("cannot write project.json: {}", saved.get_error().message()));
+                return io_error(std::format("cannot write {}: {}", project->file_name(), saved.get_error().message()));
             }
             command_outcome outcome = {};
             outcome.label = "Save project";
-            outcome.result = core::json::object({{"path", project->file_path().generic_string()}});
+            outcome.result = core::json::object({{"path", shown_path(project->file_path())}});
             return outcome;
         }
 
@@ -791,7 +893,7 @@ namespace conjure::editor::support {
             engine::project *project = context.project();
             const core::json::value settings = invocation.args["settings"];
             if (!settings.is_object()) {
-                return invalid_args("args.settings: expected an object of project.json members");
+                return invalid_args("args.settings: expected an object of project members");
             }
             const bool replace = bool_or(invocation.args, "replace", false);
             // The exact text to write, sent by the undo of a change: it must say what
@@ -815,7 +917,7 @@ namespace conjure::editor::support {
             if (legacy_anti_aliasing_would_be_dropped(settings, next)) {
                 return invalid_args(
                   "args.settings.rendering.anti_aliasing: this legacy key would be ignored because the resulting "
-                  "project.json also holds rendering.defaults.anti_aliasing; set rendering.defaults.anti_aliasing "
+                  "project also holds rendering.defaults.anti_aliasing; set rendering.defaults.anti_aliasing "
                   "instead (msaa is msaa_sample_count there)"
                 );
             }
@@ -827,7 +929,7 @@ namespace conjure::editor::support {
             const engine::project_parse_warnings warnings =
               textArg.is_string() ? engine::project_parse_warnings::QUIET : engine::project_parse_warnings::LOG;
             core::result<engine::project> parsed =
-              engine::project::parse(next.to_string(), project->root_directory(), warnings);
+              project->reparse(next.to_string(), warnings);
             if (!parsed.has_value()) {
                 return core::make_error(protocol_error_code::INVALID_ARGS, parsed.get_error().message());
             }
@@ -840,7 +942,7 @@ namespace conjure::editor::support {
                     return invalid_args("args.text: expected project JSON without the legacy rendering.anti_aliasing");
                 }
                 core::result<engine::project> fromText =
-                  engine::project::parse(textArg.as_string(), project->root_directory(), warnings);
+                  project->reparse(textArg.as_string(), warnings);
                 if (!fromText.has_value()) {
                     return invalid_args(std::format("args.text: {}", fromText.get_error().message()));
                 }
@@ -855,8 +957,8 @@ namespace conjure::editor::support {
                     const auto exact = project_settings_for_comparison(fromText.value(), raw.value().root());
                     if (requested != exact) {
                         return invalid_args(std::format(
-                          "args.text differs from args.settings. '{}' was not saved to project.json.",
-                          project_setting_label(exact.root(), requested.root())
+                          "args.text differs from args.settings. '{}' was not saved to {}.",
+                          project_setting_label(exact.root(), requested.root()), project->file_name()
                         ));
                     }
                 }
@@ -904,7 +1006,7 @@ namespace conjure::editor::support {
                 const auto label = replace ? project_setting_label(written.root(), file.settings.root()) :
                   project_setting_label(settings);
                 return io_error(std::format(
-                  "Cannot write project.json. '{}' was not saved. {}", label, saved.get_error().message()
+                  "Cannot write {}. '{}' was not saved. {}", project->file_name(), label, saved.get_error().message()
                 ));
             }
             if (objectNamesChanged) {
@@ -941,7 +1043,6 @@ namespace conjure::editor::support {
         /*-----------------------------------------------------------------------*/
         // project.move_scripts
 
-        constexpr std::string_view PROJECT_SETTINGS_FILE = "project.json";
 
         [[nodiscard]] script_move_folders move_folders_of(const script_project &project) {
             return {.root = project.root, .assets = project.assets, .assetsFolder = project.assetsFolder};
@@ -961,25 +1062,31 @@ namespace conjure::editor::support {
             if (replay && !assembly.starts_with(OLD_OUTPUT)) {
                 return std::optional<script_move_file>();
             }
+            const std::string &fileName = project.project->file_name();
+            const auto unreadable = [&]() {
+                return io_error(std::format(
+                  "Nothing was moved. Cannot read {} to check the script assembly.", fileName
+                ));
+            };
             const auto kind = core::vfs::native_kind_of(project.project->file_path());
             if (!kind.has_value() || kind.value() != core::vfs::native_entry_kind::REGULAR_FILE) {
-                return io_error("Nothing was moved. Cannot read project.json to check the script assembly.");
+                return unreadable();
             }
             const auto read = read_file_if_there(project.project->file_path());
             if (!read.has_value() || !read.value().has_value()) {
-                return io_error("Nothing was moved. Cannot read project.json to check the script assembly.");
+                return unreadable();
             }
             const std::string &text = *read.value();
             if (!replay) {
                 // Redo checks the recorded files and hashes. The first move has only the opened assembly.
-                const auto disk = engine::project::parse(text, project.root, engine::project_parse_warnings::QUIET);
+                const auto disk = project.project->reparse(text);
                 if (!disk.has_value()) {
-                    return io_error("Nothing was moved. Cannot read project.json to check the script assembly.");
+                    return unreadable();
                 }
                 if (disk.value().description().scripting.gameAssembly != opened) {
-                    return invalid_args(
-                      "Nothing was moved. The script assembly in project.json changed outside Conjure."
-                    );
+                    return invalid_args(std::format(
+                      "Nothing was moved. The script assembly in {} changed outside Conjure.", fileName
+                    ));
                 }
                 if (!assembly.starts_with(OLD_OUTPUT)) {
                     return std::optional<script_move_file>();
@@ -987,18 +1094,18 @@ namespace conjure::editor::support {
             }
             core::result<core::json::document> settings = core::json::document::parse(text);
             if (!settings.has_value()) {
-                return io_error(std::format("cannot read project.json: {}", settings.get_error().message()));
+                return io_error(std::format("cannot read {}: {}", fileName, settings.get_error().message()));
             }
             const std::filesystem::path artifacts =
               engine::script_artifacts_folder(project.root).lexically_relative(project.root);
             const std::string moved =
               std::format("{}/bin/{}", shown_path(artifacts), assembly.substr(OLD_OUTPUT.size()));
             if (!settings.value().set_pointer("/scripting/assembly", std::string_view(moved))) {
-                return internal("project.json's \"scripting\" is not an object");
+                return internal(fileName + "'s \"scripting\" is not an object");
             }
             script_move_file file = {
-              .from = std::string(PROJECT_SETTINGS_FILE),
-              .to = std::string(PROJECT_SETTINGS_FILE),
+              .from = fileName,
+              .to = fileName,
               .oldText = text,
               .newText = settings.value().to_string(true),
             };
@@ -1010,21 +1117,18 @@ namespace conjure::editor::support {
         /// Gives the editor the settings project.json has after a move or its undo.
         /// </summary>
         void follow_project_settings(const script_project &project, std::span<const script_move_file> files) {
-            if (std::ranges::find(files, PROJECT_SETTINGS_FILE, &script_move_file::to) == files.end()) {
+            if (std::ranges::find(files, project.project->file_name(), &script_move_file::to) == files.end()) {
                 return;
             }
             const core::result<std::optional<std::string>> text = read_file_if_there(project.project->file_path());
-            core::result<engine::project> parsed = engine::project::parse(
-              text.has_value() ? text.value().value_or("") : std::string(),
-              project.root,
-              engine::project_parse_warnings::QUIET
-            );
+            auto parsed = project.project->reparse(text.has_value() ? text.value().value_or("") : std::string());
             if (parsed.has_value()) {
                 *project.project = std::move(parsed).value();
             } else {
                 CONJURE_LOG_WARN(
                   LOG_EDITOR,
-                  "Open the project again: the changed project.json could not be read ({})",
+                  "Open the project again: the changed {} could not be read ({})",
+                  project.project->file_name(),
                   parsed.get_error().message()
                 );
             }
@@ -1883,12 +1987,7 @@ namespace conjure::editor::support {
             if (!next.merge_patch(patch.root())) {
                 return internal("merging the settings failed");
             }
-            CONJURE_TRY_ASSIGN(
-              auto edited,
-              engine::project::parse(
-                next.to_string(), project->root_directory(), engine::project_parse_warnings::QUIET
-              )
-            );
+            CONJURE_TRY_ASSIGN(auto edited, project->reparse(next.to_string()));
             const auto written = project_settings_for_write(edited, next.root());
             return write_project_settings(*project, std::move(edited), written);
         };
@@ -1896,7 +1995,8 @@ namespace conjure::editor::support {
         if (!saved.has_value()) {
             CONJURE_LOG_WARN(
               LOG_EDITOR,
-              "Scene saved. Could not set startup_scene in project.json. {} The next save will try again.",
+              "Scene saved. Could not set startup_scene in {}. {} The next save will try again.",
+              project->file_name(),
               saved.get_error().message()
             );
             return;
@@ -1910,7 +2010,8 @@ namespace conjure::editor::support {
           make_command(
             "project.create",
             "Create Project",
-            "Writes a project without opening it. Set scene to simple (ground, sun, sky, and camera) or empty to write "
+            "Pass a folder to derive a .cnjr filename from the project name, or a .cnjr path to choose the file. "
+            "Writes without opening. Set scene to simple (ground, sun, sky, and camera) or empty to write "
             "assets/scenes/main.scene.json as startup. Omit scene for no scene. A project created in a folder "
             "that did not exist is trusted (result.trust); one created in an existing folder, even an empty one, "
             "is not, see project.trust.",
@@ -1927,7 +2028,7 @@ namespace conjure::editor::support {
           make_command(
             "project.open",
             "Open Project",
-            "Opens a project: the engine restarts over it at the next frame boundary. Opening runs the project's "
+            "Opens a .cnjr file or its folder at the next frame boundary. Opening runs the project's "
             "scripts and native modules, so a project nobody answered for on this machine is refused with "
             "PROJECT_NOT_TRUSTED (details {path, state, prompt}); send project.trust first. Unsaved scene changes "
             "or unapplied import settings in Properties require discard: true, which drops them.",
@@ -1991,7 +2092,7 @@ namespace conjure::editor::support {
           make_command(
             "project.save",
             "Save Project",
-            "Writes project.json.",
+            "Writes the open project file.",
             R"({"type":"object"})",
             R"({"type":"object","properties":{"path":{"type":"string"}}})",
             command_flags::MUTATES | command_flags::NO_UNDO | command_flags::REQUIRES_PROJECT,
@@ -2003,7 +2104,7 @@ namespace conjure::editor::support {
           make_command(
             "project.info",
             "Get Project Details",
-            "The open project's description.",
+            "The open project's description, with path for its folder and projectFile for its file.",
             R"({"type":"object"})",
             ANY_OBJECT_SCHEMA.data(),
             command_flags::REQUIRES_PROJECT | command_flags::READ_ONLY,
@@ -2027,7 +2128,7 @@ namespace conjure::editor::support {
           make_command(
             "project.set_settings",
             "Change Project Settings",
-            "Merges members into project.json (startup_scene, window, time, ...) as a JSON merge patch and saves it; "
+            "Merges members into the project (startup_scene, window, time, ...) as a JSON merge patch and saves it; "
             "replace puts the whole document in place of the file's. A null leaf removes the key; under "
             "rendering.defaults that means the engine default. With the renderer, a changed rendering.defaults never "
             "fails worse: INVALID_ARGS naming the slash path, nothing saved, when a merge adds a problem at a new path "
@@ -2040,7 +2141,7 @@ namespace conjure::editor::support {
             "must describe the same settings without the legacy key, else INVALID_ARGS. Undo supplies the earlier "
             "file as text, restoring its exact bytes, only while that file still matched the editor's settings at the "
             "change; otherwise it writes the editor's earlier settings. Either way undo overwrites any hand edit made "
-            "to project.json after the change. A startup_scene changed to a path that is no known asset, or to an "
+            "to the file after the change. A startup_scene changed to a path that is no known asset, or to an "
             "asset that is no scene, is saved and emits warning {code: \"STARTUP_SCENE_UNKNOWN\"}.",
             R"({"type":"object","properties":{"settings":{"type":"object","additionalProperties":true},)"
             R"("replace":{"type":"boolean"},"text":{"type":"string"}},"required":["settings"]})",

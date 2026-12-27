@@ -24,8 +24,6 @@ namespace {
 
     // The asset paths of the engine's own content, and the project.json keys as the export's messages name them.
     constexpr std::string_view ENGINE_CONTENT = "engine://";
-    constexpr std::string_view DEFAULT_FONT_KEY = "project.json ui.default_font";
-    constexpr std::string_view ENGINE_FALLBACK_KEY = "project.json ui.engine_font_fallback";
 
     /// <summary>
     /// What a text node is called in an export's messages: "node 'Score' of 'assets://ui/hud.ui.json'", or its id
@@ -116,7 +114,7 @@ core::result<std::vector<assets::asset_id>> engine::detail::export_font_use::ext
         return refuse(std::format(
           "UI_NO_FONT: text with no font in {}; set a font on the node, or name a font document in {}",
           noFont,
-          DEFAULT_FONT_KEY
+          mSettings.projectFile + " ui.default_font"
         ));
     }
     std::sort(mDefaultDocuments.begin(), mDefaultDocuments.end());
@@ -176,7 +174,7 @@ std::string engine::detail::export_font_use::reason_for(const assets::asset_id &
         return named;
     }
     if (id == mSettings.defaultFont && !mDefaultUser.empty()) {
-        return std::format("it is the default font of {} ({})", mDefaultUser, DEFAULT_FONT_KEY);
+        return std::format("it is the default font of {} ({} ui.default_font)", mDefaultUser, mSettings.projectFile);
     }
     // Of the fonts that reach it, the one text draws with: a font between them is only a step of its chain.
     const std::vector<assets::asset_id> reaching = fonts_falling_back_to(id);
@@ -188,7 +186,7 @@ std::string engine::detail::export_font_use::reason_for(const assets::asset_id &
         return std::format("it is a fallback of '{}'", path_of(named));
     }
     if (id == mSettings.engineFont && mHasOtherFont) {
-        return std::format("{} is true", ENGINE_FALLBACK_KEY);
+        return std::format("{} ui.engine_font_fallback is true", mSettings.projectFile);
     }
     return {};
 }
@@ -285,7 +283,7 @@ std::vector<engine::detail::export_font_use::asset_use> engine::detail::export_f
     }
     if (id == mSettings.defaultFont) {
         for (const std::string &path : mDefaultDocuments) {
-            uses.push_back({std::format("'{}'", path), std::string(DEFAULT_FONT_KEY)});
+            uses.push_back({std::format("'{}'", path), mSettings.projectFile + " ui.default_font"});
         }
     }
     const std::vector<assets::asset_id> own = with_parts(id);
@@ -295,7 +293,7 @@ std::vector<engine::detail::export_font_use::asset_use> engine::detail::export_f
         }
     }
     if (id == mSettings.engineFont && mHasOtherFont) {
-        uses.push_back({std::string(ENGINE_FALLBACK_KEY), {}});
+        uses.push_back({mSettings.projectFile + " ui.engine_font_fallback", {}});
     }
     return uses;
 }

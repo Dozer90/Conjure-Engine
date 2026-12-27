@@ -141,6 +141,36 @@ TEST_SUITE("editor/commands_project_trust") {
         }
     }
 
+    TEST_CASE("project.open - unattended callers cannot convert a legacy source even with trust and discard") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory() / "old";
+        const auto file = root / "project.json";
+        const std::string bytes = R"({"schema_version":1,"name":"Older Game"})";
+        editor_test::write_file_with_folders(file, bytes);
+        editor.trust_project(root);
+        auto args = path_args(file);
+        args.set("discard", true);
+        const auto response = editor.send("project.open", args);
+        REQUIRE_FALSE(response.ok);
+        CHECK(response.errorMessage.find("project.json") != std::string::npos);
+        CHECK(response.errorMessage.find("Older Game.cnjr") != std::string::npos);
+        CHECK_FALSE(editor.context().trust_prompt().has_value());
+        CHECK_FALSE(editor.application().has_pending_project_open());
+        CHECK(editor_test::read_text_file(file) == bytes);
+        CHECK_FALSE(std::filesystem::exists(root / "Older Game.cnjr"));
+        CHECK_FALSE(std::filesystem::exists(root / ".conjure"));
+    }
+
+    TEST_CASE("project.trust - an explicit project file grants and revokes trust for its folder") {
+        editor_test::headless_editor editor = {};
+        const auto other = foreign_project(editor, "downloaded");
+        const auto file = other / "project.cnjr";
+        (void) editor.ok("project.trust", path_args(file));
+        CHECK(editor.application().trust().is_trusted(other));
+        (void) editor.ok("project.revoke_trust", path_args(file));
+        CHECK_FALSE(editor.application().trust().is_trusted(other));
+    }
+
     TEST_CASE("project.trust - a path that holds no project is refused and nothing is recorded") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path root = editor.project_directory();
@@ -157,7 +187,8 @@ TEST_SUITE("editor/commands_project_trust") {
             expected = protocol_error_code::PATH_NOT_FOUND;
         }
         SUBCASE("a file where the folder is expected") {
-            target = root / "project.json";
+            target = root / "unrelated.txt";
+            editor_test::write_file_with_folders(target, "{}");
             expected = protocol_error_code::IO_ERROR;
         }
         SUBCASE("a project.json that does not parse") {
@@ -468,7 +499,7 @@ TEST_SUITE("editor/commands_project_trust") {
         // temporary cannot be created) the command answers IO_ERROR and the file keeps every byte; the in-place
         // write went through both and the command answered OK.
         editor_test::headless_editor editor = {};
-        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::filesystem::path file = editor.project_directory() / "project.cnjr";
         const std::string fileBefore = editor_test::read_text_file(file);
         const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
         const u64 widthBefore = editor.ok("project.info").root()["window"]["width"].as_u64();
@@ -488,7 +519,7 @@ TEST_SUITE("editor/commands_project_trust") {
 
         CHECK_FALSE(response.ok);
         CHECK(response.errorCode == protocol_error_code::IO_ERROR);
-        CHECK(response.errorMessage.find("project.json") != std::string::npos);
+        CHECK(response.errorMessage.find("project.cnjr") != std::string::npos);
         CHECK(editor_test::read_text_file(file) == fileBefore);
         CHECK(editor.ok("project.info").root()["window"]["width"].as_u64() == widthBefore);
         // No file changed, and the temporary the refused replace wrote beside project.json is gone again.

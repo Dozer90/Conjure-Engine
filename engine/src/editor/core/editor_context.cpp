@@ -1,5 +1,7 @@
 #include "conjure/editor/editor_context.h"
 
+#include "editor/core/project_rename.h"
+
 #include "editor/core/scene_view.h"
 #include "editor/core/script_build.h"
 
@@ -46,6 +48,11 @@
 namespace conjure::editor {
 
     namespace {
+        [[nodiscard]] std::string project_text(const std::filesystem::path &path) {
+            const auto text = path.generic_u8string();
+            return std::string(text.begin(), text.end());
+        }
+
         constexpr usize LOG_EVENTS_PER_FRAME = 256;
 
         // The mount the project's assets directory backs (engine::application mounts it under this name).
@@ -458,8 +465,18 @@ namespace conjure::editor {
     /*---------------------------------------------------------------*/
     // Project trust
 
+    core::result<void> editor_context::offer_project_rename(std::shared_ptr<const project_rename> request) {
+        if (!mTrustPromptEnabled || !request || mHost == nullptr || mHost->has_pending_project_open() ||
+            mTrustPrompt.has_value() || !play().is_editing()) {
+            return core::make_error(core::error_code::INVALID_STATE, "Finish the current action before opening.");
+        }
+        mTrustPrompt = request->source;
+        mRenamePrompt = std::move(request);
+        return core::status::success();
+    }
+
     bool editor_context::raise_trust_prompt(const std::filesystem::path &projectRoot) {
-        if (!mTrustPromptEnabled || projectRoot.empty()) {
+        if (!mTrustPromptEnabled || projectRoot.empty() || mRenamePrompt) {
             return false;
         }
         // The question names what an answer records: the resolved folder, not the spelling somebody typed (a
@@ -467,6 +484,11 @@ namespace conjure::editor {
         const core::result<std::string> key = project_trust::project_key(projectRoot);
         if (key.has_value()) {
             mTrustPrompt = std::filesystem::path(std::u8string(key.value().begin(), key.value().end()));
+            // The answer covers the folder. Keep an explicitly selected leaf for the subsequent open.
+            const auto kind = core::vfs::native_kind_of(projectRoot);
+            if (kind.has_value() && kind.value() == core::vfs::native_entry_kind::REGULAR_FILE) {
+                *mTrustPrompt /= projectRoot.filename();
+            }
         } else {
             mTrustPrompt = projectRoot;
         }
@@ -480,7 +502,7 @@ namespace conjure::editor {
         const core::result<std::string> asked = project_trust::project_key(*mTrustPrompt);
         const core::result<std::string> answered = project_trust::project_key(projectRoot);
         if (asked.has_value() && answered.has_value() && asked.value() == answered.value()) {
-            mTrustPrompt.reset();
+            dismiss_trust_prompt();
         }
     }
 
@@ -1138,7 +1160,8 @@ namespace conjure::editor {
               "project",
               core::json::object({
                 {"name", std::string_view(mProject->description().name)},
-                {"path", mProject->root_directory().generic_string()},
+                {"path", project_text(mProject->root_directory())},
+                {"projectFile", project_text(mProject->file_path())},
               })
             );
         } else {
@@ -1163,7 +1186,7 @@ namespace conjure::editor {
         state.set("agents", mServer == nullptr ? usize{0} : mServer->agent_count());
         state.set("frame", frame_index());
         if (mTrustPrompt.has_value()) {
-            state.set("trustPrompt", mTrustPrompt->generic_string());
+            state.set("trustPrompt", project_text(*mTrustPrompt));
         } else {
             state.set_null("trustPrompt");
         }

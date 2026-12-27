@@ -767,7 +767,7 @@ TEST_SUITE("testing/golden_image") {
             options.projectDirectory = scratch.file("missing_project");
         }
         SUBCASE("a project.json that is not JSON") {
-            CONJURE_REQUIRE_OK(scratch.write_text("broken_project/project.json", "{this is not json"));
+            CONJURE_REQUIRE_OK(scratch.write_text("broken_project/project.cnjr", "{this is not json"));
             options.projectDirectory = scratch.file("broken_project");
             expected = engine::engine_error::PROJECT_PARSE_FAILED;
         }
@@ -928,7 +928,7 @@ TEST_SUITE("testing/golden_image") {
         }
         SUBCASE("a project-relative path in a mounted project") {
             CONJURE_REQUIRE_OK(scratch.write_text(
-              "project/project.json",
+              "project/project.cnjr",
               R"({"schema_version": 1, "name": "golden_quad", "assets_root": "assets"})"
             ));
             CONJURE_REQUIRE_OK(scratch.write_text("project/assets/scenes/quad.scene.json", sceneJson));

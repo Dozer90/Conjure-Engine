@@ -1,7 +1,7 @@
 {
-  "_comment": "A project.json written by hand stands for a project that came from elsewhere: nobody answered for it.",
+  "_comment": "A project.cnjr written by hand stands for a project that came from elsewhere: nobody answered for it.",
   "files": {
-    "downloaded/project.json": "{\"schema_version\": 1, \"name\": \"Downloaded\", \"assets_root\": \"assets\"}"
+    "downloaded/project.cnjr": "{\"schema_version\": 1, \"name\": \"Downloaded\", \"assets_root\": \"assets\"}"
   },
   "setup": [],
   "request": {

@@ -3920,7 +3920,7 @@ TEST_SUITE("editor/commands_asset_prefab") {
         write_file(project / "tools/private.txt", "not an asset");
         write_file(shared / "tools/file.txt", "outside");
         write_file(
-          project / "project.json",
+          project / "project.cnjr",
           R"({"schema_version":1,"name":"External","assets_root":"../shared"})"
         );
         {
@@ -4263,7 +4263,7 @@ TEST_SUITE("editor/commands_asset_prefab") {
         write_file(project / "assets/Props/file.txt", "keep");
         const bool insensitive = std::filesystem::is_directory(project / "ASSETS");
         const auto name = insensitive ? "ASSETS" : "assets";
-        write_file(project / "project.json", std::format(
+        write_file(project / "project.cnjr", std::format(
           R"({{"schema_version":1,"name":"Spelling","assets_root":"{}"}})", name
         ));
         editor_test::headless_editor editor = {};
@@ -4355,7 +4355,7 @@ TEST_SUITE("editor/commands_asset_prefab") {
         REQUIRE_FALSE(refused.ok);
         CHECK(refused.errorDetails.root()["startupScene"].as_bool());
         CHECK(refused.errorDetails.root()["used"][0].as_string() == TEST_SCENE);
-        CHECK(refused.errorDetails.root()["references"][0].as_string() == "project.json");
+        CHECK(refused.errorDetails.root()["references"][0].as_string() == "project.cnjr");
         CHECK(database.contains(*id));
         CHECK(std::filesystem::is_directory(file.parent_path()));
     }
@@ -8214,7 +8214,7 @@ TEST_SUITE("editor/commands_asset_prefab") {
     TEST_CASE("regression - asset paths with '..' are refused and write nothing") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path project = editor.project_directory();
-        const std::string projectJson = editor_test::read_text_file(project / "project.json");
+        const std::string projectJson = editor_test::read_text_file(project / "project.cnjr");
         const std::filesystem::path outside = editor_test::write_tiny_png(project / "incoming" / "far.png");
         const std::vector<std::string> rootBefore = project_root_entries(project);
         const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
@@ -8226,9 +8226,15 @@ TEST_SUITE("editor/commands_asset_prefab") {
         ) == protocol_error_code::INVALID_ARGS);
         CHECK(editor.fail(
           "asset.restore",
+          core::json::object({{"path", "assets://../project.cnjr"}, {"contentBase64", "e30="}})
+        ) == protocol_error_code::INVALID_ARGS);
+        CHECK(editor.fail(
+          "asset.restore",
           core::json::object({{"path", "assets://a/../../x.json"}, {"contentBase64", "e30="}})
         ) == protocol_error_code::INVALID_ARGS);
         CHECK(editor.fail("asset.import", core::json::object({{"source", "../project.json"}})) ==
+          protocol_error_code::INVALID_ARGS);
+        CHECK(editor.fail("asset.import", core::json::object({{"source", "../project.cnjr"}})) ==
           protocol_error_code::INVALID_ARGS);
         CHECK(editor.fail(
           "asset.import",
@@ -8243,7 +8249,7 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(editor.fail("asset.create_material", core::json::object({{"path", "../escaped"}})) ==
           protocol_error_code::INVALID_ARGS);
 
-        CHECK(editor_test::read_text_file(project / "project.json") == projectJson);
+        CHECK(editor_test::read_text_file(project / "project.cnjr") == projectJson);
         CHECK(project_root_entries(project) == rootBefore);
         CHECK(editor.context().undo().size() == entries);
         const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);

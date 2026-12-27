@@ -983,7 +983,7 @@ TEST_SUITE("editor/commands_theme") {
         std::filesystem::create_directories(other / "assets", ignored);
         CONJURE_REQUIRE_OK(
           core::json::object({{"schema_version", 1}, {"name", "other"}, {"assets_root", "assets"}})
-            .write_file(other / "project.json", true)
+            .write_file(other / "project.cnjr", true)
         );
         editor.trust_project(other);
         CONJURE_REQUIRE_OK(editor.application().request_open_project(other));

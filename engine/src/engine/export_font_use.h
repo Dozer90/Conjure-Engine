@@ -25,6 +25,7 @@ namespace conjure::engine::detail {
     /// The fonts the "ui" section of project.json names, each null when it names none.
     /// </summary>
     struct export_font_settings {
+        std::string projectFile = {};
         assets::asset_id defaultFont = {};      // ui.default_font
         assets::asset_id engineFont = {};       // the engine font while ui.engine_font_fallback is true
     };

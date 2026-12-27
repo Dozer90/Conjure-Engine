@@ -3901,7 +3901,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
             frames(scope, panel, editor, 2);
             CHECK(label_holds("startup scene"));
-            CHECK(label_holds("project.json"));
+            CHECK(label_holds("project.cnjr"));
         }
         ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("cancel")).id);
         frames(scope, panel, editor, 2);

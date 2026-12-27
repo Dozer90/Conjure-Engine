@@ -173,6 +173,7 @@ namespace conjure::editor::ui {
                                                         // prompt names, which the constructor takes
                 std::string path = "";                  // project folder (UTF-8) or scene path
                 std::string name = "";                  // CREATE_PROJECT: the project's name
+                std::shared_ptr<const project_rename> rename = {};
                 bool emptyScene = false;                // retained across the unsaved scene and export prompts
                 bool mayStopExport = false;             // the person chose Stop export
                 import_step imports = import_step::ASK;
@@ -279,6 +280,8 @@ namespace conjure::editor::ui {
             std::string mSaveAsPath = "";
             std::string mSaveAsError = "";
             std::string mTrustPromptError = "";         // why the last "Trust and open" recorded no answer
+            std::weak_ptr<const project_rename> mConfirmedRename = {};
+            std::vector<std::string> mRecentPaths = {}; // the File menu resolves each folder once per opening
             std::string mDialogField = "";
             std::string mDialogSecondField = "";
             bool mEmptyScene = false;

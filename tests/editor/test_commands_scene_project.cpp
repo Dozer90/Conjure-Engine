@@ -187,12 +187,12 @@ namespace {
               copyError
             );
             REQUIRE_MESSAGE(!copyError, "copying the ui_hud assets failed: " << copyError.message());
-            std::string text = editor_test::read_text_file(fixture / "project.json");
+            std::string text = editor_test::read_text_file(fixture / "ui_hud.cnjr");
             const std::string fixtureFont = std::format(R"("default_font": "{}")", ENGINE_FONT);
             const usize at = text.find(fixtureFont);
             REQUIRE(at != std::string::npos);
             text.replace(at, fixtureFont.size(), std::format(R"("default_font": "{}")", font));
-            std::ofstream stream(project / "project.json", std::ios::binary | std::ios::trunc);
+            std::ofstream stream(project / "project.cnjr", std::ios::binary | std::ios::trunc);
             REQUIRE(stream.is_open());
             stream << text;
         };
@@ -330,7 +330,7 @@ namespace {
     /// </summary>
     void check_refused(editor_test::headless_editor &editor, core::json::document args, std::string_view path) {
         CAPTURE(path);
-        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::filesystem::path file = editor.project_directory() / "project.cnjr";
         const std::string fileBefore = editor_test::read_text_file(file);
         const core::json::document copyBefore = editor.context().project()->to_json();
         const renderer::render_settings liveBefore = live_render_defaults(editor);
@@ -387,7 +387,7 @@ TEST_SUITE("editor/commands_scene_project") {
         const editor_test::info_log_scope infoLogging = {};
         (void) editor.create_entity("Mine");
         const auto steps = editor.context().undo().size();
-        const auto file = editor.project_directory() / "project.json";
+        const auto file = editor.project_directory() / "project.cnjr";
         const auto before = editor_test::read_text_file(file);
         std::string relative = "scenes/test.scene.json";
         SUBCASE("Save") {
@@ -430,7 +430,7 @@ TEST_SUITE("editor/commands_scene_project") {
     TEST_CASE("scene.save - a failed scene write or an existing startup path leaves project.json alone") {
         editor_test::headless_editor editor = {};
         (void) editor.create_entity("New");
-        const auto file = editor.project_directory() / "project.json";
+        const auto file = editor.project_directory() / "project.cnjr";
         SUBCASE("failed scene") {
             const auto before = editor_test::read_text_file(file);
             editor_test::write_file_with_folders(editor.project_directory() / "assets/blocked", "mine");
@@ -455,7 +455,7 @@ TEST_SUITE("editor/commands_scene_project") {
         (void) editor.create_entity("Saved");
         const auto steps = editor.context().undo().size();
         const auto root = editor.project_directory();
-        const auto file = root / "project.json";
+        const auto file = root / "project.cnjr";
         const auto original = root / "held.json";
         // Refuse atomic replacement on every backend, including accounts that can bypass permissions.
         std::error_code error = {};
@@ -472,7 +472,7 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(editor_test::read_text_file(scene).find("Saved") != std::string::npos);
         const auto lines = logs.messages(core::log_level::WARN);
         const auto names = [](const std::string &line) {
-            return line.find("project.json") != std::string::npos && line.find("startup_scene") != std::string::npos;
+            return line.find("project.cnjr") != std::string::npos && line.find("startup_scene") != std::string::npos;
         };
         CHECK(std::count_if(lines.begin(), lines.end(), names) == 1);
         REQUIRE(std::filesystem::remove(file, error));
@@ -490,7 +490,7 @@ TEST_SUITE("editor/commands_scene_project") {
         const testing::log_capture logs = {};
         editor_test::headless_editor editor = {};
         (void) editor.create_entity("Saved");
-        const auto file = editor.project_directory() / "project.json";
+        const auto file = editor.project_directory() / "project.cnjr";
         const auto original = editor_test::read_text_file(file);
         auto outside = core::json::document::parse(original);
         CONJURE_REQUIRE_OK(outside);
@@ -890,6 +890,105 @@ TEST_SUITE("editor/commands_scene_project") {
         }
     }
 
+    TEST_CASE("project.create - a dangling .cnjr blocks creation and discovery without affecting an explicit file") {
+        testing::temp_directory parent = {};
+        editor_test::headless_editor editor = {};
+        const auto root = parent.path() / "folder";
+        const auto file = root / "Existing.CNJR";
+        const auto args = core::json::object({{"path", root.generic_string()}, {"name", "Other"}});
+        check_occupied_link(editor, args, file);
+        CHECK_FALSE(std::filesystem::exists(root / "assets"));
+        editor_test::write_file_with_folders(root / "Good.cnjr", R"({"name":"Good"})");
+        const auto result = engine::project::load(root);
+        REQUIRE_FALSE(result.has_value());
+        CHECK(result.get_error().message().find("Existing.CNJR") != std::string::npos);
+        CONJURE_REQUIRE_OK(engine::project::load(root / "Good.cnjr"));
+    }
+
+    TEST_CASE("project.create - an existing directory ending in .cnjr remains a folder") {
+        testing::temp_directory parent = {};
+        editor_test::headless_editor editor = {};
+        const auto root = parent.path() / "folder.cnjr";
+        std::error_code error = {};
+        REQUIRE(std::filesystem::create_directory(root, error));
+        const auto args = core::json::object({{"path", root.generic_string()}, {"name", "My Game"}});
+        const auto reply = editor.ok("project.create", args);
+        CHECK(reply.root()["path"].as_string() == root.generic_string());
+        CHECK(reply.root()["projectFile"].as_string() == (root / "My Game.cnjr").generic_string());
+        CHECK(std::filesystem::is_regular_file(root / "My Game.cnjr"));
+        CHECK_FALSE(editor.application().trust().is_trusted(root));
+    }
+
+    TEST_CASE("project.create - a chosen file can differ from the title, without taking an occupied name") {
+        editor_test::headless_editor editor = {};
+        testing::temp_directory parent = {};
+        const auto root = parent.path() / "Elsewhere";
+        const auto file = root / "Chosen Game.CNJR";
+        const auto args = core::json::object({{"path", file.generic_string()}, {"name", "My Game"}});
+        const auto reply = editor.ok("project.create", args);
+        CHECK(reply.root()["path"].as_string() == root.generic_string());
+        CHECK(reply.root()["projectFile"].as_string() == file.generic_string());
+        CHECK(std::filesystem::is_regular_file(file));
+        CHECK_FALSE(std::filesystem::exists(root / "My Game.cnjr"));
+        const auto before = editor_test::read_text_file(file);
+        CHECK(editor.fail("project.create", args) == protocol_error_code::INVALID_ARGS);
+        CHECK(editor.fail("project.create", core::json::object({
+          {"path", root.generic_string()}, {"name", "Different"},
+        })) == protocol_error_code::INVALID_ARGS);
+        CHECK(editor_test::read_text_file(file) == before);
+        CHECK_FALSE(std::filesystem::exists(root / "Different.cnjr"));
+        CHECK_FALSE(editor.application().has_pending_project_open());
+    }
+
+    TEST_CASE("project.set_settings - both history directions keep the chosen file and leave its sibling alone") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory() / "Two Projects";
+        editor_test::write_project(root, "First");
+        const auto file = root / "Chosen File.cnjr";
+        const std::string before = R"({"schema_version":1,"name":"Second","window":{"width":1111}})";
+        editor_test::write_file_with_folders(file, before);
+        const auto sibling = editor_test::read_text_file(root / "project.cnjr");
+        editor.trust_project(root);
+        const auto result = editor.ok("project.open", core::json::object({{"path", file.generic_string()}}));
+        CHECK(result.root()["path"].as_string() == root.generic_string());
+        CHECK(result.root()["projectFile"].as_string() == file.generic_string());
+        editor.pump(1);
+        REQUIRE(editor.context().project()->file_path() == file);
+        (void) editor.ok("project.set_settings", window_width_patch(1112));
+        const auto after = editor_test::read_text_file(file);
+        REQUIRE(after != before);
+        for (int cycle = 0; cycle < 2; ++cycle) {
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(file) == before);
+            CHECK(editor.context().project()->description().window.width == 1111u);
+            (void) editor.ok("history.redo");
+            CHECK(editor_test::read_text_file(file) == after);
+            CHECK(editor.context().project()->description().window.width == 1112u);
+            CHECK(editor.context().project()->file_path() == file);
+        }
+        CHECK(editor.ok("project.info").root()["projectFile"].as_string() == file.generic_string());
+        CHECK(editor.ok("project.save").root()["path"].as_string() == file.generic_string());
+        CHECK(editor_test::read_text_file(root / "project.cnjr") == sibling);
+        CHECK_FALSE(std::filesystem::exists(root / "Second.cnjr"));
+    }
+
+    TEST_CASE("project.save - a renamed file must be reopened before settings or Save can write again") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory();
+        const auto file = root / "project.cnjr";
+        const auto other = root / "Elsewhere.cnjr";
+        const auto before = editor_test::read_text_file(file);
+        std::error_code error = {};
+        std::filesystem::rename(file, other, error);
+        REQUIRE_FALSE(error);
+        CHECK(editor.fail("project.save") == protocol_error_code::IO_ERROR);
+        CHECK(editor.fail("project.set_settings", core::json::object({
+          {"settings", core::json::object({{"name", "Other"}})},
+        })) == protocol_error_code::IO_ERROR);
+        CHECK_FALSE(std::filesystem::exists(file));
+        CHECK(editor_test::read_text_file(other) == before);
+    }
+
     TEST_CASE("project.create - a bare project can still use a folder with an unrelated main scene") {
         testing::temp_directory parent = {};
         editor_test::headless_editor editor = {};
@@ -899,7 +998,7 @@ TEST_SUITE("editor/commands_scene_project") {
         const auto args = core::json::object({{"path", project.generic_string()}, {"name", "Other"}});
         const auto reply = editor.ok("project.create", args);
         CHECK(reply.root()["startupScene"].as_string().empty());
-        CHECK(std::filesystem::is_regular_file(project / "project.json"));
+        CHECK(std::filesystem::is_regular_file(project / "Other.cnjr"));
         CHECK(editor_test::read_text_file(sceneFile) == "unrelated");
         CHECK_FALSE(editor.application().has_pending_project_open());
     }
@@ -989,6 +1088,7 @@ TEST_SUITE("editor/commands_scene_project") {
             CHECK(editor_test::read_text_file(file.parent_path()) == "a file");
         }
         CHECK_FALSE(std::filesystem::exists(project / "project.json"));
+        CHECK_FALSE(std::filesystem::exists(project / "Other.cnjr"));
         CHECK_FALSE(editor.application().has_pending_project_open());
     }
 
@@ -1007,6 +1107,7 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK_FALSE(std::filesystem::exists(project / "assets/prefabs"));
         CHECK_FALSE(std::filesystem::exists(project / "assets/scripts"));
         CHECK_FALSE(std::filesystem::exists(project / "project.json"));
+        CHECK_FALSE(std::filesystem::exists(project / "Other.cnjr"));
         CHECK_FALSE(editor.application().has_pending_project_open());
     }
 
@@ -1030,6 +1131,7 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK_FALSE(std::filesystem::exists(project / "assets/prefabs"));
         CHECK_FALSE(std::filesystem::exists(project / "assets/scripts"));
         CHECK_FALSE(std::filesystem::exists(project / "project.json"));
+        CHECK_FALSE(std::filesystem::exists(project / "Other.cnjr"));
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER && defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
@@ -1128,7 +1230,7 @@ TEST_SUITE("editor/commands_scene_project") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path other = editor.project_directory() / "new_game";
         (void) editor.ok("project.create", core::json::object({{"path", other.generic_string()}, {"name", "New"}}));
-        const auto file = core::json::document::parse(editor_test::read_text_file(other / "project.json"));
+        const auto file = core::json::document::parse(editor_test::read_text_file(other / "New.cnjr"));
         CONJURE_REQUIRE_OK(file);
         CHECK_FALSE(file.value().root()["window"].contains("title"));
         const auto loaded = engine::project::load(other);
@@ -1144,7 +1246,7 @@ TEST_SUITE("editor/commands_scene_project") {
           core::json::object({{"path", other.generic_string()}, {"name", "Other"}})
         );
         CHECK(created.root()["name"].as_string() == "Other");
-        CHECK(std::filesystem::is_regular_file(other / "project.json"));
+        CHECK(std::filesystem::is_regular_file(other / "Other.cnjr"));
         CHECK(std::filesystem::is_directory(other / "assets" / "scenes"));
         CHECK(std::filesystem::is_directory(other / "assets" / "scripts"));
         CHECK_FALSE(std::filesystem::exists(other / "scripts"));
@@ -1177,7 +1279,7 @@ TEST_SUITE("editor/commands_scene_project") {
     TEST_CASE("regression - #405 project.set_settings refuses a value the project would not open with") {
         // The values were saved, and only the next opening refused them: from then on the project was mended by hand.
         editor_test::headless_editor editor = {};
-        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::filesystem::path file = editor.project_directory() / "project.cnjr";
         const std::string fileBefore = editor_test::read_text_file(file);
         const core::json::document before = editor.context().project()->to_json();
         const usize undoBefore = editor.context().undo().size();
@@ -1284,7 +1386,7 @@ TEST_SUITE("editor/commands_scene_project") {
         const testing::log_capture logs = {};
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");
-        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::filesystem::path file = editor.project_directory() / "project.cnjr";
 
         // A scene the project has raises nothing, relative to the assets root or with its scheme.
         editor.clear_events();
@@ -2663,7 +2765,7 @@ TEST_SUITE("editor/commands_scene_project") {
         std::error_code ignored = {};
         std::filesystem::create_directories(project / "assets", ignored);
         {
-            std::ofstream stream(project / "project.json", std::ios::binary | std::ios::trunc);
+            std::ofstream stream(project / "project.cnjr", std::ios::binary | std::ios::trunc);
             REQUIRE(stream.is_open());
             stream << R"({"schema_version": 1, "name": "cli_export", "assets_root": "assets"})";
         }
@@ -2753,7 +2855,7 @@ TEST_SUITE("editor/commands_scene_project") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path root = editor.project_directory();
         const std::map<std::string, std::string> before = editor_test::project_file_snapshot(root);
-        CHECK(before.contains("project.json"));
+        CHECK(before.contains("project.cnjr"));
         std::error_code ignored = {};
         std::filesystem::create_directories(root / ".conjure", ignored);
         {
@@ -2771,7 +2873,7 @@ TEST_SUITE("editor/commands_scene_project") {
         );
         const std::map<std::string, std::string> edited = editor_test::project_file_snapshot(root);
         CHECK(edited != before);
-        CHECK(edited.at("project.json") != before.at("project.json"));
+        CHECK(edited.at("project.cnjr") != before.at("project.cnjr"));
         (void) editor.ok("history.undo");
         CHECK(editor_test::project_file_snapshot(root) == before);
     }
@@ -2781,7 +2883,7 @@ TEST_SUITE("editor/commands_scene_project") {
         // An edit writes the whole file in project::to_json's spelling; its undo wrote that spelling again, so a
         // file kept short by hand came back as every default member after one change and one undo.
         editor_test::headless_editor editor = {};
-        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::filesystem::path file = editor.project_directory() / "project.cnjr";
         const std::string original = editor_test::read_text_file(file);
 
         (void) editor.ok("project.set_settings", window_width_patch(1000));
@@ -2808,7 +2910,7 @@ TEST_SUITE("editor/commands_scene_project") {
       "undo and redo") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path root = editor.project_directory();
-        const std::filesystem::path file = root / "project.json";
+        const std::filesystem::path file = root / "project.cnjr";
         const std::string handEdited = R"({"schema_version": 1, "name": "Edited by hand", "assets_root": "assets"})";
         {
             std::ofstream stream(file, std::ios::binary | std::ios::trunc);
@@ -2834,7 +2936,7 @@ TEST_SUITE("editor/commands_scene_project") {
 
     TEST_CASE("regression - #394 a conflicting outside setting survives the edit and both history directions") {
         editor_test::headless_editor editor = {};
-        const auto file = editor.project_directory() / "project.json";
+        const auto file = editor.project_directory() / "project.cnjr";
         std::string_view action = "project.set_settings";
         SUBCASE("before saving a change") {}
         SUBCASE("before undo") {
@@ -2855,14 +2957,14 @@ TEST_SUITE("editor/commands_scene_project") {
         if (action == "project.set_settings") {
             const auto refused = editor.send(action, window_width_patch(1000));
             REQUIRE_FALSE(refused.ok);
-            CHECK(refused.errorMessage.find("project.json") != std::string::npos);
+            CHECK(refused.errorMessage.find("project.cnjr") != std::string::npos);
             CHECK(refused.errorMessage.find("width") != std::string::npos);
             CHECK(refused.errorMessage.find('\n') == std::string::npos);
             CHECK(editor.context().undo().size() == 0);
         } else {
             (void) editor.ok(action);
             (void) editor.ok(action == "history.undo" ? "history.redo" : "history.undo");
-            CHECK(logs.contains(core::log_level::WARN, "project.json"));
+            CHECK(logs.contains(core::log_level::WARN, "project.cnjr"));
             CHECK(logs.contains(core::log_level::WARN, "width"));
             CHECK(logs.count(core::log_level::WARN) == 1);
         }
@@ -2895,7 +2997,7 @@ TEST_SUITE("editor/commands_scene_project") {
             (void) editor.ok("project.set_settings", member_patch("time", "time_scale", "3"));
             auto disk = editor.context().project()->to_json();
             REQUIRE(disk.set_pointer("/window/height", 813));
-            CONJURE_REQUIRE_OK(disk.write_file(editor.project_directory() / "project.json", true));
+            CONJURE_REQUIRE_OK(disk.write_file(editor.project_directory() / "project.cnjr", true));
             (void) editor.ok("history.undo");
             const auto settings = editor.context().project()->to_json();
             CHECK(settings.root()["time"]["time_scale"].as_f64() == 2.0);
@@ -2907,7 +3009,7 @@ TEST_SUITE("editor/commands_scene_project") {
         editor_test::headless_editor_options options = {};
         options.extraProjectJson = R"("audio":{"groups":[{"name":"music","custom":17}]})";
         editor_test::headless_editor editor(options);
-        const auto file = editor.project_directory() / "project.json";
+        const auto file = editor.project_directory() / "project.cnjr";
         const auto original = editor_test::read_text_file(file);
         auto settings = core::json::document::parse(original);
         CONJURE_REQUIRE_OK(settings);
@@ -2968,7 +3070,7 @@ TEST_SUITE("editor/commands_scene_project") {
         }
         SUBCASE("partially written") {}
         editor_test::headless_editor editor = {};
-        const auto file = editor.project_directory() / "project.json";
+        const auto file = editor.project_directory() / "project.cnjr";
         const auto original = editor.context().project()->description().window.width;
         (void) editor.ok("project.set_settings", window_width_patch(1000));
         for (std::string_view command : {"history.undo", "history.redo"}) {
@@ -2993,7 +3095,7 @@ TEST_SUITE("editor/commands_scene_project") {
 
     TEST_CASE("regression - #394 an unrelated edit keeps a startup problem already on disk") {
         editor_test::headless_editor editor = {};
-        const auto file = editor.project_directory() / "project.json";
+        const auto file = editor.project_directory() / "project.cnjr";
         auto disk = editor.context().project()->to_json();
         REQUIRE(disk.set_pointer("/window/height", 0));
         CONJURE_REQUIRE_OK(disk.write_file(file, true));
@@ -3007,7 +3109,7 @@ TEST_SUITE("editor/commands_scene_project") {
 
     TEST_CASE("regression - #394 a settings refusal before writing reports no change to the batch") {
         editor_test::headless_editor editor = {};
-        const auto file = editor.project_directory() / "project.json";
+        const auto file = editor.project_directory() / "project.cnjr";
         const auto original = editor_test::read_text_file(file);
         auto request = window_width_patch(0);
         SUBCASE("invalid startup setting") {}
@@ -3028,7 +3130,7 @@ TEST_SUITE("editor/commands_scene_project") {
 
     TEST_CASE("regression - #394 history adopts an outside value already at the requested endpoint") {
         editor_test::headless_editor editor = {};
-        const auto file = editor.project_directory() / "project.json";
+        const auto file = editor.project_directory() / "project.cnjr";
         const auto original = editor.context().project()->description().window.width;
         auto change = window_width_patch(1000);
         REQUIRE(change.set_pointer("/settings/ui", core::json::object({{"extra", 17}})));
@@ -3074,7 +3176,7 @@ TEST_SUITE("editor/commands_scene_project") {
         (void) editor.ok("project.set_settings", window_width_patch(1000));
         auto outside = editor.context().project()->to_json();
         REQUIRE(outside.set_pointer("/window/height", 851));
-        CONJURE_REQUIRE_OK(outside.write_file(root / "project.json", true));
+        CONJURE_REQUIRE_OK(outside.write_file(root / "project.cnjr", true));
         for (std::string_view action : {"history.undo", "history.redo", "history.undo"}) {
             (void) editor.ok(action);
             const auto disk = engine::project::load(root);
@@ -3088,7 +3190,7 @@ TEST_SUITE("editor/commands_scene_project") {
     TEST_CASE("regression - #394 a moved or damaged project and a stale full save stay untouched") {
         editor_test::headless_editor editor = {};
         const auto root = editor.project_directory();
-        const auto file = root / "project.json";
+        const auto file = root / "project.cnjr";
         const auto before = editor.context().project()->to_json();
         SUBCASE("moved") {
             std::error_code error = {};
@@ -3129,7 +3231,7 @@ TEST_SUITE("editor/commands_scene_project") {
             CAPTURE(frequency);
             editor_test::headless_editor editor = {};
             const auto root = editor.project_directory();
-            const auto file = root / "project.json";
+            const auto file = root / "project.cnjr";
             const auto width = editor.context().project()->description().window.width;
             if (action != "project.set_settings") {
                 (void) editor.ok("project.set_settings", window_width_patch(1000));
@@ -3166,7 +3268,7 @@ TEST_SUITE("editor/commands_scene_project") {
 
     TEST_CASE("regression - #394 a refused complete save or history write identifies the setting") {
         editor_test::headless_editor editor = {};
-        const auto file = editor.project_directory() / "project.json";
+        const auto file = editor.project_directory() / "project.cnjr";
         protocol_response response = {};
         std::string_view setting = "Name";
         SUBCASE("the name changed before a complete save") {
@@ -3185,14 +3287,14 @@ TEST_SUITE("editor/commands_scene_project") {
             setting = "width";
         }
         REQUIRE_FALSE(response.ok);
-        CHECK(response.errorMessage.find("project.json") != std::string::npos);
+        CHECK(response.errorMessage.find("project.cnjr") != std::string::npos);
         CHECK(response.errorMessage.find(setting) != std::string::npos);
         CHECK(response.errorMessage.find('\n') == std::string::npos);
     }
 
     TEST_CASE("regression - #394 a raw setting cannot be silently replaced or rounded") {
         editor_test::headless_editor editor = {};
-        const auto file = editor.project_directory() / "project.json";
+        const auto file = editor.project_directory() / "project.cnjr";
         const auto opened = editor.context().project()->to_json();
         auto disk = opened;
         SUBCASE("a full replacement would drop an unrecognized field") {
@@ -3218,7 +3320,7 @@ TEST_SUITE("editor/commands_scene_project") {
             const auto patch = core::json::object({{"time", core::json::object({{"fixed_hz", 70}})}});
             const auto refused = editor.send("project.set_settings", core::json::object({{"settings", patch}}));
             REQUIRE_FALSE(refused.ok);
-            CHECK(refused.errorMessage.find("project.json") != std::string::npos);
+            CHECK(refused.errorMessage.find("project.cnjr") != std::string::npos);
         }
         CHECK(editor_test::read_text_file(file) == disk.to_string(true));
         CHECK(editor.context().project()->to_json() == opened);
@@ -3228,7 +3330,7 @@ TEST_SUITE("editor/commands_scene_project") {
         editor_test::headless_editor_options options = {};
         options.extraProjectJson = R"("time": {"fixed_hz": 60.0004})";
         editor_test::headless_editor editor(options);
-        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::filesystem::path file = editor.project_directory() / "project.cnjr";
         const std::string original = editor_test::read_text_file(file);
         const f32 step = editor.context().project()->description().time.fixedDeltaSeconds;
         (void) editor.ok("project.set_settings", window_width_patch(1000));
@@ -3254,7 +3356,7 @@ TEST_SUITE("editor/commands_scene_project") {
         testing::log_capture opening = {};
         editor_test::headless_editor editor(options);
         CHECK(opening.contains(core::log_level::WARN, reported));
-        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::filesystem::path file = editor.project_directory() / "project.cnjr";
         const std::string original = editor_test::read_text_file(file);
 
         testing::log_capture editing = {};
@@ -3274,7 +3376,7 @@ TEST_SUITE("editor/commands_scene_project") {
 
     TEST_CASE("regression - #394 exact project text keeps raw settings or leaves the file and history alone") {
         editor_test::headless_editor editor = {};
-        const auto file = editor.project_directory() / "project.json";
+        const auto file = editor.project_directory() / "project.cnjr";
         (void) editor.create_entity("Prior edit");
         (void) editor.ok("history.undo");
         const auto &history = editor.context().undo();
@@ -3317,7 +3419,7 @@ TEST_SUITE("editor/commands_scene_project") {
         }));
         REQUIRE_FALSE(refused.ok);
         CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
-        CHECK(refused.errorMessage.find("project.json") != std::string::npos);
+        CHECK(refused.errorMessage.find("project.cnjr") != std::string::npos);
         CHECK(refused.errorMessage.find("extra") != std::string::npos);
         CHECK(refused.errorMessage.find('\n') == std::string::npos);
         CHECK(editor_test::read_text_file(file) == before);
@@ -3331,7 +3433,7 @@ TEST_SUITE("editor/commands_scene_project") {
     TEST_CASE("project.set_settings - text that says something other than settings, or comes without replace, is "
       "INVALID_ARGS and writes nothing") {
         editor_test::headless_editor editor = {};
-        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::filesystem::path file = editor.project_directory() / "project.cnjr";
         const std::string original = editor_test::read_text_file(file);
         const core::json::document current = editor.context().project()->to_json();
         const std::string other = R"({"schema_version": 1, "name": "Another name", "assets_root": "assets"})";
@@ -3359,7 +3461,7 @@ TEST_SUITE("editor/commands_scene_project") {
         SUBCASE("JSON that is no project") {
             // It parses as JSON but not as a project (no name): the project parse's own refusal.
             args = core::json::object({{"settings", current}, {"replace", true}, {"text", R"({"schema_version": 1})"}});
-            refusal = "args.text: project.json name: a non-empty project name is required";
+            refusal = "args.text: project.cnjr name: a non-empty project name is required";
         }
         SUBCASE("different timesteps round to the same fixed_hz") {
             core::json::document requested = current;
@@ -3431,7 +3533,7 @@ TEST_SUITE("editor/commands_scene_project") {
           "project.create",
           core::json::object({{"path", created.generic_string()}, {"name", "Templated"}})
         );
-        CHECK(std::filesystem::is_regular_file(created / "project.json"));
+        CHECK(std::filesystem::is_regular_file(created / "Templated.cnjr"));
 
         // The catalogue no longer advertises either argument.
         const core::json::document exportSchema = editor.ok(
@@ -3498,10 +3600,11 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(project.errorCode == protocol_error_code::IO_ERROR);
         CHECK(project.errorMessage.find("project.json") != std::string::npos);
         CHECK_FALSE(editor.application().has_pending_project_open());
-        // So is a path that names a file where the project's folder is expected.
+        // An unrelated file is neither a project nor a project folder.
+        editor_test::write_file_with_folders(editor.project_directory() / "unrelated.txt", "{}");
         const protocol_response notFolder = editor.send(
           "project.open",
-          core::json::object({{"path", (editor.project_directory() / "project.json").generic_string()}})
+          core::json::object({{"path", (editor.project_directory() / "unrelated.txt").generic_string()}})
         );
         REQUIRE_FALSE(notFolder.ok);
         CHECK(notFolder.errorCode == protocol_error_code::IO_ERROR);
@@ -3670,7 +3773,7 @@ TEST_SUITE("editor/commands_scene_project") {
     TEST_CASE("project.set_settings - a project.json that cannot be written is IO_ERROR and leaves the editor's copy, "
               "the file and the live defaults as they were") {
         editor_test::headless_editor editor = {};
-        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::filesystem::path file = editor.project_directory() / "project.cnjr";
         const std::string fileBefore = editor_test::read_text_file(file);
         const core::json::document copyBefore = editor.context().project()->to_json();
         const usize undoBefore = editor.context().undo().size();
@@ -3720,7 +3823,7 @@ TEST_SUITE("editor/commands_scene_project") {
     TEST_CASE("regression - code sweep F756 the undo and redo of project.set_settings stay for another try when "
               "project.json cannot be replaced") {
         editor_test::headless_editor editor = {};
-        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::filesystem::path file = editor.project_directory() / "project.cnjr";
         const std::string original = editor_test::read_text_file(file);
         (void) editor.ok("project.set_settings", window_width_patch(640));
         const std::string edited = editor_test::read_text_file(file);
@@ -3753,7 +3856,7 @@ TEST_SUITE("editor/commands_scene_project") {
         options.extraProjectJson =
           R"("rendering": {"anti_aliasing": {"msaa": 4}, "defaults": {"anti_aliasing": {"msaa_sample_count": 2}}})";
         editor_test::headless_editor editor(options);
-        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::filesystem::path file = editor.project_directory() / "project.cnjr";
         const std::string bytes = editor_test::read_text_file(file);
         const usize undoBefore = editor.context().undo().size();
 
@@ -3798,7 +3901,7 @@ TEST_SUITE("editor/commands_scene_project") {
               "not") {
         // The project holds neither key: the refusal follows from the document the request produces.
         editor_test::headless_editor editor = {};
-        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::filesystem::path file = editor.project_directory() / "project.cnjr";
         const std::string bytes = editor_test::read_text_file(file);
         const usize undoBefore = editor.context().undo().size();
         const core::json::document rendering = core::json::object({
@@ -3844,7 +3947,7 @@ TEST_SUITE("editor/commands_scene_project") {
 
     TEST_CASE("regression - #394 an outside renderer problem cannot discard an unrelated width edit") {
         editor_test::headless_editor editor = {};
-        const auto file = editor.project_directory() / "project.json";
+        const auto file = editor.project_directory() / "project.cnjr";
         const auto original = editor.context().project()->description().window.width;
         (void) editor.ok("project.set_settings", window_width_patch(1000));
         auto disk = editor.context().project()->to_json();
@@ -3889,7 +3992,7 @@ TEST_SUITE("editor/commands_scene_project") {
           "project.set_settings",
           defaults_patch(core::json::object({{"post_process", core::json::object({{"bloom_intensity", 0.2}})}}))
         );
-        const std::string fileBefore = editor_test::read_text_file(editor.project_directory() / "project.json");
+        const std::string fileBefore = editor_test::read_text_file(editor.project_directory() / "project.cnjr");
         const renderer::render_settings liveBefore = live_render_defaults(editor);
         const usize undoBefore = editor.context().undo().size();
         const std::array<bad_default, 3> bad = {
@@ -3907,7 +4010,7 @@ TEST_SUITE("editor/commands_scene_project") {
             CHECK(response.errorCode == protocol_error_code::INVALID_ARGS);
             const std::string path = std::format("rendering/defaults/{}/{}", entry.group, entry.key);
             CHECK_MESSAGE(response.errorMessage.find(path) != std::string::npos, response.errorMessage);
-            CHECK(editor_test::read_text_file(editor.project_directory() / "project.json") == fileBefore);
+            CHECK(editor_test::read_text_file(editor.project_directory() / "project.cnjr") == fileBefore);
             CHECK(live_render_defaults(editor) == liveBefore);
             CHECK(editor.context().undo().size() == undoBefore);
         }
@@ -3925,7 +4028,7 @@ TEST_SUITE("editor/commands_scene_project") {
         // replace is a public argument, not an undo-only path: it may put back only problems the defaults the project
         // was opened with (none here) held.
         editor_test::headless_editor editor = {};
-        const std::string fileBefore = editor_test::read_text_file(editor.project_directory() / "project.json");
+        const std::string fileBefore = editor_test::read_text_file(editor.project_directory() / "project.cnjr");
         const renderer::render_settings liveBefore = live_render_defaults(editor);
         const core::json::document copyBefore = editor.context().project()->to_json();
         core::json::document whole = editor.context().project()->to_json();
@@ -3941,7 +4044,7 @@ TEST_SUITE("editor/commands_scene_project") {
           response.errorMessage.find("rendering/defaults/ssao/radius") != std::string::npos,
           response.errorMessage
         );
-        CHECK(editor_test::read_text_file(editor.project_directory() / "project.json") == fileBefore);
+        CHECK(editor_test::read_text_file(editor.project_directory() / "project.cnjr") == fileBefore);
         CHECK(live_render_defaults(editor) == liveBefore);
         CHECK(editor.context().project()->to_json() == copyBefore);
     }
@@ -4339,7 +4442,7 @@ TEST_SUITE("editor/commands_scene_project") {
         editor.pump(1);
         const renderer::anti_aliasing_settings before = instance.anti_aliasing();
         REQUIRE(before.msaaSampleCount == 2);
-        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::filesystem::path file = editor.project_directory() / "project.cnjr";
         const std::string fileBefore = editor_test::read_text_file(file);
         const usize undoBefore = editor.context().undo().size();
         // 3 lies inside the reflected [1, 8] but is not a sample count; 0 and 16 lie outside it.
@@ -4429,7 +4532,7 @@ TEST_SUITE("editor/commands_scene_project") {
         renderer::renderer &instance = renderer_of(editor);
         editor.pump(1);
         REQUIRE(instance.anti_aliasing().msaaSampleCount == 2);
-        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::filesystem::path file = editor.project_directory() / "project.cnjr";
         const std::string fileBefore = editor_test::read_text_file(file);
         const usize undoBefore = editor.context().undo().size();
         const u64 revision = defaults_revision(editor);

@@ -1289,6 +1289,21 @@ TEST_SUITE("engine/export") {
         cooked.shutdown();
     }
 
+    TEST_CASE("export_pipeline - overwrite protects a source project even beside a cooked game") {
+        temp_directory directory("engine_project_output");
+        const auto game = engine_test::write_project(directory.path() / "project", "Demo.cnjr");
+        const auto output = directory.path() / "out";
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        CONJURE_REQUIRE_OK(export_content(game, output));
+        const std::string before = file_text(output / "project.json");
+        CONJURE_REQUIRE_OK(directory.write_text("out/Keep.CNJR", "work in progress"));
+        const auto refused = export_content(game, output);
+        CONJURE_CHECK_ERROR(refused, engine_error::BAD_ARGUMENTS);
+        CHECK(refused.get_error().message().find("Keep.CNJR") != std::string::npos);
+        CHECK(file_text(output / "Keep.CNJR") == "work in progress");
+        CHECK(file_text(output / "project.json") == before);
+    }
+
     TEST_CASE("regression - code sweep F458 an exported project.json turns GPU validation off") {
         // The exported project.json used to carry the project's level, so project::apply_to raised the OFF default of
         // the shipped Distribution runtime and players ran with the debug layer or GPU-based validation.
@@ -4810,12 +4825,12 @@ namespace {
     /// </summary>
     [[nodiscard]] project export_ui_with_engine_fallback(const temp_directory &directory) {
         const std::filesystem::path projectDir = directory.path() / "project";
-        std::string text = file_text(projectDir / "project.json");
+        std::string text = file_text(projectDir / "project.cnjr");
         constexpr std::string_view SECTION = R"("ui": {)";
         const usize at = text.find(SECTION);
         REQUIRE(at != std::string::npos);
         text.insert(at + SECTION.size(), R"("engine_font_fallback": true, )");
-        CONJURE_REQUIRE_OK(directory.write_text("project/project.json", text));
+        CONJURE_REQUIRE_OK(directory.write_text("project/project.cnjr", text));
         core::result<project> loaded = project::load(projectDir);
         CONJURE_REQUIRE_OK(loaded);
         return std::move(loaded).value();
@@ -5116,7 +5131,7 @@ TEST_SUITE("engine/export") {
         const std::string rest = refused_text();
         CAPTURE(rest);
         const std::string used = std::format(
-          "\n'assets://fonts/main.font.json' (used by '{}' through project.json ui.default_font): ",
+          "\n'assets://fonts/main.font.json' (used by '{}' through project.cnjr ui.default_font): ",
           EXPORT_UI_DOCUMENT
         );
         CHECK(rest.find("1 asset cannot be cooked") != std::string::npos);
@@ -5201,12 +5216,12 @@ TEST_SUITE("engine/export") {
         temp_directory directory("engine_export_ui_refused_keys");
         static_cast<void>(export_ui_project(directory, "", EXPORT_UI_INTER));
         export_ui_font(directory, "title", EXPORT_UI_DYNAMIC);
-        std::string text = file_text(directory.path() / "project" / "project.json");
+        std::string text = file_text(directory.path() / "project" / "project.cnjr");
         constexpr std::string_view SECTION = R"("ui": {)";
         const usize at = text.find(SECTION);
         REQUIRE(at != std::string::npos);
         text.insert(at, std::format(R"("assets": {{"always_include": ["{}"]}}, )", EXPORT_UI_TITLE));
-        CONJURE_REQUIRE_OK(directory.write_text("project/project.json", text));
+        CONJURE_REQUIRE_OK(directory.write_text("project/project.cnjr", text));
         const core::result<project> loaded = project::load(directory.path() / "project");
         CONJURE_REQUIRE_OK(loaded);
         application_desc desc = project_desc(loaded.value(), 0);
@@ -5229,12 +5244,12 @@ TEST_SUITE("engine/export") {
         const std::string &message = ran.get_error().message();
         CAPTURE(message);
         const std::string font = std::format(
-          "\n'{}' (used by project.json assets.always_include): its licence is not declared",
+          "\n'{}' (used by project.cnjr assets.always_include): its licence is not declared",
           EXPORT_UI_TITLE
         );
         CHECK(message.find(font) != std::string::npos);
         constexpr std::string_view REGISTRY =
-          "\n'assets://ui/game.uiregistry.json' (used by project.json ui.registry): ";
+          "\n'assets://ui/game.uiregistry.json' (used by project.cnjr ui.registry): ";
         CHECK(message.find(REGISTRY) != std::string::npos);
     }
 
@@ -5319,7 +5334,7 @@ TEST_SUITE("engine/export") {
         CHECK(message.find("cook_assets") != std::string::npos);
         CHECK(message.find("UI_NO_FONT") != std::string::npos);
         CHECK(message.find(nodes) != std::string::npos);
-        CHECK(message.find("project.json ui.default_font") != std::string::npos);
+        CHECK(message.find("project.cnjr ui.default_font") != std::string::npos);
         CHECK_FALSE(std::filesystem::exists(outputDir / "cooked" / "content.cpak"));
         CHECK_FALSE(std::filesystem::exists(outputDir / "cooked" / "manifest.json"));
         CHECK_FALSE(std::filesystem::exists(outputDir / "project.json"));
@@ -5462,7 +5477,7 @@ TEST_SUITE("engine/export") {
         const std::string node = std::format("node 'Score' of '{}'", EXPORT_UI_DOCUMENT);
         CHECK(report.notes[0].find(EXPORT_UI_INTER) != std::string::npos);
         CHECK(report.notes[0].find(node) != std::string::npos);
-        CHECK(report.notes[0].find("project.json ui.default_font") != std::string::npos);
+        CHECK(report.notes[0].find("project.cnjr ui.default_font") != std::string::npos);
         CHECK(report.notes[1].find(library) != std::string::npos);
         CHECK(report.notes[1].find("'freetype'") != std::string::npos);
         CHECK(report.notes[1].find(std::format("default font of {}", node)) != std::string::npos);
@@ -5708,12 +5723,12 @@ TEST_SUITE("engine/export") {
               "main",
               std::format(R"({}, {}, "fallback": ["{}"])", EXPORT_UI_OFL, EXPORT_UI_RASTER, EXPORT_UI_TITLE)
             );
-            std::string text = file_text(directory.path() / "project" / "project.json");
+            std::string text = file_text(directory.path() / "project" / "project.cnjr");
             constexpr std::string_view SECTION = R"("ui": {)";
             const usize at = text.find(SECTION);
             REQUIRE(at != std::string::npos);
             text.insert(at, std::format(R"("assets": {{"always_include": ["{}"]}}, )", EXPORT_UI_TITLE));
-            CONJURE_REQUIRE_OK(directory.write_text("project/project.json", text));
+            CONJURE_REQUIRE_OK(directory.write_text("project/project.cnjr", text));
             const core::result<project> loaded = project::load(directory.path() / "project");
             CONJURE_REQUIRE_OK(loaded);
             ran = export_ui_run(loaded.value(), outputDir, interId, export_ui_distribution(directory));
@@ -5773,7 +5788,7 @@ TEST_SUITE("engine/export") {
         CHECK(ran.value().notes[1].starts_with(library));
         for (const std::string &note : ran.value().notes) {
             CAPTURE(note);
-            CHECK(note.ends_with("project.json ui.engine_font_fallback is true"));
+            CHECK(note.ends_with("project.cnjr ui.engine_font_fallback is true"));
         }
 
         // The game holds the engine font from its start, so the setting it ships finds the font in its pack.
@@ -5816,7 +5831,7 @@ TEST_SUITE("engine/export") {
             const core::result<export_report> ran = export_ui_run(loaded, outputDir, interId);
             CONJURE_REQUIRE_OK(ran);
             REQUIRE(ran.value().notes.size() == 1);
-            CHECK(ran.value().notes.front().find("project.json ui.default_font names it") != std::string::npos);
+            CHECK(ran.value().notes.front().find("project.cnjr ui.default_font names it") != std::string::npos);
         }
         const core::result<project> exported = project::load(outputDir);
         CONJURE_REQUIRE_OK(exported);
@@ -6061,7 +6076,7 @@ namespace {
         const std::string node = std::format("node 'ScoreLabel' of '{}'", EXPORT_HUD_DOCUMENT);
         CHECK(report.notes[0].find(EXPORT_UI_INTER) != std::string::npos);
         CHECK(report.notes[0].find(node) != std::string::npos);
-        CHECK(report.notes[0].find("project.json ui.default_font") != std::string::npos);
+        CHECK(report.notes[0].find("project.cnjr ui.default_font") != std::string::npos);
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
@@ -6423,11 +6438,11 @@ TEST_SUITE("engine/export") {
         REQUIRE_FALSE(copyError);
         std::filesystem::copy_file(inter / "LICENSE.txt", fonts / "OFL.txt", copyError);
         REQUIRE_FALSE(copyError);
-        std::string settings = file_text(projectDir / "project.json");
+        std::string settings = file_text(projectDir / "project.cnjr");
         const usize at = settings.find(EXPORT_UI_INTER);
         REQUIRE(at != std::string::npos);
         settings.replace(at, EXPORT_UI_INTER.size(), "assets://fonts/hud.font.json");
-        CONJURE_REQUIRE_OK(directory.write_text("project/project.json", settings));
+        CONJURE_REQUIRE_OK(directory.write_text("project/project.cnjr", settings));
 
         core::result<project> loaded = project::load(projectDir);
         CONJURE_REQUIRE_OK(loaded);
@@ -8415,7 +8430,7 @@ TEST_SUITE("engine/export_script_assets") {
         std::string_view user = {};
         SUBCASE("always_include") {
             settings = R"("assets": {"always_include": ["engine://fonts/inter/inter.font.json"]})";
-            user = "project.json assets.always_include";
+            user = "project.cnjr assets.always_include";
         }
         SUBCASE("a script field") {
             script = R"("fields": {"Font": "engine://fonts/inter/inter.font.json"})";
@@ -8458,7 +8473,7 @@ TEST_SUITE("engine/export_script_assets") {
         REQUIRE_FALSE(ran.has_value());
         const std::string &message = ran.get_error().message();
         CAPTURE(message);
-        std::string used = "'assets://fonts/title.font.json' (used by project.json assets.always_include";
+        std::string used = "'assets://fonts/title.font.json' (used by project.cnjr assets.always_include";
         for (const std::string_view field : {"Body", "Caption", "Font", "Hint"}) {
             used += std::format(
               ", field '{}' of script 'Game.Spawner' on 'Spawn point' in 'assets://scenes/start.scene.json'",

@@ -246,7 +246,7 @@ jobs:
           $sample = 'samples/feature_test'
           $project = 'build/export_smoke_project'
           Copy-Item -Recurse -LiteralPath $sample -Destination $project
-          $projectJson = Get-Content -Raw -LiteralPath (Join-Path $project 'project.json') | ConvertFrom-Json
+          $projectJson = Get-Content -Raw -LiteralPath (Join-Path $project 'feature_test.cnjr') | ConvertFrom-Json
           $assetsRoot = Join-Path $project $projectJson.assets_root
           $downloaded = Get-Content -Raw -LiteralPath (Join-Path $sample 'downloaded_assets.json') | ConvertFrom-Json
           foreach ($asset in $downloaded.assets) {

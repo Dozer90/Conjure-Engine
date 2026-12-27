@@ -2984,6 +2984,32 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(editor.context().scene_dirty());
     }
 
+    TEST_CASE("editor_workspace - Trust and open uses the selected sibling and checks trust again at restart") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory() / "two";
+        editor_test::write_project(root, "First");
+        const auto chosen = root / "Second Game.cnjr";
+        editor_test::write_file_with_folders(chosen, R"({"name":"Second"})");
+        editor_workspace workspace = {};
+        editor.context().set_trust_prompt_enabled(true);
+        CONJURE_REQUIRE_OK(workspace.request_open_project(editor.context(), chosen.generic_string()));
+        REQUIRE(editor.context().trust_prompt().has_value());
+        CHECK(*editor.context().trust_prompt() == chosen);
+        REQUIRE(workspace.answer_trust_prompt(editor.context(), true));
+        REQUIRE(editor.application().has_pending_project_open());
+        SUBCASE("the choice survives trust and the restart") {
+            editor.pump(1);
+            REQUIRE(editor.context().project() != nullptr);
+            CHECK(editor.context().project()->file_path() == chosen);
+        }
+        SUBCASE("revocation still stops the pending open") {
+            CONJURE_REQUIRE_OK(editor.application().trust().revoke(root));
+            editor.pump(1);
+            REQUIRE(editor.context().project() != nullptr);
+            CHECK(editor.context().project()->root_directory() == editor.project_directory());
+        }
+    }
+
     TEST_CASE("regression - code sweep F187 editor_workspace asks about an untrusted project and Trust and open "
               "sends project.trust, then project.open") {
         editor_test::headless_editor editor = {};
@@ -3932,7 +3958,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         (void) editor.ok("scene.save");
         testing::temp_directory other = {};
         CONJURE_REQUIRE_OK(other.write_text(
-          "project.json",
+          "project.cnjr",
           R"({"schema_version": 1, "name": "other", "assets_root": "assets"})"
         ));
         editor.context().user_settings().recentProjects.push_back(recent_project{other.path(), "Other"});
@@ -3962,10 +3988,10 @@ TEST_SUITE("editor/ui/editor_workspace") {
         const ImGuiID entry = ImHashStr("project", 0, ImHashData(&index, sizeof(index), recent->ID));
         const kit::record_item *item = kit::current()->record().find_id(entry);
         REQUIRE(item != nullptr);
-        // The folder in the shortcut column with the end that tells projects apart kept (display::elide_path).
+        // The file in the shortcut column with the end that tells projects apart kept (display::elide_path).
         const std::string_view shown = kit::current()->record().text_of(*item);
         CHECK(shown.starts_with("Other "));
-        CHECK(shown.ends_with(other.path().filename().generic_string()));
+        CHECK(shown.ends_with("project.cnjr"));
         ImGui::ActivateItemByID(entry);
         draw_frame(editor, workspace, scope);
         draw_frame(editor, workspace, scope);
@@ -4475,7 +4501,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         const std::string folder = parent.path().generic_string();
         type_into_dialog(editor, workspace, scope, PROJECT_DIALOG, "folder", folder.c_str(), true);
         CHECK(workspace.dialog_problem().empty());
-        CHECK(std::filesystem::is_regular_file(parent.path() / "From Dialog" / "project.json"));
+        CHECK(std::filesystem::is_regular_file(parent.path() / "From Dialog" / "From Dialog.cnjr"));
         editor.pump();
         REQUIRE(editor.context().project() != nullptr);
         CHECK(editor.context().project()->description().name == "From Dialog");
@@ -6446,7 +6472,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         editor_test::headless_editor editor = {};
         testing::temp_directory other = {};
         CONJURE_REQUIRE_OK(other.write_text(
-          "project.json",
+          "project.cnjr",
           R"({"schema_version": 1, "name": "other", "assets_root": "assets"})"
         ));
         editor_workspace workspace = {};
@@ -6961,7 +6987,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
           parent.path().generic_string(),
           "Made From UI"
         ));
-        CHECK(std::filesystem::is_regular_file(parent.path() / "Made From UI" / "project.json"));
+        CHECK(std::filesystem::is_regular_file(parent.path() / "Made From UI" / "Made From UI.cnjr"));
         editor.pump();
         REQUIRE(editor.context().project() != nullptr);
         CHECK(editor.context().project()->description().name == "Made From UI");
@@ -8724,7 +8750,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         options.compileScripts = true;
         options.beforeStart = [](const std::filesystem::path &project) {
             editor_test::write_file_with_folders(
-              project / "project.json",
+              project / "project.cnjr",
               R"({"schema_version": 1, "name": "editor_test", "assets_root": "content"})"
             );
             for (const char *name : {"Mover.cs", "Turner.cs"}) {

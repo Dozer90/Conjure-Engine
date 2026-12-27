@@ -288,11 +288,11 @@ TEST_SUITE("editor/script_build") {
         const std::vector<std::string> lines = logs.messages(core::log_level::INFO);
         CHECK(static_cast<usize>(std::ranges::count_if(lines, [](const std::string &line) {
             return line.find(
-              "project.json names managed/Other.dll for its scripts. The editor runs the scripts in assets/ and "
+              "project.cnjr names managed/Other.dll for its scripts. The editor runs the scripts in assets/ and "
               "doesn't load that file."
             ) != std::string::npos;
         })) == namedLines);
-        CHECK(logs.contains(core::log_level::INFO, "project.json names ") == (namedLines != 0));
+        CHECK(logs.contains(core::log_level::INFO, "project.cnjr names ") == (namedLines != 0));
         const auto position = [&lines](std::string_view part) {
             return std::ranges::find_if(lines, [part](const std::string &line) {
                 return line.find(part) != std::string::npos;

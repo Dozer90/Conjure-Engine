@@ -188,7 +188,7 @@ project engine_test::write_project(
     {
         const std::filesystem::path root = testing::extended_length_path(directory);
         std::filesystem::create_directories(root, ignored);
-        std::ofstream stream(root / "project.json", std::ios::binary | std::ios::trunc);
+        std::ofstream stream(root / "project.cnjr", std::ios::binary | std::ios::trunc);
         REQUIRE(stream.is_open());
         stream << text;
     }

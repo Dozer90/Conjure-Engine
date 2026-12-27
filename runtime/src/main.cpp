@@ -233,7 +233,7 @@ namespace {
         if (!std::filesystem::is_regular_file(core::native_path(directory / PROJECT_FILE_NAME), ignored)) {
             return std::nullopt;
         }
-        return directory;
+        return directory / PROJECT_FILE_NAME;
     }
 
     // A failure before loading project.json has only the program name. Never use its directory for a log.
@@ -321,13 +321,15 @@ int main(int argc, char **argv) {
     core::result<application_desc> merged = application_desc::from_options(options, engine_config::defaults());
     if (!merged.has_value()) {
         const core::error &error = merged.get_error();
-        if (is_project_error(error)) {
+        if (is_project_error(error) || error.is(core::error_code::IO_FAILURE)) {
             return report.fail(exit_code::RUNTIME_FAILURE, error.to_string());
         }
         if (error.is(engine_error::INVALID_CONFIG) && project_settings_invalid(options)) {
+            const auto file = project::locate(*options.projectPath);
+            const auto name = file.has_value() ? file.value().filename().u8string() : u8"Project";
             return report.fail(
               exit_code::RUNTIME_FAILURE,
-              std::format("project.json settings do not validate: {}", error.to_string())
+              std::format("{} settings do not validate: {}", std::string(name.begin(), name.end()), error.to_string())
             );
         }
         const int code = report.fail(exit_code::BAD_ARGUMENTS, error.to_string());

@@ -10,15 +10,15 @@
 #include "conjure/editor/log_category.h"
 
 #include "conjure/core/error.h"
-#include "conjure/core/native_path.h"
+#include "conjure/core/string_utils.h"
 #include "conjure/engine/engine_version.h"
+#include "conjure/engine/engine_error.h"
 #include "conjure/engine/project.h"
 
 #include <algorithm>
 #include <format>
 #include <optional>
 #include <string>
-#include <system_error>
 #include <utility>
 
 // The start screen, drawn with the widget kit alone (docs/design/04b_editor_widget_kit.md 3.16.11): a kit::screen over
@@ -107,14 +107,18 @@ namespace conjure::editor::ui {
         mListedFrom = recent;
         mEntries.clear();
         mEntries.reserve(recent.size());
-        const std::filesystem::path projectFile = std::filesystem::path(engine::PROJECT_FILE_NAME);
         for (const recent_project &project : recent) {
             start_screen_entry entry = {};
             entry.root = project.root;
             entry.name = project.name.empty() ? support::utf8_from_path(project.root.filename()) : project.name;
             entry.rootText = support::utf8_from_path(project.root);
-            std::error_code ignored = {};
-            entry.missing = !std::filesystem::is_regular_file(core::native_path(project.root / projectFile), ignored);
+            const auto selected = engine::project::locate(project.root);
+            if (selected.has_value()) {
+                entry.fileText = support::utf8_from_path(selected.value());
+            } else {
+                entry.missing = selected.get_error().is(engine::engine_error::PROJECT_NOT_FOUND);
+                entry.ambiguous = selected.get_error().is(engine::engine_error::PROJECT_INVALID);
+            }
             mEntries.push_back(std::move(entry));
         }
         mListed = true;
@@ -150,7 +154,8 @@ namespace conjure::editor::ui {
             );
         }
         const start_screen_entry &entry = mEntries[index];
-        if (entry.missing) {
+        const auto selected = engine::project::locate(entry.root);
+        if (!selected.has_value() && selected.get_error().is(engine::engine_error::PROJECT_NOT_FOUND)) {
             return keep_problem(
               core::make_error(
                 core::error_code::NOT_FOUND,
@@ -160,7 +165,11 @@ namespace conjure::editor::ui {
               mRecentProblem
             );
         }
-        return keep_problem(project_flow::open_project(context, entry.root), mRecentProblem);
+        if (!selected.has_value()) {
+            mOpenPath = entry.rootText;
+            return keep_problem(selected.get_error(), mRecentProblem);
+        }
+        return keep_problem(project_flow::open_project(context, selected.value()), mRecentProblem);
     }
 
     core::result<void> start_screen::remove_recent(editor_context &context, const std::filesystem::path &root) {
@@ -246,21 +255,24 @@ namespace conjure::editor::ui {
             // The name, and beside it whether the folder still holds the project: a long name gives way (an
             // ellipsis) to the note, which explains the disabled Open, so both stay in the column.
             const kit::label_props name = {.text = entry.name, .colour = kit::colour_token::STRONG};
-            const kit::label_props missing = {.text = "(missing)", .colour = kit::colour_token::FAINT};
+            const kit::label_props missing = {
+              .text = entry.ambiguous ? "(choose file)" : "(missing)", .colour = kit::colour_token::FAINT,
+            };
+            const bool note = entry.missing || entry.ambiguous;
             const math::vec2 missingSize = kit::measure(missing, kit.metrics(), kit.tokens());
-            const f32 noteWidth = entry.missing ? missingSize.x + gap : 0.0f;
+            const f32 noteWidth = note ? missingSize.x + gap : 0.0f;
             const math::vec2 nameNatural = kit::measure(name, kit.metrics(), kit.tokens());
             const f32 room = std::max(0.0f, kit::available_width() - noteWidth);
             const math::vec2 nameSize(std::min(nameNatural.x, room), nameNatural.y);
             const math::vec2 origin = kit::layout_cursor();
             kit::label(name, kit::rect::at(origin, nameSize));
-            if (entry.missing) {
+            if (note) {
                 kit::label(missing, kit::rect::at(math::vec2(origin.x + nameSize.x + gap, origin.y), missingSize));
             }
             // The folder in the column's width with its end kept, the folders that tell two projects apart; its start
             // gives way to an ellipsis (3.16.12).
             const std::string shown = display::elide_path(
-              entry.rootText,
+              entry.fileText.empty() ? entry.rootText : entry.fileText,
               std::max(0.0f, kit::available_width()),
               kit::type_role::MONO_SMALL,
               kit.metrics()
@@ -293,15 +305,17 @@ namespace conjure::editor::ui {
 
     void start_screen::draw_open(editor_context &context, bool busy) {
         section_heading("Open a project");
-        support::hint_line("The project's folder, the one that holds project.json.");
+        support::hint_line("Choose a .cnjr file, or enter its folder.");
         {
             const kit::disabled_scope off(busy);
             const kit::path_field_props path = {
-              .kind = kit::path_kind::PICK_FOLDER,
-              .placeholder = "full path of the project folder",
+              .kind = kit::path_kind::OPEN_FILE,
+              .filterName = "Conjure Project",
+              .extensions = "cnjr",
+              .placeholder = "full path of the project file",
               .height = kit::field_height::REGULAR,
             };
-            // Enter in the field opens, as the button does; a folder chosen with "..." only fills it.
+            // Enter in the field opens, as the button does; a file chosen with "..." only fills it.
             const bool submitted = kit::path_field(OPEN_PATH_KEY, mOpenPath, path).submitted;
             if (kit::button(OPEN_KEY, {.label = "Open"}) || submitted) {
                 (void) open_project(context, mOpenPath);
@@ -324,6 +338,9 @@ namespace conjure::editor::ui {
             };
             const bool submitted = kit::path_field(NEW_FOLDER_KEY, mNewFolder, folder).submitted;
             support::hint_line("The project gets a folder of its own, named after it, inside that folder.");
+            if (!core::str::trim(mNewName).empty()) {
+                support::hint_line(engine::project_file_name(core::str::trim(mNewName)));
+            }
             project_flow::choose_scene(mEmptyScene);
             if (kit::button(CREATE_KEY, {.label = "Create"}) || submitted) {
                 (void) create_project(context, mNewFolder, mNewName);

@@ -62,8 +62,8 @@ namespace conjure::editor::ui {
         constexpr std::string_view EXTENSIONS_SECTION = "extensions";
 
         constexpr std::string_view FOLDER_KEY = "folder";
-        constexpr std::string_view APPLY_NOTE =
-          "Apply saves layer and sound group lists together. Other edits save to project.json at once. "
+        constexpr auto APPLY_NOTE =
+          "Apply saves layer and sound group lists together. Other edits save to {} at once. "
           "Most settings take effect when the project opens next.";
 
         // What an empty section (no member, no layer name) and an empty list say, one way for every one of them: a
@@ -789,7 +789,7 @@ namespace conjure::editor::ui {
             return;
         }
         // Wrapped, so it is read whole however narrow the panel.
-        support::section_note(section, APPLY_NOTE, kit::colour_token::FAINT);
+        support::section_note(section, std::format(APPLY_NOTE, project->file_name()), kit::colour_token::FAINT);
         {
             const std::string label = display::field_title(FOLDER_KEY);
             const std::string_view hint = help::setting_text({}, FOLDER_KEY);

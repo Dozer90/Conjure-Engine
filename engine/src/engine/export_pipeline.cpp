@@ -611,6 +611,22 @@ namespace {
       const std::filesystem::path &folder,
       bool replaces
     ) {
+        // Run the same check under the lock and immediately before publication. Even an unreadable
+        // source, a link, or a source beside the previous game's project.json protects this destination.
+        const auto entries = core::vfs::list_native_directory(folder);
+        if (entries.has_value()) {
+            for (const auto &entry : entries.value()) {
+                if (core::str::iends_with(display_utf8(entry.path.filename()), PROJECT_EXTENSION)) {
+                    return core::make_error(
+                      engine_error::BAD_ARGUMENTS,
+                      "'{}' belongs to a project. Choose another folder.",
+                      display_utf8(entry.path)
+                    );
+                }
+            }
+        } else if (!entries.get_error().is(core::error_code::NOT_FOUND)) {
+            return export_error(step, entries.get_error());
+        }
         const core::result<folder_use> use = use_of_folder(folder);
         if (!use.has_value()) {
             return export_error(step, use.get_error());
@@ -705,7 +721,7 @@ namespace {
         if (projectKind != entry_kind::REGULAR_FILE) {
             return program_conflict(folder / PROJECT_FILE_NAME);
         }
-        const auto earlier = project::load(folder);
+        const auto earlier = project::load(folder / PROJECT_FILE_NAME, project_parse_warnings::QUIET);
         if (!kind.has_value()) {
             // Old exports use the fixed player name. A named program without its receipt is ambiguous.
             if (earlier.has_value()) {
@@ -3065,6 +3081,7 @@ core::result<void> export_run::state::cook() {
     // The game's UI (docs/design/19_ui_system.md 18.5, 12.8): the registry is always included, never a root, so
     // a project with no startup scene still cooks every asset; the default family joins only when text uses it, and
     // the engine font of ui.engine_font_fallback only beside another font.
+    const std::string &sourceName = loaded.file_name();
     const ui_project_settings &uiSettings = loaded.description().ui;
     std::optional<assets::asset_id> registryId = {};
     if (!uiSettings.registry.empty()) {
@@ -3072,18 +3089,19 @@ core::result<void> export_run::state::cook() {
         if (!registryId.has_value()) {
             return export_error(
               export_pipeline::STEP_NAMES[1],
-              std::format("project.json ui.registry '{}' is not a known asset", uiSettings.registry)
+              std::format("{} ui.registry '{}' is not a known asset", sourceName, uiSettings.registry)
             );
         }
         cook.alwaysInclude.push_back(*registryId);
     }
     engine::detail::export_font_settings fontSettings = {};
+    fontSettings.projectFile = sourceName;
     if (!uiSettings.defaultFont.empty()) {
         const std::optional<assets::asset_id> found = database.find_by_path(uiSettings.defaultFont);
         if (!found.has_value()) {
             return export_error(
               export_pipeline::STEP_NAMES[1],
-              std::format("project.json ui.default_font '{}' is not a known asset", uiSettings.defaultFont)
+              std::format("{} ui.default_font '{}' is not a known asset", sourceName, uiSettings.defaultFont)
             );
         }
         fontSettings.defaultFont = *found;
@@ -3094,7 +3112,8 @@ core::result<void> export_run::state::cook() {
             return export_error(
               export_pipeline::STEP_NAMES[1],
               std::format(
-                "project.json ui.engine_font_fallback is true, and the engine font '{}' is not a known asset",
+                "{} ui.engine_font_fallback is true, and the engine font '{}' is not a known asset",
+                sourceName,
                 text::ENGINE_FONT_DOCUMENT
               )
             );
@@ -3108,11 +3127,11 @@ core::result<void> export_run::state::cook() {
     for (usize index = 0; index < listed.size(); ++index) {
         fontUse.add_use(
           listed[index].second,
-          index < projectListed ? "project.json assets.always_include" : "the export's own always_include"
+          index < projectListed ? sourceName + " assets.always_include" : "the export's own always_include"
         );
     }
     if (registryId.has_value()) {
-        fontUse.add_use(*registryId, "project.json ui.registry");
+        fontUse.add_use(*registryId, sourceName + " ui.registry");
     }
     engine::detail::script_asset_use scriptUse(database, *database.cache());
     using asset_ids = std::vector<assets::asset_id>;
@@ -3185,7 +3204,7 @@ core::result<void> export_run::state::cook() {
           fontSettings.defaultFont,
           uiSettings.defaultFont,
           named.empty()
-            ? std::format("{} has no font and project.json ui.default_font names it", fontUse.default_user())
+            ? std::format("{} has no font and {} ui.default_font names it", fontUse.default_user(), sourceName)
             : named
         );
     }

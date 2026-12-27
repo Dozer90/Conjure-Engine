@@ -16,7 +16,7 @@ namespace {
 
     constexpr std::string_view HELP_TEXT =
       "Conjure engine options:\n"
-      "  --project <dir>                directory containing project.json\n"
+      "  --project <path>               .cnjr project file or project folder\n"
       "  --scene <asset path>           startup scene (relative to the assets root, or assets://...)\n"
       "  --headless                     null window, null device, null audio, no scripting, forced frame delta\n"
       "  --frames <n>                   quit after n frames (0 = run until quit)\n"
@@ -125,7 +125,7 @@ core::result<command_line_options> conjure::engine::parse_command_line(std::span
 
         if (token == "--project") {
             CONJURE_TRY_ASSIGN(const std::string_view value, take_value(arguments, index, token));
-            options.projectPath = std::filesystem::path(value);
+            options.projectPath = std::filesystem::path(std::u8string(value.begin(), value.end()));
         } else if (token == "--scene") {
             CONJURE_TRY_ASSIGN(const std::string_view value, take_value(arguments, index, token));
             options.scene = std::filesystem::path(value);

@@ -136,6 +136,7 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import docs_window  # noqa: E402
+import project_file  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 API = ROOT / "docs" / "api"
@@ -357,8 +358,8 @@ def load_command_file(path: pathlib.Path, root: pathlib.Path = ROOT) -> tuple[Co
         named = document["project"]
         if not isinstance(named, str) or not named or not stays_inside(root, named):
             problems.append(f"{COMMAND_FILE_NAME}: project must name a folder of the repository (got {named!r})")
-        elif not (root / named / "project.json").is_file():
-            problems.append(f"{COMMAND_FILE_NAME}: project {named} holds no project.json")
+        elif project_file.find(root / named) is None:
+            problems.append(f"{COMMAND_FILE_NAME}: project {named} holds no unique .cnjr file")
         else:
             project = root / named
 
@@ -898,7 +899,7 @@ def stage_downloaded(sample: pathlib.Path, project: pathlib.Path, downloaded: pa
                                                 all(isinstance(entry.get(key), str) for key in keys)
                                                 for entry in entries):
         raise ValueError(f"{listing}: \"assets\" must list objects with a source, a destination and a meta path")
-    assets_root = json.loads((project / "project.json").read_text(encoding="utf-8")).get("assets_root", "assets")
+    assets_root = json.loads(project_file.require(project).read_text(encoding="utf-8")).get("assets_root", "assets")
     if not isinstance(assets_root, str) or not stays_inside(project, assets_root):
         raise ValueError(f"{sample.name}'s assets_root must be a folder of the project (got {assets_root!r})")
     assets = project / assets_root

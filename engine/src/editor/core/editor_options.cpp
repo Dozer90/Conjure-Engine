@@ -19,7 +19,7 @@ namespace conjure::editor {
         constexpr std::string_view HELP_TEXT =
           "conjure_editor [options] [engine options]\n"
           "\n"
-          "  --project <dir>          open the project in <dir> (project.json)\n"
+          "  --project <path>         open a .cnjr project file or its folder\n"
           "  --headless               run without a window or audio, with scripting on the null host\n"
           "                           In this mode --rhi has no effect without --offscreen.\n"
           "  --offscreen              render with --headless. --rhi selects the backend (default auto).\n"
@@ -118,7 +118,7 @@ namespace conjure::editor {
             const std::string_view token = args[index];
             if (token == "--project") {
                 CONJURE_TRY_ASSIGN(const std::string_view value, take_value(args, index, token));
-                options.projectPath = std::filesystem::path(value);
+                options.projectPath = std::filesystem::path(std::u8string(value.begin(), value.end()));
             } else if (token == "--headless") {
                 options.headless = true;
             } else if (token == "--offscreen") {

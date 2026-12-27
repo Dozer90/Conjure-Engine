@@ -228,7 +228,7 @@ namespace {
     editor_fixture::editor_fixture() {
         const std::string projectJson =
           "{\n  \"schema_version\": 1,\n  \"name\": \"bench_editor\",\n  \"assets_root\": \"assets\"\n}\n";
-        if (!mProject.write_text("project.json", projectJson) || !mProject.write_text("assets/scenes/.keep", "") ||
+        if (!mProject.write_text("project.cnjr", projectJson) || !mProject.write_text("assets/scenes/.keep", "") ||
             !mProject.write_text("assets/prefabs/.keep", "")) {
             note_problem("the scratch project could not be written");
             return;

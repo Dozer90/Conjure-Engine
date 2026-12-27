@@ -454,7 +454,7 @@ TEST_SUITE("editor/editor_process") {
         SUBCASE("project settings that do not validate are the project's fault") {
             // A frame delta cap below the fixed step fails validate() with or without any flag.
             write_text(
-              project / "project.json",
+              project / "project.cnjr",
               "{\n  \"schema_version\": 1,\n  \"name\": \"process_test\",\n  \"assets_root\": \"assets\",\n"
               "  \"time\": { \"fixed_hz\": 60, \"max_frame_delta_seconds\": 0.001 }\n}\n"
             );
@@ -614,7 +614,7 @@ TEST_SUITE("editor/editor_process") {
         const std::filesystem::path project = directory.path() / "project";
         write_project(project);
         write_text(
-          project / "project.json",
+          project / "project.cnjr",
           "{\n  \"schema_version\": 1,\n  \"name\": \"process_test\",\n  \"assets_root\": \"assets\",\n"
           "  \"startup_scene\": \"scenes/main.scene.json\"\n}\n"
         );

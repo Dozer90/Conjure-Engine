@@ -418,7 +418,7 @@ namespace conjure::editor::moving {
                 if (old != previous.edits.end() && edit.before == (undo ? old->after : old->before)) {
                     edit.after = undo ? old->before : old->after;
                 } else if (!is_script(edit)) {
-                    return outside(edit.name.empty() ? "project.json" : edit.name);
+                    return outside(edit.name.empty() ? plan.root.projectFile : edit.name);
                 }
             }
             return core::status::success();
@@ -480,7 +480,7 @@ namespace conjure::editor::moving {
             return invalid_args("This asset move has no Undo record.");
         }
         changes plan = {};
-        plan.root = {project->root_directory(), project->assets_directory()};
+        plan.root = {project->root_directory(), project->assets_directory(), project->file_name()};
         plan.updateScripts = invocation.args["updateScripts"].as_bool();
         CONJURE_TRY_ASSIGN(const auto roots, selection(context, plan.root, invocation.args["moves"]));
         auto forward = core::json::document::array();
@@ -498,9 +498,7 @@ namespace conjure::editor::moving {
         std::vector<std::string> rewritten = {};
         for (const auto &edit : plan.documents) {
             if (edit.name.empty()) {
-                CONJURE_TRY_ASSIGN(edited, engine::project::parse(
-                  edit.after, plan.root.project, engine::project_parse_warnings::QUIET
-                ));
+                CONJURE_TRY_ASSIGN(edited, project->reparse(edit.after));
             } else {
                 rewritten.push_back(edit.name);
             }

@@ -413,7 +413,7 @@ CONJURE_BENCHMARK(engine.full_frame_10k_physics) {
     // Sleeping is a physics_settings field the engine reads from project.json (R53): a scratch project
     // keeps the 10,000 bodies awake for the whole run.
     scratch_directory projectDirectory = {};
-    if (!projectDirectory.write_text("project.json", PHYSICS_PROJECT_JSON) ||
+    if (!projectDirectory.write_text("project.cnjr", PHYSICS_PROJECT_JSON) ||
       !projectDirectory.write_text("assets/readme.txt", "benchmark scratch project\n")) {
         context.skip("the scratch project could not be written");
         return;

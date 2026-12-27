@@ -20,7 +20,8 @@ core::result<application_desc> application_desc::from_command_line(
 
 core::result<application_desc> application_desc::from_options(
   const command_line_options &options,
-  const engine_config &baseConfig
+  const engine_config &baseConfig,
+  project_parse_warnings warnings
 ) {
     application_desc desc = {};
     desc.unrecognisedArguments = options.unrecognisedArguments;
@@ -51,7 +52,9 @@ core::result<application_desc> application_desc::from_options(
     }
 
     if (options.projectPath.has_value()) {
-        CONJURE_TRY_ASSIGN(conjure::engine::project loaded, conjure::engine::project::load(*options.projectPath));
+        CONJURE_TRY_ASSIGN(
+          conjure::engine::project loaded, conjure::engine::project::load(*options.projectPath, warnings)
+        );
         desc.config.projectPath = loaded.root_directory();
         loaded.apply_to(desc.config);
         desc.project = std::move(loaded);

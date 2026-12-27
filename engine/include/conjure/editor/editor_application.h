@@ -71,6 +71,7 @@ namespace conjure::editor {
             project_trust mTrust = {};                              // which projects may be opened (D27)
             std::unique_ptr<script_build> mScripts{};               // null without the scripting module
             std::optional<std::filesystem::path> mPendingProject = std::nullopt;
+            std::shared_ptr<const project_rename> mPendingRename = {};
             std::vector<protocol_request> mExecRequests = {};       // the parsed --exec file, read by initialise()
             std::string mStartupProblem = "";                       // why --project could not be opened, or ""
             std::vector<std::string> mMoveWarnings = {};            // keep across startup until the Console opens
@@ -164,6 +165,9 @@ namespace conjure::editor {
             /// is dropped with a WARN and the editor stays on the project it has.
             /// </summary>
             [[nodiscard]] core::result<void> request_open_project(const std::filesystem::path &directory) override;
+            [[nodiscard]] core::result<void> request_project_rename(
+              std::shared_ptr<const project_rename> request
+            ) override;
             [[nodiscard]] bool has_pending_project_open() const noexcept override;
 
             /// <summary>
@@ -284,7 +288,8 @@ namespace conjure::editor {
             /// </summary>
             [[nodiscard]] static core::result<engine::application_desc> make_engine_desc(
               const editor_options &options,
-              const std::filesystem::path &projectPath
+              const std::filesystem::path &projectPath,
+              engine::project_parse_warnings warnings = engine::project_parse_warnings::LOG
             );
 
             /// <summary>

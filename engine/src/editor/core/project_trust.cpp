@@ -11,6 +11,7 @@
 #include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
+#include "conjure/engine/project.h"
 
 #include <algorithm>
 #include <chrono>
@@ -80,7 +81,12 @@ namespace conjure::editor {
         }
         // Resolved by the file system, not lexically: a link to a trusted folder is that folder, and a folder
         // reached through a link somebody retargeted is not the one that was trusted.
-        std::filesystem::path resolved = core::canonical_path(absolute, failure);
+        // Trust is a property of the entire folder. Never treat a directory ending in .cnjr as a file.
+        const auto leaf = utf8_text(absolute.filename());
+        const auto kind = core::vfs::native_kind_of(absolute);
+        const bool file = kind.has_value() && kind.value() == core::vfs::native_entry_kind::REGULAR_FILE &&
+          (core::str::iends_with(leaf, engine::PROJECT_EXTENSION) || leaf == engine::PROJECT_FILE_NAME);
+        std::filesystem::path resolved = core::canonical_path(file ? absolute.parent_path() : absolute, failure);
         if (failure) {
             return core::error(
               core::error_code::IO_FAILURE,

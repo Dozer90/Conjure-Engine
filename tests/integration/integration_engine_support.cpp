@@ -164,7 +164,7 @@ std::filesystem::path integration_test::copy_minimal_project(const std::filesyst
       status
     );
     REQUIRE_MESSAGE(!status, "copying the minimal project failed: " << status.message());
-    REQUIRE(std::filesystem::is_regular_file(testing::extended_length_path(target / "project.json")));
+    REQUIRE(std::filesystem::is_regular_file(testing::extended_length_path(target / "minimal.cnjr")));
     return target;
 }
 

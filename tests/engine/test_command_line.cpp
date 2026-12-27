@@ -29,6 +29,13 @@ namespace {
 
 TEST_SUITE("engine/command_line") {
 
+    TEST_CASE("command_line - project carries a relative UTF-8 filename with spaces") {
+        const auto parsed = parse({"--project", "projects/日本/My Game.cnjr"});
+        CONJURE_REQUIRE_OK(parsed);
+        REQUIRE(parsed.value().projectPath.has_value());
+        CHECK(parsed.value().projectPath->generic_u8string() == u8"projects/日本/My Game.cnjr");
+    }
+
     TEST_CASE("command_line - project and scene flags carry paths") {
         const core::result<command_line_options> parsed =
           parse({"--project", "games/demo", "--scene", "levels/one.scene.json"});

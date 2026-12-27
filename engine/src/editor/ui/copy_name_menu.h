@@ -61,11 +61,11 @@ namespace conjure::editor::ui {
 
     /// <summary>
     /// The menu's key in the row's id scope, and its entries that copy a name: a component's field, and a setting of
-    /// project.json.
+    /// the project file.
     /// </summary>
     inline constexpr std::string_view COPY_NAME_MENU_KEY = "copy_name";
     inline constexpr std::string_view COPY_FIELD_NAME_ITEM = "Copy field name";
-    inline constexpr std::string_view COPY_SETTING_NAME_ITEM = "Copy name in project.json";
+    inline constexpr std::string_view COPY_SETTING_NAME_ITEM = "Copy Name in Project File";
 
     /// <summary>
     /// The entries of a field's menu that act on its value.

@@ -1,6 +1,7 @@
 #include "conjure/editor/editor_application.h"
 
 #include "editor/core/export_note.h"
+#include "editor/core/project_rename.h"
 #include "editor/core/script_build.h"
 #include "editor/core/undo_payload_store.h"
 
@@ -114,6 +115,14 @@ namespace conjure::editor {
         }
 
         /// <summary>
+        /// The path as UTF-8 with forward slashes, for a sentence the user reads.
+        /// </summary>
+        [[nodiscard]] std::string editor_application_utf8_text(const std::filesystem::path &path) {
+            const std::u8string text = path.generic_u8string();
+            return std::string(text.begin(), text.end());
+        }
+
+        /// <summary>
         /// The absolute form of a command-line path, resolved against the working directory, as text for a
         /// request; the path as given when the working directory cannot be read.
         /// </summary>
@@ -121,9 +130,9 @@ namespace conjure::editor {
             std::error_code failure = {};
             const std::filesystem::path absolute = std::filesystem::absolute(path, failure);
             if (failure) {
-                return path.generic_string();
+                return editor_application_utf8_text(path);
             }
-            return absolute.generic_string();
+            return editor_application_utf8_text(absolute);
         }
 
         /// <summary>
@@ -137,7 +146,7 @@ namespace conjure::editor {
                 "the project '{}' is not trusted on this machine. Opening a project runs its scripts and native "
                 "modules with your rights, so the editor opens one only after an explicit answer: the "
                 "project.trust command, --trust-project for one run, or the question the editor window asks",
-                projectPath.generic_string()
+                editor_application_utf8_text(projectPath)
               )
             );
         }
@@ -147,14 +156,6 @@ namespace conjure::editor {
         /// </summary>
         [[nodiscard]] bool run_by_a_person(const editor_options &options) noexcept {
             return !options.headless && options.execFile.empty() && options.exportDirectory.empty();
-        }
-
-        /// <summary>
-        /// The path as UTF-8 with forward slashes, for a sentence the user reads.
-        /// </summary>
-        [[nodiscard]] std::string editor_application_utf8_text(const std::filesystem::path &path) {
-            const std::u8string text = path.generic_u8string();
-            return std::string(text.begin(), text.end());
         }
 
         /// <summary>
@@ -189,7 +190,8 @@ namespace conjure::editor {
 
     core::result<engine::application_desc> editor_application::make_engine_desc(
       const editor_options &options,
-      const std::filesystem::path &projectPath
+      const std::filesystem::path &projectPath,
+      engine::project_parse_warnings warnings
     ) {
         engine::engine_config base = engine::engine_config::defaults();
         base.editor = true;
@@ -198,7 +200,7 @@ namespace conjure::editor {
         if (options.headless) {
             storage.emplace_back("--headless");
         }
-        const std::string projectText = projectPath.generic_string();
+        const std::string projectText = editor_application_utf8_text(projectPath);
         if (!projectPath.empty()) {
             storage.emplace_back("--project");
             storage.push_back(projectText);
@@ -230,7 +232,9 @@ namespace conjure::editor {
         if (options.headless && options.offscreen) {
             parsed.rhi.reset();
         }
-        CONJURE_TRY_ASSIGN(engine::application_desc desc, engine::application_desc::from_options(parsed, base));
+        CONJURE_TRY_ASSIGN(
+          engine::application_desc desc, engine::application_desc::from_options(parsed, base, warnings)
+        );
         desc.config.editor = true;
         // Only where somebody waits for the window: a script must find every asset imported when its first command
         // runs. background_imports imports what the start then puts off.
@@ -299,8 +303,24 @@ namespace conjure::editor {
         // The arguments and the project come first, so a bad flag or a missing project is still what is reported
         // when the command file is unusable as well. Only checked here, and the log file read from it: the
         // description the engine starts from is made further down, from the project the trust check lets through.
-        // A --project that falls back to the start screen (make_startup_desc) is gone from mOptions from here on.
-        CONJURE_TRY_ASSIGN(const engine::application_desc checked, make_startup_desc(options));
+        // Inspect an old source file without granting trust, creating a cache, or starting its engine.
+        // A malformed or unreadable file goes through the usual startup failure path.
+        std::shared_ptr<const project_rename> rename = {};
+        if (can_ask_about_trust(options) && !options.projectPath.empty()) {
+            const auto file = engine::project::locate(options.projectPath);
+            if (file.has_value() && file.value().filename() == engine::PROJECT_FILE_NAME) {
+                const auto offer = project_rename::inspect(file.value());
+                if (offer.has_value() && offer.value()) {
+                    rename = offer.value();
+                    mOptions.projectPath.clear();
+                }
+            }
+        }
+        CONJURE_TRY_ASSIGN(const engine::application_desc checked, make_startup_desc(mOptions));
+        if (checked.project.has_value()) {
+            // The user chose this file. A trust question must never rediscover a different sibling.
+            mOptions.projectPath = checked.project->file_path();
+        }
         // The log file opens once the arguments are known to be good, before the rest of the startup logs; the
         // engine joins this hold and keeps the file open after initialise() lets go of it. From here on every
         // refusal goes through refuse_startup, so the file says why the run ended.
@@ -330,6 +350,8 @@ namespace conjure::editor {
         startup_plan plan = std::move(planned).value();
         if (!plan.desc.project.has_value()) {
             mOptions.projectPath.clear();
+        } else {
+            mOptions.projectPath = plan.desc.project->root_directory();
         }
         core::result<void> booted = boot_engine(std::move(plan.desc));
         if (!booted.has_value()) {
@@ -342,12 +364,14 @@ namespace conjure::editor {
         mContext->look_for_old_scripts();
         mContext->set_system_dialogs_enabled(run_by_a_person(options));
         mContext->set_unattended(!options.execFile.empty() || !options.exportDirectory.empty());
-        if (mContext->raise_trust_prompt(plan.unanswered)) {
+        if (rename) {
+            CONJURE_TRY(mContext->offer_project_rename(std::move(rename)));
+        } else if (mContext->raise_trust_prompt(plan.unanswered)) {
             CONJURE_LOG_WARN(
               LOG_EDITOR,
               "project trust: '{}' was not opened because nobody answered for it on this machine; the editor "
               "window asks, and project.trust followed by project.open opens it",
-              plan.unanswered.generic_string()
+              editor_application_utf8_text(plan.unanswered)
             );
         }
         mServer = std::make_unique<protocol_server>(mContext->events());
@@ -476,10 +500,26 @@ namespace conjure::editor {
     }
 
     core::result<void> editor_application::request_open_project(const std::filesystem::path &directory) {
-        CONJURE_TRY(engine::project::load(directory));
-        CONJURE_TRY(require_trusted(directory));
-        mPendingProject = directory;
+        if (mPendingRename || (mContext != nullptr && mContext->rename_prompt())) {
+            return core::make_error(protocol_error_code::BUSY, "Finish the project rename first.");
+        }
+        CONJURE_TRY_ASSIGN(const auto target, engine::project::load(directory, engine::project_parse_warnings::QUIET));
+        CONJURE_TRY(require_trusted(target.root_directory()));
+        mPendingProject = target.file_path();
         return core::result<void>::success();
+    }
+
+    core::result<void> editor_application::request_project_rename(std::shared_ptr<const project_rename> request) {
+        if (!request || !can_ask_about_trust(mOptions) || mPendingProject || mContext == nullptr ||
+            !mContext->play().is_editing() || mContext->imports().running() || mContext->script_compile_pending() ||
+            mContext->export_cancel_flag() || mContext->undo().has_open_transaction()) {
+            return core::make_error(protocol_error_code::BUSY, "Finish the current action before renaming a project.");
+        }
+        CONJURE_TRY(require_trusted(request->source.parent_path()));
+        CONJURE_TRY(request->verify());
+        mPendingProject = request->target;
+        mPendingRename = std::move(request);
+        return core::status::success();
     }
 
     bool editor_application::has_pending_project_open() const noexcept {
@@ -600,7 +640,7 @@ namespace conjure::editor {
     }
 
     core::result<engine::application_desc> editor_application::make_startup_desc(const editor_options &options) {
-        core::result<engine::application_desc> desc = make_engine_desc(options, options.projectPath);
+        auto desc = make_engine_desc(options, options.projectPath, engine::project_parse_warnings::QUIET);
         if (desc.has_value() || options.projectPath.empty() || !falls_back_to_start_screen(options)) {
             return desc;
         }
@@ -612,7 +652,9 @@ namespace conjure::editor {
         }
         editor_options withoutFlags = options;
         withoutFlags.engineArguments.clear();
-        const core::result<engine::application_desc> projectAlone = make_engine_desc(withoutFlags, options.projectPath);
+        const auto projectAlone = make_engine_desc(
+          withoutFlags, options.projectPath, engine::project_parse_warnings::QUIET
+        );
         if (projectAlone.has_value()) {
             return desc;
         }
@@ -628,6 +670,12 @@ namespace conjure::editor {
 
     core::result<void> editor_application::start_engine(const std::filesystem::path &projectPath) {
         CONJURE_TRY_ASSIGN(engine::application_desc desc, make_engine_desc(mOptions, projectPath));
+        if (desc.project.has_value() && desc.project->file_path() != projectPath) {
+            return core::make_error(
+              engine::engine_error::PROJECT_INVALID,
+              "The selected file '{}' changed. Open the project again.", editor_application_utf8_text(projectPath)
+            );
+        }
         return boot_engine(std::move(desc));
     }
 
@@ -639,7 +687,8 @@ namespace conjure::editor {
               undo_payload_store::repair_moves(project, desc.project->assets_directory(), mMoveWarnings)
             );
             if (repaired) {
-                CONJURE_TRY_ASSIGN(desc, make_engine_desc(mOptions, project));
+                const auto file = desc.project->file_path();
+                CONJURE_TRY_ASSIGN(desc, make_engine_desc(mOptions, file, engine::project_parse_warnings::QUIET));
             }
         }
         std::unique_ptr<engine::application> engine = std::make_unique<engine::application>(std::move(desc));
@@ -691,22 +740,46 @@ namespace conjure::editor {
     core::result<void> editor_application::apply_pending_project_open() {
         const std::filesystem::path next = *mPendingProject;
         mPendingProject.reset();
+        const auto rename = std::exchange(mPendingRename, {});
         // Asked again, before anything of the running engine is touched: the answer may have been revoked since
         // the request was accepted (project.revoke_trust in the same frame, another editor of this user).
-        const core::result<void> trusted = require_trusted(next);
+        const core::result<void> trusted = require_trusted(next.parent_path());
         if (!trusted.has_value()) {
             CONJURE_LOG_WARN(LOG_EDITOR, "project.open dropped: {}", trusted.get_error().message());
             warn_project_open_failed(
               mContext.get(),
-              next,
+              next.parent_path(),
               std::format("project.open was dropped: {}", trusted.get_error().message())
             );
             return core::result<void>::success();
         }
+        if (rename) {
+            if (mQuitRequested || mEngine->is_quit_requested() || !mContext->play().is_editing() ||
+                mContext->imports().running() || mContext->script_compile_pending() || mContext->export_cancel_flag() ||
+                mContext->undo().has_open_transaction()) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "Project rename cancelled. Finish the current action first.");
+                return core::status::success();
+            }
+            const auto committed = rename->commit();
+            if (!committed.has_value()) {
+                const auto failure = std::format(
+                  "Check '{}' and '{}'. {}", editor_application_utf8_text(rename->source),
+                  editor_application_utf8_text(next), committed.get_error().message()
+                );
+                CONJURE_LOG_WARN(LOG_EDITOR, "{}", failure);
+                warn_project_open_failed(mContext.get(), next.parent_path(), failure);
+                if (mContext->project() == nullptr) {
+                    mStartupProblem = failure;
+                }
+                return core::status::success();
+            }
+            CONJURE_LOG_INFO(LOG_EDITOR, "Renamed the project file to '{}'.", editor_application_utf8_text(next));
+        }
         // The user moved on from the project that could not be opened: the next start screen does not repeat it.
         mStartupProblem.clear();
-        const std::filesystem::path previous = mOptions.projectPath;
-        CONJURE_LOG_INFO(LOG_EDITOR, "opening project '{}'", next.generic_string());
+        const auto previous = mContext != nullptr && mContext->project() != nullptr
+          ? mContext->project()->file_path() : std::filesystem::path();
+        CONJURE_LOG_INFO(LOG_EDITOR, "opening project '{}'", editor_application_utf8_text(next));
         // The log file outlives the engine it was opened for: the next engine continues it, and what is logged
         // in between (a failed start, the fall-back to the previous project) reaches it too.
         const log_file_hold logFile(mEngine->desc().config.logFile);
@@ -729,18 +802,21 @@ namespace conjure::editor {
             CONJURE_LOG_ERROR(
               LOG_EDITOR,
               "project.open '{}' failed: {}",
-              next.generic_string(),
+              editor_application_utf8_text(next),
               started.get_error().to_string()
             );
-            const std::string failure = started.get_error().message();
+            const std::string failure = rename
+              ? std::format("The file was renamed to '{}'. {}", editor_application_utf8_text(next),
+                  started.get_error().message())
+              : started.get_error().message();
             // Back to the project that was open, asked again like any other opening: its answer may have been
             // revoked while it was open, and starting it loads its modules and game assembly once more.
             std::filesystem::path fallback = previous;
-            if (!fallback.empty() && !require_trusted(fallback).has_value()) {
+            if (!fallback.empty() && !require_trusted(fallback.parent_path()).has_value()) {
                 CONJURE_LOG_WARN(
                   LOG_EDITOR,
                   "the previous project '{}' is no longer trusted; the editor goes on without a project",
-                  fallback.generic_string()
+                  editor_application_utf8_text(fallback)
                 );
                 fallback.clear();
             }
@@ -751,14 +827,14 @@ namespace conjure::editor {
                 CONJURE_LOG_ERROR(
                   LOG_EDITOR,
                   "the previous project '{}' did not start again either: {}; the editor quits",
-                  fallback.generic_string(),
+                  editor_application_utf8_text(fallback),
                   started.get_error().to_string()
                 );
                 // Best effort: the editor quits after this frame, so the warning reaches a client only if the
                 // server still flushes.
                 warn_project_open_failed(
                   mContext.get(),
-                  next,
+                  next.parent_path(),
                   std::format(
                     "project.open failed: {}; the previous project did not start again either ({}); the editor quits",
                     failure,
@@ -768,10 +844,10 @@ namespace conjure::editor {
                 request_quit(EXIT_STARTUP_FAILURE);
                 return started;
             }
-            mOptions.projectPath = fallback;
+            mOptions.projectPath = fallback.parent_path();
             warn_project_open_failed(
               mContext.get(),
-              next,
+              next.parent_path(),
               fallback.empty()
                 ? std::format("project.open failed: {}; the editor goes on without a project", failure)
                 : std::format(
@@ -781,7 +857,7 @@ namespace conjure::editor {
                   )
             );
         } else {
-            mOptions.projectPath = next;
+            mOptions.projectPath = next.parent_path();
             remember_open_project();
         }
         old.reset();
@@ -798,7 +874,7 @@ namespace conjure::editor {
               editor_event::SCENE_LOADED,
               core::json::object({
                 {"path", std::string_view(mContext->scene_path())},
-                {"project", mOptions.projectPath.generic_string()},
+                {"project", editor_application_utf8_text(mOptions.projectPath)},
               })
             );
             // The clients of the session outlive the restart: they hear at once that the project they now work
