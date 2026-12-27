@@ -1,6 +1,7 @@
 #include "conjure/editor/ui/start_screen.h"
 
 #include "editor/ui/display_text.h"
+#include "editor/ui/path_text.h"
 #include "editor/ui/project_flow.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"

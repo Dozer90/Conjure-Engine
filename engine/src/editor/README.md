@@ -74,7 +74,7 @@ ui/                    editor_layer, editor_workspace (+ editor_workspace_layout
                        editor_icon_data.cpp, see docs/handbook/brand.md); private: ui_common (helpers without
                        ImGui), ui_forms (the kit forms of dialogs), project_flow (typed project paths),
                        scene_picture and scene_overlays (the Scene and Game pictures), module_compat (COMPAT for
-                       legacy module panels), display_text.h
+                       legacy module panels), display_text.h, path_text.h
 ui/panels/             one file per panel; toolbar_panel is the fixed strip under the menu bar, not a dock panel;
                        persist_panel lists the pins of a play session (the toolbar has no Persist pill);
                        theme_editor_panel is the Theme editor;

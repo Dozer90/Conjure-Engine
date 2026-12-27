@@ -3,6 +3,7 @@
 #include "conjure/testing/allocation_scope.h"
 
 #include "editor/ui/display_text.h"
+#include "editor/ui/path_text.h"
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/types.h"

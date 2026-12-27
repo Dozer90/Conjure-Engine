@@ -4,6 +4,7 @@
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_drop.h"
 #include "editor/ui/panels/entity_menu.h"
+#include "editor/ui/path_text.h"
 #include "editor/ui/project_flow.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"

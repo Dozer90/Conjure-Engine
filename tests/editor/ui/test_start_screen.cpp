@@ -6,6 +6,7 @@
 #include "editor_test_support.h"
 
 #include "editor/ui/display_text.h"
+#include "editor/ui/path_text.h"
 #include "kit/support/kit_test_support.h"
 #include "ui/draw_test_support.h"
 
