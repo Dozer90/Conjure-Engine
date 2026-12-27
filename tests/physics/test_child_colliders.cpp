@@ -229,6 +229,16 @@ TEST_SUITE("physics/child_colliders") {
         CHECK(f.world.get<physics::rigid_body>(load)->linearVelocity.x == doctest::Approx(1.0f).epsilon(0.001));
         CHECK(logs.contains("uses the physics material"));
         CHECK(logs.count(core::log_level::WARN) == 1);
+        // Another edit that still disagrees says nothing new. One that agrees arms the warning again.
+        f.world.get<physics::physics_material>(rail)->friction = 0.5f;
+        f.run_step();
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        f.world.get<physics::physics_material>(rail)->friction = 0.0f;
+        f.run_step();
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        f.world.get<physics::physics_material>(rail)->friction = 1.0f;
+        f.run_step();
+        CHECK(logs.count(core::log_level::WARN) == 2);
     }
 
     TEST_CASE("child colliders - two offset cubes set the mass centre and inertia about it") {
@@ -915,7 +925,12 @@ TEST_SUITE("physics/child_colliders") {
         CHECK(f.settled(body));
         CHECK_FALSE(above(f, 2.0f));
         CHECK(logs.count(core::log_level::WARN) == 1);
-        f.world.get<scene::local_transform>(part)->position.x = 2.0f;
+        // An edit that leaves the placement invalid changes nothing the body could notice.
+        f.world.get<scene::local_transform>(part)->position.y = 1.0f;
+        f.run_step();
+        CHECK(f.settled(body));
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        f.world.get<scene::local_transform>(part)->position = math::vec3(2.0f, 0.0f, 0.0f);
         f.run_step();
         CHECK(owner_at(f, 2.0f) == body);
     }
