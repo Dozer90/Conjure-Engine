@@ -4497,7 +4497,8 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
                     row = in_section(entry.section, kit::widget_kind::PROPERTY_GROUP, entry.key);
                 }
                 REQUIRE(row != nullptr);
-                return math::vec2(row->bounds.min.x + 40.0f, row->bounds.centre().y);
+                // The label is on the row's first line; a texture's row has two.
+                return math::vec2(row->bounds.min.x + 40.0f, row->bounds.min.y + 11.0f);
             };
             const math::vec2 over = label();
             ImGui::GetIO().AddMousePosEvent(over.x, over.y);

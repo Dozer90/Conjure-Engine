@@ -1107,12 +1107,11 @@ TEST_SUITE("editor/ui/default_layout") {
             std::string_view registry = {};
             math::vec2 size = math::vec2(0.0f, 0.0f);
         };
-        const std::array<floating_panel, 3> PANELS = {{
+        const std::array<floating_panel, 2> PANELS = {{
             {theme_editor_panel::REGISTRY_NAME,
               math::vec2(theme_editor_panel::FLOATING_WIDTH, theme_editor_panel::FLOATING_HEIGHT)},
             {widget_gallery_panel::REGISTRY_NAME,
               math::vec2(widget_gallery_panel::FLOATING_WIDTH, widget_gallery_panel::FLOATING_HEIGHT)},
-            {"export", math::vec2(kit::FLOATING_PANEL_WIDTH, kit::FLOATING_PANEL_HEIGHT)},
         }};
         for (const floating_panel &panel : PANELS) {
             CAPTURE(panel.registry);
@@ -1142,6 +1141,15 @@ TEST_SUITE("editor/ui/default_layout") {
             workspace.find_panel(panel.registry)->set_open(false);
             session.frames(2);
         }
+        // The Export window is a prompt: 420 px wide, as tall as its form, centred, and in no node.
+        REQUIRE(workspace.show_panel("export"));
+        session.frames(4);
+        const ImGuiWindow *prompt = registry_window("export");
+        CHECK(prompt->DockNode == nullptr);
+        CHECK(prompt->Size.x == doctest::Approx(420.0f));
+        const ImVec2 middle = viewport.GetCenter();
+        CHECK(std::abs(prompt->Pos.x + prompt->Size.x * 0.5f - middle.x) <= 1.0f);
+        CHECK(std::abs(prompt->Pos.y + prompt->Size.y * 0.5f - middle.y) <= 1.0f);
         // The Theme editor's size at 1600 x 867: 560 by 700, the work area's 775 px less a tab bar's height each side
         // leaving room for it.
         const kit::rect themes = kit::first_floating_place(

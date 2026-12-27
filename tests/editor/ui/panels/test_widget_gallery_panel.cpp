@@ -877,7 +877,7 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
 
         // The dialog, which Escape cancels.
         press(3, "dialog_open");
-        CHECK(find_text(record, kit::widget_kind::DIALOG, "Unsaved changes") != nullptr);
+        CHECK(find_text(record, kit::widget_kind::LABEL, "Save your changes to grid_sweeper?") != nullptr);
         CHECK(find_text(record, kit::widget_kind::BUTTON, "Save") != nullptr);
         CHECK(find_text(record, kit::widget_kind::BUTTON, "Discard") != nullptr);
         CHECK(find_text(record, kit::widget_kind::BUTTON, "Cancel") != nullptr);

@@ -4881,7 +4881,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(popup_open(editor, workspace, scope, "open_project"));
         answer = first.generic_string();
         click_dialog_item(editor, workspace, scope, dialog_picker("open_project", "folder"));
-        CHECK(asked == std::vector<kit::path_kind>{kit::path_kind::PICK_FOLDER});
+        CHECK(asked == std::vector<kit::path_kind>{kit::path_kind::OPEN_FILE});
         CHECK(shown("open_project", "folder") == *answer);
         CHECK(popup_open(editor, workspace, scope, "open_project"));
         CHECK(editor.context().project()->description().name == "Picked Parent");
@@ -11596,17 +11596,17 @@ TEST_SUITE("editor/ui/editor_workspace") {
         imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
         editor_test::ui_kit uiKit;
         draw_frame(editor, workspace, scope);
-        // The Export panel alone (drawn with the kit), afloat under ImGui's own title bar: no chrome font here.
+        // The History panel alone (drawn with the kit), afloat under ImGui's own title bar: no chrome font here.
         for (const panel_descriptor &descriptor : workspace.panels().descriptors()) {
             if (editor_panel *panel = workspace.find_panel(descriptor.name); panel != nullptr) {
                 panel->set_open(false);
             }
         }
-        REQUIRE(workspace.open_panel("export"));
+        REQUIRE(workspace.open_panel("history"));
         for (int frame = 0; frame < 3; ++frame) {
             draw_frame(editor, workspace, scope);
         }
-        const ImGuiWindow *window = panel_window("export");
+        const ImGuiWindow *window = panel_window("history");
         REQUIRE(window != nullptr);
         const ImVec2 title = window->TitleBarRect().GetCenter();
         ImGuiIO &io = ImGui::GetIO();

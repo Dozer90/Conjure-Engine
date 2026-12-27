@@ -1773,9 +1773,15 @@ TEST_SUITE("editor/ui/editor_panel") {
             const editor_panel &panel = bench.panel(descriptor.name);
             CHECK(panel.is_open());
             CHECK(panel.chrome().frame() == frame);
-            CHECK(panel.chrome().spacer_name());
             const ImGuiWindow &window = bench.window(descriptor.name);
             CHECK(window.LastFrameActive == ImGui::GetFrameCount());
+            if (descriptor.name == "export") {
+                // A prompt: never in a node, and without a title bar.
+                CHECK(window.DockNode == nullptr);
+                CHECK((window.Flags & ImGuiWindowFlags_NoTitleBar) != 0);
+                continue;
+            }
+            CHECK(panel.chrome().spacer_name());
             // In a node, with the chrome's bar: none has ImGui's title bar or buttons.
             REQUIRE(window.DockNode != nullptr);
             CHECK(window.DockIsActive);
@@ -1969,7 +1975,9 @@ TEST_SUITE("editor/ui/editor_panel") {
         bench.frames(3);
         std::vector<std::string> names = {};
         for (const panel_descriptor &descriptor : bench.workspace().panels().descriptors()) {
-            names.push_back(descriptor.name);
+            if (descriptor.name != "export") {      // a prompt has no tab: its Cancel closes it
+                names.push_back(descriptor.name);
+            }
         }
         for (const std::string &name : names) {
             CAPTURE(name);
