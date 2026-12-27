@@ -125,6 +125,9 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   independent body still warn and resolve to solid. For an independent part, add its own rigid body.
   `physics_world_parts.cpp` resolves parent links at push and groups the shapes by owner. The first level
   indexes objects, each with its usual set of shapes. Only parented colliders need the extra records.
+  Initial assembly waits for pending loads before building any leaves. A failed or unusable publication
+  omits that collider until repair. Valid siblings survive. Each contributor keeps its own built geometry
+  until its inputs change, so an animated part need not rebuild a static sibling or repeat its warnings.
   Edits to relative transforms, switches, and mesh reloads dirty the affected groups. A moving assembly
   keeps its shape. An object switched off between push and step leaves the installed pieces immediately.
   Colliders left without a `rigid_body` make an implicit static body whose rebuilds compare against a

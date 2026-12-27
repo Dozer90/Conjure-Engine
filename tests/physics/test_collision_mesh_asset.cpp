@@ -6,6 +6,7 @@
 
 #include "conjure/assets/asset_importer.h"
 #include "conjure/assets/asset_manager.h"
+#include "conjure/assets/asset_slot.h"
 #include "conjure/assets/asset_source.h"
 #include "conjure/assets/asset_type_registry.h"
 #include "conjure/assets/assets_error.h"
@@ -24,6 +25,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <format>
 #include <memory>
 #include <optional>
 #include <string>
@@ -293,6 +295,67 @@ f -4 -8 -5 -1
 }
 
 TEST_SUITE("physics/collision_mesh_asset") {
+
+    TEST_CASE("collision_mesh_asset - a failed child leaves the body usable and can recover") {
+        core::jobs::job_system jobs = {};
+        const loaded_mesh repaired(box_mesh(math::vec3(0.5f)));
+        assets::asset_slot slot = {};
+        slot.id = repaired.id;
+        slot.state.store(assets::asset_state::FAILED);
+        SUBCASE("failed load") {
+            CHECK(slot.state.load() == assets::asset_state::FAILED);
+        }
+        SUBCASE("loaded without a usable publication") {
+            slot.state.store(assets::asset_state::LOADED);
+        }
+        auto settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture f(jobs, settings);
+        const auto cart = f.spawn_box(math::vec3(0.0f));
+        const auto wheel = f.create_at(math::vec3(3.0f, 0.0f, 0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(wheel, scene::parent{cart}));
+        physics::convex_collider collider = {};
+        collider.mesh = assets::asset_ref<physics::collision_mesh_asset>(slot.id, &slot);
+        CONJURE_REQUIRE_OK(f.world.add<physics::convex_collider>(wheel, collider));
+        const math::ray ray = {math::vec3(3.0f, 5.0f, 0.0f), math::vec3(0.0f, -1.0f, 0.0f)};
+        testing::log_capture logs = {};
+        f.run_steps(10);
+        REQUIRE(f.physics.has_body(cart));
+        CHECK_FALSE(f.physics.raycast(ray, 10.0f));
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.contains(std::format("body {}: child {}", cart, wheel)));
+        f.world.get<physics::convex_collider>(wheel)->mesh = repaired.ref();
+        f.physics.on_asset_reloaded(slot.id);
+        f.run_step();
+        const auto hit = f.physics.raycast(ray, 10.0f);
+        REQUIRE(hit.has_value());
+        CHECK(hit->entity == cart);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+    }
+
+    TEST_CASE("collision_mesh_asset - a waiting child defers every leaf and its warnings") {
+        core::jobs::job_system jobs = {};
+        const loaded_mesh loaded(box_mesh(math::vec3(0.5f)));
+        physics_fixture f(jobs, test_settings());
+        const auto cart = f.spawn_box(math::vec3(0.0f));
+        const auto ball = f.create_at(math::vec3(2.0f, 0.0f, 0.0f));
+        const auto wheel = f.create_at(math::vec3(4.0f, 0.0f, 0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(ball, scene::parent{cart}));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(wheel, scene::parent{cart}));
+        f.world.get<scene::local_transform>(ball)->scale.x = 3.0f;
+        CONJURE_REQUIRE_OK(f.world.add<physics::sphere_collider>(ball));
+        physics::convex_collider collider = {};
+        collider.mesh = assets::asset_ref<physics::collision_mesh_asset>(loaded.id);
+        CONJURE_REQUIRE_OK(f.world.add<physics::convex_collider>(wheel, collider));
+        testing::log_capture logs = {};
+        f.run_steps(10);
+        CHECK_FALSE(f.physics.has_body(cart));
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        f.world.get<physics::convex_collider>(wheel)->mesh = loaded.ref();
+        f.run_step();
+        CHECK(f.physics.has_body(cart));
+        CHECK(warnings_with(logs, "INVALID_SHAPE_SCALE") == 1);
+    }
 
     TEST_CASE("collision_mesh_asset - child hulls wait together and a transfer leaves valid siblings") {
         core::jobs::job_system jobs = {};

@@ -46,21 +46,28 @@ namespace {
         return input;
     }
 
-    // Remember which references are waiting. Retry as each becomes available, without
-    // rebuilding valid siblings (and waking the owner) on every tick of a long load.
-    [[nodiscard]] u8 pending_mask(const collider_set &set, motion_type motion) noexcept {
-        u8 mask = 0;
+    // An unfinished load delays creation. A failed slot or a publication of the wrong type never can.
+    [[nodiscard]] part_load load_state(const collider_set &set, motion_type motion) noexcept {
+        part_load load = {};
+        const auto classify = [&load](assets::asset_state state, u8 bit) {
+            if (state == assets::asset_state::FAILED || state == assets::asset_state::LOADED) {
+                load.failed |= bit;
+            } else {
+                load.pending |= bit;
+            }
+        };
         if (set.convex != nullptr && !set.convex->mesh.id().is_null() && set.convex->mesh.get() == nullptr) {
-            mask |= 1;
+            classify(set.convex->mesh.state(), 1);
         }
         if (set.mesh != nullptr && motion != motion_type::DYNAMIC
           && plan_collider_body({.mesh = set.mesh}, motion, math::vec3(1.0f)).pending) {
-            mask |= 2;
+            classify(set.mesh->mesh.state(), 2);
         }
-        return mask;
+        return load;
     }
 
-    [[nodiscard]] shape_build_input available(shape_build_input input, u8 pending) noexcept {
+    [[nodiscard]] shape_build_input available(shape_build_input input, part_load load) noexcept {
+        const auto pending = load.pending | load.failed;
         if ((pending & 1) != 0) {
             input.convex = nullptr;
         }
@@ -68,6 +75,29 @@ namespace {
             input.mesh = nullptr;
         }
         return input;
+    }
+
+    // Reuse even a refused leaf until one of its build inputs changes. A moving sibling must not cause
+    // the same refusal to be logged every fixed step.
+    [[nodiscard]] const shape_build_result &build_piece(
+      const shape_build_input &input,
+      part_geometry &geometry,
+      shape_cache &cache
+    ) {
+        const u64 signature = collider_signature(input);
+        const u32 convex = input.convex == nullptr ? 0 : input.convex->mesh.version();
+        const u32 mesh = input.mesh == nullptr ? 0 : input.mesh->mesh.version();
+        if (!geometry.valid || geometry.signature != signature || geometry.scale != input.scale
+          || geometry.motion != input.motion || geometry.convexVersion != convex || geometry.meshVersion != mesh) {
+            geometry.built = build_shape(input, cache);
+            geometry.scale = input.scale;
+            geometry.signature = signature;
+            geometry.motion = input.motion;
+            geometry.convexVersion = convex;
+            geometry.meshVersion = mesh;
+            geometry.valid = !geometry.built.pendingAsset;
+        }
+        return geometry.built;
     }
 
     [[nodiscard]] bool finite_vector(const math::vec3 &value) noexcept {
@@ -97,6 +127,9 @@ namespace {
         const math::vec3 z(matrix[2]);
         const math::vec3 lengths(glm::length(x), glm::length(y), glm::length(z));
         if (!finite_vector(plan.position) || !finite_vector(lengths)) {
+            plan.position = math::vec3(0.0f);
+            plan.rotation = math::quat(1.0f, 0.0f, 0.0f, 0.0f);
+            plan.scale = math::vec3(1.0f);
             plan.invalid = true;
             return;
         }
@@ -242,11 +275,11 @@ void physics_world::state::change_owner(ecs::entity owner) {
 void physics_world::state::resolve_children(ecs::command_buffer &deferred) {
     for (auto &entry : compounds) {
         entry.second.children.clear();
-        if (entry.second.pending != 0) {
+        if (entry.second.load != part_load()) {
             const auto target = ecs::entity::from_u64(entry.first);
             const auto *body = read_counting<rigid_body>(target);
-            if (body != nullptr && pending_mask(enabled_colliders(*world, target), body->motionType)
-              != entry.second.pending) {
+            if (body != nullptr && load_state(enabled_colliders(*world, target), body->motionType)
+              != entry.second.load) {
                 change_owner(target);
             }
         }
@@ -270,22 +303,19 @@ void physics_world::state::resolve_children(ecs::command_buffer &deferred) {
         if (plan.joined) {
             compounds[plan.owner.to_u64()].children.push_back(target);
             if (previous != plan || child.signature != signature
-              || (child.pending != 0 && pending_mask(solids, plan.motion) != child.pending)) {
+              || (child.load != part_load() && load_state(solids, plan.motion) != child.load)) {
                 change_owner(plan.owner);
-                if (plan.unscaled || plan.invalid) {
-                    CONJURE_LOG_WARN(
-                      LOG_PHYSICS,
-                      "entity {}: child {} {} (INVALID_SHAPE_SCALE)",
-                      plan.owner,
-                      target,
-                      plan.invalid ? "has non-finite geometry, ignored" : "has unsupported scale, built unscaled"
-                    );
-                }
+            }
+            if (previous.owner != plan.owner) {
+                child.surfaceWarning = false;
+                child.shearWarning = false;
+                child.invalidWarning = false;
+                child.failedWarning = 0;
             }
             const auto *surface = read_counting<physics_material>(target);
             const auto *owner = read_counting<physics_material>(plan.owner);
             const bool conflict = surface != nullptr && *surface != (owner != nullptr ? *owner : physics_material());
-            if (conflict && (!child.surfaceWarning || previous.owner != plan.owner)) {
+            if (conflict && !child.surfaceWarning) {
                 CONJURE_LOG_WARN(LOG_PHYSICS, "child {} uses the physics material of body {}", target, plan.owner);
             }
             child.surfaceWarning = conflict;
@@ -314,6 +344,9 @@ void physics_world::state::resolve_children(ecs::command_buffer &deferred) {
               || read_counting<character_controller>(target) != nullptr)) {
                 mark_pending_create(target);
             }
+        }
+        if (previous.joined && !plan.joined) {
+            child.geometry = {};
         }
         child.plan = plan;
         child.signature = signature;
@@ -348,8 +381,33 @@ shape_build_result physics_world::state::body_shape(const shape_build_input &inp
         result.refused = false;
         return result;
     }
-    group.pending = pending_mask(enabled_colliders(*world, input.entity), input.motion);
-    auto result = build_shape(available(input, group.pending), shapes);
+    // Resolve waiting inputs before building or warning about any piece. Remember failed IDs too,
+    // so a later successful publication restores a previously omitted collider.
+    group.load = load_state(enabled_colliders(*world, input.entity), input.motion);
+    bool waiting = group.load.pending != 0;
+    for (const auto entity : group.children) {
+        auto &part = childColliders.find(entity.to_u64())->second;
+        const auto solids = enabled_colliders(*world, entity).matching(false);
+        part.sources = {};
+        if (solids.convex != nullptr) {
+            part.sources.convexAsset = solids.convex->mesh.id();
+            part.sources.convexVersion = solids.convex->mesh.version();
+        }
+        if (solids.mesh != nullptr && input.motion != motion_type::DYNAMIC) {
+            part.sources.meshAsset = solids.mesh->mesh.id();
+            part.sources.meshVersion = solids.mesh->mesh.version();
+        }
+        part.load = part.plan.invalid ? part_load() : load_state(solids, input.motion);
+        waiting |= part.load.pending != 0;
+    }
+    if (creating && waiting) {
+        return {.hasCollider = true, .pendingAsset = true};
+    }
+    if (group.load.failed != 0 && group.failedWarning != group.load.failed) {
+        CONJURE_LOG_WARN(LOG_PHYSICS, "body {}: skipped unavailable collision asset", input.entity);
+    }
+    group.failedWarning = group.load.failed;
+    auto result = build_piece(available(input, group.load), group.geometry, shapes);
     group.jointScale = finite_vector(input.scale) && input.scale.x != 0.0f && input.scale.y != 0.0f
         && input.scale.z != 0.0f ? input.scale : math::vec3(1.0f);
     if (result.shape != nullptr) {
@@ -361,40 +419,40 @@ shape_build_result physics_world::state::body_shape(const shape_build_input &inp
         own.shape = result.shape;
         group.pieces.push_back(own);
     }
-    bool waiting = group.pending != 0;
     for (const auto entity : group.children) {
         auto &part = childColliders.find(entity.to_u64())->second;
         const auto &plan = part.plan;
+        if ((plan.unscaled && !part.shearWarning) || (plan.invalid && !part.invalidWarning)) {
+            CONJURE_LOG_WARN(
+              LOG_PHYSICS,
+              "entity {}: child {} {} (INVALID_SHAPE_SCALE)",
+              plan.owner,
+              entity,
+              plan.invalid ? "has non-finite geometry, ignored" : "has unsupported scale, built unscaled"
+            );
+        }
+        part.shearWarning = plan.unscaled;
+        part.invalidWarning = plan.invalid;
+        if (part.load.failed != 0 && part.failedWarning != part.load.failed) {
+            CONJURE_LOG_WARN(LOG_PHYSICS, "body {}: child {} skipped unavailable collision asset", plan.owner, entity);
+        }
+        part.failedWarning = part.load.failed;
         if (plan.invalid) {
             continue;
         }
         const auto solids = enabled_colliders(*world, entity).matching(false);
-        auto leaf = with_set({entity, input.motion, plan.scale}, solids);
-        part.sources = {};
-        if (leaf.convex != nullptr) {
-            part.sources.convexAsset = leaf.convex->mesh.id();
-            part.sources.convexVersion = leaf.convex->mesh.version();
-        }
-        if (leaf.mesh != nullptr && leaf.motion != motion_type::DYNAMIC) {
-            part.sources.meshAsset = leaf.mesh->mesh.id();
-            part.sources.meshVersion = leaf.mesh->mesh.version();
-        }
-        part.pending = pending_mask(solids, input.motion);
-        waiting |= part.pending != 0;
-        const auto built = build_shape(available(leaf, part.pending), shapes);
+        const auto leaf = with_set({entity, input.motion, plan.scale}, solids);
+        const auto &built = build_piece(available(leaf, part.load), part.geometry, shapes);
         if (built.shape != nullptr) {
             group.pieces.push_back({entity, plan.position, plan.rotation, built.shape});
         }
     }
     result.hasCollider = true;
     result.isTrigger = false;
-    result.pendingAsset = waiting && (creating || group.pieces.empty());
+    result.pendingAsset = waiting && group.pieces.empty();
     result.refused = false;
     result.leafKey = 0;
-    result.shape = nullptr;
-    if (!waiting || !creating) {
-        result.shape = assemble(input.entity, group.pieces);
-    }
+    result.shape = assemble(input.entity, group.pieces);
     if (result.shape == nullptr) {
         group.pieces.clear();
     }

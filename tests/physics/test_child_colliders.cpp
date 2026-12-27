@@ -2,6 +2,8 @@
 #include "conjure/testing/log_capture.h"
 #include "physics_test_fixture.h"
 
+#include "conjure/assets/asset_ref.h"
+#include "conjure/physics/collision_mesh_asset.h"
 #include "conjure/core/math/ray.h"
 #include "conjure/core/math/transform.h"
 #include "conjure/core/string_id.h"
@@ -11,6 +13,7 @@
 #include "conjure/scene/components.h"
 
 #include <array>
+#include <limits>
 #include <optional>
 
 using namespace conjure;
@@ -268,6 +271,63 @@ TEST_SUITE("physics/child_colliders") {
         CHECK(placed->pivot.x == doctest::Approx(2.0f));
         CHECK_FALSE(f.physics.joint_pose(box).has_value());
         CONJURE_CHECK_OK(f.physics.validate());
+    }
+
+    TEST_CASE("child colliders - moving a part never repeats a standing shape warning") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto body = f.spawn_box(math::vec3(0.0f));
+        const auto moving = add_part(f, body, 2.0f);
+        const auto other = f.create_at(math::vec3(5.0f, 0.0f, 0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(other, scene::parent{body}));
+        testing::log_capture logs = {};
+        SUBCASE("sheared moving child") {
+            f.world.get<scene::local_transform>(body)->scale.x = 2.0f;
+            f.world.get<scene::local_transform>(moving)->rotation = math::quat(0.9238795f, 0.0f, 0.0f, 0.3826834f);
+        }
+        SUBCASE("unchanged sphere with refused scale") {
+            f.world.get<scene::local_transform>(other)->scale.x = 2.0f;
+            CONJURE_REQUIRE_OK(f.world.add<physics::sphere_collider>(other));
+        }
+        SUBCASE("mixed flags on the owner") {
+            physics::sphere_collider sensor = {};
+            sensor.isTrigger = true;
+            CONJURE_REQUIRE_OK(f.world.add<physics::sphere_collider>(body, sensor));
+        }
+        SUBCASE("a mesh under a dynamic owner never waits") {
+            physics::mesh_collider mesh = {};
+            mesh.mesh = assets::asset_ref<physics::collision_mesh_asset>(core::uuid(4, 1));
+            CONJURE_REQUIRE_OK(f.world.add<physics::mesh_collider>(other, mesh));
+        }
+        for (u32 step = 0; step < 10; ++step) {
+            f.world.get<scene::local_transform>(moving)->position.x += 0.1f;
+            f.run_step();
+        }
+        CHECK(f.physics.has_body(body));
+        if (f.world.has<physics::mesh_collider>(other)) {
+            CHECK(logs.contains("UNSUPPORTED_SHAPE_FOR_MOTION"));
+            CHECK_FALSE(above(f, 5.0f));
+        }
+        CHECK(logs.count(core::log_level::WARN) == 1);
+    }
+
+    TEST_CASE("child colliders - a nonfinite placement cannot repeatedly wake its owner") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto body = f.spawn_box(math::vec3(0.0f));
+        const auto part = add_part(f, body, 2.0f);
+        f.run_step();
+        testing::log_capture logs = {};
+        f.world.get<scene::local_transform>(part)->position.x = std::numeric_limits<f32>::quiet_NaN();
+        f.run_step();
+        CONJURE_REQUIRE_OK(f.physics.sleep(body));
+        f.run_steps(10);
+        CHECK(f.settled(body));
+        CHECK_FALSE(above(f, 2.0f));
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        f.world.get<scene::local_transform>(part)->position.x = 2.0f;
+        f.run_step();
+        CHECK(owner_at(f, 2.0f) == body);
     }
 
     TEST_CASE("child colliders - unsupported shear keeps the unscaled shape at the transformed location") {

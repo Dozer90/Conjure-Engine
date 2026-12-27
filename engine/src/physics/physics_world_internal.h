@@ -293,14 +293,36 @@ namespace conjure::physics {
     };
 
     // Only parented colliders need these records. Neither a body nor a shape owns an ECS pointer.
+    struct part_load {
+        u8 pending = 0;
+        u8 failed = 0;
+
+        [[nodiscard]] bool operator==(const part_load &) const = default;
+    };
+
+    // Geometry stays in this entity's frame. Its placement in the outer compound changes independently.
+    struct part_geometry {
+        shape_build_result built = {};
+        math::vec3 scale = math::vec3(1.0f);
+        u64 signature = 0;
+        u32 convexVersion = 0;
+        u32 meshVersion = 0;
+        motion_type motion = motion_type::STATIC;
+        bool valid = false;
+    };
+
     struct child_collider {
+        part_load load = {};
         child_collider_plan plan = {};
         u64 signature = 0;
         collider_assets sources = {};
         JPH::BodyID sensorId = {};
         JPH::BodyID ownerId = {};
-        u8 pending = 0;
+        part_geometry geometry = {};
+        u8 failedWarning = 0;
         bool surfaceWarning = false;
+        bool shearWarning = false;
+        bool invalidWarning = false;
     };
 
     struct compound_piece {
@@ -311,7 +333,9 @@ namespace conjure::physics {
     };
 
     struct compound_body {
-        u8 pending = 0;
+        part_load load = {};
+        part_geometry geometry = {};
+        u8 failedWarning = 0;
         math::vec3 jointScale = math::vec3(1.0f);
         std::vector<ecs::entity> children = {};
         std::vector<compound_piece> pieces = {};  // The shape installed in Jolt, including the owner's own piece.

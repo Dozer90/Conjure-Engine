@@ -801,13 +801,18 @@ void physics_world::on_asset_reloaded(assets::asset_id id, std::optional<u32> ve
             continue;
         }
         if (row.sources.needs_rebuild(id, version)) {
+            const auto group = mState->compounds.find(row.entity.to_u64());
+            if (group != mState->compounds.end()) {
+                group->second.geometry.valid = false;
+            }
             mState->mark_rebuild(row.entity, record_dirty_flags::SHAPE);
         }
     }
     // A parked owner can be waiting for any child's hull or mesh (code sweep F061).
-    for (const auto &entry : mState->childColliders) {
-        const auto &child = entry.second;
+    for (auto &entry : mState->childColliders) {
+        auto &child = entry.second;
         if (child.plan.joined && child.sources.needs_rebuild(id, version)) {
+            child.geometry.valid = false;
             mState->change_owner(child.plan.owner);
         }
     }
@@ -815,6 +820,10 @@ void physics_world::on_asset_reloaded(assets::asset_id id, std::optional<u32> ve
     mState->pendingScratch.clear();
     for (const auto &entry : mState->parked) {
         if (entry.second.sources.needs_rebuild(id, version)) {
+            const auto group = mState->compounds.find(entry.first.to_u64());
+            if (group != mState->compounds.end()) {
+                group->second.geometry.valid = false;
+            }
             mState->pendingScratch.push_back(entry.first);
         }
     }
