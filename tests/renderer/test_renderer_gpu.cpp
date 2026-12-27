@@ -1275,6 +1275,18 @@ TEST_SUITE("renderer/gpu") {
             past.innerRange = -3.0f;
             CHECK(same(lamp, past));
         }
+        SUBCASE("a spot light's aim is not taken for an inner range") {
+            // Aimed at the middle point, where its cone is whole, it is as bright there as the point light.
+            lamp.range = 2.9f;
+            const f32 brightest = natural(distances[1], 0.0f, 2.9f);
+            const f32 round = floor_of(lamp, brightest)[1];
+            REQUIRE(round > 0.1f);
+            lamp.type = light_type::SPOT;
+            lamp.direction = math::vec3(0.6f, -0.8f, 0.0f);
+            lamp.innerConeRadians = 0.5f;
+            lamp.outerConeRadians = 0.9f;
+            CHECK(floor_of(lamp, brightest)[1] == doctest::Approx(round).epsilon(0.03));
+        }
         SUBCASE("a spot light and a directional light take no notice of them") {
             for (const light_type type : {light_type::SPOT, light_type::DIRECTIONAL}) {
                 CAPTURE(static_cast<u32>(type));
