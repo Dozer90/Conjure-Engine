@@ -2096,7 +2096,8 @@ namespace conjure::editor::kit {
 
     math::vec2 measure(const asset_slot_props &props, const text_metrics &metrics, const token_set &tokens) {
         (void) metrics;
-        return math::vec2(std::max(0.0f, props.width), tokens.px(metric::CONTROL_TINY));
+        const f32 lines = props.actions != nullptr && props.actions->preview ? 2.0f : 1.0f;
+        return math::vec2(std::max(0.0f, props.width), tokens.px(metric::CONTROL_TINY) * lines);
     }
 
     namespace {
@@ -2165,6 +2166,40 @@ namespace conjure::editor::kit {
             }
             return carried;
         }
+
+        [[nodiscard]] bool slot_clear(std::string_view key, rect &field, const token_set &tokens) {
+            const id_scope ids(key);
+            const f32 side = std::min(field.width(), tokens.px(metric::CONTROL_TINY));
+            const rect area = {math::vec2(field.max.x - side, field.min.y), field.max};
+            field.max.x = std::max(field.min.x, area.min.x - tokens.px(metric::GAP_ROW));
+            return icon_button("slot_clear", {
+              .icon = "window.close", .label = "Clear",
+              .size = icon_button_size::HEADER, .iconSize = metric::ICON_SMALL,
+            }, area);
+        }
+
+        void slot_dropdown(
+          widget_scope &scope,
+          const asset_slot_props &props,
+          asset_slot_actions &actions,
+          bool editable
+        ) {
+            const dropdown_props button = {
+              .value = props.display.empty() ? props.placeholder : props.display,
+              .look = dropdown_look::FIELD,
+              .height = control_height::TINY,
+              .open = actions.open,
+              .marks = props.marks,
+              .placeholder = !actions.assigned,
+              .icon = actions.object ? props.icon : std::string_view(),
+            };
+            if (draw(scope, button)) {
+                const auto mouse = mouse_position();
+                actions.reveal = actions.revealName && mouse_released(mouse_button::LEFT) && mouse &&
+                  dropdown_text(button, scope.bounds()).contains(*mouse);
+                actions.pick = !actions.reveal && editable;
+            }
+        }
     }
 
     edit_result asset_slot(
@@ -2183,17 +2218,50 @@ namespace conjure::editor::kit {
         return detail::with_scope(key, bounds, size, options, [&](widget_scope &scope) {
             const layout_guard layout;
             const rect &area = scope.bounds();
-            // A slot narrower than its thumbnail and gap keeps both inside it: the thumbnail as wide as the slot,
-            // the name field without width (it then shows nothing and starts no edit), never inverted.
-            const f32 thumbnail = area.height();
-            const f32 slotWidth = std::max(0.0f, area.width());
-            const rect square = rect::at(area.min, math::vec2(std::min(thumbnail, slotWidth), thumbnail));
+            asset_slot_actions *actions = props.actions;
+            const f32 tiny = tokens.px(metric::CONTROL_TINY);
+            const f32 height = std::min(area.height(), tiny);
+            const f32 top = centre_in(area.min.y, area.height(), height);
+            rect field = rect::at(math::vec2(area.min.x, top), math::vec2(std::max(area.width(), 0.0f), height));
+            const bool editable = !scope.disabled() && !has(props.marks, field_mark_flags::READ_ONLY);
+            if (actions != nullptr) {
+                actions->pick = false;
+                actions->reveal = false;
+                if (editable && actions->assigned && slot_clear(key, field, tokens)) {
+                    value.clear();
+                    return whole_edit();
+                }
+                if (actions->object) {
+                    widget_scope button(key, field, detail::options_of(widget_kind::DROPDOWN));
+                    slot_dropdown(button, props, *actions, editable);
+                    return edit_result{};
+                }
+            }
+            const f32 desired = actions != nullptr && actions->preview ? 2.0f * tiny : tiny;
+            const f32 side = std::min({desired, area.height(), field.width()});
+            const rect square = rect::at(
+              math::vec2(area.min.x, centre_in(area.min.y, area.height(), side)), math::vec2(side)
+            );
+            const id_scope ids(key);
+            if (actions != nullptr && editable) {
+                widget_scope pick("slot_pick", square, detail::options_of(widget_kind::ICON_BUTTON));
+                detail::pointer_cursor(pick);
+                actions->pick = pick.pressed();
+            }
             const colour_token line = scope.disabled() ? colour_token::DISABLED_LINE : colour_token::CONTROL_LINE;
             scope.describe(colour_token::SUNKEN, line, colour_token::CLEAR, type_role::BODY);
             if (scope.visible()) {
                 const painter paint = scope.paint();
                 const f32 radius = tokens.px(metric::RADIUS_FIELD);
-                if (props.thumbnail.has_value() && !props.missing) {
+                const u64 picture = actions != nullptr && actions->picture && !props.missing ? actions->picture() : 0;
+                if (picture != 0) {
+                    paint.image(picture, square, math::vec2(0.0f), math::vec2(1.0f), radius);
+                    if (scope.disabled()) {
+                        theme_colour veil = tokens.colour(colour_token::PANEL);
+                        veil.a = static_cast<u8>(255.0f * DISABLED_SWATCH_MIX);
+                        paint.fill_colour(square, veil, radius);
+                    }
+                } else if (props.thumbnail.has_value() && !props.missing) {
                     paint.fill_colour(square, swatch_colour(scope, *props.thumbnail), radius);
                 } else {
                     paint.fill(square, colour_token::SUNKEN, radius);
@@ -2216,8 +2284,31 @@ namespace conjure::editor::kit {
             } else if (over.has_value() && !props.takesDrop) {
                 kit.refuse_drag(props.refusal);
             }
-            const f32 start = std::min(square.max.x + tokens.px(metric::GAP_ROW), std::max(area.min.x, area.max.x));
-            const rect field{math::vec2(start, area.min.y), math::vec2(std::max(start, area.max.x), area.max.y)};
+            field.min.x = std::min(square.max.x + tokens.px(metric::GAP_ROW), field.max.x);
+            if (actions != nullptr && actions->revealName && !dropped) {
+                widget_scope name("##name", field, detail::options_of(widget_kind::TEXT_FIELD));
+                slot_dropdown(name, props, *actions, editable);
+                if (over.has_value() && props.takesDrop && !taken && scope.visible()) {
+                    scope.paint().stroke(
+                      area,
+                      colour_token::DROP_LINE,
+                      tokens.px(metric::RADIUS_FIELD),
+                      tokens.px(metric::OVERLINE)
+                    );
+                }
+                return edit_result{};
+            }
+            if (actions != nullptr && editable && !dropped) {
+                const f32 width = std::min(field.width(), tiny);
+                const rect arrow{math::vec2(field.max.x - width, field.min.y), field.max};
+                field.max.x = std::max(field.min.x, arrow.min.x - tokens.px(metric::GAP_ROW));
+                if (icon_button("slot_list", {
+                  .icon = "chevron.down", .label = "Choose", .size = icon_button_size::HEADER,
+                  .iconSize = metric::ICON_SMALL,
+                }, arrow)) {
+                    actions->pick = true;
+                }
+            }
             // The name field as text_field draws it, with the display shown at rest (editor UX round 2, item 13: an
             // asset reference shows the asset's name, and an edit starts from its guid). Its default props give only
             // its size: the placeholder, the display and the marks are the look's.
@@ -2229,7 +2320,6 @@ namespace conjure::editor::kit {
             if (props.missing) {
                 look.restText = colour_token::WARNING;
             }
-            const id_scope ids(key);
             const detail::hidden_label label("name");
             const math::vec2 nameSize = measure(name, kit.metrics(), tokens);
             const widget_options nameOptions = detail::field_options(widget_kind::TEXT_FIELD);

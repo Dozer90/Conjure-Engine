@@ -11,6 +11,7 @@
 #include "conjure/core/math.h"
 #include "conjure/core/types.h"
 
+#include <functional>
 #include <limits>
 #include <optional>
 #include <span>
@@ -665,7 +666,23 @@ namespace conjure::editor::kit {
     inline constexpr f32 ASSET_SLOT_ICON = 16.0f;
 
     /// <summary>
-    /// An asset slot (the Texture row): a 22 px thumbnail, GAP_ROW, then a text field with the asset's name (BODY).
+    /// Interaction with a searchable slot. The caller supplies the current state, including whether there is a
+    /// reference (even a broken one) and whether a name can be revealed. The slot reports pick or reveal on press.
+    /// Clearing returns a whole edit and empties the string, including for an object represented by a numeric id.
+    /// </summary>
+    struct asset_slot_actions {
+        bool preview = false;       // a double-size square, including when empty
+        bool object = false;        // an object with an icon and a name instead of a thumbnail and text entry
+        bool revealName = false;    // the name reveals, the arrow opens the picker
+        bool assigned = false;
+        bool open = false;
+        std::function<u64()> picture = {};   // only requested when visible, 0 falls back to thumbnail or icon
+        bool pick = false;          // output
+        bool reveal = false;        // output
+    };
+
+    /// <summary>
+    /// An asset slot with a square preview or icon and a name field. An object uses just a dropdown and Clear.
     /// The thumbnail shows 'thumbnail' (a colour that stands for the asset) or, without one, a sunken square with
     /// 'icon' in it, the kind of the asset, or, faint while the value is empty, the kind the slot takes; disabled, it
     /// dims as a disabled colour swatch does. In a slot narrower than that the thumbnail takes the slot's width and
@@ -687,10 +704,10 @@ namespace conjure::editor::kit {
                                                 // rest in WARNING, whatever 'thumbnail' and 'icon' say
         bool takesDrop = false;                 // what is being dragged now may land here
         std::string_view refusal = {};          // why it may not; empty: nothing is said
+        asset_slot_actions *actions = nullptr;  // optional picker and Clear controls
     };
-
     /// <summary>
-    /// An asset slot's size: 'width' (0 when it fills) by CONTROL_TINY (22). Pure.
+    /// An asset slot's size is width (0 when it fills) by CONTROL_TINY (22), twice as tall with a preview. Pure.
     /// </summary>
     [[nodiscard]] CONJURE_API math::vec2 measure(
       const asset_slot_props &props,

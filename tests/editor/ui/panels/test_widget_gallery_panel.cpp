@@ -484,7 +484,7 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
                 });
                 REQUIRE(live.size() >= 4);
                 // The Fields section's Disabled column: the swatch over a theme colour and the one over floats.
-                REQUIRE(disabled.size() == (kind == kit::widget_kind::COLOUR_SWATCH ? 2 : 1));
+                REQUIRE(disabled.size() == 2);
                 for (const kit::record_item *item : live) {
                     if (item->fill == kit::colour_token::SUNKEN) {
                         continue;
@@ -499,6 +499,30 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
                 }
             }
         }
+    }
+
+    TEST_CASE("widget_gallery_panel - #487 preview samples have one Clear across assigned, empty, and locked") {
+        gallery_bench bench;
+        bench.draw();
+        bench.draw();
+        const auto &record = bench.kit.record();
+        usize previews = 0;
+        usize locked = 0;
+        usize clear = 0;
+        for (const auto &item : record.items()) {
+            if (item.kind == kit::widget_kind::ASSET_SLOT && item.bounds.height() == 44.0f) {
+                ++previews;
+                if (item.line == kit::colour_token::DISABLED_LINE) {
+                    ++locked;
+                }
+            }
+            if (item.kind == kit::widget_kind::ICON_BUTTON && record.text_of(item) == "Clear") {
+                ++clear;
+            }
+        }
+        CHECK(previews == 3);
+        CHECK(locked == 1);
+        CHECK(clear == 1);
     }
 
     TEST_CASE("widget_gallery_panel - the toolbar and status strip previews follow the editor's bars") {

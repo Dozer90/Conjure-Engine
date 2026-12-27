@@ -886,6 +886,34 @@ namespace conjure::editor::ui {
             const kit::reference_field_props props = {.icon = "entity.prefab", .display = "Cell (19)"};
             (void) kit::reference_field("target", mTarget, props, across(cell, small));
         });
+
+        // The same slot beside a double-size preview, empty, and locked.
+        const math::vec2 start = kit::layout_cursor();
+        const f32 width = scaled(STATE_COLUMN);
+        const f32 gap = scaled(COLUMN_GAP);
+        for (usize i = 0; i < mPreviews.size(); ++i) {
+            std::string &sample = mPreviews[i];
+            const kit::id_scope ids(static_cast<u64>(i));
+            const kit::disabled_scope off(i == 2);
+            kit::asset_slot_actions actions = {.preview = true, .assigned = !sample.empty()};
+            kit::asset_slot_props props = {
+              .icon = "tile.texture", .placeholder = "None", .width = width, .actions = &actions,
+            };
+            if (!sample.empty()) {
+                props.thumbnail = THUMBNAIL;
+            }
+            const kit::rect cell = kit::rect::at(
+              start + math::vec2(static_cast<f32>(i) * (width + gap), 0.0f), math::vec2(width, 2.0f * small)
+            );
+            (void) kit::asset_slot("preview", sample, props, cell);
+            if (actions.pick) {
+                kit::open_popup("samples");
+            }
+            constexpr std::array<kit::list_row, 2> rows = {{{.text = "Crate"}, {.text = "Floor"}}};
+            if (const auto picked = kit::popup_list("samples", rows, {.anchor = cell})) {
+                sample = rows[*picked].text;
+            }
+        }
     }
 
     void widget_gallery_panel::draw_marks() {

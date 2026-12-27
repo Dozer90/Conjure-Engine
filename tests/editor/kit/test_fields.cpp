@@ -1653,6 +1653,63 @@ TEST_SUITE("editor/kit/fields") {
         frame.kit().set_metrics(nullptr);
     }
 
+    TEST_CASE("asset_slot - #487 the picture picks, the name reveals, and only a writable value clears") {
+        kit_test::kit_test_frame frame;
+        std::string value = "crate";
+        const theme_colour colour = {0x40, 0xbe, 0x73, 0xff};
+        asset_slot_actions actions = {.preview = true, .revealName = true};
+        asset_slot_props props = {.thumbnail = colour, .display = "Crate", .width = 210.0f, .actions = &actions};
+        const fixed_text_metrics metrics;
+        const math::vec2 size = measure(props, metrics, make_token_set(kit_test::builtin("Midnight")));
+        CHECK(size == math::vec2(210.0f, 44.0f));
+        const rect area = rect::at(math::vec2(20.0f), size);
+        edit_log log = {};
+        bool disabled = false;
+        const auto draw = [&] {
+            actions.assigned = !value.empty();
+            return frame.frame([&] {
+                const disabled_scope off(disabled);
+                log.add(asset_slot("picture", value, props, area));
+            });
+        };
+        const auto click = [&](const math::vec2 &at) {
+            frame.set_mouse(at, false);
+            draw();
+            frame.set_mouse(at, true);
+            draw();
+            frame.set_mouse(at, false);
+            draw();
+        };
+        const rect picture = kit_test::vertex_bounds(kit_test::window_draw_list(draw()), colour);
+        CHECK(kit_test::near(picture, rect::at(area.min, math::vec2(44.0f))));
+        const rect name = recorded(frame, "##name").bounds;
+        CHECK(name.height() == 22.0f);
+        CHECK(name.centre().y == area.centre().y);
+        const rect clear = recorded(frame, "slot_clear").bounds;
+        click(picture.centre());
+        CHECK(actions.pick);
+        CHECK_FALSE(actions.reveal);
+        click(name.centre());
+        CHECK(actions.reveal);
+        CHECK_FALSE(actions.pick);
+        CHECK(log.committed == 0);
+        props.marks = field_mark_flags::READ_ONLY;
+        click(clear.centre());
+        CHECK(frame.kit().record().find("slot_clear") == nullptr);
+        props.marks = field_mark_flags::NONE;
+        disabled = true;
+        click(picture.centre());
+        CHECK_FALSE(actions.pick);
+        CHECK(frame.kit().record().find("slot_clear") == nullptr);
+        CHECK(value == "crate");
+        disabled = false;
+        click(clear.centre());
+        CHECK(log.committed == 1);
+        CHECK(value.empty());
+        draw();
+        CHECK(frame.kit().record().find("slot_clear") == nullptr);
+    }
+
     TEST_CASE("asset_slot - a 22 px thumbnail, then a text field that edits the name") {
         kit_test::kit_test_frame frame;
         std::string name = "cell_open";

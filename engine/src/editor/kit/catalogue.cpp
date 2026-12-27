@@ -305,7 +305,7 @@ namespace conjure::editor::kit {
             {"channels", LIST, "", {}, EDITED, "The channels (three or four)."},
         }};
 
-        constexpr std::array<prop_desc, 10> ASSET_SLOT_PROPS = {{
+        constexpr std::array<prop_desc, 11> ASSET_SLOT_PROPS = {{
             {"thumbnail", COLOUR, "none", {}, BOUND_NULLABLE, "The thumbnail's colour; none: the icon shows."},
             {"icon", ICON, "", {}, BOUND, "The kind of the asset, or of what an empty slot takes."},
             {"display", STRING, "", {}, BOUND, "What the name field shows at rest (the asset's name for a guid)."},
@@ -315,6 +315,7 @@ namespace conjure::editor::kit {
             {"missing", BOOL, "false", {}, BOUND, "The asset is gone: a problem icon, the name in warning."},
             {"takesDrop", BOOL, "false", {}, BOUND, "What is being dragged now may land here."},
             {"refusal", STRING, "", {}, BOUND, "Why it may not, a short line under the dragged name."},
+            {"actions", RECORD, "none", {}, FIXED_NULLABLE, "The picker, preview, reveal, and clear controls."},
             {"value", STRING, "", {}, EDITED, "The asset's path."},
         }};
 
