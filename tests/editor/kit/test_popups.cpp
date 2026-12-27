@@ -2073,6 +2073,7 @@ TEST_SUITE("editor/kit/popups") {
 
     TEST_CASE("modal_dialog - folder decoration stays on the specified line and follows a wrapped name") {
         kit_test::kit_test_frame frame;
+        load_fonts(frame);
         const std::string name = "folder " + std::string(132, 'a');
         const std::string support = "A folder and a file";
         bool wrap = false;
@@ -2109,6 +2110,7 @@ TEST_SUITE("editor/kit/popups") {
 
     TEST_CASE("modal_dialog - only the subject of a question uses the strong ink") {
         kit_test::kit_test_frame frame;
+        load_fonts(frame);
         const std::string_view question = "Save your changes to Untitled?";
         const std::function<void()> body = [&] {
             if (button("open", {.label = "Open"}, rect::at(math::vec2(20, 20), math::vec2(100, 26)))) {

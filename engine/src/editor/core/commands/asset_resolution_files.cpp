@@ -118,7 +118,7 @@ namespace conjure::editor::resolving {
 
         [[nodiscard]] core::result<void> run_batch(
           command_invocation &invocation, const history &saved, const std::filesystem::path &stage,
-          bool undo
+          bool undo, bool first
         ) {
             auto &context = invocation.context;
             auto &store = context.undo_payloads();
@@ -177,6 +177,19 @@ namespace conjure::editor::resolving {
                 CONJURE_TRY(vfs::move_native_entry_below(root.project, from, to, vfs::native_move::CHECK));
                 CONJURE_TRY_ASSIGN(entry.identity, moving::identity(root.project / from, entry.folder));
             }
+            // Saving the open scene rewrites its file. Its live components are the current version then: they carry the
+            // change, and the next save writes it.
+            const auto openScene = std::ranges::find_if(documents, [&](const auto &doc) {
+                return !saved.scene.empty() && "assets://" + doc.name == saved.scene;
+            });
+            bool unsaved = saved.dirty || openScene == documents.end();
+            if (!first && openScene != documents.end() && context.scene_path() == saved.scene) {
+                CONJURE_TRY_ASSIGN(const auto current, moving::read_document(root, openScene->name));
+                if (current != openScene->before) {
+                    documents.erase(openScene);
+                    unsaved = true;
+                }
+            }
             std::vector<std::string> rewritten = {};
             std::optional<core::file_lock> lock = {};
             std::optional<engine::project> edited = {};
@@ -229,7 +242,7 @@ namespace conjure::editor::resolving {
                 *context.project() = std::move(*edited);
             }
             if (!saved.live.empty()) {
-                context.set_scene_dirty(!undo || saved.dirty);
+                context.set_scene_dirty(unsaved);
             }
             store.set_copy_parked(*saved.slot, saved.bytes, !undo);
             context.note_asset_folders_changed();
@@ -363,7 +376,7 @@ namespace conjure::editor::resolving {
         if (!undo) {
             CONJURE_TRY(vfs::create_native_directory(stage));
         }
-        const auto applied = run_batch(invocation, saved, stage, undo);
+        const auto applied = run_batch(invocation, saved, stage, undo, first);
         if (undo == applied.has_value()) {
             duplicating::clean_stage(root.project, stage, false);
         }

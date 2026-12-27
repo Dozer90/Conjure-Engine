@@ -293,7 +293,6 @@ TEST_SUITE("editor/ui/import_guard") {
         REQUIRE(view.workspace.import_question_pending());
         view.frame();
         view.frame();
-        CHECK(view.shows("Unsaved Settings"));
         CHECK(view.shows("Apply changes to Object Layers?"));
         CHECK(view.shows("Import Settings"));
         CHECK(view.shows("assets://brick.png, assets://slate.png"));

@@ -173,7 +173,7 @@ namespace conjure::editor::kit {
             {"direction", ENUM, "vertical", SEPARATOR_DIRECTIONS, FIXED, "A 1 x 20 line between controls, or a rule."},
         }};
 
-        constexpr std::array<prop_desc, 9> DROPDOWN_PROPS = {{
+        constexpr std::array<prop_desc, 10> DROPDOWN_PROPS = {{
             {"label", STRING, "", {}, BOUND, "The label (button look)."},
             {"value", STRING, "", {}, BOUND, "The current value: the muted detail, or the field's text."},
             {"look", ENUM, "button", DROPDOWN_LOOKS, FIXED, "A value button, or a field in a property row."},
@@ -183,6 +183,7 @@ namespace conjure::editor::kit {
             {"marks", FLAGS, "none", FIELD_MARK_BITS, BOUND, "A field's marks (field look only)."},
             {"placeholder", BOOL, "false", {}, BOUND, "The value is a hint, in faint (field look only)."},
             {"icon", ICON, "", {}, BOUND, "The value's leading icon (field look only); none when empty."},
+            {"destructive", BOOL, "false", {}, BOUND, "The chosen value removes data, in the error colour (field look only)."},
         }};
 
         constexpr std::array<prop_desc, 3> PROGRESS_PROPS = {{
@@ -355,10 +356,11 @@ namespace conjure::editor::kit {
         /*===================================================================*/
         // Popups (popups.h)
 
-        constexpr std::array<prop_desc, 3> MENU_PROPS = {{
+        constexpr std::array<prop_desc, 4> MENU_PROPS = {{
             {"label", STRING, "", {}, BOUND, "The title in a menu bar, or the submenu's row."},
             {"icon", ICON, "", {}, FIXED, "A submenu row's leading icon."},
             {"enabled", BOOL, "true", {}, BOUND, "False: drawn disabled and never opens."},
+            {"split", BOOL, "false", {}, FIXED, "A submenu whose name is a choice of its own; the arrow opens it."},
         }};
 
         constexpr std::array<prop_desc, 10> MENU_ITEM_PROPS = {{
@@ -417,9 +419,9 @@ namespace conjure::editor::kit {
 
         constexpr std::array<prop_desc, 4> DIALOG_PROPS = {{
             {"title", STRING, "", {}, BOUND, "The title row."},
-            {"prompt", BOOL, "false", {}, FIXED, "A 420 px prompt with a headline or plain question and no title bar."},
             {"minWidth", NUMBER, "360", {}, FIXED, "The narrowest it is, at 100 %."},
             {"note", STRING, "", {}, BOUND, "One muted line between the content and the buttons."},
+            {"prompt", BOOL, "false", {}, FIXED, "A 420 px prompt with a headline or plain question and no title bar."},
         }};
 
         constexpr std::array<event_desc, 1> DIALOG_EVENTS = {{
@@ -525,7 +527,7 @@ namespace conjure::editor::kit {
             {"dragStarted", "The tile whose drag began."},
         }};
 
-        constexpr std::array<prop_desc, 9> LOG_LINE_PROPS = {{
+        constexpr std::array<prop_desc, 11> LOG_LINE_PROPS = {{
             {"time", STRING, "", {}, BOUND, "The time it was logged at (\"12:02:41.118\")."},
             {"category", STRING, "", {}, BOUND, "Its category."},
             {"message", STRING, "", {}, BOUND, "Its message, cut with an ellipsis."},
@@ -535,6 +537,8 @@ namespace conjure::editor::kit {
             {"occurrences", INTEGER, "0", {}, BOUND, "Above one, a chevron and how often it was logged."},
             {"expanded", BOOL, "false", {}, TWO_WAY, "Its single times are listed under it."},
             {"occurrence", BOOL, "false", {}, FIXED, "One of those times: a time and an indented text."},
+            {"diagnostic", STRING, "", {}, BOUND, "A script error's full text; the category is then its place."},
+            {"selected", BOOL, "false", {}, BOUND, "It stays marked: the error Open Script opens."},
         }};
 
         constexpr std::array<prop_desc, 4> HISTORY_ENTRY_PROPS = {{

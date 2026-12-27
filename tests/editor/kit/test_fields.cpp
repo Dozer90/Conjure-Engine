@@ -1655,6 +1655,8 @@ TEST_SUITE("editor/kit/fields") {
 
     TEST_CASE("asset_slot - #487 the picture picks, the name reveals, and only a writable value clears") {
         kit_test::kit_test_frame frame;
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        CONJURE_REQUIRE_OK(frame.kit().type().try_rebuild(kit_test::builtin("Midnight"), 1.0f, folders));
         std::string value = "crate";
         const theme_colour colour = {0x40, 0xbe, 0x73, 0xff};
         asset_slot_actions actions = {.preview = true, .revealName = true};
@@ -1689,9 +1691,13 @@ TEST_SUITE("editor/kit/fields") {
         click(picture.centre());
         CHECK(actions.pick);
         CHECK_FALSE(actions.reveal);
-        click(name.centre());
+        click(math::vec2(name.min.x + 12.0f, name.centre().y));
         CHECK(actions.reveal);
         CHECK_FALSE(actions.pick);
+        // The space after the name opens the picker too.
+        click(name.centre());
+        CHECK(actions.pick);
+        CHECK_FALSE(actions.reveal);
         CHECK(log.committed == 0);
         props.marks = field_mark_flags::READ_ONLY;
         click(clear.centre());

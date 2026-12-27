@@ -4215,7 +4215,7 @@ TEST_SUITE("editor/commands_script") {
           "project.create",
           core::json::object({{"path", other.path().generic_string()}, {"name", "Other"}})
         );
-        const std::filesystem::path description = other.path() / "project.cnjr";
+        const std::filesystem::path description = other.path() / "Other.cnjr";
         const std::string text = editor_test::read_text_file(description);
         const std::string named = R"("assets_root": "assets")";
         REQUIRE(count_occurrences(text, named) == 1);

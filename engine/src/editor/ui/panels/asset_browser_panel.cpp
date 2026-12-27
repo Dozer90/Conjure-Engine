@@ -283,19 +283,6 @@ namespace conjure::editor::ui {
             }
         }
 
-        void folder_names(kit::modal_dialog &dialog, std::string_view heading, core::json::value paths) {
-            if (paths.size() == 0) {
-                return;
-            }
-            kit::label({.text = heading});
-            std::vector<std::string> names = {};
-            names.reserve(paths.size());
-            for (const auto path : paths) {
-                names.emplace_back(path.as_string());
-            }
-            reference_list(dialog, heading, names);
-        }
-
         /// <summary>
         /// The order of folders in the tree: each right before what lies in it, so '/' comes before every other
         /// character ("ui/icons" before "ui-old").

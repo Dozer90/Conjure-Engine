@@ -6076,7 +6076,7 @@ namespace {
         const std::string node = std::format("node 'ScoreLabel' of '{}'", EXPORT_HUD_DOCUMENT);
         CHECK(report.notes[0].find(EXPORT_UI_INTER) != std::string::npos);
         CHECK(report.notes[0].find(node) != std::string::npos);
-        CHECK(report.notes[0].find("project.cnjr ui.default_font") != std::string::npos);
+        CHECK(report.notes[0].find("ui_hud.cnjr ui.default_font") != std::string::npos);
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
@@ -6438,11 +6438,11 @@ TEST_SUITE("engine/export") {
         REQUIRE_FALSE(copyError);
         std::filesystem::copy_file(inter / "LICENSE.txt", fonts / "OFL.txt", copyError);
         REQUIRE_FALSE(copyError);
-        std::string settings = file_text(projectDir / "project.cnjr");
+        std::string settings = file_text(projectDir / "ui_hud.cnjr");
         const usize at = settings.find(EXPORT_UI_INTER);
         REQUIRE(at != std::string::npos);
         settings.replace(at, EXPORT_UI_INTER.size(), "assets://fonts/hud.font.json");
-        CONJURE_REQUIRE_OK(directory.write_text("project/project.cnjr", settings));
+        CONJURE_REQUIRE_OK(directory.write_text("project/ui_hud.cnjr", settings));
 
         core::result<project> loaded = project::load(projectDir);
         CONJURE_REQUIRE_OK(loaded);

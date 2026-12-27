@@ -909,7 +909,7 @@ TEST_SUITE("runtime/runtime_boot") {
           required,
           selfContained ? "self-contained" : "framework-dependent"
         );
-        write_file(projectDir / "project.json", project_text({}, settings));
+        write_file(projectDir / "project.cnjr", project_text({}, settings));
         write_file(projectDir / "assets" / "notes.bytes", "x");
         const auto result = run_runtime(
           std::move(args),

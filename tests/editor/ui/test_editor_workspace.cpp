@@ -539,6 +539,8 @@ namespace {
         draw_frame(editor, workspace, scope);
         io.AddKeyEvent(ImGuiKey_A, false);
         io.AddKeyEvent(shortcut_modifier(), false);
+        // ImGui holds typed text back while a key changes in the same frame.
+        draw_frame(editor, workspace, scope);
         io.AddInputCharactersUTF8(text);
         draw_frame(editor, workspace, scope);
         if (enter) {
@@ -7634,8 +7636,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(popup_open(editor, workspace, scope, "message"));
         REQUIRE(popup_open(editor, workspace, scope, "message"));
         const ImGuiWindow *dialog = dialog_window("message");
-        const theme_colour body = uiKit.kit().tokens().colour(kit::colour_token::BODY_TEXT);
-        const kit::rect glyphs = kit_test::vertex_bounds(*dialog->DrawList, body);
+        const theme_colour ink = uiKit.kit().tokens().colour(kit::colour_token::STRONG);
+        const kit::rect glyphs = kit_test::vertex_bounds(*dialog->DrawList, ink);
         REQUIRE_FALSE(glyphs.empty());
         // The text ends at the padding: the path's line is cut there, and ImGui's clip (half the padding further on)
         // is never what stops it.
@@ -11893,7 +11895,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
             for (int frame = 0; frame < 8; ++frame) {
                 draw_frame(editor, workspace, scope);
             }
-            CHECK(label_contains("Nothing was moved:") == isRefused);
+            CHECK((find_text(kit::widget_kind::DIALOG, "The Scripts Weren't Moved") != nullptr) == isRefused);
             const kit_test::frame_capture capture = kit_test::capture_frame(
               kit.tokens().colour(kit::colour_token::PANEL)
             );

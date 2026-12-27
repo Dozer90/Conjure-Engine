@@ -1503,11 +1503,7 @@ namespace conjure::editor::ui {
 
     bool editor_workspace::draw_dialog_body(editor_context &context, dialog_kind kind) {
         const dialog_text &text = DIALOGS[static_cast<usize>(kind)];
-        auto dialogProps = dialog_props_of(text);
-        if (kind == dialog_kind::IMPORT_SETTINGS && mListsQuestion) {
-            dialogProps.title = "Unsaved Settings";
-        }
-        kit::modal_dialog dialog(text.key, dialogProps);
+        kit::modal_dialog dialog(text.key, dialog_props_of(text));
         if (!dialog.open()) {
             // Open, but not drawn this frame (ImGui clipped it): it stays up.
             return false;

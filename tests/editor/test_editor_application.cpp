@@ -1611,7 +1611,8 @@ TEST_SUITE("editor/editor_application") {
         SUBCASE("a project nobody can answer for, headless") {
             options.projectPath = directory.path() / "project";
             CONJURE_CHECK_ERROR(application.initialise(options, {}), protocol_error_code::PROJECT_NOT_TRUSTED);
-            reason = std::format("the project '{}' is not trusted", options.projectPath.generic_string());
+            const auto file = options.projectPath / "project.cnjr";
+            reason = std::format("the project '{}' is not trusted", file.generic_string());
         }
         SUBCASE("a command file that cannot be read") {
             options.execFile = directory.path() / "missing.json";

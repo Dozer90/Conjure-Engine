@@ -1109,10 +1109,10 @@ TEST_SUITE("editor/editor_module_consumer") {
     TEST_CASE("regression - code sweep F656 module.discover answers IO_ERROR for a file where a directory is "
       "expected") {
         editor_test::headless_editor editor = {};
-        // project.json exists but is not a directory: something is there, so the answer is not PATH_NOT_FOUND.
+        // project.cnjr exists but is not a directory: something is there, so the answer is not PATH_NOT_FOUND.
         const protocol_response file = editor.send(
           "module.discover",
-          core::json::object({{"directory", "project.json"}})
+          core::json::object({{"directory", "project.cnjr"}})
         );
         REQUIRE_FALSE(file.ok);
         CHECK(file.errorCode == protocol_error_code::IO_ERROR);
