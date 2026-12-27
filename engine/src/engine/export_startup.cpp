@@ -179,14 +179,34 @@ core::status startup_files::verify(const std::filesystem::path &stage) const {
     CONJURE_TRY(now.record(stage));
     for (const auto &[path, before] : entries) {
         const auto found = now.entries.find(path);
+        // A scan may change attributes alone. Keep the file identity, size, and last write checks.
         if (found == now.entries.end() || before.has_value() != found->second.has_value()
-            || (before && (!before->same_file_and_time(*found->second)
-                           || before->changeTime != found->second->changeTime))) {
+            || (before && !before->same_file_and_time(*found->second))) {
             return core::make_error(core::error_code::IO_FAILURE, "The staged game changed: {}", startup_path(path));
         }
     }
     if (entries.size() != now.entries.size()) {
-        return core::error(core::error_code::IO_FAILURE, "A file was added to the staged game during startup.");
+        std::filesystem::path folder = {};
+        for (const auto &[path, file] : now.entries) {
+            if (entries.contains(path)) {
+                continue;
+            }
+            if (file) {
+                return core::make_error(
+                  core::error_code::IO_FAILURE,
+                  "The game added a file to its own folder during startup: {}",
+                  startup_path(path.lexically_relative(stage))
+                );
+            }
+            if (folder.empty()) {
+                folder = path;
+            }
+        }
+        return core::make_error(
+          core::error_code::IO_FAILURE,
+          "The game added a folder during startup: {}",
+          startup_path(folder.lexically_relative(stage))
+        );
     }
     return core::status::success();
 }

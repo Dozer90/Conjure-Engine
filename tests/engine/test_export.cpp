@@ -902,6 +902,56 @@ TEST_SUITE("engine/export") {
         }
     }
 
+    TEST_CASE("startup_check - name the first added file even inside a newly created folder") {
+        temp_directory directory("startup_new_file");
+        CONJURE_REQUIRE_OK(directory.write_text("new/project.json", "{}"));
+        const auto stage = directory.path() / "new";
+        startup_files before = {};
+        CONJURE_REQUIRE_OK(before.record(stage));
+        SUBCASE("prefer the file to its containing folder") {
+            CONJURE_REQUIRE_OK(directory.write_text("new/saves/z.bin", "settings"));
+            CONJURE_REQUIRE_OK(directory.write_text("new/saves/a.bin", "cache"));
+            const auto verified = before.verify(stage);
+            CONJURE_CHECK_ERROR(verified, core::error_code::IO_FAILURE);
+            REQUIRE_FALSE(verified.has_value());
+            CHECK(verified.get_error().message().find("saves/a.bin") != std::string::npos);
+        }
+        SUBCASE("a new empty directory also has a name") {
+            std::error_code error = {};
+            REQUIRE(std::filesystem::create_directory(stage / "cache", error));
+            const auto verified = before.verify(stage);
+            CONJURE_CHECK_ERROR(verified, core::error_code::IO_FAILURE);
+            REQUIRE_FALSE(verified.has_value());
+            CHECK(verified.get_error().message().find("cache") != std::string::npos);
+        }
+    }
+
+    TEST_CASE("startup_check - allow change time alone but still compare identity, size, and last write") {
+        temp_directory directory("startup_scan");
+        CONJURE_REQUIRE_OK(directory.write_text("new/project.json", "{}"));
+        const auto stage = directory.path() / "new";
+        startup_files before = {};
+        CONJURE_REQUIRE_OK(before.record(stage));
+        REQUIRE(before.entries.size() == 1);
+        auto &entry = before.entries.begin()->second;
+        REQUIRE(entry.has_value());
+        entry->changeTime ^= 1;
+        CONJURE_REQUIRE_OK(before.verify(stage));
+        SUBCASE("different volume") {
+            entry->volume ^= 1;
+        }
+        SUBCASE("different file") {
+            entry->file[0] ^= 1;
+        }
+        SUBCASE("different size") {
+            ++entry->size;
+        }
+        SUBCASE("different last write") {
+            entry->writeTime ^= 1;
+        }
+        CONJURE_CHECK_ERROR(before.verify(stage), core::error_code::IO_FAILURE);
+    }
+
     TEST_CASE("startup_check - a change in staging between the launch and the swap fails the check") {
         temp_directory directory("startup_changed");
         CONJURE_REQUIRE_OK(directory.write_text("new/project.json", "{}"));
