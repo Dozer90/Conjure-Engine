@@ -157,28 +157,27 @@ namespace runtime_test {
 
     test_game::test_game(std::string_view prefix) :
         mName(project_name(prefix)) {
-        if constexpr (CONJURE_DISTRIBUTION == 0) {
-            return;
-        }
-        const auto state = runtime::player_state_directory();
-        REQUIRE(state.is_absolute());
-        std::error_code error = {};
-        std::filesystem::create_directories(core::native_path(state.parent_path()), error);
-        REQUIRE_FALSE(error);
-        // Other cases can create either parent first. Never enter a link or claim either shared directory.
-        for (const auto &parent : {state, state / "games"}) {
-            (void) core::vfs::create_native_directory(parent);
-            REQUIRE(plain_directory(parent));
-        }
-        REQUIRE(game_file_stem(mName) == mName);
-        mFolder = state / "games" / std::format("{}-{:016x}", mName, core::hash::fnv1a64(mName));
-        mMarker = mFolder / core::uuid::generate().to_string();
-        // Only successful exclusive creation confers ownership. A failed constructor runs no destructor.
-        CONJURE_REQUIRE_OK(core::vfs::create_native_directory(mFolder));
-        const auto marked = core::vfs::create_native_directory(mMarker);
-        if (!marked.has_value()) {
-            std::filesystem::remove(core::native_path(mFolder), error);
-            CONJURE_REQUIRE_OK(marked);
+        if constexpr (CONJURE_DISTRIBUTION != 0) {
+            const auto state = runtime::player_state_directory();
+            REQUIRE(state.is_absolute());
+            std::error_code error = {};
+            std::filesystem::create_directories(core::native_path(state.parent_path()), error);
+            REQUIRE_FALSE(error);
+            // Other cases can create either parent first. Never enter a link or claim either shared directory.
+            for (const auto &parent : {state, state / "games"}) {
+                (void) core::vfs::create_native_directory(parent);
+                REQUIRE(plain_directory(parent));
+            }
+            REQUIRE(game_file_stem(mName) == mName);
+            mFolder = state / "games" / std::format("{}-{:016x}", mName, core::hash::fnv1a64(mName));
+            mMarker = mFolder / core::uuid::generate().to_string();
+            // Only successful exclusive creation confers ownership. A failed constructor runs no destructor.
+            CONJURE_REQUIRE_OK(core::vfs::create_native_directory(mFolder));
+            const auto marked = core::vfs::create_native_directory(mMarker);
+            if (!marked.has_value()) {
+                std::filesystem::remove(core::native_path(mFolder), error);
+                CONJURE_REQUIRE_OK(marked);
+            }
         }
     }
 
