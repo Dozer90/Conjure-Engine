@@ -90,8 +90,6 @@ namespace conjure::editor::ui {
         constexpr f32 FILTER_LEAST_WIDTH = 100.0f;
         constexpr f32 IMPORT_FIELD_LEAST_WIDTH = 100.0f;
 
-        // How many of the scenes and prefabs that use a missing asset its question names.
-        constexpr usize MISSING_USERS_SHOWN = 8;
 
         // The status of an asset whose import the start put off, until its turn.
         constexpr std::string_view WAITING_TITLE = "Waiting to import";
@@ -272,18 +270,31 @@ namespace conjure::editor::ui {
             return "This folder is read-only.";
         }
 
-        void folder_names(std::string_view heading, core::json::value paths) {
+        void reference_list(kit::modal_dialog &dialog, std::string_view key, std::span<const std::string> names) {
+            if (names.size() > 5) {
+                const auto unit = key == "script_paths" ? "Paths" : "Files";
+                dialog.files(key, names, std::format("{} {}", names.size(), unit));
+                return;
+            }
+            for (const auto &name : names) {
+                kit::label({.text = name, .role = kit::type_role::MONO});
+                (void) kit::tooltip(name);
+            }
+        }
+
+        void folder_names(kit::modal_dialog &dialog, std::string_view heading, core::json::value paths) {
             if (paths.size() == 0) {
                 return;
             }
-            kit::label({.text = heading});
-            const usize named = std::min(paths.size(), MISSING_USERS_SHOWN);
-            for (usize index = 0; index < named; ++index) {
-                kit::label({.text = paths[index].as_string(), .role = kit::type_role::MONO});
+            if (!heading.empty()) {
+                kit::label({.text = heading});
             }
-            if (paths.size() > named) {
-                support::hint_line(std::format("and {} more", paths.size() - named));
+            std::vector<std::string> names = {};
+            names.reserve(paths.size());
+            for (const auto path : paths) {
+                names.emplace_back(path.as_string());
             }
+            reference_list(dialog, heading.empty() ? "script_paths" : heading, names);
         }
 
         /// <summary>
@@ -777,9 +788,7 @@ namespace conjure::editor::ui {
                 kit::modal_dialog dialog(DIALOG);
                 if (dialog.open()) {
                     dialog.headline("Move These Assets?", "Paths built at runtime may need manual changes.");
-                    for (const auto message : preview.root()["scripts"]) {
-                        kit::label({.text = message.as_string(), .role = kit::type_role::MONO});
-                    }
+                    folder_names(dialog, {}, preview.root()["scripts"]);
                     const bool updates = preview.root()["scriptPaths"].as_u64() > 0;
                     const auto choice = dialog.buttons({
                       .confirm = updates ? "Move and Update Paths" : "Move Anyway",
@@ -2279,15 +2288,15 @@ namespace conjure::editor::ui {
               "Only the link is removed. Its target stays." : "Links go with the folder. Their targets stay.");
         }
         if (used != 0) {
-            folder_names("Files in use", preview["used"]);
-            folder_names("Used by", preview["references"]);
+            folder_names(dialog, "Files in use", preview["used"]);
+            folder_names(dialog, "Used by", preview["references"]);
         }
         if (preview["startupScene"].as_bool()) {
             support::problem_line("The project will lose its startup scene.");
         }
         if (preview["missingScripts"].size() != 0) {
             support::problem_line("Objects using these scripts will show Missing Script.");
-            folder_names("Scripts", preview["missingScripts"]);
+            folder_names(dialog, "Scripts", preview["missingScripts"]);
         }
         if (permanent) {
             support::problem_line(preview["reason"].as_string());
@@ -2408,12 +2417,9 @@ namespace conjure::editor::ui {
         if (mPendingMissing->taken) {
             support::hint_line("Another asset now has its name.");
         }
-        const usize named = std::min(mPendingMissing->users.size(), MISSING_USERS_SHOWN);
-        for (usize index = 0; index < named; ++index) {
-            kit::label({.text = mPendingMissing->users[index], .role = kit::type_role::MONO});
-        }
-        if (count > named) {
-            support::hint_line(std::format("and {} more", count - named));
+        reference_list(dialog, "missing_users", mPendingMissing->users);
+        if (count > mPendingMissing->users.size()) {
+            support::hint_line(std::format("and {} more", count - mPendingMissing->users.size()));
         }
         if (!mPendingMissing->taken) {
             support::hint_line("If you put the file back, they find it only while the asset is still listed.");

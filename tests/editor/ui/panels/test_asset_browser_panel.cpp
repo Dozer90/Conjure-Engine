@@ -2531,6 +2531,61 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
     }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("asset_browser_panel - Script Paths starts on Move Anyway and Escape leaves both files intact") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const auto assets = editor.project_directory() / "assets";
+        (void) editor_test::write_tiny_png(assets / "old.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "old.png"}}));
+        std::string script = "class Loader { void Load() {\n";
+        for (int i = 0; i < 7; ++i) {
+            script += "AssetRef<Texture>.Find(\"old.png\");\n";
+        }
+        script += "} }\n";
+        std::ofstream(assets / "Loader.cs", std::ios::binary) << script;
+        (void) editor.ok("asset.import", core::json::object({{"source", "Loader.cs"}}));
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        auto &io = ImGui::GetIO();
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        const auto press = [&](ImGuiKey key) {
+            io.AddKeyEvent(key, true);
+            draw_frame(scope, panel, editor);
+            io.AddKeyEvent(key, false);
+            frames(scope, panel, editor, 5);
+        };
+        frames(scope, panel, editor, 3);
+        click_asset_menu(editor, panel, scope, row_of(editor, panel, scope, "old.png"), "move_rename");
+        frames(scope, panel, editor, 3);
+        REQUIRE(record().find("asset_stem") != nullptr);
+        io.AddKeyEvent(ImGuiMod_Ctrl, true);
+        press(ImGuiKey_A);
+        io.AddKeyEvent(ImGuiMod_Ctrl, false);
+        draw_frame(scope, panel, editor);
+        io.AddInputCharactersUTF8("new");
+        frames(scope, panel, editor, 2);
+        press(ImGuiKey_Enter);
+        const auto &title = CONJURE_REQUIRE_NOT_NULL(record().find("move_script_paths"));
+        CHECK(record().text_of(title) == "Move These Assets?");
+        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("script_paths"))) == "Show the 7 Paths");
+        const auto &move = CONJURE_REQUIRE_NOT_NULL(record().find("confirm"));
+        CHECK(record().text_of(move) == "Move Anyway");
+        CHECK(ImGui::GetCurrentContext()->NavId == move.id);
+        bool moved = false;
+        SUBCASE("Enter accepts") {
+            press(ImGuiKey_Enter);
+            moved = true;
+        }
+        SUBCASE("Escape cancels") {
+            press(ImGuiKey_Escape);
+        }
+        CHECK(record().find("move_script_paths") == nullptr);
+        CHECK(std::filesystem::exists(assets / "old.png") == !moved);
+        CHECK(std::filesystem::exists(assets / "new.png") == moved);
+        CHECK(editor_test::read_text_file(assets / "Loader.cs") == script);
+    }
+
     TEST_CASE("regression - #424 a script dropped alone is imported, and Undo takes it away") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");
@@ -5811,7 +5866,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK_FALSE(editor.context().has_scene());
     }
 
-    TEST_CASE("asset_browser_panel - the question names eight users and counts the others") {
+    TEST_CASE("asset_browser_panel - all ten users are reachable in the missing asset question") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path file = editor.project_directory() / "assets" / "used.png";
         (void) editor_test::write_tiny_png(file);
@@ -5839,12 +5894,36 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         frames(scope, panel, editor, 2);
         REQUIRE(panel.has_pending_missing_delete());
         CHECK(label_holds("It is referenced by 10 files:"));
+        const auto &show = CONJURE_REQUIRE_NOT_NULL(record().find("missing_users"));
+        CHECK(record().text_of(show) == "Show the 10 Files");
+        CHECK_FALSE(label_holds("and 2 more"));
+        ImGui::ActivateItemByID(show.id);
+        frames(scope, panel, editor, 4);
+        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("missing_users"))) == "Hide the 10 Files");
+        std::array<bool, SCENES> seen = {};
+        for (int page = 0; page < 5; ++page) {
+            bool pointed = false;
+            for (const auto &row : items_of(kit::widget_kind::TREE_ROW)) {
+                if (!row.has(kit::item_state_flags::VISIBLE)) {
+                    continue;
+                }
+                for (usize index = 0; index < SCENES; ++index) {
+                    if (record().text_of(row) == std::format("assets://scenes/user{}.scene.json", index)) {
+                        seen[index] = true;
+                        scope.set_mouse(row.bounds.centre(), false);
+                        pointed = true;
+                    }
+                }
+            }
+            REQUIRE(pointed);
+            frames(scope, panel, editor, 2);
+            ImGui::GetIO().AddMouseWheelEvent(0.0f, -1.0f);
+            frames(scope, panel, editor, 3);
+        }
         for (usize index = 0; index < SCENES; ++index) {
             CAPTURE(index);
-            // Only the dialog draws labels with whole asset paths.
-            CHECK(label_holds(std::format("assets://scenes/user{}.scene.json", index)) == (index < 8));
+            CHECK(seen[index]);
         }
-        CHECK(label_holds("and 2 more"));
 
         // The project goes away with the question up: it goes too, and nothing is sent to the next one.
         const std::filesystem::path other = editor.project_directory() / "second";
