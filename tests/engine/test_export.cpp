@@ -48,6 +48,7 @@
 #include "conjure/ui/handles.h"
 #include "conjure/ui/ui_runtime.h"
 #include "engine/export_commands.h"
+#include "engine/export_startup.h"
 #include "text/freetype/freetype_component.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
@@ -780,6 +781,86 @@ namespace {
 }
 
 TEST_SUITE("engine/export") {
+
+    TEST_CASE("startup_check - only advancing load or frame milestones renew the 30 second deadline") {
+        startup_watch watch = {};
+        export_startup_check result = {};
+        const auto loading = core::json::object({{"progress", 2}, {"frames", 0}});
+        const auto frame = core::json::object({{"progress", 5}, {"frames", 1}});
+        CHECK_FALSE(watch.expired(29.9));
+        CHECK(watch.expired(30.0));
+        watch.observe(loading.root(), 20.0, result);
+        CHECK_FALSE(watch.expired(49.9));
+        watch.observe(frame.root(), 45.0, result);
+        CHECK(result.frames == 1);
+        CHECK_FALSE(watch.expired(74.9));
+        watch.observe(frame.root(), 74.0, result);
+        watch.observe(loading.root(), 74.0, result);
+        CHECK(watch.expired(75.0));
+        CHECK(result.frames == 1);
+    }
+
+    TEST_CASE("startup_check - exit zero still needs a final report for this scene and script setting") {
+        startup_watch watch = {};
+        export_startup_check result = {};
+        const auto receipt = [](int frames, bool complete) {
+            return core::json::object({
+              {"progress", 64}, {"frames", frames}, {"scene", "loaded"}, {"scripts", "started"}, {"complete", complete}
+            });
+        };
+        CHECK_FALSE(watch.confirms({}, true, true));
+        CHECK_FALSE(watch.confirms(receipt(59, true).root(), true, true));
+        CHECK_FALSE(watch.confirms(receipt(60, false).root(), true, true));
+        const auto finished = receipt(60, true);
+        watch.observe(finished.root(), 1.0, result);
+        CHECK(watch.confirms(finished.root(), true, true));
+        CHECK_FALSE(watch.confirms(finished.root(), false, true));
+        CHECK_FALSE(watch.confirms(finished.root(), true, false));
+        CHECK(result.scene == "loaded");
+        CHECK(result.scripts == "started");
+    }
+
+    TEST_CASE("startup_check - logs and Conjure saves use only the disposable child profile") {
+        const auto projectDir = absolute_path("A Game");
+        const auto scratch = absolute_path("scratch");
+        startup_game game = {};
+        game.project = projectDir;
+        game.program = projectDir / "Named Player";
+        game.scripting = true;
+        const auto launch = startup_command(game, scratch);
+        CHECK(launch.superviseTree);
+        CHECK(launch.workingDirectory == scratch);
+        CHECK(launch.executable == game.program.generic_string());
+        const std::vector<std::string> arguments = {
+          "--project", projectDir.generic_string(), "--headless", "--audio", "null", "--frames", "60",
+          "--log-level", "info", "--log-file", (scratch / "game.log").generic_string(),
+          "--startup-report", (scratch / "startup.json").generic_string(), "--scripting"
+        };
+        CHECK(launch.arguments == arguments);
+        for (const std::string_view key : {"APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "HOME"}) {
+            const auto found = std::find_if(launch.environment.begin(), launch.environment.end(), [key](const auto &v) {
+                return v.first == key;
+            });
+            REQUIRE(found != launch.environment.end());
+            CHECK(found->second == scratch.generic_string());
+        }
+    }
+
+    TEST_CASE("startup_check - a change in staging between the launch and the swap fails the check") {
+        temp_directory directory("startup_changed");
+        CONJURE_REQUIRE_OK(directory.write_text("new/project.json", "{}"));
+        startup_files before = {};
+        const auto stage = directory.path() / "new";
+        CONJURE_REQUIRE_OK(before.record(stage));
+        CONJURE_REQUIRE_OK(before.verify(stage));
+        SUBCASE("changed project") {
+            CONJURE_REQUIRE_OK(directory.write_text("new/project.json", "replaced"));
+        }
+        SUBCASE("file added by a script") {
+            CONJURE_REQUIRE_OK(directory.write_text("new/saves/data", "x"));
+        }
+        CHECK_FALSE(before.verify(stage).has_value());
+    }
 
     TEST_CASE("export_pipeline - refuses without a project and without an output directory") {
         application app(engine_test::make_desc(engine_test::inline_config()));

@@ -1,0 +1,74 @@
+#pragma once
+
+#include "conjure/engine/export.h"
+
+#include "conjure/core/jobs/dedicated_thread.h"
+#include "conjure/core/json/value.h"
+#include "conjure/core/process.h"
+#include "conjure/core/vfs/native_file_system.h"
+
+#include <atomic>
+#include <filesystem>
+#include <map>
+#include <optional>
+#include <stop_token>
+#include <string>
+
+namespace conjure::engine {
+
+    // A fresh report file belongs to this one attempt. Only new milestones buy time.
+    struct startup_watch {
+        u64 progress = 0;
+        f64 last = 0.0;
+
+        void observe(core::json::value update, f64 seconds, export_startup_check &check);
+        [[nodiscard]] bool expired(f64 seconds) const noexcept;
+        [[nodiscard]] bool confirms(core::json::value report, bool scene, bool scripts) const;
+    };
+
+    // The last pre-swap check includes added files, empty directories, and replacements.
+    struct startup_files {
+        std::map<std::filesystem::path, std::optional<core::vfs::native_file_identity>> entries = {};
+
+        [[nodiscard]] core::status record(const std::filesystem::path &stage);
+        [[nodiscard]] core::status verify(const std::filesystem::path &stage) const;
+    };
+
+    struct startup_game {
+        std::filesystem::path project = {};
+        std::filesystem::path program = {};
+        std::string identity = {};
+        bool hasScene = false;
+        bool scripting = false;
+    };
+
+    [[nodiscard]] core::process_desc startup_command(
+      const startup_game &game,
+      const std::filesystem::path &scratch
+    );
+
+    // The worker owns every launch input. The exporter reads only the two flags until join().
+    class export_startup {
+        private:
+            std::atomic<bool> mWaiting = false;
+            std::atomic<bool> mDone = false;
+            export_startup_check mResult = {};
+            startup_game mGame = {};
+            startup_files mFiles = {};
+            core::jobs::dedicated_thread mThread;
+
+        public:
+            explicit export_startup(startup_game game);
+            ~export_startup() = default;
+
+        public:
+            [[nodiscard]] bool waiting() const noexcept;
+            [[nodiscard]] bool finished() const noexcept;
+            [[nodiscard]] export_startup_check finish(bool cancel);
+            [[nodiscard]] core::status verify() const;
+
+        private:
+            void run(std::stop_token stop);
+            [[nodiscard]] core::status launch(std::stop_token stop, const std::filesystem::path &scratch);
+    };
+}

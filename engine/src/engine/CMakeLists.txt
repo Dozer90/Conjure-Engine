@@ -70,6 +70,8 @@ set(CONJURE_ENGINE_SOURCES
     export_pipeline.cpp
     export_script_assets.cpp
     export_script_assets.h
+    export_startup.cpp
+    export_startup.h
     fixed_step_clock.cpp
     frame_loop.cpp
     frame_loop.h

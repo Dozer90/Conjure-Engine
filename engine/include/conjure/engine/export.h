@@ -19,8 +19,9 @@
 // The export pipeline (docs/design/06_engine_loop.md 3.6, ARCHITECTURE.md 8, R21): the one owner of
 // `conjure_editor --export <dir>` and the editor's project.export command. export_pipeline::run() is synchronous;
 // begin() and export_run::advance() let a host spread the same work over its frames: a step starts cmake or a dotnet
-// command, and the host looks at it between two frames instead of waiting for it (code sweep F490). All of it runs
-// on the main thread, at a point where no job reads the asset database. Steps, each logged; the first that fails
+// command, and the host looks at it between two frames instead of waiting for it (code sweep F490). The pipeline
+// runs on the main thread, at a point where no job reads the asset database. Only the optional player check runs
+// on its own thread with no access to the engine context. Steps, each logged; the first that fails
 // ends the export with EXPORT_FAILED.
 //
 // <dir>, the folder the user chose, stays as it was until everything else is done. The steps write into
@@ -272,6 +273,21 @@ namespace conjure::engine {
         bool copyRuntime = true;                                // step 5
         bool copyShaders = true;
         f64 processTimeoutSeconds = 1800.0;                     // per spawned tool
+        // Boot the copied game before replacing any files. project.export requests this by default.
+        bool checkStartup = false;
+    };
+
+    /// <summary>
+    /// Evidence from a staged player. A passed check means 60 completed headless updates and a clean exit.
+    /// </summary>
+    struct export_startup_check {
+        std::string status = "disabled";
+        f64 durationMs = 0.0;
+        u32 frames = 0;
+        std::string scene = "pending";
+        std::string scripts = "pending";
+        std::optional<i32> exitCode = {};
+        std::string cause = {};
     };
 
     struct export_report {
@@ -290,6 +306,7 @@ namespace conjure::engine {
         std::vector<std::string> skippedSteps = {};
         std::vector<std::string> copiedFiles = {};              // paths relative to the output directory
         std::string runtimeFile = {};                           // UTF-8 leaf, empty if no runtime was copied
+        export_startup_check startupCheck = {};
         std::vector<std::string> warnings = {};
         // Why an optional piece ships: a default font family a text node uses, an engine font, a runtime component a
         // cooked asset needs. Each is logged at INFO as it is added.
@@ -338,7 +355,7 @@ namespace conjure::engine {
             [[nodiscard]] bool finished() const noexcept;
 
             /// <summary>
-            /// The step the next advance() works on (export_pipeline::STEP_NAMES), "done" once finished.
+            /// The next step, "check_startup" during the optional check in step 6, or "done" once finished.
             /// </summary>
             [[nodiscard]] std::string_view current_step() const noexcept;
 
@@ -368,6 +385,11 @@ namespace conjure::engine {
             /// while it waits for nothing. Valid until the next call of advance() or cancel().
             /// </summary>
             [[nodiscard]] std::string_view waiting_for() const noexcept;
+
+            /// <summary>
+            /// The result of the startup check, available even after take_result() reports an error.
+            /// </summary>
+            [[nodiscard]] const export_startup_check &startup_check() const noexcept;
 
             /// <summary>
             /// Ends the export now: the result is CANCELLED (core) naming the step that was next or under way. A

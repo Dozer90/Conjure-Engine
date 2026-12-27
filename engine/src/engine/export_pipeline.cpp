@@ -4,6 +4,7 @@
 #include "engine/export_font_use.h"
 #include "engine/export_folder.h"
 #include "engine/export_script_assets.h"
+#include "engine/export_startup.h"
 #include "engine/runtime_components.h"
 
 #include "conjure/engine/application.h"
@@ -545,11 +546,15 @@ namespace {
         return std::filesystem::path(std::u8string(leaf.begin(), leaf.end()));
     }
 
-    [[nodiscard]] core::result<void> record_program(const std::filesystem::path &output, const std::string &file) {
+    [[nodiscard]] core::result<std::string> record_program(
+      const std::filesystem::path &output,
+      const std::string &file
+    ) {
         const std::filesystem::path leaf = std::u8string(file.begin(), file.end());
         CONJURE_TRY_ASSIGN(const auto identity, core::runtime_loading::file_identity(output / leaf));
         const auto receipt = core::json::object({{"file", file}, {"identity", identity}});
-        return receipt.write_file(output / PROGRAM_RECEIPT, true);
+        CONJURE_TRY(receipt.write_file(output / PROGRAM_RECEIPT, true));
+        return identity;
     }
 
     /// <summary>
@@ -2425,6 +2430,7 @@ struct export_run::state {
         MODULES,            // step 4
         RUNTIME,            // step 5
         PROJECT,            // step 6: writes project.json
+        CHECK_STARTUP,      // step 6: may run the staged player before replacing anything
         MOVE,               // step 6: brings the finished export into the chosen folder
         DONE
     };
@@ -2474,6 +2480,8 @@ struct export_run::state {
     std::vector<core::runtime_component_listing> shippedComponents = {};
     phase current = phase::BUILD_MODULE;
     std::optional<tool_run> tool = {};                      // the tool 'current' started and waits for
+    std::string programIdentity = {};
+    std::optional<export_startup> startup = {};
     std::optional<core::error> endedBy = {};                // what ended the run before its last step
     bool resultTaken = false;
 
@@ -2600,11 +2608,18 @@ bool export_run::finished() const noexcept {
 }
 
 std::string_view export_run::current_step() const noexcept {
+    if (mState->current == state::phase::CHECK_STARTUP) {
+        return "check_startup";
+    }
     return finished() ? std::string_view("done") : export_pipeline::STEP_NAMES[mState->step_index()];
 }
 
 std::string_view export_run::waiting_for() const noexcept {
     return mState->waitingFor;
+}
+
+const export_startup_check &export_run::startup_check() const noexcept {
+    return mState->report.startupCheck;
 }
 
 void export_run::advance(export_wait wait) {
@@ -2902,6 +2917,7 @@ usize export_run::state::step_index() const noexcept {
             return 4;
         }
         case phase::PROJECT:
+        case phase::CHECK_STARTUP:
         case phase::MOVE: {
             return 5;
         }
@@ -3459,6 +3475,7 @@ core::result<void> export_run::state::copy_runtime() {
             if (!recorded.has_value()) {
                 return export_error(step, recorded.get_error());
             }
+            programIdentity = *recorded;
             copied.emplace_back(PROGRAM_RECEIPT);
             CONJURE_TRY(copy_into(step, source / sharedName, output / sharedName, copied, output));
             const std::string nethostName(NETHOST_FILE_NAME);
@@ -3621,6 +3638,21 @@ core::result<void> export_run::state::write_project() {
     }
     report.copiedFiles.emplace_back(PROJECT_FILE_NAME);
     current = phase::MOVE;
+    if (settings.checkStartup && !report.runtimeFile.empty()) {
+        current = phase::CHECK_STARTUP;
+        startup.emplace(startup_game{
+          output,
+          output / program_name(shipped),
+          programIdentity,
+          !shipped.description().startupScene.empty(),
+          shipped.description().scripting.enabled
+        });
+        if (progress) {
+            progress("check_startup", 0.95f);
+        }
+    } else if (settings.checkStartup) {
+        report.startupCheck.status = "noPlayer";
+    }
     return core::result<void>::success();
 }
 
@@ -3675,6 +3707,15 @@ core::result<void> export_run::state::move_into_place(export_wait wait) {
         return core::result<void>::success();
     }
     waitingFor.clear();
+    if (startup) {
+        // Revalidate even when a file in the previous export held up the swap for several frames.
+        const auto verified = startup->verify();
+        if (!verified.has_value()) {
+            report.startupCheck.status = "failed";
+            report.startupCheck.cause = verified.get_error().message();
+            return export_error("check_startup", verified.get_error());
+        }
+    }
     const core::result<void> moved = work->move_into_place(move, report.warnings);
     if (!moved.has_value()) {
         return export_error(step, std::format("moving the export into place: {}", moved.get_error().message()));
@@ -3753,6 +3794,24 @@ void export_run::state::advance(export_wait wait) {
             }
             case phase::PROJECT: {
                 worked = write_project();
+                if (current == phase::CHECK_STARTUP && wait == export_wait::POLL) {
+                    return;
+                }
+                break;
+            }
+            case phase::CHECK_STARTUP: {
+                if (wait == export_wait::POLL && !startup->finished()) {
+                    waitingFor = startup->waiting()
+                      ? std::format("Waiting for {}. A security scan may be in progress.", report.runtimeFile)
+                      : std::string();
+                    return;
+                }
+                waitingFor.clear();
+                report.startupCheck = startup->finish(false);
+                if (report.startupCheck.status != "passed") {
+                    worked = export_error("check_startup", report.startupCheck.cause);
+                }
+                current = phase::MOVE;
                 break;
             }
             case phase::MOVE: {
@@ -3776,6 +3835,10 @@ void export_run::state::fail(core::error error) {
     // and for whatever holds its output; other processes it started are told to end and not waited for, so the
     // directory may still be in use, and then it stays with a warning (managed_export_staging).
     tool.reset();
+    if (current == phase::CHECK_STARTUP) {
+        report.startupCheck = startup->finish(true);
+    }
+    startup.reset();
     staging.reset();
     // The chosen folder is as it was before the export: what the steps wrote goes, and so do the folders begin() made.
     work.reset();

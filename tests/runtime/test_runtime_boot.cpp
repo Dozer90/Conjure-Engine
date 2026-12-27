@@ -278,6 +278,75 @@ TEST_SUITE("runtime/runtime_boot") {
     }
 #endif
 
+    TEST_CASE("export_pipeline - checks the named game before publishing or cancelling the staged export") {
+        log_capture logs = {};
+        temp_directory directory("runtime_staged_check");
+        const test_game game = {};
+        const auto source = directory.path() / "source";
+        const auto output = directory.path() / "out";
+        write_tiny_project(source, game.name());
+        auto loaded = project::load(source);
+        CONJURE_REQUIRE_OK(loaded);
+        loaded->description().scripting.enabled = false;
+        bool cancel = false;
+        bool scene = true;
+        SUBCASE("scene loaded") {}
+        SUBCASE("no startup scene configured") {
+            scene = false;
+            loaded->description().startupScene.clear();
+        }
+        SUBCASE("cancel after starting the check") {
+            cancel = true;
+        }
+        application_desc desc = {};
+        desc.config = engine_config::headless_defaults();
+        desc.config.jobs.workerCount = 0;
+        desc.config.modules.enginePlugins = false;
+        desc.config.projectPath = loaded->root_directory();
+        loaded->apply_to(desc.config);
+        desc.project = std::move(loaded).value();
+        application app(std::move(desc));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_settings settings = {};
+        settings.outputDirectory = output;
+        settings.buildNativeModule = false;
+        settings.publishManaged = false;
+        settings.copyShaders = false;
+        settings.checkStartup = true;
+        settings.alwaysInclude = {"assets://data/notes.bytes"};
+        settings.distributionDirectory = runtime_bin_dir();
+        export_pipeline pipeline(app.context());
+        auto run = pipeline.begin(settings, {});
+        CONJURE_REQUIRE_OK(run);
+        while (!(*run)->finished() && (*run)->current_step() != "check_startup") {
+            (*run)->advance(export_wait::POLL);
+        }
+        REQUIRE((*run)->current_step() == "check_startup");
+        CHECK_FALSE(std::filesystem::exists(output / "project.json"));
+        if (cancel) {
+            (*run)->cancel();
+            CONJURE_CHECK_ERROR((*run)->take_result(), core::error_code::CANCELLED);
+            CHECK((*run)->startup_check().status == "cancelled");
+            CHECK_FALSE(std::filesystem::exists(output / "project.json"));
+        } else {
+            (*run)->advance(export_wait::BLOCK);
+            const auto result = (*run)->take_result();
+            CONJURE_REQUIRE_OK(result);
+            const auto &check = result->startupCheck;
+            CHECK(check.status == "passed");
+            CHECK(check.frames == 60);
+            CHECK(check.scene == (scene ? "loaded" : "none"));
+            CHECK(check.scripts == "disabled");
+            CHECK(check.exitCode == 0);
+            CHECK(std::filesystem::is_regular_file(output / game_program(game.name())));
+            CHECK_FALSE(std::filesystem::exists(output / "startup.json"));
+            CHECK_FALSE(std::filesystem::exists(output / "game.log"));
+            CHECK_FALSE(std::filesystem::exists(output / "conjure_runtime.log"));
+        }
+        CHECK_FALSE(std::filesystem::exists(output / ".conjure_export"));
+        app.shutdown();
+    }
+
     TEST_CASE("conjure_runtime - the startup report records the scene and completed frames in a fresh file") {
         log_capture logs = {};
         temp_directory directory("runtime_startup_report");
