@@ -8,6 +8,7 @@
 #include "kit/support/kit_test_support.h"
 #include "kit/text/bundled_font_support.h"
 
+#include "editor/kit/colour_forms.h"
 #include "editor/kit/edit_session.h"
 #include "editor/kit/typography.h"
 
@@ -4591,6 +4592,191 @@ TEST_SUITE("editor/kit/fields") {
         const auto &tight = draw(width + 7.0f);
         CHECK(kit_test::count_vertices(tight, ink) == vertices);
         CHECK(kit_test::vertex_bounds(tight, ink).min.x == left - 3.0f);
+    }
+
+    TEST_CASE("colour_field - all five clipboard forms round trip RGB and RGBA without writing hidden alpha") {
+        constexpr std::array<f32, 4> GREEN = {0.0f, 1.0f, 0.0f, 1.0f};
+        struct spelling {
+            std::string_view form;
+            std::string_view rgb;
+            std::string_view rgba;
+        };
+        constexpr std::array<spelling, 5> FORMS = {{
+          {"rgba", "rgba(0, 1, 0)", "rgba(0, 1, 0, 1)"},
+          {"rgba255", "rgba255(0, 255, 0)", "rgba255(0, 255, 0, 255)"},
+          {"hsva", "hsva(120, 100, 100)", "hsva(120, 100, 100, 100)"},
+          {"hex", "#00ff00", "#00ff00ff"},
+          {"integer", "65280", "16711935"},
+        }};
+        for (const auto &item : FORMS) {
+            CAPTURE(item.form);
+            const auto rgb = std::span(GREEN).first(3);
+            CHECK(kit::detail::colour_text(rgb, false, item.form) == item.rgb);
+            CHECK(kit::detail::colour_text(GREEN, false, item.form) == item.rgba);
+            std::array<f32, 4> tint = {1.0f, 0.0f, 1.0f, 0.73129f};
+            REQUIRE(kit::detail::read_colour(item.rgb, std::span(tint).first(3), false));
+            CHECK(std::ranges::equal(std::span(tint).first(3), rgb));
+            CHECK(tint[3] == 0.73129f);
+            tint.fill(0.0f);
+            REQUIRE(kit::detail::read_colour(item.rgba, tint, false));
+            CHECK(tint == GREEN);
+        }
+        std::array<f32, 4> tint = {};
+        REQUIRE(kit::detail::read_colour(" [0.25,0.5,0.75,0.12345] ", tint, false));
+        CHECK(tint[3] == 0.12345f);
+        REQUIRE(kit::detail::read_colour("#123456", tint, false));
+        CHECK(tint[3] == 0.12345f);
+        REQUIRE(kit::detail::read_colour("rgba(1,0,0,1)", std::span(tint).first(3), false));
+        CHECK(tint[3] == 0.12345f);
+    }
+
+    TEST_CASE("colour_field - a malformed or overflowing paste is atomic even in the last channel") {
+        constexpr std::array<f32, 4> ORIGINAL = {0.21f, 0.38f, 0.67f, 0.93f};
+        auto tint = ORIGINAL;
+        for (const std::string_view bad : {
+               "", "  ", "#12", "#1122334z", "4294967296", "-1", "1.2", "42x", "rgb(0,0,1)", "rgba(1,1)",
+               "[1,1,1,1,1]", "[1,1,null]", "rgba(1,0,0,1e400)", "rgba(0,1,0,-1)", "rgba255(0,0,0.5)",
+               "hsva(361,50,80)", "hsva(60,101,80)", "hsva(60,50,-1)", "hsva(60,50,80,101)",
+               "rgba(0,0,1e39)", "hsva(0,50,1e41)"
+             }) {
+            CAPTURE(bad);
+            CHECK_FALSE(kit::detail::read_colour(bad, tint, true));
+            CHECK(tint == ORIGINAL);
+        }
+        const auto rgb = std::span(tint).first(3);
+        CHECK_FALSE(kit::detail::read_colour("16777216", rgb, false));
+        CHECK_FALSE(kit::detail::read_colour("rgba255(0,0,256)", rgb, false));
+        CHECK_FALSE(kit::detail::read_colour("rgba(0,-1,0)", rgb, false));
+        CHECK(tint == ORIGINAL);
+        REQUIRE(kit::detail::read_colour("16777215", rgb, false));
+        CHECK(tint[3] == ORIGINAL[3]);
+        REQUIRE(kit::detail::read_colour("4294967295", tint, false));
+        CHECK(std::ranges::all_of(tint, [](f32 value) { return value == 1.0f; }));
+    }
+
+    TEST_CASE("colour_field - only glow accepts V above 100 percent and packed copies use its visible hue") {
+        std::array<f32, 4> tint = {};
+        constexpr std::string_view GLOW = "hsva(30, 100, 200, 50)";
+        CHECK_FALSE(kit::detail::read_colour(GLOW, tint, false));
+        CHECK(tint[0] == 0.0f);
+        REQUIRE(kit::detail::read_colour(GLOW, tint, true));
+        constexpr std::array<f32, 4> EXPECTED = {2.0f, 1.0f, 0.0f, 0.5f};
+        CHECK(tint == EXPECTED);
+        CHECK(kit::detail::colour_text(tint, true, "hsva") == GLOW);
+        CHECK(kit::detail::colour_text(tint, true, "rgba255") == "rgba255(510, 255, 0, 128)");
+        CHECK(kit::detail::colour_text(tint, true, "hex") == "#ff800080");
+        CHECK(kit::detail::colour_text(tint, true, "integer") == std::to_string(0xff800080u));
+        CHECK_FALSE(kit::detail::read_colour("hsva(30,100,200,101)", tint, true));
+        CHECK(tint == EXPECTED);
+    }
+
+    TEST_CASE("colour_field - grey keeps its hue and black also keeps saturation across HSVA edits") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        std::array<f32, 4> tint = {0.5f, 0.5f, 0.5f, 0.7321f};
+        colour_field_props props = {.alpha = false};
+        const rect area = rect::at({20.0f, 60.0f}, {380.0f, 22.0f});
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                (void) kit::detail::colour_row("tint", tint, props, area, "hsva");
+            });
+        };
+        draw();
+        enter_text(recorded(frame, "##x").id, "240", draw);
+        CHECK(frame.kit().record().text_of(recorded(frame, "##x")) == "240 \xC2\xB0");
+        CHECK(tint[0] == tint[2]);
+        enter_text(recorded(frame, "##y").id, "100", draw);
+        CHECK(tint[0] == 0.0f);
+        CHECK(tint[2] == 0.5f);
+        enter_text(recorded(frame, "##z").id, "0", draw);
+        CHECK(tint[2] == 0.0f);
+        draw();
+        CHECK(frame.kit().record().text_of(recorded(frame, "##y")) == "100 %");
+        enter_text(recorded(frame, "##z").id, "200", draw);
+        CHECK(tint[2] == 1.0f);
+        props.hdr = true;
+        draw();
+        enter_text(recorded(frame, "##z").id, "200", draw);
+        CHECK(tint[0] == 0.0f);
+        CHECK(tint[1] == 0.0f);
+        CHECK(tint[2] == 2.0f);
+        CHECK(tint[3] == 0.7321f);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("colour_field - alternate views leave full precision alone until edited and Escape restores it") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        constexpr std::array<f32, 4> ORIGINAL = {0.12345f, 0.21678f, 0.87654f, 0.65432f};
+        auto tint = ORIGINAL;
+        std::string_view form = {};
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                const rect area = rect::at({20.0f, 60.0f}, {380.0f, 22.0f});
+                (void) kit::detail::colour_row("tint", tint, {.alpha = false}, area, form);
+            });
+        };
+        for (const std::string_view chosen : {"rgba", "hex", "hsva", "integer", "rgba255"}) {
+            form = chosen;
+            draw();
+            CHECK(tint == ORIGINAL);
+            CHECK(frame.kit().record().find("##w") == nullptr);
+        }
+        const math::vec2 from = recorded(frame, "##x").bounds.centre();
+        const math::vec2 to = from + math::vec2(24.0f, 0.0f);
+        press(frame, from, draw);
+        frame.set_mouse(to, true);
+        draw();
+        REQUIRE(tint[0] > ORIGINAL[0]);
+        CHECK(tint[1] == ORIGINAL[1]);
+        CHECK(tint[3] == ORIGINAL[3]);
+        tap(ImGuiKey_Escape, draw);
+        release(frame, to, draw);
+        CHECK(tint == ORIGINAL);
+        enter_text(recorded(frame, "##y").id, "102", draw);
+        CHECK(tint[1] == 102.0f / 255.0f);
+        CHECK(tint[0] == ORIGINAL[0]);
+        CHECK(tint[2] == ORIGINAL[2]);
+        CHECK(tint[3] == ORIGINAL[3]);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("colour_field - typed Hex and Integer refuse overflow or a stale commit and keep hidden alpha") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        std::array<f32, 4> tint = {0.1f, 0.2f, 0.3f, 0.65432f};
+        std::string_view form = "hex";
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                const rect area = rect::at({20.0f, 60.0f}, {380.0f, 22.0f});
+                (void) kit::detail::colour_row("tint", tint, {.alpha = false}, area, form);
+            });
+        };
+        draw();
+        enter_text(recorded(frame, "##tint").id, "#00ff00", draw);
+        constexpr std::array<f32, 4> GREEN = {0.0f, 1.0f, 0.0f, 0.65432f};
+        CHECK(tint == GREEN);
+        enter_text(recorded(frame, "##tint").id, "#00ff0g", draw);
+        CHECK(tint == GREEN);
+        form = "integer";
+        draw();
+        enter_text(recorded(frame, "##tint").id, "16777216", draw);
+        CHECK(tint == GREEN);
+        enter_text(recorded(frame, "##tint").id, "255", draw);
+        CHECK(tint[1] == 0.0f);
+        CHECK(tint[2] == 1.0f);
+        enter_on(recorded(frame, "##tint").id);
+        draw();
+        draw();
+        kit_test::type_text("0");
+        draw();
+        tint = GREEN;
+        tap(ImGuiKey_Enter, draw);
+        CHECK(tint == GREEN);
+        frame.kit().set_metrics(nullptr);
     }
 
     TEST_CASE("colour_field - the row rounds for display, edits the full value, and keeps a hidden alpha") {
