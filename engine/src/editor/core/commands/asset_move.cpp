@@ -461,6 +461,22 @@ namespace conjure::editor::moving {
         return std::string(result);
     }
 
+    core::result<void> prepare_resolution(
+      editor_context &context, changes &plan, const core::json::value &moves
+    ) {
+        plan.updateScripts = true;
+        CONJURE_TRY_ASSIGN(const auto roots, selection(context, plan.root, moves));
+        for (usize index = 0; index < roots.size(); ++index) {
+            const auto &row = roots[index];
+            CONJURE_TRY(collect(plan, row.from, row.to, index, row.folder));
+        }
+        CONJURE_TRY(check_records(context, plan, roots, nullptr, false));
+        if (plan.warnings.size() != plan.scriptPaths) {
+            return invalid_args("Conjure cannot update every script path safely. Keep this file.");
+        }
+        return core::status::success();
+    }
+
     core::result<command_outcome> move_assets(command_invocation &invocation, const history *previous) {
         auto &context = invocation.context;
         support::tell_history(invocation, true);

@@ -199,7 +199,7 @@ namespace conjure::editor::resolving {
                   std::string(context.scene_path())};
                 for (const auto entity : entities) {
                     here.entity = scene.guid_of(entity).value_or(core::uuid::null()).to_string();
-                    if (unresolved.is_valid()) {
+                    if (unresolved.is_valid() && scene.world().has_raw(entity, unresolved)) {
                         const auto *unknown = static_cast<const ecs::unresolved_components *>(
                           scene.world().get_raw(entity, unresolved)
                         );

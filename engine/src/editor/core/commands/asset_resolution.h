@@ -1,0 +1,81 @@
+#pragma once
+
+#include "editor/core/commands/asset_move.h"
+#include "editor/core/commands/asset_usage.h"
+
+#include "conjure/assets/asset_database.h"
+
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace conjure::editor::resolving {
+
+    struct choice {
+        std::string action = "";
+        std::string to = "";
+        std::string destination = "";
+    };
+
+    struct plan {
+        std::string folder = "";
+        inventory items = {};
+        std::map<std::string, choice> choices = {};
+        std::set<std::string> retained = {};
+        std::set<std::string> removed = {};
+        moving::changes moves = {};
+        bool ready = false;
+    };
+
+    struct component_change {
+        core::uuid entity = {};
+        std::string type = "";
+        std::string before = "";
+        std::string after = "";
+    };
+
+    struct parking {
+        std::string name = "";
+        bool folder = false;
+    };
+
+    struct history {
+        moving::location root = {};
+        std::vector<moving::replacement> documents = {};
+        std::vector<component_change> live = {};
+        std::vector<std::pair<std::string, std::string>> relocations = {};
+        std::vector<parking> parked = {};
+        std::vector<assets::asset_database::folder_records> records = {};
+        std::vector<assets::asset_id> ids = {};
+        std::set<std::string> names = {};
+        std::map<std::string, std::string> contents = {};
+        std::shared_ptr<undo_payload> slot = {};
+        std::string folder = "";
+        std::string scene = "";
+        u64 uses = 0;
+        u64 bytes = 0;
+        bool dirty = false;
+
+        [[nodiscard]] usize memory() const noexcept;
+    };
+
+    [[nodiscard]] core::result<void> collect_edits(editor_context &context, plan &work, history &saved);
+    [[nodiscard]] core::result<void> apply_live(editor_context &context, const history &saved, bool undo);
+    [[nodiscard]] core::result<void> exchange(
+      command_invocation &invocation, const history &saved, bool undo, bool first
+    );
+    [[nodiscard]] core::result<command_outcome> execute(
+      command_invocation &invocation, command_outcome outcome, plan &work
+    );
+    [[nodiscard]] core::result<command_outcome> replay(command_invocation &invocation, const history &saved);
+
+    [[nodiscard]] core::result<plan> preview(
+      command_invocation &invocation, command_outcome &outcome, inventory items,
+      std::string_view folder, std::string_view listing
+    );
+
+    void keep_resolution(command_inverse &inverse, std::shared_ptr<history> saved);
+
+}   // namespace conjure::editor::resolving

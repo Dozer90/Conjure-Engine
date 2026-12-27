@@ -9,7 +9,7 @@
 #include "editor/core/commands/asset_duplicate.h"
 #include "editor/core/commands/asset_move.h"
 #include "editor/core/commands/asset_undo_files.h"
-#include "editor/core/commands/asset_usage.h"
+#include "editor/core/commands/asset_resolution.h"
 #include "editor/core/import_facts.h"
 #include "editor/core/import_help.h"
 #include "editor/core/script_source.h"
@@ -3291,6 +3291,17 @@ namespace conjure::editor::support {
                     }
                 }
             }
+            if (!invocation.takingBack &&
+                (invocation.args.contains("resolutions") || invocation.args["dryRun"].as_bool())) {
+                command_outcome result = {};
+                CONJURE_TRY(resolving::preview(
+                  invocation, result, resolving::inspect(context, removedIds), {}, {}
+                ));
+                if (invocation.args["dryRun"].as_bool()) {
+                    return result;
+                }
+                return invalid_args("Choose what to do with the references first.");
+            }
             if (!invocation.takingBack && !missing.empty() && !invocation.args.contains("previous")) {
                 CONJURE_TRY(check_missing_references(
                   invocation, *database, records, missingIds, selected
@@ -3872,7 +3883,8 @@ namespace conjure::editor::support {
             const auto token = folder_token(path, listing, true);
             const auto expected = string_or(invocation.args, "expected", "");
             if ((previous != nullptr && previous->expected != folder_token(path, listing, false)) ||
-                (invocation.args.contains("expected") && expected != token)) {
+                (!invocation.args.contains("resolutions") && invocation.args.contains("expected") &&
+                  expected != token)) {
                 return core::make_error(
                   protocol_error_code::STALE_STATE, std::format("'{}' or its uses changed. Check it again.", path)
                 );
@@ -3909,6 +3921,15 @@ namespace conjure::editor::support {
               {"missingScripts", string_array(uses.scripts)}, {"startupScene", !uses.startup.empty()},
               {"permanent", !reason.empty()}, {"reason", reason}
             });
+            if (previous == nullptr && invocation.args.contains("resolutions")) {
+                const std::set<std::string> names(listing.files.begin(), listing.files.end());
+                CONJURE_TRY(resolving::preview(
+                  invocation, outcome, resolving::inspect(context, uses.removed, names), path, token
+                ));
+                if (!dry) {
+                    return invalid_args("Choose what to do with the references first.");
+                }
+            }
             const bool link = listing.linkNames.contains(path);
             const auto failure = [&](const core::error &error) {
                 if (link && error.generic_code() == core::error_code::UNSUPPORTED) {
@@ -5792,6 +5813,7 @@ namespace conjure::editor::support {
             "allowUnrecorded. Close the open scene and apply or revert changes in Properties for files inside "
             "the folder first. Cannot run in a batch.",
             R"({"type":"object","properties":{"path":{"type":"string"},"force":{"type":"boolean"},)"
+            R"("resolutions":{"type":"array","items":{"type":"object"}},"revision":{"type":"string"},)"
             R"("dryRun":{"type":"boolean"},"expected":{"type":"string"}},"required":["path"]})",
             ANY_OBJECT_SCHEMA.data(),
             command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::ON_DISK |
@@ -5916,6 +5938,8 @@ namespace conjure::editor::support {
             "history's too: the undo files that get the deleted files.",
             R"({"type":"object","properties":{"asset":{"type":"string"},"closeOpenScene":{"type":"boolean"},)"
             R"("assets":{"type":"array","items":{"type":"string"}},"force":{"type":"boolean"},)"
+            R"("resolutions":{"type":"array","items":{"type":"object"}},"revision":{"type":"string"},)"
+            R"("dryRun":{"type":"boolean"},"expected":{"type":"string"},)"
             R"("keepFiles":{"type":"object","additionalProperties":true},)"
             R"("previous":{"type":"object","properties":{"metaBase64":{"type":"string"},)"
             R"("registered":{"type":"boolean"}}}}})",

@@ -58,6 +58,9 @@ namespace conjure::editor::moving {
     [[nodiscard]] std::string destination(const changes &plan, std::string_view relative);
     [[nodiscard]] core::result<void> gather_references(editor_context &context, changes &plan);
     void visit_paths(changes &plan, const std::string &name, const std::string &source);
+    [[nodiscard]] core::result<void> prepare_resolution(
+      editor_context &context, changes &plan, const core::json::value &moves
+    );
     void keep_move(command_inverse &inverse, std::shared_ptr<history> saved);
     [[nodiscard]] core::result<command_outcome> move_assets(
       command_invocation &invocation,

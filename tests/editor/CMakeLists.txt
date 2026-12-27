@@ -22,6 +22,7 @@ set(CONJURE_EDITOR_TEST_SOURCES
     prefab_reload_support.h
     test_asset_duplicate.cpp
     test_asset_move.cpp
+    test_asset_resolution.cpp
     test_asset_undo_files.cpp
     test_ai_builds_grid_sweeper.cpp
     test_ai_protocol_e2e.cpp
