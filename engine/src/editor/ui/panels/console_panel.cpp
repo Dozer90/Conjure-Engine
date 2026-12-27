@@ -180,7 +180,10 @@ namespace conjure::editor::ui {
             }
             const group &item = *slots[slot(reading.seq)];
             const usize total = weights[1];
-            usize index = (offset(item.members.back()) + total - before) % total;
+            // Track an open group as its occurrences move. A closed message that repeats leaves
+            // a zero-weight slot behind. Its prefix now puts the next message in the vacated space.
+            const u64 anchorSeq = reading.detail || item.expanded ? item.members.back() : reading.seq;
+            usize index = (offset(anchorSeq) + total - before) % total;
             if (reading.detail && item.expanded) {
                 const auto first = item.members.begin() + static_cast<isize>(item.start);
                 const auto found = std::lower_bound(first, item.members.end(), reading.seq);
@@ -268,11 +271,12 @@ namespace conjure::editor::ui {
         groups::anchor top = {};
         groups::group *toggle = nullptr;
         kit::list_view lines(LINES_KEY, props);
+        const usize firstVisible = lines.first_visible();
         while (lines.step()) {
             for (usize index = lines.first(); index < lines.last(); ++index) {
                 const groups::row row = mGroups == nullptr ?
                   groups::row{.seq = mMatches[mMatchStart + index]} : mGroups->at(index + offset);
-                if (top.seq == 0) {
+                if (top.seq == 0 && index >= firstVisible) {
                     top = {row.seq, index, row.detail};
                 }
                 usize timeLength = 0;

@@ -1001,6 +1001,11 @@ namespace conjure::editor::kit {
             [[nodiscard]] usize last() const noexcept;
 
             /// <summary>
+            /// First row in view, including a partly scrolled row. A run may start earlier for keyboard navigation.
+            /// </summary>
+            [[nodiscard]] usize first_visible() const noexcept;
+
+            /// <summary>
             /// Draws log line 'index' of the current run (a passive LOG_ROW item keyed "row" under its index,
             /// recording the whole message). A pressable one takes the pointer: true in the frame it is clicked, once
             /// for a double click (never while disabled); false for every other line. Asserts on a HISTORY list.

@@ -152,6 +152,13 @@ namespace conjure::editor::kit {
         return mFrame != nullptr ? detail::run_last(*mFrame) : 0;
     }
 
+    usize list_view::first_visible() const noexcept {
+        if (mFrame == nullptr || !mFrame->visible) {
+            return 0;
+        }
+        return static_cast<usize>(mFrame->window->Scroll.y / mFrame->rowHeight);
+    }
+
     bool list_view::line(usize index, const log_line &line) {
         CONJURE_ASSERT(mProps.look == list_look::LOG, "list_view::line draws the lines of a LOG list");
         CONJURE_ASSERT(mFrame == nullptr || mFrame->clipping, "list_view::line draws the rows of a step()");
