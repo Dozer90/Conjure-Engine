@@ -646,6 +646,18 @@ namespace {
     }
 
     /// <summary>
+    /// Press and release a shortcut, giving the panel time to show its editor or preview the move.
+    /// </summary>
+    void move_key(
+      editor_test::headless_editor &editor, asset_browser_panel &panel, imgui_frame_scope &scope, ImGuiKey key
+    ) {
+        ImGui::GetIO().AddKeyEvent(key, true);
+        draw_frame(scope, panel, editor);
+        ImGui::GetIO().AddKeyEvent(key, false);
+        frames(scope, panel, editor, 3);
+    }
+
+    /// <summary>
     /// A project with a prefab (prefabs/cell) and the saved test scene: rows for both.
     /// </summary>
     void make_prefab(editor_test::headless_editor &editor) {
@@ -656,6 +668,157 @@ namespace {
 }
 
 TEST_SUITE("editor/ui/panels/asset_browser_panel") {
+
+    TEST_CASE("asset_browser_panel - F2 edits just the prefab stem in List and Tiles and Escape cancels") {
+        editor_test::headless_editor editor = {};
+        make_prefab(editor);
+        SUBCASE("List") {
+            editor.context().user_settings().assetsView = assets_view::LIST;
+        }
+        SUBCASE("Tiles") {
+            editor.context().user_settings().assetsView = assets_view::TILES;
+        }
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        open_folder(editor, panel, scope, "prefabs");
+        const auto before = editor.context().undo().cursor();
+        const auto id = uuid_of(editor, "prefabs/cell.prefab.json");
+        const auto pick = [&] {
+            if (editor.context().user_settings().assetsView == assets_view::TILES) {
+                const auto tile = tile_of("cell");
+                REQUIRE(tile.has_value());
+                click_at(editor, panel, scope, tile->centre());
+            } else {
+                click(editor, panel, scope, row_of(editor, panel, scope, "cell.prefab.json"));
+            }
+            REQUIRE(panel.selected_path() == "assets://prefabs/cell.prefab.json");
+            move_key(editor, panel, scope, ImGuiKey_F2);
+        };
+        pick();
+        ImGui::GetIO().AddInputCharactersUTF8("cancelled");
+        frames(scope, panel, editor, 2);
+        move_key(editor, panel, scope, ImGuiKey_Escape);
+        CHECK(editor.context().undo().cursor() == before);
+        CHECK(uuid_of(editor, "prefabs/cell.prefab.json") == id);
+        pick();
+        ImGui::GetIO().AddInputCharactersUTF8("stone");
+        frames(scope, panel, editor, 2);
+        move_key(editor, panel, scope, ImGuiKey_Enter);
+        frames(scope, panel, editor, 5);
+        CHECK(editor.context().undo().cursor() == before + 1);
+        CHECK(uuid_of(editor, "prefabs/stone.prefab.json") == id);
+        CHECK_FALSE(editor.context().filesystem().exists("assets://prefabs/cell.prefab.json"));
+        (void) editor.ok("history.undo");
+        CHECK(uuid_of(editor, "prefabs/cell.prefab.json") == id);
+        (void) editor.ok("history.redo");
+        CHECK(uuid_of(editor, "prefabs/stone.prefab.json") == id);
+    }
+
+    TEST_CASE("asset_browser_panel - the filter keeps its text focus and menu Rename moves a whole folder") {
+        editor_test::headless_editor editor = {};
+        make_prefab(editor);
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const auto before = editor.context().undo().cursor();
+        const auto id = uuid_of(editor, "prefabs/cell.prefab.json");
+        SUBCASE("F2 during a search never renames the selected prefab") {
+            open_folder(editor, panel, scope, "prefabs");
+            click(editor, panel, scope, row_of(editor, panel, scope, "cell.prefab.json"));
+            type_filter(editor, panel, scope, "ce");
+            move_key(editor, panel, scope, ImGuiKey_F2);
+            ImGui::GetIO().AddInputCharactersUTF8("ll");
+            frames(scope, panel, editor, 2);
+            CHECK(panel.filter() == "cell");
+            CHECK(editor.context().undo().cursor() == before);
+            CHECK(uuid_of(editor, "prefabs/cell.prefab.json") == id);
+        }
+        SUBCASE("the folder menu edits the folder itself") {
+            click_asset_menu(editor, panel, scope, row_of(editor, panel, scope, "prefabs"), "move_rename");
+            frames(scope, panel, editor, 2);
+            ImGui::GetIO().AddInputCharactersUTF8("Blocks");
+            frames(scope, panel, editor, 2);
+            move_key(editor, panel, scope, ImGuiKey_Enter);
+            frames(scope, panel, editor, 5);
+            CHECK(editor.context().undo().cursor() == before + 1);
+            CHECK(uuid_of(editor, "Blocks/cell.prefab.json") == id);
+            CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets/prefabs"));
+            (void) editor.ok("history.undo");
+            CHECK(uuid_of(editor, "prefabs/cell.prefab.json") == id);
+        }
+    }
+
+    TEST_CASE("asset_browser_panel - a mixed folder and file selection moves together by Cut or drag") {
+        editor_test::headless_editor editor = {};
+        make_prefab(editor);
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets/one.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "one.png"}}));
+        const auto prefab = uuid_of(editor, "prefabs/cell.prefab.json");
+        const auto image = uuid_of(editor, "one.png");
+        const auto before = editor.context().undo().cursor();
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const auto folder = row_of(editor, panel, scope, "prefabs");
+        const auto file = row_of(editor, panel, scope, "one.png");
+        const auto target = row_of(editor, panel, scope, "scenes");
+        auto &io = ImGui::GetIO();
+        const auto control = io.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+        click(editor, panel, scope, folder);
+        io.AddKeyEvent(control, true);
+        click(editor, panel, scope, file);
+        io.AddKeyEvent(control, false);
+        frames(scope, panel, editor, 2);
+        SUBCASE("Escape clears both Cut marks and Paste then moves both picked rows") {
+            const auto cut = [&] {
+                io.AddKeyEvent(control, true);
+                move_key(editor, panel, scope, ImGuiKey_X);
+                io.AddKeyEvent(control, false);
+                frames(scope, panel, editor, 2);
+                const auto rows = items_of(kit::widget_kind::TABLE_ROW);
+                REQUIRE(rows.size() > folder);
+                REQUIRE(rows.size() > file);
+                CHECK(record().text_of(rows[folder]).ends_with("Cut"));
+                CHECK(record().text_of(rows[file]).ends_with("Cut"));
+            };
+            cut();
+            move_key(editor, panel, scope, ImGuiKey_Escape);
+            const auto rows = items_of(kit::widget_kind::TABLE_ROW);
+            REQUIRE(rows.size() > folder);
+            REQUIRE(rows.size() > file);
+            CHECK_FALSE(record().text_of(rows[folder]).ends_with("Cut"));
+            CHECK_FALSE(record().text_of(rows[file]).ends_with("Cut"));
+            CHECK(editor.context().undo().cursor() == before);
+            cut();
+            open_folder(editor, panel, scope, "scenes");
+            io.AddKeyEvent(control, true);
+            move_key(editor, panel, scope, ImGuiKey_V);
+            io.AddKeyEvent(control, false);
+        }
+        SUBCASE("release over a folder after crossing the drag threshold") {
+            scope.set_mouse(row_point(file), true);
+            draw_frame(scope, panel, editor);
+            scope.set_mouse(row_point(target), true);
+            frames(scope, panel, editor, 3);
+            REQUIRE(kit::dragged_tile() == image);
+            scope.set_mouse(row_point(target), false);
+        }
+        frames(scope, panel, editor, 8);
+        CHECK(editor.context().undo().cursor() == before + 1);
+        CHECK(uuid_of(editor, "scenes/one.png") == image);
+        CHECK(uuid_of(editor, "scenes/prefabs/cell.prefab.json") == prefab);
+        (void) editor.ok("history.undo");
+        CHECK(editor.context().undo().cursor() == before);
+        CHECK(uuid_of(editor, "one.png") == image);
+        CHECK(uuid_of(editor, "prefabs/cell.prefab.json") == prefab);
+        (void) editor.ok("history.redo");
+        CHECK(uuid_of(editor, "scenes/one.png") == image);
+        CHECK(uuid_of(editor, "scenes/prefabs/cell.prefab.json") == prefab);
+    }
 
     TEST_CASE("asset_browser_panel - constructs open and empty") {
         asset_browser_panel panel = {};
@@ -1156,7 +1319,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         editor_test::ui_kit uiKit;
         frames(scope, panel, editor, 2);
         right_click(editor, panel, scope, row_of(editor, panel, scope, "b.png"));
-        REQUIRE(menu_labels().size() == 4);
+        REQUIRE(menu_labels().size() == 6);
         CHECK(panel.selected_path() == "assets://b.png");
         const kit::record_item *item = record().find(asset_browser_panel::DELETE_ITEM);
         REQUIRE(item != nullptr);
@@ -1176,7 +1339,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(std::filesystem::is_regular_file(assets / "a.png"));
         // Opened again, it is b.png's.
         right_click(editor, panel, scope, row_of(editor, panel, scope, "b.png"));
-        CHECK(menu_labels().size() == 4);
+        CHECK(menu_labels().size() == 6);
         ImGui::ActivateItemByID(record().find(asset_browser_panel::DELETE_ITEM)->id);
         frames(scope, panel, editor, 3);
         CHECK_FALSE(std::filesystem::exists(assets / "b.png"));
@@ -1519,7 +1682,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         }
     }
 
-    TEST_CASE("asset_browser_panel - a folder's row offers only Delete, and Enter on it goes in") {
+    TEST_CASE("asset_browser_panel - a folder's row offers Rename, Cut and Delete, and Enter on it goes in") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");
         asset_browser_panel panel = {};
@@ -1529,7 +1692,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         const std::optional<usize> scenes = listed_row("scenes");
         REQUIRE(scenes.has_value());
         right_click(editor, panel, scope, *scenes);
-        CHECK(menu_labels() == std::vector<std::string>{"Delete Del"});
+        CHECK(menu_labels() == std::vector<std::string>{"Rename F2", "Cut Ctrl+X", "Delete Del"});
         ImGui::ClosePopupsExceptModals();
         frames(scope, panel, editor, 2);
         CHECK(menu_labels().empty());
@@ -2363,14 +2526,15 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         for (const std::string_view key : {"open_script", "show_in_folder"}) {
             right_click_at(editor, panel, scope, point);
             CHECK(menu_labels() == std::vector<std::string>{
-              "Properties", "Open script", "Show in folder", "Reimport", "Copy UUID", "Delete Del",
+              "Rename F2", "Cut Ctrl+X", "Properties", "Open script", "Show in folder",
+              "Reimport", "Copy UUID", "Delete Del",
             });
             const auto items = items_of(kit::widget_kind::MENU_ITEM);
-            REQUIRE(items.size() == 6);
+            REQUIRE(items.size() == 8);
             const auto separators = items_of(kit::widget_kind::SEPARATOR);
             CHECK(std::any_of(separators.begin(), separators.end(), [&](const kit::record_item &item) {
-                return item.bounds.centre().y > items[2].bounds.max.y &&
-                  item.bounds.centre().y < items[3].bounds.min.y;
+                return item.bounds.centre().y > items[4].bounds.max.y &&
+                  item.bounds.centre().y < items[5].bounds.min.y;
             }));
             ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find(key)).id);
             frames(scope, panel, editor, 2);
@@ -2418,7 +2582,9 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         const usize row = row_of(editor, panel, scope, "scripts/Mover.cs");
         double_click(editor, panel, scope, row);
         right_click(editor, panel, scope, row);
-        CHECK(menu_labels() == std::vector<std::string>{"Properties", "Reimport", "Copy UUID", "Delete Del"});
+        CHECK(menu_labels() == std::vector<std::string>{
+          "Rename F2", "Cut Ctrl+X", "Properties", "Reimport", "Copy UUID", "Delete Del",
+        });
         CHECK(attempts == 1);
     }
 
@@ -2983,7 +3149,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         right_click(editor, panel, scope, row_of(editor, panel, scope, "scenes/test.scene.json"));
         CHECK(panel.selected_path() == TEST_SCENE);
         CHECK(menu_labels() == std::vector<std::string>{
-          "Properties", "Reimport", "Open scene", "Copy UUID", "Delete Del",
+          "Rename F2", "Cut Ctrl+X", "Properties", "Reimport", "Open scene", "Copy UUID", "Delete Del",
         });
         // Delete is the error tone's: a destructive action.
         const kit::record_item *remove = record().find(asset_browser_panel::DELETE_ITEM);
@@ -2997,7 +3163,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         // On a prefab: Instantiate instead.
         right_click(editor, panel, scope, row_of(editor, panel, scope, "prefabs/cell.prefab.json"));
         CHECK(menu_labels() == std::vector<std::string>{
-          "Properties", "Reimport", "Instantiate", "Copy UUID", "Delete Del",
+          "Rename F2", "Cut Ctrl+X", "Properties", "Reimport", "Instantiate", "Copy UUID", "Delete Del",
         });
         frames(scope, panel, editor, 1);
 
@@ -3283,7 +3449,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         const auto point = row->bounds.centre();
         if (menu) {
             right_click_at(editor, panel, scope, point);
-            REQUIRE(menu_labels() == std::vector<std::string>{"Delete Del"});
+            REQUIRE(menu_labels() == std::vector<std::string>{"Rename F2", "Cut Ctrl+X", "Delete Del"});
             ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find(asset_browser_panel::DELETE_ITEM)).id);
         } else {
             click_at(editor, panel, scope, point);
@@ -4184,7 +4350,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
                 return std::find(labels.begin(), labels.end(), item) != labels.end();
             }));
             CHECK(menu_labels() == std::vector<std::string>{
-              "Properties", "Reimport", std::string(item), "Copy UUID", "Delete Del",
+              "Rename F2", "Cut Ctrl+X", "Properties", "Reimport", std::string(item), "Copy UUID", "Delete Del",
             });
         };
         frames(scope, panel, editor, 3);
@@ -4287,14 +4453,14 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         right_click_at(editor, panel, scope, tile_at("two").bounds.centre());
         CHECK(panel.selected_path() == "assets://two.png");
         CHECK(menu_labels() == std::vector<std::string>{
-          "Properties", "Reimport", "Copy UUID", "Delete Del",
+          "Rename F2", "Cut Ctrl+X", "Properties", "Reimport", "Copy UUID", "Delete Del",
         });
         ImGui::ActivateItemByID(record().find(asset_browser_panel::COPY_UUID_ITEM)->id);
         frames(scope, panel, editor, 2);
         CHECK(std::string_view(ImGui::GetClipboardText()) == uuid_of(editor, "two.png"));
         // A folder offers Delete only.
         right_click_at(editor, panel, scope, tile_at("scenes").bounds.centre());
-        CHECK(menu_labels() == std::vector<std::string>{"Delete Del"});
+        CHECK(menu_labels() == std::vector<std::string>{"Rename F2", "Cut Ctrl+X", "Delete Del"});
         ImGui::ClosePopupsExceptModals();
         frames(scope, panel, editor, 2);
         CHECK(menu_labels().empty());
@@ -4816,7 +4982,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         const usize before = editor.context().undo().size();
         right_click_at(editor, panel, scope, point);
         REQUIRE(menu_labels() == std::vector<std::string>{
-          "Properties", "Reimport", "Create prefab", "Copy UUID", "Delete Del",
+          "Rename F2", "Cut Ctrl+X", "Properties", "Reimport", "Create prefab", "Copy UUID", "Delete Del",
         });
         ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("create_prefab")).id);
         frames(scope, panel, editor, 2);
