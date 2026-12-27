@@ -2,6 +2,7 @@
 
 #include "runtime_platform.h"
 #include "runtime_test_support.h"
+#include "startup_report.h"
 
 #include "conjure/testing/folder_link.h"
 
@@ -17,6 +18,7 @@
 #include "conjure/core/process.h"
 #include "conjure/core/runtime_loading.h"
 #include "conjure/core/types.h"
+#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/application_desc.h"
 #include "conjure/engine/command_line.h"
@@ -345,6 +347,66 @@ TEST_SUITE("runtime/runtime_boot") {
         }
         CHECK_FALSE(std::filesystem::exists(output / ".conjure_export"));
         app.shutdown();
+    }
+
+    TEST_CASE("conjure_runtime - a startup report inherits the permissions of an ordinary atomic write") {
+        log_capture logs = {};
+        temp_directory directory("runtime_startup_permissions");
+        const test_game game = {};
+        const auto projectDir = directory.path() / "project";
+        const auto outputDir = directory.path() / "out";
+        const auto control = directory.path() / "ordinary.json";
+        const auto receipt = directory.path() / "receipt.json";
+        write_tiny_project(projectDir, game.name());
+        export_tiny_project(projectDir, outputDir, false);
+        CONJURE_REQUIRE_OK(core::vfs::write_native_file_atomic(control, {}));
+        const auto result = run_runtime({
+          "--project", path_argument(outputDir), "--headless", "--frames", "60", "--audio", "null",
+          "--log-file", path_argument(directory.path() / "check.log"), "--startup-report", path_argument(receipt),
+        });
+        REQUIRE_MESSAGE(result.exitCode == 0, all_output(result));
+        const auto report = core::json::document::parse_file(receipt);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report->root()["complete"].as_bool());
+        const auto expected = core::vfs::is_private_file(control);
+        const auto observed = core::vfs::is_private_file(receipt);
+        CONJURE_REQUIRE_OK(expected);
+        CONJURE_REQUIRE_OK(observed);
+        CHECK(*observed == *expected);
+    }
+
+    TEST_CASE("conjure_runtime - only a busy final startup report gets two seconds of retries") {
+        core::manual_clock clock = {};
+        int attempts = 0;
+        SUBCASE("a scanner releases the file on the last attempt") {
+            const auto written = runtime::finish_startup_report(clock, [&]() -> core::status {
+                if (++attempts == 41) {
+                    return core::status::success();
+                }
+                return core::error(core::error_code::IO_FAILURE, "busy");
+            });
+            CONJURE_REQUIRE_OK(written);
+            CHECK(attempts == 41);
+            CHECK(clock.now_seconds() == doctest::Approx(2.0));
+        }
+        SUBCASE("a lasting lock is reported") {
+            const auto written = runtime::finish_startup_report(clock, [&]() -> core::status {
+                ++attempts;
+                return core::error(core::error_code::IO_FAILURE, "busy");
+            });
+            CONJURE_CHECK_ERROR(written, core::error_code::IO_FAILURE);
+            CHECK(attempts == 41);
+            CHECK(clock.now_seconds() == doctest::Approx(2.0));
+        }
+        SUBCASE("a different error is returned immediately") {
+            const auto written = runtime::finish_startup_report(clock, [&]() -> core::status {
+                ++attempts;
+                return core::error(core::error_code::INVALID_ARGUMENT, "invalid path");
+            });
+            CONJURE_CHECK_ERROR(written, core::error_code::INVALID_ARGUMENT);
+            CHECK(attempts == 1);
+            CHECK(clock.now_seconds() == 0.0);
+        }
     }
 
     TEST_CASE("conjure_runtime - the startup report records the scene and completed frames in a fresh file") {

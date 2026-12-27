@@ -146,7 +146,8 @@ core::status startup_report::publish(bool complete) {
       {"scripts", mScripts},
       {"complete", complete},
     }).to_string();
-    return core::vfs::write_private_file(mFile, std::as_bytes(std::span<const char>(text)));
+    // Only states and counts are published. This must work even where the volume has no ACLs.
+    return core::vfs::write_native_file_atomic(mFile, std::as_bytes(std::span<const char>(text)));
 }
 
 core::status startup_report::finish() {
@@ -162,13 +163,5 @@ core::status startup_report::finish() {
     if (mFrames != 60) {
         return core::make_error(core::error_code::BACKEND_FAILURE, "Game quit after {} of 60 frames.", mFrames);
     }
-    // The supervisor can have the previous milestone open when the final replace runs on Windows.
-    core::steady_clock clock = {};
-    for (int attempt = 0;; ++attempt) {
-        auto written = publish(true);
-        if (written.has_value() || !written.get_error().is(core::error_code::IO_FAILURE) || attempt == 10) {
-            return written;
-        }
-        clock.sleep_until(clock.now_seconds() + 0.01);
-    }
+    return finish_startup_report(core::default_clock(), [this] { return publish(true); });
 }

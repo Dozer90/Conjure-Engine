@@ -1,6 +1,7 @@
 #pragma once
 
 #include "conjure/core/clock.h"
+#include "conjure/core/error.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 #include "conjure/engine/application_desc.h"
@@ -14,6 +15,20 @@ namespace conjure::core {
 }
 
 namespace conjure::runtime {
+
+    // A scanner or the supervisor may still have the previous milestone open. Only the
+    // final report needs to wait. Match the engine's flush window for a held file.
+    template <typename Publish>
+    [[nodiscard]] core::status finish_startup_report(core::clock &clock, Publish publish) {
+        constexpr int ATTEMPTS = 41;
+        for (int attempt = 1;; ++attempt) {
+            auto written = publish();
+            if (written.has_value() || !written.get_error().is(core::error_code::IO_FAILURE) || attempt == ATTEMPTS) {
+                return written;
+            }
+            clock.sleep_until(clock.now_seconds() + 0.05);
+        }
+    }
 
     /// <summary>
     /// A single headless run. Only the application thread writes the progress file. The log sink
