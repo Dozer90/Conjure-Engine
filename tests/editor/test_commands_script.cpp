@@ -289,6 +289,36 @@ TEST_SUITE("editor/commands_script") {
         CHECK(std::filesystem::is_regular_file(game_project(editor)));
     }
 
+    TEST_CASE("script.create - location stays under assets through Undo and Redo") {
+        editor_test::headless_editor editor = {};
+        const auto assets = editor.project_directory() / "assets";
+        for (const char *bad : {"../outside", "/root", "other://folder", "actors#x", "obj"}) {
+            CAPTURE(bad);
+            CHECK(editor.fail(
+              "script.create", core::json::object({{"name", "Door"}, {"location", bad}})
+            ) == protocol_error_code::INVALID_ARGS);
+        }
+        CHECK_FALSE(std::filesystem::exists(game_project(editor)));
+        const auto created = editor.ok("script.create", core::json::object({
+          {"name", "Door"}, {"location", "actors/doors"}, {"template", "Empty"}, {"namespace", "Level"}
+        }));
+        const auto file = assets / "actors" / "doors" / "Door.cs";
+        CHECK(created.root()["path"].as_string() == "assets://actors/doors/Door.cs");
+        CHECK(created.root()["className"].as_string() == "Level.Door");
+        const std::string text = editor_test::read_text_file(file);
+        CHECK(text.find("namespace Level;") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(scripts_folder(editor) / "Door.cs"));
+        CHECK(editor.fail(
+          "script.create", core::json::object({{"name", "Door"}, {"location", "assets://actors/doors"}})
+        ) == protocol_error_code::INVALID_ARGS);
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(file));
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(file) == text);
+        const auto root = editor.ok("script.create", core::json::object({{"name", "Clock"}, {"location", ""}}));
+        CHECK(root.root()["path"].as_string() == "assets://Clock.cs");
+    }
+
     TEST_CASE("regression - #379 script.create and script.write keep code edited in an IDE") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path scripts = scripts_folder(editor);

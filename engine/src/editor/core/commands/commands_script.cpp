@@ -1,3 +1,4 @@
+#include "editor/core/asset_move_files.h"
 #include "editor/core/commands/command_support.h"
 #include "editor/core/commands/script_files.h"
 #include "editor/core/component_access.h"
@@ -243,7 +244,18 @@ namespace conjure::editor::support {
                 return invalid_args("args.template: expected \"Behaviour\" or \"Empty\"");
             }
             CONJURE_TRY_ASSIGN(const script_project project, require_script_project(context));
-            CONJURE_TRY_ASSIGN(const script_place place, find_script_place(project, std::string(name) + ".cs"));
+            std::string file = std::string(name) + ".cs";
+            if (invocation.args["location"].is_string()) {
+                std::string_view folder = invocation.args["location"].as_string();
+                if (folder.starts_with("assets://")) {
+                    folder.remove_prefix(std::string_view("assets://").size());
+                }
+                if (!folder.empty() && !moving::valid_name(folder)) {
+                    return invalid_args("Choose a folder under assets for the new script.");
+                }
+                file = folder.empty() ? "assets://" + file : std::format("assets://{}/{}", folder, file);
+            }
+            CONJURE_TRY_ASSIGN(const script_place place, find_script_place(project, file));
             if (place.exists) {
                 return invalid_args(std::format("'{}' already exists", place.assetPath));
             }
@@ -1783,11 +1795,11 @@ namespace conjure::editor::support {
           make_command(
             "script.create",
             "Create Script",
-            "Creates assets://scripts/<Name>.cs from a template (Behaviour or Empty), and Game.csproj in the "
-            "project's folder when it is missing.",
+            "Creates <Name>.cs from a template (Behaviour or Empty) under assets in location (default scripts, "
+            "empty for the root) and creates Game.csproj in the project's folder when missing.",
             R"({"type":"object","properties":{"name":{"type":"string"},"template":{"type":"string",)"
             R"("enum":["Behaviour","Empty"]},)"
-            R"("namespace":{"type":"string"}},"required":["name"]})",
+            R"("namespace":{"type":"string"},"location":{"type":"string"}},"required":["name"]})",
             R"({"type":"object","properties":{"path":{"type":"string"},"className":{"type":"string"},)"
             R"("revision":{"type":"integer"}}})",
             command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::ON_DISK,
