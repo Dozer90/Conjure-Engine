@@ -745,6 +745,7 @@ namespace conjure::editor::kit {
                                                 // the keyboard starts on Cancel
         bool alternativeLeft = false;           // another way out, such as changing the limit
         bool focusConfirm = false;              // prefer this to the scrolling body when safe
+        bool primaryAlternative = false;        // put a safe primary action before a destructive confirmation
     };
 
     /// <summary>

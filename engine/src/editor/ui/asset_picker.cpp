@@ -91,7 +91,9 @@ namespace conjure::editor::ui {
         return mPictures.show(*mContext, id, record->payloadHash);
     }
 
-    void asset_picker::collect(const target &field, const assets::asset_id &held, bool pictures) {
+    void asset_picker::collect(
+      const target &field, const assets::asset_id &held, bool pictures, std::string_view excluded
+    ) {
         mRows.clear();
         mChoices.clear();
         mSelected.reset();
@@ -106,6 +108,11 @@ namespace conjure::editor::ui {
             }
             auto path = mDatabase->asset_path_of(record.id);
             if (!path || (field.path && mDatabase->find_by_path(*path) != record.id)) {
+                continue;
+            }
+            if (!excluded.empty() && (*path == excluded || (path->starts_with(excluded) &&
+                path->size() > excluded.size() && ((*path)[excluded.size()] == '/' ||
+                  (*path)[excluded.size()] == '#')))) {
                 continue;
             }
             const auto icon = look_of_asset(picker_type(*mDatabase, record)).icon;
@@ -198,6 +205,28 @@ namespace conjure::editor::ui {
         }
         kit::close_current_popup();
         return mSearch.matches[*chosen];
+    }
+
+    std::optional<std::string> asset_picker::replacement(
+      std::string_view type, std::string_view excluded, const std::optional<kit::rect> &area, bool opening
+    ) {
+        const bool texture = type == TEXTURE;
+        if (opening) {
+            mPopup = kit::popup_id(ASSET_CHOICES);
+            collect({.type = type}, {}, texture, excluded);
+            kit::open_popup(ASSET_CHOICES);
+        }
+        if (!kit::is_popup_open(ASSET_CHOICES) || mPopup != kit::popup_id(ASSET_CHOICES)) {
+            return {};
+        }
+        mListed = true;
+        const auto picked = texture ? grid(area, false) : kit::popup_list(ASSET_CHOICES, mRows, {
+          .anchor = area, .empty = "No Matching Assets", .search = &mSearch
+        });
+        if (picked && *picked < mChoices.size()) {
+            return mChoices[*picked].id.to_string();
+        }
+        return {};
     }
 
     asset_picker::change asset_picker::draw(

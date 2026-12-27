@@ -3,7 +3,9 @@
 #include "editor/core/commands/asset_move.h"
 #include "editor/core/commands/command_support.h"
 #include "editor/core/undo_payload_store.h"
+#include "editor/ui/asset_picker.h"
 #include "editor/ui/asset_pictures.h"
+#include "editor/ui/folder_picker.h"
 #include "editor/ui/clip_kinds.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_drop.h"
@@ -336,8 +338,221 @@ namespace conjure::editor::ui {
         }
     }
 
+    namespace {
+
+        struct reference_choices {
+            core::json::document request = core::json::document::object();
+            core::json::document preview = core::json::document::object();
+            std::string problem = "";
+            asset_picker assets = {};
+            support::folder_picker folders = {};
+
+            [[nodiscard]] bool folder() const {
+                return request.root().contains("path");
+            }
+
+            [[nodiscard]] std::string_view command() const {
+                return folder() ? "asset.delete_folder" : "asset.delete";
+            }
+
+            [[nodiscard]] bool refresh(editor_context &context, const core::json::document &answers) {
+                auto args = request;
+                args.set("resolutions", answers);
+                args.set("dryRun", true);
+                args.set("referenceRevision", preview.root()["referenceRevision"]);
+                const auto next = support::run_command(context, command(), args);
+                if (!next.has_value() || !next.value().root()["dryRun"].as_bool()) {
+                    problem = next.has_value() ? "Check the files again." : next.get_error().message();
+                    return false;
+                }
+                problem.clear();
+                preview = next.value();
+                request = std::move(args);
+                return true;
+            }
+
+            [[nodiscard]] bool choose(
+              editor_context &context, const core::json::value &row, std::string_view action, std::string_view to = {}
+            ) {
+                auto answers = core::json::document::array();
+                for (const auto item : preview.root()["referenceRows"]) {
+                    if (item["asset"].as_string() == row["asset"].as_string()) {
+                        answers.push_back(core::json::object({
+                          {"asset", item["asset"]}, {"action", action}, {"to", to}
+                        }));
+                    } else if (!item["action"].as_string().empty()) {
+                        answers.push_back(core::json::object({
+                          {"asset", item["asset"]}, {"action", item["action"]}, {"to", item["to"]}
+                        }));
+                    }
+                }
+                return refresh(context, answers);
+            }
+
+            [[nodiscard]] bool ready() const {
+                return problem.empty() && preview.root()["ready"].as_bool();
+            }
+
+            [[nodiscard]] core::json::document confirmed() const {
+                auto args = request;
+                args.set("dryRun", false);
+                args.set("expected", preview.root()["expected"]);
+                return args;
+            }
+
+            [[nodiscard]] std::string caption() const {
+                const auto root = preview.root();
+                const auto deleted = root["deleteCount"].as_u64();
+                const auto moved = root["moveCount"].as_u64();
+                if (!folder() || !root["ready"].as_bool()) {
+                    return "Delete";
+                }
+                if (!deleted && moved) {
+                    return std::format("Move {} File{}", moved, moved == 1 ? "" : "s");
+                }
+                return deleted ? std::format("Delete {} File{}", deleted, deleted == 1 ? "" : "s") :
+                  "Remove References";
+            }
+
+            [[nodiscard]] static std::string selected(editor_context &context, const core::json::value &row) {
+                const auto action = row["action"].as_string();
+                if (action == "keep") {
+                    return "Don't Delete";
+                }
+                if (action == "clear") {
+                    return "None (Clear References)";
+                }
+                if (action == "move") {
+                    const auto path = row["to"].as_string();
+                    return std::format("Move to {}", path == "assets://" ? "assets" : path.substr(9));
+                }
+                if (action == "replace") {
+                    const auto id = core::uuid::parse(row["to"].as_string());
+                    const auto record = id ? context.asset_database()->find(*id) : std::nullopt;
+                    return std::format("Replace with {}", record ? record->displayName : "...");
+                }
+                return "Choose...";
+            }
+
+            void action_cell(
+              editor_context &context, const core::json::value &row, const kit::rect &area, std::string_view browser
+            ) {
+                const kit::id_scope key(row["asset"].as_string());
+                const auto label = selected(context, row);
+                const auto action = row["action"].as_string();
+                const auto icon = action == "move" ? "asset.folder" : action == "replace" ?
+                  look_of_asset(row["type"].as_string()).icon : std::string_view{};
+                if (kit::dropdown("resolution", {
+                      .value = label, .look = kit::dropdown_look::FIELD, .open = kit::is_popup_open("actions"),
+                      .placeholder = action.empty(), .icon = icon, .destructive = action == "clear"
+                    }, area)) {
+                    kit::open_popup("actions");
+                }
+                bool move = false;
+                        {
+                    const kit::popup_menu menu("actions", {.anchor = area});
+                    if (menu.open()) {
+                        if (folder()) {
+                            if (kit::menu_item("keep_file", {.label = "Don't Delete"})) {
+                                (void) choose(context, row, "keep");
+                            }
+                            if (row["canMove"].as_bool()) {
+                                move = kit::menu_item("move_file", {.label = "Move to..."});
+                            }
+                        }
+                        if (row["reason"].as_string().empty()) {
+                            if (!row["type"].as_string().empty()) {
+                                replace = kit::menu_item("replace_file", {.label = "Replace with..."});
+                            }
+                            kit::menu_separator();
+                            if (kit::menu_item("clear_file", {
+                                  .label = "None (Clear References)", .emphasis = kit::tone::ERR
+                                })) {
+                                (void) choose(context, row, "clear");
+                            }
+                        }
+                    }
+                }
+                const auto exclude = folder() ? request.root()["path"].as_string() : row["path"].as_string();
+                if (folder() && folders.destination(context, area, browser, exclude.substr(9), move)) {
+                    (void) choose(context, row, "move", "assets://" + folders.folder());
+                }
+                if (const auto id = assets.replacement(row["type"].as_string(), exclude, area, replace)) {
+                    (void) choose(context, row, "replace", *id);
+                }
+            }
+
+            void draw(editor_context &context, std::string_view browser) {
+                // A choice may replace the preview and expose another user in a kept or moved file.
+                const auto before = preview;
+                std::vector<std::pair<core::json::value, usize>> lines = {};
+                std::set<std::string> warnings = {};
+                for (const auto item : before.root()["referenceRows"]) {
+                    for (usize i = 0; i < item["users"].size(); ++i) {
+                        lines.emplace_back(item, i);
+                    }
+                    const auto why = item["reason"].as_string();
+                    if (!why.empty()) {
+                        warnings.insert(std::format("{}: {}", item["path"].as_string(), why));
+                    }
+                }
+                constexpr std::array<kit::table_column, 3> columns = {{
+                    {.header = "Asset", .track = {kit::slot_kind::FILL, 0.0f, 1.0f}},
+                    {.header = "Referenced by", .track = {kit::slot_kind::FILL, 0.0f, 1.0f}},
+                    {.header = "Action", .track = {kit::slot_kind::FIXED, 220.0f}},
+                }};
+                assets.begin(context);
+                {
+                    const auto height = 26.0f + 31.0f * static_cast<f32>(std::min<usize>(lines.size(), 6));
+                    kit::table_view table("references", {
+                      .columns = columns, .rows = lines.size(),
+                      .size = {kit::available_width(), height * kit::require_kit().tokens().scale}
+                    });
+                    while (table.step()) {
+                        for (usize i = table.first(); i < table.last(); ++i) {
+                            const auto &[item, index] = lines[i];
+                            const kit::table_row row(table, i);
+                            if (index == 0) {
+                                const auto path = item["path"].as_string();
+                                const auto part = item["part"].as_string();
+                                const auto name = part.empty() ? path : part;
+                                const auto icon = look_of_asset(item["type"].as_string()).icon;
+                                kit::label({.text = name}, row.draw_icon(0, icon));
+                                (void) kit::tooltip(path);
+                                action_cell(context, item, row.cell(2), browser);
+                            }
+                            const auto user = item["users"][index].as_string();
+                            kit::label({.text = user}, row.cell(1));
+                            (void) kit::tooltip(user);
+                        }
+                    }
+                }
+                (void) assets.end();
+                for (const auto &warning : warnings) {
+                    support::problem_line(warning);
+                }
+                if (!problem.empty()) {
+                    support::problem_line(problem);
+                }
+            }
+        };
+
+    }   // namespace
+
+    struct asset_browser_panel::missing_delete {
+        std::string uuid = "";
+        std::string path = "";
+        std::vector<std::string> users = {};
+        bool taken = false;
+        bool closesScene = false;
+        bool replace = false;
+        reference_choices choices = {};
+    };
+
     struct asset_browser_panel::folder_delete {
-        core::json::document preview = {};
+        reference_choices choices = {};
+        std::string file = "";      // A single used file shares the resolution table, without folder actions.
+        bool closesScene = false;
         std::vector<std::string> files = {};
         const assets::asset_database *database = nullptr;
         std::filesystem::path assets = {};
@@ -891,26 +1106,38 @@ namespace conjure::editor::ui {
         if (closesScene) {
             args.set("closeOpenScene", true);
         }
-        // Asked with its answer, which carries what a refusal is about.
-        support::tracked_command remove = {};
-        const core::result<void> sent = remove.start(context, "asset.delete", std::move(args));
-        const std::optional<protocol_response> answer = sent.has_value() ? remove.take() : std::nullopt;
-        if (!answer.has_value() || answer->ok || answer->asked) {
+        auto check = args;
+        check.set("dryRun", true);
+        check.set("resolutions", core::json::document::array());
+        auto answer = support::run_command(context, "asset.delete", check);
+        if (!answer.has_value() || !answer.value().root()["dryRun"].as_bool()) {
             return;
         }
-        const core::json::value details = answer->errorDetails.root();
-        if (!details["missingSource"].as_bool()) {
-            CONJURE_LOG_WARN(LOG_EDITOR, "ui: asset.delete failed: {}", answer->errorMessage);
+        const auto rows = answer.value().root()["referenceRows"];
+        if (rows.size() == 0) {
+            support::fire_command(context, "asset.delete", std::move(args));
+            return;
+        }
+        if (file_presence(context, uuid) == editor::support::source_presence::THERE || rows.size() > 1) {
+            mPendingFolder = std::make_unique<folder_delete>();
+            auto &question = *mPendingFolder;
+            question.database = context.asset_database();
+            question.assets = context.project()->assets_directory();
+            question.file = path;
+            question.closesScene = closesScene;
+            question.choices.request = std::move(check);
+            question.choices.preview = std::move(answer.value());
             return;
         }
         mPendingMissing = std::make_unique<missing_delete>();
-        mPendingMissing->uuid = std::string(uuid);
-        mPendingMissing->path = std::string(path);
+        mPendingMissing->uuid = uuid;
+        mPendingMissing->path = path;
         mPendingMissing->closesScene = closesScene;
-        for (const core::json::value user : details["references"]) {
+        for (const auto user : rows[0]["users"]) {
             mPendingMissing->users.emplace_back(user.as_string());
         }
-        mPendingMissing->count = std::max<usize>(details["count"].as_u64(), mPendingMissing->users.size());
+        mPendingMissing->choices.request = std::move(check);
+        mPendingMissing->choices.preview = std::move(answer.value());
         mAskMissingRequested = true;
         (void) missing_delete_applies(context);
         note_question_checked(context);
@@ -954,21 +1181,18 @@ namespace conjure::editor::ui {
         if (mPendingMissing == nullptr) {
             return;
         }
-        const bool closesScene = mPendingMissing->closesScene;
-        if (closesScene && !context.play().is_editing()) {
+        auto state = std::move(mPendingMissing);
+        mAskMissingRequested = false;
+        if (context.asset_database() != mAskedDatabase || !is_registered(context, state->uuid) ||
+            !context.play().is_editing() || (state->closesScene && !is_open_scene(context, state->uuid)) ||
+            file_presence(context, state->uuid) != editor::support::source_presence::GONE) {
             return;
         }
-        const bool applies = missing_delete_applies(context);
-        const std::string uuid = std::move(mPendingMissing->uuid);
-        cancel_missing_delete();
-        if (!applies) {
-            return;
+        auto &choices = state->choices;
+        const auto row = choices.preview.root()["referenceRows"][0];
+        if (row["reason"].as_string().empty() && choices.choose(context, row, "clear") && choices.ready()) {
+            support::fire_command(context, "asset.delete", choices.confirmed());
         }
-        core::json::document args = core::json::object({{"asset", uuid}, {"force", true}});
-        if (closesScene) {
-            args.set("closeOpenScene", true);
-        }
-        support::fire_command(context, "asset.delete", std::move(args));
     }
 
     bool asset_browser_panel::missing_delete_applies(editor_context &context) {
@@ -2236,9 +2460,10 @@ namespace conjure::editor::ui {
             CONJURE_LOG_WARN(LOG_EDITOR, "{}", blocked);
             return;
         }
-        auto answer = support::run_command(
-          context, "asset.delete_folder", core::json::object({{"path", path}, {"dryRun", true}})
-        );
+        auto args = core::json::object({
+          {"path", path}, {"dryRun", true}, {"resolutions", core::json::document::array()}
+        });
+        auto answer = support::run_command(context, "asset.delete_folder", args);
         if (!answer.has_value() || !answer.value().root()["dryRun"].as_bool()) {
             return;
         }
@@ -2256,26 +2481,39 @@ namespace conjure::editor::ui {
         for (const auto name : answer.value().root()["files"]) {
             mPendingFolder->files.emplace_back(name.as_string());
         }
-        mPendingFolder->preview = std::move(answer.value());
-        const auto preview = mPendingFolder->preview.root();
+        mPendingFolder->choices.preview = std::move(answer.value());
+        mPendingFolder->choices.request = std::move(args);
+        const auto preview = mPendingFolder->choices.preview.root();
         if (preview["fileCountWithMeta"].as_u64() == 0 && preview["links"].as_u64() == 0 &&
-            preview["usedCount"].as_u64() == 0 && !preview["permanent"].as_bool()) {
+            preview["usedCount"].as_u64() == 0 && preview["referenceRows"].size() == 0 &&
+            !preview["permanent"].as_bool()) {
             confirm_folder_delete(context);
         }
     }
 
     void asset_browser_panel::confirm_folder_delete(editor_context &context) {
         const auto question = std::move(mPendingFolder);
-        const auto preview = question->preview.root();
+        const auto &choices = question->choices;
+        const auto preview = choices.preview.root();
+        const bool resolve = preview["referenceRows"].size() != 0;
         const std::string path(preview["path"].as_string());
         protocol_request request = {};
-        request.command = "asset.delete_folder";
-        request.args = core::json::object({
-            {"path", path}, {"expected", preview["expected"]}, {"force", preview["usedCount"].as_u64() != 0}
-        });
-        request.allowUnrecorded = preview["permanent"].as_bool();
+        request.command = choices.command();
+        if (resolve) {
+            if (!choices.ready() || !context.play().is_editing()) {
+                return;
+            }
+            request.args = choices.confirmed();
+        } else {
+            request.args = core::json::object({
+                {"path", path}, {"expected", preview["listingExpected"]},
+                {"referenceRevision", preview["referenceRevision"]}
+            });
+            request.allowUnrecorded = preview["permanent"].as_bool();
+        }
         const auto result = support::run_request(context, request);
-        if (!result.has_value() || !result.value().root()["folder"].as_bool()) {
+        if (!result.has_value() || !result.value().root()["folder"].as_bool() ||
+            result.value().root()["retained"].as_bool()) {
             return;
         }
         const auto relative = path.substr(ASSET_PATH_SCHEME.size());
@@ -2294,7 +2532,10 @@ namespace conjure::editor::ui {
         if (mPendingFolder && std::exchange(mPendingFolder->requested, false)) {
             kit::open_popup(FOLDER_DIALOG_KEY);
         }
-        kit::modal_dialog dialog(FOLDER_DIALOG_KEY);
+        const bool table = mPendingFolder && mPendingFolder->choices.preview.root()["referenceRows"].size() != 0;
+        kit::modal_dialog dialog(FOLDER_DIALOG_KEY, {
+          .minWidth = table ? 512.0f : kit::DIALOG_MIN_WIDTH, .prompt = true
+        });
         if (!dialog.open()) {
             if (mPendingFolder && !kit::is_popup_open(FOLDER_DIALOG_KEY)) {
                 mPendingFolder.reset();
@@ -2307,18 +2548,31 @@ namespace conjure::editor::ui {
             dialog.close();
             return;
         }
-        const auto preview = mPendingFolder->preview.root();
-        const auto path = preview["path"].as_string();
+        auto &choices = mPendingFolder->choices;
+        const auto snapshot = choices.preview;
+        const auto preview = snapshot.root();
+        const auto single = !mPendingFolder->file.empty();
+        const auto path = single ? std::string_view(mPendingFolder->file) : preview["path"].as_string();
+        if (single && mPendingFolder->closesScene && !is_open_scene(context,
+              choices.request.root()["asset"].as_string())) {
+            dialog.close();
+            mPendingFolder.reset();
+            return;
+        }
         const auto count = preview["fileCount"].as_u64();
-        const auto used = preview["usedCount"].as_u64();
-        const bool permanent = preview["permanent"].as_bool();
+        const auto used = preview["referenceRows"].size();
+        const bool permanent = !used && preview["permanent"].as_bool();
         const auto folder = path.substr(path.find_last_of('/') + 1);
         const auto title = std::format("{} {}?", permanent ? "Permanently Delete" : "Delete", folder);
         const auto line = used != 0 ? std::string("References that need resolving:") :
           std::format("Are you sure you want to delete this folder and {} file{}?", count, count == 1 ? "" : "s");
-        const kit::prompt_span name = {title.size() - folder.size() - 1, folder.size()};
+        const kit::prompt_span name = single ? kit::prompt_span{} :
+          kit::prompt_span{title.size() - folder.size() - 1, folder.size()};
         dialog.headline(title, line, permanent ? kit::prompt_sign::WARNING : kit::prompt_sign::NONE, name);
-        if (used != 0 || count == 0) {
+        if (used != 0) {
+            choices.draw(context, mFolder);
+        }
+        if (!single && (used != 0 || count == 0)) {
             support::hint_line(std::format("{} {}, {} in use", count, count == 1 ? "file" : "files", used));
         }
         if (preview["missingInUse"].as_bool()) {
@@ -2331,28 +2585,30 @@ namespace conjure::editor::ui {
             support::hint_line(mDiskFolders->is_link(path.substr(ASSET_PATH_SCHEME.size())) ?
               "Only the link is removed. Its target stays." : "Links go with the folder. Their targets stay.");
         }
-        if (used != 0) {
-            folder_names(dialog, "Files in use", preview["used"]);
-            folder_names(dialog, "Used by", preview["references"]);
-        }
         if (preview["startupScene"].as_bool()) {
-            support::problem_line("The project will lose its startup scene.");
+            support::hint_line("This folder contains the project's startup scene.");
         }
         if (preview["missingScripts"].size() != 0) {
-            support::problem_line("Objects using these scripts will show Missing Script.");
-            folder_names(dialog, "Scripts", preview["missingScripts"]);
+            support::problem_line("Keep or move these scripts to avoid Missing Script.");
         }
         if (permanent) {
             support::problem_line(preview["reason"].as_string());
             support::problem_line("This cannot be undone. Undo history will be cleared.");
-        } else if (!preview["reason"].as_string().empty()) {
+        } else if (!used && !preview["reason"].as_string().empty()) {
             support::hint_line(preview["reason"].as_string());
         }
-        dialog.files("show_files", mPendingFolder->files, std::format("{} File{}", count, count == 1 ? "" : "s"));
+        if (!single) {
+            dialog.files("show_files", mPendingFolder->files, std::format("{} File{}", count, count == 1 ? "" : "s"));
+        }
+        const bool enabled = !used || (choices.ready() && context.play().is_editing());
+        if (used && !context.play().is_editing()) {
+            support::problem_line("Stop Play before resolving references.");
+        }
+        const auto label = permanent ? "Permanently Delete" : used ? choices.caption() : std::string("Delete");
         const auto choice = dialog.buttons({
-            .confirm = permanent ? "Permanently Delete" : "Delete", .cancel = "Cancel", .destructive = true
+            .confirm = label, .cancel = "Cancel", .confirmEnabled = enabled, .destructive = true
         });
-        if (choice == kit::dialog_choice::CONFIRM) {
+        if (choice == kit::dialog_choice::CONFIRM && enabled) {
             confirm_folder_delete(context);
             dialog.close();
         } else if (choice == kit::dialog_choice::CANCEL) {
@@ -2451,45 +2707,60 @@ namespace conjure::editor::ui {
             dialog.close();
             return;
         }
-        const usize count = mPendingMissing->count;
-        const auto &path = mPendingMissing->path;
+        auto &state = *mPendingMissing;
+        const auto count = state.users.size();
+        const auto &path = state.path;
         dialog.headline(
           std::format("Cannot Find File {}", path.substr(path.find_last_of('/') + 1)),
           std::format("It is referenced by {} file{}:", count, count == 1 ? "" : "s"),
           closes ? kit::prompt_sign::WARNING : kit::prompt_sign::NONE
         );
-        if (mPendingMissing->taken) {
+        if (state.taken) {
             support::hint_line("Another asset now has its name.");
         }
-        reference_list(dialog, "missing_users", mPendingMissing->users);
-        if (count > mPendingMissing->users.size()) {
-            support::hint_line(std::format("and {} more", count - mPendingMissing->users.size()));
-        }
-        if (!mPendingMissing->taken) {
-            support::hint_line("If you put the file back, they find it only while the asset is still listed.");
-        }
-        support::hint_line("Remove takes it off the list and leaves these references unresolved.");
+        reference_list(dialog, "missing_users", state.users);
         if (closes) {
-            support::hint_line("Remove closes the open scene, and undo can't bring it back.");
+            support::hint_line("Remove References closes the open scene, and Undo can't bring it back.");
         }
-        const bool enabled = !closes || context.play().is_editing();
-        if (!enabled) {
-            support::problem_line("Stop playing before removing the open scene.");
+        const bool editing = context.play().is_editing();
+        if (!editing) {
+            support::problem_line("Stop playing before removing the asset.");
         }
-        // Only a press of the button removes, as in the question for the open scene.
-        const kit::dialog_buttons buttons = {
-          .confirm = "Remove",
-          .cancel = "Cancel",
-          .confirmEnabled = enabled,
-          .destructive = true,
-        };
-        const kit::dialog_choice choice = dialog.buttons(buttons);
-        if (choice == kit::dialog_choice::CONFIRM) {
-            confirm_missing_delete(context);
-            dialog.close();
-        } else if (choice == kit::dialog_choice::CANCEL) {
+        auto &choices = state.choices;
+        const auto row = choices.preview.root()["referenceRows"][0];
+        const auto why = row["reason"].as_string();
+        const bool canReplace = editing && why.empty() && !row["type"].as_string().empty() && !state.taken;
+        if (!why.empty()) {
+            support::problem_line(why);
+        }
+        if (!choices.problem.empty()) {
+            support::problem_line(choices.problem);
+        }
+        dialog.message("What do you want to do?");
+        const auto choice = dialog.buttons({
+            .confirm = "Remove References", .alternative = canReplace ? "Replace..." : "", .cancel = "Cancel",
+            .confirmEnabled = editing && why.empty() && !state.taken, .destructive = true, .primaryAlternative = true
+        });
+        if (choice == kit::dialog_choice::CANCEL) {
             cancel_missing_delete();
             dialog.close();
+            return;
+        }
+        if (choice == kit::dialog_choice::CONFIRM && editing && why.empty() && !state.taken) {
+            confirm_missing_delete(context);
+            dialog.close();
+            return;
+        }
+        if (canReplace) {
+            choices.assets.begin(context);
+            const auto id = choices.assets.replacement(row["type"].as_string(), path, std::nullopt,
+              choice == kit::dialog_choice::ALTERNATIVE);
+            (void) choices.assets.end();
+            if (id && choices.choose(context, row, "replace", *id) && choices.ready()) {
+                support::fire_command(context, "asset.delete", choices.confirmed());
+                cancel_missing_delete();
+                dialog.close();
+            }
         }
     }
 

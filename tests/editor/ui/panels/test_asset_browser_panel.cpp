@@ -3675,6 +3675,68 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(database.contains(*core::uuid::parse(copied == first ? second : first)));
     }
 
+    TEST_CASE("asset_browser_panel - a used file starts unresolved and its clear is undoable") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor_test::write_tiny_png(editor.project_directory() / "assets/sky.png");
+        const auto imported = editor.ok("asset.import", core::json::object({{"source", "sky.png"}}));
+        const auto asset = imported.root()["uuid"].as_string();
+        const auto sprite = editor.create_entity("Sprite");
+        (void) editor.ok("component.add", core::json::object({
+            {"entity", sprite}, {"type", "sprite"}, {"value", core::json::object({{"texture", asset}})}
+        }));
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        panel.request_delete(editor.context(), asset, "assets://sky.png");
+        frames(scope, panel, editor, 3);
+        const auto press = [&](std::string_view key) {
+            ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find(key)).id);
+            frames(scope, panel, editor, 3);
+        };
+        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("resolution"))) == "Choose...");
+        press("confirm");
+        CHECK(std::filesystem::exists(file));
+        press("resolution");
+        CHECK(record().find("keep_file") == nullptr);
+        CHECK(record().find("move_file") == nullptr);
+        CHECK(record().find("replace_file") != nullptr);
+        press("clear_file");
+        press("confirm");
+        CHECK_FALSE(std::filesystem::exists(file));
+        const auto field = core::json::object({{"entity", sprite}, {"path", "sprite.texture"}});
+        CHECK(editor.ok("component.get", field).root()["value"].is_null());
+        (void) editor.ok("history.undo");
+        CHECK(std::filesystem::exists(file));
+        CHECK(editor.ok("component.get", field).root()["value"].as_string() == asset);
+    }
+
+    TEST_CASE("asset_browser_panel - keeping every used file leaves Delete disabled") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor_test::write_tiny_png(editor.project_directory() / "assets/box/sky.png");
+        const auto imported = editor.ok("asset.import", core::json::object({{"source", "box/sky.png"}}));
+        (void) editor.ok("component.add", core::json::object({
+            {"entity", editor.create_entity("Sky")}, {"type", "sprite"},
+            {"value", core::json::object({{"texture", imported.root()["uuid"]}})}
+        }));
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 3);
+        const auto row = listed_row("box");
+        REQUIRE(row.has_value());
+        click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
+        frames(scope, panel, editor, 3);
+        const auto steps = editor.context().undo().cursor();
+        for (const auto *button : {"resolution", "keep_file", "confirm"}) {
+            ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find(button)).id);
+            frames(scope, panel, editor, 3);
+        }
+        CHECK(record().find("cancel") != nullptr);
+        CHECK(std::filesystem::exists(file));
+        CHECK(editor.context().undo().cursor() == steps);
+    }
+
     TEST_CASE("asset_browser_panel - Delete and Del ask once for the whole folder in List, Tiles and the tree") {
         editor_test::headless_editor editor = {};
         const auto box = editor.project_directory() / "assets/box";
@@ -3741,6 +3803,11 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(record().text_of(title) == "Delete box?");
         CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("show_files"))) == "Show the 3 Files");
         CHECK(label_holds("3 files, 1 in use"));
+        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("resolution"))) == "Choose...");
+        ImGui::ActivateItemByID(record().find("resolution")->id);
+        frames(scope, panel, editor, 3);
+        ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("clear_file")).id);
+        frames(scope, panel, editor, 3);
         CHECK(label_holds("assets://box/sub/image.png"));
         CHECK(label_holds(TEST_SCENE));
         CHECK(std::filesystem::exists(image));
@@ -4253,6 +4320,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         frames(scope, panel, editor, 3);
         CHECK(label_holds("0 files, 1 in use"));
         CHECK(label_holds("Some files in use are already missing."));
+        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("resolution"))) == "Choose...");
         CHECK(label_holds("assets://box/lost.png"));
         CHECK(label_holds(TEST_SCENE));
         CHECK(std::filesystem::is_directory(box));
@@ -5716,7 +5784,9 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         REQUIRE(record().find(asset_browser_panel::MISSING_DIALOG_KEY) != nullptr);
         CHECK(record().text_of(*record().find(asset_browser_panel::MISSING_DIALOG_KEY)) ==
           "Cannot Find File used.png");
-        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("confirm"))) == "Remove");
+        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("confirm"))) == "Remove References");
+        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("alternative"))) == "Replace...");
+        CHECK(label_holds("What do you want to do?"));
         CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("cancel"))) == "Cancel");
         CHECK(label_holds("It is referenced by 1 file:"));
         CHECK(label_holds("test.scene.json"));
@@ -6039,6 +6109,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         frames(scope, panel, editor, 3);
         REQUIRE(panel.has_pending_missing_delete());
         REQUIRE(record().find(asset_browser_panel::MISSING_DIALOG_KEY) != nullptr);
+        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("confirm"))) == "Remove References");
         ImGui::ActivateItemByID(record().find("confirm")->id);
         frames(scope, panel, editor, 3);
         CHECK_FALSE(panel.has_pending_missing_delete());
@@ -6126,7 +6197,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(editor.context().has_scene());
         CHECK(record().find(asset_browser_panel::MISSING_DIALOG_KEY) != nullptr);
         CHECK(label_holds("user.scene.json"));
-        CHECK(label_holds("Remove closes the open scene, and undo can't bring it back."));
+        CHECK(label_holds("Remove References closes the open scene, and Undo can't bring it back."));
         ImGui::ActivateItemByID(record().find("confirm")->id);
         frames(scope, panel, editor, 3);
         CHECK_FALSE(panel.has_pending_missing_delete());

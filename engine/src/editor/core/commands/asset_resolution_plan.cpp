@@ -197,7 +197,8 @@ namespace conjure::editor::resolving {
             signature = core::hash::fnv1a64(std::format("{}:{}", fact.size(), fact), signature);
         }
         const auto revision = std::format("{:016x}", signature);
-        if (invocation.args.contains("revision") && invocation.args["revision"].as_string() != revision) {
+        if (invocation.args.contains("referenceRevision") &&
+            invocation.args["referenceRevision"].as_string() != revision) {
             return core::make_error(protocol_error_code::STALE_STATE, "The files or references changed. Check again.");
         }
         for (const auto &[key, answer] : work.choices) {
@@ -228,7 +229,7 @@ namespace conjure::editor::resolving {
         work.ready = complete && (!work.removed.empty() || !moved.empty());
         outcome.result.set("referenceRows", rows);
         outcome.result.set("ready", work.ready);
-        outcome.result.set("revision", revision);
+        outcome.result.set("referenceRevision", revision);
         outcome.result.set("expected", expected);
         outcome.result.set("deleteCount", count);
         outcome.result.set("moveCount", static_cast<u64>(moved.size()));

@@ -529,6 +529,7 @@ namespace conjure::editor::kit {
         bool placeholder = false;               // FIELD: the value is a hint (an enum field's placeholder), in
                                                 // faint, muted on a stepped fill (open, pressed)
         std::string_view icon = {};             // FIELD: optional leading icon, inside the same hit area
+        bool destructive = false;               // FIELD: the selected action removes data
     };
 
     /// <summary>

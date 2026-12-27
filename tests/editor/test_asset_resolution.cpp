@@ -76,7 +76,10 @@ TEST_SUITE("editor/asset_resolution") {
 
     TEST_CASE("asset.delete - only an explicit choice for each direct user enables removal") {
         resolution_fixture test;
+        const auto revision = test.editor.context().revision();
         const auto preview = test.editor.ok("asset.delete", test.ask(""));
+        CHECK(test.editor.context().revision() == revision);
+        CHECK_FALSE(preview.root()["referenceRevision"].as_string().empty());
         const auto row = preview.root()["referenceRows"][0];
         CHECK(row["asset"].as_string() == test.sky);
         CHECK(row["users"].size() == 1);

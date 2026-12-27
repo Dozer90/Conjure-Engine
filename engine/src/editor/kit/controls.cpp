@@ -844,6 +844,9 @@ namespace conjure::editor::kit {
             const bool faintReads = fill == colour_token::SUNKEN || fill == colour_token::CLEAR;
             const colour_token hint = faintReads ? colour_token::FAINT : colour_token::MUTED;
             colour_token text = readOnly ? colour_token::MUTED : colour_token::STRONG;
+            if (props.destructive) {
+                text = colour_token::ERR;
+            }
             if (props.placeholder) {
                 text = hint;
             }

@@ -110,6 +110,7 @@ namespace conjure::editor::resolving {
         CONJURE_TRY(exchange(invocation, *saved, false, true));
         release_removed(context, *saved);
         outcome.result.set("closedScene", saved->closeScene);
+        outcome.result.set("retained", work.retained.size() > work.moves.paths.size());
         outcome.result.set("permanent", keeping == undo_keeping::UNRECORDED);
         if (keeping == undo_keeping::UNRECORDED) {
             saved->slot->expire();

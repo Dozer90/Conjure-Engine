@@ -1988,6 +1988,10 @@ namespace conjure::editor::kit {
             row[2].key = "cancel";
             row[2].props.label = buttons.cancel;
             row[2].choice = dialog_choice::CANCEL;
+            if (buttons.primaryAlternative && !buttons.alternative.empty()) {
+                row[1].props.look = button_look::PRIMARY;
+                std::swap(row[0], row[1]);
+            }
             return row;
         }
     }

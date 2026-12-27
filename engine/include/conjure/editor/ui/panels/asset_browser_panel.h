@@ -229,17 +229,9 @@ namespace conjure::editor::ui {
             };
 
             /// <summary>
-            /// A Delete on an asset whose file is gone, waiting for its answer: asset.delete refused it, as scenes or
-            /// prefabs still use the asset.
+            /// A missing source with surviving users waiting for a replacement or an explicit clear.
             /// </summary>
-            struct missing_delete {
-                std::string uuid = "";
-                std::string path = "";
-                std::vector<std::string> users = {};    // the paths of those that use it, not all when they are many
-                usize count = 0;                        // how many use it
-                bool taken = false;                     // another asset has its path now
-                bool closesScene = false;               // it is the open scene's, which Remove closes
-            };
+            struct missing_delete;
 
             /// <summary>
             /// An asset the panel may list: its path below assets://, its record's index, and whether its file is gone.
@@ -376,8 +368,8 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
-            /// The question's "Remove": takes the asset off the list though scenes or prefabs use it (undo brings it
-            /// back), and closes the open scene when it is that scene's (not while playing: the question stays then).
+            /// Remove References clears editable fields and removes the missing asset in one step.
+            /// Closing an open scene also requires its separate confirmation.
             /// Nothing without a pending one, or when the file is back.
             /// </summary>
             void confirm_missing_delete(editor_context &context);

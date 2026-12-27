@@ -1249,7 +1249,8 @@ namespace conjure::editor {
             outcome.result = core::json::document::object();
         }
         // A preview is checked like the eventual deletion, but has no revision or history effect.
-        if ((request.command == "asset.delete_folder" || request.command == "asset.move") &&
+        if ((request.command == "asset.delete_folder" || request.command == "asset.delete" ||
+               request.command == "asset.move") &&
             outcome.result.root()["dryRun"].as_bool()) {
             outcome.result.set("revision", mContext->revision());
             return make_ok_response(request.id.root(), std::move(outcome.result));

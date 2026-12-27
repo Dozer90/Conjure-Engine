@@ -3939,7 +3939,17 @@ namespace conjure::editor::support {
               {"missingScripts", string_array(uses.scripts)}, {"startupScene", !uses.startup.empty()},
               {"permanent", !reason.empty()}, {"reason", reason}
             });
+            if (previous == nullptr && invocation.args.contains("referenceRevision") &&
+                !invocation.args.contains("resolutions")) {
+                const auto fresh = resolving::inspect(
+                  context, uses.removed, std::set<std::string>(listing.files.begin(), listing.files.end())
+                );
+                if (resolving::broken_users(fresh).root().size()) {
+                    return core::make_error(protocol_error_code::STALE_STATE, "New references need resolving.");
+                }
+            }
             if (previous == nullptr && invocation.args.contains("resolutions")) {
+                outcome.result.set("listingExpected", token);
                 const std::set<std::string> names(listing.files.begin(), listing.files.end());
                 CONJURE_TRY_ASSIGN(auto work, resolving::preview(
                   invocation, outcome, resolving::inspect(context, uses.removed, names), path, token
@@ -5836,7 +5846,7 @@ namespace conjure::editor::support {
             "allowUnrecorded. Close the open scene and apply or revert changes in Properties for files inside "
             "the folder first. Cannot run in a batch.",
             R"({"type":"object","properties":{"path":{"type":"string"},"force":{"type":"boolean"},)"
-            R"("resolutions":{"type":"array","items":{"type":"object"}},"revision":{"type":"string"},)"
+            R"("resolutions":{"type":"array","items":{"type":"object"}},"referenceRevision":{"type":"string"},)"
             R"("dryRun":{"type":"boolean"},"expected":{"type":"string"}},"required":["path"]})",
             ANY_OBJECT_SCHEMA.data(),
             command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::ON_DISK |
@@ -5963,7 +5973,7 @@ namespace conjure::editor::support {
             "history's too: the undo files that get the deleted files.",
             R"({"type":"object","properties":{"asset":{"type":"string"},"closeOpenScene":{"type":"boolean"},)"
             R"("assets":{"type":"array","items":{"type":"string"}},"force":{"type":"boolean"},)"
-            R"("resolutions":{"type":"array","items":{"type":"object"}},"revision":{"type":"string"},)"
+            R"("resolutions":{"type":"array","items":{"type":"object"}},"referenceRevision":{"type":"string"},)"
             R"("dryRun":{"type":"boolean"},"expected":{"type":"string"},)"
             R"("keepFiles":{"type":"object","additionalProperties":true},)"
             R"("previous":{"type":"object","properties":{"metaBase64":{"type":"string"},)"

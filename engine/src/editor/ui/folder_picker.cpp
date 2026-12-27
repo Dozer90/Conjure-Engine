@@ -326,6 +326,7 @@ namespace conjure::editor::ui::support {
 
     void folder_picker::reset(editor_context &context, std::string_view folder, bool allowMissing) {
         mPath = folder;
+        mExclude.clear();
         mChosen = false;
         mTouched = false;
         mInvalid = false;
@@ -397,6 +398,9 @@ namespace conjure::editor::ui::support {
         prompt_rows rows('/');
         rows.add({}, 0, mTree.query);
         for (const auto &path : mFolders.folders()) {
+            if (!mExclude.empty() && (path == mExclude || path.starts_with(mExclude + "/"))) {
+                continue;
+            }
             if (!mFolders.is_link(path) && moving::valid_name(path)) {
                 rows.add(path, 0, mTree.query);
             }
@@ -417,11 +421,33 @@ namespace conjure::editor::ui::support {
             mCreating = true;
             mFocusNew = true;
         }
+        const bool excluded = !mExclude.empty() && (browser == mExclude || browser.starts_with(mExclude + "/"));
+        const kit::disabled_scope disabled(excluded);
         if (kit::button("browser", {
               .label = "Use Content Browser Location", .look = kit::button_look::GHOST, .fill = true
             })) {
+            if (excluded || !usable(context, browser, false)) {
+                return false;
+            }
             mPath = browser;
             return true;
+        }
+        return false;
+    }
+
+    bool folder_picker::destination(
+      editor_context &context, const kit::rect &anchor, std::string_view browser,
+      std::string_view exclude, bool opening
+    ) {
+        if (opening) {
+            reset(context, "");
+            mExclude = exclude;
+            kit::open_popup(PICKER_KEY);
+        }
+        const kit::popup_menu menu(PICKER_KEY, {.anchor = anchor, .keepSide = true});
+        if (menu.open() && popup(context, browser, opening)) {
+            kit::close_current_popup();
+            return available(context);
         }
         return false;
     }

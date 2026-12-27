@@ -65,6 +65,10 @@ namespace conjure::editor::ui {
             void begin(editor_context &context);
             [[nodiscard]] assets::asset_id end();
 
+            [[nodiscard]] std::optional<std::string> replacement(
+              std::string_view type, std::string_view excluded, const std::optional<kit::rect> &area, bool opening
+            );
+
             [[nodiscard]] change draw(
               std::string_view key,
               std::string &value,
@@ -74,7 +78,8 @@ namespace conjure::editor::ui {
             );
 
         private:
-            void collect(const target &field, const assets::asset_id &held, bool pictures);
+            void collect(const target &field, const assets::asset_id &held, bool pictures,
+              std::string_view excluded = {});
             [[nodiscard]] std::optional<usize> grid(const std::optional<kit::rect> &area, bool sky);
             [[nodiscard]] u64 picture(const assets::asset_id &id);
             [[nodiscard]] bool fits(const assets::asset_record &record, const target &field) const;

@@ -34,6 +34,7 @@ namespace conjure::editor::ui::support {
             asset_folder_list mFolders = {};
             prompt_tree mTree = {};
             std::string mPath = {};
+            std::string mExclude = {};
             std::string mCursor = {};
             std::string mNewName = {};
             std::string mNewError = {};
@@ -64,6 +65,10 @@ namespace conjure::editor::ui::support {
             [[nodiscard]] std::string child(std::string_view leaf) const;
 
             /// Draw Location alone for imports, or Name and Location together. Return whether the form may submit.
+            [[nodiscard]] bool destination(
+              editor_context &context, const kit::rect &anchor, std::string_view browser,
+              std::string_view exclude, bool opening
+            );
             [[nodiscard]] bool draw(
               editor_context &context,
               kit::modal_dialog &dialog,
