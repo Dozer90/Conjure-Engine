@@ -266,6 +266,13 @@ TEST_SUITE("editor/ui/panels/ai_session_panel") {
             CHECK(row.children[1].failure == "Missing");
             CHECK(row.children[2].status == "Not run");
         }
+        SUBCASE("a lost connection settles the step and each command in it") {
+            actions.disconnect();
+            CHECK(row.failure == "Disconnected before reply");
+            for (const auto &child : row.children) {
+                CHECK(child.outcome() == "No reply");
+            }
+        }
         CHECK_FALSE(row.pending);
         for (const auto &child : row.children) {
             CHECK_FALSE(child.pending);
@@ -817,6 +824,7 @@ TEST_SUITE("editor/ui/panels/ai_session_panel") {
         const auto rows = items_of(kit::widget_kind::LOG_ROW);
         REQUIRE(rows.size() == 2);
         CHECK(rows.back().bounds.height() == 24.0f);
+        CHECK(rows.back().bounds.min.y == rows.front().bounds.max.y);
         CHECK(record().text_of(rows.back()).ends_with("Ping Editor"));
         CHECK(record().find("copy_sent") == nullptr);
         const auto at = rows.back().bounds.centre();
