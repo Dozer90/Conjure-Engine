@@ -82,7 +82,9 @@ namespace conjure::editor::kit {
         // pointer only in its middle 2 px, inside a dock splitter's or floating border's hover padding at a panel's
         // edge, and showed its thumb at rest (the v12 images).
         const f32 rowHeight = tokens.px(log ? metric::LOG_ROW : metric::ROW);
-        if (!detail::open_view(*mFrame, key, props.size, colour_token::CLEAR, rowHeight, props.rows, props.follow)) {
+        if (!detail::open_view(
+              *mFrame, key, props.size, colour_token::CLEAR, rowHeight, props.rows, props.follow, props.rowShift
+            )) {
             return;
         }
         // Both the wheel and the overlay scrollbar have had their turn.

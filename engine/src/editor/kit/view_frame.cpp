@@ -15,6 +15,7 @@
 #include <cfloat>
 #include <climits>
 #include <cmath>
+#include <optional>
 
 // What the kit's data views share (views.h, docs/design/04b_editor_widget_kit.md 3.16.5).
 
@@ -226,7 +227,8 @@ namespace conjure::editor::kit::detail {
       colour_token background,
       f32 rowHeight,
       usize rows,
-      bool follow
+      bool follow,
+      std::optional<isize> rowShift
     ) {
         CONJURE_ASSERT(!key.empty(), "a kit view needs a key");
         kit_context &kit = require_kit();
@@ -264,7 +266,7 @@ namespace conjure::editor::kit::detail {
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
         frame.open = true;
-        if (follow) {
+        if (follow || rowShift.has_value()) {
             // ImGui normally measures the previous frame's content. Give it the rows being drawn now, even when the
             // tab was hidden. Zero would ask for the old measurement, so an empty list takes one pixel.
             const f32 content = frame.rowHeight * static_cast<f32>(rows);
@@ -282,7 +284,13 @@ namespace conjure::editor::kit::detail {
         frame.window = ImGui::GetCurrentWindowRead();
         if (frame.visible && frame.window != nullptr) {
             ImGuiWindow &window = *frame.window;
-            if (follow) {
+            if (rowShift.has_value()) {
+                // Translate the scroll after the wheel, before the overlay grab. Keep the part-row offset too.
+                const f32 before = window.Scroll.y;
+                const f32 shift = static_cast<f32>(*rowShift) * frame.rowHeight;
+                window.Scroll.y = std::clamp(before + shift, 0.0f, window.ScrollMax.y);
+                follow_scroll(window, before);
+            } else if (follow) {
                 // ImGui has applied the wheel. A resize can clamp the old scroll to the new bottom. A scroll up
                 // leaves both bottoms. Run the overlay's grab afterwards so it can still move the list this frame.
                 const f32 previous = window.StateStorage.GetFloat(ImHashStr(OVERLAY_FOLLOW_KEY), 0.0f);

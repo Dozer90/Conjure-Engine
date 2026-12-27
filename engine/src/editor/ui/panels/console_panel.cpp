@@ -10,12 +10,14 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <charconv>
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
@@ -100,6 +102,15 @@ namespace conjure::editor::ui {
         std::vector<group *> slots = {};
         std::vector<usize> weights = {};   // root 1, leaves starting at slots.size()
 
+        // Hold a sequence, never a map address, across ring eviction and rehashing.
+        struct anchor {
+            u64 seq = 0;
+            usize index = 0;
+            bool detail = false;
+        };
+        anchor reading = {};
+        bool changed = false;
+
         explicit groups(usize capacity) :
             slots(std::bit_ceil(capacity), nullptr),
             weights(slots.size() * 2, 0) {}
@@ -109,6 +120,7 @@ namespace conjure::editor::ui {
         }
 
         void set_rows(u64 seq, usize count) {
+            changed = true;
             usize node = slots.size() + slot(seq);
             weights[node] = count;
             while (node > 1) {
@@ -158,6 +170,23 @@ namespace conjure::editor::ui {
                 }
             }
             return before;
+        }
+
+        // Invert at() for just the top row. The group moves as a unit, and newer occurrences enter above
+        // the one being read. The sequence is still in its slot if it has not left the ring.
+        [[nodiscard]] std::optional<isize> shift(u64 oldest, usize before) const {
+            if (!changed || reading.seq == 0 || reading.seq < oldest) {
+                return std::nullopt;
+            }
+            const group &item = *slots[slot(reading.seq)];
+            const usize total = weights[1];
+            usize index = (offset(item.members.back()) + total - before) % total;
+            if (reading.detail && item.expanded) {
+                const auto first = item.members.begin() + static_cast<isize>(item.start);
+                const auto found = std::lower_bound(first, item.members.end(), reading.seq);
+                index += static_cast<usize>(item.members.end() - found);
+            }
+            return static_cast<isize>(index) - static_cast<isize>(reading.index);
         }
 
         [[nodiscard]] row at(usize index) const {
@@ -225,6 +254,8 @@ namespace conjure::editor::ui {
         }
         // Each line with the time it was logged at, in the time column (12 cells); Auto-scroll keeps the list at its
         // newest line while it is there. The time, level and category columns drag wider or narrower (#327).
+        const bool grouped = mGroups != nullptr && lines_listed() > 0;
+        const usize offset = grouped ? mGroups->offset(mMatches[mMatchStart]) : 0;
         const kit::list_view_props props = {
           .rows = mGroups == nullptr ? lines_listed() : mGroups->weights[1],
           .look = kit::list_look::LOG,
@@ -232,14 +263,18 @@ namespace conjure::editor::ui {
           .showTime = true,
           .resizable = true,
           .persistScope = "log:console",
+          .rowShift = grouped ? mGroups->shift(mMatches[mMatchStart], offset) : std::nullopt,
         };
-        const usize offset = mGroups != nullptr && lines_listed() > 0 ? mGroups->offset(mMatches[mMatchStart]) : 0;
+        groups::anchor top = {};
         groups::group *toggle = nullptr;
         kit::list_view lines(LINES_KEY, props);
         while (lines.step()) {
             for (usize index = lines.first(); index < lines.last(); ++index) {
                 const groups::row row = mGroups == nullptr ?
                   groups::row{.seq = mMatches[mMatchStart + index]} : mGroups->at(index + offset);
+                if (top.seq == 0) {
+                    top = {row.seq, index, row.detail};
+                }
                 usize timeLength = 0;
                 if (console.read_one(row.seq, mLine)) {
                     // Into a buffer the panel keeps: a steady frame allocates nothing.
@@ -269,6 +304,14 @@ namespace conjure::editor::ui {
                 }
                 ++mLinesDrawn;
             }
+        }
+        if (grouped) {
+            // The latest copy of an open tail is at its head. Following the bottom would chase its oldest copy.
+            const bool openTail = mGroups->slots[mGroups->slot(mNewestSeqShown)]->expanded;
+            const bool expanding = toggle != nullptr && !toggle->expanded;
+            const bool follow = mAutoScroll && lines.at_bottom() && !expanding && !openTail;
+            mGroups->reading = follow ? groups::anchor{} : top;
+            mGroups->changed = false;
         }
         // Keep the list's indices stable through the last clipped row of this frame.
         if (toggle != nullptr) {

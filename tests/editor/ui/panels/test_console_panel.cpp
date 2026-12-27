@@ -698,6 +698,91 @@ TEST_SUITE("editor/ui/panels/console_panel") {
         CHECK(record().text_of(items_of(kit::widget_kind::LOG_ROW).front()).find('(') == std::string_view::npos);
     }
 
+    TEST_CASE("console_panel - #276 expanding a long tail keeps the header and a scrolled timestamp in place") {
+        editor_test::headless_editor editor = {};
+        console_buffer &console = editor.context().console();
+        console.clear();
+        const std::chrono::system_clock::time_point start(std::chrono::milliseconds(1'700'000'000'118));
+        for (int i = 0; i < 500; ++i) {
+            console.push(core::log_level::WARN, "game", "repeat", start + std::chrono::seconds(i));
+        }
+        console_panel panel;
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 3);
+        const auto heading = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE(heading.size() == 1);
+        const auto hit = heading.front().bounds.centre();
+        scope.set_mouse(hit, false);
+        draw(editor, panel, scope);
+        scope.set_mouse(hit, true);
+        draw(editor, panel, scope);
+        scope.set_mouse(hit, false);
+        frames(editor, panel, scope, 3);
+        const auto rows = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE(rows.size() >= 2);
+        CHECK(record().text_of(rows.front()).ends_with("(500) repeat"));
+        CHECK(rows.front().bounds.min.y == heading.front().bounds.min.y);
+        CHECK(lines_window()->Scroll.y == 0.0f);
+        REQUIRE(lines_window()->ScrollMax.y > 1000.0f);
+        SUBCASE("a new repeat leaves the header in sight") {
+            console.push(core::log_level::WARN, "game", "repeat", start + std::chrono::seconds(500));
+            frames(editor, panel, scope, 2);
+            const auto now = items_of(kit::widget_kind::LOG_ROW);
+            REQUIRE(now.size() >= 2);
+            CHECK(record().text_of(now.front()).ends_with("(501) repeat"));
+            CHECK(now.front().bounds.min.y == heading.front().bounds.min.y);
+        }
+        SUBCASE("insertions above an occurrence preserve the time and partial row") {
+            ImGui::SetScrollY(lines_window(), 803.0f);
+            frames(editor, panel, scope, 2);
+            const auto visible = items_of(kit::widget_kind::LOG_ROW);
+            REQUIRE(visible.size() >= 3);
+            const auto y = visible[2].bounds.min.y;
+            const std::string time(record().text_of(visible[2]));
+            REQUIRE_FALSE(time.empty());
+            for (int i = 500; i < 510; ++i) {
+                console.push(core::log_level::WARN, "game", "repeat", start + std::chrono::seconds(i));
+                draw(editor, panel, scope);
+                const auto now = items_of(kit::widget_kind::LOG_ROW);
+                REQUIRE(now.size() >= 3);
+                CHECK(now[2].bounds.min.y == y);
+                CHECK(record().text_of(now[2]) == time);
+            }
+        }
+    }
+
+    TEST_CASE("console_panel - #276 groups moving below a reader do not carry the row being read away") {
+        editor_test::headless_editor editor = {};
+        console_buffer &console = editor.context().console();
+        console.clear();
+        for (int i = 0; i < 200; ++i) {
+            console.push(core::log_level::INFO, "game", std::to_string(i));
+        }
+        console_panel panel;
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 3);
+        SUBCASE("Auto-scroll on but scrolled up") {}
+        SUBCASE("Auto-scroll off") {
+            choose(editor, panel, scope, id_of(console_panel::FOLLOW_KEY));
+        }
+        ImGui::SetScrollY(lines_window(), 1421.0f);
+        frames(editor, panel, scope, 2);
+        const auto before = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE(before.size() > 2);
+        const std::string reading(record().text_of(before[2]));
+        for (int i = 0; i < 30; ++i) {
+            console.push(core::log_level::INFO, "game", std::to_string(i));
+        }
+        frames(editor, panel, scope, 2);
+        const auto after = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE(after.size() > 2);
+        CHECK(record().text_of(after[2]) == reading);
+        CHECK(after[2].bounds.min.y == before[2].bounds.min.y);
+        CHECK(lines_window()->Scroll.y == doctest::Approx(1421.0f - 30.0f * before[2].bounds.height()));
+    }
+
     TEST_CASE("console_panel - #276 eviction removes just the oldest occurrence and a wrapped ring stays ordered") {
         editor_test::headless_editor editor = {};
         console_buffer &console = editor.context().console();

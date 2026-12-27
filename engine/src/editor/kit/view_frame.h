@@ -11,6 +11,7 @@
 #include <imgui.h>
 
 #include <array>
+#include <optional>
 #include <string_view>
 
 // What the kit's data views share (views.h, docs/design/04b_editor_widget_kit.md 3.16.5): the scrolling child window a
@@ -89,7 +90,8 @@ namespace conjure::editor::kit::detail {
       colour_token background,
       f32 rowHeight,
       usize rows,
-      bool follow = false
+      bool follow = false,
+      std::optional<isize> rowShift = std::nullopt
     );
 
     /// <summary>

@@ -837,6 +837,8 @@ namespace conjure::editor::kit {
                                                 // their widths (list_view)
         std::string_view persistScope = {};     // resizable: the width store keeps them as "<scope>/time", "/level"
                                                 // and "/category" (#352); empty: the session only
+        std::optional<isize> rowShift = {};     // keep a row in place instead of following this frame. Its new
+                                                // index minus its previous index, including zero on expansion
     };
 
     /// <summary>
