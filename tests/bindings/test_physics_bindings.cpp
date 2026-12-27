@@ -297,6 +297,34 @@ TEST_SUITE("bindings/physics_bindings") {
         CHECK(contributor == part.to_u64());
     }
 
+    TEST_CASE("physics - C# can ignore a joined part without ignoring its owner [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_app fixture = {};
+        auto &active = fixture.app().context().scenes->active();
+        auto &world = *fixture.app().context().world;
+        const auto owner = fixture.create("body");
+        const auto child = fixture.create("part");
+        physics::rigid_body settings = {};
+        settings.motionType = physics::motion_type::STATIC;
+        CONJURE_REQUIRE_OK(world.add<physics::rigid_body>(owner, settings));
+        CONJURE_REQUIRE_OK(world.add<physics::box_collider>(owner));
+        CONJURE_REQUIRE_OK(active.set_parent(child, owner));
+        scene::local_transform local = {};
+        local.position.y = 3.0f;
+        CONJURE_REQUIRE_OK(active.set_local_transform(child, local));
+        CONJURE_REQUIRE_OK(world.add<physics::box_collider>(child));
+        physics::sphere_collider sensor = {};
+        sensor.isTrigger = true;
+        CONJURE_REQUIRE_OK(world.add<physics::sphere_collider>(child, sensor));
+        CONJURE_REQUIRE_OK(fixture.app().step_frame());
+        const auto probe = fixture.attach(child, "Conjure.TestScripts.IgnoreChildProbe", 2);
+        CHECK(static_cast<u64>(fixture.field_i64(probe, "First")) == owner.to_u64());
+        CHECK(static_cast<u64>(fixture.field_i64(probe, "Swept")) == owner.to_u64());
+        CHECK(fixture.field_i64(probe, "Rays") == 1);
+        CHECK(fixture.field_i64(probe, "Sphere") == 0);
+        CHECK(fixture.field_i64(probe, "Box") == 0);
+    }
+
     TEST_CASE(
       "physics - C# reads the child in casts and parallel overlaps [dotnet]" * doctest::timeout(120)
     ) {

@@ -35,7 +35,8 @@ public enum QueryFlags : uint
 /// given, so LayerMask.None hits nothing. Each query has an overload with a required QueryFlags (right after the hit or
 /// result parameter) that can include trigger volumes or exclude static bodies; the overloads without it skip trigger
 /// volumes and include static bodies (QueryFlags.None). A QueryFlags value outside the defined bits throws
-/// ArgumentException.
+/// ArgumentException. Pass a body in 'ignore' to skip the whole body. Passing a joined child skips only
+/// that child's solid colliders and its own trigger volume. Other parts of the body still count.
 /// </summary>
 public static unsafe class Physics
 {

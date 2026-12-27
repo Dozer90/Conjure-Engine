@@ -406,6 +406,57 @@ TEST_SUITE("physics/child_colliders") {
         CHECK_FALSE(above(f, 7.0f));
     }
 
+    TEST_CASE("child colliders - ignore skips a mixed child and keeps the next part in every query") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto body = f.spawn_box(math::vec3(0.0f), physics::motion_type::STATIC);
+        const auto front = add_part(f, body, 5.0f);
+        const auto rear = add_part(f, body, 2.0f);
+        SUBCASE("solid only") {
+            CHECK_FALSE(f.world.has<physics::sphere_collider>(front));
+        }
+        SUBCASE("solid and sensor") {
+            physics::sphere_collider sensor = {};
+            sensor.isTrigger = true;
+            CONJURE_REQUIRE_OK(f.world.add<physics::sphere_collider>(front, sensor));
+        }
+        f.run_step();
+        const math::ray ray = {math::vec3(8.0f, 0.0f, 0.0f), math::vec3(-1.0f, 0.0f, 0.0f)};
+        physics::query_filter filter = {};
+        filter.ignore = front;
+        filter.includeTriggers = true;
+        const auto hit = f.physics.raycast(ray, 12.0f, filter);
+        REQUIRE(hit.has_value());
+        CHECK(hit->part == rear);
+        std::array<physics::raycast_hit, 4> hits = {};
+        REQUIRE(f.physics.raycast_all(ray, 12.0f, hits, filter) == 2);
+        CHECK(hits[0].part == rear);
+        CHECK(hits[1].part == body);
+        math::transform start = {};
+        start.position = ray.origin;
+        const auto sweep = f.physics.shape_cast(physics::sphere_shape_desc{}, start, ray.direction, 12.0f, filter);
+        REQUIRE(sweep.has_value());
+        CHECK(sweep->part == rear);
+        std::array<ecs::entity, 3> owners = {};
+        std::array<ecs::entity, 3> parts = {};
+        const math::vec3 center(3.5f, 0.0f, 0.0f);
+        REQUIRE(f.physics.overlap_sphere(center, 1.6f, owners, filter, parts) == 1);
+        CHECK(parts[0] == rear);
+        const math::quat identity(1.0f, 0.0f, 0.0f, 0.0f);
+        REQUIRE(f.physics.overlap_box(center, math::vec3(1.6f), identity, owners, filter, parts) == 1);
+        CHECK(parts[0] == rear);
+        const math::vec3 onlyFront(5.0f, 0.0f, 0.0f);
+        CHECK(f.physics.overlap_sphere(onlyFront, 0.2f, owners, filter) == 0);
+        CHECK(f.physics.overlap_box(onlyFront, math::vec3(0.2f), identity, owners, filter) == 0);
+        filter.ignore = body;
+        filter.includeTriggers = false;
+        CHECK_FALSE(f.physics.raycast(ray, 12.0f, filter));
+        CHECK(f.physics.raycast_all(ray, 12.0f, hits, filter) == 0);
+        CHECK_FALSE(f.physics.shape_cast(physics::sphere_shape_desc{}, start, ray.direction, 12.0f, filter));
+        CHECK(f.physics.overlap_sphere(center, 1.6f, owners, filter) == 0);
+        CHECK(f.physics.overlap_box(center, math::vec3(1.6f), identity, owners, filter) == 0);
+    }
+
     TEST_CASE("child colliders - casts name the object hit and overlaps choose the first contributing part") {
         core::jobs::job_system jobs = {};
         physics_fixture f(jobs, still_world());

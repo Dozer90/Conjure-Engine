@@ -20,7 +20,8 @@ namespace conjure::physics {
         physics_layer_mask layers = physics_layer_mask::all();
         bool includeTriggers = false;                     // sensors are skipped unless set
         bool includeStatic = true;                        // false drops the NON_MOVING broad phase
-        ecs::entity ignore = ecs::NULL_ENTITY;            // typically the caster
+        // Ignore the owner's whole body, or just a named child's pieces and its own sensor.
+        ecs::entity ignore = ecs::NULL_ENTITY;
 
         [[nodiscard]] bool operator==(const query_filter &) const = default;
     };

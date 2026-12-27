@@ -5,6 +5,39 @@ using Conjure;
 namespace Conjure.TestScripts;
 
 /// <summary>
+/// A script on a joined child casts past its solid piece and its own sensor.
+/// </summary>
+public sealed class IgnoreChildProbe : ScriptBehaviour
+{
+    public long First;
+    public long Swept;
+    public int Rays;
+    public int Sphere = -1;
+    public int Box = -1;
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        const QueryFlags flags = QueryFlags.IncludeTriggers;
+        Vector3 origin = new Vector3(0.0f, 10.0f, 0.0f);
+        Vector3 down = -Vector3.UnitY;
+        if (Physics.Raycast(origin, down, 12.0f, out RaycastHit hit, flags, ignore: Entity))
+        {
+            First = (long)hit.Part.Id;
+        }
+        Span<RaycastHit> hits = stackalloc RaycastHit[4];
+        Rays = Physics.RaycastAll(origin, down, 12.0f, hits, flags, ignore: Entity);
+        if (Physics.SphereCast(origin, 0.25f, down, 12.0f, out RaycastHit sweep, flags, ignore: Entity))
+        {
+            Swept = (long)sweep.Part.Id;
+        }
+        Span<Entity> found = stackalloc Entity[4];
+        Vector3 centre = new Vector3(0.0f, 3.0f, 0.0f);
+        Sphere = Physics.OverlapSphere(centre, 0.2f, found, flags, ignore: Entity);
+        Box = Physics.OverlapBox(centre, new Vector3(0.2f), Quaternion.Identity, found, flags, ignore: Entity);
+    }
+}
+
+/// <summary>
 /// The Physics query overloads with and without QueryFlags over a ground plane and a trigger volume centred at
 /// (0, 3, 0): what a ray straight down from (0, 10, 0) and a small sphere at the volume's centre find.
 /// </summary>
