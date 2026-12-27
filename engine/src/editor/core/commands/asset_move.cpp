@@ -516,6 +516,12 @@ namespace conjure::editor::moving {
             warnings.push_back(message);
             plan.stamps.push_back(message);
         }
+        auto uses = core::json::document::array();
+        for (const auto &use : plan.uses) {
+            uses.push_back(core::json::object({
+              {"file", use.file}, {"line", static_cast<u64>(use.line)}, {"path", use.path}, {"rewrites", use.rewrites}
+            }));
+        }
         // The answer to the preview decides whether the scripts change, so both answers have the same token.
         for (const auto *edits : {&plan.documents, &plan.scripts}) {
             for (const auto &edit : *edits) {
@@ -540,7 +546,7 @@ namespace conjure::editor::moving {
             "Rename" : "Move", paths::filename(roots.front().from));
         outcome.result = core::json::object({
             {"moves", forward}, {"dryRun", dry}, {"expected", token}, {"scripts", warnings},
-            {"scriptPaths", static_cast<u64>(plan.scriptPaths)},
+            {"scriptPaths", static_cast<u64>(plan.scriptPaths)}, {"uses", uses},
             {"documents", static_cast<u64>(plan.documents.size())}, {"files", static_cast<u64>(plan.paths.size())}
         });
         outcome.skipRecording = dry || invocation.takingBack;

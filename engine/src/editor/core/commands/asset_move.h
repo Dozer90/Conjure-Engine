@@ -25,6 +25,14 @@ namespace conjure::editor::moving {
         [[nodiscard]] usize memory() const noexcept;
     };
 
+    // One place that names a moved file by its path. updateScripts rewrites those that say so.
+    struct path_use {
+        std::string file = "";
+        usize line = 0;             // 0 when the file could not be read
+        std::string path = "";
+        bool rewrites = false;
+    };
+
     struct changes {
         location root = {};
         rename_map names = {};
@@ -37,6 +45,7 @@ namespace conjure::editor::moving {
         usize scriptPaths = 0;
         bool updateScripts = false;
         std::vector<std::string> warnings = {};
+        std::vector<path_use> uses = {};
         std::vector<std::string> facts = {};
         std::vector<std::string> stamps = {};
         std::string scene = "";

@@ -15,6 +15,7 @@
 #include <format>
 #include <iterator>
 #include <span>
+#include <tuple>
 #include <vector>
 
 namespace conjure::editor::moving {
@@ -173,6 +174,7 @@ namespace conjure::editor::moving {
                 return error;
             }
             plan.warnings.push_back(std::format("Check {} for paths. Conjure could not read it.", name));
+            plan.uses.push_back({.file = name});
             return core::status::success();
         }
 
@@ -409,7 +411,8 @@ namespace conjure::editor::moving {
                 if (next != path) {
                     const auto tail = skip_trivia(source, i);
                     const bool whole = tail < source.size() && (source[tail] == ')' || source[tail] == ',');
-                    if (whole && plain_literal(next) && source.substr(end).starts_with('"')) {
+                    const bool rewrites = whole && plain_literal(next) && source.substr(end).starts_with('"');
+                    if (rewrites) {
                         rewritten.append(source.substr(copied, begin - copied));
                         rewritten += next;
                         copied = end;
@@ -418,6 +421,7 @@ namespace conjure::editor::moving {
                     // Include intervening comments and strings, counting each byte at most once.
                     line += static_cast<usize>(std::ranges::count(source.substr(counted, start - counted), '\n'));
                     counted = start;
+                    plan.uses.push_back({name, line, path, rewrites});
                     if (whole) {
                         plan.warnings.push_back(std::format(
                           "{}, line {}, loads {} by its path.", name, line, paths::filename(path)
@@ -534,6 +538,7 @@ namespace conjure::editor::moving {
                     inspect_script(plan, name, source.value(), record.id);
                 } else {
                     plan.warnings.push_back(std::format("Check {} for paths. Conjure could not read it.", name));
+                    plan.uses.push_back({.file = name});
                 }
             } else if (editable(name)) {
                 if (iends_with(name, ".gltf") && !needs_gltf_read(context, plan, database, record)) {
@@ -558,6 +563,7 @@ namespace conjure::editor::moving {
             plan.scripts.clear();
         }
         std::ranges::sort(plan.warnings);
+        std::ranges::sort(plan.uses, {}, [](const path_use &use) { return std::tie(use.file, use.line); });
         std::ranges::sort(plan.documents, {}, &replacement::name);
         return core::status::success();
     }

@@ -661,17 +661,19 @@ namespace conjure::editor::ui {
         const auto time = copy->local_time();
         if (mConfirmDiscardCopy) {
             dialog.headline(
-              "Discard Recovery Copy?", "This permanently removes the copy.", kit::prompt_sign::WARNING
+              std::format("Discard the Unsaved Changes to {}?", name), "This can't be undone.",
+              kit::prompt_sign::WARNING
             );
         } else {
-            dialog.headline("Recover Unsaved Scene?", "Opening the copy leaves the saved scene untouched.");
+            dialog.headline(
+              std::format("Recover Unsaved Changes to {}?", name), "The scene's file stays as it is until you save."
+            );
         }
-        const auto path = copy->path.empty() ? std::string_view("Untitled") : std::string_view(copy->path);
-        dialog.facts({{"Scene", name}, {"File", path, !copy->path.empty()}, {"Last copy", time}});
+        dialog.facts({{"Last Copy", time}});
         support::problem_line(mRecoveryError);
         const kit::dialog_buttons row = mConfirmDiscardCopy ?
-          kit::dialog_buttons{.confirm = "Discard Copy", .cancel = "Cancel", .destructive = true} :
-          kit::dialog_buttons{.confirm = "Open Copy", .alternative = "Discard Copy", .cancel = "Later"};
+          kit::dialog_buttons{.confirm = "Discard", .cancel = "Cancel", .destructive = true} :
+          kit::dialog_buttons{.confirm = "Recover", .alternative = "Discard...", .cancel = "Later"};
         switch (dialog.buttons(row)) {
             case kit::dialog_choice::CONFIRM: {
                 const auto result = mConfirmDiscardCopy ? autosave->discard_copy() : autosave->open_copy(context);
@@ -726,12 +728,12 @@ namespace conjure::editor::ui {
         }
         const project_trust *trust = context.trust();
         if (askRename) {
-            dialog.headline("Rename Project File?", "Its contents stay the same. Older editors look for the old name.");
             const auto source = support::utf8_from_path(rename->source.filename());
             const auto target = support::utf8_from_path(rename->target.filename());
-            dialog.facts({
-              {"From", source}, {"To", target}, {"In", support::utf8_from_path(rename->source.parent_path()), true},
-            });
+            dialog.headline(
+              std::format("Rename {} to {}?", source, target),
+              "The project stays the same, but older editors can't open it."
+            );
             const auto choice = dialog.buttons({.confirm = "Rename and Open", .cancel = "Cancel"});
             if (choice == kit::dialog_choice::CANCEL) {
                 (void) answer_trust_prompt(context, false);

@@ -272,8 +272,7 @@ namespace conjure::editor::ui {
 
         void reference_list(kit::modal_dialog &dialog, std::string_view key, std::span<const std::string> names) {
             if (names.size() > 5) {
-                const auto unit = key == "script_paths" ? "Paths" : "Files";
-                dialog.files(key, names, std::format("{} {}", names.size(), unit));
+                dialog.files(key, names, std::format("{} Files", names.size()));
                 return;
             }
             for (const auto &name : names) {
@@ -286,15 +285,13 @@ namespace conjure::editor::ui {
             if (paths.size() == 0) {
                 return;
             }
-            if (!heading.empty()) {
-                kit::label({.text = heading});
-            }
+            kit::label({.text = heading});
             std::vector<std::string> names = {};
             names.reserve(paths.size());
             for (const auto path : paths) {
                 names.emplace_back(path.as_string());
             }
-            reference_list(dialog, heading.empty() ? "script_paths" : heading, names);
+            reference_list(dialog, heading, names);
         }
 
         /// <summary>
@@ -717,6 +714,51 @@ namespace conjure::editor::ui {
             panel.mTreeSelection = std::move(selected);
         }
 
+        /// <summary>
+        /// The question's name and the places that use the old path: those that can follow in a list, the rest in
+        /// view as work left to do. True for a rename.
+        /// </summary>
+        [[nodiscard]] bool ask(kit::modal_dialog &dialog) const {
+            const auto moves = request.root()["moves"];
+            const auto from = moves[usize(0)]["from"].as_string();
+            const auto name = core::vfs::path_utils::filename(from);
+            const bool renames = moves.size() == 1 && core::vfs::path_utils::parent(from) ==
+              core::vfs::path_utils::parent(moves[usize(0)]["to"].as_string());
+            const std::string_view verb = renames ? "Rename " : "Move ";
+            const bool folder = moves.size() == 1 && expectedFiles.empty();
+            const auto title = moves.size() == 1 ? std::format("{}{}{}?", verb, name, folder ? " " : "") :
+              std::format("Move {} Items?", moves.size());
+
+            std::vector<std::string> follow = {};
+            std::vector<std::string> places = {};
+            const auto uses = preview.root()["uses"];
+            places.reserve(uses.size());
+            std::vector<kit::prompt_fact> left = {};
+            for (const auto use : uses) {
+                const auto line = use["line"].as_u64();
+                if (use["rewrites"].as_bool()) {
+                    follow.push_back(std::format("{}, line {}", use["file"].as_string(), line));
+                    continue;
+                }
+                places.push_back(line == 0 ? "Can't be read" : std::format("Line {}", line));
+                left.push_back({use["file"].as_string(), places.back()});
+            }
+            dialog.headline(
+              title,
+              follow.empty() ? std::string_view() : "These scripts use the old path:",
+              kit::prompt_sign::NONE,
+              folder ? kit::prompt_span{verb.size(), name.size()} : kit::prompt_span{}
+            );
+            dialog.files("script_paths", follow, follow.size() > 5 ? std::format("{} Paths", follow.size()) : "");
+            if (!left.empty()) {
+                const bool one = left.size() == 1;
+                dialog.skipped(
+                  std::format("{} {} changing by hand", left.size(), one ? "path needs" : "paths need"), left
+                );
+            }
+            return renames;
+        }
+
         void draw(editor_context &context, asset_browser_panel &panel) {
             if (!context.project()) {
                 return;
@@ -787,12 +829,13 @@ namespace conjure::editor::ui {
             if (step == phase::QUESTION) {
                 kit::modal_dialog dialog(DIALOG);
                 if (dialog.open()) {
-                    dialog.headline("Move These Assets?", "Paths built at runtime may need manual changes.");
-                    folder_names(dialog, {}, preview.root()["scripts"]);
+                    const bool renames = ask(dialog);
                     const bool updates = preview.root()["scriptPaths"].as_u64() > 0;
+                    const std::string_view anyway = renames ? "Rename Anyway" : "Move Anyway";
+                    const std::string_view both = renames ? "Rename and Update Paths" : "Move and Update Paths";
                     const auto choice = dialog.buttons({
-                      .confirm = updates ? "Move and Update Paths" : "Move Anyway",
-                      .alternative = updates ? "Move Anyway" : "",
+                      .confirm = updates ? both : anyway,
+                      .alternative = updates ? anyway : std::string_view(),
                       .cancel = "Cancel"
                     });
                     if (choice != kit::dialog_choice::NONE) {
