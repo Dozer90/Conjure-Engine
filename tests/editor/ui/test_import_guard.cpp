@@ -9,6 +9,7 @@
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_meta.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/math.h"
 #include "conjure/core/vfs/file_system.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/kit/kit_context.h"
@@ -16,6 +17,7 @@
 #include "conjure/editor/ui/editor_workspace.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/asset_properties_panel.h"
+#include "conjure/editor/ui/panels/project_settings_panel.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/engine/application.h"
 
@@ -60,6 +62,42 @@ namespace {
             panel.show(*id, true);
             REQUIRE(panel.stage(editor.context(), "generateMips", core::json::init_value(false).to_document()));
             return panel;
+        }
+
+        project_settings_panel &stage_layer() {
+            scope.set_display_size(math::vec2(1600.0f, 1200.0f));
+            REQUIRE(workspace.show_panel("project_settings"));
+            auto *settings = dynamic_cast<project_settings_panel *>(workspace.find_panel("project_settings"));
+            REQUIRE(settings != nullptr);
+            for (int count = 0; count < 5; ++count) {
+                frame();
+            }
+            // Every list has Add. Click the one under Object Layers.
+            const auto &record = uiKit.kit().record();
+            bool inLayers = false;
+            math::vec2 centre = {};
+            bool found = false;
+            for (const auto &item : record.items()) {
+                if (item.kind == kit::widget_kind::SECTION) {
+                    inLayers = record.key_of(item) == "layers";
+                }
+                if (inLayers && item.kind == kit::widget_kind::BUTTON && record.key_of(item) == "add") {
+                    REQUIRE(item.has(kit::item_state_flags::VISIBLE));
+                    centre = item.bounds.centre();
+                    found = true;
+                    break;
+                }
+            }
+            REQUIRE(found);
+            scope.set_mouse(centre, false);
+            frame();
+            scope.set_mouse(centre, true);
+            frame();
+            scope.set_mouse(centre, false);
+            frame();
+            frame();
+            REQUIRE(settings->list_question(editor.context()) == "Apply changes to Object Layers?");
+            return *settings;
         }
 
         bool shows(std::string_view text) {
@@ -220,6 +258,85 @@ TEST_SUITE("editor/ui/import_guard") {
         view.answer("alternative");
         CHECK(view.editor.application().is_quit_requested());
         CHECK(panel.close_question(context).empty());
+    }
+
+    TEST_CASE("editor_workspace - quit names the draft and both pending imports in one question") {
+        import_guard_view view = {};
+        auto &properties = view.stage();
+        auto &context = view.editor.context();
+        const auto root = view.editor.project_directory();
+        (void) editor_test::write_tiny_png(root / "assets/slate.png");
+        (void) view.editor.ok("asset.import", core::json::object({{"source", "slate.png"}}));
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        const auto slate = database.find_by_path("assets://slate.png");
+        REQUIRE(slate.has_value());
+        properties.show(*slate, true);
+        REQUIRE(properties.stage(context, "filter", core::json::init_value("point").to_document()));
+        const auto project = root / "project.json";
+        const auto original = editor_test::read_text_file(project);
+        const auto brickMeta = root / "assets/brick.png.meta";
+        const auto slateMeta = root / "assets/slate.png.meta";
+        const auto first = editor_test::read_text_file(brickMeta);
+        const auto second = editor_test::read_text_file(slateMeta);
+        auto &settings = view.stage_layer();
+        properties.set_open(false);
+        settings.set_open(false);
+
+        view.workspace.request_quit(context);
+        REQUIRE(view.workspace.import_question_pending());
+        view.frame();
+        view.frame();
+        CHECK(view.shows("Unsaved Settings"));
+        CHECK(view.shows("Apply changes to Object Layers? Import settings are also waiting for "
+          "assets://brick.png, assets://slate.png."));
+        CHECK(view.shows("Apply"));
+        CHECK(view.shows("Discard"));
+        CHECK(view.shows("Cancel"));
+        CHECK_FALSE(view.editor.application().is_quit_requested());
+        CHECK(editor_test::read_text_file(project) == original);
+        CHECK(editor_test::read_text_file(brickMeta) == first);
+        CHECK(editor_test::read_text_file(slateMeta) == second);
+
+        bool saved = false;
+        bool cancelled = false;
+        SUBCASE("Cancel keeps both drafts") {
+            view.press("cancel");
+            cancelled = true;
+        }
+        SUBCASE("Discard leaves all three files alone") {
+            view.press("alternative");
+        }
+        SUBCASE("Apply saves both before quitting") {
+            view.press("confirm");
+            view.frame();
+            REQUIRE(view.shows("Applying Project Settings... Importing brick.png, slate.png..."));
+            CHECK_FALSE(view.editor.application().is_quit_requested());
+            view.frame();
+            saved = true;
+        }
+        CHECK_FALSE(view.workspace.import_question_pending());
+        CHECK(view.editor.application().is_quit_requested() == !cancelled);
+        CHECK(settings.list_question(context).empty() == !cancelled);
+        CHECK(properties.close_question(context).empty() == !cancelled);
+        CHECK((editor_test::read_text_file(project) != original) == saved);
+        CHECK((editor_test::read_text_file(brickMeta) != first) == saved);
+        CHECK((editor_test::read_text_file(slateMeta) != second) == saved);
+    }
+
+    TEST_CASE("editor_workspace - Undo in Project Settings keeps the pending import and scene history") {
+        import_guard_view view = {};
+        auto &properties = view.stage();
+        auto &context = view.editor.context();
+        (void) view.editor.create_entity("Retain this");
+        auto &settings = view.stage_layer();
+        REQUIRE(settings.lists_focused());
+        REQUIRE(context.undo().can_undo());
+        const auto cursor = context.undo().cursor();
+        view.undo();
+        CHECK(settings.list_question(context).empty());
+        CHECK_FALSE(properties.close_question(context).empty());
+        CHECK(context.undo().cursor() == cursor);
+        CHECK_FALSE(context.undo().can_redo());
     }
 
     TEST_CASE("editor_workspace - opening another project asks about imports but changing scenes keeps them") {

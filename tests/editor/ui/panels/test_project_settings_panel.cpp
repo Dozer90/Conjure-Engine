@@ -246,14 +246,21 @@ namespace {
     }
 
     /// <summary>
-    /// The whole text of the tooltip the last frame showed; "" without one. Of the panel's labels only a tooltip's is a
-    /// caption in the body text's colour.
+    /// A section note such as Collides With has the same ink as help. Only take the caption at the start
+    /// of the actual tooltip window, whether a single line or the kit's recorded wrapped paragraph.
     /// </summary>
     [[nodiscard]] std::string tooltip_text() {
-        for (const kit::record_item &item : record().items()) {
-            if (item.kind == kit::widget_kind::LABEL && item.role == kit::type_role::CAPTION &&
-                item.text == kit::colour_token::BODY_TEXT) {
-                return std::string(record().text_of(item));
+        for (const ImGuiWindow *window : ImGui::GetCurrentContext()->Windows) {
+            if (!window->Active || (window->Flags & ImGuiWindowFlags_Tooltip) == 0) {
+                continue;
+            }
+            const ImVec2 start = window->DC.CursorStartPos;
+            for (const kit::record_item &item : record().items()) {
+                if (item.kind == kit::widget_kind::LABEL && item.role == kit::type_role::CAPTION &&
+                    item.text == kit::colour_token::BODY_TEXT && item.bounds.min.x == start.x &&
+                    item.bounds.min.y == start.y) {
+                    return std::string(record().text_of(item));
+                }
             }
         }
         return {};
@@ -547,6 +554,84 @@ namespace {
         io.AddMousePosEvent(-1000.0f, -1000.0f);
     }
 #endif
+
+    // The three Add buttons share a key. Look within the requested section, or in just one numbered row
+    // for Remove and Restore. Use the rendered hit area, including at the narrow dock width.
+    struct layers_view {
+        editor_test::headless_editor editor;
+        project_settings_panel panel = {};
+        imgui_frame_scope scope{math::vec2(1280.0f, 4000.0f)};
+        editor_test::ui_kit uiKit;
+        f32 width = 700.0f;
+
+        explicit layers_view(const editor_test::headless_editor_options &options = {}) :
+            editor(options) {
+            draw();
+        }
+
+        void draw(int count = 3) {
+            frames_at(editor, panel, scope, width, count);
+        }
+
+        void click(const kit::record_item &item) {
+            REQUIRE(item.has(kit::item_state_flags::VISIBLE));
+            const auto at = item.bounds.centre();
+            scope.set_mouse(at, false);
+            draw(2);
+            scope.set_mouse(at, true);
+            draw(1);
+            scope.set_mouse(at, false);
+            draw(1);
+            scope.set_mouse(math::vec2(-1000.0f, -1000.0f), false);
+            draw();
+        }
+
+        void press(usize from, std::string_view label) {
+            CAPTURE(label);
+            const auto items = record().items();
+            const bool oneRow = items[from].kind == kit::widget_kind::PROPERTY_ROW;
+            for (const auto &item : items.subspan(from + 1)) {
+                if (item.kind == kit::widget_kind::SECTION || (oneRow && item.kind == kit::widget_kind::PROPERTY_ROW)) {
+                    break;
+                }
+                if (item.kind == kit::widget_kind::BUTTON && record().text_of(item) == label) {
+                    click(item);
+                    return;
+                }
+            }
+            FAIL("No list button " << label);
+        }
+
+        void change(std::string_view action) {
+            press(section_index("list_changes"), action);
+        }
+
+        void rename(std::string_view row, const char *name) {
+            const auto &field = CONJURE_REQUIRE_NOT_NULL(field_in(row));
+            REQUIRE(field.kind == kit::widget_kind::TEXT_FIELD);
+            type_into(editor, panel, scope, field.id, name);
+        }
+
+        [[nodiscard]] std::string question() {
+            return panel.list_question(editor.context());
+        }
+
+        [[nodiscard]] std::string bytes() {
+            return editor_test::read_text_file(editor.context().project()->file_path());
+        }
+    };
+
+    [[nodiscard]] const kit::record_item &pair_box(std::string_view key) {
+        CAPTURE(key);
+        const auto &cell = CONJURE_REQUIRE_NOT_NULL(record().find(key));
+        REQUIRE(cell.kind == kit::widget_kind::CHECKBOX);
+        REQUIRE(cell.has(kit::item_state_flags::VISIBLE));
+        return cell;
+    }
+
+    [[nodiscard]] bool pair_checked(std::string_view key) {
+        return pair_box(key).text == kit::colour_token::ACCENT_FILL_TEXT;
+    }
 }
 
 TEST_SUITE("editor/ui/panels/project_settings_panel") {
@@ -593,7 +678,16 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         usize sections = 1;
         const core::json::document file = editor.context().project()->to_json();
         for (const auto [key, item] : file.root().members()) {
+            // The three editable lists have dedicated sections. Their fields are counted separately below.
+            if (key == "layers") {
+                sections += 3;
+                continue;
+            }
             expected += item.is_object() ? item.size() : (item.is_array() ? item.size() : 1);
+            if ((key == "audio" && item.contains("groups")) ||
+                (key == "extensions" && item.contains("physics_layers"))) {
+                --expected;
+            }
             sections += item.is_object() || item.is_array() ? 1u : 0u;
             if (key == "window" && !item.contains("title")) {
                 ++expected;     // An inherited title still has a field.
@@ -627,7 +721,17 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         // Each row is labelled with its key in sentence words; the folder is the project's.
         CHECK(record().text_of(record().items()[row_index("/window/width")]) == "Width");
         CHECK(label_holds(editor.project_directory().filename().generic_string()));
-        CHECK(label_holds("Saved to project.json at once"));
+        const auto note = joined(note_lines(section_index(project_settings_panel::PROJECT_SECTION_KEY),
+          kit::colour_token::FAINT));
+        CHECK(note.starts_with("Apply saves layer and sound group lists together. Other edits save to project.json "
+          "at once."));
+        CHECK(record().text_of(record().items()[section_index("layers")]) == "Object Layers");
+        CHECK(record().text_of(record().items()[section_index("collision_layers")]) == "Collision Layers");
+        CHECK(record().text_of(record().items()[section_index("sound_groups")]) == "Sound Groups");
+        CHECK(has_row("/layers/#none"));
+        CHECK(field_in("collision_0") != nullptr);
+        CHECK_FALSE(has_row("/audio/groups"));
+        CHECK_FALSE(has_row("/extensions/physics_layers"));
     }
 
     TEST_CASE("project_settings_panel - rows and sections read in sentence words, the row's tooltip says what the "
@@ -702,12 +806,11 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(tooltip_text() != includes);
         hover_at(record().items()[row_index("/assets/always_include")].bounds, 60.0f);
         CHECK(tooltip_text() == includes);
-        // Only the read-only list sends the user to the project file.
-        const std::string_view elsewhere = "To change it, close the project and edit the project file.";
+        // The object list is now editable in the panel.
         hover("/physics/gravity");
         CHECK(tooltip_text() == help::setting_text("physics", "gravity"));
         hover(project_settings_panel::field_pointer("layers", "#none"));
-        CHECK(tooltip_text() == std::format("This project names no layers.\n{}", elsewhere));
+        CHECK(tooltip_text() == "Choose Add to name an object layer.");
         // In a narrow panel the slot cuts the label: it shows whole in place under the pointer (#399), and the tooltip
         // still holds the help alone.
         frames_at(editor, panel, scope, 300.0f, 2);
@@ -720,6 +823,225 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         REQUIRE(revealed != nullptr);
         CHECK(record().text_of(*revealed) == "Max fixed steps per frame");
         CHECK(tooltip_text() == help::setting_text("time", "max_fixed_steps_per_frame"));
+    }
+
+    TEST_CASE("project_settings_panel - list Undo takes one draft change and Revert takes the rest") {
+        layers_view view;
+        const auto original = view.bytes();
+        const auto before = view.editor.context().undo().cursor();
+        view.press(section_index("layers"), "Add");
+        CHECK(view.question() == "Apply changes to Object Layers?");
+        view.rename("/layers/0", "Pickup");
+        view.press(section_index("sound_groups"), "Add");
+        CHECK(view.question() == "Apply changes to Object Layers and Sound Groups?");
+        CHECK(label_holds("Unsaved List Changes"));
+        REQUIRE(has_row("audio.groups[0]"));
+        CHECK(description(view.editor).layers.empty());
+        CHECK(description(view.editor).audio.groups.empty());
+        CHECK(view.bytes() == original);
+
+        view.change("Undo");
+        CHECK_FALSE(has_row("audio.groups[0]"));
+        CHECK(view.question() == "Apply changes to Object Layers?");
+        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(field_in("/layers/0"))) == "Pickup");
+        view.change("Revert");
+        CHECK(view.question().empty());
+        CHECK(has_row("/layers/#none"));
+        CHECK_FALSE(has_row("/layers/0"));
+        CHECK(record().find("list_changes") == nullptr);
+        CHECK(view.editor.context().undo().cursor() == before);
+        CHECK(view.bytes() == original);
+    }
+
+    TEST_CASE("project_settings_panel - Apply saves three lists and a collision pair as one undoable edit") {
+        layers_view view;
+        const auto before = view.editor.context().undo().cursor();
+        const auto original = view.bytes();
+        view.press(section_index("layers"), "Add");
+        view.rename("/layers/0", "Collectible");
+        view.press(section_index("collision_layers"), "Add");
+        view.rename("collision_1", "Player");
+        view.press(section_index("collision_layers"), "Add");
+        view.rename("collision_2", "Bullet");
+        view.click(pair_box("2_1"));
+        CHECK_FALSE(pair_checked("1_2"));
+        CHECK_FALSE(pair_checked("2_1"));
+        CHECK(pair_checked("1_1"));
+        view.press(section_index("sound_groups"), "Add");
+        view.rename("audio.groups[0]", "Hits");
+        CHECK(view.question() ==
+          "Apply changes to Object Layers, Collision Layers and Collides With, and Sound Groups?");
+        CHECK(view.bytes() == original);
+        view.change("Apply");
+        CHECK(view.question().empty());
+        CHECK(view.editor.context().undo().cursor() == before + 1);
+        const auto saved = view.bytes();
+        CHECK(saved != original);
+        const auto check_lists = [&] {
+            const auto &project = description(view.editor);
+            REQUIRE(project.layers.size() == 1);
+            CHECK(project.layers.front() == "Collectible");
+            REQUIRE(project.audio.groups.size() == 1);
+            CHECK(project.audio.groups.front().name == "Hits");
+            const auto physics = project.extensions.root()["physics_layers"];
+            REQUIRE(physics["names"].size() == 3);
+            CHECK(physics["names"][1].as_string() == "Player");
+            CHECK(physics["names"][2].as_string() == "Bullet");
+            REQUIRE(physics["ignore"].size() == 1);
+            CHECK(physics["ignore"][0][0].as_string() == "Player");
+            CHECK(physics["ignore"][0][1].as_string() == "Bullet");
+        };
+        check_lists();
+        (void) view.editor.ok("history.undo");
+        view.draw();
+        CHECK(view.bytes() == original);
+        CHECK(has_row("/layers/#none"));
+        CHECK_FALSE(has_row("collision_1"));
+        CHECK_FALSE(has_row("audio.groups[0]"));
+        (void) view.editor.ok("history.redo");
+        view.draw();
+        CHECK(view.bytes() == saved);
+        check_lists();
+        CHECK_FALSE(pair_checked("1_2"));
+        CHECK_FALSE(pair_checked("2_1"));
+    }
+
+    TEST_CASE("project_settings_panel - paging and hovering keep both collision names and the symmetric check") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("extensions":{"physics_layers":{
+            "names":["default","Player","Water","Stone","Glass","Enemy","Terrain","Spark","Bullet","Door","Pad","UI"],
+            "ignore":[["Player","Bullet"]]
+        }})";
+        layers_view view(options);
+        view.width = 260.0f;
+        view.draw();
+        REQUIRE(label_holds("1 of 3"));
+        CHECK(record().find("1_4") == nullptr);
+        CHECK(record().text_of(pair_box("8_1")) == "Bullet × Player");
+        CHECK_FALSE(pair_checked("8_1"));
+        view.scope.set_mouse(pair_box("8_1").bounds.centre(), false);
+        view.draw(40);
+        CHECK(tooltip_text() == "Bullet × Player");
+        view.click(pair_box("8_1"));
+        CHECK(pair_checked("8_1"));
+        view.press(section_index("collision_layers"), "Next");
+        CHECK(label_holds("2 of 3"));
+        CHECK(record().find("8_1") == nullptr);
+        CHECK(record().text_of(pair_box("1_4")) == "Player × Glass");
+        view.press(section_index("collision_layers"), "Next");
+        CHECK(label_holds("3 of 3"));
+        CHECK(pair_checked("1_8"));
+        CHECK(record().text_of(pair_box("1_8")) == "Player × Bullet");
+        view.scope.set_mouse(pair_box("1_8").bounds.centre(), false);
+        view.draw(40);
+        CHECK(tooltip_text() == "Player × Bullet");
+        view.press(section_index("collision_layers"), "Next");
+        CHECK(label_holds("1 of 3"));
+        view.press(section_index("collision_layers"), "Previous");
+        CHECK(label_holds("3 of 3"));
+
+        view.width = 560.0f;
+        view.draw();
+        CHECK_FALSE(label_holds("of 3"));
+        for (usize column = 0; column < 12; ++column) {
+            CAPTURE(column);
+            CHECK(pair_checked(std::format("1_{}", column)));
+        }
+        view.change("Undo");
+        CHECK_FALSE(pair_checked("1_8"));
+        CHECK_FALSE(pair_checked("8_1"));
+        CHECK(view.question().empty());
+    }
+
+    TEST_CASE("project_settings_panel - Restore reuses the retired collision number and its previous pairs") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("extensions":{"physics_layers":{
+            "names":["default","Player","Bullet","Water"],"ignore":[["Player","Bullet"]]
+        }})";
+        layers_view view(options);
+        const auto original = view.bytes();
+        view.width = 260.0f;
+        view.draw();
+        CHECK_FALSE(label_holds("1 of 2"));
+        CHECK_FALSE(pair_checked("1_2"));
+        CHECK(pair_checked("2_3"));
+        view.press(row_index("collision_1"), "Remove");
+        CHECK(value_text_of("collision_1") == "Missing · Player (1)");
+        CHECK(record().find("1_2") == nullptr);
+        CHECK(record().find("2_1") == nullptr);
+        CHECK(pair_checked("2_3"));
+        view.press(section_index("collision_layers"), "Add");
+        CHECK(has_row("collision_4"));
+        CHECK(record().text_of(pair_box("2_4")) == "Bullet × Layer 4");
+        view.change("Apply");
+        CHECK(label_holds("Scripts may still use Player."));
+        view.change("Cancel");
+        CHECK(view.bytes() == original);
+        view.change("Apply");
+        view.change("Apply Changes");
+        REQUIRE(view.question().empty());
+        const auto retired = description(view.editor).extensions.root()["physics_layers"]["retired"];
+        REQUIRE(retired.size() == 1);
+        CHECK(retired[0].as_u64() == 1);
+        CHECK(record().find("2_1") == nullptr);
+        view.press(row_index("collision_1"), "Restore");
+        CHECK(label_holds("1 of 2"));
+        CHECK_FALSE(pair_checked("1_2"));
+        CHECK_FALSE(pair_checked("2_1"));
+        CHECK(record().text_of(pair_box("2_1")) == "Bullet × Player");
+        view.change("Apply");
+        const auto restored = description(view.editor).extensions.root()["physics_layers"];
+        CHECK(restored["retired"].size() == 0);
+        CHECK(restored["names"][1].as_string() == "Player");
+        CHECK(restored["names"][4].as_string() == "Layer 4");
+        CHECK_FALSE(pair_checked("2_1"));
+    }
+
+    TEST_CASE("project_settings_panel - a conflicting client edit refuses Apply and Revert shows the client list") {
+        layers_view view;
+        view.press(section_index("layers"), "Add");
+        view.rename("/layers/0", "Draft");
+        (void) view.editor.ok("project.set_settings", core::json::object({
+            {"settings", core::json::object({{"layers", core::json::array({"Client"})}})}
+        }));
+        const auto saved = view.bytes();
+        const auto cursor = view.editor.context().undo().cursor();
+        view.draw();
+        view.change("Apply");
+        CHECK(label_holds("layers changed while you edited it."));
+        CHECK(view.bytes() == saved);
+        CHECK(view.editor.context().undo().cursor() == cursor);
+        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(field_in("/layers/0"))) == "Draft");
+        view.change("Revert");
+        CHECK(view.question().empty());
+        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(field_in("/layers/0"))) == "Client");
+    }
+
+    TEST_CASE("project_settings_panel - Play and Pause keep a waiting draft separate from the running lists") {
+        layers_view view;
+        const auto saved = view.bytes();
+        view.press(section_index("layers"), "Add");
+        view.rename("/layers/0", "Draft");
+        (void) view.editor.ok("play.start");
+        for (const auto action : {"playing", "paused"}) {
+            CAPTURE(action);
+            if (std::string_view(action) == "paused") {
+                (void) view.editor.ok("play.pause");
+            }
+            view.draw();
+            CHECK(label_holds("Your list changes are waiting until you stop the game."));
+            CHECK(has_row("/layers/#none"));
+            CHECK_FALSE(has_row("/layers/0"));
+            CHECK(pair_box("0_0").has(kit::item_state_flags::DISABLED));
+            CHECK(view.question() == "Apply changes to Object Layers?");
+            CHECK(view.bytes() == saved);
+        }
+        (void) view.editor.ok("play.stop");
+        view.draw();
+        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(field_in("/layers/0"))) == "Draft");
+        CHECK_FALSE(pair_box("0_0").has(kit::item_state_flags::DISABLED));
+        view.change("Revert");
+        CHECK(view.bytes() == saved);
     }
 
     TEST_CASE("project_settings_panel - a right click on a row copies the setting's name in project.json") {
@@ -1038,7 +1360,8 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
             const f32 bodyWidth = header.width() - 2.0f * padding;
             const std::vector<kit::record_item> note = note_lines(project, kit::colour_token::FAINT);
             REQUIRE_FALSE(note.empty());
-            CHECK(joined(note) == "Saved to project.json at once; most settings apply when the project opens next.");
+            CHECK(joined(note) == "Apply saves layer and sound group lists together. Other edits save to "
+              "project.json at once. Most settings take effect when the project opens next.");
             if (width < 400.0f) {
                 CHECK(note.size() > 1);
             }
@@ -1120,7 +1443,12 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         REQUIRE(member != nullptr);
         for (const std::string_view key : {"layers", "extensions"}) {
             CAPTURE(key);
-            CHECK(note_lines(section_index(key), kit::colour_token::FAINT).empty());
+            const auto note = note_lines(section_index(key), kit::colour_token::FAINT);
+            if (key == "layers") {
+                CHECK(joined(note) == "Find objects by layer in scripts. Clearing a name keeps its number.");
+            } else {
+                CHECK(note.empty());
+            }
             const usize row = row_index(project_settings_panel::field_pointer(key, "#none"));
             const kit::record_item *none = none_after(row);
             REQUIRE(none != nullptr);
