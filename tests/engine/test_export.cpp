@@ -7811,6 +7811,44 @@ TEST_SUITE("engine/export_script_assets") {
         }
     }
 
+    TEST_CASE("export_pipeline - an off component and script keep their switches and referenced assets") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_switches");
+        write_script_asset(directory, "data/single.bytes", "conjure.assets.binary", SCRIPT_ASSET_SINGLE, "single");
+        const auto source = std::format(R"({{
+          "format":"conjure.scene","version":1,"name":"start","settings":{{}},
+          "roots":["22222222-0000-4000-8000-000000000001"],
+          "archive":{{"entities":[{{"components":{{
+            "conjure.scene.guid":{{"value":"22222222-0000-4000-8000-000000000001"}},
+            "conjure.scene.name":{{"value":"Door"}},
+            "conjure.renderer.sprite":{{}}, "conjure.renderer.sprite:off":{{}},
+            "conjure.scripting.script_component":{{"scripts":[{{
+              "class":"Game.Spawner","hash":7,"enabled":false,"fields":{{"Sound":"{}"}}
+            }}]}}
+          }}}}]}}
+        }})", SCRIPT_ASSET_SINGLE);
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/scenes/start.scene.json", source));
+        const auto loaded = engine_test::write_project(directory.path() / "project", "off", "scenes/start.scene.json");
+        const auto ran = export_content(loaded, directory.path() / "out");
+        CONJURE_REQUIRE_OK(ran);
+        core::vfs::native_file_system files(directory.path() / "out" / "cooked", true);
+        assets::pack_reader pack = {};
+        CONJURE_REQUIRE_OK(pack.open(files, "content.cpak"));
+        CHECK(pack.find_by_name("assets://data/single.bytes") != nullptr);
+        const auto *entry = pack.find_by_name("assets://scenes/start.scene.json");
+        REQUIRE(entry != nullptr);
+        const auto blob = pack.read(*entry);
+        CONJURE_REQUIRE_OK(blob);
+        const auto &bytes = blob.value().payload;
+        const auto parsed = core::json::document::parse(
+          std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size())
+        );
+        CONJURE_REQUIRE_OK(parsed);
+        const auto values = parsed.value().root()["archive"]["entities"][0]["components"];
+        CHECK(values.contains("conjure.renderer.sprite:off"));
+        CHECK_FALSE(values["conjure.scripting.script_component"]["scripts"][0]["enabled"].as_bool(true));
+    }
+
     TEST_CASE("regression - #267 an export holds the assets that script fields name") {
         // The scene's importer lists the assets of components only, so an asset that nothing but a script field named
         // was missing from the game, and the export did not say so.

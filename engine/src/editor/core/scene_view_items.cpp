@@ -115,7 +115,8 @@ namespace conjure::editor {
             const auto has = [&mask](ecs::component_id id) {
                 return id.is_valid() && mask.test(id);
             };
-            const bool renderable = has(ids.mesh) || has(ids.sprite);
+            const bool renderable = (has(ids.mesh) && world.is_component_enabled(entity, ids.mesh)) ||
+              (has(ids.sprite) && world.is_component_enabled(entity, ids.sprite));
             const bool shown = renderable || has(ids.camera) || has(ids.light);
             math::aabb local = {};
             if (fit) {
@@ -205,8 +206,8 @@ namespace conjure::editor {
                 if (group == nullptr || !group->has(scene.ids().localTransform) || group->has(scene.ids().parent)) {
                     continue;
                 }
-                const bool mesh = ids.mesh.is_valid() && group->has(ids.mesh);
-                const bool sprite = ids.sprite.is_valid() && group->has(ids.sprite);
+                const bool mesh = ids.mesh.is_valid() && group->is_enabled(ids.mesh);
+                const bool sprite = ids.sprite.is_valid() && group->is_enabled(ids.sprite);
                 if (!mesh && !sprite) {
                     continue;
                 }

@@ -60,6 +60,8 @@ namespace conjure::editor {
         // (none for a component the edit removed); for the entity as a whole, an object of every editable component
         // the entity had right after the edit by registered name (none when the edit removed the entity).
         std::optional<core::json::document> after = std::nullopt;
+        std::optional<bool> enabled = std::nullopt;     // own switch alongside a component value
+        std::vector<std::string> switchedOff = {};      // switches alongside a whole entity's values
         bool removed = false;                           // an edit of the entity as a whole that removed the entity
     };
 

@@ -159,7 +159,8 @@ namespace conjure::editor::access {
       ecs::entity entity,
       ecs::component_id id,
       const core::json::value &initial,
-      write_source source = write_source::EDIT
+      write_source source = write_source::EDIT,
+      bool enabled = true
     );
 
     /// <summary>

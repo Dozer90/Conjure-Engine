@@ -327,6 +327,9 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   the design's `propagate_10k_depth8`, `set_parent_subtree_1k`, `instantiate_prefab_100` and
   `destroy_cascade_10k` are not written.
 
+Prefab comparison reports a switch change under the owning component, once even when its values changed too.
+The archive keeps the switch separate, so restoring the prefab restores both the state and the values.
+
 ## Threading
 
 `scene`, `scene_manager`, `guid_index`, the prefab functions and the serializer are owner-thread only

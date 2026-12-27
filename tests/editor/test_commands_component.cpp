@@ -1190,6 +1190,111 @@ TEST_SUITE("editor/commands_component") {
         ) == protocol_error_code::COMPONENT_NOT_FOUND);
     }
 
+    TEST_CASE("component.set_enabled - the switch has its own undo and survives removal, creation, and replay") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Switch");
+        const auto target = core::json::object({{"entity", guid}, {"type", "sprite"}});
+        auto args = target;
+        args.set("enabled", false);
+        CHECK(editor.fail("component.set_enabled", args) == protocol_error_code::COMPONENT_NOT_FOUND);
+        const auto off = [&](std::string_view id) {
+            const auto get = editor.ok("component.get", core::json::object({{"entity", id}, {"path", "sprite.size"}}));
+            return !get.root()["enabled"].as_bool(true);
+        };
+        const auto added = editor.ok("component.add", args);
+        CHECK_FALSE(added.root()["enabled"].as_bool(true));
+        (void) editor.ok("history.undo");
+        (void) editor.ok("history.redo");
+        CHECK(off(guid));
+        const auto depth = editor.context().undo().cursor();
+        (void) editor.ok("component.set_enabled", args);
+        CHECK(editor.context().undo().cursor() == depth);
+        args.set("enabled", true);
+        (void) editor.ok("component.set_enabled", args);
+        args.set("enabled", false);
+        (void) editor.ok("component.set_enabled", args);
+        CHECK(editor.context().undo().cursor() == depth + 2);
+        for (const auto command : {"history.undo", "history.redo"}) {
+            (void) editor.ok(command);
+            CHECK_FALSE(off(guid));
+            (void) editor.ok(command);
+            CHECK(off(guid));
+        }
+        (void) editor.ok("component.remove", target);
+        (void) editor.ok("history.undo");
+        CHECK(off(guid));
+        const auto identity = core::json::object({{"entity", guid}});
+        const auto list = editor.ok("component.list", identity);
+        const auto entity = editor.ok("entity.get", identity);
+        REQUIRE(list.root()["switchedOff"].size() == 1);
+        CHECK(list.root()["switchedOff"][0].as_string() == "conjure.renderer.sprite");
+        CHECK(entity.root()["switchedOff"][0].as_string() == "conjure.renderer.sprite");
+        CHECK_FALSE(entity.root()["components"].contains("conjure.renderer.sprite:off"));
+        const auto copy = editor.ok("entity.create", core::json::object({
+          {"components", core::json::object({{"sprite", core::json::document::object()}})},
+          {"switchedOff", core::json::document::from_value(entity.root()["switchedOff"])},
+        }));
+        CHECK(off(copy.root()["guid"].as_string()));
+    }
+
+    TEST_CASE("component.set_enabled - tags, bad indices, and unswitchable types cannot change the scene") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Unchanged");
+        const auto depth = editor.context().undo().cursor();
+        const auto hash = editor.world_hash();
+        constexpr auto invalid = protocol_error_code::INVALID_ARGS;
+        const auto change = [&](std::string_view name) {
+            return core::json::object({{"entity", guid}, {"type", name}, {"enabled", false}});
+        };
+        CHECK(editor.fail("component.set_enabled", change("Game.Unknown")) == protocol_error_code::TYPE_NOT_FOUND);
+        CHECK(editor.fail("component.set_enabled", change("transform")) == invalid);
+        auto bad = change("sprite");
+        bad.set("script", 0);
+        CHECK(editor.fail("component.set_enabled", bad) == invalid);
+        constexpr std::string_view tag = "conjure.renderer.sprite:off";
+        for (const auto command : {"component.add", "component.remove"}) {
+            CHECK(editor.fail(command, core::json::object({{"entity", guid}, {"type", tag}})) == invalid);
+        }
+        CHECK(editor.fail("component.set", core::json::object({
+          {"entity", guid}, {"path", tag}, {"value", core::json::document::object()},
+        })) == invalid);
+        CHECK(editor.fail("entity.create", core::json::object({
+          {"components", core::json::object({{"conjure.renderer.sprite:off", core::json::document::object()}})},
+        })) == invalid);
+        CHECK(editor.fail("entity.create", core::json::object({
+          {"switchedOff", core::json::array({"transform"})},
+        })) == invalid);
+        CHECK(editor.context().undo().cursor() == depth);
+        CHECK(editor.world_hash() == hash);
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("component.set_enabled - a script switch round trips by entry index, leaving its sibling alone") {
+        editor_test::headless_editor editor = {};
+        const auto scripts = core::json::array({
+          core::json::object({{"class", "Game.First"}}), core::json::object({{"class", "Game.Second"}}),
+        });
+        const auto created = editor.ok("entity.create", core::json::object({
+          {"components", core::json::object({{"script", core::json::object({{"scripts", scripts}})}})},
+          {"switchedOff", core::json::array({1})},
+        }));
+        const std::string guid(created.root()["guid"].as_string());
+        const auto list = [&] {
+            return editor.ok("component.list", core::json::object({{"entity", guid}}));
+        };
+        CHECK(list().root()["switchedOff"][0].as_i64(-1) == 1);
+        auto args = core::json::object({{"entity", guid}, {"type", "script"}, {"enabled", true}});
+        CHECK(editor.fail("component.set_enabled", args) == protocol_error_code::INVALID_ARGS);
+        args.set("script", 256);
+        CHECK(editor.fail("component.set_enabled", args) == protocol_error_code::INVALID_ARGS);
+        args.set("script", 1);
+        (void) editor.ok("component.set_enabled", args);
+        CHECK(list().root()["switchedOff"].size() == 0);
+        (void) editor.ok("history.undo");
+        CHECK(list().root()["switchedOff"][0].as_i64(-1) == 1);
+    }
+#endif
+
     TEST_CASE("component.list - names the editable components of an entity") {
         editor_test::headless_editor editor = {};
         const std::string guid = editor.create_entity("Listed");

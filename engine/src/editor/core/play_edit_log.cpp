@@ -189,8 +189,12 @@ namespace conjure::editor {
             if (!live.is_object() || !before.is_object()) {
                 return same_json_value(live, before);
             }
+            // Absent means on. A switch changes this entry, not its identity or any field default.
+            if (live["enabled"].as_bool(true) != before["enabled"].as_bool(true)) {
+                return false;
+            }
             for (const core::json::member entry : live.members()) {
-                if (support::is_script_runtime_state(entry.key) || entry.key == "fields") {
+                if (support::is_script_runtime_state(entry.key) || entry.key == "fields" || entry.key == "enabled") {
                     continue;
                 }
                 const core::json::value other = before[entry.key];
@@ -199,7 +203,8 @@ namespace conjure::editor {
                 }
             }
             for (const core::json::member entry : before.members()) {
-                const bool skipped = support::is_script_runtime_state(entry.key) || entry.key == "fields";
+                const bool skipped = support::is_script_runtime_state(entry.key) ||
+                  entry.key == "fields" || entry.key == "enabled";
                 if (!skipped && !live[entry.key].is_valid()) {
                     return false;
                 }
@@ -330,6 +335,9 @@ namespace conjure::editor {
             edit.pointer = std::move(pointer);
             edit.origin = origin;
             edit.after = current_component(context, *guid, id, edit.component);
+            if (edit.after.has_value() && context.components().info(id).is_switchable()) {
+                edit.enabled = scene.world().is_component_enabled(scene.find_guid(*guid), id);
+            }
             keep(std::move(edit));
         };
         // A value named by a property path, as component.set resolves it.
@@ -368,6 +376,9 @@ namespace conjure::editor {
                   current_component(context, *guid, info.id, registered);
                 if (held.has_value()) {
                     components.set(registered, held.value());
+                    if (info.is_switchable() && !scene.world().is_component_enabled(alive, info.id)) {
+                        edit.switchedOff.push_back(registered);
+                    }
                 }
             }
             edit.after = std::move(components);
@@ -383,13 +394,16 @@ namespace conjure::editor {
             for (const core::json::value set : args["sets"]) {
                 path_place(set["entity"], set["path"]);
             }
-        } else if (inverse.name == "component.add" || inverse.name == "component.remove") {
+        } else if (inverse.name == "component.add" || inverse.name == "component.remove" ||
+                   inverse.name == "component.set_enabled") {
             const core::json::value type = args["type"];
             if (type.is_string()) {
                 const core::result<ecs::component_id> id =
                   access::resolve_component_type(context.components(), type.as_string());
                 if (id.has_value()) {
-                    component_place(args["entity"], id.value(), std::string());
+                    const auto index = args["script"];
+                    component_place(args["entity"], id.value(), index.is_integer() ?
+                      std::format("/scripts/{}", index.as_u64()) : std::string());
                 }
             }
         } else if (inverse.name == RENAME) {
@@ -479,9 +493,33 @@ namespace conjure::editor {
             return newest != nullptr && newest->removed ? newest->origin : edit_origin::GAME;
         }
 
+        const auto switch_changed = [&](ecs::component_id id, std::string_view name, const play_edit *edit) {
+            if (!id.is_valid() || !context.components().info(id).is_switchable() ||
+                !scene.world().has_raw(entity, id)) {
+                return false;
+            }
+            auto previous = edit != nullptr ? edit->enabled : play.snapshot_component_enabled(entry.entity, name);
+            if (edit != nullptr && edit->component.empty()) {
+                const auto &off = edit->switchedOff;
+                previous = std::find(off.begin(), off.end(), name) == off.end();
+            }
+            return previous.has_value() && *previous != scene.world().is_component_enabled(entity, id);
+        };
         if (!wholeEntity) {
             const ecs::component_id id = context.components().find(core::string_id(entry.component));
             const std::optional<core::json::document> now = current_component(context, entry.entity, id, component);
+            if (entry.scope == persist_scope::COMPONENT && switch_changed(id, component, last)) {
+                return edit_origin::GAME;
+            }
+            if (const auto index = pinned_script(entry); index.has_value() && now.has_value()) {
+                const bool current = now->root()["scripts"][*index]["enabled"].as_bool(true);
+                const auto prior = last == nullptr ? play.pin_enabled(entry, true) : std::optional<bool>(
+                  left_by(*last, component, "")["scripts"][*index]["enabled"].as_bool(true)
+                );
+                if (prior.has_value() && *prior != current) {
+                    return edit_origin::GAME;
+                }
+            }
             if (last != nullptr) {
                 // Held against what the edit left there, a whole-entity edit's component included.
                 return holds_same(now, left_by(*last, component, pointer), pointer) ? last->origin : edit_origin::GAME;
@@ -506,6 +544,9 @@ namespace conjure::editor {
             const play_edit *edit = latest(entry.entity, registered, "");
             // A component counts that the entity has, had at play.start, or was left with by its latest edit (the game
             // taking one away from an entity a command made is the game's change).
+            if (switch_changed(info.id, registered, edit)) {
+                return edit_origin::GAME;
+            }
             const bool has = scene.world().has_raw(entity, info.id);
             const bool had = snapshot != nullptr && snapshot->has_component(entry.entity, info.id);
             const bool left = edit != nullptr && left_by(*edit, registered, "").is_valid();

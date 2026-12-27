@@ -1,5 +1,6 @@
 #include "editor/core/commands/command_support.h"
 #include "editor/core/component_access.h"
+#include "editor/ui/display_text.h"
 
 #include "conjure/editor/reflection_path.h"
 
@@ -259,6 +260,60 @@ namespace conjure::editor::support {
             return previous;
         }
 
+        core::result<command_outcome> component_set_enabled(command_invocation &invocation) {
+            editor_context &context = invocation.context;
+            scene::scene &scene = context.scene();
+            auto &world = scene.world();
+            CONJURE_TRY_ASSIGN(const ecs::entity entity, resolve_entity(invocation, invocation.args["entity"]));
+            CONJURE_TRY_ASSIGN(const std::string_view name, require_string(invocation.args, "type"));
+            CONJURE_TRY_ASSIGN(
+              const auto id, access::resolve_component_type(context.components(), name, &invocation.errorDetails)
+            );
+            const auto index = invocation.args["script"];
+            const auto value = invocation.args["enabled"];
+            const std::string registered = access::component_name(context.components(), id);
+            const bool script = registered == "conjure.scripting.script_component";
+            if (!value.is_bool() || index.is_valid() != script) {
+                return invalid_args("expected enabled and, only for scripts, a zero-based script index");
+            }
+            if (!world.has_raw(entity, id)) {
+                return core::make_error(
+                  protocol_error_code::COMPONENT_NOT_FOUND, std::format("the entity has no '{}' component", name)
+                );
+            }
+            CONJURE_TRY_ASSIGN(const std::string guid, guid_string(scene, entity));
+            const bool enabled = value.as_bool();
+            std::string title = ui::display::component_title(registered);
+            bool previous = true;
+            if (script) {
+                CONJURE_TRY_ASSIGN(previous, switch_script(context, entity, index, enabled));
+                title = std::format("Script {}", index.as_u64() + 1);
+            } else {
+                if (!context.components().info(id).is_switchable()) {
+                    return invalid_args(std::format("{} can't be switched off", title));
+                }
+                previous = world.is_component_enabled(entity, id);
+                if (previous != enabled) {
+                    CONJURE_TRY(world.set_component_enabled(entity, id, enabled));
+                }
+            }
+            command_outcome outcome = {};
+            outcome.label = std::format("{} {}", enabled ? "Enable" : "Disable", title);
+            outcome.result = core::json::object({{"guid", guid}, {"type", registered}, {"enabled", enabled}});
+            if (previous == enabled) {
+                outcome.skipRecording = true;
+                return outcome;
+            }
+            auto args = core::json::object({{"entity", guid}, {"type", registered}, {"enabled", previous}});
+            if (script) {
+                args.set("script", index);
+            }
+            outcome.inverse = command_inverse{"component.set_enabled", args};
+            args.set("enabled", enabled);
+            outcome.replay = command_request{"component.set_enabled", std::move(args)};
+            return outcome;
+        }
+
         core::result<command_outcome> component_add(command_invocation &invocation) {
             editor_context &context = invocation.context;
             scene::scene &scene = context.scene();
@@ -268,6 +323,11 @@ namespace conjure::editor::support {
               const ecs::component_id id,
               access::resolve_component_type(context.components(), typeName, &invocation.errorDetails)
             );
+            const auto state = invocation.args["enabled"];
+            const bool switchable = context.components().info(id).is_switchable();
+            if (state.is_valid() && (!switchable || !state.is_bool())) {
+                return invalid_args("enabled is a boolean for switchable components only");
+            }
             const core::json::value given = invocation.args["value"];
             const core::json::document empty = core::json::document::object();
             // A rendering-settings component that comes without a value (absent, null or not an object) starts as the
@@ -290,7 +350,8 @@ namespace conjure::editor::support {
               entity,
               id,
               written.root().is_object() ? written.root() : empty.root(),
-              snapshot ? access::write_source::SNAPSHOT : access::write_source::EDIT
+              snapshot ? access::write_source::SNAPSHOT : access::write_source::EDIT,
+              state.as_bool(true)
             ));
             CONJURE_TRY_ASSIGN(const std::string guid, guid_string(scene, entity));
             CONJURE_TRY_ASSIGN(const core::json::document stored, access::read_component(scene, entity, id));
@@ -312,6 +373,10 @@ namespace conjure::editor::support {
             } else {
                 replay.args = core::json::object({{"entity", guid}, {"type", registered}, {"value", stored}});
             }
+            if (switchable) {
+                outcome.result.set("enabled", state.as_bool(true));
+                replay.args.set("enabled", state.as_bool(true));
+            }
             outcome.replay = std::move(replay);
             return outcome;
         }
@@ -329,6 +394,7 @@ namespace conjure::editor::support {
                 return invalid_args("the transform cannot be removed: every scene entity carries one");
             }
             CONJURE_TRY_ASSIGN(const core::json::document previous, access::read_component(scene, entity, id));
+            const bool enabled = scene.world().is_component_enabled(entity, id);
             CONJURE_TRY(access::remove_component(scene, entity, id));
             CONJURE_TRY_ASSIGN(const std::string guid, guid_string(scene, entity));
             const std::string registered = access::component_name(context.components(), id);
@@ -339,6 +405,9 @@ namespace conjure::editor::support {
               "component.add",
               core::json::object({{"entity", guid}, {"type", registered}, {"value", previous}}),
             };
+            if (context.components().info(id).is_switchable()) {
+                outcome.inverse->args.set("enabled", enabled);
+            }
             return outcome;
         }
 
@@ -784,6 +853,9 @@ namespace conjure::editor::support {
               {"path", resolved.path.to_string()},
               {"kind", core::reflect::to_string(resolved.reference.kind)},
             });
+            if (scene.world().registry().info(resolved.component).is_switchable()) {
+                outcome.result.set("enabled", scene.world().is_component_enabled(entity, resolved.component));
+            }
             return outcome;
         }
 
@@ -797,12 +869,61 @@ namespace conjure::editor::support {
             }
             command_outcome outcome = {};
             outcome.result = core::json::object({{"types", string_array(names)}, {"count", names.size()}});
+            outcome.result.set("switchedOff", switched_off(context, entity));
             return outcome;
         }
     }
 
     core::result<command_outcome> set_component_values(command_invocation &invocation, const core::json::value &sets) {
         return apply_sets(invocation, sets);
+    }
+
+    core::json::document switched_off(editor_context &context, ecs::entity entity) {
+        auto result = core::json::document::array();
+        const auto &world = context.scene().world();
+        for (const auto id : access::components_of(world, entity)) {
+            const auto &info = context.components().info(id);
+            if (info.is_switchable() && !world.is_component_enabled(entity, id)) {
+                result.push_back(info.name.view());
+            }
+        }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        if (const auto *runtime = context.scripting()) {
+            for (const auto id : runtime->scripts_of(entity)) {
+                const auto *item = runtime->entry(id);
+                if (item != nullptr && item->has_flag(scripting::script_entry_flags::SWITCHED_OFF)) {
+                    result.push_back(static_cast<u32>(id.entryIndex));
+                }
+            }
+        }
+#endif
+        return result;
+    }
+
+    core::result<bool> switch_script(
+      editor_context &context, ecs::entity entity, const core::json::value &index, bool enabled
+    ) {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        auto *runtime = context.scripting();
+        if (runtime != nullptr && index.is_integer()) {
+            const auto entries = runtime->scripts_of(entity);
+            const u64 number = index.as_u64(~u64{0});
+            if (number < entries.size()) {
+                const auto *item = runtime->entry(entries[static_cast<usize>(number)]);
+                if (item != nullptr) {
+                    const bool previous = !item->has_flag(scripting::script_entry_flags::SWITCHED_OFF);
+                    CONJURE_TRY(runtime->set_entry_enabled(entity, static_cast<u32>(number), enabled));
+                    return previous;
+                }
+            }
+        }
+#else
+        (void) context;
+        (void) entity;
+        (void) index;
+        (void) enabled;
+#endif
+        return invalid_args("script: expected the zero-based index of a script on this entity");
     }
 
     void register_component_commands(command_registry &registry) {
@@ -816,6 +937,22 @@ namespace conjure::editor::support {
         add_command(
           registry,
           make_command(
+            "component.set_enabled",
+            "Changes one component's own switch. For scripts, supply the zero-based entry index in script.",
+            std::format(
+              R"({{"type":"object","properties":{{"entity":{},"type":{{"type":"string"}},)"
+              R"("script":{{"type":"integer","minimum":0}},"enabled":{{"type":"boolean"}}}},)"
+              R"("required":["entity","type","enabled"]}})", entityRef
+            ),
+            R"({"type":"object","properties":{"guid":{"type":"string"},"type":{"type":"string"},)"
+            R"("enabled":{"type":"boolean"},"revision":{"type":"integer"}}})",
+            command_flags::MUTATES | command_flags::REQUIRES_SCENE,
+            &component_set_enabled
+          )
+        );
+        add_command(
+          registry,
+          make_command(
             "component.add",
             "Adds a component (by registered name or alias) with an optional initial value. Without one (absent or "
             "null) the component has its defaults, except render_settings, which starts as the scene-level rendering "
@@ -825,6 +962,7 @@ namespace conjure::editor::support {
             "engine has published its rendering defaults (otherwise both have their type's defaults too).",
             std::format(
               R"({{"type":"object","properties":{{"entity":{},"type":{{"type":"string"}},)"
+              R"("enabled":{{"type":"boolean","description":"Own switch, on by default for switchable types"}},)"
               R"("value":{{"type":["object","null"],)"
               R"("additionalProperties":true}},"entityRefs":{}}},)"
               R"("required":["entity","type"]}})",
@@ -832,6 +970,7 @@ namespace conjure::editor::support {
               entityRefs
             ),
             R"({"type":"object","properties":{"guid":{"type":"string"},"type":{"type":"string"},)"
+            R"("enabled":{"type":"boolean"},)"
             R"("value":{"type":"object","additionalProperties":true},"revision":{"type":"integer"}}})",
             command_flags::MUTATES | command_flags::REQUIRES_SCENE,
             &component_add
@@ -894,7 +1033,7 @@ namespace conjure::editor::support {
             std::format(R"({{"type":"object","properties":{{"entity":{},"path":{{"type":"string"}}}},)"
             R"("required":["entity","path"]}})", entityRef),
             R"({"type":"object","properties":{"value":{},"type":{"type":"string"},"path":{"type":"string"},)"
-            R"("kind":{"type":"string"}}})",
+            R"("enabled":{"type":"boolean"},"kind":{"type":"string"}}})",
             command_flags::REQUIRES_SCENE | command_flags::READ_ONLY,
             &component_get
           )
@@ -905,7 +1044,8 @@ namespace conjure::editor::support {
             "component.list",
             "The editable component types an entity carries.",
             std::format(R"({{"type":"object","properties":{{"entity":{}}},"required":["entity"]}})", entityRef),
-            R"({"type":"object","properties":{"types":{"type":"array"},"count":{"type":"integer"}}})",
+            R"({"type":"object","properties":{"types":{"type":"array"},"count":{"type":"integer"},)"
+            R"("switchedOff":{"type":"array"}}})",
             command_flags::REQUIRES_SCENE | command_flags::READ_ONLY,
             &component_list
           )

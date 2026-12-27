@@ -117,7 +117,7 @@ namespace conjure::editor {
             const math::mat4 worldMatrix = worldTransform->to_matrix();
 
             const ecs::component_id meshId = registry.find(core::string_id(MESH_RENDERER_NAME));
-            if (meshId.is_valid() && world.has_raw(candidate.entity, meshId)) {
+            if (meshId.is_valid() && world.is_component_enabled(candidate.entity, meshId)) {
                 const void *raw = world.get_raw(candidate.entity, meshId);
                 if (raw != nullptr) {
                     const renderer::mesh_renderer_component &component =
@@ -140,7 +140,7 @@ namespace conjure::editor {
             }
 
             const ecs::component_id spriteId = registry.find(core::string_id(SPRITE_NAME));
-            if (spriteId.is_valid() && world.has_raw(candidate.entity, spriteId)) {
+            if (spriteId.is_valid() && world.is_component_enabled(candidate.entity, spriteId)) {
                 const void *raw = world.get_raw(candidate.entity, spriteId);
                 if (raw != nullptr) {
                     const renderer::sprite_component &sprite = *static_cast<const renderer::sprite_component *>(raw);
@@ -177,8 +177,8 @@ namespace conjure::editor {
             const ecs::component_registry &registry = world.registry();
             const ecs::component_id meshId = registry.find(core::string_id(MESH_RENDERER_NAME));
             const ecs::component_id spriteId = registry.find(core::string_id(SPRITE_NAME));
-            return (meshId.is_valid() && world.has_raw(candidate.entity, meshId)) ||
-              (spriteId.is_valid() && world.has_raw(candidate.entity, spriteId));
+            return (meshId.is_valid() && world.is_component_enabled(candidate.entity, meshId)) ||
+              (spriteId.is_valid() && world.is_component_enabled(candidate.entity, spriteId));
         }
 
         /// <summary>
@@ -206,7 +206,8 @@ namespace conjure::editor {
             const auto has = [&mask](ecs::component_id id) {
                 return id.is_valid() && mask.test(id);
             };
-            const bool renderable = has(ids.mesh) || has(ids.sprite);
+            const bool renderable = (has(ids.mesh) && world.is_component_enabled(entity, ids.mesh)) ||
+              (has(ids.sprite) && world.is_component_enabled(entity, ids.sprite));
             const bool framed = has(ids.camera) || has(ids.light);
             if (!renderable && !framed) {
                 return std::nullopt;
@@ -242,18 +243,23 @@ namespace conjure::editor {
       ecs::entity entity
     ) {
         math::aabb local = {};
-        if (const auto *bounds = world.get<scene::local_bounds>(entity); bounds != nullptr) {
+        // Bounds can outlive a switched-off renderer. With a second, live renderer use its own geometry.
+        const bool meshOff = ids.mesh.is_valid() && mask.test(ids.mesh) &&
+          !world.is_component_enabled(entity, ids.mesh);
+        const bool spriteOff = ids.sprite.is_valid() && mask.test(ids.sprite) &&
+          !world.is_component_enabled(entity, ids.sprite);
+        if (const auto *bounds = world.get<scene::local_bounds>(entity); bounds != nullptr && !meshOff && !spriteOff) {
             local = bounds->box;
         }
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-        if (!local.is_valid() && ids.mesh.is_valid() && mask.test(ids.mesh)) {
+        if (!local.is_valid() && ids.mesh.is_valid() && mask.test(ids.mesh) && !meshOff) {
             const auto *component =
               static_cast<const renderer::mesh_renderer_component *>(world.get_raw(entity, ids.mesh));
             const renderer::mesh_asset *mesh = component == nullptr ? nullptr : component->mesh.get();
             if (mesh != nullptr) {
                 local = mesh->bounds();
             }
-        } else if (!local.is_valid() && ids.sprite.is_valid() && mask.test(ids.sprite)) {
+        } else if (!local.is_valid() && ids.sprite.is_valid() && mask.test(ids.sprite) && !spriteOff) {
             const auto *sprite = static_cast<const renderer::sprite_component *>(world.get_raw(entity, ids.sprite));
             if (sprite != nullptr) {
                 local = math::aabb::from_center_extents(

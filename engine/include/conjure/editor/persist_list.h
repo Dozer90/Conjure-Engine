@@ -70,6 +70,11 @@ namespace conjure::editor {
     [[nodiscard]] CONJURE_API core::json::document to_json(const persist_entry &entry);
 
     /// <summary>
+    /// The script whose section the pin keeps, or nothing for an individual field or another component.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::optional<u32> pinned_script(const persist_entry &entry) noexcept;
+
+    /// <summary>
     /// True when the pin keeps a place of its own entity, by the list's rules: 'component' is the registered name
     /// ("" = the entity as a whole) and 'pointer' the place inside it ("" = all of it). An ENTITY pin keeps every place
     /// of its entity; a COMPONENT pin every place of its component; a FIELD pin the places within its pointer, so a
@@ -165,6 +170,7 @@ namespace conjure::editor {
         core::json::document value = {};
         std::vector<persist_reference> references = {};
         bool retarget = false;
+        std::optional<bool> enabled = std::nullopt;      // own switch of a whole component or one script section
     };
 
     /// <summary>

@@ -877,6 +877,18 @@ namespace conjure::editor::support {
     void register_project_commands(command_registry &registry);
     void register_scene_commands(command_registry &registry);
     void register_entity_commands(command_registry &registry);
+    /// <summary>
+    /// The off components by registered name and off scripts by entry index, as entity.create accepts them.
+    /// </summary>
+    [[nodiscard]] core::json::document switched_off(editor_context &context, ecs::entity entity);
+
+    /// <summary>
+    /// Switches one entry as part of entity.create or a component.set_enabled edit.
+    /// </summary>
+    [[nodiscard]] core::result<bool> switch_script(
+      editor_context &context, ecs::entity entity, const core::json::value &index, bool enabled
+    );
+
     void register_component_commands(command_registry &registry);
     void register_asset_commands(command_registry &registry);
 

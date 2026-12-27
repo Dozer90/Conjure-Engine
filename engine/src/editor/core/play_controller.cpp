@@ -672,6 +672,48 @@ namespace conjure::editor {
         return decoded;
     }
 
+    std::optional<bool> play_controller::snapshot_component_enabled(
+      const core::uuid &guid, std::string_view component
+    ) const {
+        const auto id = mContext->components().find(core::string_id(component));
+        if (!mSnapshot.has_value() || !id.is_valid() || !mSnapshot->has_component(guid, id)) {
+            return std::nullopt;
+        }
+        const auto &info = mContext->components().info(id);
+        if (!info.is_switchable()) {
+            return std::nullopt;
+        }
+        return !mSnapshot->has_component(guid, info.offTag);
+    }
+
+    std::optional<bool> play_controller::pin_enabled(const persist_entry &entry, bool before) {
+        const auto script = pinned_script(entry);
+        if (!script.has_value() && entry.scope != persist_scope::COMPONENT) {
+            return std::nullopt;
+        }
+        if (before && !script.has_value()) {
+            return snapshot_component_enabled(entry.entity, entry.component);
+        }
+        const auto id = mContext->components().find(core::string_id(entry.component));
+        const auto &scene = mContext->scene();
+        const auto entity = scene.find_guid(entry.entity);
+        if (!id.is_valid() || (!before && (entity.is_null() || !scene.world().has_raw(entity, id)))) {
+            return std::nullopt;
+        }
+        if (script.has_value()) {
+            const auto value = before ? snapshot_component_json(entry.entity, entry.component) :
+              access::read_component(scene, entity, id);
+            if (!value.has_value() || *script >= value.value().root()["scripts"].size()) {
+                return std::nullopt;
+            }
+            return value.value().root()["scripts"][*script]["enabled"].as_bool(true);
+        }
+        if (!mContext->components().info(id).is_switchable()) {
+            return std::nullopt;
+        }
+        return scene.world().is_component_enabled(entity, id);
+    }
+
     bool play_controller::touched_in_play(const core::uuid &guid) const noexcept {
         return std::binary_search(mTouched.begin(), mTouched.end(), guid);
     }

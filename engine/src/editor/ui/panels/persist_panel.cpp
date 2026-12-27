@@ -679,8 +679,16 @@ namespace conjure::editor::ui {
         // The edit (3.16.3): the value before play in faint, an arrow, the value as it is now in persist; then what
         // Stop does otherwise than apply it: skip it, or keep more than was asked. A value without a place before play
         // (an entity or a component new in play, whose note says so) shows as it is now.
-        const std::string value = alive ? value_summary(context, entry) : std::string();
-        const std::string before = alive && !value.empty() ? before_summary(context, entry) : std::string();
+        std::string value = alive ? value_summary(context, entry) : std::string();
+        std::string before = alive && !value.empty() ? before_summary(context, entry) : std::string();
+        if (alive) {
+            const auto enabled = context.play().pin_enabled(entry, false);
+            const auto original = context.play().pin_enabled(entry, true);
+            if (enabled && original && *enabled != *original) {
+                before = *original ? "Enabled" : "Off";
+                value = *enabled ? "Enabled" : "Off";
+            }
+        }
         std::string_view note = {};
         kit::colour_token noteColour = kit::colour_token::MUTED;
         if (!alive) {

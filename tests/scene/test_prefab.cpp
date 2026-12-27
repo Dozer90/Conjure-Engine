@@ -498,6 +498,44 @@ TEST_SUITE("scene/prefab") {
         fixture.step();
     }
 
+    TEST_CASE("prefab - the switch and value are one override, and revert restores both") {
+        scene_fixture fixture = {};
+        register_prefab_types(fixture);
+        auto &target = fixture.active();
+        const auto label = fixture.registry.register_component<prefab_reload_label>(ecs::component_flags::SWITCHABLE);
+        CONJURE_REQUIRE_OK(label);
+        const auto original = fixture.create("Original");
+        CONJURE_REQUIRE_OK(fixture.world.add<prefab_reload_label>(original, {"original"}));
+        const auto document = scene::prefab::build_document(target, original, "Switch");
+        CONJURE_REQUIRE_OK(document);
+        const auto loaded = fixture.assets.load_blocking(publish_prefab(fixture, document.value(), 40));
+        CONJURE_REQUIRE_OK(loaded);
+        const auto *asset = loaded.value().get<scene::prefab_asset>();
+        REQUIRE(asset != nullptr);
+        const auto instance = scene::prefab::instantiate(target, *asset);
+        CONJURE_REQUIRE_OK(instance);
+        const auto root = instance.value();
+        const auto guid = target.guid_of(root);
+        REQUIRE(guid.has_value());
+        CONJURE_REQUIRE_OK(fixture.world.set_component_enabled(root, label.value(), false));
+        SUBCASE("the switch alone") {}
+        SUBCASE("and the value") {
+            CONJURE_REQUIRE_NOT_NULL(fixture.world.get<prefab_reload_label>(root)).text = "edited";
+        }
+        const auto changes = scene::prefab::diff(target, root);
+        CONJURE_REQUIRE_OK(changes);
+        REQUIRE(changes.value().entries.size() == 1);
+        const auto &names = changes.value().entries.front().components;
+        REQUIRE(names.size() == 1);
+        CHECK(names.front() == core::string_id("test.prefab_reload_label"));
+        CONJURE_REQUIRE_OK(scene::prefab::revert(target, root));
+        const auto restored = target.find_guid(*guid);
+        CHECK(fixture.world.is_component_enabled(restored, label.value()));
+        const auto *after = fixture.world.get<prefab_reload_label>(restored);
+        REQUIRE(after != nullptr);
+        CHECK(after->text == "original");
+    }
+
     TEST_CASE("prefab - diff reports modified added removed") {
         scene_fixture fixture = {};
         register_prefab_types(fixture);

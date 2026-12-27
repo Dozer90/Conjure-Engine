@@ -186,6 +186,12 @@ namespace conjure::editor::support {
                 if (before.has_value()) {
                     strip_script_runtime_state(entry.component, before.value());
                 }
+                if (const auto enabled = play.pin_enabled(entry, false)) {
+                    item.set("enabled", *enabled);
+                }
+                if (const auto enabled = play.pin_enabled(entry, true)) {
+                    item.set("beforeEnabled", *enabled);
+                }
                 item.set("current", pinned_part(live, entry));
                 item.set("before", pinned_part(before, entry));
                 entries.push_back(item);
@@ -378,7 +384,8 @@ namespace conjure::editor::support {
             "play.persisted",
             "The pins of the play session (PLAYING or PAUSED) with the entity's name, whether it is alive and existed "
             "before play, who changed what it keeps last in play (changedBy), and for field and component pins the "
-            "value now (current) and when play started (before).",
+            "value now (current) and when play started (before). Switchable component and script section pins also "
+            "report enabled and beforeEnabled.",
             std::string(EMPTY_SCHEMA),
             std::format(
               R"({{"type":"object","properties":{{"entries":{{"type":"array","items":{{"type":"object",)"
@@ -391,6 +398,7 @@ namespace conjure::editor::support {
               R"("description":"who changed what the pin keeps last in play: the origin of the latest command (the )"
               R"(editor's UI, its Inspector or a gizmo drag, a protocol client) while the value still holds what it )"
               R"(left, else the running game; none while nothing changed it"}},)"
+              R"("enabled":{{"type":"boolean"}},"beforeEnabled":{{"type":"boolean"}},)"
               R"("current":{{"description":"the pinned value now; null for entity pins"}},)"
               R"("before":{{"description":"the pinned value when play started; null for entity pins and )"
               R"(entities created during play"}}}}}}}}}}}})"

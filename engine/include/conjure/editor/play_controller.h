@@ -357,6 +357,18 @@ namespace conjure::editor {
             [[nodiscard]] bool touched_in_play(const core::uuid &guid) const noexcept;
 
             /// <summary>
+            /// The switch of a component when Play started. Empty for missing or unswitchable components.
+            /// </summary>
+            [[nodiscard]] std::optional<bool> snapshot_component_enabled(
+              const core::uuid &guid, std::string_view component
+            ) const;
+
+            /// <summary>
+            /// The current or original switch of a pinned component or script section, if it has one.
+            /// </summary>
+            [[nodiscard]] std::optional<bool> pin_enabled(const persist_entry &entry, bool before);
+
+            /// <summary>
             /// The entities editor commands changed during this play session, sorted.
             /// </summary>
             [[nodiscard]] std::span<const core::uuid> touched_entities() const noexcept {

@@ -124,7 +124,8 @@ namespace conjure::editor::support {
           ecs::entity entity,
           const core::json::value &components,
           seed_memo &memo,
-          std::optional<core::json::document> &seeded
+          std::optional<core::json::document> &seeded,
+          std::span<const ecs::component_id> off = {}
         ) {
             if (!components.is_valid()) {
                 return core::result<void>::success();
@@ -156,7 +157,8 @@ namespace conjure::editor::support {
                     // A redo supplies the original seed as an object, even if the settings in effect changed.
                     const bool snapshot = seed != nullptr || (settingsType && context.dispatcher().replaying());
                     const auto source = snapshot ? access::write_source::SNAPSHOT : access::write_source::EDIT;
-                    CONJURE_TRY(access::add_component(scene, entity, id, value, source));
+                    const bool enabled = std::find(off.begin(), off.end(), id) == off.end();
+                    CONJURE_TRY(access::add_component(scene, entity, id, value, source, enabled));
                 }
                 if (seeds) {
                     if (!seeded.has_value()) {
@@ -262,6 +264,23 @@ namespace conjure::editor::support {
                 return invalid_args(std::format("args.guid: {} is already in use", wantedGuid->to_string()));
             }
             CONJURE_TRY(check_initial_values(invocation, args["components"]));
+            const auto switches = args["switchedOff"];
+            std::vector<ecs::component_id> off = {};
+            if (switches.is_valid() && !switches.is_array()) {
+                return invalid_args("switchedOff must be an array of component names and script indices");
+            }
+            for (const auto item : switches) {
+                if (item.is_integer()) {
+                    continue;
+                }
+                CONJURE_TRY_ASSIGN(
+                  const auto id, access::resolve_component_type(context.components(), item.as_string())
+                );
+                if (!context.components().info(id).is_switchable()) {
+                    return invalid_args(std::format("{} can't be switched off", item.as_string()));
+                }
+                off.push_back(id);
+            }
             const core::result<ecs::entity> created = scene.create_entity(core::string_id(name), parent, index);
             if (!created.has_value()) {
                 return wrap(created.get_error());
@@ -277,10 +296,28 @@ namespace conjure::editor::support {
             seed_memo memo = make_seed_memo(context);
             std::optional<core::json::document> seededComponents = std::nullopt;
             const core::result<void> applied =
-              apply_components(invocation, entity, args["components"], memo, seededComponents);
+              apply_components(invocation, entity, args["components"], memo, seededComponents, off);
             if (!applied.has_value()) {
                 (void) scene.destroy_now(entity);
                 return core::error(applied.get_error());
+            }
+            for (const auto id : off) {
+                if (!scene.world().has_raw(entity, id)) {
+                    (void) scene.destroy_now(entity);
+                    return core::make_error(
+                      protocol_error_code::COMPONENT_NOT_FOUND,
+                      std::format("switchedOff: no '{}' component", context.components().info(id).name)
+                    );
+                }
+            }
+            for (const auto item : switches) {
+                if (item.is_integer()) {
+                    const auto changed = switch_script(context, entity, item, false);
+                    if (!changed.has_value()) {
+                        (void) scene.destroy_now(entity);
+                        return core::error(changed.get_error());
+                    }
+                }
             }
             CONJURE_TRY_ASSIGN(const std::string guid, guid_string(scene, entity));
 
@@ -894,6 +931,7 @@ namespace conjure::editor::support {
             result.set("tag", tag.is_null() ? std::string() : tag.to_string());
             result.set("layer", scene.layer_of(entity));
             result.set("components", components);
+            result.set("switchedOff", switched_off(invocation.context, entity));
             const std::optional<math::transform> world = scene.world_transform_of(entity);
             if (world.has_value()) {
                 result.set("world", transform_json(*world));
@@ -985,6 +1023,7 @@ namespace conjure::editor::support {
               R"("kind":{{"type":"string","enum":["cube","sphere","plane","cylinder","capsule","directional",)"
               R"("point","spot","camera","sprite","sound"]}},)"
               R"("position":{{"type":"array","items":{{"type":"number"}},"minItems":3,"maxItems":3}},)"
+              R"("switchedOff":{{"type":"array","description":"Component names and zero-based script indices"}},)"
               R"("index":{{"type":"integer","minimum":0}},"components":{{"type":"object",)"
               R"("additionalProperties":true}}}}}})",
               parentRef
@@ -1144,7 +1183,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "entity.get",
-            "Everything about an entity: identity, parent, children, enabled state and components as JSON.",
+            "Returns identity, parent, children, enabled state, components, and switchedOff names and script indices.",
             std::format(
               R"({{"type":"object","properties":{{"entity":{},"components":{{"type":"array",)"
               R"("items":{{"type":"string"}}}}}},"required":["entity"]}})",

@@ -475,6 +475,22 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
     }
 #endif
 
+    TEST_CASE("persist_panel - a component switch shows the two states even when its value is unchanged") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Lamp");
+        (void) editor.ok("component.add", args({{"entity", guid}, {"type", "light"}}));
+        (void) editor.ok("play.start");
+        pin(editor, args({{"entity", guid}, {"component", "light"}}));
+        (void) editor.ok("component.set_enabled", args({{"entity", guid}, {"type", "light"}, {"enabled", false}}));
+        persist_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        const auto shown = shown_text(editor, panel, scope);
+        CHECK(contains(shown, "Enabled"));
+        CHECK(contains(shown, "Off"));
+        (void) editor.ok("play.stop");
+    }
+
     TEST_CASE("persist_panel - lists every pin with its scope, target, value and state while playing") {
         editor_test::headless_editor editor = {};
         const std::string thing = editor.create_entity("Thing");

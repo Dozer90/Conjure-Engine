@@ -1,0 +1,28 @@
+{
+  "setup": [
+    {
+      "cmd": "entity.create",
+      "args": {
+        "guid": "09474d6c-1194-5bfd-8b59-6973cf69e781",
+        "components": {
+          "sprite": {}
+        }
+      }
+    }
+  ],
+  "request": {
+    "cmd": "component.set_enabled",
+    "args": {
+      "entity": "09474d6c-1194-5bfd-8b59-6973cf69e781",
+      "type": "sprite",
+      "enabled": false
+    }
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "enabled": false,
+      "type": "conjure.renderer.sprite"
+    }
+  }
+}

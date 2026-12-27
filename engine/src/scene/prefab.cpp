@@ -373,7 +373,12 @@ core::result<prefab_diff> diff(const scene &source, ecs::entity root) {
                 return;
             }
             const ecs::component_info &info = registry.info(id);
-            if (info.is_transient()) {
+            if (info.is_transient() || info.switches.is_valid()) {
+                return;
+            }
+            // A changed switch belongs to the same override as the value, even when both differ.
+            if (info.is_switchable() && instanceEntry.mask.test(info.offTag) != assetEntry.mask.test(info.offTag)) {
+                changed.push_back(info.name);
                 return;
             }
             const ecs::archive_component *mine = find_component(instanceEntry, id);

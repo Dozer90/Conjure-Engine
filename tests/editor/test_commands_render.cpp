@@ -636,6 +636,18 @@ TEST_SUITE("editor/commands_render") {
         CHECK(seeded.root()["value"]["postProcess"]["bloomIntensity"].as_f64() == doctest::Approx(0.3));
     }
 
+    TEST_CASE("component.set_enabled - a switched render settings winner is read again on Undo") {
+        editor_test::headless_editor editor = {};
+        const auto guid = add_settings(editor, "Look", core::json::object({{"overrideShadows", true}}));
+        CHECK(scene_entity(resolved(editor, "editor"), "shadows") == guid);
+        (void) editor.ok("component.set_enabled", core::json::object({
+          {"entity", guid}, {"type", "render_settings"}, {"enabled", false},
+        }));
+        CHECK(scene_entity(resolved(editor, "editor"), "shadows").empty());
+        (void) editor.ok("history.undo");
+        CHECK(scene_entity(resolved(editor, "editor"), "shadows") == guid);
+    }
+
     TEST_CASE("component.add - a given value is never seeded") {
         editor_test::headless_editor_options options = {};
         options.extraProjectJson = std::string(PROJECT_DEFAULTS);

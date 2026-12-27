@@ -457,6 +457,11 @@ entry. Earlier commands in the same entry still count as a partial replay. A sta
 follows the startup failure path below. Repair or rebuild the module and open the scene again without
 restarting the editor.
 
+The Inspector and protocol share `component.set_enabled`. Component values remain editable while off. Whole
+component and script section pins keep their own switches, including an explicit on when the saved script
+has no enabled key. Field pins keep just their value. Picking ignores off geometry but keeps the light and
+camera boxes.
+
 ## Frame integration
 
 `editor_application` pushes a core layer (`editor-core`) whose `on_update` calls `editor_context::tick`: poll

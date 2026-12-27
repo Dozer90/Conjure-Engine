@@ -192,6 +192,37 @@ TEST_SUITE("editor/picker") {
         CONJURE_CHECK_APPROX(mesh.distance, 10.0f);
     }
 
+    TEST_CASE("pick_bounds - off renderables leave no shape, but an off camera or light keeps its small box") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Lamp");
+        for (const auto type : {"mesh_renderer", "sprite"}) {
+            (void) editor.ok("component.add", core::json::object({
+              {"entity", guid}, {"type", type}, {"enabled", false},
+            }));
+        }
+        editor.pump(2);
+        const auto entity = editor.scene().find_guid(core::uuid::parse(guid).value_or(core::uuid::null()));
+        CHECK_FALSE(pick_bounds(editor.scene(), entity).has_value());
+        CHECK(gather_pick_candidates(editor.scene()).empty());
+        const char *icon = "light";
+        SUBCASE("camera") {
+            icon = "camera";
+        }
+        SUBCASE("light") {}
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", guid}, {"type", icon}, {"enabled", false},
+        }));
+        editor.pump(2);
+        const auto boxNow = pick_bounds(editor.scene(), entity);
+        REQUIRE(boxNow.has_value());
+        CONJURE_CHECK_APPROX(boxNow->extents().x, 0.5f);
+        const auto candidates = gather_pick_candidates(editor.scene());
+        REQUIRE(candidates.size() == 1);
+        pick_context context = {};
+        context.scene = &editor.scene();
+        CHECK(pick(forward_ray(), candidates, pick_mode::MESH, context).hit);
+    }
+
     TEST_CASE("pick_bounds - one entity's candidate bounds without the gather, none for what the gather skips") {
         editor_test::headless_editor editor = {};
         const std::string sprite = editor.create_entity("sprite");

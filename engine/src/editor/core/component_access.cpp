@@ -5,6 +5,7 @@
 #include "conjure/core/assert.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/ecs/command_buffer.h"
 #include "conjure/ecs/serialization.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
@@ -262,6 +263,11 @@ namespace conjure::editor::access {
     ) {
         if (name.empty()) {
             return core::make_error(protocol_error_code::INVALID_ARGS, "a component type name must not be empty");
+        }
+        if (name.ends_with(ecs::OFF_TAG_SUFFIX)) {
+            return core::make_error(
+              protocol_error_code::INVALID_ARGS, "internal switch tag: use component.set_enabled"
+            );
         }
         const ecs::component_id exact = registry.find(core::string_id(name));
         if (exact.is_valid()) {
@@ -701,7 +707,8 @@ namespace conjure::editor::access {
       ecs::entity entity,
       ecs::component_id id,
       const core::json::value &initial,
-      write_source source
+      write_source source,
+      bool enabled
     ) {
         ecs::world &world = scene.world();
         if (!world.is_alive(entity)) {
@@ -742,9 +749,26 @@ namespace conjure::editor::access {
         if (source != write_source::SNAPSHOT && info.reflection != nullptr) {
             CONJURE_TRY(check_enum_fields(*info.reflection, initial));
         }
-        const core::result<void *> added = world.add_raw(entity, id);
-        if (!added.has_value()) {
-            return core::make_error(classify_error(added.get_error()), added.get_error().message());
+        if (enabled) {
+            const core::result<void *> added = world.add_raw(entity, id);
+            if (!added.has_value()) {
+                return core::make_error(classify_error(added.get_error()), added.get_error().message());
+            }
+        } else {
+            // One structural change, so observers never see a live component for an off addition.
+            if (!info.is_switchable() || world.is_locked()) {
+                return core::make_error(protocol_error_code::INVALID_ARGS, "cannot add this component switched off");
+            }
+            ecs::command_buffer commands(world);
+            commands.add_raw(entity, id);
+            commands.set_component_enabled(entity, id, false);
+            (void) world.flush(commands);
+            if (!world.has_raw(entity, id) || world.is_component_enabled(entity, id)) {
+                if (world.has_raw(entity, id)) {
+                    (void) world.remove_raw(entity, id);
+                }
+                return core::make_error(protocol_error_code::INVALID_ARGS, "could not add the component switched off");
+            }
         }
         if (initial.is_object() && !info.is_tag() && initial.size() > 0) {
             const core::result<void> written = write_value(scene, entity, id, initial, component_change::ADD, source);

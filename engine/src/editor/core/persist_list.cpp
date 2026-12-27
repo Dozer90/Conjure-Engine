@@ -369,6 +369,9 @@ namespace conjure::editor {
             const ecs::component_info &info = registry.info(id);
             persist_value value = {};
             value.component = access::component_name(registry, id);
+            if (info.is_switchable()) {
+                value.enabled = scene.world().is_component_enabled(entity, id);
+            }
             CONJURE_TRY_ASSIGN(value.value, access::read_component(scene, entity, id));
             if (info.reflection != nullptr) {
                 for (const std::string &pointer : access::entity_field_pointers(info.reflection)) {
@@ -516,6 +519,12 @@ namespace conjure::editor {
                 const core::result<core::json::document> field = read_at(value.value().value.root(), field_of(entry));
                 if (!field.has_value()) {
                     return skip_of(entry, REASON_PATH_NOT_FOUND, field.get_error().message());
+                }
+            }
+            if (entry.scope == persist_scope::FIELD) {
+                value.value().enabled.reset();
+                if (const auto index = pinned_script(entry)) {
+                    value.value().enabled = value.value().value.root()["scripts"][*index]["enabled"].as_bool(true);
                 }
             }
             out.value = std::move(value).value();
@@ -690,11 +699,22 @@ namespace conjure::editor {
                   {"type", std::string_view(value.component)},
                   {"value", wanted},
                 });
+                if (value.enabled.has_value()) {
+                    args.set("enabled", *value.enabled);
+                }
                 add_entity_refs(value, "", args);
                 CONJURE_TRY(context.dispatcher().run_step(request_of("component.add", std::move(args)), steps));
                 return core::result<void>::success();
             }
             CONJURE_TRY_ASSIGN(const core::json::document current, access::read_component(scene, entity, id));
+            if (value.enabled.has_value() && *value.enabled != scene.world().is_component_enabled(entity, id)) {
+                auto change = core::json::object({
+                  {"entity", guid.to_string()}, {"type", value.component}, {"enabled", *value.enabled},
+                });
+                CONJURE_TRY(context.dispatcher().run_step(
+                  request_of("component.set_enabled", std::move(change)), steps
+                ));
+            }
             if (current == wanted) {
                 return core::result<void>::success();
             }
@@ -1018,6 +1038,18 @@ namespace conjure::editor {
             CONJURE_TRY_ASSIGN(const core::json::document wanted, current_form(scene, captured.value));
             CONJURE_TRY_ASSIGN(core::json::document current, access::read_component(scene, entity, id));
             CONJURE_TRY(check_same_script(entry, current, wanted));
+            if (const auto index = pinned_script(entry)) {
+                const bool enabled = captured.value.enabled.value_or(true);
+                if (current.root()["scripts"][*index]["enabled"].as_bool(true) != enabled) {
+                    auto change = core::json::object({
+                      {"entity", entry.entity.to_string()}, {"type", entry.component},
+                      {"script", *index}, {"enabled", enabled},
+                    });
+                    CONJURE_TRY(context.dispatcher().run_step(
+                      request_of("component.set_enabled", std::move(change)), steps
+                    ));
+                }
+            }
             if (!jointFields.empty()) {
                 // Each pin captured the same joint at Stop. Restore only the pinned members,
                 // starting a partially pinned vector with the coordinates from the snapshot.
@@ -1800,6 +1832,26 @@ namespace conjure::editor {
             }
         }
         return kept->former.empty() && kept->current.empty() ? nullptr : kept;
+    }
+
+    std::optional<u32> pinned_script(const persist_entry &entry) noexcept {
+        constexpr std::string_view prefix = "/scripts/";
+        constexpr std::string_view suffix = "/fields";
+        std::string_view pointer = entry.pointer;
+        if (entry.scope != persist_scope::FIELD || entry.component != "conjure.scripting.script_component" ||
+            !pointer.starts_with(prefix) || !pointer.ends_with(suffix) ||
+            pointer.size() <= prefix.size() + suffix.size()) {
+            return std::nullopt;
+        }
+        pointer.remove_prefix(prefix.size());
+        pointer.remove_suffix(suffix.size());
+        u32 index = 0;
+        const auto end = pointer.data() + pointer.size();
+        const auto read = std::from_chars(pointer.data(), end, index);
+        if (read.ec != std::errc{} || read.ptr != end) {
+            return std::nullopt;
+        }
+        return index;
     }
 
     std::string_view to_string(persist_scope scope) noexcept {

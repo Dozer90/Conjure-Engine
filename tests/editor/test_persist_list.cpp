@@ -955,6 +955,63 @@ TEST_SUITE("editor/persist_list") {
         (void) editor.ok("play.stop");
     }
 
+    TEST_CASE("persist_list - component and entity pins keep either switch direction and the last origin") {
+        for (const bool initial : {true, false}) {
+            for (const bool byGame : {true, false}) {
+                for (const bool whole : {true, false}) {
+                    CAPTURE(initial);
+                    CAPTURE(byGame);
+                    CAPTURE(whole);
+                    editor_test::headless_editor editor = {};
+                    const auto guid = editor.create_entity("Pinned");
+                    const auto free = editor.create_entity("Unpinned");
+                    for (const auto &key : {guid, free}) {
+                        (void) editor.ok("component.add", args({
+                          {"entity", key}, {"type", "sprite"}, {"enabled", initial},
+                        }));
+                    }
+                    const auto id = editor.context().components().find(core::string_id("conjure.renderer.sprite"));
+                    const auto state = [&](const std::string &key) {
+                        return editor.scene().world().is_component_enabled(entity_of(editor, key), id);
+                    };
+                    const auto depth = editor.context().undo().cursor();
+                    (void) editor.ok("play.start");
+                    auto place = args({{"entity", guid}});
+                    if (!whole) {
+                        place.set("component", "sprite");
+                    }
+                    (void) pin(editor, place);
+                    for (const auto &key : {guid, free}) {
+                        if (byGame) {
+                            CONJURE_REQUIRE_OK(editor.scene().world().set_component_enabled(
+                              entity_of(editor, key), id, !initial
+                            ));
+                        } else {
+                            (void) editor.ok("component.set_enabled", args({
+                              {"entity", key}, {"type", "sprite"}, {"enabled", !initial},
+                            }));
+                        }
+                    }
+                    const auto pins = editor.ok("play.persisted");
+                    const auto item = pins.root()["entries"][0];
+                    CHECK(item["changedBy"].as_string() == (byGame ? "game" : "client"));
+                    if (!whole) {
+                        CHECK(item["beforeEnabled"].as_bool(!initial) == initial);
+                        CHECK(item["enabled"].as_bool(initial) != initial);
+                    }
+                    (void) editor.ok("play.stop");
+                    CHECK(state(guid) != initial);
+                    CHECK(state(free) == initial);
+                    CHECK(editor.context().undo().cursor() == depth + 1);
+                    (void) editor.ok("history.undo");
+                    CHECK(state(guid) == initial);
+                    (void) editor.ok("history.redo");
+                    CHECK(state(guid) != initial);
+                }
+            }
+        }
+    }
+
     TEST_CASE("persist_list - field, component and entity scopes") {
         editor_test::headless_editor editor = {};
         const std::string thing = editor.create_entity("Thing");
@@ -1286,6 +1343,54 @@ TEST_SUITE("editor/persist_list") {
     }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("persist_list - a script section keeps its switch even when on, a pin of one field does not") {
+        for (const bool initial : {true, false}) {
+            for (const bool byGame : {true, false}) {
+                for (const bool section : {true, false}) {
+                    CAPTURE(initial);
+                    CAPTURE(byGame);
+                    CAPTURE(section);
+                    editor_test::headless_editor editor = {};
+                    const auto guid = editor.create_entity("Scripted");
+                    (void) editor.ok("script.attach", args({
+                      {"entity", guid}, {"className", "Game.Mover"}, {"fields", args({{"speed", 1.5f}})},
+                    }));
+                    auto change = args({{"entity", guid}, {"type", "script"}, {"script", 0}, {"enabled", initial}});
+                    (void) editor.ok("component.set_enabled", change);
+                    const auto state = [&] {
+                        const auto get = editor.ok("component.list", args({{"entity", guid}}));
+                        return get.root()["switchedOff"].size() == 0;
+                    };
+                    (void) editor.ok("play.start");
+                    const auto path = section ? "script.scripts[0].fields" : "script.scripts[0].fields.speed";
+                    (void) pin(editor, args({{"entity", guid}, {"path", path}}));
+                    if (byGame) {
+                        CONJURE_REQUIRE_OK(editor.context().scripting()->set_entry_enabled(
+                          entity_of(editor, guid), 0, !initial
+                        ));
+                    } else {
+                        change.set("enabled", !initial);
+                        (void) editor.ok("component.set_enabled", change);
+                    }
+                    if (section) {
+                        const auto pins = editor.ok("play.persisted");
+                        const auto item = pins.root()["entries"][0];
+                        CHECK(item["changedBy"].as_string() == (byGame ? "game" : "client"));
+                        CHECK(item["enabled"].as_bool(initial) != initial);
+                    }
+                    (void) editor.ok("play.stop");
+                    CHECK(state() == (section ? !initial : initial));
+                    if (section) {
+                        (void) editor.ok("history.undo");
+                        CHECK(state() == initial);
+                        (void) editor.ok("history.redo");
+                        CHECK(state() != initial);
+                    }
+                }
+            }
+        }
+    }
+
     TEST_CASE("persist_list - a script field path persists") {
         editor_test::headless_editor editor = {};
         const std::string guid = editor.create_entity("Scripted");

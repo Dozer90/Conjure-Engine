@@ -563,6 +563,9 @@ namespace conjure::editor::support {
         // A full registered name wins over an alias, short-name or suffix reading of its first segment, as in
         // resolve_component_type's exact-first rule: "transform.rig.weight" with a registered "transform.rig" is
         // that type's field, not a field of the transform alias.
+        if (pathText.ends_with(ecs::OFF_TAG_SUFFIX)) {
+            return invalid_args("internal switch tag: use component.set_enabled");
+        }
         const ecs::component_id qualified = qualified_component(context.components(), resolved.path);
         if (qualified.is_valid()) {
             resolved.component = qualified;
