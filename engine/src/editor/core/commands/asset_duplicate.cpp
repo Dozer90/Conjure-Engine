@@ -10,6 +10,7 @@
 
 #include "conjure/core/clock.h"
 #include "conjure/core/native_path.h"
+#include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
 
 #include <algorithm>
@@ -115,16 +116,22 @@ namespace conjure::editor::duplicating {
                         ++mIndex;
                     }
                     if (mIndex == mWork.sources.size()) {
-                        *mProgress = std::format("Importing {} files", mWork.saved->files);
+                        const auto count = mWork.saved->files;
+                        *mProgress = std::format("Importing {} {}", count, count == 1 ? "file" : "files");
                         return core::status::success();
                     }
                     const auto elapsed = context.imports().clock().now_seconds() - mStart;
                     const auto total = mWork.saved->bytes;
-                    *mProgress = std::format("Copying {} of {} bytes", mCopied, total);
+                    *mProgress = std::format(
+                      "Copying {} of {}", core::str::format_bytes(mCopied), core::str::format_bytes(total)
+                    );
                     if (elapsed > 0.0 && mCopied && mIndex) {
                         const auto bytes = static_cast<f64>(total - mCopied) / static_cast<f64>(mCopied);
                         const auto files = static_cast<f64>(mWork.sources.size() - mIndex) / static_cast<f64>(mIndex);
-                        *mProgress += std::format(" (about {:.0f} seconds left)", elapsed * std::max(bytes, files));
+                        const auto seconds = std::format("{:.0f}", elapsed * std::max(bytes, files));
+                        *mProgress += std::format(
+                          " (about {} {} left)", seconds, seconds == "1" ? "second" : "seconds"
+                        );
                     }
                     return core::status::success();
                 }

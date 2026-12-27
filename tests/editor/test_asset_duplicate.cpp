@@ -6,7 +6,10 @@
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_meta.h"
+#include "conjure/core/clock.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/types.h"
+#include "conjure/editor/background_imports.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/undo_stack.h"
@@ -274,6 +277,36 @@ TEST_SUITE("editor/asset_duplicate") {
         CHECK_FALSE(client.wait().ok);
         CHECK(project_file_snapshot(editor.project_directory()) == before);
         CHECK(editor.context().undo().cursor() == cursor);
+    }
+
+    TEST_CASE("asset.duplicate - progress formats both sizes and counts seconds and files") {
+        core::manual_clock clock = {};
+        headless_editor editor = {};
+        editor.context().imports().set_clock(&clock);
+        const auto root = editor.project_directory() / "assets/Pack";
+        bool single = true;
+        SUBCASE("one file") {
+            write_file_with_folders(root / "a.txt", std::string(3 * MIB, 'a'));
+        }
+        SUBCASE("two files") {
+            single = false;
+            write_file_with_folders(root / "a.txt", std::string(2 * MIB, 'a'));
+            write_file_with_folders(root / "b.txt", std::string(2 * MIB, 'b'));
+        }
+        editor_test::parked_client client(editor);
+        REQUIRE_FALSE(client.dispatch("asset.duplicate", duplicate_args("assets://Pack")).has_value());
+        auto &store = editor.context().undo_payloads();
+        clock.advance(single ? 1.0 : 2.0);
+        editor.pump(1);
+        REQUIRE(store.duplicate_progress() != nullptr);
+        const auto expected = single ? "Copying 2.0 MiB of 3.0 MiB (about 1 second left)" :
+          "Copying 2.0 MiB of 4.0 MiB (about 2 seconds left)";
+        CHECK(*store.duplicate_progress() == expected);
+        editor.pump(1);
+        REQUIRE(store.duplicate_progress() != nullptr);
+        CHECK(*store.duplicate_progress() == (single ? "Importing 1 file" : "Importing 2 files"));
+        REQUIRE(client.wait().ok);
+        CHECK(store.duplicate_progress() == nullptr);
     }
 
     TEST_CASE("asset.duplicate - a large loose file is staged across frames before import and publication") {
