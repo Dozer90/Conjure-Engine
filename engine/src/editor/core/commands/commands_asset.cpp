@@ -5469,7 +5469,7 @@ namespace conjure::editor::support {
         ) {
             // Keep history's comparison and the resulting write under one lock. ui.create also guards
             // project.json, as a sibling of the document it creates.
-            if (edit && context.project() != nullptr) {
+            if (edit && context.project() != nullptr && !step.isProjectLocked) {
                 const auto file = context.project()->file_path();
                 if (edit->native == file || std::ranges::find(edit->together, file, &asset_edit::native)
                   != edit->together.end()) {

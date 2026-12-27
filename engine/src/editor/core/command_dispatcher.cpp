@@ -559,7 +559,7 @@ namespace conjure::editor {
             // step the batch uses the files of that step, which may be tried again.
             const bool forGood = mSuppressRecording == 0;
             ++mSuppressRecording;
-            support::history_step step = {};
+            support::history_step step = {.isProjectLocked = mProjectLocked};
             for (usize inverseIndex = batch.entry.undo.size(); inverseIndex > 0; --inverseIndex) {
                 const command_inverse &inverse = batch.entry.undo[inverseIndex - 1];
                 protocol_request request = {};
@@ -710,7 +710,7 @@ namespace conjure::editor {
         }
         const undo_move_scope moving(mContext->undo_payloads());
         ++mSuppressRecording;
-        support::history_step step = {};
+        support::history_step step = {.isProjectLocked = mProjectLocked};
         for (usize index = entry.undo.size(); index > first; --index) {
             const command_inverse &inverse = entry.undo[index - 1];
             protocol_request request = {};
@@ -777,7 +777,9 @@ namespace conjure::editor {
             if (!prepared.value()) {
                 return step_failure{};
             }
+            const bool outer = std::exchange(mProjectLocked, mProjectLocked || step.projectLock.held());
             const auto response = dispatch_internal(wrapped, {request.fileEdit.get(), backwards});
+            mProjectLocked = outer;
             if (response.has_value() && !response->ok) {
                 const std::string message = std::format(
                   "{} of '{}' failed: {}", backwards ? "undo" : "redo", request.name, response->errorMessage
@@ -811,7 +813,7 @@ namespace conjure::editor {
         };
 
         const bool wasDirty = mContext->scene_dirty();
-        support::history_step step = {};
+        support::history_step step = {.isProjectLocked = mProjectLocked};
         step_failure failure = {};
         std::vector<usize> applied = {};
         for (usize count = 0; count < requests.size() && !failure.cause.has_value(); ++count) {
@@ -833,7 +835,7 @@ namespace conjure::editor {
                 applied.clear();
             }
             for (auto index = applied.rbegin(); index != applied.rend(); ++index) {
-                support::history_step back = {};
+                support::history_step back = {.isProjectLocked = mProjectLocked};
                 bool ran = false;
                 const step_failure stuck = run(opposites[*index], back, !undo, ran, requests[*index].args.root());
                 if (stuck.cause.has_value()) {
@@ -890,7 +892,7 @@ namespace conjure::editor {
       std::span<const command_inverse> inverses,
       u32 clientId
     ) {
-        support::history_step step = {};
+        support::history_step step = {.isProjectLocked = mProjectLocked};
         std::vector<std::string> stayed = {};
         ++mSuppressRecording;
         ++mSuppressRevision;

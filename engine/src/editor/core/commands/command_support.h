@@ -615,6 +615,7 @@ namespace conjure::editor::support {
     /// </summary>
     struct history_step {
         core::file_lock projectLock = {};
+        bool isProjectLocked = false;   // an undo or redo around this one already owns project.json's lock
         bool applied = false;
         bool outsideSettings = false;
         bool modelGone = false;

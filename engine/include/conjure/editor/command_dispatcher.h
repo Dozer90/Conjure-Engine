@@ -83,6 +83,7 @@ namespace conjure::editor {
             u32 mMaxPendingPerClient = DEFAULT_MAX_PENDING_PER_CLIENT;
             u32 mSuppressRecording = 0;
             u32 mSuppressRevision = 0;                      // > 0 while history.undo / redo apply a step
+            bool mProjectLocked = false;                    // while the step around a command owns project.json's lock
             f64 mAsyncTimeoutSeconds = DEFAULT_ASYNC_TIMEOUT_SECONDS;
             std::shared_ptr<const std::vector<core::uuid>> mNotedSelection = {};    // note_scene(); null once changed
             core::event_subscription mSelectionChanged = {};
