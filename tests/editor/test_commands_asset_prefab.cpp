@@ -2954,9 +2954,29 @@ TEST_SUITE("editor/commands_asset_prefab") {
         SUBCASE("a bad mesh cannot leave a plausible partial answer") {
             model.mesh = assets::asset_ref<renderer::mesh_asset>(core::uuid::generate());
             add(root);
+            const auto before = editor.context().frame_index();
             const auto reply = editor.send("entity.bounds", wait);
             CHECK_FALSE(reply.ok);
             CHECK(reply.errorCode != protocol_error_code::TIMEOUT);
+            CHECK(editor.context().frame_index() > before); // The cold request parked.
+            const auto &failure = CONJURE_REQUIRE_NOT_NULL(manager.last_error(model.mesh.id()));
+            CHECK(reply.errorCode == classify_error(failure));
+            CHECK(reply.errorMessage == failure.to_string());
+
+            const auto terminal = client.dispatch("entity.bounds", wait);
+            REQUIRE(terminal.has_value());
+            CHECK_FALSE(terminal->ok);
+            CHECK(terminal->errorCode == reply.errorCode);
+            CHECK(terminal->errorMessage == reply.errorMessage);
+
+            const auto request = core::json::object({{"cmd", "entity.bounds"}, {"args", wait}});
+            const auto batch = editor.send("editor.batch", core::json::object({
+              {"commands", core::json::array({request})},
+            }));
+            REQUIRE_FALSE(batch.ok);
+            CHECK(batch.errorDetails.root()["failedIndex"].as_i64(-1) == 0);
+            CHECK(batch.errorCode == reply.errorCode);
+            CHECK(batch.errorMessage == reply.errorMessage);
         }
         SUBCASE("a refused wait still allows the immediate answer at the pending cap") {
             editor.context().dispatcher().set_max_pending_per_client(0);

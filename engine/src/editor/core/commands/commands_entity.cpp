@@ -1045,14 +1045,26 @@ namespace conjure::editor::support {
         // A freshly loaded mesh may have no local_bounds yet, or still have the previous mesh's.
         // Use the payload and current world transform directly, without running SYNC or writing a component.
         core::result<core::json::document> mesh_bounds(
-          const scene::scene &scene,
+          editor_context &context,
           ecs::entity root,
           const mesh_uses &uses,
           const mesh_holds &holds
         ) {
+            const scene::scene &scene = context.scene();
             math::aabb total = {};
             for (const auto &[entity, id] : uses) {
                 const auto found = holds.find(id);
+                if (found != holds.end() && found->second.state() == assets::asset_state::FAILED) {
+                    const auto *manager = context.assets();
+                    const auto *failure = manager != nullptr ? manager->last_error(id) : nullptr;
+                    if (failure != nullptr) {
+                        return wrap(*failure);
+                    }
+                    return core::make_error(
+                      protocol_error_code::ASSET_NOT_FOUND,
+                      std::format("entity.bounds: mesh {} failed to load", id.to_string())
+                    );
+                }
                 const auto *mesh = found == holds.end() ? nullptr : found->second.get<renderer::mesh_asset>();
                 const auto transform = scene.world_transform_of(entity);
                 if (mesh == nullptr || !mesh->bounds().is_valid() || !transform.has_value()) {
@@ -1109,7 +1121,7 @@ namespace conjure::editor::support {
                         mReply.fail(protocol_error_code::STALE_STATE, "entity.bounds: the subtree's meshes changed");
                         return true;
                     }
-                    auto answer = mesh_bounds(context.scene(), mRoot, mUses, mHolds);
+                    auto answer = mesh_bounds(context, mRoot, mUses, mHolds);
                     if (!answer.has_value()) {
                         mReply.fail(classify_error(answer.get_error()), answer.get_error().message());
                     } else {
@@ -1155,7 +1167,7 @@ namespace conjure::editor::support {
                 }
             }
             if (synchronous || meshes_ready(holds)) {
-                CONJURE_TRY_ASSIGN(auto answer, mesh_bounds(context.scene(), root, uses, holds));
+                CONJURE_TRY_ASSIGN(auto answer, mesh_bounds(context, root, uses, holds));
                 invocation.reply.succeed(std::move(answer));
                 return core::status::success();
             }
