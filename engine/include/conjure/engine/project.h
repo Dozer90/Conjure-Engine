@@ -28,6 +28,11 @@ namespace conjure::engine {
     inline constexpr std::string_view PROJECT_FILE_NAME = "project.json";
 
     /// <summary>
+    /// One portable filename stem for the game, in UTF-8. Two display names can give the same stem.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string game_file_stem(std::string_view name);
+
+    /// <summary>
     /// A module manifest the project refers to: the root module.json (the single game module, required)
     /// or one found under modules.search_paths.
     /// </summary>

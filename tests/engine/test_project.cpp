@@ -117,6 +117,29 @@ TEST_SUITE("engine/project") {
         }
     }
 
+    TEST_CASE("game_file_stem - one portable filename without adding a hash to the game") {
+        CHECK(game_file_stem("Café Run") == "Café Run");
+        CHECK(game_file_stem(" . Café  / Run.  .ExE ") == "Café Run");
+        CHECK(game_file_stem("..\\ /:*?\"<>|\t..") == "Game");
+        CHECK(game_file_stem("..A/**B\\C:\n D...") == "A B C D");
+        CHECK(game_file_stem(std::string_view("A\0B", 3)) == "A B");
+        CHECK(game_file_stem("A?B") == game_file_stem("A*B"));
+        CHECK(game_file_stem("-options") == "Game -options");
+        CHECK(game_file_stem("COM10") == "COM10");
+        CHECK(game_file_stem("Game.exe.exe") == "Game");
+        for (const std::string_view reserved : {
+          "cOn", "AUX.txt", "PRN .abc", "nul", "COM1", "lPt9.a", "COM²", "LPT¹", "CONOUT$", "conin$",
+          "project.json", "COOKED", "managed", "modules", "shaders", "conjure_runtime", "libconjure_shared.so",
+          "third_party_notices.txt", "CONTENT_NOTICES.txt", "nethost.dll"
+        }) {
+            CAPTURE(reserved);
+            CHECK(game_file_stem(reserved) == "Game " + std::string(reserved));
+        }
+        const std::string prefix(119, 'a');
+        CHECK(game_file_stem(prefix + "éé") == prefix);
+        CHECK(game_file_stem(prefix + "xx") == prefix + "x");
+    }
+
     TEST_CASE("project - parse reads every section") {
         log_capture logs = {};
         const core::result<project> parsed = project::parse(FULL_PROJECT, std::filesystem::path("C:/projects/full"));

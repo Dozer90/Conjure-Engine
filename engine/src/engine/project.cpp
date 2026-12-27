@@ -800,6 +800,55 @@ std::string conjure::engine::detail::startup_scene_asset_path(const std::filesys
 /*===========================================================================*/
 // Constructors and destructors
 
+std::string conjure::engine::game_file_stem(std::string_view name) {
+    constexpr std::u32string_view UNSAFE = U"<>:\"/\\|?*";
+    std::u32string clean = {};
+    for (const char32_t letter : core::str::to_utf32(name)) {
+        if (letter <= U' ' || (letter >= 127 && letter <= 159) || UNSAFE.find(letter) != UNSAFE.npos) {
+            if (!clean.empty() && clean.back() != U' ') {
+                clean += U' ';
+            }
+        } else {
+            clean += letter;
+        }
+    }
+    const std::string bytes = core::str::from_utf32(clean);
+    std::string_view stem = core::str::trim(bytes, " .");
+    // Keep the leaf short even with the suffix, and cut only at a code point boundary.
+    if (stem.size() > 120) {
+        usize end = 120;
+        while ((static_cast<u8>(stem[end]) & 0xc0u) == 0x80u) {
+            --end;
+        }
+        stem = core::str::trim(stem.substr(0, end), " .");
+    }
+    while (core::str::iends_with(stem, ".exe")) {
+        stem = core::str::trim(stem.substr(0, stem.size() - 4), " .");
+    }
+    if (stem.empty()) {
+        return "Game";
+    }
+    // Windows also treats a device name followed by an extension as a device. Keep the same guards on Linux,
+    // where the program has no suffix and could be named after one of the other files or folders in the export.
+    const std::string lower = core::str::to_lower(stem);
+    const std::string_view device = core::str::trim(stem.substr(0, stem.find('.')));
+    const std::string first = core::str::to_lower(device);
+    const std::string_view number = device.substr(std::min<usize>(3, device.size()));
+    const bool port = (first.starts_with("com") || first.starts_with("lpt")) &&
+      ((number.size() == 1 && number[0] >= '1' && number[0] <= '9') || number == "¹" || number == "²" || number == "³");
+    const bool reserved = port || first == "con" || first == "prn" || first == "aux" || first == "nul"
+      || first == "conin$" || first == "conout$" || lower == "conjure_runtime" || lower == PROJECT_FILE_NAME
+      || lower == "cooked" || lower == "managed" || lower == "modules" || lower == "shaders"
+      || lower == "third_party_notices.txt" || lower == "content_notices.txt"
+      || (!lower.starts_with("game ") && (lower.ends_with(".dll") || lower.ends_with(".so")
+        || lower.ends_with(".dylib")));
+    if (reserved || stem.starts_with('-')) {
+        // Keep the same length and extension rules after adding the prefix.
+        return game_file_stem(std::format("Game {}", stem));
+    }
+    return std::string(stem);
+}
+
 project::project() {}
 
 project::~project() {}
