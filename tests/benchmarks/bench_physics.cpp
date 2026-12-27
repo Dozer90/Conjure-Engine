@@ -5,6 +5,7 @@
 // physics.pull_transforms over chunks, then physics.contact_events) and one fixed step over 2,000
 // settling boxes stacked two high. Two more rows cover calm stacks and simultaneous sleep (#361).
 // Four 1,000-body rows isolate the cost of world hinges against the same field without joints.
+// Two rows of 1,000 loads on 100 moving decks do the same for the Moving Platform component.
 // The step scenarios run the pipeline physics.push_transforms /
 // physics.step / physics.pull_transforms / physics.contact_events inline: push, step, pull, collect.
 
@@ -410,6 +411,76 @@ namespace {
             context.fail("the hinge field changed or allocated in a measured step");
         }
     }
+
+    // Ten frictionless riders on each deck, with a velocity change in every measured step. 'carried' gives the
+    // decks their Moving Platform: the difference of the two rows is what the component costs.
+    void measure_platforms(bench_context &context, bool carried) {
+        constexpr u32 PLATFORMS = 100;
+        constexpr u32 RIDERS = 10;
+        // Jolt builds its broad phase tree anew in a step after bodies moved, with two arrays from the heap.
+        constexpr u64 TREE_ALLOCATIONS = 2;
+        physics_fixture fixture(context.jobs(), bench_settings(false));
+        std::vector<ecs::entity> platforms = {};
+        std::vector<ecs::entity> riders = {};
+        physics::physics_material ice = {};
+        ice.friction = 0.0f;
+        for (u32 i = 0; i < PLATFORMS; ++i) {
+            const f32 x = 16.0f * static_cast<f32>(i % 10);
+            const f32 z = 8.0f * static_cast<f32>(i / 10);
+            const auto deck = fixture.spawn_box(
+              math::vec3(x, -0.5f, z), physics::motion_type::KINEMATIC, math::vec3(6.0f, 0.5f, 3.0f),
+              physics::rigid_body_flags::NONE
+            );
+            if (deck.is_null() || (carried && !fixture.world.add<physics::moving_platform>(deck).has_value())) {
+                context.fail("could not create a platform");
+                return;
+            }
+            platforms.push_back(deck);
+            for (u32 j = 0; j < RIDERS; ++j) {
+                const math::vec3 at(
+                  x - 4.0f + 2.0f * static_cast<f32>(j % 5), 0.5f, z - 1.0f + 2.0f * static_cast<f32>(j / 5)
+                );
+                const auto box = fixture.spawn_box(
+                  at, physics::motion_type::DYNAMIC, math::vec3(0.5f), physics::rigid_body_flags::NONE
+                );
+                if (box.is_null() || !fixture.world.add<physics::physics_material>(box, ice).has_value()) {
+                    context.fail("could not create a platform load");
+                    return;
+                }
+                riders.push_back(box);
+            }
+        }
+        f32 speed = -2.0f;
+        bool accepted = true;
+        auto move = [&]() {
+            speed = -speed;
+            for (const auto deck : platforms) {
+                if (!fixture.physics.set_linear_velocity(deck, math::vec3(speed, 0.0f, 0.0f)).has_value()) {
+                    accepted = false;
+                }
+            }
+            fixture.run_step();
+        };
+        fixture.run_steps(10);
+        move();
+        move();
+        context.set_items(PLATFORMS * RIDERS);
+        context.measure(move);
+        const auto stats = fixture.physics.stats();
+        if (!accepted || stats.bodies != PLATFORMS * (1 + RIDERS) || stats.droppedCommands != 0 ||
+          stats.droppedContactEvents != 0 || stats.updateErrors != 0 ||
+          context.max_allocations_per_iteration() > TREE_ALLOCATIONS) {
+            context.fail("the platform field lost a body, command, or contact, or allocated during a measured step");
+            return;
+        }
+        for (const auto rider : riders) {
+            const auto *body = fixture.world.get<const physics::rigid_body>(rider);
+            if (body == nullptr || std::abs(body->linearVelocity.x - (carried ? speed : 0.0f)) > 0.01f) {
+                context.fail("a rider did not reverse with its platform, or moved on one that carries nothing");
+                return;
+            }
+        }
+    }
 }
 
 CONJURE_BENCHMARK(physics.step_1k_free_awake) {
@@ -428,70 +499,12 @@ CONJURE_BENCHMARK(physics.step_1k_hinges_sleeping) {
     measure_hinges(context, true, true);
 }
 
-// Ten frictionless riders on each deck, with a velocity change in every measured step.
 CONJURE_BENCHMARK(physics.step_1k_platform_riders) {
-    constexpr u32 PLATFORMS = 100;
-    constexpr u32 RIDERS = 10;
-    physics_fixture fixture(context.jobs(), bench_settings(false));
-    std::vector<ecs::entity> platforms = {};
-    std::vector<ecs::entity> riders = {};
-    physics::physics_material ice = {};
-    ice.friction = 0.0f;
-    for (u32 i = 0; i < PLATFORMS; ++i) {
-        const f32 x = 16.0f * static_cast<f32>(i % 10);
-        const f32 z = 8.0f * static_cast<f32>(i / 10);
-        const auto deck = fixture.spawn_box(
-          math::vec3(x, -0.5f, z), physics::motion_type::KINEMATIC, math::vec3(6.0f, 0.5f, 3.0f),
-          physics::rigid_body_flags::NONE
-        );
-        if (deck.is_null() || !fixture.world.add<physics::moving_platform>(deck).has_value()) {
-            context.fail("could not create a platform");
-            return;
-        }
-        platforms.push_back(deck);
-        for (u32 j = 0; j < RIDERS; ++j) {
-            const math::vec3 at(
-              x - 4.0f + 2.0f * static_cast<f32>(j % 5), 0.5f, z - 1.0f + 2.0f * static_cast<f32>(j / 5)
-            );
-            const auto box = fixture.spawn_box(
-              at, physics::motion_type::DYNAMIC, math::vec3(0.5f), physics::rigid_body_flags::NONE
-            );
-            if (box.is_null() || !fixture.world.add<physics::physics_material>(box, ice).has_value()) {
-                context.fail("could not create a platform load");
-                return;
-            }
-            riders.push_back(box);
-        }
-    }
-    f32 speed = -2.0f;
-    bool accepted = true;
-    auto move = [&]() {
-        speed = -speed;
-        for (const auto deck : platforms) {
-            if (!fixture.physics.set_linear_velocity(deck, math::vec3(speed, 0.0f, 0.0f)).has_value()) {
-                accepted = false;
-            }
-        }
-        fixture.run_step();
-    };
-    fixture.run_steps(10);
-    move();
-    move();
-    context.set_items(PLATFORMS * RIDERS);
-    context.measure(move);
-    const auto stats = fixture.physics.stats();
-    if (!accepted || stats.bodies != PLATFORMS * (1 + RIDERS) || stats.droppedCommands != 0 ||
-      stats.droppedContactEvents != 0 || stats.updateErrors != 0 || context.max_allocations_per_iteration() != 0) {
-        context.fail("the platform field lost a body, command, or contact, or allocated during a measured step");
-        return;
-    }
-    for (const auto rider : riders) {
-        const auto *body = fixture.world.get<const physics::rigid_body>(rider);
-        if (body == nullptr || std::abs(body->linearVelocity.x - speed) > 0.01f) {
-            context.fail("a rider did not reverse with its platform");
-            return;
-        }
-    }
+    measure_platforms(context, true);
+}
+
+CONJURE_BENCHMARK(physics.step_1k_plain_platform_riders) {
+    measure_platforms(context, false);
 }
 
 CONJURE_BENCHMARK(physics.step_10k_active) {
