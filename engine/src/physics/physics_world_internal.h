@@ -317,6 +317,7 @@ namespace conjure::physics {
         u8 skip = 0;   // Rebase a teleport, plus the following stop for a one-step transform jump.
         bool departed = false;
         f32 sweepVertical = 0.0f;   // Speed used before applying the departure policy after the sweep.
+        std::optional<math::vec3> stagedSurface = std::nullopt;  // Friction speed replaced by capsule motion.
         usize first = 0;
         usize end = 0;
     };
@@ -666,7 +667,8 @@ namespace conjure::physics {
         [[nodiscard]] platform_record *platform_of(ecs::entity target);
         void reset_platform(ecs::entity target, u8 steps = 1);
         void gather_riders();
-        void carry_riders(f32 fixedDeltaTime);
+        [[nodiscard]] bool carry_riders(f32 fixedDeltaTime);
+        void finish_platform_characters();
         void remove_observers();
         void on_component_added(ecs::entity target, ecs::component_id id, ecs::command_buffer &deferred);
         void on_component_removed(ecs::entity target, ecs::component_id id, ecs::command_buffer &deferred);

@@ -1,3 +1,4 @@
+#include "physics/jolt_conversions.h"
 #include "physics/physics_world_internal.h"
 
 #include <Jolt/Physics/Body/Body.h>
@@ -5,6 +6,7 @@
 #include <Jolt/Physics/Body/MotionProperties.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
+#include <Jolt/Physics/EActivation.h>
 
 #include <algorithm>
 #include <array>
@@ -12,6 +14,7 @@
 #include <numbers>
 #include <span>
 #include <tuple>
+#include <utility>
 
 namespace conjure::physics {
 
@@ -195,8 +198,15 @@ void physics_world::state::track_platform(ecs::entity target, bool enabled) {
             entry.id = row->bodyId;
             const auto *body = physicsSystem->GetBodyLockInterfaceNoLock().TryGetBody(entry.id);
             if (row->kind == record_kind::CHARACTER) {
-                // Its inner body reports zero speed even mid-walk. Measure a step before lending any change.
-                entry.skip = 1;
+                // The inner body reports zero even mid-walk. Only a completed, stationary sweep
+                // gives a known zero baseline. Otherwise measure before lending any change.
+                const bool resting = body != nullptr && row->character != nullptr && !row->firstPull
+                  && !row->skipGroundCarry && !row->hasDesiredVelocity
+                  && jolt::to_jolt(row->stepVelocity).IsNearZero(1.0e-12f)
+                  && row->character->GetLinearVelocity().IsNearZero(1.0e-12f);
+                if (!resting) {
+                    entry.skip = 1;
+                }
             } else if (body != nullptr && !body->IsStatic()) {
                 entry.linear = body->GetLinearVelocity();
                 entry.angular = body->GetAngularVelocity();
@@ -349,8 +359,9 @@ void physics_world::state::gather_riders() {
     }
 }
 
-void physics_world::state::carry_riders(f32 fixedDeltaTime) {
+bool physics_world::state::carry_riders(f32 fixedDeltaTime) {
     // No bodies can disappear between the two halves of this owner-thread step.
+    bool staged = false;
     const auto &locks = physicsSystem->GetBodyLockInterfaceNoLock();
     for (usize cursor = 0; cursor < platformOrder.size(); ++cursor) {
         auto &entry = platforms[platformOrder[cursor]];
@@ -396,6 +407,19 @@ void physics_world::state::carry_riders(f32 fixedDeltaTime) {
         }
         if (!loads.empty()) {
             assist(*physicsSystem, body, loads, platforms, entry, current);
+            if (entry.character && !current.linear.IsNearZero(1.0e-12f)) {
+                // ExtendedUpdate already put the solid capsule at the end of the sweep. Solving
+                // there against a load still at the start gives even a centred box a tipping torque.
+                // Run just the kinematic proxy through the physical travel, leaving snaps in place.
+                const auto end = body.GetPosition();
+                auto &bodies = physicsSystem->GetBodyInterfaceNoLock();
+                bodies.SetPosition(entry.id, end - current.linear * fixedDeltaTime, JPH::EActivation::DontActivate);
+                bodies.MoveKinematic(entry.id, end, body.GetRotation(), fixedDeltaTime);
+                // The moving body now supplies the surface speed that friction would otherwise add.
+                auto &row = records[entry.id.GetIndex()];
+                entry.stagedSurface = std::exchange(row.stepVelocity, math::vec3(0.0f));
+                staged = true;
+            }
         }
         // Baseline after the counter-impulse, or the next step would feed that same recoil back to the loads.
         entry.linear = body.IsDynamic() ? body.GetLinearVelocity() : current.linear;
@@ -403,6 +427,18 @@ void physics_world::state::carry_riders(f32 fixedDeltaTime) {
         entry.rotation = body.GetRotation();
         if (entry.skip != 0) {
             --entry.skip;
+        }
+    }
+    return staged;
+}
+
+void physics_world::state::finish_platform_characters() {
+    auto &bodies = physicsSystem->GetBodyInterfaceNoLock();
+    for (auto &entry : platforms) {
+        if (entry.stagedSurface.has_value()) {
+            bodies.SetLinearAndAngularVelocity(entry.id, JPH::Vec3::sZero(), JPH::Vec3::sZero());
+            records[entry.id.GetIndex()].stepVelocity = *entry.stagedSurface;
+            entry.stagedSurface.reset();
         }
     }
 }

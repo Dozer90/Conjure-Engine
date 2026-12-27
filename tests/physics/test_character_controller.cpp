@@ -842,6 +842,49 @@ TEST_SUITE("physics/character_controller") {
         CHECK(still_on_head(f, load));
     }
 
+    TEST_CASE("moving_platform - enabling at rest lends the very first walking step") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto load = rest_on_head(f, 0.5f);
+        physics::physics_material ice = {};
+        ice.friction = 0.0f;
+        CONJURE_REQUIRE_OK(f.world.add<physics::physics_material>(load.crate, ice));
+        CONJURE_REQUIRE_OK(f.world.add<physics::moving_platform>(load.character));
+        drive(f, load.character, math::vec3(2.0f, 0.0f, 0.0f), 1);
+        const auto &box = CONJURE_REQUIRE_NOT_NULL(f.world.get<const physics::rigid_body>(load.crate));
+        CHECK(std::abs(box.linearVelocity.x - 2.0f) < 0.01f);
+        CHECK(still_on_head(f, load));
+    }
+
+    TEST_CASE("moving_platform - the contact under a centred load stays centred during the solve") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto load = rest_on_head(f, 0.5f);
+        CONJURE_REQUIRE_OK(f.world.add<physics::moving_platform>(load.character));
+        CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(load.crate)).linearDamping = 0.0f;
+        f.run_step();
+        // Friction stays on. A second surface speed would spin the box even with the contact centred.
+        drive(f, load.character, math::vec3(4.0f, 0.0f, 0.0f), 1);
+        const auto &box = CONJURE_REQUIRE_NOT_NULL(f.world.get<const physics::rigid_body>(load.crate));
+        CHECK(std::abs(box.linearVelocity.x - 4.0f) < 0.01f);
+        CHECK(std::abs(box.angularVelocity.z) < 0.01f);
+        // body_pose returns the virtual character. The ray checks the separate solid capsule.
+        const auto checkCapsule = [&]() {
+            math::ray ray = {};
+            ray.origin = f.position_of(load.character) + math::vec3(2.0f, 0.9f, 0.0f);
+            ray.direction = math::vec3(-1.0f, 0.0f, 0.0f);
+            const auto hit = f.physics.raycast(ray, 3.0f);
+            REQUIRE(hit.has_value());
+            CHECK(hit->entity == load.character);
+            CHECK(std::abs(hit->distance - (2.0f - controller_of(f, load.character).radius)) < 0.001f);
+        };
+        checkCapsule();
+        // The next solve has no assist. No velocity from the previous one may survive on the inner body.
+        CONJURE_REQUIRE_OK(f.world.remove<physics::moving_platform>(load.character));
+        drive(f, load.character, math::vec3(0.0f), 1);
+        checkCapsule();
+    }
+
     TEST_CASE("moving_platform - a walking character lends its actual speed to a crate on its head") {
         core::jobs::job_system jobs = {};
         physics_fixture f(jobs);

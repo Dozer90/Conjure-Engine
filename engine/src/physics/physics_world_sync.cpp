@@ -254,9 +254,7 @@ void physics_world::step(f32 fixedDeltaTime) {
     if (s.world != nullptr) {
         s.step_characters(fixedDeltaTime);
     }
-    if (!s.platforms.empty()) {
-        s.carry_riders(fixedDeltaTime);
-    }
+    const bool staged = !s.platforms.empty() && s.carry_riders(fixedDeltaTime);
     if (s.characterCount != 0) {
         s.contacts.bind_characters(s.records);
     }
@@ -271,6 +269,9 @@ void physics_world::step(f32 fixedDeltaTime) {
     });
 
     s.contacts.bind_characters({});
+    if (staged) {
+        s.finish_platform_characters();
+    }
     const std::span<const u64> removed = s.contacts.take_removed_pairs();
     if (!removed.empty()) {
         s.wake_after_separation(removed);
