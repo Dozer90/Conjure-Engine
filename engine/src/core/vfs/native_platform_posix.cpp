@@ -504,7 +504,8 @@ namespace {
             // Undo may have kept a read-only directory. Never change the mode through a link.
             if ((entry.st_mode & S_IRWXU) != S_IRWXU) {
                 const auto mode = static_cast<mode_t>(entry.st_mode | S_IRWXU);
-                static_cast<void>(::fchmodat(parent, name.c_str(), mode, AT_SYMLINK_NOFOLLOW));
+                // A refusal shows in the open below.
+                [[maybe_unused]] const int changed = ::fchmodat(parent, name.c_str(), mode, AT_SYMLINK_NOFOLLOW);
             }
             const int child = ::openat(parent, name.c_str(), DIRECTORY_FLAGS);
             if (child < 0) {

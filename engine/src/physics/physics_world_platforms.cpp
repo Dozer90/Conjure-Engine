@@ -194,8 +194,10 @@ namespace {
         if (support.IsDynamic()) {
             cart_response cart = {};
             for (const auto &load : loads) {
-                const auto &body = *locks.TryGetBody(load.id);
-                cart.add(support, *body.GetMotionProperties(), load.arm, change(body, load.arm));
+                const JPH::Body *body = locks.TryGetBody(load.id);
+                if (body != nullptr) {
+                    cart.add(support, *body->GetMotionProperties(), load.arm, change(*body, load.arm));
+                }
             }
             if (!cart.solve(recoil)) {
                 return;
@@ -203,7 +205,11 @@ namespace {
         }
         auto &bodies = system.GetBodyInterfaceNoLock();
         for (const auto &load : loads) {
-            JPH::Body &body = *locks.TryGetBody(load.id);
+            JPH::Body *found = locks.TryGetBody(load.id);
+            if (found == nullptr) {
+                continue;
+            }
+            JPH::Body &body = *found;
             const auto &motion = *body.GetMotionProperties();
             const JPH::Vec3 delta = motion.LockTranslation(change(body, load.arm) + recoil.at(load.arm));
             if (delta.IsNearZero(1.0e-12f)) {
@@ -369,7 +375,10 @@ void physics_world::state::gather_riders() {
         for (; first < end; ++first) {
             // Gathering may grow the vector, so copy the parent before appending children.
             const platform_rider parent = platformLoads[first];
-            gather(*locks.TryGetBody(parent.id), parent.platform, end, parent.arm);
+            const JPH::Body *body = locks.TryGetBody(parent.id);
+            if (body != nullptr) {
+                gather(*body, parent.platform, end, parent.arm);
+            }
         }
     }
     // A cart may itself be riding on a ferry. Mark the winning connection to each inner platform

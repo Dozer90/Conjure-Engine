@@ -1262,8 +1262,11 @@ namespace conjure::editor {
                     }
                     std::span<const usize> group = {};
                     if (one.entry.scope == persist_scope::FIELD && one.entry.component == "conjure.physics.joint") {
-                        group = joints.find(one.entry.entity)->second;
-                        if (group.front() != index) {
+                        const auto pins = joints.find(one.entry.entity);
+                        if (pins != joints.end()) {
+                            group = pins->second;
+                        }
+                        if (!group.empty() && group.front() != index) {
                             continue;
                         }
                     }

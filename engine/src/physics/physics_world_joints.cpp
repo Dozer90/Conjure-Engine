@@ -262,10 +262,11 @@ void joint_filter::exclude(JPH::Body &a, JPH::Body &b, bool add) {
             return;
         }
     } else {
-        if (--mPairs.find(key)->second != 0) {
+        const auto pair = mPairs.find(key);
+        if (pair == mPairs.end() || --pair->second != 0) {
             return;
         }
-        mPairs.erase(key);
+        mPairs.erase(pair);
     }
     for (auto *body : {&a, &b}) {
         const auto id = body->GetID().GetIndexAndSequenceNumber();
@@ -273,8 +274,8 @@ void joint_filter::exclude(JPH::Body &a, JPH::Body &b, bool add) {
             if (++mUses[id] == 1) {
                 body->SetCollisionGroup(JPH::CollisionGroup(this, id, 0));
             }
-        } else if (--mUses.find(id)->second == 0) {
-            mUses.erase(id);
+        } else if (const auto use = mUses.find(id); use != mUses.end() && --use->second == 0) {
+            mUses.erase(use);
             body->SetCollisionGroup(JPH::CollisionGroup());
         }
     }
@@ -500,13 +501,13 @@ void physics_world::state::update_joint_shape(const body_record &row, const JPH:
     const u64 key = row.entity.to_u64();
     const auto &holders = connections->holders;
     auto it = holders.lower_bound({key, 0});
-    if (it == holders.end() || it->first != key) {
+    const auto *body = physicsSystem->GetBodyLockInterfaceNoLock().TryGetBody(row.bodyId);
+    if (it == holders.end() || it->first != key || body == nullptr) {
         return;
     }
     const auto group = compounds.find(key);
     const auto scale = group == compounds.end() || group->second.children.empty()
       ? joint_scale(&next) : group->second.jointScale;
-    const auto *body = physicsSystem->GetBodyLockInterfaceNoLock().TryGetBody(row.bodyId);
     const auto delta = next.GetCenterOfMass() - body->GetShape()->GetCenterOfMass();
     for (; it != holders.end() && it->first == key; ++it) {
         const auto holder = ecs::entity::from_u64(it->second);

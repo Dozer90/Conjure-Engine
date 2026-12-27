@@ -8659,7 +8659,11 @@ TEST_SUITE("editor/ui/editor_workspace") {
             }
             return nullptr;
         };
-        REQUIRE(editor_test::step_until(frame, [&] { return tree() != nullptr && tree()->Scroll.y > 0.0f; }));
+        const auto scrolled = [&] {
+            const ImGuiWindow *window = tree();
+            return window != nullptr && window->Scroll.y > 0.0f;
+        };
+        REQUIRE(editor_test::step_until(frame, scrolled));
         for (u32 index = 0; index <= hierarchy_panel::REVEAL_FRAMES; ++index) {
             frame();
         }
@@ -8683,7 +8687,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         frame();
         scope.set_mouse(name, false);
         frame();
-        REQUIRE(editor_test::step_until(frame, [&] { return tree() != nullptr && tree()->Scroll.y > 0.0f; }));
+        REQUIRE(editor_test::step_until(frame, scrolled));
         CHECK(editor.context().selection().primary() == guid);
     }
 

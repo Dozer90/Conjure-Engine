@@ -421,8 +421,10 @@ void physics_world::state::suspend_motion(const body_record &row, bool piecesCha
     saved.wasAwake = piecesChanged || is_awake(row);
     if (platform != nullptr && platform->id == row.bodyId) {
         const auto *body = physicsSystem->GetBodyLockInterfaceNoLock().TryGetBody(row.bodyId);
-        saved.platformId = row.bodyId;
-        saved.platformCenter = jolt::from_jolt(body->GetShape()->GetCenterOfMass());
+        if (body != nullptr) {
+            saved.platformId = row.bodyId;
+            saved.platformCenter = jolt::from_jolt(body->GetShape()->GetCenterOfMass());
+        }
     }
     suspended.insert_or_assign(row.entity, saved);
 }

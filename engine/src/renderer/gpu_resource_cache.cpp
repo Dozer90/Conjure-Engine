@@ -102,6 +102,16 @@ namespace {
     }
 
     /// <summary>
+    /// Counts one more upload on the entry of a live id.
+    /// </summary>
+    template <typename Entry, typename Id>
+    void add_queued(core::slot_map<std::unique_ptr<Entry>, Id> &entries, Id id) noexcept {
+        if (Entry *record = live_entry(entries, id); record != nullptr) {
+            ++record->queued;
+        }
+    }
+
+    /// <summary>
     /// Moves the entry of a live id out of its slot (the slot is erased) so the memory outlives the
     /// erase; nullptr when the id is stale.
     /// </summary>
@@ -543,7 +553,7 @@ gpu_mesh_id gpu_resource_cache::enqueue_mesh(const assets::asset_id &asset, cons
         }
     }
     upload_record upload = {};
-    ++live_entry(mMeshes, id)->queued;
+    add_queued(mMeshes, id);
     upload.payload = mesh;
     upload.index = id.index;
     upload.generation = id.generation;
@@ -567,8 +577,8 @@ gpu_texture_id gpu_resource_cache::enqueue_texture(const assets::asset_id &asset
         }
     }
     upload_record upload = {};
-    ++live_entry(mTextures, id)->queued;
-    upload.payload = texture;
+    add_queued(mTextures, id);
+    upload.payload.emplace<texture_asset>(texture);
     upload.index = id.index;
     upload.generation = id.generation;
     upload.bytes = texture.gpu_byte_size();
@@ -623,7 +633,7 @@ gpu_material_id gpu_resource_cache::enqueue_material(const assets::asset_id &ass
         }
     }
     upload_record upload = {};
-    ++live_entry(mMaterials, id)->queued;
+    add_queued(mMaterials, id);
     upload.payload = material;
     upload.index = id.index;
     upload.generation = id.generation;

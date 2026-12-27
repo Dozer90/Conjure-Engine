@@ -5773,10 +5773,10 @@ TEST_SUITE("editor/kit/containers") {
         };
         // On a number field, a checkbox, a dropdown, a vector's component, an asset slot's thumbnail and name, a label
         // and the status column.
-        expect_pinned_once(first_of(frame, widget_kind::NUMBER_FIELD)->bounds.centre());
-        expect_pinned_once(first_of(frame, widget_kind::CHECKBOX)->bounds.centre());
+        expect_pinned_once(CONJURE_REQUIRE_NOT_NULL(first_of(frame, widget_kind::NUMBER_FIELD)).bounds.centre());
+        expect_pinned_once(CONJURE_REQUIRE_NOT_NULL(first_of(frame, widget_kind::CHECKBOX)).bounds.centre());
         expect_pinned_once(recorded(frame, "mode").bounds.centre() + math::vec2(80.0f, 0.0f));
-        expect_pinned_once(first_of(frame, widget_kind::VECTOR_FIELD)->bounds.centre());
+        expect_pinned_once(CONJURE_REQUIRE_NOT_NULL(first_of(frame, widget_kind::VECTOR_FIELD)).bounds.centre());
         const record_item *slot = first_of(frame, widget_kind::ASSET_SLOT);
         REQUIRE(slot != nullptr);
         expect_pinned_once(slot->bounds.min + math::vec2(11.0f, 11.0f));
@@ -5903,7 +5903,8 @@ TEST_SUITE("editor/kit/containers") {
 
     TEST_CASE("property_row - #420 while a text is typed one click on another row's offered pin still pins") {
         offered_pin_bench bench;
-        const math::vec2 field = first_of(bench.frame, widget_kind::TEXT_FIELD)->bounds.centre();
+        const auto &text = CONJURE_REQUIRE_NOT_NULL(first_of(bench.frame, widget_kind::TEXT_FIELD));
+        const math::vec2 field = text.bounds.centre();
         // The rows before and after the field in the draw order: "speed" and the group.
         for (const std::string_view row : {"speed", "material"}) {
             CAPTURE(row);
@@ -6047,8 +6048,8 @@ TEST_SUITE("editor/kit/containers") {
         };
         (void) frame.frame(body);
         (void) frame.frame(body);
-        const math::vec2 number = first_of(frame, widget_kind::NUMBER_FIELD)->bounds.centre();
-        const math::vec2 box = first_of(frame, widget_kind::CHECKBOX)->bounds.centre();
+        const math::vec2 number = CONJURE_REQUIRE_NOT_NULL(first_of(frame, widget_kind::NUMBER_FIELD)).bounds.centre();
+        const math::vec2 box = CONJURE_REQUIRE_NOT_NULL(first_of(frame, widget_kind::CHECKBOX)).bounds.centre();
         const std::array<math::vec2, 5> places = {
           number,
           math::vec2(recorded(frame, "speed").bounds.min.x + 40.0f, number.y),

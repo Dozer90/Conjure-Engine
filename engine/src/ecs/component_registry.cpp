@@ -780,6 +780,7 @@ core::result<component_id> component_registry::register_info(component_info info
 
     const component_info *registered = nullptr;
     component_id created = {};
+    component_id offTag = {};
     component_id known = {};
     bool otherStartingValues = false;
     {
@@ -811,6 +812,7 @@ core::result<component_id> component_registry::register_info(component_info info
             if (added == 2) {
                 push_off_tag(mTypes.back());
             }
+            offTag = registered->offTag;
             mCount.store(count + added, std::memory_order_release);
         }
     }
@@ -831,8 +833,8 @@ core::result<component_id> component_registry::register_info(component_info info
 
     CONJURE_LOG_TRACE(LOG_ECS, "registered component '{}' as id {}", registered->name, registered->id.value);
     mOnRegistered.emit(*registered);
-    if (registered->offTag.is_valid()) {
-        mOnRegistered.emit(mTypes[registered->offTag.value]);
+    if (offTag.is_valid()) {
+        mOnRegistered.emit(mTypes[offTag.value]);
     }
     return created;
 }

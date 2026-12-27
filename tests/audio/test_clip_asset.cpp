@@ -316,7 +316,7 @@ TEST_SUITE("audio/clip_asset") {
         auto previous = streamed.value();
         clip_blob_header oldHeader = header.value();
         oldHeader.frameCount = 24000;
-        std::memcpy(previous.data(), &oldHeader, sizeof(oldHeader));
+        std::memcpy(&previous.at(0), &oldHeader, sizeof(oldHeader));
         const auto cached = load_clip_blob(previous);
         CONJURE_REQUIRE_OK(cached);
         CHECK(cached.value().info.frameCount == 6000);
