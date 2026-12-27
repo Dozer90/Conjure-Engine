@@ -160,6 +160,8 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/theme_colour_math.cpp
     core/theme_colour_math.h
     core/theme_library.cpp
+    core/asset_move_files.cpp
+    core/asset_move_files.h
     core/undo_payload_store.cpp
     core/undo_payload_store.h
     core/undo_stack.cpp

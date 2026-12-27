@@ -1,0 +1,361 @@
+#include "editor/core/asset_move_files.h"
+
+#include "editor/core/undo_payload_store.h"
+
+#include "conjure/editor/log_category.h"
+
+#include "conjure/assets/asset_database.h"
+#include "conjure/core/error.h"
+#include "conjure/core/hash.h"
+#include "conjure/core/json/document.h"
+#include "conjure/core/log.h"
+#include "conjure/core/string_utils.h"
+#include "conjure/core/uuid.h"
+#include "conjure/core/vfs/native_file_system.h"
+#include "conjure/core/vfs/path_utils.h"
+
+#include <algorithm>
+#include <format>
+#include <vector>
+
+namespace conjure::editor::moving {
+
+    namespace {
+
+        namespace vfs = core::vfs;
+        namespace paths = vfs::path_utils;
+        using kind = vfs::native_entry_kind;
+        constexpr auto NOTE = "asset-move.json";
+
+        [[nodiscard]] core::error changed(std::string_view name) {
+            return core::error(
+              core::error_code::IO_FAILURE,
+              std::format("{} changed outside Conjure. Check Assets and try again.", name)
+            );
+        }
+
+        [[nodiscard]] std::string checksum(std::string_view document) {
+            return std::format("{:016x}", core::hash::fnv1a64(document));
+        }
+
+        [[nodiscard]] std::string backup(usize index) {
+            return std::format("asset-move-{}.original", index);
+        }
+
+        [[nodiscard]] std::span<const std::byte> bytes(std::string_view data) {
+            return std::as_bytes(std::span(data));
+        }
+
+        [[nodiscard]] std::filesystem::path target(const location &root, std::string_view name) {
+            return name.empty() ? root.project / "project.json" : root.assets / native(name);
+        }
+
+        // A document can start with a BOM. Keep that and every unrelated byte for Undo.
+        [[nodiscard]] core::result<std::string> read_bytes(const std::filesystem::path &path) {
+            CONJURE_TRY_ASSIGN(const auto type, vfs::native_kind_of(path));
+            if (type != kind::REGULAR_FILE) {
+                return changed(text(path));
+            }
+            vfs::native_file_system files(path.parent_path(), true);
+            CONJURE_TRY_ASSIGN(const auto data, files.read_file(text(path.filename())));
+            return std::string(reinterpret_cast<const char *>(data.data()), data.size());
+        }
+
+        [[nodiscard]] core::result<void> replace(
+          const location &root,
+          std::string_view name,
+          std::string_view before,
+          std::string_view after
+        ) {
+            CONJURE_TRY_ASSIGN(const auto live, read_document(root, name));
+            if (live != before) {
+                return changed(name.empty() ? "project.json" : name);
+            }
+            return vfs::write_native_file_atomic(target(root, name), bytes(after));
+        }
+
+        [[nodiscard]] core::result<void> rename_one(
+          const location &root,
+          const std::string &from,
+          const std::string &to,
+          std::string_view expected,
+          bool folder
+        ) {
+            CONJURE_TRY_ASSIGN(const auto now, identity(root.assets / native(from), folder));
+            if (now != expected) {
+                return changed(from);
+            }
+            const auto moved = vfs::move_native_entry_below(root.assets, native(from), native(to));
+            if (!moved.has_value()) {
+                return core::error(
+                  core::error_code::IO_FAILURE,
+                  std::format(
+                    "Close {} in the other program and try again. {}",
+                    paths::filename(from),
+                    moved.get_error().message()
+                  )
+                );
+            }
+            CONJURE_TRY_ASSIGN(const auto there, identity(root.assets / native(to), folder));
+            if (there != expected) {
+                return changed(to);
+            }
+            return core::status::success();
+        }
+
+        [[nodiscard]] core::result<void> transfer_one(const location &root, const transfer &entry) {
+            if (entry.temporary.empty()) {
+                return rename_one(root, entry.from, entry.to, entry.identity, entry.folder);
+            }
+            CONJURE_TRY(rename_one(root, entry.from, entry.temporary, entry.identity, entry.folder));
+            return rename_one(root, entry.temporary, entry.to, entry.identity, entry.folder);
+        }
+
+        // For a case-only rename, both spellings can find the same entry. Ask for its stored name.
+        [[nodiscard]] core::result<bool> exists_as(
+          const std::filesystem::path &root,
+          const std::string &name,
+          bool exact
+        ) {
+            const auto file = root / native(name);
+            const auto state = vfs::native_kind_of(file);
+            if (!state.has_value()) {
+                if (state.get_error().generic_code() == core::error_code::NOT_FOUND) {
+                    return false;
+                }
+                return state.get_error();
+            }
+            if (!exact) {
+                return true;
+            }
+            CONJURE_TRY_ASSIGN(const auto entries, vfs::list_native_directory(file.parent_path()));
+            return std::ranges::any_of(entries, [&](const auto &item) {
+                return item.path.filename() == file.filename();
+            });
+        }
+
+        // The only possible locations are the old, intermediate, and new names. An outside
+        // occupant is never overwritten, even when the editor crashed just before a rename.
+        [[nodiscard]] core::result<void> reverse_one(const location &root, const core::json::value &row) {
+            transfer entry = {
+                std::string(row["from"].as_string()), std::string(row["to"].as_string()),
+                std::string(row["temp"].as_string()), std::string(row["id"].as_string()), row["dir"].as_bool()
+            };
+            const bool exact = !entry.temporary.empty();
+            if (!valid_name(entry.from) || !valid_name(entry.to) || (exact && !valid_name(entry.temporary))) {
+                return changed(entry.from);
+            }
+            CONJURE_TRY_ASSIGN(const bool old, exists_as(root.assets, entry.from, exact));
+            if (old) {
+                CONJURE_TRY_ASSIGN(const auto id, identity(root.assets / native(entry.from), entry.folder));
+                if (id == entry.identity) {
+                    return core::status::success();
+                }
+                // This file can have been restored already on a previous recovery attempt.
+                if (editable(entry.from) && row["original"].is_string()) {
+                    CONJURE_TRY_ASSIGN(const auto live, read_document(root, entry.from));
+                    if (checksum(live) == row["original"].as_string()) {
+                        return core::status::success();
+                    }
+                }
+                return changed(entry.from);
+            }
+            if (exact) {
+                CONJURE_TRY_ASSIGN(const bool between, exists_as(root.assets, entry.temporary, false));
+                if (between) {
+                    return rename_one(root, entry.temporary, entry.from, entry.identity, entry.folder);
+                }
+            }
+            std::swap(entry.from, entry.to);
+            return transfer_one(root, entry);
+        }
+
+        [[nodiscard]] core::result<void> clear_note(const location &root, const std::filesystem::path &session) {
+            return vfs::remove_native_entry_below(
+              root.project, (session / NOTE).lexically_relative(root.project), vfs::native_cleanup::ENTRY
+            );
+        }
+
+    }   // namespace
+
+    std::filesystem::path native(std::string_view name) {
+        return std::filesystem::path(std::u8string(name.begin(), name.end()));
+    }
+
+    std::string text(const std::filesystem::path &path) {
+        const auto value = path.generic_u8string();
+        return std::string(reinterpret_cast<const char *>(value.data()), value.size());
+    }
+
+    bool valid_name(std::string_view name) {
+        if (name.empty() || name.find_first_of("#\\") != std::string_view::npos ||
+            name.find('\0') != std::string_view::npos || assets::is_left_out_of_scan(name)) {
+            return false;
+        }
+        for (;;) {
+            const auto slash = name.find('/');
+            if (!paths::is_portable_name(name.substr(0, slash))) {
+                return false;
+            }
+            if (slash == std::string_view::npos) {
+                return true;
+            }
+            name.remove_prefix(slash + 1);
+        }
+    }
+
+    bool editable(std::string_view name) {
+        return core::str::iends_with(name, ".gltf") || core::str::iends_with(name, ".ui.json") ||
+          core::str::iends_with(name, ".uiregistry.json");
+    }
+
+    core::result<std::string> identity(const std::filesystem::path &file, bool folder) {
+        CONJURE_TRY_ASSIGN(const auto type, vfs::native_kind_of(file));
+        if (type != (folder ? kind::DIRECTORY : kind::REGULAR_FILE)) {
+            return changed(text(file));
+        }
+        CONJURE_TRY_ASSIGN(
+          const auto id, folder ? vfs::identify_native_directory(file) : vfs::identify_native_file(file)
+        );
+        return std::format(
+          "{:x}-{:x}-{:x}-{:x}-{:x}", id.volume, id.file[0], id.file[1],
+          folder ? 0 : id.size, folder ? 0 : id.writeTime
+        );
+    }
+
+    core::result<std::string> read_document(const location &root, std::string_view name) {
+        if (!name.empty()) {
+            if (!valid_name(name) || (!editable(name) && !core::str::iends_with(name, ".cs"))) {
+                return changed(name);
+            }
+            const auto relative = native(name);
+            CONJURE_TRY(vfs::move_native_entry_below(
+              root.assets,
+              relative,
+              relative.parent_path() / core::uuid::generate().to_string(),
+              vfs::native_move::CHECK
+            ));
+        }
+        return read_bytes(target(root, name));
+    }
+
+    bool pending(const std::filesystem::path &session) {
+        const auto found = vfs::native_kind_of(session / NOTE);
+        return found.has_value() || found.get_error().generic_code() != core::error_code::NOT_FOUND;
+    }
+
+    core::result<void> recover(const location &root, const std::filesystem::path &session) {
+        CONJURE_TRY_ASSIGN(const auto directory, vfs::native_kind_of(root.assets));
+        if (directory != kind::DIRECTORY) {
+            return changed(text(root.assets));
+        }
+        CONJURE_TRY_ASSIGN(const auto raw, read_bytes(session / NOTE));
+        CONJURE_TRY_ASSIGN(const auto note, core::json::document::parse(raw));
+        const auto names = note.root()["moves"];
+        const auto documents = note.root()["documents"];
+        if (note.root()["assets"].as_string() != text(root.assets) || !names.is_array() || !documents.is_array()) {
+            return changed(text(session));
+        }
+        for (usize index = names.size(); index != 0; --index) {
+            CONJURE_TRY(reverse_one(root, names[index - 1]));
+        }
+        for (usize index = 0; index < documents.size(); ++index) {
+            const auto item = documents[index];
+            const auto name = item["name"].as_string();
+            if (!item["name"].is_string() || (!name.empty() && !editable(name))) {
+                return changed(text(session));
+            }
+            CONJURE_TRY_ASSIGN(const auto before, read_bytes(session / backup(index)));
+            CONJURE_TRY_ASSIGN(const auto now, read_document(root, name));
+            if (now == before) {
+                continue;
+            }
+            if (checksum(before) != item["before"].as_string() || checksum(now) != item["after"].as_string()) {
+                return changed(name.empty() ? "project.json" : name);
+            }
+            CONJURE_TRY(replace(root, name, now, before));
+        }
+        return clear_note(root, session);
+    }
+
+    core::result<void> apply(
+      undo_payload_store &store,
+      const location &root,
+      std::span<const transfer> entries,
+      std::span<const replacement> documents
+    ) {
+        CONJURE_TRY_ASSIGN(const auto session, store.move_session());
+        if (pending(session)) {
+            return changed(text(session / NOTE));
+        }
+        if (entries.size() == 1 && entries.front().temporary.empty() && documents.empty()) {
+            return transfer_one(root, entries.front());
+        }
+        auto saved = core::json::document::array();
+        for (usize index = 0; index < documents.size(); ++index) {
+            const auto &edit = documents[index];
+            CONJURE_TRY(vfs::write_native_file_atomic(session / backup(index), bytes(edit.before)));
+            saved.push_back(core::json::object({
+                {"name", edit.name}, {"before", checksum(edit.before)}, {"after", checksum(edit.after)}
+            }));
+        }
+        // Until every edited document is in place, no name has moved. File numbers for
+        // individually moved documents are known only after the atomic replacements.
+        const auto record = [&](const core::json::document &names) {
+            const auto note = core::json::object({
+                {"assets", text(root.assets)}, {"documents", saved}, {"moves", names}
+            });
+            return vfs::write_native_file_atomic(session / NOTE, bytes(note.to_string()));
+        };
+        auto names = core::json::document::array();
+        if (!documents.empty()) {
+            CONJURE_TRY(record(names));
+        }
+        const auto execute = [&]() -> core::result<void> {
+            for (const auto &edit : documents) {
+                CONJURE_TRY(replace(root, edit.name, edit.before, edit.after));
+            }
+            std::vector<transfer> prepared(entries.begin(), entries.end());
+            for (auto &entry : prepared) {
+                auto item = core::json::object({
+                    {"from", entry.from}, {"to", entry.to}, {"temp", entry.temporary}, {"dir", entry.folder}
+                });
+                const auto edit = std::ranges::find(documents, entry.from, &replacement::name);
+                if (edit != documents.end()) {
+                    CONJURE_TRY_ASSIGN(entry.identity, identity(root.assets / native(entry.from), false));
+                    item.set("original", checksum(edit->before));
+                }
+                item.set("id", entry.identity);
+                names.push_back(item);
+            }
+            CONJURE_TRY(record(names));
+            for (const auto &entry : prepared) {
+                CONJURE_TRY(transfer_one(root, entry));
+            }
+            // Retiring the intent is the commit. A crash after this needs only the normal scan.
+            return clear_note(root, session);
+        };
+        const auto applied = execute();
+        if (!applied.has_value() && pending(session)) {
+            const auto restored = recover(root, session);
+            if (!restored.has_value()) {
+                return core::error(
+                  core::error_code::IO_FAILURE,
+                  std::format(
+                    "{} Recovery needs '{}'. {}", applied.get_error().message(), text(session),
+                    restored.get_error().message()
+                  )
+                );
+            }
+        }
+        for (usize index = 0; index < documents.size(); ++index) {
+            const auto name = (session / backup(index)).lexically_relative(root.project);
+            const auto removed = vfs::remove_native_entry_below(root.project, name, vfs::native_cleanup::ENTRY);
+            if (!removed.has_value()) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "Undo will clean up '{}': {}", text(name), removed.get_error().message());
+            }
+        }
+        return applied;
+    }
+
+}   // namespace conjure::editor::moving

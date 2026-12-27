@@ -1,4 +1,5 @@
 #include "editor/core/undo_payload_store.h"
+#include "editor/core/asset_move_files.h"
 
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/log_category.h"
@@ -924,14 +925,16 @@ namespace conjure::editor {
         }
         mSession->project = projectRoot;
         mSession->recovered = projectRoot / STATE_FOLDER / RECOVERED_FOLDER;
-        remove_dead_sessions();
+        static_cast<void>(visit_dead_sessions({}));
     }
 
     undo_payload_store::~undo_payload_store() {
         if (mSession->folder.empty()) {
             return;
         }
-        remove_session(*mSession, mLock, false);
+        if (!moving::pending(mSession->folder)) {
+            remove_session(*mSession, mLock, false);
+        }
         mSession->folder.clear();
     }
 
@@ -1489,14 +1492,33 @@ namespace conjure::editor {
         return mSession->folder / payload.mName;
     }
 
-    void undo_payload_store::remove_dead_sessions() const {
+    core::result<std::filesystem::path> undo_payload_store::move_session() {
+        CONJURE_TRY(prepare_folder());
+        if (!mLock.held() || !safe_session(*mSession, mSession->folder)) {
+            return undo_io_error("Cannot lock the project's Undo folder for this move");
+        }
+        return mSession->folder;
+    }
+
+    core::result<bool> undo_payload_store::repair_moves(
+      const std::filesystem::path &project,
+      const std::filesystem::path &assets
+    ) {
+        undo_payload_store probe({});
+        probe.mProject = project;
+        probe.mSession->project = project;
+        return probe.visit_dead_sessions(assets);
+    }
+
+    core::result<bool> undo_payload_store::visit_dead_sessions(const std::filesystem::path &assets) const {
+        bool repaired = false;
         if (!safe_route(*mSession, mProject / STATE_FOLDER / UNDO_FOLDER)) {
-            return;
+            return false;
         }
         const core::result<std::vector<core::vfs::native_entry>> entries =
           core::vfs::list_native_directory(mProject / STATE_FOLDER / UNDO_FOLDER);
         if (!entries.has_value()) {
-            return;     // no undo folder yet
+            return false;     // no undo folder yet
         }
         constexpr usize MOST_REMOVED = 8;       // a start must not wait for the leftovers of many crashes
         const std::string self = std::to_string(core::current_process_id());
@@ -1534,6 +1556,23 @@ namespace conjure::editor {
             if (!lock.value().held()) {
                 continue;       // another editor has the project open
             }
+            // Never clean up a disputed move or its document backups. Only the pre-scan
+            // pass can put a split file pair back without a scan assigning another ID.
+            if (moving::pending(entry.path)) {
+                if (!assets.empty()) {
+                    const auto result = moving::recover({mProject, assets}, entry.path);
+                    if (!result.has_value()) {
+                        return undo_io_error(std::format(
+                          "Check the interrupted move in '{}'. {}", utf8_of(entry.path), result.get_error().message()
+                        ));
+                    }
+                    repaired = true;
+                }
+                continue;
+            }
+            if (!assets.empty()) {
+                continue;
+            }
             core::result<std::vector<moved_file>> noted = read_note(entry.path);
             const core::result<std::vector<moved_file>> marked = marked_files(entry.path);
             if (!noted.has_value() || !marked.has_value()) {
@@ -1557,8 +1596,9 @@ namespace conjure::editor {
             mSession->warned = dead.warned;
             ++removed;
             if (removed == MOST_REMOVED) {
-                return;
+                break;
             }
         }
+        return repaired;
     }
 }

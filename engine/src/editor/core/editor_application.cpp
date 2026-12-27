@@ -2,6 +2,7 @@
 
 #include "editor/core/export_note.h"
 #include "editor/core/script_build.h"
+#include "editor/core/undo_payload_store.h"
 
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/headless_runner.h"
@@ -631,6 +632,15 @@ namespace conjure::editor {
     }
 
     core::result<void> editor_application::boot_engine(engine::application_desc desc) {
+        if (desc.project.has_value()) {
+            const auto project = desc.project->root_directory();
+            CONJURE_TRY_ASSIGN(
+              const bool repaired, undo_payload_store::repair_moves(project, desc.project->assets_directory())
+            );
+            if (repaired) {
+                CONJURE_TRY_ASSIGN(desc, make_engine_desc(mOptions, project));
+            }
+        }
         std::unique_ptr<engine::application> engine = std::make_unique<engine::application>(std::move(desc));
 #if defined(CONJURE_BUILD_EDITOR) && CONJURE_BUILD_EDITOR
         if (!mOptions.headless) {

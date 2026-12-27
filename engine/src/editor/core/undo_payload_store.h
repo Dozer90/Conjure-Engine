@@ -288,6 +288,15 @@ namespace conjure::editor {
             /// </summary>
             [[nodiscard]] core::result<void> prepare();
 
+            /// <summary>The checked, locked session for an asset move and its recovery note.</summary>
+            [[nodiscard]] core::result<std::filesystem::path> move_session();
+
+            /// <summary>Before scanning, repair interrupted renames left by a dead local editor.</summary>
+            [[nodiscard]] static core::result<bool> repair_moves(
+              const std::filesystem::path &project,
+              const std::filesystem::path &assets
+            );
+
             /// <summary>Checks the route to the undo volume without creating a session.</summary>
             [[nodiscard]] core::result<void> check_folder(std::string_view path) const;
 
@@ -439,7 +448,7 @@ namespace conjure::editor {
             void note_move(const undo_payload &payload) const;
             [[nodiscard]] bool file_is_intact(const undo_payload &payload) const;
             [[nodiscard]] std::filesystem::path file_of(const undo_payload &payload) const;
-            void remove_dead_sessions() const;
+            [[nodiscard]] core::result<bool> visit_dead_sessions(const std::filesystem::path &assets) const;
 
             friend class undo_move_scope;
     };
