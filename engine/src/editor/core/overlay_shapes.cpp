@@ -361,10 +361,51 @@ namespace conjure::editor {
             return colliders;
         }
 
+        // A joint can be carried by a rigid body with no shape of its own. Bound the extra
+        // traversal across all such endpoints and stop at the next body or character.
+        [[nodiscard]] bool child_geometry(
+          const ecs::world &world,
+          ecs::entity owner,
+          ecs::entity node,
+          const body_components &ids,
+          usize &remaining,
+          u32 depth = 0
+        ) {
+            const auto *children = world.get<scene::children>(node);
+            if (children == nullptr || depth >= scene::MAX_HIERARCHY_DEPTH) {
+                return false;
+            }
+            for (const auto child : children->entities) {
+                if (remaining == 0) {
+                    return false;
+                }
+                --remaining;
+                if (read<physics::rigid_body>(world, child, ids.body) != nullptr
+                  || read<physics::character_controller>(world, child, ids.character) != nullptr) {
+                    continue;
+                }
+                const auto set = colliders_of(world, child, ids);
+                const auto part = physics::plan_child_colliders(world, child, set);
+                if (part.joined && part.owner == owner && !part.invalid
+                  && physics::plan_collider_body(set.matching(false), part.motion, part.scale).builds()) {
+                    return true;
+                }
+                if (child_geometry(world, owner, child, ids, remaining, depth + 1)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         // Mirror body eligibility and the effective scale in Edit. In Play the solver
         // owns the two endpoints, including a world end that stays put when A moves.
         [[nodiscard]] bool preview_endpoint(
-          scene::scene &scene, ecs::entity entity, const body_components &ids, math::transform &pose, bool &dynamic
+          scene::scene &scene,
+          ecs::entity entity,
+          const body_components &ids,
+          math::transform &pose,
+          bool &dynamic,
+          usize &remaining
         ) {
             const auto &world = std::as_const(scene.world());
             if (!scene.is_active(entity)) {
@@ -382,7 +423,14 @@ namespace conjure::editor {
             }
             const auto motion = body != nullptr ? body->motionType : physics::motion_type::STATIC;
             dynamic = dynamic || motion == physics::motion_type::DYNAMIC;
-            const auto plan = physics::plan_collider_body(colliders_of(world, entity, ids), motion, pose.scale);
+            const auto set = colliders_of(world, entity, ids);
+            if (body == nullptr && physics::plan_child_colliders(world, entity, set).joined) {
+                return false;
+            }
+            const auto plan = physics::plan_collider_body(set, motion, pose.scale);
+            if (body != nullptr && !plan.builds() && !plan.pending) {
+                return child_geometry(world, entity, entity, ids, remaining);
+            }
             if (!plan.scaled) {
                 pose.scale = math::vec3(1.0f);
             }
@@ -390,8 +438,14 @@ namespace conjure::editor {
         }
 
         [[nodiscard]] shape_drawn emit_joint(
-          scene::scene &scene, ecs::entity holder, const physics::joint &link, const body_components &ids,
-          const math::transform &holderPose, const physics::physics_world *simulation, overlay_line_sink &sink
+          scene::scene &scene,
+          ecs::entity holder,
+          const physics::joint &link,
+          const body_components &ids,
+          const math::transform &holderPose,
+          const physics::physics_world *simulation,
+          overlay_line_sink &sink,
+          usize &remaining
         ) {
             std::optional<physics::joint_placement> pose = std::nullopt;
             if (simulation != nullptr) {
@@ -406,8 +460,10 @@ namespace conjure::editor {
                 math::transform a = {};
                 math::transform b = {};
                 bool dynamic = false;
-                if (preview_endpoint(scene, first, ids, a, dynamic) && (link.toWorld ||
-                  (first != link.other && preview_endpoint(scene, link.other, ids, b, dynamic))) && dynamic) {
+                if (preview_endpoint(scene, first, ids, a, dynamic, remaining)
+                  && (link.toWorld || (first != link.other && preview_endpoint(
+                    scene, link.other, ids, b, dynamic, remaining
+                  ))) && dynamic) {
                     auto &preview = pose.emplace();
                     preview.pivot = a.position + a.rotation * (a.scale * link.anchor);
                     preview.axis = a.rotation * glm::normalize(link.axis);
@@ -765,11 +821,33 @@ namespace conjure::editor {
                 drawn = emit_character(*character, *pose, sink);
             } else {
                 const auto colliders = colliders_of(world, entity, ids);
-                const auto *body = read<physics::rigid_body>(world, entity, ids.body);
-                const physics::motion_type motion = body == nullptr ? physics::motion_type::STATIC : body->motionType;
-                const physics::collider_body_plan plan = physics::plan_collider_body(colliders, motion, pose->scale);
-                const math::mat4 placement = plan.scaled ? pose->to_matrix() : unscaled_matrix(*pose);
-                drawn = emit_body(colliders, plan, placement, hulls, sink, waits);
+                const auto part = physics::plan_child_colliders(world, entity, colliders);
+                if (part.joined && !part.invalid) {
+                    const auto owner = scene.world_transform_of(part.owner);
+                    if (owner.has_value()) {
+                        const auto solids = colliders.matching(false);
+                        const auto plan = physics::plan_collider_body(solids, part.motion, part.scale);
+                        math::transform relative = {};
+                        relative.position = part.position;
+                        relative.rotation = part.rotation;
+                        if (plan.scaled) {
+                            relative.scale = part.scale;
+                        }
+                        const auto placement = unscaled_matrix(*owner) * relative.to_matrix();
+                        drawn = emit_body(solids, plan, placement, hulls, sink, waits);
+                    }
+                }
+                if (drawn != shape_drawn::STOPPED && (!part.joined || part.sensor)) {
+                    const auto local = part.joined ? colliders.matching(true) : colliders;
+                    const auto *body = read<physics::rigid_body>(world, entity, ids.body);
+                    const auto motion = body == nullptr ? physics::motion_type::STATIC : body->motionType;
+                    const auto plan = physics::plan_collider_body(local, motion, pose->scale);
+                    const auto placement = plan.scaled ? pose->to_matrix() : unscaled_matrix(*pose);
+                    const auto own = emit_body(local, plan, placement, hulls, sink, waits);
+                    if (own != shape_drawn::NOTHING) {
+                        drawn = own;
+                    }
+                }
             }
             if (drawn == shape_drawn::STOPPED) {
                 return false;
@@ -777,6 +855,7 @@ namespace conjure::editor {
             walk.shapes += drawn == shape_drawn::DRAWN ? 1 : 0;
             return true;
         };
+        usize remaining = MAX_OVERLAY_ENTITIES;
         const auto connection = [&](ecs::entity entity) {
             const auto *link = read<physics::joint>(world, entity, joint);
             if (link == nullptr || !scene.is_active(entity)) {
@@ -786,9 +865,9 @@ namespace conjure::editor {
             if (!pose.has_value()) {
                 return true;
             }
-            const auto mark = emit_joint(scene, entity, *link, ids, *pose, simulation, sink);
+            const auto mark = emit_joint(scene, entity, *link, ids, *pose, simulation, sink, remaining);
             walk.shapes += mark == shape_drawn::DRAWN ? 1 : 0;
-            return mark != shape_drawn::STOPPED;
+            return mark != shape_drawn::STOPPED && remaining != 0;
         };
         // A joint arc can cost more than two boxes. Give colliders first use of both budgets.
         const std::array<ecs::component_id, 1> links = {joint};

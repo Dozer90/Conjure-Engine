@@ -97,6 +97,9 @@ namespace conjure::editor::support {
             if (scene.world().is_alive(hit.entity)) {
                 result.set("entity", entity_summary(scene, hit.entity));
             }
+            if (scene.world().is_alive(hit.part)) {
+                result.set("part", entity_summary(scene, hit.part));
+            }
             return result;
         }
 
@@ -159,12 +162,17 @@ namespace conjure::editor::support {
             }
             CONJURE_TRY_ASSIGN(const physics::query_filter filter, read_filter(invocation, *world));
             std::vector<ecs::entity> found(maxResults, ecs::NULL_ENTITY);
-            const u32 count = world->overlap_sphere(center, radius, found, filter);
+            std::vector<ecs::entity> parts(maxResults, ecs::NULL_ENTITY);
+            const u32 count = world->overlap_sphere(center, radius, found, filter, parts);
             scene::scene &scene = context.scene();
             core::json::document entities = core::json::document::array();
             for (u32 index = 0; index < count; ++index) {
                 if (scene.world().is_alive(found[index])) {
-                    entities.push_back(entity_summary(scene, found[index]));
+                    auto entry = entity_summary(scene, found[index]);
+                    if (scene.world().is_alive(parts[index])) {
+                        entry.set("part", entity_summary(scene, parts[index]));
+                    }
+                    entities.push_back(entry);
                 }
             }
             command_outcome outcome = {};

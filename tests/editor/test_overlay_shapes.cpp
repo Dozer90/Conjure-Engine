@@ -519,6 +519,45 @@ TEST_SUITE("editor/overlay_shapes") {
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
 
+    TEST_CASE("emit_colliders - a child supplies the joint geometry and keeps its own trigger") {
+        editor_test::headless_editor editor = {};
+        const auto cart = editor.create_entity("Cart");
+        const auto side = editor.create_entity("Side", cart);
+        for (const auto *type : {"rigid_body", "joint"}) {
+            (void) editor.ok("component.add", core::json::object({{"entity", cart}, {"type", type}}));
+        }
+        (void) editor.ok("component.add", core::json::object({{"entity", side}, {"type", "box_collider"}}));
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", side},
+          {"type", "sphere_collider"},
+          {"value", core::json::object({{"isTrigger", true}})},
+        }));
+        editor.pump(1);
+        convex_hull_cache hulls = {};
+        recording_sink sink = {};
+        hulls.begin_frame();
+        CHECK(emit_colliders(editor.scene(), hulls, sink).complete);
+        CHECK(sink.count(overlay_mark::COLLIDER) == 12);
+        CHECK(sink.count(overlay_mark::TRIGGER) == 3 * OVERLAY_CIRCLE_SEGMENTS);
+        CHECK(sink.count(overlay_mark::JOINT) > 0);
+
+        auto &simulation = CONJURE_REQUIRE_NOT_NULL(editor.context().physics());
+        simulation.push_transforms(1.0f / 60.0f);
+        const auto ray = editor.ok("physics.raycast", core::json::object({
+          {"origin", core::json::array({0.0f, 2.0f, 0.0f})},
+          {"direction", core::json::array({0.0f, -1.0f, 0.0f})},
+        }));
+        CHECK(ray.root()["guid"].as_string() == cart);
+        CHECK(ray.root()["part"]["guid"].as_string() == side);
+        const auto overlap = editor.ok("physics.overlap_sphere", core::json::object({
+          {"center", core::json::array({0.0f, 0.0f, 0.0f})},
+          {"radius", 0.2f},
+        }));
+        REQUIRE(overlap.root()["count"].as_u64() == 1);
+        CHECK(overlap.root()["entities"][0]["guid"].as_string() == cart);
+        CHECK(overlap.root()["entities"][0]["part"]["guid"].as_string() == side);
+    }
+
     TEST_CASE("regression - #428 the Scene overlay agrees with physics when a parent or child is off") {
         editor_test::headless_editor editor = {};
         const std::string parent = editor.create_entity("Parent");
