@@ -324,6 +324,7 @@ namespace conjure::editor::ui {
             bool mDialogOpenRequested = false;          // open mDialog's popup on the next draw
             bool mLayoutLoaded = false;
             bool mInPlay = false;                       // pausing and resuming do not start another game
+            bool mRevealGame = false;                   // opening a new window can interrupt a text edit or dialog
             bool mPinsAdopted = false;                  // mPinsSeen holds a value read by a draw
             bool mDefaultLayoutPending = false;         // build the default layout at the next draw that can
             bool mLayoutResetRequested = false;         // Reset layout / editor.layout.reset, consumed by draw()
@@ -817,6 +818,7 @@ namespace conjure::editor::ui {
             [[nodiscard]] bool build_default_layout();
             void settle_default_tabs();
             void settle_front_panel();
+            [[nodiscard]] bool can_reveal_game();
             void reset_open_states();
             void apply_saved_open_states();
             void ensure_settings_handler();

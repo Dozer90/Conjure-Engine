@@ -1388,7 +1388,7 @@ namespace conjure::editor::kit {
           measure(checkbox_props{.label = label}, mKit->metrics(), tokens) : math::vec2(size, size);
         const f32 right = bar.max.x - tokens.px(metric::PAD_CONTROL) - mActionWidth;
         const math::vec2 corner(right - extent.x, centre_in(bar.min.y, bar.height(), extent.y));
-        if (checked.has_value() && corner.x < bar.min.x + mChrome->tab_width()) {
+        if (checked.has_value() && corner.x < bar.min.x + mWindow->DockNode->TabBar->WidthAllTabs) {
             return false;   // Keep the tab usable in a very narrow dock. The tab menu still has this choice.
         }
         const rect bounds = rect::at(corner, extent);

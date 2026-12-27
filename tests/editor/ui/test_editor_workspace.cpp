@@ -2243,6 +2243,98 @@ TEST_SUITE("editor/ui/editor_workspace") {
         (void) editor.ok("play.stop");
     }
 
+    TEST_CASE("editor_workspace - #495 Play reveals Game while another panel or a dialog keeps its text") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        const auto settle = [&] {
+            for (int frame = 0; frame < 4; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+        };
+        settle();
+        ImGuiID id = 0;
+        bool dialog = false;
+        bool closed = false;
+        SUBCASE("Save scene as") {
+            dialog = true;
+            SUBCASE("already docked") {}
+            SUBCASE("opening Game would take the focus") {
+                workspace.find_panel("game")->set_open(false);
+                closed = true;
+                settle();
+            }
+            workspace.request_save_scene_as(editor.context());
+            REQUIRE(popup_open(editor, workspace, scope, "save_scene_as"));
+            type_into_dialog(editor, workspace, scope, "save_scene_as", "path", "scenes/wip", false);
+            id = dialog_item("save_scene_as", "##path");
+        }
+        SUBCASE("the Console filter") {
+            REQUIRE(workspace.show_panel("console"));
+            settle();
+            id = CONJURE_REQUIRE_NOT_NULL(uiKit.kit().record().find("##category")).id;
+            ImGui::ActivateItemByID(id);
+            settle();
+            ImGui::GetIO().AddInputCharactersUTF8("render");
+            settle();
+        }
+        REQUIRE(ImGui::GetActiveID() == id);
+        (void) editor.ok("play.start");
+        settle();
+        CHECK(ImGui::GetActiveID() == id);
+        ImGui::GetIO().AddInputCharactersUTF8("x");
+        settle();
+        const auto &state = CONJURE_REQUIRE_NOT_NULL(ImGui::GetInputTextState(id));
+        CHECK(std::string_view(state.TextA.Data, static_cast<usize>(state.TextLen)) ==
+          (dialog ? "scenes/wipx" : "renderx"));
+        if (dialog) {
+            CHECK(workspace.save_as_pending());
+        }
+        if (closed) {
+            click_dialog_button(editor, workspace, scope, "save_scene_as", "cancel");
+            settle();
+        }
+        CHECK(shown_in_node("game"));
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("editor_workspace - #495 a narrow Game header leaves every neighbouring tab accessible") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        testing::temp_directory fonts = {};
+        uiKit.load_fonts(fonts.path());
+        const auto settle = [&] {
+            for (int frame = 0; frame < 4; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+        };
+        settle();
+        const auto &side = CONJURE_REQUIRE_NOT_NULL(panel_window("hierarchy"));
+        const auto dock = CONJURE_REQUIRE_NOT_NULL(side.DockNode).ID;
+        ImGui::DockBuilderDockWindow("###game", dock);
+        ImGui::DockBuilderDockWindow("###inspector", dock);
+        settle();
+        REQUIRE(workspace.show_panel("game"));
+        settle();
+        REQUIRE(shown_in_node("game"));
+        const auto &record = uiKit.kit().record();
+        CHECK(record.find("show_on_play") == nullptr);
+        const auto at = CONJURE_REQUIRE_NOT_NULL(record.find("inspector")).bounds.centre();
+        scope.set_mouse(at, false);
+        draw_frame(editor, workspace, scope);
+        scope.set_mouse(at, true);
+        draw_frame(editor, workspace, scope);
+        scope.set_mouse(at, false);
+        settle();
+        CHECK(shown_in_node("inspector"));
+        CHECK(editor.context().user_settings().showOnPlay);
+    }
+
     TEST_CASE("editor_workspace - the game's screen has the Game panel's size while its tab is behind the Scene's") {
         // The first opening shows the Scene tab. A game that reads the screen's size as it starts gets the size
         // its picture has once somebody looks at it.

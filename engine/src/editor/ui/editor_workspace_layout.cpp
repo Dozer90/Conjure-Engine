@@ -1,6 +1,7 @@
 #include "conjure/editor/ui/editor_workspace.h"
 
 #include "conjure/editor/kit/containers.h"
+#include "conjure/editor/kit/input.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/popups.h"
 #include "conjure/editor/kit/tokens.h"
@@ -448,6 +449,19 @@ namespace conjure::editor::ui {
         if (settled) {
             mDefaultTabsFrames = 0;
         }
+    }
+
+    bool editor_workspace::can_reveal_game() {
+        if (!kit::text_input_active() && !kit::any_popup_open()) {
+            return true;
+        }
+        // A newly appearing window takes focus before settle_front_panel can restore it. Also defer a tab
+        // switch that would hide the active field. Other nodes can switch immediately, even under a dialog.
+        const editor_panel *panel = find_panel("game");
+        const ImGuiWindow *game = ImGui::FindWindowByID(panel_window_id("game"));
+        const ImGuiWindow *focused = ImGui::GetCurrentContext()->NavWindow;
+        return panel != nullptr && panel->is_open() && game != nullptr && game->WasActive &&
+          (game->DockNode == nullptr || focused == nullptr || focused->RootWindow->DockNode != game->DockNode);
     }
 
     bool editor_workspace::bring_forward(std::string_view name) {

@@ -268,6 +268,7 @@ namespace conjure::editor::ui {
         }
         if (!context.has_project()) {
             mInPlay = false;
+            mRevealGame = false;
             // Nowhere to import a drop to.
             mDroppedFiles.clear();
             mDropWaitFrames = 0;
@@ -316,8 +317,11 @@ namespace conjure::editor::ui {
         mToolbar.draw(context, scene_gizmo());
         mStatusBar.draw(context);
         const bool playing = !context.play().is_editing();
-        if (playing && !mInPlay && context.user_settings().showOnPlay && mPanelToShow.empty()) {
-            (void) show_panel("game");
+        mRevealGame = playing && (!mInPlay || mRevealGame) && context.user_settings().showOnPlay &&
+          mPanelToShow.empty();
+        if (mRevealGame && can_reveal_game()) {
+            (void) bring_forward("game");
+            mRevealGame = false;
         }
         mInPlay = playing;
         // Files dropped on the window go to the Assets panel, which imports them if they were dropped on it.
