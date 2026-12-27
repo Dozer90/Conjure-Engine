@@ -2405,7 +2405,9 @@ namespace conjure::editor::ui {
                     return;
                 }
             } else if (props.problem) {
-                if (kit::button("open_failed_script", {.label = "Open Script", .fill = true})) {
+                const f32 height = kit::height_of(kit::control_height::REGULAR, kit::require_kit().tokens());
+                const kit::rect row = section.place(math::vec2(0.0f, height));
+                if (kit::button("open_failed_script", {.label = "Open Script", .fill = true}, row)) {
                     // An unfinished declaration may be invisible to the class search. script.open validates the
                     // diagnosed file against the current project and checks it is still there.
                     support::fire_command(context, "script.open", core::json::object({

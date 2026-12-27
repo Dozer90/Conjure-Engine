@@ -8766,7 +8766,11 @@ TEST_SUITE("editor/ui/editor_workspace") {
         script_build &scripts = CONJURE_REQUIRE_NOT_NULL(editor.context().scripts());
         const script_section &section = scripts.section(scripting::script_name_hash("Game.Swing"), {});
         CHECK(section.lines[0] == "Swing.cs has an error");
-        CHECK(label_contains("Swing.cs has an error"));
+        const auto &header = CONJURE_REQUIRE_NOT_NULL(find_text(kit::widget_kind::SECTION, "Swing"));
+        const auto &button = CONJURE_REQUIRE_NOT_NULL(find_text(kit::widget_kind::BUTTON, "Open Script"));
+        const f32 inset = kit.tokens().px(kit::metric::PAD_CONTROL);
+        CHECK(button.bounds.min.x == doctest::Approx(header.bounds.min.x + inset));
+        CHECK(button.bounds.max.x == doctest::Approx(header.bounds.max.x - inset));
         const kit_test::frame_capture frame = kit_test::capture_frame(kit.tokens().colour(kit::colour_token::PANEL));
         const ImRect area = CONJURE_REQUIRE_NOT_NULL(panel_window("inspector")).Rect();
         const core::image image = kit_test::crop(
@@ -8777,6 +8781,12 @@ TEST_SUITE("editor/ui/editor_workspace") {
         const std::filesystem::path folder = kit_test::golden_output_root() / "missing_script";
         std::filesystem::create_directories(folder);
         CONJURE_CHECK_OK(image.save_png(folder / "error.png"));
+
+        scope.set_mouse(header.bounds.centre(), false);
+        for (int hover = 0; hover < 40; ++hover) {
+            draw_frame(editor, workspace, scope);
+        }
+        CHECK(label_contains("Script failed to compile. Swing.cs has an error: CS1002"));
     }
 #endif
 

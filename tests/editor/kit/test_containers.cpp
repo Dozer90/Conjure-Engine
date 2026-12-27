@@ -2119,6 +2119,9 @@ TEST_SUITE("editor/kit/containers") {
 
     TEST_CASE("property_section - #488 the error beside the title explains itself in every theme") {
         kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        // No font atlas in this fixture. Give both the title and the tag their measured space.
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
         constexpr std::string_view WHY = "Script failed to compile: CS1002";
         const std::function<void()> body = [&] {
             property_grid grid("inspector");
