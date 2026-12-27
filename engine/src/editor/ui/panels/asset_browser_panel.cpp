@@ -272,6 +272,7 @@ namespace conjure::editor::ui {
             if (const std::optional<std::string> to = import_destination(context, source, folder); to.has_value()) {
                 args.set("destination", std::string_view(*to));
             }
+            seed_model_collision(context, args);
             support::fire_command(context, "asset.import", std::move(args));
         }
 

@@ -1579,6 +1579,7 @@ namespace conjure::editor::ui {
                         args.set("destination", std::string_view(*to));
                     }
                 }
+                seed_model_collision(context, args);
                 const core::result<void> imported = support::run_status(context, "asset.import", std::move(args));
                 close = support::succeeded(imported, mDialogProblem);
                 break;

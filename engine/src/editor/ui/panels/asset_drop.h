@@ -4,6 +4,7 @@
 #include "conjure/editor/undo_stack.h"
 
 #include "conjure/core/clock.h"
+#include "conjure/core/json/document.h"
 #include "conjure/core/types.h"
 
 #include <memory>
@@ -98,6 +99,9 @@ namespace conjure::editor::ui {
       std::string_view source,
       std::string_view folder
     );
+
+    /// <summary>Give only a fresh model copied in by a person the Exact import option.</summary>
+    void seed_model_collision(editor_context &context, core::json::document &args);
 
     /// <summary>
     /// False when the free space is known and the copies need more of it.

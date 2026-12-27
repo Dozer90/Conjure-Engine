@@ -488,6 +488,67 @@ TEST_SUITE("editor/ui/panels/asset_drop") {
         }
     }
 
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS && defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("import_single - only a fresh model copy starts with Exact and keeps it through Redo") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        const testing::temp_directory outside("drop");
+        REQUIRE(outside.write_text("room.gltf", TRIANGLE_GLTF).has_value());
+        const auto source = dropped_path(outside.path() / "room.gltf");
+        const std::array<std::string, 1> paths = {source};
+        const auto plan = plan_drop(context, paths, 100);
+        REQUIRE(plan.files.size() == 1);
+        import_single(context, plan.files.front());
+        const auto shape = database.find_by_path("assets://room.gltf#collision/0");
+        REQUIRE(shape.has_value());
+        const auto sibling = editor.project_directory() / "assets/room.prefab.json";
+        const auto text = editor_test::read_text_file(sibling);
+        CHECK(text.find("conjure.physics.mesh_collider") != std::string::npos);
+        CHECK(text.find(shape->to_string()) != std::string::npos);
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(sibling));
+        CHECK_FALSE(database.contains(*shape));
+        (void) editor.ok("history.redo");
+        CHECK(database.find_by_path("assets://room.gltf#collision/0") == shape);
+        CHECK(editor_test::read_text_file(sibling) == text);
+        (void) editor.ok("asset.import", core::json::object({
+          {"source", "room.gltf"}, {"options", core::json::object({{"collision", "none"}})}
+        }));
+        auto replacement = core::json::object({{"source", source}, {"destination", "room.gltf"}});
+        seed_model_collision(context, replacement);
+        CHECK_FALSE(replacement.root().contains("options"));
+        auto existing = core::json::object({{"source", "room.gltf"}});
+        seed_model_collision(context, existing);
+        CHECK_FALSE(existing.root().contains("options"));
+        auto fresh = core::json::object({{"source", "elsewhere/other.GLB"}});
+        seed_model_collision(context, fresh);
+        CHECK(fresh.root()["options"]["collision"].as_string() == "exact");
+        REQUIRE(outside.write_text("other.gltf", TRIANGLE_GLTF).has_value());
+        (void) editor.ok("asset.import", core::json::object({
+          {"source", dropped_path(outside.path() / "other.gltf")}
+        }));
+        CHECK_FALSE(database.find_by_path("assets://other.gltf#collision/0").has_value());
+    }
+
+    TEST_CASE("drop_import_task - a grouped model gets Exact but an in-place model keeps None") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const testing::temp_directory outside("drop");
+        const auto inside = editor.project_directory() / "assets/local.gltf";
+        CONJURE_REQUIRE_OK(context.filesystem().write_text_file("assets://local.gltf", TRIANGLE_GLTF));
+        const std::array<std::string, 2> paths = {dropped_path(write_pack(outside)), dropped_path(inside)};
+        auto progress = std::make_shared<drop_progress>();
+        core::manual_clock clock = {};
+        drop_import_task task(progress, plan_drop(context, paths, 100), 0.0, clock);
+        (void) tick_out(task, context);
+        REQUIRE(progress->phase == drop_phase::DONE);
+        CHECK(record_of(editor, "assets://Pack/model/tri.gltf#collision/0").has_value());
+        CHECK(record_of(editor, "assets://local.gltf").has_value());
+        CHECK_FALSE(record_of(editor, "assets://local.gltf#collision/0").has_value());
+    }
+#endif
+
     TEST_CASE("import_single - the model prefab counts towards the size limit of the drop's undo") {
         editor_test::headless_editor editor = {};
         auto &context = editor.context();

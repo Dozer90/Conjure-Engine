@@ -355,6 +355,40 @@ namespace conjure::editor::ui {
         return in_folder(folder, name);
     }
 
+    void seed_model_collision(editor_context &context, core::json::document &args) {
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS && defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        const auto source = args.root()["source"].as_string();
+        const auto *database = context.asset_database();
+        if (database == nullptr || context.project() == nullptr || args.root().contains("options") ||
+          args.root().contains("importer") || source.find("://") != std::string_view::npos ||
+          (!core::str::iends_with(source, ".gltf") && !core::str::iends_with(source, ".glb"))) {
+            return;
+        }
+        // Follow asset.import's in-place rule. A missing record or an orphaned sidecar still
+        // belongs to the old model. Leave recovery and its existing settings to the database.
+        const auto file = support::path_from_utf8(source);
+        const auto destination = args.root()["destination"].as_string();
+        if (file.is_absolute()) {
+            if (destination.empty() && inside_assets(canonical_assets(context), file).has_value()) {
+                return;
+            }
+        } else if (context.filesystem().exists(std::string(ASSETS_SCHEME) + support::utf8_from_path(file))) {
+            return;
+        }
+        std::string path = destination.empty() ? support::utf8_from_path(file.filename()) : std::string(destination);
+        if (!path.starts_with(ASSETS_SCHEME)) {
+            path.insert(0, ASSETS_SCHEME);
+        }
+        if (!database->find_by_path(path) && !context.filesystem().exists(path) &&
+          !context.filesystem().exists(assets::meta_path_of(path))) {
+            args.set("options", core::json::object({{"collision", "exact"}}));
+        }
+#else
+        (void) context;
+        (void) args;
+#endif
+    }
+
     drop_plan plan_drop(
       editor_context &context,
       std::span<const std::string> paths,
@@ -641,6 +675,7 @@ namespace conjure::editor::ui {
         request.args = core::json::object({{"source", file.source}});
         if (!file.inPlace) {
             request.args.set("destination", std::string_view(file.assetPath).substr(ASSETS_SCHEME.size()));
+            seed_model_collision(context, request.args);
         }
         const core::result<core::json::document> imported = context.dispatcher().run_step(request, entry);
         if (!imported.has_value()) {
@@ -771,6 +806,7 @@ namespace conjure::editor::ui {
               {"destination", destination},
               {"keepUnclaimed", true},
             });
+            seed_model_collision(context, request.args);
         }
         const usize before = mEntry.undo.size();
         const core::result<core::json::document> imported = context.dispatcher().run_step(request, mEntry);
