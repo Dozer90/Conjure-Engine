@@ -15,11 +15,13 @@
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/engine_version.h"
 #include "conjure/engine/exit_code.h"
+#include "conjure/engine/export.h"
 #include "conjure/engine/game_layer.h"
 #include "conjure/engine/project.h"
 
 #if defined(CONJURE_RUNTIME_WITH_BINDINGS) && CONJURE_RUNTIME_WITH_BINDINGS
     #include "conjure/bindings/bindings_subsystem.h"
+    #include "conjure/scripting/script_host.h"
 #endif
 
 #include <cstdio>
@@ -49,7 +51,8 @@
 // through core::log when there is a log file (--log-file or the Distribution default, under the player's state
 // directory for an exported game and in the project directory for a source project), and shown in a
 // message box when the process has no standard error at all (the console-less Distribution build on Windows,
-// double-clicked or started from a terminal without redirection).
+// double-clicked or started from a terminal without redirection). Missing .NET has separate desktop handling
+// so the player can see the download address even when a launcher captures the error.
 // --help writes the usage text to standard output and, when nothing reads standard output (the console-less
 // Distribution build, double-clicked or started from a terminal), also shows it in an information box.
 // Without --project the runtime runs the project.json next to the executable, which is how an exported folder
@@ -131,17 +134,7 @@ namespace {
             /// the process has no standard error, and returns the code as main() must.
             /// </summary>
             [[nodiscard]] int fail(exit_code code, std::string_view message) {
-                std::fprintf(
-                  stderr,
-                  "%.*s: %.*s\n",
-                  static_cast<int>(RUNTIME_NAME.size()),
-                  RUNTIME_NAME.data(),
-                  static_cast<int>(message.size()),
-                  message.data()
-                );
-                std::fflush(stderr);
-                (void) prepare_log();
-                append_to_log_file(message);
+                write_error(message);
                 if (!runtime::has_standard_error()) {
                     std::string text(message);
                     if (!mLogFile.empty()) {
@@ -153,7 +146,33 @@ namespace {
                 return static_cast<int>(code);
             }
 
+            /// <summary>Keep the startup error for automation and give the player a short remedy.</summary>
+            [[nodiscard]] int missing_runtime(const core::error &error, bool interactive) {
+                constexpr std::string_view REMEDY =
+                  "This game needs the .NET 10 Runtime. Install it from Microsoft, then start the game again.";
+                const std::string page = dotnet_sdk_download_page();
+                write_error(std::format("initialisation failed: {}. {} {}", error.to_string(), REMEDY, page));
+                if (interactive) {
+                    runtime::show_dependency_error("Missing .NET Runtime", std::format("{}\n\n{}", REMEDY, page));
+                }
+                return static_cast<int>(exit_code::INIT_FAILURE);
+            }
+
         private:
+            void write_error(std::string_view message) {
+                std::fprintf(
+                  stderr,
+                  "%.*s: %.*s\n",
+                  static_cast<int>(RUNTIME_NAME.size()),
+                  RUNTIME_NAME.data(),
+                  static_cast<int>(message.size()),
+                  message.data()
+                );
+                std::fflush(stderr);
+                (void) prepare_log();
+                append_to_log_file(message);
+            }
+
             /// <summary>
             /// The engine's file sink is installed only while the application runs, so the runtime opens its
             /// own in append mode for the one line. The console sink is paused for it: standard error already
@@ -319,6 +338,19 @@ int main(int argc, char **argv) {
     merged.value().runtimeLoadingGate = true;
     application app(std::move(merged).value());
 #if defined(CONJURE_RUNTIME_WITH_BINDINGS) && CONJURE_RUNTIME_WITH_BINDINGS
+    // Use the same directory and requirements as the scripting subsystem. Finding hostfxr loads no code.
+    // A player without it should get the remedy before the window, graphics device, or audio starts.
+    const auto &config = app.desc().config;
+    const auto &scripts = config.scripting;
+    const bool interactive = !config.headless && !options.frames.has_value();
+    const bool needsRuntime = scripts.enabled && scripts.required && !scripts.useNullHost &&
+      scripts.exportMode == script_export_mode::FRAMEWORK_DEPENDENT;
+    if (interactive && needsRuntime && !scripting::is_runtime_available(app.managed_directory())) {
+        return report.missing_runtime(
+          core::make_error(engine_error::SCRIPT_RUNTIME_NOT_FOUND, "no .NET runtime was found (hostfxr)"),
+          interactive
+        );
+    }
     // Startup step 16 (06 3.4): the bindings fill the non-core native table before the game assembly loads.
     app.add_subsystem(std::make_unique<bindings::scripting_bindings_subsystem>());
 #endif
@@ -326,6 +358,13 @@ int main(int argc, char **argv) {
 
     const core::result<void> started = app.initialise();
     if (!started.has_value()) {
+#if defined(CONJURE_RUNTIME_WITH_BINDINGS) && CONJURE_RUNTIME_WITH_BINDINGS
+        // An older host can be present without the runtime the game targets. Headless and bounded runs
+        // take the normal startup path and get the same remedy on stderr and in the log, without a dialog.
+        if (needsRuntime && started.get_error().is(engine_error::SCRIPT_RUNTIME_NOT_FOUND)) {
+            return report.missing_runtime(started.get_error(), interactive);
+        }
+#endif
         // The engine already logged the step that failed; the summary goes to stderr for scripts and CI and
         // to the log file for a player.
         return report.fail(

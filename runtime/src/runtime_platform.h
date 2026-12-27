@@ -50,6 +50,11 @@ namespace conjure::runtime {
     void show_error_dialog(std::string_view title, std::string_view text);
 
     /// <summary>
+    /// Give an interactive player a missing dependency message even when the desktop captures standard error.
+    /// </summary>
+    void show_dependency_error(std::string_view title, std::string_view text);
+
+    /// <summary>
     /// Shows a modal information box where the platform has one (Windows: MessageBoxW); a no-op elsewhere.
     /// </summary>
     void show_info_dialog(std::string_view title, std::string_view text);

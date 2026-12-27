@@ -86,6 +86,15 @@ void conjure::runtime::show_error_dialog(std::string_view title, std::string_vie
     show_dialog(title, text, MB_ICONERROR);
 }
 
+void conjure::runtime::show_dependency_error(std::string_view title, std::string_view text) {
+    // A console created just for this game disappears when it exits. Leave a caller's pipe or log alone.
+    DWORD process = 0;
+    if (!has_standard_error() || (GetFileType(GetStdHandle(STD_ERROR_HANDLE)) == FILE_TYPE_CHAR &&
+      GetConsoleProcessList(&process, 1) == 1)) {
+        show_error_dialog(title, text);
+    }
+}
+
 void conjure::runtime::show_info_dialog(std::string_view title, std::string_view text) {
     show_dialog(title, text, MB_ICONINFORMATION);
 }
