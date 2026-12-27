@@ -387,6 +387,11 @@ class CONJURE_API viewport_panel final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;uv);</code></pre></div>
 
+#### `shows_light_handles` {#function-shows-light-handles}
+
+<div class="function-declaration" id="function-shows-light-handles-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> shows_light_handles(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context) <span class="k">const</span>;</code></pre></div>
+
 #### `shows_selected` {#function-shows-selected}
 
 <div class="function-declaration" id="function-shows-selected-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> shows_selected(

@@ -96,6 +96,13 @@ class CONJURE_API painter final
 
 <p>A filled circle of <code>diameter</code> whose bounding square starts at the whole pixel nearest to <code>centre</code> less half the diameter.</p>
 
+<div class="function-declaration" id="function-dot-2"><pre><code><span class="k">void</span> dot(
+    <span class="k">const</span> <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;centre,
+    <a href="../../../../engine/core/types.html#symbol-f32">f32</a> diameter,
+    <span class="k">const</span> <a href="../../theme/theme-colour.html">theme_colour</a> &amp;colour) <span class="k">const</span>;</code></pre></div>
+
+<p><code><a href="#function-dot-1">dot</a>()</code> in a literal colour, for one that is data: a light&#x27;s own colour on its handles.</p>
+
 #### `draw_list` {#function-draw-list}
 
 <div class="function-declaration" id="function-draw-list-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../paint.html">ImDrawList</a> *draw_list() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
