@@ -520,6 +520,33 @@ TEST_SUITE("editor/commands_asset_properties") {
         CHECK(editor_test::read_text_file(file).ends_with(",\"doubleSided\":true}\r\n"));
     }
 
+    TEST_CASE("asset.set - the baseColor alias keeps the material stamp check and byte-for-byte Undo") {
+        editor_test::headless_editor editor = {};
+        const auto made = editor.ok("asset.create_material", core::json::object({{"path", "paint"}}));
+        const auto path = made.root()["path"].as_string();
+        auto &files = editor.context().filesystem();
+        const auto source = files.read_text_file(path);
+        const auto sidecar = files.read_text_file(assets::meta_path_of(path));
+        CONJURE_REQUIRE_OK(source);
+        CONJURE_REQUIRE_OK(sidecar);
+        const auto edit = core::json::object({
+          {"asset", made.root()["uuid"]}, {"path", "baseColor"}, {"value", core::json::array({0, 1, 0, 1})},
+          {"materialEdit", support::material_guard(path, *source, *sidecar)},
+        });
+        const auto result = editor.ok("asset.set", edit);
+        CHECK(result.root()["previous"].size() == 4);
+        CHECK(editor.fail("asset.set", edit) == protocol_error_code::INVALID_ARGS);
+        const auto saved = files.read_text_file(path);
+        CONJURE_REQUIRE_OK(saved);
+        const auto material = core::json::document::parse(*saved);
+        CONJURE_REQUIRE_OK(material);
+        CHECK(material->root()["baseColourFactor"][0].as_f32(-1.0f) == 0.0f);
+        (void) editor.ok("history.undo");
+        const auto restored = files.read_text_file(path);
+        CONJURE_REQUIRE_OK(restored);
+        CHECK(*restored == *source);
+    }
+
     TEST_CASE("asset.set - guarded paint in a deep folder stays under the short project root") {
         editor_test::headless_editor editor = {};
         auto &files = editor.context().filesystem();

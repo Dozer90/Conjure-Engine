@@ -185,7 +185,10 @@ namespace conjure::editor::support {
           "textures.baseColour", "textures.metallicRoughness", "textures.normal", "textures.occlusion",
           "textures.emissive"
         };
-        const auto path = args["path"].as_string();
+        auto path = args["path"].as_string();
+        if (path == "baseColor" && !root.contains("baseColor")) {
+            path = "baseColourFactor";
+        }
         const auto value = args["value"];
         if (std::ranges::find(FIELDS, path) == std::end(FIELDS)) {
             return invalid_args(std::format("'{}' is not an editable material field", path));

@@ -4037,6 +4037,10 @@ namespace conjure::editor::support {
         }
 #endif
 
+        core::json::document base_color_names() {
+            return core::json::array({"baseColor", "baseColourFactor"});
+        }
+
         core::result<command_outcome> asset_create_material(command_invocation &invocation) {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
             editor_context &context = invocation.context;
@@ -4048,10 +4052,15 @@ namespace conjure::editor::support {
             }
             CONJURE_TRY(prepare_asset_write(context, path, asset_write_target::NEW_SOURCE));
             renderer::material_desc desc = {};
-            if (invocation.args.contains("baseColor")) {
-                const core::json::value colour = invocation.args["baseColor"];
+            if (invocation.args.contains("baseColor") && invocation.args.contains("baseColourFactor")) {
+                return invalid_args("Supply either baseColor or baseColourFactor.");
+            }
+            const std::string_view colourName =
+              invocation.args.contains("baseColourFactor") ? "baseColourFactor" : "baseColor";
+            if (invocation.args.contains(colourName)) {
+                const core::json::value colour = invocation.args[colourName];
                 if (!colour.is_array() || (colour.size() != 3 && colour.size() != 4)) {
-                    return invalid_args("args.baseColor: expected [r, g, b] or [r, g, b, a]");
+                    return invalid_args(std::format("args.{}: expected [r, g, b] or [r, g, b, a]", colourName));
                 }
                 // as_f32 answers its fallback for a number outside the f32 range: a NaN fallback refuses it
                 // instead of storing 0.
@@ -4059,7 +4068,9 @@ namespace conjure::editor::support {
                 for (usize index = 0; index < colour.size(); ++index) {
                     const f32 component = colour[index].as_f32(std::numeric_limits<f32>::quiet_NaN());
                     if (!std::isfinite(component)) {
-                        return invalid_args("args.baseColor: expected finite numbers within the f32 range");
+                        return invalid_args(std::format(
+                          "args.{}: expected finite numbers within the f32 range", colourName
+                        ));
                     }
                     factor[static_cast<glm::length_t>(index)] = component;
                 }
@@ -4123,7 +4134,9 @@ namespace conjure::editor::support {
               core::json::object({{"uuid", id.to_string()}, {"path", path}})
             );
             outcome.label = std::format("Create material '{}'", path);
-            outcome.result = core::json::object({{"uuid", id.to_string()}, {"path", path}});
+            outcome.result = core::json::object({
+              {"uuid", id.to_string()}, {"path", path}, {"baseColorNames", base_color_names()},
+            });
             return outcome;
 #else
             (void) invocation;
@@ -4196,7 +4209,7 @@ namespace conjure::editor::support {
             if (!value.is_valid()) {
                 return invalid_args("args.value: a value is required");
             }
-            CONJURE_TRY_ASSIGN(const std::string pointer, json_pointer_of(pathText));
+            CONJURE_TRY_ASSIGN(std::string pointer, json_pointer_of(pathText));
             CONJURE_TRY_ASSIGN(const assets::asset_id id, resolve_asset(*database, reference));
             CONJURE_TRY(require_writable(context, database->asset_path_of(id).value_or("")));
             const std::optional<std::string> filePath = database->file_path_of(id);
@@ -4218,6 +4231,17 @@ namespace conjure::editor::support {
                   *filePath
                 ));
             }
+            bool material = false;
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            const auto record = database->find(id);
+            material = record && !record->is_sub_asset() && record->importerId == renderer::MATERIAL_IMPORTER_ID;
+            // Never redirect an existing member of the JSON file. Only the root factor and its channels
+            // have an alias. Preserve the requested spelling in the reply, history, and diagnostics.
+            if (material && !parsed->root().contains("baseColor") &&
+                (pathText == "baseColor" || pathText.starts_with("baseColor["))) {
+                pointer.replace(0, std::string_view("/baseColor").size(), "/baseColourFactor");
+            }
+#endif
             const core::json::value previousValue = parsed.value().at_pointer(pointer);
             if (!guarded && !previousValue.is_valid()) {
                 return core::make_error(
@@ -4305,6 +4329,9 @@ namespace conjure::editor::support {
             }
             refresh_imported_asset(context, id);
             outcome.result = core::json::object({{"uuid", id.to_string()}, {"path", pathText}, {"previous", previous}});
+            if (material) {
+                outcome.result.set("baseColorNames", base_color_names());
+            }
             if (needs_asset_history(invocation) && !keeps_undo_record(invocation)) {
                 mark_unrecorded(invocation, outcome);
             }
@@ -5797,11 +5824,13 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "asset.create_material",
-            "Writes and imports a .cmat from factors and textures, or copies a model material beside its source.",
+            "Writes and imports a .cmat from factors and textures, or copies a model material beside its source. "
+            "Supply one of baseColor and baseColourFactor (RGB or RGBA). baseColorNames lists both spellings.",
             R"({"type":"object","properties":{"path":{"type":"string"},)"
             R"("copyFrom":{"type":"object","properties":{"uuid":{"type":"string"},"parent":{"type":"string"},)"
             R"("model":{"type":"string"},"payload":{"type":"string"}},"required":["uuid","parent","model","payload"]},)"
             R"("baseColor":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":4},)"
+            R"("baseColourFactor":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":4},)"
             R"("metallic":{"type":"number","minimum":0,"maximum":1},"roughness":{"type":"number","minimum":0,)"
             R"("maximum":1},)"
             R"("emissive":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},)"
@@ -5809,7 +5838,7 @@ namespace conjure::editor::support {
             R"("metallicRoughness":{"type":"string"},"occlusion":{"type":"string"},"emissive":{"type":"string"}}}},)"
             R"("required":["path"]})",
             R"({"type":"object","properties":{"uuid":{"type":"string"},"path":{"type":"string"},)"
-            R"("revision":{"type":"integer"}}})",
+            R"("baseColorNames":{"type":"array","items":{"type":"string"}},"revision":{"type":"integer"}}})",
             command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::ON_DISK,
             &asset_create_material
           )
@@ -5820,14 +5849,17 @@ namespace conjure::editor::support {
             "asset.set",
             "Sets a member of a JSON asset (.cmat, .scene.json, .prefab.json) by property path, written as component "
             "paths are (\"textures.albedo\", \"baseColourFactor[1]\"), and reimports it; a value the import refuses "
-            "leaves the file as it was. With materialEdit, name a material by UUID and supply its asset path and "
+            "leaves the file as it was. For materials baseColorNames lists baseColor and baseColourFactor (RGBA). "
+            "A literal baseColor member takes precedence. With materialEdit, name a material by UUID and supply "
+            "its asset path and "
             "the source and sidecar stamps (byte count, colon, 16 lowercase hex digits of FNV-1a 64). "
             "Only the specified material value changes. A missing member is inserted and returns null as previous.",
             R"({"type":"object","properties":{"asset":{"type":"string"},"path":{"type":"string"},"value":{},)"
             R"("materialEdit":{"type":"object","properties":{"path":{"type":"string"},"source":{"type":"string"},)"
             R"("sidecar":{"type":"string"}},"required":["path","source","sidecar"]}},)"
             R"("required":["asset","path","value"]})",
-            ANY_OBJECT_SCHEMA.data(),
+            R"({"type":"object","properties":{"baseColorNames":{"type":"array","items":{"type":"string"}}},)"
+            R"("additionalProperties":true})",
             command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::ON_DISK,
             &asset_set
           )

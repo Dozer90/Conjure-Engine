@@ -3461,6 +3461,63 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(info.root()["uuid"].as_string() == created.root()["uuid"].as_string());
     }
 
+    TEST_CASE("asset.create_material and asset.set - advertise both colour names and share one material factor") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor.project_directory() / "assets" / "paint.cmat";
+        const auto red = core::json::array({1, 0, 0});
+        const auto green = core::json::array({0, 1, 0, 1});
+        const auto names = core::json::array({"baseColor", "baseColourFactor"});
+        CHECK(editor.fail("asset.create_material", core::json::object({
+          {"path", "paint"}, {"baseColor", red}, {"baseColourFactor", green},
+        })) == protocol_error_code::INVALID_ARGS);
+        CHECK_FALSE(std::filesystem::exists(file));
+        const auto made = editor.ok("asset.create_material", core::json::object({
+          {"path", "paint"}, {"baseColourFactor", red},
+        }));
+        CHECK(made.root()["baseColorNames"] == names.root());
+        const auto before = editor_test::read_text_file(file);
+        const auto source = core::json::document::parse(before);
+        CONJURE_REQUIRE_OK(source);
+        CHECK(source->root()["baseColourFactor"][1].as_f32(-1.0f) == 0.0f);
+        CHECK(source->root()["baseColourFactor"][3].as_f32() == 1.0f);
+        const auto edit = editor.ok("asset.set", core::json::object({
+          {"asset", made.root()["uuid"]}, {"path", "baseColor"}, {"value", green},
+        }));
+        CHECK(edit.root()["baseColorNames"] == names.root());
+        CHECK(edit.root()["path"].as_string() == "baseColor");
+        CHECK(edit.root()["previous"] == source->root()["baseColourFactor"]);
+        const auto index = editor.ok("asset.set", core::json::object({
+          {"asset", made.root()["uuid"]}, {"path", "baseColor[1]"}, {"value", 0.5},
+        }));
+        CHECK(index.root()["previous"].as_f32() == 1.0f);
+        const auto after = editor_test::read_text_file(file);
+        const auto updated = core::json::document::parse(after);
+        CONJURE_REQUIRE_OK(updated);
+        CHECK_FALSE(updated->root().contains("baseColor"));
+        CHECK(updated->root()["baseColourFactor"][1].as_f32() == 0.5f);
+        (void) editor.ok("history.undo");
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == before);
+        (void) editor.ok("history.redo");
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(file) == after);
+    }
+
+    TEST_CASE("asset.set - an existing literal baseColor is still its own JSON member") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor.project_directory() / "assets" / "paint.cmat";
+        write_file(file, R"({"baseColor":"red","baseColourFactor":[1,0,0,1]})");
+        const auto asset = editor.ok("asset.import", core::json::object({{"source", "paint.cmat"}}));
+        const auto edit = editor.ok("asset.set", core::json::object({
+          {"asset", asset.root()["uuid"]}, {"path", "baseColor"}, {"value", "blue"},
+        }));
+        CHECK(edit.root()["previous"].as_string() == "red");
+        const auto updated = core::json::document::parse(editor_test::read_text_file(file));
+        CONJURE_REQUIRE_OK(updated);
+        CHECK(updated->root()["baseColor"].as_string() == "blue");
+        CHECK(updated->root()["baseColourFactor"][0].as_f32() == 1.0f);
+    }
+
     TEST_CASE("asset.create_material / asset.set - a material is written, edited by path and undone") {
         editor_test::headless_editor editor = {};
         const core::json::document created = editor.ok(
