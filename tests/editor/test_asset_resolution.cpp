@@ -151,21 +151,26 @@ TEST_SUITE("editor/asset_resolution") {
         const auto stone = test.texture("stone.png");
         (void) editor.ok("scene.save");
         (void) editor.ok("asset.delete", test.confirm(test.ask("replace", stone)));
+        // Saved with a later change in it, the file is no longer the one the deletion wrote.
+        (void) editor.create_entity("Later");
         (void) editor.ok("scene.save");
         const auto name = std::string(editor.context().scene_path().substr(std::string_view("assets://").size()));
         const auto scene = test.assets / name;
         REQUIRE(editor_test::read_text_file(scene).find(stone) != std::string::npos);
         for (int pass = 0; pass < 2; ++pass) {
             (void) editor.ok("history.undo");
+            (void) editor.ok("history.undo");
             CHECK(test.current() == test.sky);
             CHECK(std::filesystem::exists(test.assets / "box/sky.png"));
             // The saved file still has the replacement, so the scene has something to save.
             CHECK(editor.context().scene_dirty());
+            CHECK(editor_test::read_text_file(scene).find(stone) != std::string::npos);
             (void) editor.ok("scene.save");
             CHECK(editor_test::read_text_file(scene).find(test.sky) != std::string::npos);
             (void) editor.ok("history.redo");
             CHECK(test.current() == stone);
             CHECK_FALSE(std::filesystem::exists(test.assets / "box/sky.png"));
+            (void) editor.ok("history.redo");
             CHECK(editor.context().scene_dirty());
             (void) editor.ok("scene.save");
             CHECK(editor_test::read_text_file(scene).find(stone) != std::string::npos);
