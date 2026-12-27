@@ -671,6 +671,37 @@ namespace {
 
 TEST_SUITE("editor/ui/panels/asset_browser_panel") {
 
+    TEST_CASE("asset_browser_panel - repeated Ctrl+D advances the selected prefab number") {
+        editor_test::headless_editor editor = {};
+        make_prefab(editor);
+        editor.context().user_settings().assetsView = assets_view::LIST;
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        open_folder(editor, panel, scope, "prefabs");
+        click(editor, panel, scope, row_of(editor, panel, scope, "cell.prefab.json"));
+        const auto before = editor.context().undo().cursor();
+        auto &io = ImGui::GetIO();
+        const auto control = io.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+        for (const auto *copy : {"assets://prefabs/cell 2.prefab.json", "assets://prefabs/cell 3.prefab.json"}) {
+            io.AddKeyEvent(control, true);
+            move_key(editor, panel, scope, ImGuiKey_D);
+            io.AddKeyEvent(control, false);
+            REQUIRE(editor_test::step_until([&] {
+                editor.pump(1);
+                draw_frame(scope, panel, editor);
+            }, [&] {
+                return panel.selected_path() == copy;
+            }));
+        }
+        CHECK(editor.context().undo().cursor() == before + 2);
+        CHECK_FALSE(editor.context().filesystem().exists("assets://prefabs/cell 2 2.prefab.json"));
+        (void) editor.ok("history.undo");
+        CHECK(editor.context().filesystem().exists("assets://prefabs/cell 2.prefab.json"));
+        CHECK_FALSE(editor.context().filesystem().exists("assets://prefabs/cell 3.prefab.json"));
+    }
+
     TEST_CASE("asset_browser_panel - Duplicate selects the new prefab through the menu and Ctrl+D") {
         editor_test::headless_editor editor = {};
         make_prefab(editor);

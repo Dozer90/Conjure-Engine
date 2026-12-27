@@ -110,6 +110,28 @@ namespace conjure::editor::duplicating {
             return core::status::success();
         }
 
+        // Increment decimal text in place, even past the largest integer. A digit belongs
+        // to an asset name like Map9 unless separated by a space. Contracts cannot contain spaces.
+        void advance_suffix(std::string &value, bool contract) {
+            usize first = value.size();
+            while (first > 0 && value[first - 1] >= '0' && value[first - 1] <= '9') {
+                --first;
+            }
+            if (first == value.size() || (!contract && (first == 0 || value[first - 1] != ' '))) {
+                value += contract ? "2" : " 2";
+                return;
+            }
+            for (usize end = value.size(); end > first; --end) {
+                auto &digit = value[end - 1];
+                if (digit != '9') {
+                    ++digit;
+                    return;
+                }
+                digit = '0';
+            }
+            value.insert(first, 1, '1');
+        }
+
         [[nodiscard]] core::result<void> choose_root(
           plan &work, editor_context &context, const std::string &name, names &taken
         ) {
@@ -133,10 +155,12 @@ namespace conjure::editor::duplicating {
                 return changed(name);
             }
             const auto stem = folder ? std::string(paths::filename(name)) : moving::stem(database, name);
-            auto to = name;
-            for (u64 number = 2;; ++number) {
+            auto candidate = stem;
+            std::string to = {};
+            for (;;) {
+                advance_suffix(candidate, false);
                 to = name;
-                to.insert(name.size() - paths::filename(name).size() + stem.size(), std::format(" {}", number));
+                to.replace(name.size() - paths::filename(name).size(), stem.size(), candidate);
                 const auto key = core::str::to_lower(to);
                 if (!taken.contains(key) && !taken.contains(key + ".meta")) {
                     taken.insert(key);
@@ -250,11 +274,10 @@ namespace conjure::editor::duplicating {
                     if (name.empty()) {
                         return changed(item.path);
                     }
-                    u64 index = 2;
-                    auto fresh = std::format("{}{}", name, index);
-                    while (!used.insert(core::str::to_lower(fresh)).second) {
-                        fresh = std::format("{}{}", name, ++index);
-                    }
+                    std::string fresh(name);
+                    do {
+                        advance_suffix(fresh, true);
+                    } while (!used.insert(core::str::to_lower(fresh)).second);
                     if (!ui.set_pointer("/contract/name", fresh)) {
                         return changed(item.path);
                     }

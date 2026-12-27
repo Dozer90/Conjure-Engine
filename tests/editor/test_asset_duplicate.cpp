@@ -110,6 +110,45 @@ TEST_SUITE("editor/asset_duplicate") {
         CHECK(read_text_file(root / "test.scene.json") == source);
     }
 
+    TEST_CASE("asset.duplicate - mixed numbered folders and files skip occupied suffixes and keep extension") {
+        headless_editor editor = {};
+        const auto root = editor.project_directory() / "assets";
+        write_file_with_folders(root / "Stone 2/block.txt", "copy");
+        write_file_with_folders(root / "Stone 3/held.txt", "keep");
+        write_file_with_folders(root / "Stone 4.meta", "orphan");
+        write_file_with_folders(root / "Map9.txt", "identifier");
+        write_file_with_folders(root / "Block 18446744073709551615.txt", "wide");
+        const auto args = core::json::object({{"assets", core::json::array({
+          "assets://Stone 2", "assets://Map9.txt", "assets://Block 18446744073709551615.txt"
+        })}});
+        (void) editor.ok("asset.duplicate", args);
+        CHECK(read_text_file(root / "Stone 5/block.txt") == "copy");
+        CHECK(read_text_file(root / "Stone 3/held.txt") == "keep");
+        CHECK(read_text_file(root / "Stone 4.meta") == "orphan");
+        CHECK(read_text_file(root / "Map9 2.txt") == "identifier");
+        CHECK(read_text_file(root / "Block 18446744073709551616.txt") == "wide");
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(root / "Stone 5"));
+        CHECK_FALSE(std::filesystem::exists(root / "Block 18446744073709551616.txt"));
+        (void) editor.ok("history.redo");
+        CHECK(read_text_file(root / "Stone 5/block.txt") == "copy");
+    }
+
+    TEST_CASE("asset.duplicate - a numbered UI copy skips a taken contract independently of its path") {
+        headless_editor editor = {};
+        (void) editor.ok("ui.create", core::json::object({{"path", "ui/hud"}, {"kind", "SCREEN"}}));
+        (void) editor.ok("ui.create", core::json::object({
+          {"path", "ui/other"}, {"kind", "SCREEN"}, {"contract", "Hud3"}
+        }));
+        (void) editor.ok("asset.duplicate", duplicate_args("assets://ui/hud.ui.json"));
+        (void) editor.ok("asset.duplicate", duplicate_args("assets://ui/hud 2.ui.json"));
+        const auto root = editor.project_directory() / "assets/ui";
+        const auto third = core::json::document::parse(read_text_file(root / "hud 3.ui.json"));
+        CONJURE_REQUIRE_OK(third);
+        CHECK(third.value().root()["contract"]["name"].as_string() == "Hud4");
+        CHECK_FALSE(std::filesystem::exists(root / "hud 2 2.ui.json"));
+    }
+
     TEST_CASE("asset.duplicate - mixed roots collapse descendants and refuse extra files before Undo") {
         headless_editor editor = {};
         add_stone(editor);
