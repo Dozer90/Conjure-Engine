@@ -18,12 +18,6 @@ namespace conjure::editor::ui {
         constexpr f32 MIN_SNAP_STEP = 0.001f;       // ImGuizmo silently skips steps near zero
 
         /// <summary>
-        /// The widest text the snap step field usually shows ("12.25"), so it keeps one width while the step changes;
-        /// a longer step widens it rather than being cut.
-        /// </summary>
-        constexpr std::string_view SNAP_STEP_SAMPLE = "00.00";
-
-        /// <summary>
         /// One tool of the segmented group: its icon, its accessible name and its tooltip.
         /// </summary>
         struct tool_entry {
@@ -88,22 +82,12 @@ namespace conjure::editor::ui {
             }
             return translate;
         }
-
-        /// <summary>
-        /// The width of a field that shows 'text' whole: the text in MONO, with the field's padding on both sides.
-        /// </summary>
-        [[nodiscard]] f32 field_width(const kit::kit_context &kit, std::string_view text) {
-            return kit.metrics().measure(kit::type_role::MONO, text).x + kit.tokens().px(kit::metric::PAD_FIELD) * 2.0f;
-        }
-
-        /// <summary>
-        /// The snap step field's width: the wider of the sample and the step as the field shows it (a 32-bit float's
-        /// shortest text).
-        /// </summary>
+        /// <summary>Room for the usual value at 40 px, growing only when a longer step needs it.</summary>
         [[nodiscard]] f32 snap_step_width(const kit::kit_context &kit, f32 step) {
             std::array<char, 32> buffer = {};
             const std::string_view text = kit::format_number(static_cast<f64>(step), -1, true, buffer);
-            return std::max(field_width(kit, SNAP_STEP_SAMPLE), field_width(kit, text));
+            const f32 width = kit.metrics().measure(kit::type_role::MONO, text).x;
+            return std::max(40.0f * kit.tokens().scale, width + kit.tokens().px(kit::metric::PAD_FIELD) * 2.0f);
         }
 
         /// <summary>
@@ -128,37 +112,19 @@ namespace conjure::editor::ui {
             );
         }
 
-        /// <summary>
-        /// The Snap toggle, the magnet icon (editor UX round 2, item 3), with the step field joined to its right (one
-        /// control, as the mockup's "Snap 0.5"): the button turns snapping on and off and is lit while it is on, the
-        /// field edits the step of the gizmo's current tool and is disabled while snapping is off.
-        /// </summary>
+        /// <summary>The same segmented track and toggle as the tools, followed by the current tool's step.</summary>
         void draw_snap(kit::toolbar_strip &strip, gizmo_controller &gizmo) {
+            kit::toolbar_group group(strip, kit::group_look::SEGMENTED);
             const kit::kit_context &kit = kit::require_kit();
             const kit::token_set &tokens = kit.tokens();
             const bool snap = gizmo.snap_enabled();
-            const kit::button_props toggle = {
-              .icon = "snap.magnet",
-              .name = "Snap",
-              .emphasis = snap ? kit::tone::ACCENT : kit::tone::NONE,
-              .iconSize = kit::metric::ICON_LARGE,
-              .corners = kit::corner_flags::LEFT,
-            };
+            const kit::toggle_props toggle = {.icon = "snap.magnet", .label = "Snap", .on = snap};
             f32 translate = gizmo.snap_translate();
             f32 rotate = gizmo.snap_rotate_degrees();
             f32 scale = gizmo.snap_scale();
             f32 &step = step_of(gizmo.operation(), translate, rotate, scale);
-            const math::vec2 button = kit::measure(toggle, kit.metrics(), tokens);
-            const f32 field = snap_step_width(kit, step);
-            // The field overlaps the button by its edge, so the two share one line between them. The button draws it
-            // and the field leaves it (joinedLeft): Snap's edge stays whole while the step is disabled (3.16.12).
-            const f32 line = tokens.px(kit::metric::LINE_WIDTH);
-            const kit::rect whole = strip.place(math::vec2(button.x + field - line, button.y));
-            const kit::rect buttonArea{whole.min, math::vec2(whole.min.x + button.x, whole.max.y)};
-            const kit::rect fieldArea{math::vec2(buttonArea.max.x - line, whole.min.y), whole.max};
-
             bool enabled = snap;
-            if (kit::button(toolbar_panel::SNAP_KEY, toggle, buttonArea)) {
+            if (kit::toggle(toolbar_panel::SNAP_KEY, toggle)) {
                 enabled = !snap;
             }
             (void) kit::tooltip(snap ? "Snap on" : "Snap off");
@@ -171,10 +137,13 @@ namespace conjure::editor::ui {
                   .minimum = static_cast<f64>(range.minimum),
                   .maximum = static_cast<f64>(range.maximum),
                   .height = kit::field_height::REGULAR,
-                  .corners = kit::corner_flags::RIGHT,
-                  .joinedLeft = true,
+                  .corners = kit::corner_flags::NONE,
                 };
-                (void) kit::number_field(toolbar_panel::SNAP_STEP_KEY, step, props, fieldArea);
+                const auto field = group.place({snap_step_width(kit, step), kit::height_of(props.height, tokens)});
+                // The track supplies the field's edge. Leave its whole hit area available for typing and dragging.
+                const auto paint = kit::painter::window();
+                const kit::clip_scope inside(paint, field.inset(tokens.px(kit::metric::LINE_WIDTH)));
+                (void) kit::number_field(toolbar_panel::SNAP_STEP_KEY, step, props, field);
                 (void) kit::tooltip("The snap step of the current tool: drag it, or click to type");
             }
             if (enabled != snap || step != before) {

@@ -186,8 +186,7 @@ namespace {
     }
 
     /// <summary>
-    /// The joined Snap and step control's edges, one pixel each half way down (or across) a straight run: Snap's left
-    /// side, the column the two share, and the step field's right, top and bottom sides.
+    /// Samples both controls at the places where outlines used to be visible.
     /// </summary>
     struct snap_edges {
         core::rgba8 snapLeft = {};
@@ -198,13 +197,12 @@ namespace {
     };
 
     /// <summary>
-    /// Reads the joined Snap control's edges from the last frame, at the painter's snapped rectangles; the step field
-    /// overlaps Snap by its 1 px edge.
+    /// Read the actual clipped pixels, including both ends of the step and its top and bottom.
     /// </summary>
     [[nodiscard]] snap_edges read_snap_edges(const imgui_frame_scope &scope) {
         const kit::rect snap = kit::snap(recorded(toolbar_panel::SNAP_KEY).bounds);
         const kit::rect step = kit::snap(recorded(field_key(toolbar_panel::SNAP_STEP_KEY)).bounds);
-        REQUIRE(step.min.x == snap.max.x - 1.0f);
+        REQUIRE(step.min.x > snap.max.x);
         const testing::soft_raster raster = rasterise_last_frame(scope);
         const u32 middle = static_cast<u32>(std::floor(snap.min.y + snap.height() * 0.5f));
         const u32 across = static_cast<u32>(std::floor(step.min.x + step.width() * 0.5f));
@@ -428,9 +426,10 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         CHECK(space.min.x == doctest::Approx(scale.max.x + 2.0f + 10.0f + 2.0f));
         CHECK(space.size() == math::vec2(28.0f, 26.0f));
         // editor UX round 2, items 2 and 3: Snap follows the space group's track.
-        CHECK(snap.min.x == doctest::Approx(space.max.x + 2.0f + 10.0f));
-        // Snap and its step are one control: the field overlaps the button by its 1 px edge.
-        CHECK(step.min.x == doctest::Approx(snap.max.x - 1.0f));
+        CHECK(snap.min.x == doctest::Approx(space.max.x + 2.0f + 10.0f + 2.0f));
+        CHECK(snap.size() == select.size());
+        CHECK(step.min.x == doctest::Approx(snap.max.x + uiKit.kit().tokens().px(kit::metric::GAP_SEGMENT)));
+        CHECK(step.width() == doctest::Approx(40.0f));
         CHECK(step.height() == doctest::Approx(26.0f));
         CHECK(step.min.y == doctest::Approx(snap.min.y));
         // editor UX round 2, item 4: the play group is Play/Pause, Stop, Step: three 34 x 26 buttons on a 110 x 30
@@ -446,12 +445,12 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         // is the only centred cluster: the two spacers either side of it are equal.
         const f32 groupStart = play.min.x - 2.0f;
         const f32 groupEnd = stepOnce.max.x + 2.0f;
-        const f32 before = groupStart - step.max.x;
+        const f32 before = groupStart - (step.max.x + 2.0f);
         const f32 after = layout.min.x - groupEnd;
         CHECK(before == doctest::Approx(after).epsilon(0.002));
         CHECK(before > 10.0f);
         const f32 centre = (groupStart + groupEnd) * 0.5f;
-        CHECK(centre == doctest::Approx((step.max.x + layout.min.x) * 0.5f).epsilon(0.002));
+        CHECK(centre == doctest::Approx((step.max.x + 2.0f + layout.min.x) * 0.5f).epsilon(0.002));
         (void) editor.ok("play.stop");
     }
 
@@ -611,7 +610,7 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         CHECK(record().text_of(recorded(toolbar_panel::SNAP_KEY)) == "Snap");
         CHECK_FALSE(gizmo.snap_enabled());
         CHECK(recorded(field_key(toolbar_panel::SNAP_STEP_KEY)).has(kit::item_state_flags::DISABLED));
-        CHECK(recorded(toolbar_panel::SNAP_KEY).fill == kit::colour_token::CONTROL);
+        CHECK(recorded(toolbar_panel::SNAP_KEY).fill == kit::colour_token::CLEAR);
         click(editor, toolbar, &gizmo, scope, toolbar_panel::SNAP_KEY);
         CHECK(gizmo.snap_enabled());
         CHECK(recorded(toolbar_panel::SNAP_KEY).fill == kit::colour_token::ACCENT_SOFT);
@@ -623,10 +622,7 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         CHECK_FALSE(gizmo.snap_enabled());
     }
 
-    TEST_CASE("toolbar_panel - Snap draws the edge it shares with its step, never the disabled step's, in all themes") {
-        // 3.16.12: the shared edge is in the enabled half's colour, and the step's own three other sides dim while it
-        // is disabled. The checkpoint showed High contrast's live Snap with a grey (disabled) right side. Read from the
-        // rasterised frame, so a draw-order or clip mistake shows as it would on screen.
+    TEST_CASE("toolbar_panel - Snap has no outline around the magnet or step in any theme") {
         for (const std::string_view name : kit_test::builtin_theme_names()) {
             CAPTURE(name);
             editor_test::headless_editor editor = {};
@@ -642,38 +638,34 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
             const kit::token_set &tokens = uiKit.kit().tokens();
             const theme_colour edge = tokens.colour(kit::colour_token::CONTROL_LINE);
             const theme_colour dimmed = tokens.colour(kit::colour_token::DISABLED_LINE);
-            const theme_colour lit = tokens.colour(kit::colour_token::ACCENT);
             REQUIRE(theme_colour_difference(edge, dimmed) >= kit::MIN_STATE_STEP);
-            REQUIRE(theme_colour_difference(lit, edge) >= kit::MIN_STATE_STEP);
+            REQUIRE(theme_colour_difference(tokens.colour(kit::colour_token::ACCENT), edge) >= kit::MIN_STATE_STEP);
 
-            // Snapping off: Snap is live, its step disabled. The shared column is Snap's edge, the step's own sides
-            // are dimmed.
+            const theme_colour track = tokens.colour(kit::colour_token::SUNKEN);
+            const theme_colour lit = tokens.colour(kit::colour_token::ACCENT_SOFT);
+            const auto check_step = [&](const snap_edges &pixels) {
+                CHECK(shows(pixels.shared, track));
+                CHECK(shows(pixels.stepRight, track));
+                CHECK(shows(pixels.stepTop, track));
+                CHECK(shows(pixels.stepBottom, track));
+            };
             REQUIRE_FALSE(gizmo.snap_enabled());
             REQUIRE(recorded(field_key(toolbar_panel::SNAP_STEP_KEY)).has(kit::item_state_flags::DISABLED));
             const snap_edges off = read_snap_edges(scope);
-            CHECK(shows(off.snapLeft, edge));
-            CHECK(shows(off.shared, edge));
-            CHECK(shows(off.stepRight, dimmed));
-            CHECK(shows(off.stepTop, dimmed));
-            CHECK(shows(off.stepBottom, dimmed));
+            CHECK(shows(off.snapLeft, track));
+            check_step(off);
 
-            // Snapping on: both live. Snap is lit, its accent edge whole; the step keeps its own edge on its sides.
             gizmo.set_snap(true, gizmo.snap_translate(), gizmo.snap_rotate_degrees(), gizmo.snap_scale());
             draw_strip(editor, toolbar, &gizmo, scope);
             REQUIRE_FALSE(recorded(field_key(toolbar_panel::SNAP_STEP_KEY)).has(kit::item_state_flags::DISABLED));
             const snap_edges on = read_snap_edges(scope);
             CHECK(shows(on.snapLeft, lit));
-            CHECK(shows(on.shared, lit));
-            CHECK(shows(on.stepRight, edge));
-            CHECK(shows(on.stepTop, edge));
-            CHECK(shows(on.stepBottom, edge));
+            check_step(on);
 
-            // Without the Scene panel's gizmo both halves are disabled: every edge dimmed, the shared one too.
             draw_strip(editor, toolbar, nullptr, scope);
             const snap_edges none = read_snap_edges(scope);
-            CHECK(shows(none.snapLeft, dimmed));
-            CHECK(shows(none.shared, dimmed));
-            CHECK(shows(none.stepRight, dimmed));
+            CHECK(shows(none.snapLeft, track));
+            check_step(none);
         }
     }
 
@@ -923,6 +915,20 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         check_absent("edit", 2);
     }
 
+    TEST_CASE("toolbar_panel - the global space globe has a single equator and evenly spaced meridians") {
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        const auto *globe = uiKit.kit().icons().find("space.global");
+        REQUIRE(globe != nullptr);
+        REQUIRE(globe->elements.size() == 3);
+        const auto &meridians = globe->elements[1].path;
+        REQUIRE_FALSE(meridians.empty());
+        CHECK(meridians.front().points[0].x == doctest::Approx(8.5f + 2.33f));
+        const auto &equator = globe->elements[2].path;
+        REQUIRE(equator.size() == 2);
+        CHECK(equator[0].points[0].y == equator[1].points[0].y);
+    }
+
     TEST_CASE("toolbar_panel - the space toggle shows the globe in global space and the cube in local space, its "
       "tooltip naming the mode") {
         // editor UX round 2, item 2: an icon button, never lit, alone in its group; its icon is the space.
@@ -990,10 +996,7 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
             draw_strip(editor, toolbar, &gizmo, scope);
         };
         const kit::token_set &tokens = uiKit.kit().tokens();
-        // Icon-only: as wide as the magnet (16) with the button's padding on both sides, no label.
-        const kit::button_props iconOnly = {
-          .icon = "snap.magnet", .name = "Snap", .iconSize = kit::metric::ICON_LARGE,
-        };
+        const kit::toggle_props iconOnly = {.icon = "snap.magnet", .label = "Snap"};
         const f32 width = kit::measure(iconOnly, uiKit.kit().metrics(), tokens).x;
         // The magnet, not the grid: with it unregistered the strip asks for it by name.
         REQUIRE(uiKit.kit().icons().remove("snap.magnet"));
@@ -1007,10 +1010,10 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
             gizmo.set_snap(on, gizmo.snap_translate(), gizmo.snap_rotate_degrees(), gizmo.snap_scale());
             draw_strip(editor, toolbar, &gizmo, scope);
             const kit::record_item &snap = recorded(toolbar_panel::SNAP_KEY);
-            CHECK(snap.kind == kit::widget_kind::BUTTON);
+            CHECK(snap.kind == kit::widget_kind::TOGGLE);
             CHECK(record().text_of(snap) == "Snap");
             CHECK(snap.bounds.width() == doctest::Approx(width));
-            CHECK(snap.fill == (on ? kit::colour_token::ACCENT_SOFT : kit::colour_token::CONTROL));
+            CHECK(snap.fill == (on ? kit::colour_token::ACCENT_SOFT : kit::colour_token::CLEAR));
             CHECK(recorded(field_key(toolbar_panel::SNAP_STEP_KEY)).has(kit::item_state_flags::DISABLED) == !on);
             hover_tip(on ? "Snap on" : "Snap off");
         }

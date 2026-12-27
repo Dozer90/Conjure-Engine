@@ -42,7 +42,7 @@
 // view.set_camera), Shaded (an icon button with a dropdown arrow, whose menu chooses the Scene view's shading mode, Lit
 // or Ambient occlusion, through view.set_debug_view; its accessible name and tooltip name the mode, and the picture is
 // drawn in it, apply_debug_view), and the Grid, Bounds, Physics, Icons, Gizmos and Info toggles
-// (view.debug_draw), and the Focus icon button (view.focus, F). Grid, Bounds and Physics are the editor's own overlays
+// (view.debug_draw). Speed sets the 3D fly speed. F focuses. Grid, Bounds, and Physics are the editor's overlays
 // (04b 3.16.12, code sweep F519), painted with the kit into this panel alone and never into the renderer's debug draw,
 // so the Game view, no screenshot (the editor camera's included) and no exported game show them: Grid draws the theme's
 // grid and gridMajor lines behind the scene (2D on the XY plane at the camera's scale step, 3D on the ground fading
@@ -101,7 +101,7 @@ namespace conjure::editor::ui {
             static constexpr std::string_view ICONS_KEY = "icons";
             static constexpr std::string_view GIZMOS_KEY = "gizmos";
             static constexpr std::string_view INFO_KEY = "info";
-            static constexpr std::string_view FOCUS_KEY = "focus";
+            static constexpr std::string_view SPEED_KEY = "fly.speed";
             static constexpr std::string_view PICTURE_KEY = "picture";
             static constexpr std::string_view SURFACE_KEY = "surface";
             static constexpr std::string_view STATS_KEY = "stats";

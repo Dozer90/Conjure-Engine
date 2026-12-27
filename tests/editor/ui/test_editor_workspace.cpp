@@ -1544,19 +1544,17 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(plugin_panel_hidden(workspace));
     }
 
-    TEST_CASE("editor_workspace - the title area's unsaved dot shows only while the open scene has unsaved changes") {
-        // The owner's decision of 2026-12-09 ("Title bar dot please"): with the status bar's scene text gone (item 17),
-        // the menu bar's title area marks unsaved changes with a 7 px dot in the play tone after the scene's name,
-        // with no text beside it.
+    TEST_CASE("editor_workspace - only the scene row shows the unsaved dot, and the menu bar shows no names") {
         const auto dot = []() {
-            return kit::current()->record().find(editor_workspace::TITLE_UNSAVED_KEY);
+            return kit::current()->record().find(hierarchy_panel::UNSAVED_KEY);
         };
-        const auto drawn_text = [](std::string_view key) {
-            const kit::record_item *item = kit::current()->record().find(key);
-            return item != nullptr ? std::string(kit::current()->record().text_of(*item)) : std::string("<none>");
+        const auto checkBar = []() {
+            for (const auto key : {"title.project", "title.divider", "title.scene"}) {
+                CHECK(kit::current()->record().find(key) == nullptr);
+            }
         };
         {
-            // No scene: the project's name alone, no dot.
+            // No scene, no dot.
             editor_test::headless_editor_options options = {};
             options.withScene = false;
             editor_test::headless_editor editor(options);
@@ -1566,8 +1564,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
             editor_test::ui_kit uiKit;
             draw_frame(editor, workspace, scope);
             draw_frame(editor, workspace, scope);
-            CHECK(drawn_text(editor_workspace::TITLE_PROJECT_KEY) == editor.context().project()->description().name);
-            CHECK(kit::current()->record().find(editor_workspace::TITLE_SCENE_KEY) == nullptr);
+            checkBar();
             CHECK(dot() == nullptr);
         }
         editor_test::headless_editor editor = {};
@@ -1580,33 +1577,37 @@ TEST_SUITE("editor/ui/editor_workspace") {
         draw_frame(editor, workspace, scope);
         draw_frame(editor, workspace, scope);
         // A saved scene: the project, "/" and the scene's file name, no dot.
-        CHECK(drawn_text(editor_workspace::TITLE_PROJECT_KEY) == editor.context().project()->description().name);
-        CHECK(drawn_text(editor_workspace::TITLE_DIVIDER_KEY) == "/");
-        CHECK(drawn_text(editor_workspace::TITLE_SCENE_KEY) == "test.scene.json");
-        CHECK(kit::current()->record().find(editor_workspace::TITLE_SCENE_KEY)->text == kit::colour_token::STRONG);
-        CHECK(kit::current()->record().find(editor_workspace::TITLE_PROJECT_KEY)->text == kit::colour_token::MUTED);
+        checkBar();
         CHECK(dot() == nullptr);
         // An edit marks the scene dirty: the dot appears, 7 x 7 in the play tone, GAP_ROW (6) after the name and
-        // centred on its line, in the menu bar's band, with no text of its own.
+        // centred on the Hierarchy's scene row, with no text of its own.
         (void) editor.create_entity("Edited");
         REQUIRE(editor.context().scene_dirty());
         draw_frame(editor, workspace, scope);
         REQUIRE(dot() != nullptr);
         const kit::record_item &unsaved = *dot();
-        const kit::rect name = kit::current()->record().find(editor_workspace::TITLE_SCENE_KEY)->bounds;
+        const auto sceneName = editor.scene().name().empty() ? std::string_view("Untitled") : editor.scene().name();
+        const auto *heading = find_text(kit::widget_kind::TREE_ROW, sceneName);
+        REQUIRE(heading != nullptr);
+        CHECK(heading->text == kit::colour_token::STRONG);
+        const kit::tree_row sceneRow = {.name = sceneName, .icon = "entity.scene", .heading = true};
+        const auto &widgets = uiKit.kit();
+        const auto name = kit::arrange_tree_row(sceneRow, heading->bounds, widgets.metrics(), widgets.tokens()).name;
+        const f32 width = widgets.metrics().measure(kit::type_role::HEADING, sceneName).x;
         CHECK(unsaved.kind == kit::widget_kind::DOT);
         CHECK(unsaved.fill == kit::colour_token::PLAY);
         CHECK(unsaved.bounds.size() == math::vec2(7.0f, 7.0f));
-        CHECK(unsaved.bounds.min.x == doctest::Approx(name.max.x + 6.0f));
+        CHECK(unsaved.bounds.min.x == doctest::Approx(name.min.x + width + 6.0f));
         CHECK(std::abs(unsaved.bounds.centre().y - name.centre().y) <= 1.0f);
-        CHECK(unsaved.bounds.max.y <= uiKit.kit().tokens().px(kit::metric::MENU_BAR));
+        CHECK(heading->bounds.contains(unsaved.bounds.centre()));
+        CHECK(unsaved.bounds.min.y > uiKit.kit().tokens().px(kit::metric::MENU_BAR));
         CHECK(kit::current()->record().text_of(unsaved).empty());
         // Hovered, it names what it marks.
         scope.set_mouse(unsaved.bounds.centre(), false);
         bool tip = false;
         for (i32 frame = 0; frame < 41 && !tip; ++frame) {
             draw_frame(editor, workspace, scope);
-            tip = label_contains(editor_workspace::TITLE_UNSAVED_TIP);
+            tip = label_contains(hierarchy_panel::UNSAVED_TIP);
         }
         CHECK(tip);
         scope.set_mouse(math::vec2(-FLT_MAX, -FLT_MAX), false);

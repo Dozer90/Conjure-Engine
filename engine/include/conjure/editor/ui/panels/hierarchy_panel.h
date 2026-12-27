@@ -58,6 +58,9 @@ namespace conjure::editor::ui {
             /// popup and the empty states.
             /// </summary>
             static constexpr std::string_view ADD_KEY = "add";
+            static constexpr std::string_view ADD_MENU_KEY = "add_entity";
+            static constexpr std::string_view UNSAVED_KEY = "title.unsaved";
+            static constexpr std::string_view UNSAVED_TIP = "Unsaved changes";
             static constexpr std::string_view FILTER_KEY = "filter";
             static constexpr std::string_view TREE_KEY = "entities";
             static constexpr std::string_view MENU_KEY = "entity_menu";
@@ -100,6 +103,8 @@ namespace conjure::editor::ui {
                                                         // the tree has drawn the row in REVEAL_FRAMES frames
             core::uuid mMenuGuid = {};                  // the entity the context menu acts on
             scene_moment mMenuMoment = {};
+            scene_moment mAddMoment = {};
+            core::uuid mAddParent = {};
             scene_moment mDragMoment = {};
             core::uuid mDragHolder = {};
             u32 mDragTree = 0;
@@ -186,7 +191,7 @@ namespace conjure::editor::ui {
             }
 
         private:
-            void add_entity(editor_context &context);
+            void draw_add_menu(editor_context &context, kit::panel_shell &shell);
             void reveal_created(editor_context &context);
             void reveal_rows(editor_context &context, ecs::entity rename = {});
             void draw_filter();

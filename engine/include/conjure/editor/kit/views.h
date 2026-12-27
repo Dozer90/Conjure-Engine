@@ -151,6 +151,7 @@ namespace conjure::editor::kit {
         bool draggable = true;                  // false: never picked up (the scene's root row)
         bool iconSpace = false;                 // without an icon, keep its column so the name lines up with its
                                                 // siblings' (an entity of no particular type)
+        std::string_view nameDotKey = {};       // status dot after the name, separate from the Play marker columns
     };
 
     /// <summary>

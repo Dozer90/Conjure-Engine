@@ -3491,6 +3491,49 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(panel.pick_count() == 0);
     }
 
+    TEST_CASE("regression - #489 Speed shares its value with flight, the wheel, and the project file") {
+        editor_test::headless_editor editor = {};
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        draw();
+        constexpr auto FIELD = "##fly.speed";
+        CHECK(recorded_text(FIELD) == "5 m/s");
+        ImGui::ActivateItemByID(recorded(FIELD).id);
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        draw();
+        draw();
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddInputCharactersUTF8("10");
+        draw();
+        io.AddKeyEvent(ImGuiKey_Enter, true);
+        draw();
+        io.AddKeyEvent(ImGuiKey_Enter, false);
+        draw();
+        CHECK(recorded_text(FIELD) == "10 m/s");
+        viewport_panel reopened = {};
+        const auto again = [&] { draw_pinned(editor, reopened, scope); };
+        again();
+        again();
+        REQUIRE(recorded_text(FIELD) == "10 m/s");
+        scope.set_mouse(picture_of(reopened).centre(), false);
+        again();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        again();
+        io.AddMouseWheelEvent(0.0f, 1.0f);
+        again();
+        CHECK(overlay_text(viewport_panel::CURSOR_KEY) == "12 m/s");
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        again();
+        CHECK(recorded_text(FIELD) == "12 m/s");
+        viewport_panel saved = {};
+        draw_pinned(editor, saved, scope);
+        draw_pinned(editor, saved, scope);
+        CHECK(recorded_text(FIELD) == "12 m/s");
+    }
+
     TEST_CASE("viewport_panel - the wheel changes only flight speed and reopening the project keeps it") {
         editor_test::headless_editor editor = {};
         viewport_panel panel = {};
@@ -3811,8 +3854,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(editor.context().viewport_aspect() != doctest::Approx(editor_context::DEFAULT_VIEWPORT_ASPECT));
     }
 
-    TEST_CASE("viewport_panel - the options strip: 2D, Orthographic, Shaded, spacer, Grid, Bounds, Physics, Icons, "
-      "Gizmos, Info, Focus") {
+    TEST_CASE("viewport_panel - the options strip puts Speed after Shaded and Info last") {
         editor_test::headless_editor editor = {};
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
@@ -3820,18 +3862,18 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         draw_pinned(editor, panel, scope);
         draw_pinned(editor, panel, scope);
         const kit::rect strip = recorded(viewport_panel::STRIP_KEY).bounds;
-        // editor UX round 2, items 7 and 8: Info joins the flags, between Gizmos and the separator before Focus.
+        constexpr auto FIELD = "##fly.speed";
         const std::array<std::string_view, 10> order = {
             viewport_panel::TWO_D_KEY,
             viewport_panel::ORTHOGRAPHIC_KEY,
             viewport_panel::SHADED_KEY,
+            FIELD,
             viewport_panel::GRID_KEY,
             viewport_panel::BOUNDS_KEY,
             viewport_panel::PHYSICS_KEY,
             viewport_panel::ICONS_KEY,
             viewport_panel::GIZMOS_KEY,
             viewport_panel::INFO_KEY,
-            viewport_panel::FOCUS_KEY,
         };
         // Left to right in the mockup's order, inside the strip, centred on it; 2D first after the 8 px padding.
         f32 previous = strip.min.x;
@@ -3843,21 +3885,20 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             CHECK(area.min.y >= strip.min.y);
             CHECK(area.max.y <= strip.max.y);
             CHECK(area.centre().y == doctest::Approx(strip.centre().y).epsilon(0.02));
-            // editor UX round 2, item 7: every control is 24 tall (the toggles and Focus the SMALL icon size, Shaded
-            // the small value button), and no control but 2D or 3D draws text.
-            CHECK(area.height() == 24.0f);
+            CHECK(area.height() == (key == FIELD ? 22.0f : 24.0f));
             const kit::widget_kind expected = key == viewport_panel::SHADED_KEY ? kit::widget_kind::BUTTON :
-              key == viewport_panel::FOCUS_KEY ? kit::widget_kind::ICON_BUTTON :
+              key == FIELD ? kit::widget_kind::NUMBER_FIELD :
                                                  kit::widget_kind::TOGGLE;
             CHECK(item.kind == expected);
-            if (key != viewport_panel::SHADED_KEY) {
+            if (key == FIELD) {
+                CHECK(area.width() == 62.0f);
+            } else if (key != viewport_panel::SHADED_KEY) {
                 CHECK(area.width() == 24.0f);
             }
             previous = area.max.x;
         }
         CHECK(recorded(viewport_panel::TWO_D_KEY).bounds.min.x == strip.min.x + 8.0f);
-        // Focus ends 8 px in.
-        CHECK(recorded(viewport_panel::FOCUS_KEY).bounds.max.x == doctest::Approx(strip.max.x - 8.0f));
+        CHECK(recorded(viewport_panel::INFO_KEY).bounds.max.x == doctest::Approx(strip.max.x - 8.0f));
         // editor UX round 2, item 7: the recorded texts are the controls' accessible names, never drawn.
         CHECK(recorded_text(viewport_panel::TWO_D_KEY) == "3D");
         CHECK(recorded_text(viewport_panel::ORTHOGRAPHIC_KEY) == "Orthographic");
@@ -3868,11 +3909,10 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(recorded_text(viewport_panel::ICONS_KEY) == "Icons");
         CHECK(recorded_text(viewport_panel::GIZMOS_KEY) == "Gizmos");
         CHECK(recorded_text(viewport_panel::INFO_KEY) == "Info");
-        CHECK(recorded_text(viewport_panel::FOCUS_KEY) == "Focus (F)");
+        CHECK_FALSE(has_recorded("focus"));
+        CHECK(find_text(kit::widget_kind::LABEL, "Speed") != nullptr);
         CHECK(viewport_panel::INFO_KEY == "info");
-        // The spacer puts the flags at the right: a gap after Shaded.
-        const f32 spacer =
-          recorded(viewport_panel::GRID_KEY).bounds.min.x - recorded(viewport_panel::SHADED_KEY).bounds.max.x;
+        const f32 spacer = recorded(viewport_panel::GRID_KEY).bounds.min.x - recorded(FIELD).bounds.max.x;
         CHECK(spacer > 100.0f);
         // Gizmos on by default, lit as Grid is (also on by default); Info off by default (item 8), clear.
         CHECK(recorded(viewport_panel::GIZMOS_KEY).fill == recorded(viewport_panel::GRID_KEY).fill);
@@ -3881,7 +3921,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK_FALSE(editor.context().debug_draw().info);
     }
 
-    TEST_CASE("viewport_panel - every options-strip control shows its icon and its name in a tooltip, Focus with F") {
+    TEST_CASE("viewport_panel - every options-strip icon shows its name in a tooltip") {
         // editor UX round 2, item 7: icons instead of text; each control's tooltip is its name, with its key where it
         // has one.
         editor_test::headless_editor editor = {};
@@ -3895,7 +3935,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             std::string_view icon;
             std::string_view tooltip;
         };
-        const std::array<strip_control, 9> controls = {{
+        const std::array<strip_control, 8> controls = {{
             {viewport_panel::ORTHOGRAPHIC_KEY, "view.orthographic", "Orthographic"},
             {viewport_panel::SHADED_KEY, "view.shading", "Shading: Lit"},
             {viewport_panel::GRID_KEY, "view.grid", "Grid"},
@@ -3904,7 +3944,6 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             {viewport_panel::ICONS_KEY, "view.icons", "Icons"},
             {viewport_panel::GIZMOS_KEY, "view.gizmos", "Gizmos"},
             {viewport_panel::INFO_KEY, "view.info", "Info"},
-            {viewport_panel::FOCUS_KEY, "view.focus", "Focus (F)"},
         }};
         const kit::rect strip = recorded(viewport_panel::STRIP_KEY).bounds;
         // An icon's mesh at a size (the strip's, metric ICON, unless said), drawn alone into a draw list of its own (in
@@ -4017,10 +4056,11 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         check_on(viewport_panel::ICONS_KEY, false);
         check_on(viewport_panel::GIZMOS_KEY, false);
         check_on(viewport_panel::INFO_KEY, true);
-        // 2D on: 2D lit; Orthographic on and disabled (always on in 2D), so no accent while disabled.
+        // 2D names the current mode. Only the locked projection reflects its on state.
         (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
         draw_pinned(editor, panel, scope);
-        check_on(viewport_panel::TWO_D_KEY, true);
+        check_on(viewport_panel::TWO_D_KEY, false);
+        CHECK_FALSE(has_recorded("##fly.speed"));
         CHECK(recorded(viewport_panel::ORTHOGRAPHIC_KEY).has(kit::item_state_flags::DISABLED));
         CHECK(recorded(viewport_panel::ORTHOGRAPHIC_KEY).fill != accent.fill);
     }
@@ -4155,7 +4195,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         }
         CHECK(recorded(viewport_panel::SHADED_KEY).bounds.max.x < recorded(viewport_panel::GRID_KEY).bounds.min.x);
         CHECK(
-          recorded(viewport_panel::FOCUS_KEY).bounds.max.x ==
+          recorded(viewport_panel::INFO_KEY).bounds.max.x ==
           doctest::Approx(recorded(viewport_panel::STRIP_KEY).bounds.max.x - 8.0f)
         );
 
@@ -4227,7 +4267,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         click(editor, panel, scope, viewport_panel::TWO_D_KEY);
         CHECK(editor.context().current_view_mode() == editor_context::view_mode::TWO_D);
         CHECK(editor.context().camera().is_orthographic());
-        CHECK(recorded(viewport_panel::TWO_D_KEY).fill == kit::colour_token::ACCENT_SOFT);
+        CHECK(recorded(viewport_panel::TWO_D_KEY).fill == kit::colour_token::CLEAR);
         // The 2D view is always orthographic: the toggle shows it, disabled, and its press does nothing.
         CHECK(recorded(viewport_panel::ORTHOGRAPHIC_KEY).has(kit::item_state_flags::DISABLED));
         click(editor, panel, scope, viewport_panel::ORTHOGRAPHIC_KEY);
@@ -4255,12 +4295,17 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             {"target", core::json::array({40.0f, 30.0f, 0.0f})},
           })
         );
-        click(editor, panel, scope, viewport_panel::FOCUS_KEY);
+        scope.set_mouse(picture_of(panel).centre(), false);
+        draw_pinned(editor, panel, scope);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_F, true);
+        draw_pinned(editor, panel, scope);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_F, false);
+        draw_pinned(editor, panel, scope);
         CHECK(glm::length(editor.context().camera().target()) < 1.0f);
         CHECK(logs.count(core::log_level::WARN) == 0);
     }
 
-    TEST_CASE("viewport_panel - without a scene Focus is disabled and sends nothing, and the picture says why") {
+    TEST_CASE("viewport_panel - without a scene F sends nothing and the picture says why") {
         editor_test::headless_editor_options options = {};
         options.withScene = false;
         editor_test::headless_editor editor(options);
@@ -4270,13 +4315,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         const testing::log_capture logs;
         draw_pinned(editor, panel, scope);
         draw_pinned(editor, panel, scope);
-        // editor UX round 2, item 7: Focus is an icon button.
-        CHECK(recorded(viewport_panel::FOCUS_KEY).kind == kit::widget_kind::ICON_BUTTON);
-        CHECK(recorded(viewport_panel::FOCUS_KEY).has(kit::item_state_flags::DISABLED));
+        CHECK_FALSE(has_recorded("focus"));
         const math::vec3 camera = editor.context().camera().position();
-        click(editor, panel, scope, viewport_panel::FOCUS_KEY);
-        CHECK(editor.context().camera().position() == camera);
-        // F over the picture does nothing either (view.focus needs a scene: it would be refused with a WARN).
         scope.set_mouse(panel.rect_min() + panel.rect_size() * 0.5f, false);
         draw_pinned(editor, panel, scope);
         ImGui::GetIO().AddKeyEvent(ImGuiKey_F, true);
@@ -7964,7 +8004,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
 
 #endif
 
-    TEST_CASE("viewport_panel - the 2D button says 2D or 3D, as large as the icon buttons, and is lit in 2D") {
+    TEST_CASE("viewport_panel - the 2D button names the mode at icon size and stays unlit") {
         editor_test::headless_editor editor = {};
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
@@ -7982,7 +8022,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             CHECK(recorded_text(viewport_panel::TWO_D_KEY) == (twoD ? "2D" : "3D"));
             CHECK(button.bounds.width() == 24.0f);
             CHECK(button.bounds.height() == 24.0f);
-            CHECK(button.fill == (twoD ? kit::colour_token::ACCENT_SOFT : kit::colour_token::CLEAR));
+            CHECK(button.fill == kit::colour_token::CLEAR);
+            CHECK(has_recorded("##fly.speed") == !twoD);
             // The text is drawn, inside the button.
             const kit::rect drawn = bounds_in(panel, token(button.text), button.bounds);
             CHECK(vertices_in(panel, token(button.text), button.bounds) > 0);

@@ -17,6 +17,7 @@
 #include "conjure/editor/editor_camera.h"
 #include "conjure/editor/kit/containers.h"
 #include "conjure/editor/kit/controls.h"
+#include "conjure/editor/kit/fields.h"
 #include "conjure/editor/kit/icons.h"
 #include "conjure/editor/kit/input.h"
 #include "conjure/editor/kit/kit_context.h"
@@ -80,6 +81,7 @@ namespace conjure::editor::ui {
           platform::key::D, platform::key::A, platform::key::E, platform::key::Q, platform::key::W, platform::key::S,
         };
         std::filesystem::path project = {};
+        u64 projectVersion = 0;
         f32 speed = editor_camera::DEFAULT_SPEED;
         f32 chipSeconds = 0.0f;
         bool changed = false;
@@ -99,6 +101,8 @@ namespace conjure::editor::ui {
 
         void load(editor_context &context) {
             project = context.project() == nullptr ? std::filesystem::path() : context.project()->root_directory();
+            ++projectVersion;
+            changed = false;
             speed = editor_camera::DEFAULT_SPEED;
             chipSeconds = 0.0f;
             if (project.empty()) {
@@ -1421,11 +1425,10 @@ namespace conjure::editor::ui {
         };
         const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
         {
-            // The view it is in, as text on a button of the icon buttons' size; lit in 2D.
+            // Like transform space, this names the current mode. Neither mode is a pressed state.
             const kit::toggle_props view = {
               .label = twoD ? "2D" : "3D",
               .size = kit::icon_button_size::SMALL,
-              .on = twoD,
               .showLabel = true,
             };
             const kit::kit_context &kit = kit::require_kit();
@@ -1449,6 +1452,26 @@ namespace conjure::editor::ui {
             }
         }
         draw_shading_menu(context);
+        if (!twoD) {
+            auto &navigation = *mNavigation;
+            // A field that was active as the previous project closed cannot commit into the new project.
+            const kit::id_scope project(navigation.projectVersion);
+            const kit::token_set &tokens = kit::require_kit().tokens();
+            kit::label({.text = "Speed", .colour = kit::colour_token::MUTED});
+            const kit::number_field_props props = {
+              .speed = 0.05,
+              .minimum = static_cast<f64>(editor_camera::MIN_SPEED),
+              .maximum = static_cast<f64>(editor_camera::MAX_SPEED),
+              .width = std::round(62.0f * tokens.scale),
+              .unit = "m/s",
+            };
+            const auto edit = kit::number_field(SPEED_KEY, navigation.speed, props);
+            if (edit.committed) {
+                navigation.changed = true;
+                navigation.save(context);
+            }
+            (void) kit::tooltip("Fly speed in metres per second. Scroll while flying to change it.");
+        }
         (void) options.spacer();
 
         // The flags are the editor context's own, as view.debug_draw reports them.
@@ -1471,19 +1494,6 @@ namespace conjure::editor::ui {
         // The stats card and the cursor chip (editor UX round 2, item 8), off by default.
         if (strip_toggle(INFO_KEY, "view.info", "Info", flags.info)) {
             flags.info = !flags.info;
-        }
-        options.separator();
-        {
-            const kit::disabled_scope noScene(!context.has_scene());
-            kit::icon_button_props focus = {};
-            focus.icon = "view.focus";
-            focus.label = "Focus (F)";
-            focus.size = kit::icon_button_size::SMALL;
-            focus.iconSize = kit::metric::ICON;
-            if (kit::icon_button(FOCUS_KEY, focus)) {
-                support::fire_command(context, "view.focus", core::json::document::object());
-            }
-            (void) kit::tooltip("Focus (F)");
         }
     }
 

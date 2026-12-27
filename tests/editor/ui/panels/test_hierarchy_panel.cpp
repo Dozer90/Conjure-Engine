@@ -28,6 +28,7 @@
 #include "conjure/editor/kit/record.h"
 #include "conjure/editor/kit/views.h"
 #include "conjure/editor/kit/widget.h"
+#include "conjure/editor/play_controller.h"
 #include "conjure/editor/selection_set.h"
 #include "conjure/editor/theme.h"
 #include "conjure/editor/theme_library.h"
@@ -435,6 +436,15 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         const u32 before = editor.context().world().entity_count();
         ImGui::ActivateItemByID(addId);
         frames(editor, panel, scope, 2);
+        CHECK(editor.context().world().entity_count() == before);
+        std::vector<std::string> choices = {};
+        for (const auto &row : record().items()) {
+            if (row.kind == kit::widget_kind::MENU_ITEM || row.kind == kit::widget_kind::MENU) {
+                choices.emplace_back(record().text_of(row));
+            }
+        }
+        CHECK(choices == std::vector<std::string>{"Empty", "Shape", "Light", "Camera", "Sprite", "Sound"});
+        choose(editor, panel, scope, "empty");
         CHECK(editor.context().world().entity_count() == before + 1);
         const auto children = editor.scene().tree().children_of(entity_of(editor, parent));
         REQUIRE(children.size() == 1);
@@ -446,9 +456,35 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         const usize roots = editor.scene().roots().size();
         ImGui::ActivateItemByID(addId);
         frames(editor, panel, scope, 2);
+        choose(editor, panel, scope, "empty");
         CHECK(editor.context().world().entity_count() == before + 2);
         CHECK(editor.scene().roots().size() == roots + 1);
         CHECK(editor.context().selection().contains(editor.scene().roots().back().entity));
+    }
+
+    TEST_CASE("regression - #489 the Create popup ends with the scene or Play state it opened in") {
+        editor_test::headless_editor editor = {};
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        choose(editor, panel, scope, hierarchy_panel::ADD_KEY);
+        REQUIRE(record().find("empty") != nullptr);
+        const auto stale = record().find("empty")->id;
+        SUBCASE("Play starts") {
+            (void) editor.ok("play.start");
+        }
+        SUBCASE("the scene changes") {
+            (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        }
+        const u32 before = editor.context().world().entity_count();
+        ImGui::ActivateItemByID(stale);
+        frames(editor, panel, scope, 2);
+        CHECK(record().find("empty") == nullptr);
+        CHECK(editor.context().world().entity_count() == before);
+        if (!editor.context().play().is_editing()) {
+            (void) editor.ok("play.stop");
+        }
     }
 
     TEST_CASE("regression - #282 Hierarchy Add selects a new root when the parent disappears during Play") {
@@ -478,6 +514,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         }
         SUBCASE("a live primary still gets a child") {
             choose(editor, panel, scope, hierarchy_panel::ADD_KEY);
+            choose(editor, panel, scope, "empty");
             CHECK(editor.scene().tree().children_of(entity_of(editor, parent)).size() == 1);
             CHECK(editor.scene().roots().size() == 2);
             (void) editor.ok("play.stop");
@@ -486,6 +523,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         }
         const testing::log_capture logs;
         choose(editor, panel, scope, hierarchy_panel::ADD_KEY);
+        choose(editor, panel, scope, "empty");
         CHECK_FALSE(logs.contains(core::log_level::WARN, "ui: entity.create failed"));
         REQUIRE(editor.scene().roots().size() == 2);
         REQUIRE(selection.size() == 1);
@@ -593,6 +631,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         const u32 warnings = editor.log().count(core::log_level::WARN);
         ImGui::ActivateItemByID(add->id);
         frames(editor, panel, scope, 2);
+        CHECK(record().find("empty") == nullptr);
         CHECK(editor.context().world().entity_count() == before);
         // Nothing was sent: an entity.create without a scene would be refused with a WARN.
         CHECK(editor.log().count(core::log_level::WARN) == warnings);
@@ -1627,6 +1666,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         bool keep = false;
         SUBCASE("Add a child") {
             choose(editor, panel, scope, hierarchy_panel::ADD_KEY);
+            choose(editor, panel, scope, "empty");
         }
         SUBCASE("Add a root when there are no matches") {
             click(editor, panel, scope, row_point(sceneName));
@@ -1634,6 +1674,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
             cache.set_filter("Absent");
             frames(editor, panel, scope, 2);
             choose(editor, panel, scope, hierarchy_panel::ADD_KEY);
+            choose(editor, panel, scope, "empty");
         }
         SUBCASE("Create empty") {
             right_click(editor, panel, scope, row_point(sceneName));

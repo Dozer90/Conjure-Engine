@@ -3,6 +3,7 @@
 #include "editor/kit/view_frame.h"
 #include "editor/kit/widget_look.h"
 
+#include "conjure/editor/kit/controls.h"
 #include "conjure/editor/kit/fields.h"
 #include "conjure/editor/kit/icons.h"
 #include "conjure/editor/kit/input.h"
@@ -299,7 +300,21 @@ namespace conjure::editor::kit {
         kit_context &kit = *mFrame->kit;
         const token_set &tokens = kit.tokens();
         const rect bounds = detail::next_row(*mFrame);
-        const tree_row_parts parts = arrange_tree_row(row, bounds, kit.metrics(), tokens);
+        tree_row_parts parts = arrange_tree_row(row, bounds, kit.metrics(), tokens);
+        const type_role role = row.heading ? type_role::HEADING : type_role::BODY;
+        rect status = {};
+        if (!row.nameDotKey.empty()) {
+            const f32 diameter = tokens.px(metric::STATUS_DOT);
+            const f32 gap = tokens.px(metric::GAP_ROW);
+            // Keep the dot visible when the name is ellipsised. Short names keep it beside the last letter.
+            if (parts.name.width() >= diameter + gap) {
+                parts.name.max.x -= diameter + gap;
+                const f32 width = kit.metrics().measure(role, row.name).x;
+                const f32 left = parts.name.min.x + std::min(parts.name.width(), width);
+                const f32 top = centre_in(bounds.min.y, bounds.height(), diameter);
+                status = rect::at(math::vec2(left + gap, top), math::vec2(diameter));
+            }
+        }
         // A keyed tree's row is its key wherever it is drawn, so its id, its field and a drag of it follow it when rows
         // above it come or go; an index tree's row is its index.
         const u64 identity = mProps.keyed ? row.key : static_cast<u64>(index);
@@ -388,7 +403,8 @@ namespace conjure::editor::kit {
         if (!row.hint.empty() && !renaming && item.hovered()) {
             const ImVec2 pointer = ImGui::GetIO().MousePos;
             const rect trailing = trailing_of(parts, bounds);
-            if (trailing.contains(math::vec2(pointer.x, pointer.y)) && detail::tooltip_due(ImGuiHoveredFlags_None)) {
+            const math::vec2 at(pointer.x, pointer.y);
+            if ((trailing.contains(at) || status.contains(at)) && detail::tooltip_due(ImGuiHoveredFlags_None)) {
                 show_tooltip(row.hint);
             }
         }
@@ -401,7 +417,6 @@ namespace conjure::editor::kit {
             shown = shown & ~(item_state_flags::HOVERED | item_state_flags::HELD);
         }
         const detail::row_look look = detail::look_of_row(row.selected, shown, item.disabled());
-        const type_role role = row.heading ? type_role::HEADING : type_role::BODY;
         colour_token nameColour = colour_token::BODY_TEXT;
         if (row.heading) {
             nameColour = colour_token::STRONG;
@@ -446,6 +461,13 @@ namespace conjure::editor::kit {
             }
             if (!renaming) {
                 paint.text_in(role, parts.name, name, row.name);
+                if (!status.empty()) {
+                    const widget_options marker = {
+                      .kind = widget_kind::DOT, .interactive = false, .hoverable = false, .focusable = false,
+                    };
+                    widget_scope dotItem(row.nameDotKey, status, marker);
+                    draw(dotItem, dot_props{.colour = colour_token::PLAY, .diameter = metric::STATUS_DOT});
+                }
                 const colour_token badge = look.ink(colours_of(row.badgeTone).text);
                 if (!row.badgeIcon.empty()) {
                     paint.icon(row.badgeIcon, parts.badgeIcon.min, parts.badgeIcon.width(), badge);

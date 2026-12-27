@@ -256,81 +256,6 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// The scene's name as the title area shows it: its file name without folders or the assets:// scheme, the
-        /// scene's own name while it has no file, "Untitled" while that is empty too.
-        /// </summary>
-        [[nodiscard]] std::string_view scene_title(editor_context &context) {
-            const std::string_view path = without_assets_scheme(context.scene_path());
-            if (!path.empty()) {
-                const usize slash = path.find_last_of('/');
-                return slash == std::string_view::npos ? path : path.substr(slash + 1);
-            }
-            const std::string_view name = context.scene().name();
-            return name.empty() ? std::string_view("Untitled") : name;
-        }
-
-        /// <summary>
-        /// One passive text of the title area under its key, vertically centred on the menu bar's band at 'x'; returns
-        /// the x after it.
-        /// </summary>
-        f32 title_text(std::string_view key, std::string_view text, kit::colour_token colour, f32 x, f32 top) {
-            const kit::kit_context &kit = kit::require_kit();
-            const kit::label_props props = {.text = text, .role = kit::type_role::CONTROL, .colour = colour};
-            const math::vec2 size = kit::measure(props, kit.metrics(), kit.tokens());
-            const f32 y = kit::centre_in(top, kit.tokens().px(kit::metric::MENU_BAR), size.y);
-            const kit::widget_options options = {
-              .kind = kit::widget_kind::LABEL, .interactive = false, .focusable = false,
-            };
-            kit::widget_scope scope(key, kit::rect::at(math::vec2(x, y), size), options);
-            kit::draw(scope, props);
-            return x + size.x;
-        }
-
-        /// <summary>
-        /// The menu bar's title area after the menus, as the board's title row (04_editor.md 3.14): the project's name
-        /// (muted), "/" (faint) and the scene's file name (strong), GAP_HEADER apart, then, only while the open scene
-        /// has unsaved changes, a 7 px play-tone dot GAP_ROW after the name, with the tooltip "Unsaved changes" and no
-        /// text beside it (editor UX round 2, the owner's 2026-12-09 decision: the status bar's scene text is gone).
-        /// Nothing without a project; the project's name alone without a scene.
-        /// </summary>
-        void draw_title_area(editor_context &context) {
-            const engine::project *project = context.project();
-            if (project == nullptr) {
-                return;
-            }
-            const kit::kit_context &kit = kit::require_kit();
-            const kit::token_set &tokens = kit.tokens();
-            // The menus' cursor: the bar's top, after the last title and its gap.
-            const math::vec2 cursor = kit::layout_cursor();
-            const f32 top = cursor.y;
-            const f32 gap = tokens.px(kit::metric::GAP_HEADER);
-            f32 x = cursor.x + tokens.px(kit::metric::GAP_TOOLBAR);
-            const std::string_view name = project->description().name;
-            x = title_text(editor_workspace::TITLE_PROJECT_KEY, name, kit::colour_token::MUTED, x, top) + gap;
-            if (!context.has_scene()) {
-                return;
-            }
-            x = title_text(editor_workspace::TITLE_DIVIDER_KEY, "/", kit::colour_token::FAINT, x, top) + gap;
-            x = title_text(editor_workspace::TITLE_SCENE_KEY, scene_title(context), kit::colour_token::STRONG, x, top);
-            if (!context.scene_dirty()) {
-                return;
-            }
-            const kit::dot_props dot = {.colour = kit::colour_token::PLAY, .diameter = kit::metric::STATUS_DOT};
-            const math::vec2 size = kit::measure(dot, kit.metrics(), tokens);
-            const f32 y = kit::centre_in(top, tokens.px(kit::metric::MENU_BAR), size.y);
-            const kit::rect bounds = kit::rect::at(math::vec2(x + tokens.px(kit::metric::GAP_ROW), y), size);
-            {
-                // Passive but hovered, so its tooltip names what it marks.
-                const kit::widget_options options = {
-                  .kind = kit::widget_kind::DOT, .interactive = false, .focusable = false,
-                };
-                kit::widget_scope scope(editor_workspace::TITLE_UNSAVED_KEY, bounds, options);
-                kit::draw(scope, dot);
-            }
-            (void) kit::tooltip(editor_workspace::TITLE_UNSAVED_TIP);
-        }
-
-        /// <summary>
         /// Destroys every selected entity in one undoable step (entity.destroy_many from the UI client).
         /// </summary>
         void destroy_selection(editor_context &context) {
@@ -1063,7 +988,6 @@ namespace conjure::editor::ui {
         draw_play_menu(context);
         draw_window_menu(context);
         draw_help_menu(context);
-        draw_title_area(context);
     }
 
     void editor_workspace::draw_file_menu(editor_context &context) {

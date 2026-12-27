@@ -178,14 +178,7 @@ namespace conjure::editor::ui {
 
     void hierarchy_panel::draw_contents(editor_context &context, kit::panel_shell &shell) {
         mRowsDrawn = 0;
-        {
-            // The header's action (docs/design/04b_editor_widget_kit.md 3.16.3, the mockup's Hierarchy header): a new
-            // entity under the primary selection, or at the root. Disabled while there is no scene to add to.
-            const kit::disabled_scope noScene(!context.has_scene());
-            if (shell.header_action(ADD_KEY, "action.add", "Add an entity") && context.has_scene()) {
-                add_entity(context);
-            }
-        }
+        draw_add_menu(context, shell);
         if (!context.has_scene()) {
             empty_tree_drop(context);
             (void) kit::empty_state(NO_SCENE_KEY, {.icon = "entity.scene", .text = "No scene open"});
@@ -306,14 +299,42 @@ namespace conjure::editor::ui {
     /*===========================================================================*/
     // Drawing
 
-    void hierarchy_panel::add_entity(editor_context &context) {
-        // A script can destroy the primary without changing the editor selection. Rebuilding first would promote
-        // some other selected entity to parent. Only the original primary can be the parent.
-        scene::scene &scene = context.scene();
-        const core::uuid primary = context.selection().primary();
-        const ecs::entity parent = scene.find_guid(primary);
-        const bool hasParent = !parent.is_null() && scene.contains(parent);
-        if (entity_menu::create(context, hasParent ? primary : core::uuid{})) {
+    void hierarchy_panel::draw_add_menu(editor_context &context, kit::panel_shell &shell) {
+        {
+            const kit::disabled_scope noScene(!context.has_scene());
+            if (shell.header_action(ADD_KEY, "action.add", "Add an entity") && context.has_scene()) {
+                mAddMoment = context.moment();
+                mAddParent = context.selection().primary();
+                kit::open_popup(ADD_MENU_KEY);
+            }
+        }
+        if (!kit::is_popup_open(ADD_MENU_KEY)) {
+            return;
+        }
+        kit::popup_menu_props props = {.openerWidth = false};
+        if (shell.chrome()) {
+            for (const auto &action : chrome().header_actions()) {
+                if (action.key == ADD_KEY) {
+                    props.anchor = action.bounds;
+                    break;
+                }
+            }
+        }
+        const kit::popup_menu menu(ADD_MENU_KEY, props);
+        if (!menu.open()) {
+            return;
+        }
+        if (!context.has_scene() || context.moment() != mAddMoment) {
+            kit::close_current_popup();
+            return;
+        }
+
+        // During Play a script may destroy the original primary. A surviving selection must not take its place.
+        const auto &scene = context.scene();
+        const auto entity = scene.find_guid(mAddParent);
+        const auto parent = !entity.is_null() && scene.contains(entity) ? mAddParent : core::uuid{};
+        if ((kit::menu_item("empty", {.label = "Empty"}) && entity_menu::create(context, parent)) ||
+            entity_menu::draw_kinds(context, parent)) {
             reveal_created(context);
         }
     }
@@ -496,6 +517,10 @@ namespace conjure::editor::ui {
                     row.hasChildren = !scene.roots().empty();
                     row.expanded = mSceneExpanded;
                     row.heading = true;
+                    if (context.scene_dirty()) {
+                        row.nameDotKey = UNSAVED_KEY;
+                        row.hint = UNSAVED_TIP;
+                    }
                     row.draggable = false;
                     tree.row(index, row);
                     continue;
