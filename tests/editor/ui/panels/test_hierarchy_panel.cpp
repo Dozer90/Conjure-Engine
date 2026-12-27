@@ -1319,6 +1319,30 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         CHECK(selection.size() == 5);
     }
 
+    TEST_CASE("hierarchy_panel - only the scene row opens scene settings and a new scene leaves them") {
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Picked");
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const auto &selection = editor.context().selection();
+        click(editor, panel, scope, row_point("test"));
+        REQUIRE(selection.scene_selected());
+        CHECK(selection.empty());
+        const auto *tree = tree_window();
+        click(editor, panel, scope, math::vec2(150.0f, tree->Pos.y + tree->Size.y - 20.0f));
+        CHECK_FALSE(selection.scene_selected());
+        click(editor, panel, scope, row_point("test"));
+        click(editor, panel, scope, row_point("Picked"));
+        CHECK_FALSE(selection.scene_selected());
+        CHECK(selection.size() == 1);
+        click(editor, panel, scope, row_point("test"));
+        REQUIRE(selection.scene_selected());
+        (void) editor.ok("scene.new", core::json::object({{"name", "Another"}, {"discard", true}}));
+        CHECK_FALSE(selection.scene_selected());
+    }
+
     TEST_CASE("hierarchy_panel - a click below the rows or on the scene's row clears the selection") {
         editor_test::headless_editor editor = {};
         const std::string guid = editor.create_entity("Picked");

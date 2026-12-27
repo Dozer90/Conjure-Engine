@@ -179,6 +179,18 @@ namespace conjure::editor::ui {
         (void) mCache.refresh_if_dirty(context.scene(), context.selection(), &context.play());
     }
 
+    std::string_view hierarchy_panel::scene_title(const editor_context &context) {
+        if (context.scene_path().empty()) {
+            return context.scene().name().empty() ? UNTITLED : context.scene().name();
+        }
+        std::string_view title = core::vfs::path_utils::filename(context.scene_path());
+        constexpr std::string_view SUFFIX = ".scene.json";
+        if (core::str::iends_with(title, SUFFIX)) {
+            title.remove_suffix(SUFFIX.size());
+        }
+        return title;
+    }
+
     void hierarchy_panel::draw_contents(editor_context &context, kit::panel_shell &shell) {
         mRowsDrawn = 0;
         draw_add_menu(context, shell);
@@ -521,14 +533,7 @@ namespace conjure::editor::ui {
                 mSceneHint += path;
             }
         }
-        std::string_view sceneName = scene.name().empty() ? UNTITLED : scene.name();
-        if (!mScenePath.empty()) {
-            sceneName = core::vfs::path_utils::filename(mScenePath);
-            constexpr std::string_view SUFFIX = ".scene.json";
-            if (core::str::iends_with(sceneName, SUFFIX)) {
-                sceneName.remove_suffix(SUFFIX.size());
-            }
-        }
+        const std::string_view sceneName = scene_title(context);
         const icon_components iconIds = icon_components_of(context);
         const bool playing = !context.play().is_editing();
 
@@ -549,6 +554,7 @@ namespace conjure::editor::ui {
                     row.name = sceneName;
                     row.icon = "entity.scene";
                     row.key = SCENE_ROW_KEY;
+                    row.selected = context.selection().scene_selected();
                     row.drops = kit::tree_drop_flags::INSIDE;
                     row.hasChildren = !scene.roots().empty();
                     row.expanded = mSceneExpanded;
@@ -646,9 +652,12 @@ namespace conjure::editor::ui {
 
     void hierarchy_panel::apply_select(editor_context &context, usize row, kit::select_mode mode) {
         if (mode == kit::select_mode::CLEAR || row == 0) {
-            // Below the rows, or the scene's own row, which is no entity: nothing is selected. A toggle or a range
-            // that names the scene's row changes nothing.
-            if (mode == kit::select_mode::CLEAR || mode == kit::select_mode::REPLACE) {
+            // Below the rows clears both targets. Only a plain click on the scene opens its Inspector.
+            if (mode == kit::select_mode::REPLACE) {
+                context.selection().select_scene();
+                mInspectScene = true;
+                mSelectedHere = true;
+            } else if (mode == kit::select_mode::CLEAR) {
                 context.selection().clear();
                 mSelectedHere = true;
             }

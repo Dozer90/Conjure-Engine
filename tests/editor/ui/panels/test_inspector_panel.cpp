@@ -21,12 +21,14 @@
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_meta.h"
+#include "conjure/assets/asset_pack.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/json.h"
 #include "conjure/core/reflect/reflect.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/uuid.h"
+#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/ecs/component.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/editor/kit/kit.h"
@@ -818,6 +820,146 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK_FALSE(panel.reveal().pending());
         CHECK(panel.reveal().highlighted() == 0);
     }
+
+    TEST_CASE("inspector_panel - scene gravity commits one drag and resets to the project on request") {
+        editor_test::headless_editor editor = {};
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        editor.context().selection().select_scene();
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto count = editor.context().undo().size();
+        constexpr std::string_view key = "conjure.physics.gravity";
+        REQUIRE_FALSE(editor.scene().settings().root().contains(key));
+        const auto &field = number_in("scene.physics", "/gravity", 1);
+        drag_number(editor, panel, scope, field);
+        const auto changed = editor.scene().settings().root()[key][1].as_f32();
+        REQUIRE(editor.scene().settings().root()[key].is_array());
+        CHECK(changed != -9.81f);
+        CHECK(editor.context().undo().size() == count + 1);
+        CHECK(editor.scene().roots().empty());
+        const auto &row = CONJURE_REQUIRE_NOT_NULL(row_in("scene.physics", "/gravity"));
+        right_click(editor, panel, scope, {row.bounds.min.x + 38.0f, row.bounds.centre().y});
+        click_menu_item(editor, panel, scope, "Use Project Default");
+        CHECK_FALSE(editor.scene().settings().root().contains(key));
+        CHECK(editor.context().undo().size() == count + 2);
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().settings().root()[key][1].as_f32() == changed);
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(editor.scene().settings().root().contains(key));
+        editor.context().selection().clear();
+        draw(editor, panel, scope);
+        CHECK(section_of("scene.physics") == nullptr);
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("inspector_panel - the first scene sky gesture creates one Environment and edits only the active one") {
+        editor_test::headless_editor editor = {};
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        editor.context().selection().select_scene();
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        REQUIRE(editor.scene().roots().empty());
+        const auto count = editor.context().undo().size();
+        drag_number(editor, panel, scope, number_in("scene.sky", "/brightness", 0));
+        REQUIRE(editor.scene().roots().size() == 1);
+        const auto entity = editor.scene().roots().front().entity;
+        CHECK(editor.scene().name_of(entity).view() == "Environment");
+        const auto id = editor.scene().guid_of(entity).value().to_string();
+        const auto brightness = value_of(editor, id, "environment.intensity").root().as_f32();
+        CHECK(brightness > 1.0f);
+        CHECK(editor.context().undo().size() == count + 1);
+        (void) editor.ok("history.undo");
+        REQUIRE(editor.scene().roots().empty());
+        (void) editor.ok("history.redo");
+        CHECK(value_of(editor, id, "environment.intensity").root().as_f32() == brightness);
+
+        (void) editor.ok("component.set_enabled", core::json::object({
+          {"entity", id}, {"type", "environment"}, {"enabled", false},
+        }));
+        const auto active = editor.create_entity("Active");
+        const auto other = editor.create_entity("Other");
+        for (const auto &guid : {active, other}) {
+            (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "environment"}}));
+        }
+        editor.context().selection().select_scene();
+        draw(editor, panel, scope);
+        type_into(editor, panel, scope, number_in("scene.sky", "/rotation", 0).id, "90");
+        CHECK(value_of(editor, active, "environment.rotationRadians").root().as_f32() == doctest::Approx(1.5707963f));
+        CHECK(value_of(editor, id, "environment.rotationRadians").root().as_f32() == 0.0f);
+        CHECK(value_of(editor, other, "environment.rotationRadians").root().as_f32() == 0.0f);
+        type_into(editor, panel, scope, number_in("scene.sky", "/brightness", 0).id, "-1");
+        CHECK(value_of(editor, active, "environment.intensity").root().as_f32() >= 0.0f);
+    }
+
+    TEST_CASE("inspector_panel - a sky picture can be picked and cleared or abandoned without a stale edit") {
+        editor_test::headless_editor editor = {};
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        editor.context().selection().select_scene();
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto &row = CONJURE_REQUIRE_NOT_NULL(row_in("scene.sky", "/environment"));
+        const auto &slot = CONJURE_REQUIRE_NOT_NULL(inside(kit::widget_kind::ASSET_SLOT, row.bounds));
+        CHECK(slot.bounds.height() >= 44.0f);
+        CHECK(record().find("slot_clear") == nullptr);
+        const auto count = editor.context().undo().size();
+        activate(editor, panel, scope, CONJURE_REQUIRE_NOT_NULL(record().find("slot_pick")).id);
+        kit_test::type_text("day.hdr");
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        REQUIRE(record().count(kit::widget_kind::GRID_TILE) == 1);
+        u32 tile = 0;
+        for (const auto &item : record().items()) {
+            if (item.kind == kit::widget_kind::GRID_TILE) {
+                tile = item.id;
+            }
+        }
+        REQUIRE(tile != 0);
+        SUBCASE("blank selection") {
+            editor.context().selection().clear();
+            activate(editor, panel, scope, tile);
+            CHECK(editor.context().undo().size() == count);
+            CHECK(editor.scene().roots().empty());
+        }
+        SUBCASE("set and clear") {
+            activate(editor, panel, scope, tile);
+            REQUIRE(editor.scene().roots().size() == 1);
+            const auto id = editor.scene().guid_of(editor.scene().roots().front().entity).value().to_string();
+            const auto sky = value_of(editor, id, "environment.environment");
+            REQUIRE_FALSE(sky.root().as_string().empty());
+            activate(editor, panel, scope, CONJURE_REQUIRE_NOT_NULL(record().find("slot_clear")).id);
+            CHECK(editor.scene().roots().size() == 1);
+            CHECK(value_of(editor, id, "environment.environment") != sky);
+            CHECK(editor.context().undo().size() == count + 2);
+            (void) editor.ok("history.undo");
+            CHECK(value_of(editor, id, "environment.environment") == sky);
+            (void) editor.ok("history.undo");
+            CHECK(editor.scene().roots().empty());
+            (void) editor.ok("history.redo");
+            CHECK(value_of(editor, id, "environment.environment") == sky);
+
+            // An engine sky is cooked only if the saved scene really depends on it.
+            (void) editor.ok("scene.save");
+            testing::temp_directory output = {};
+            const auto game = output.path() / "game";
+            (void) editor.ok("project.export", core::json::object({
+              {"directory", game.generic_string()}, {"copyRuntime", false}, {"publishManaged", false},
+            }));
+            core::vfs::native_file_system files(game / "cooked", true);
+            assets::pack_reader pack = {};
+            CONJURE_REQUIRE_OK(pack.open(files, "content.cpak"));
+            CHECK(pack.find_by_name("engine://skies/day.hdr") != nullptr);
+        }
+    }
+#endif
 
     TEST_CASE("inspector_panel - draws every component of the selected entity and nothing without a selection") {
         editor_test::headless_editor editor = {};

@@ -8,6 +8,7 @@ namespace conjure::editor {
     selection_set::~selection_set() = default;
 
     void selection_set::set(std::span<const core::uuid> guids) {
+        mSceneSelected = false;
         std::vector<core::uuid> next = {};
         next.reserve(guids.size());
         core::uuid lastNamed = core::uuid::null();
@@ -44,6 +45,7 @@ namespace conjure::editor {
             changed = true;
         }
         if (!lastNamed.is_null() && lastNamed != mPrimary) {
+            mSceneSelected = false;
             mPrimary = lastNamed;
             changed = true;
         }
@@ -70,7 +72,13 @@ namespace conjure::editor {
         }
     }
 
+    void selection_set::select_scene() {
+        clear();
+        mSceneSelected = true;
+    }
+
     void selection_set::clear() {
+        mSceneSelected = false;
         if (mGuids.empty()) {
             return;
         }

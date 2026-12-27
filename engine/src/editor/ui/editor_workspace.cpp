@@ -350,7 +350,13 @@ namespace conjure::editor::ui {
         for (usize index = 0; index < mInstances.size(); ++index) {
             draw_panel(context, mInstances[index]);
         }
-        // Opening Assets can append a panel, so take the name click after drawing all current panels.
+        // Opening the Inspector or Assets can append a panel. Handle the requests after drawing all current panels.
+        if (auto *tree = dynamic_cast<hierarchy_panel *>(find_panel("hierarchy")); tree && tree->mInspectScene) {
+            tree->mInspectScene = false;
+            if (context.has_scene() && context.selection().scene_selected()) {
+                (void) show_panel("inspector");
+            }
+        }
         const auto file = mAssetPicker->end();
         if (!file.is_null() && show_panel(asset_browser_panel::REGISTRY_NAME)) {
             auto *browser = dynamic_cast<asset_browser_panel *>(find_panel(asset_browser_panel::REGISTRY_NAME));

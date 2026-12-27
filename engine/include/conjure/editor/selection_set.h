@@ -24,6 +24,7 @@ namespace conjure::editor {
             core::uuid mPrimary = core::uuid::null();       // the guid named last by set() / add()
             core::bit_vector mByEntity = {};
             core::event<> mOnChanged = {};
+            bool mSceneSelected = false;
             mutable std::atomic<u64> mLookups = 0;          // contains() calls, for the per-frame budget tests
 
         public:
@@ -57,6 +58,18 @@ namespace conjure::editor {
             /// Empties the selection; emits on_changed when it was not empty.
             /// </summary>
             void clear();
+
+            /// <summary>
+            /// Targets the scene for inspection. This clears the entity selection and keeps it empty.
+            /// </summary>
+            void select_scene();
+
+            /// <summary>
+            /// True after an explicit scene selection until clear, set, or an entity is selected.
+            /// </summary>
+            [[nodiscard]] bool scene_selected() const noexcept {
+                return mSceneSelected;
+            }
 
             /// <summary>
             /// Rebuilds the entity bit set from the live scene (after structural changes or a restore) and

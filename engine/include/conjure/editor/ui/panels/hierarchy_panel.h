@@ -50,6 +50,7 @@ namespace conjure::editor::ui {
 
     class CONJURE_API hierarchy_panel final : public editor_panel {
         friend class editor_workspace;
+        friend class inspector_panel;
 
         public:
             /// <summary>
@@ -121,6 +122,8 @@ namespace conjure::editor::ui {
             bool mRenameStart = false;                  // the rename begins this frame: its field takes the keyboard
             bool mRenameRowKnown = false;
             bool mSelectedHere = false;                 // the tree changed the selection since the last update
+            bool mInspectScene = false;
+            [[nodiscard]] static std::string_view scene_title(const editor_context &context);
             bool mSceneExpanded = true;                 // the scene's heading row shows the roots
             bool mMenuOnScene = false;                  // the context menu was opened on the scene's row
 

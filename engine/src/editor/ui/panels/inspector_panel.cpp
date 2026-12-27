@@ -5,6 +5,7 @@
 #include "editor/core/project_lists.h"
 #include "editor/core/property_help.h"
 #include "editor/kit/widget_look.h"
+#include "editor/ui/asset_picker.h"
 #include "editor/ui/clip_kinds.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
@@ -32,6 +33,12 @@
 #include "conjure/scene/prefab.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_snapshot.h"
+#include "engine/scene_gravity.h"
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/components.h"
+    #include "engine/subsystems/renderer_components.h"
+#endif
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
     #include "conjure/physics/character_controller.h"
@@ -1250,6 +1257,123 @@ namespace conjure::editor::ui {
                 return kind;
             };
         }
+
+        void scene_heading(std::string_view title, const kit::property_grid &grid) {
+            const auto &tokens = kit::require_kit().tokens();
+            const f32 side = tokens.px(kit::metric::PAD_CONTROL);
+            const f32 size = tokens.px(kit::metric::ICON);
+            const f32 height = tokens.px(kit::metric::CONTROL_HEIGHT) + 2.0f * side;
+            const f32 top = kit::layout_cursor().y;
+            const kit::rect heading = {{grid.left(), top}, {grid.left() + grid.width(), top + height}};
+            reserve_block("scene_heading", heading);
+            const kit::layout_guard below;
+            const math::vec2 icon(heading.min.x + side, heading.centre().y - size * 0.5f);
+            kit::painter::window().icon("entity.scene", icon, size, kit::colour_token::STRONG);
+            const f32 start = icon.x + size + tokens.px(kit::metric::GAP_ICON_TEXT);
+            kit::label(
+              {title, kit::type_role::TITLE, kit::colour_token::STRONG},
+              kit::rect{{start, top}, {std::max(start, heading.max.x - side), heading.max.y}}
+            );
+        }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        struct scene_sky {
+            ecs::entity entity = {};
+            core::uuid guid = {};
+            assets::asset_id image = {};
+            f32 brightness = 1.0f;
+            f32 radians = 0.0f;
+        };
+
+        // Match renderer_subsystem's extraction order and switch filtering. Never hold a component pointer
+        // across a command, which can move the entire archetype.
+        [[nodiscard]] scene_sky active_sky(scene::scene &scene) {
+            scene_sky sky = {};
+            scene.world().view<const renderer::environment_component>()
+              .without<scene::disabled>()
+              .without<scene::inactive>()
+              .for_each([&](ecs::entity entity, const renderer::environment_component &value) {
+                  if (sky.entity.is_null()) {
+                      sky.entity = entity;
+                      sky.guid = scene.guid_of(entity).value_or(core::uuid{});
+                      sky.image = value.environment.id();
+                      sky.brightness = value.intensity;
+                      sky.radians = value.rotationRadians;
+                  }
+              });
+            return sky;
+        }
+
+        void edit_sky(
+          editor_context &context,
+          const scene_sky &target,
+          std::string_view field,
+          const core::json::document &value
+        ) {
+            const auto now = active_sky(context.scene());
+            if (now.entity != target.entity || now.guid != target.guid || !context.selection().scene_selected()) {
+                return;
+            }
+            if (target.entity.is_null()) {
+                const auto settings = core::json::object({{field, value}});
+                support::fire_command(context, "entity.create", core::json::object({
+                  {"name", "Environment"}, {"components", core::json::object({{"environment", settings}})},
+                }));
+            } else if (!target.guid.is_null()) {
+                support::fire_command(context, "component.set", core::json::object({
+                  {"entity", target.guid.to_string()}, {"path", std::format("environment.{}", field)}, {"value", value},
+                }));
+            }
+        }
+
+        void sky_picture(
+          editor_context &context,
+          kit::property_section &section,
+          const scene_sky &sky,
+          asset_picker &picker,
+          const asset_kind_fn &kind
+        ) {
+            const kit::property_row row(section, "/environment", {
+              .label = "Sky", .hint = "The sky picture and its light. Clear it to use grey.", .lines = 2,
+            });
+            auto bounds = row.line(0);
+            bounds.max = row.line(1).max;
+            std::string value = sky.image.is_null() ? std::string() : sky.image.to_string();
+            const auto name = asset_names(context)(value);
+            kit::asset_slot_props props = {};
+            props.placeholder = "None";
+            props.icon = look_of_asset(asset_picker::ENVIRONMENT).icon;
+            props.missing = !value.empty() && (!name || kind(value).missing);
+            if (name) {
+                props.display = *name;
+            }
+            if (const auto dragged = kit::dragged_tile()) {
+                props.takesDrop = kind(*dragged).type == asset_picker::ENVIRONMENT;
+                props.refusal = "Choose an environment image.";
+            }
+            const auto edit = picker.draw(
+              "value", value, props, bounds, {.type = asset_picker::ENVIRONMENT, .sky = true}
+            );
+            if (edit == asset_picker::change::NONE) {
+                return;
+            }
+            const auto id = value.empty() ? std::optional(core::uuid{}) : core::uuid::parse(value);
+            if (!id || *id == sky.image) {
+                return;
+            }
+            if (!id->is_null()) {
+                const auto *database = context.asset_database();
+                const auto record = database ? database->find(*id) : std::nullopt;
+                if (!record || record->status != assets::asset_record_status::OK ||
+                    kind(value).type != asset_picker::ENVIRONMENT) {
+                    return;
+                }
+            }
+            // A native asset reference uses JSON null for an unbound field, including on Undo.
+            const auto image = id->is_null() ? core::json::init_value(nullptr) : core::json::init_value(value);
+            edit_sky(context, sky, "environment", image.to_document());
+        }
+#endif
     }
 
     inspector_panel::inspector_panel(const property_drawer_registry &drawers) :
@@ -1267,6 +1391,84 @@ namespace conjure::editor::ui {
     void inspector_panel::decorate(editor_context &context, kit::panel_shell &shell) {
         (void) context;
         shell.set_flush(true);
+    }
+
+    void inspector_panel::draw_scene(editor_context &context) {
+        const auto moment = context.moment();
+        const u64 revision = context.revision();
+        kit::property_grid grid("scene_settings", {.pinColumn = false});
+        scene_heading(hierarchy_panel::scene_title(context), grid);
+        const kit::id_scope generation(moment.generation);
+        const kit::id_scope play(moment.playStateChanges);
+        // Keep a live drag in the field. On release, even a first edit that also creates the root is one step.
+        const auto held = std::exchange(mSceneEdit, scene_edit{});
+        const auto holds = [&](std::string_view field, const core::uuid &owner) {
+            return held.field == field && held.owner == owner && held.moment == moment && held.revision == revision;
+        };
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (kit::property_section section(grid, "scene.sky", {.title = "Sky"}); section.open()) {
+            const kit::id_scope version(revision);
+            const scene_sky sky = active_sky(context.scene());
+            const kit::id_scope target(sky.entity.to_u64());
+            const kit::disabled_scope disabled(!sky.entity.is_null() && sky.guid.is_null());
+            mClipKinds->begin();
+            sky_picture(context, section, sky, asset_fields(context), asset_kinds(context, *mClipKinds));
+            mClipKinds->end(context);
+            const auto number = [&](std::string_view key, std::string_view label, std::string_view field,
+                                    f32 initial, const kit::number_field_props &props) {
+                const kit::property_row row(section, key, {.label = label});
+                f32 shown = holds(field, sky.guid) ? held.value.x : initial;
+                const auto edit = kit::number_field("value", shown, props, row.line(0));
+                if (edit.committed && shown != initial && std::isfinite(shown)) {
+                    const f32 stored = field == "intensity" ? std::max(0.0f, shown) : glm::radians(shown);
+                    edit_sky(context, sky, field, core::json::init_value(stored).to_document());
+                } else if (!edit.committed && !edit.cancelled && (edit.changed || holds(field, sky.guid))) {
+                    mSceneEdit = {moment, revision, sky.guid, field, math::vec3(shown, 0, 0)};
+                }
+            };
+            number("/brightness", "Brightness", "intensity", sky.brightness, {.minimum = 0.0, .rounded = true});
+            number("/rotation", "Rotation", "rotationRadians", glm::degrees(sky.radians), {
+              .speed = 0.5, .unit = "°", .rounded = true,
+            });
+        }
+#endif
+        kit::property_section physics(grid, "scene.physics", {.title = "Physics"});
+        if (!physics.open()) {
+            return;
+        }
+        const kit::id_scope version(revision);
+        constexpr auto key = engine::detail::SCENE_GRAVITY;
+        const auto setting = context.scene().settings().root()[key];
+        const auto fallback = context.project() ? context.project()->description().physics.gravity
+                                                : engine::physics_config{}.gravity;
+        const math::vec3 current = engine::detail::scene_gravity(setting).value_or(fallback);
+        const kit::property_row row(physics, "/gravity", {
+          .label = "Gravity", .hint = "Acceleration in m/s². Right-click to use the project default.",
+          .marks = {.differs = setting.is_valid()},
+        });
+        const auto start = holds(key, {}) ? held.value : current;
+        std::array<f32, 3> components = {start.x, start.y, start.z};
+        const auto edit = kit::vector_field("value", components, {.number = {.rounded = true}}, row.line(0));
+        const math::vec3 value(components[0], components[1], components[2]);
+        if (row.menu_requested()) {
+            kit::open_popup("gravity_menu");
+        }
+        const auto apply = [&](const core::json::document &next) {
+            support::fire_command(context, "scene.set_settings", core::json::object({
+              {"settings", core::json::object({{key, next}})},
+            }));
+        };
+        if (edit.committed && value != current) {
+            apply(core::json::array({value.x, value.y, value.z}));
+        } else if (!edit.committed && !edit.cancelled && (edit.changed || holds(key, {}))) {
+            mSceneEdit = {moment, revision, {}, key, value};
+        }
+        const kit::context_menu menu("gravity_menu", {.target = kit::context_target::NONE});
+        constexpr std::string_view USE_DEFAULT = "Use Project Default";
+        if (menu.open() && kit::menu_item(USE_DEFAULT, {.label = USE_DEFAULT, .enabled = setting.is_valid()})) {
+            apply(core::json::init_value(nullptr).to_document());
+        }
     }
 
     void inspector_panel::draw_contents(editor_context &context, kit::panel_shell &shell) {
@@ -1298,6 +1500,13 @@ namespace conjure::editor::ui {
             forget_apply();     // the same entity selected later starts afresh
             (void) kit::empty_state("empty", {.text = hint});
         };
+        if (context.has_scene() && context.selection().scene_selected()) {
+            forget_markers();
+            forget_apply();
+            draw_scene(context);
+            return;
+        }
+        mSceneEdit = {};
         if (!context.has_scene()) {
             show_nothing("No scene open.");
             return;

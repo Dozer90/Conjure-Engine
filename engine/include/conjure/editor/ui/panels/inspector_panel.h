@@ -7,6 +7,7 @@
 #include "conjure/editor/ui/property_drawer.h"
 
 #include "conjure/core/api.h"
+#include "conjure/core/math/glm_types.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
@@ -140,6 +141,17 @@ namespace conjure::editor::ui {
             kit::property_reveal mReveal = {};
             std::string mAddComponentFilter = "";
             std::vector<std::string> mOpenComponentGroups = {};
+            struct scene_edit {
+                scene_moment moment = {};
+                u64 revision = 0;
+                core::uuid owner = {};
+                std::string_view field = {};
+                math::vec3 value = {};
+            };
+
+            scene_edit mSceneEdit = {};
+            void draw_scene(editor_context &context);
+
             kit::rect mMenuAnchor = {};                         // where the open section menu was asked for
             core::uuid mNameEditEntity = {};                    // the entity the open name edit began on
             std::vector<component_marker> mMarkers = {};        // valid for the key below
