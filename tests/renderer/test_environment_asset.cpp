@@ -22,6 +22,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/math.h"
 #include "conjure/core/types.h"
+#include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/memory_file_system.h"
 
 #include <algorithm>
@@ -280,6 +281,48 @@ namespace {
 }
 
 TEST_SUITE("renderer/environment_asset") {
+
+    TEST_CASE("environment_asset - a sky preview reads one bounded mip face and rejects a broken header") {
+        class sky_file final : public core::vfs::file {
+            public:
+                std::vector<std::byte> bytes = {};
+                usize read = 0;
+
+                core::result<usize> read_at(u64 offset, std::span<std::byte> out) override {
+                    const usize start = static_cast<usize>(std::min<u64>(offset, bytes.size()));
+                    const usize count = std::min(out.size(), bytes.size() - start);
+                    std::copy_n(bytes.data() + start, count, out.data());
+                    read += count;
+                    return count;
+                }
+
+                u64 size() const noexcept override {
+                    return bytes.size();
+                }
+        };
+        sky_file file = {};
+        file.bytes = environment_asset::uniform(math::vec3(3, 1, 0), 64).write_blob();
+        constexpr usize OFFSET = 37;
+        file.bytes.insert(file.bytes.begin(), OFFSET, std::byte{0});
+        const auto preview = environment_asset::read_preview(file, OFFSET, 7);
+        CONJURE_REQUIRE_OK(preview);
+        CHECK(preview.value().width() == 8);
+        CHECK(preview.value().height() == 8);
+        const auto pixel = preview.value().pixel(3, 3);
+        CHECK(pixel.r > pixel.g);
+        CHECK(pixel.g > 0);
+        CHECK(pixel.b == 0);
+        CHECK(pixel.a == 255);
+        CHECK(file.read <= 64 + 8 * 8 * 8);
+        CHECK_FALSE(environment_asset::read_preview(file, OFFSET, 0).has_value());
+        CHECK_FALSE(environment_asset::read_preview(file, std::numeric_limits<u64>::max(), 7).has_value());
+        CHECK_FALSE(environment_asset::read_preview(file, 0, 7).has_value());
+        file.bytes.resize(file.bytes.size() / 4);
+        CHECK_FALSE(environment_asset::read_preview(file, OFFSET, 7).has_value());
+        file.bytes[OFFSET + 8] = std::byte{0xff};
+        file.bytes[OFFSET + 9] = std::byte{0xff};
+        CHECK_FALSE(environment_asset::read_preview(file, OFFSET, 7).has_value());
+    }
 
     TEST_CASE("cubemap_data - offsets, lengths and texel reads follow the mip-major face-major layout") {
         cubemap_data cubemap = {};

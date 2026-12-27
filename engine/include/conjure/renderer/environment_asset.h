@@ -1,6 +1,7 @@
 #pragma once
 
 #include "conjure/renderer/limits.h"
+#include "conjure/renderer/texture_asset.h"
 
 #include "conjure/assets/asset_importer.h"
 #include "conjure/assets/asset_loader.h"
@@ -181,6 +182,13 @@ namespace conjure::renderer {
             /// a cubemap whose mip count exceeds the chain of its size (bit_width(size) levels).
             /// </summary>
             [[nodiscard]] static core::result<environment_asset> parse_blob(std::span<const std::byte> bytes);
+
+            /// <summary>
+            /// Reads one +Z face of the cooked sky at 'offset' for a square thumbnail, tone-mapped to sRGB.
+            /// Picks the smallest mip at least 'side' across, or the original if smaller. Rejects a zero
+            /// side, an incomplete sky, or a selected face wider than 512 pixels.
+            /// </summary>
+            [[nodiscard]] static core::result<texture_asset> read_preview(core::vfs::file &file, u64 offset, u32 side);
 
             [[nodiscard]] std::vector<std::byte> write_blob() const;
 

@@ -41,6 +41,7 @@ namespace conjure::editor::ui {
         std::unique_ptr<core::vfs::file> file = nullptr;
         u64 payloadOffset = 0;
         u64 payloadSize = 0;
+        assets::asset_type_id type = assets::asset_type_id::INVALID;
     };
 
     /// <summary>

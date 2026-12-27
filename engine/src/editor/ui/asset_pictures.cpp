@@ -9,6 +9,7 @@
     #include "conjure/core/error.h"
     #include "conjure/core/jobs/job_system.h"
     #include "conjure/core/jobs/main_thread.h"
+    #include "conjure/renderer/environment_asset.h"
     #include "conjure/renderer/imgui_renderer.h"
     #include "conjure/renderer/renderer.h"
     #include "conjure/renderer/renderer_error.h"
@@ -56,6 +57,9 @@ namespace conjure::editor::ui {
             }
             cooked_file cooked = {};
             CONJURE_TRY_ASSIGN(cooked, open_cooked_file(place, id, payloadHash));
+            if (cooked.type == assets::asset_type_traits<renderer::environment_asset>::id()) {
+                return renderer::environment_asset::read_preview(*cooked.file, cooked.payloadOffset, side);
+            }
             renderer::texture_asset picture = {};
             CONJURE_TRY_ASSIGN(
               picture,

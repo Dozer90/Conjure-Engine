@@ -23,9 +23,12 @@ namespace conjure::editor::ui {
         public:
             static constexpr std::string_view TEXTURE = "conjure.renderer.texture";
 
+            static constexpr std::string_view ENVIRONMENT = "conjure.renderer.environment";
+
             struct target {
                 std::string_view type = {};
                 bool path = false;             // a setting stores the canonical path instead of the uuid
+                bool sky = false;             // the Scene Inspector's environment picture
                 u64 revision = 0;              // a material or ordered list's edit generation
             };
 
@@ -72,7 +75,7 @@ namespace conjure::editor::ui {
 
         private:
             void collect(const target &field, const assets::asset_id &held, bool pictures);
-            [[nodiscard]] std::optional<usize> grid(const std::optional<kit::rect> &area);
+            [[nodiscard]] std::optional<usize> grid(const std::optional<kit::rect> &area, bool sky);
             [[nodiscard]] u64 picture(const assets::asset_id &id);
             [[nodiscard]] bool fits(const assets::asset_record &record, const target &field) const;
     };

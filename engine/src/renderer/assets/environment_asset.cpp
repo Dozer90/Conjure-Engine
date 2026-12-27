@@ -8,6 +8,7 @@
 #include "conjure/assets/assets_error.h"
 #include "conjure/core/assert.h"
 #include "conjure/core/error.h"
+#include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/path_utils.h"
 
 #include <algorithm>
@@ -73,9 +74,8 @@ namespace {
         return static_cast<u32>(std::min<i64>(member.as_i64(0), 0xFFFFFFFFll));
     }
 
-    [[nodiscard]] core::result<cubemap_data> read_cubemap(detail::blob_reader &reader) {
+    [[nodiscard]] core::result<cubemap_data> read_cubemap_header(detail::blob_reader &reader, u64 &halfCount) {
         cubemap_data data = {};
-        u64 halfCount = 0;
         CONJURE_TRY_ASSIGN(data.size, reader.read_u32());
         CONJURE_TRY_ASSIGN(data.mipCount, reader.read_u32());
         CONJURE_TRY_ASSIGN(halfCount, reader.read_u64());
@@ -93,6 +93,12 @@ namespace {
         if (halfCount != expected) {
             return reader.invalid("cubemap texel count does not match its size");
         }
+        return data;
+    }
+
+    [[nodiscard]] core::result<cubemap_data> read_cubemap(detail::blob_reader &reader) {
+        u64 halfCount = 0;
+        CONJURE_TRY_ASSIGN(cubemap_data data, read_cubemap_header(reader, halfCount));
         CONJURE_TRY_ASSIGN(data.texels, reader.read_array<u16>(static_cast<usize>(halfCount), "cubemap texels"));
         return data;
     }
@@ -293,6 +299,76 @@ core::result<environment_asset> environment_asset::parse_blob(std::span<const st
         return reader.invalid("trailing bytes");
     }
     return result;
+}
+
+core::result<texture_asset> environment_asset::read_preview(core::vfs::file &file, u64 offset, u32 side) {
+    if (side == 0) {
+        return core::make_error(core::error_code::INVALID_ARGUMENT, "a sky preview needs a positive size");
+    }
+    const u64 end = file.size();
+    const auto read = [&file, end](u64 at, std::span<std::byte> bytes) -> core::result<void> {
+        usize count = 0;
+        if (at <= end && bytes.size() <= end - at) {
+            CONJURE_TRY_ASSIGN(count, file.read_at(at, bytes));
+        }
+        if (count != bytes.size()) {
+            return core::make_error(core::error_code::OUT_OF_RANGE, "incomplete sky preview");
+        }
+        return core::result<void>::success();
+    };
+
+    std::array<std::byte, 12> prefix = {};
+    CONJURE_TRY(read(offset, prefix));
+    detail::blob_reader header(prefix, "cenv");
+    CONJURE_TRY(header.expect_magic(ENVIRONMENT_MAGIC));
+    CONJURE_TRY_ASSIGN(const u32 version, header.read_u32());
+    CONJURE_TRY_ASSIGN(const u32 nameLength, header.read_u32());
+    if (version != ENVIRONMENT_BLOB_VERSION || nameLength > detail::MAX_BLOB_NAME_LENGTH) {
+        return header.invalid("unknown version or invalid name length");
+    }
+
+    // Skip the name and the nine RGB irradiance coefficients. No need to read the prefiltered map.
+    const u64 skip = prefix.size() + nameLength + 9 * 3 * sizeof(f32);
+    if (skip > end - offset) {
+        return header.invalid("incomplete sky header");
+    }
+    std::array<std::byte, 16> layout = {};
+    CONJURE_TRY(read(offset + skip, layout));
+    detail::blob_reader reader(layout, "cenv");
+    u64 halfCount = 0;
+    CONJURE_TRY_ASSIGN(const cubemap_data sky, read_cubemap_header(reader, halfCount));
+    const u64 texels = offset + skip + layout.size();
+    if (halfCount > (end - texels) / sizeof(u16)) {
+        return reader.invalid("incomplete sky");
+    }
+    u32 level = 0;
+    while (level + 1 < sky.mipCount && sky.mip_size(level + 1) >= side) {
+        ++level;
+    }
+    constexpr u32 MAX_FACE = 512;
+    const u32 edge = sky.mip_size(level);
+    if (edge > MAX_FACE) {
+        return core::make_error(core::error_code::UNSUPPORTED, "no small sky mip");
+    }
+
+    constexpr u32 POSITIVE_Z = 4;
+    std::vector<u16> face(sky.face_length(level));
+    const u64 start = texels + sky.face_offset(level, POSITIVE_Z) * sizeof(u16);
+    CONJURE_TRY(read(start, std::as_writable_bytes(std::span(face))));
+    std::vector<std::byte> pixels(face.size(), std::byte{255});
+    for (usize index = 0; index < face.size(); index += 4) {
+        for (usize channel = 0; channel < 3; ++channel) {
+            const f32 radiance = unpack_half(face[index + channel]);
+            if (!std::isfinite(radiance)) {
+                return reader.invalid("non-finite sky texel");
+            }
+            const f32 light = std::max(0.0f, radiance);
+            const f32 mapped = light / (1.0f + light);
+            const f32 srgb = mapped <= 0.0031308f ? 12.92f * mapped : 1.055f * std::pow(mapped, 1.0f / 2.4f) - 0.055f;
+            pixels[index + channel] = static_cast<std::byte>(std::lround(srgb * 255.0f));
+        }
+    }
+    return texture_asset::from_rgba8(edge, edge, pixels, texture_colour_space::SRGB);
 }
 
 std::vector<std::byte> environment_asset::write_blob() const {

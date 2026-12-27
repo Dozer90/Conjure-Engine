@@ -79,7 +79,8 @@ namespace conjure::editor::ui {
             return 0;
         }
         const auto record = mDatabase->find(id);
-        if (!record || !fits(*record, {.type = TEXTURE}) || record->payloadHash == 0) {
+        if (!record || record->payloadHash == 0 ||
+          (!fits(*record, {.type = TEXTURE}) && !fits(*record, {.type = ENVIRONMENT}))) {
             return 0;
         }
         if (!mUsed) {
@@ -124,7 +125,7 @@ namespace conjure::editor::ui {
         }
     }
 
-    std::optional<usize> asset_picker::grid(const std::optional<kit::rect> &area) {
+    std::optional<usize> asset_picker::grid(const std::optional<kit::rect> &area, bool sky) {
         const kit::popup_menu menu(ASSET_CHOICES, {.anchor = area, .openerWidth = false});
         if (!menu.open()) {
             return {};
@@ -133,7 +134,8 @@ namespace conjure::editor::ui {
         const f32 width = kit::popup_px(400.0f, tokens);
         const bool opening = std::exchange(mFocus, false);
         const auto edit = kit::search_field("filter", mSearch.text, {
-          .placeholder = "Search Textures", .width = width, .takeFocus = opening, .live = true,
+          .placeholder = sky ? "Search Skies" : "Search Textures", .width = width,
+          .takeFocus = opening, .live = true,
         });
         if (kit::key_pressed(platform::key::ESCAPE)) {
             kit::close_current_popup();
@@ -149,7 +151,8 @@ namespace conjure::editor::ui {
             }
         }
         if (mSearch.matches.empty()) {
-            kit::label({"No Matching Textures", kit::type_role::BODY, kit::colour_token::MUTED});
+            const auto empty = sky ? "No Matching Skies" : "No Matching Textures";
+            kit::label({empty, kit::type_role::BODY, kit::colour_token::MUTED});
             return {};
         }
         std::optional<usize> chosen = {};
@@ -219,17 +222,17 @@ namespace conjure::editor::ui {
             props.takesDrop = dropped.has_value();
         }
         const auto held = id.value_or(assets::asset_id{});
-        const bool texture = field.type == TEXTURE;
+        const bool pictures = field.type == TEXTURE || field.sky;
         if (field.path && !field.type.empty() && !value.empty()) {
             const auto record = id && mDatabase ? mDatabase->find(*id) : std::nullopt;
             props.missing = !record || !fits(*record, field);
         }
         kit::asset_slot_actions actions = {
-          .preview = texture,
-          .revealName = texture && !props.missing && !props.display.empty() && !held.is_null(),
+          .preview = pictures,
+          .revealName = pictures && !props.missing && !props.display.empty() && !held.is_null(),
           .assigned = props.missing || (id ? !id->is_null() : !value.empty()),
         };
-        if (texture && !held.is_null()) {
+        if (pictures && !held.is_null()) {
             actions.picture = [this, &held] { return picture(held); };
         }
         props.actions = &actions;
@@ -264,7 +267,7 @@ namespace conjure::editor::ui {
         const kit::id_scope current(core::hash::fnv1a64(value));
         if (actions.pick) {
             mPopup = kit::popup_id(ASSET_CHOICES);
-            collect(field, held, texture);
+            collect(field, held, pictures);
             kit::open_popup(ASSET_CHOICES);
         }
         if (!kit::is_popup_open(ASSET_CHOICES)) {
@@ -275,7 +278,7 @@ namespace conjure::editor::ui {
             return change::NONE;
         }
         mListed = true;
-        const auto chosen = texture ? grid(area) : kit::popup_list(ASSET_CHOICES, mRows, {
+        const auto chosen = pictures ? grid(area, field.sky) : kit::popup_list(ASSET_CHOICES, mRows, {
           .anchor = area, .empty = "No Matching Assets", .selected = mSelected, .search = &mSearch,
         });
         if (!chosen || *chosen >= mChoices.size() || mDatabase == nullptr) {

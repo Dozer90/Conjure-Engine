@@ -30,7 +30,9 @@ namespace conjure::editor::ui {
         if (header.payloadHash != payloadHash) {
             return core::make_error(core::error_code::NOT_FOUND, "the cooked file is another import's");
         }
-        cooked_file opened = {.payloadOffset = header.payload_offset(), .payloadSize = header.payloadSize};
+        cooked_file opened = {
+          .payloadOffset = header.payload_offset(), .payloadSize = header.payloadSize, .type = header.type,
+        };
         CONJURE_TRY_ASSIGN(opened.file, files.open_read(cache.blob_path(id)));
         return opened;
     }
