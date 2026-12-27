@@ -1513,6 +1513,9 @@ namespace conjure::editor {
         undo_payload_store probe({});
         probe.mProject = project;
         probe.mSession->project = project;
+        // The regular store checks these routes again with the Console ready. Leave its warning to that pass.
+        // This probe still refuses unsafe routes and reports any interrupted move it cannot recover.
+        probe.mSession->warned = true;
         return probe.visit_dead_sessions(assets, &warnings);
     }
 
