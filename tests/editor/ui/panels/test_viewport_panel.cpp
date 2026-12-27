@@ -27,16 +27,20 @@
 
 #include "conjure/core/image.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/json/value.h"
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
 #include "conjure/core/uuid.h"
 #include "conjure/ecs/world.h"
 #include "conjure/editor/editor_camera.h"
+#include "conjure/editor/editor_context.h"
 #include "conjure/editor/kit/input.h"
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/layout.h"
 #include "conjure/editor/kit/paint.h"
 #include "conjure/editor/kit/record.h"
+#include "conjure/editor/persist_list.h"
 #include "conjure/editor/picker.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/play_edit_log.h"
@@ -45,6 +49,7 @@
 #include "conjure/editor/theme.h"
 #include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/editor_layer.h"
+#include "conjure/editor/ui/gizmo_controller.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/game_panel.h"
 #include "conjure/editor/ui/panels/viewport_panel.h"
@@ -68,6 +73,7 @@
     #include "conjure/assets/asset_ref.h"
     #include "conjure/core/vfs/file_system.h"
     #include "conjure/renderer/components.h"
+    #include "conjure/renderer/light.h"
     #include "conjure/renderer/mesh_asset.h"
     #include "conjure/renderer/render_scene.h"
     #include "conjure/renderer/render_target.h"
@@ -85,6 +91,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <span>
@@ -772,6 +779,660 @@ namespace {
     };
 #endif
 }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+namespace {
+    struct light_dot {
+        math::vec2 centre = {};
+        f32 width = 0.0f;
+    };
+
+    // Each handle paints a dark rim followed immediately by the lamp's red disc. Ignore the
+    // transparent edge vertices' alpha, so this counts discs independently of tessellation.
+    [[nodiscard]] std::vector<light_dot> lamp_dots(const viewport_panel &panel) {
+        const auto *window = panel_window(panel);
+        REQUIRE(window != nullptr);
+        const auto &vertices = window->DrawList->VtxBuffer;
+        const auto rgb = [&](int i) { return vertices[i].col & IM_COL32(255, 255, 255, 0); };
+        std::vector<light_dot> dots = {};
+        for (int index = 0; index < vertices.Size;) {
+            if (rgb(index) != IM_COL32(16, 16, 16, 0)) {
+                ++index;
+                continue;
+            }
+            math::vec2 low(vertices[index].pos.x, vertices[index].pos.y);
+            auto high = low;
+            while (index < vertices.Size && rgb(index) == IM_COL32(16, 16, 16, 0)) {
+                const auto &point = vertices[index++].pos;
+                const math::vec2 p(point.x, point.y);
+                low = glm::min(low, p);
+                high = glm::max(high, p);
+            }
+            if (index < vertices.Size && rgb(index) == IM_COL32(255, 0, 0, 0)) {
+                dots.push_back({(low + high) * 0.5f, high.x - low.x});
+            }
+        }
+        return dots;
+    }
+
+    struct light_view {
+        editor_test::headless_editor editor = {};
+        editor_context &context = editor.context();
+        const math::vec2 size = math::vec2(1280.0f, 720.0f);
+        imgui_frame_scope input{size};
+        editor_test::ui_kit widgets = {};
+        viewport_panel panel = {};
+        const math::vec3 out = glm::normalize(math::vec3(1.0f, 1.0f, 0.0f));
+        const math::vec3 in = glm::normalize(math::vec3(-1.0f, 1.0f, 0.0f));
+        core::uuid lamp = {};
+
+        explicit light_view(renderer::light_type type = renderer::light_type::POINT) {
+            ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+            context.debug_draw().icons = true;
+            context.debug_draw().gizmos = true;
+            context.debug_draw().grid = false;
+            panel.gizmo().set_operation(gizmo_operation::SELECT);
+            lamp = add("Lamp", type);
+            editor.pump(2);
+            context.camera().set_vertical_fov(math::radians(60.0f));
+            context.camera().set_look_at(math::vec3(0.0f, 0.0f, 9.0f), math::vec3(0.0f));
+            select({lamp});
+        }
+
+        [[nodiscard]] core::uuid add(std::string_view name, renderer::light_type type) {
+            const auto id = core::uuid::parse(editor.create_entity(name));
+            REQUIRE(id.has_value());
+            renderer::light_component component = {};
+            auto &data = component.lightData;
+            data.type = type;
+            data.direction = math::vec3(0.0f, -1.0f, 0.0f);
+            data.colour = math::vec3(1.0f, 0.0f, 0.0f);
+            data.range = 2.0f;
+            data.innerRange = 0.0f;
+            data.innerConeRadians = 0.3f;
+            data.outerConeRadians = 0.6f;
+            CONJURE_REQUIRE_OK(context.world().add<renderer::light_component>(
+              editor.scene().find_guid(*id), component
+            ));
+            return *id;
+        }
+
+        [[nodiscard]] renderer::light &light() {
+            return CONJURE_REQUIRE_NOT_NULL(
+              context.world().get<renderer::light_component>(editor.scene().find_guid(lamp))
+            ).lightData;
+        }
+
+        [[nodiscard]] f32 x() {
+            return CONJURE_REQUIRE_NOT_NULL(
+              context.world().get<scene::local_transform>(editor.scene().find_guid(lamp))
+            ).position.x;
+        }
+
+        void draw(int count = 1, bool visible = true) {
+            for (int frame = 0; frame < count; ++frame) {
+                if (visible) {
+                    draw_at(editor, panel, input, size);
+                } else {
+                    hidden_frame(editor, panel, input);
+                }
+            }
+        }
+
+        void select(std::initializer_list<core::uuid> ids) {
+            context.selection().set(std::span(ids.begin(), ids.size()));
+            mouse(math::vec2(-40.0f), false, 4);
+        }
+
+        void roll(f32 degrees) {
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", lamp.to_string()}, {"rotation", core::json::array({0.0f, 0.0f, degrees})}
+            }));
+            editor.pump(1);
+            draw(2);
+        }
+
+        [[nodiscard]] math::vec2 at(const math::vec3 &point) {
+            const auto picture = picture_of(panel);
+            auto &camera = context.camera();
+            const auto clip = camera.projection_matrix(picture.width() / picture.height()) * camera.view_matrix();
+            const auto projected = project_to_picture(clip, point, picture);
+            REQUIRE(projected.has_value());
+            return *projected;
+        }
+
+        [[nodiscard]] math::vec2 rim(f32 angle, f32 side) {
+            return at(math::vec3(side * std::sin(angle), -std::cos(angle), 0.0f) * light().range);
+        }
+
+        [[nodiscard]] light_dot dot_at(const math::vec2 &point) const {
+            const auto dots = lamp_dots(panel);
+            const auto found = std::find_if(dots.begin(), dots.end(), [&](const light_dot &dot) {
+                return glm::distance(dot.centre, point) < 1.5f;
+            });
+            REQUIRE(found != dots.end());
+            return *found;
+        }
+
+        void mouse(const math::vec2 &point, bool down, int frames = 1) {
+            input.set_mouse(point, down);
+            draw(frames);
+        }
+
+        void press(const math::vec2 &from) {
+            mouse(from, false, 3);
+            mouse(from, true);
+        }
+
+        void drag(const math::vec2 &from, const math::vec2 &to, bool release = true) {
+            press(from);
+            for (int step = 1; step <= 4; ++step) {
+                mouse(glm::mix(from, to, static_cast<f32>(step) / 4.0f), true);
+            }
+            if (release) {
+                mouse(to, false, 2);
+            }
+        }
+
+        void escape(const math::vec2 &point) {
+            ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+            draw();
+            ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+            mouse(point, false, 2);
+        }
+
+        void save() {
+            (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/handles"}}));
+            REQUIRE_FALSE(context.scene_dirty());
+        }
+
+        [[nodiscard]] math::vec2 arrow() {
+            panel.gizmo().set_operation(gizmo_operation::TRANSLATE);
+            panel.gizmo().set_space(gizmo_space::WORLD);
+            const auto centre = at(math::vec3(0.0f));
+            // Use a real lit shaft outside the 18 px pivot exclusion, independent of the gizmo's size.
+            for (int offset = 36; offset <= 84; offset += 3) {
+                const auto point = centre + math::vec2(static_cast<f32>(offset), 0.0f);
+                mouse(point, false, 3);
+                if (panel.gizmo().is_over() && panel.gizmo().lit_axis() == gizmo_axis::X) {
+                    return point;
+                }
+            }
+            FAIL("no exposed X arrow under the pointer");
+            return centre;
+        }
+    };
+}
+
+TEST_SUITE("editor/ui/light_handles") {
+    TEST_CASE("light_handles - only the primary point or spot shows dots in the 3D Scene") {
+        light_view view;
+        const auto spot = view.add("Spot", renderer::light_type::SPOT);
+        const auto sun = view.add("Sun", renderer::light_type::DIRECTIONAL);
+        view.editor.pump(1);
+        view.select({spot, view.lamp});
+        CHECK(lamp_dots(view.panel).size() == 2);
+        view.select({view.lamp, spot});
+        CHECK(lamp_dots(view.panel).size() == 3);
+        view.select({spot, sun});
+        CHECK(lamp_dots(view.panel).empty());
+        view.select({});
+        CHECK(lamp_dots(view.panel).empty());
+        view.select({view.lamp});
+        view.context.set_view_mode(editor_context::view_mode::TWO_D);
+        view.draw(2);
+        CHECK(lamp_dots(view.panel).empty());
+    }
+
+    TEST_CASE("light_handles - point handles follow the rolled local frame and grow under the pointer") {
+        light_view view;
+        view.roll(90.0f);
+        const auto from = view.at(view.in * 2.0f);
+        const auto to = view.at(view.in * 3.0f);
+        const auto normal = view.dot_at(from);
+        view.mouse(from, false, 2);
+        CHECK(view.dot_at(from).width > normal.width + 2.0f);
+        view.drag(from, to);
+        CHECK(view.light().range == doctest::Approx(3.0f).epsilon(0.01));
+        CHECK(view.light().innerRange == 0.0f);
+    }
+
+    TEST_CASE("light_handles - a zero inner range grabs at 24 pixels and starts at zero") {
+        light_view view;
+        const auto centre = view.at(math::vec3(0.0f));
+        const auto metre = view.at(view.in) - centre;
+        const auto from = centre + glm::normalize(metre) * 24.0f;
+        (void) view.dot_at(from);
+        view.press(from);
+        view.draw(2);
+        CHECK(view.light().innerRange == 0.0f);
+        CHECK_FALSE(view.context.undo().has_transaction(0));
+        view.mouse(from + metre, true);
+        view.mouse(from + metre, false);
+        CHECK(view.light().innerRange == doctest::Approx(1.0f).epsilon(0.03));
+        CHECK(view.light().range == 2.0f);
+    }
+
+    TEST_CASE("light_handles - dragging each cone rim measures its angle and the tip changes only range") {
+        light_view view(renderer::light_type::SPOT);
+        view.drag(view.rim(0.6f, 1.0f), view.rim(0.95f, 1.0f));
+        CHECK(view.light().outerConeRadians == doctest::Approx(0.95f).epsilon(0.02));
+        CHECK(view.light().innerConeRadians == 0.3f);
+        const f32 outer = view.light().outerConeRadians;
+        view.drag(view.rim(0.3f, -1.0f), view.rim(0.5f, -1.0f));
+        CHECK(view.light().innerConeRadians == doctest::Approx(0.5f).epsilon(0.04));
+        CHECK(view.light().outerConeRadians == outer);
+        const f32 inner = view.light().innerConeRadians;
+        const math::vec3 down(0.0f, -1.0f, 0.0f);
+        view.drag(view.at(down * 2.0f), view.at(down * 3.0f));
+        CHECK(view.light().range == doctest::Approx(3.0f).epsilon(0.01));
+        CHECK(view.light().innerConeRadians == inner);
+        CHECK(view.light().outerConeRadians == outer);
+    }
+
+    TEST_CASE("light_handles - touching limits stop independently and the range stays positive") {
+        SUBCASE("point") {
+            light_view view;
+            view.light().innerRange = 1.0f;
+            view.drag(view.at(view.in), view.at(view.in * 3.0f));
+            CHECK(view.light().innerRange == 2.0f);
+            CHECK(view.light().range == 2.0f);
+            view.drag(view.at(view.out * 2.0f), view.at(view.out * 0.5f));
+            CHECK(view.light().range == 2.0f);
+            CHECK(view.light().innerRange == 2.0f);
+        }
+        SUBCASE("positive floor") {
+            light_view view;
+            view.drag(view.at(view.out * 2.0f), view.at(-view.out));
+            CHECK(view.light().range == doctest::Approx(0.001f));
+            CHECK(view.light().innerRange == 0.0f);
+        }
+        SUBCASE("spot") {
+            light_view view(renderer::light_type::SPOT);
+            view.drag(view.rim(0.3f, -1.0f), view.rim(0.9f, -1.0f));
+            CHECK(view.light().innerConeRadians == 0.6f);
+            CHECK(view.light().outerConeRadians == 0.6f);
+            view.drag(view.rim(0.6f, 1.0f), view.rim(0.1f, 1.0f));
+            CHECK(view.light().outerConeRadians == 0.6f);
+            CHECK(view.light().innerConeRadians == 0.6f);
+        }
+    }
+
+    TEST_CASE("light_handles - Ctrl uses the Move step in metres and the Rotate step in degrees") {
+        SUBCASE("point") {
+            light_view view;
+            view.panel.gizmo().set_snap(false, 0.75f, 10.0f, 0.1f);
+            ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+            view.drag(view.at(view.out * 2.0f), view.at(view.out * 2.4f));
+            ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+            view.draw();
+            CHECK(view.light().range == doctest::Approx(2.25f));
+        }
+        SUBCASE("spot") {
+            light_view view(renderer::light_type::SPOT);
+            view.panel.gizmo().set_snap(false, 0.75f, 10.0f, 0.1f);
+            ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+            view.drag(view.rim(0.6f, 1.0f), view.rim(math::radians(42.0f), 1.0f));
+            ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+            view.draw();
+            CHECK(math::degrees(view.light().outerConeRadians) == doctest::Approx(40.0f));
+        }
+    }
+
+    TEST_CASE("light_handles - the exposed arrow beside a dot moves the light and bypasses picking") {
+        light_view view;
+        const auto from = view.arrow();
+        const auto to = from + math::vec2(32.0f, 0.0f);
+        view.drag(from, to, false);
+        CHECK(view.panel.gizmo().is_dragging());
+        view.mouse(to, false);
+        CHECK(view.x() > 0.1f);
+        CHECK(view.light().range == 2.0f);
+        CHECK(view.light().innerRange == 0.0f);
+        CHECK(view.panel.pick_count() == 0);
+    }
+
+
+    TEST_CASE("light_handles - two rapid drags have separate Undo and Redo steps") {
+        light_view view;
+        auto &history = view.context.undo();
+        const usize start = history.size();
+        view.drag(view.at(view.out * 2.0f), view.at(view.out * 3.0f));
+        const f32 first = view.light().range;
+        REQUIRE(first == doctest::Approx(3.0f).epsilon(0.01));
+        view.drag(view.at(view.out * first), view.at(view.out * 2.5f));
+        const f32 second = view.light().range;
+        REQUIRE(second == doctest::Approx(2.5f).epsilon(0.01));
+        REQUIRE(history.size() == start + 2);
+        const auto entries = history.entries();
+        for (usize index = start; index < entries.size(); ++index) {
+            CHECK(entries[index]->label == "Range");
+            REQUIRE(entries[index]->undo.size() == 1);
+            REQUIRE(entries[index]->redo.size() == 1);
+            CHECK(entries[index]->redo.front().name == "component.set");
+            CHECK(entries[index]->redo.front().coalesceKey != 0);
+        }
+        CHECK(entries[start]->redo.front().coalesceKey != entries[start + 1]->redo.front().coalesceKey);
+        (void) view.editor.ok("history.undo");
+        CHECK(view.light().range == first);
+        (void) view.editor.ok("history.undo");
+        CHECK(view.light().range == 2.0f);
+        (void) view.editor.ok("history.redo");
+        CHECK(view.light().range == first);
+        (void) view.editor.ok("history.redo");
+        CHECK(view.light().range == second);
+    }
+
+    TEST_CASE("light_handles - Escape restores a dirty scene without taking back earlier edits") {
+        light_view view;
+        REQUIRE(view.context.scene_dirty());
+        const auto before = view.context.undo().size();
+        const auto edits = view.context.scene_edits();
+        const auto to = view.at(view.out * 3.0f);
+        view.drag(view.at(view.out * 2.0f), to, false);
+        REQUIRE(view.light().range > 2.5f);
+        REQUIRE(view.context.undo().has_transaction(0));
+        const auto held = view.context.scene_edits();
+        CHECK(held > edits);
+        view.escape(to);
+        CHECK(view.light().range == 2.0f);
+        CHECK(view.context.scene_edits() > held);
+        CHECK(view.context.scene_dirty());
+        CHECK_FALSE(view.context.undo().has_transaction(0));
+        CHECK(view.context.undo().size() == before);
+    }
+
+    TEST_CASE("light_handles - returning to the press before release leaves no step") {
+        light_view view;
+        view.save();
+        auto &history = view.context.undo();
+        const auto revision = history.revision();
+        const auto from = view.at(view.out * 2.0f);
+        view.drag(from, view.at(view.out * 3.0f), false);
+        REQUIRE(view.context.scene_dirty());
+        REQUIRE(view.light().range > 2.5f);
+        view.mouse(from, true);
+        view.mouse(from, false);
+        CHECK(view.light().range == 2.0f);
+        CHECK_FALSE(view.context.scene_dirty());
+        CHECK_FALSE(history.has_transaction(0));
+        CHECK(history.revision() == revision);
+    }
+
+    TEST_CASE("light_handles - cancelling at the saved mark preserves Redo and both history budgets") {
+        light_view view;
+        auto &history = view.context.undo();
+        const auto from = view.at(view.out * 2.0f);
+        view.drag(from, view.at(view.out * 3.0f));
+        const f32 later = view.light().range;
+        REQUIRE(later > 2.5f);
+        (void) view.editor.ok("history.undo");
+        view.save();
+        REQUIRE(history.can_redo());
+        const auto cursor = history.cursor();
+        const auto size = history.size();
+        const auto bytes = history.byte_size();
+        const auto disk = history.disk_size();
+        const auto revision = view.context.revision();
+        const auto to = view.at(view.out * 1.5f);
+        view.drag(from, to, false);
+        REQUIRE(view.light().range < 1.8f);
+        view.escape(to);
+        CHECK(view.context.revision() > revision);
+        CHECK_FALSE(view.context.scene_dirty());
+        CHECK(history.cursor() == cursor);
+        CHECK(history.size() == size);
+        CHECK(history.byte_size() == bytes);
+        CHECK(history.disk_size() == disk);
+        REQUIRE(history.can_redo());
+        (void) view.editor.ok("history.redo");
+        CHECK(view.light().range == later);
+    }
+
+    TEST_CASE("light_handles - a save or an unrelated edit during the drag prevents a false clean mark") {
+        light_view view;
+        view.save();
+        const auto to = view.at(view.out * 3.0f);
+        view.drag(view.at(view.out * 2.0f), to, false);
+        REQUIRE(view.light().range > 2.5f);
+        SUBCASE("the file now holds the intermediate range") {
+            (void) view.editor.ok("scene.save");
+            REQUIRE_FALSE(view.context.scene_dirty());
+        }
+        SUBCASE("another client edited a different field") {
+            (void) view.editor.ok("component.set", core::json::object({
+              {"entity", view.lamp.to_string()}, {"path", "light.lightData.innerRange"}, {"value", 0.8f}
+            }));
+        }
+        view.escape(to);
+        CHECK(view.light().range == 2.0f);
+        CHECK(view.context.scene_dirty());
+        CHECK_FALSE(view.context.undo().has_transaction(0));
+    }
+
+    TEST_CASE("light_handles - Play attributes a pinned range to Gizmo and Stop records it once") {
+        light_view view;
+        auto &history = view.context.undo();
+        const auto start = history.size();
+        (void) view.editor.ok("play.start");
+        (void) view.editor.ok("play.persist", core::json::object({
+          {"entity", view.lamp.to_string()}, {"path", "conjure.renderer.light.lightData.range"}
+        }));
+        view.select({view.lamp});
+        view.drag(view.at(view.out * 2.0f), view.at(view.out * 3.0f));
+        const f32 moved = view.light().range;
+        REQUIRE(moved > 2.5f);
+        CHECK(history.size() == start);
+        CHECK_FALSE(history.has_transaction(0));
+        auto &play = view.context.play();
+        REQUIRE(play.persisted().size() == 1);
+        CHECK(play.changed_by(play.persisted().entries()[0]) == edit_origin::GIZMO);
+        CHECK(play.ui_origin() == edit_origin::EDITOR);
+        (void) view.editor.ok("play.stop");
+        REQUIRE(history.size() == start + 1);
+        CHECK(view.light().range == moved);
+        (void) view.editor.ok("history.undo");
+        CHECK(view.light().range == 2.0f);
+    }
+
+
+    TEST_CASE("light_handles - a lost target, focus, scene, or Play session ends the drag") {
+        light_view view;
+        const auto from = view.at(view.out * 2.0f);
+        const auto to = view.at(view.out * 3.0f);
+        SUBCASE("the target disappears after a live edit") {
+            view.drag(from, to, false);
+            REQUIRE(view.context.undo().has_transaction(0));
+            SUBCASE("selection") {
+                view.context.selection().clear();
+            }
+            SUBCASE("deletion") {
+                (void) view.editor.ok("entity.destroy", core::json::object({{"entity", view.lamp.to_string()}}));
+            }
+            SUBCASE("another tool changed this value") {
+                (void) view.editor.ok("component.set", core::json::object({
+                  {"entity", view.lamp.to_string()}, {"path", "light.lightData.range"}, {"value", 4.0f}
+                }));
+                view.escape(to);
+                CHECK(view.light().range == 4.0f);
+            }
+            SUBCASE("focus") {
+                ImGui::GetIO().AddFocusEvent(false);
+                view.draw();
+                ImGui::GetIO().AddFocusEvent(true);
+            }
+            view.draw(2);
+        }
+        SUBCASE("close before the first movement") {
+            view.press(from);
+            (void) view.editor.ok("scene.close", core::json::object({{"discard", true}}));
+            view.mouse(to, true);
+            CHECK_FALSE(view.context.has_scene());
+        }
+        SUBCASE("press in Edit and move in Play") {
+            view.press(from);
+            (void) view.editor.ok("play.start");
+            view.mouse(to, true, 2);
+            CHECK(view.light().range == 2.0f);
+            view.mouse(to, false);
+            (void) view.editor.ok("play.stop");
+        }
+        SUBCASE("stop before releasing") {
+            (void) view.editor.ok("play.start");
+            view.select({view.lamp});
+            view.drag(from, to, false);
+            REQUIRE(view.light().range > 2.5f);
+            (void) view.editor.ok("play.stop");
+            view.mouse(view.at(view.out * 4.0f), true, 2);
+            CHECK(view.light().range == 2.0f);
+        }
+        CHECK_FALSE(view.context.undo().has_transaction(0));
+        view.mouse(to, false);
+    }
+
+    TEST_CASE("light_handles - a hidden tab or hidden controls release the transaction until a new press") {
+        light_view view;
+        const auto before = view.context.undo().size();
+        const auto to = view.at(view.out * 3.0f);
+        view.drag(view.at(view.out * 2.0f), to, false);
+        REQUIRE(view.context.undo().has_transaction(0));
+        const f32 live = view.light().range;
+        SUBCASE("hidden tab") {
+            view.draw(2, false);
+            CHECK_FALSE(view.panel.is_shown());
+        }
+        SUBCASE("Icons off") {
+            view.context.debug_draw().icons = false;
+            view.draw();
+            CHECK(lamp_dots(view.panel).empty());
+        }
+        SUBCASE("Gizmos off") {
+            view.context.debug_draw().gizmos = false;
+            view.draw();
+            CHECK(lamp_dots(view.panel).empty());
+        }
+        CHECK_FALSE(view.context.undo().has_transaction(0));
+        CHECK(view.context.undo().size() == before + 1);
+        view.context.debug_draw().icons = true;
+        view.context.debug_draw().gizmos = true;
+        const auto further = view.at(view.out * 4.0f);
+        view.mouse(further, true, 2);
+        CHECK(view.light().range == live);
+        view.mouse(further, false);
+        view.drag(view.at(view.out * live), further);
+        CHECK(view.light().range == doctest::Approx(4.0f).epsilon(0.01));
+    }
+
+    TEST_CASE("light_handles - a steady Scene frame allocates nothing with or without a selected lamp") {
+        light_view view;
+        REQUIRE(lamp_dots(view.panel).size() == 2);
+        view.draw(2);
+        CONJURE_CHECK_NO_ALLOCATIONS(view.draw());
+        view.select({});
+        REQUIRE(lamp_dots(view.panel).empty());
+        CONJURE_CHECK_NO_ALLOCATIONS(view.draw());
+    }
+
+    TEST_CASE("light_handles - exactly one dot per value from 48 camera sides") {
+        light_view view;
+        const auto spot = view.add("Spot", renderer::light_type::SPOT);
+        view.editor.pump(1);
+        for (i32 side = 0; side < 48; ++side) {
+            CAPTURE(side);
+            const f32 azimuth = static_cast<f32>(side) * math::TWO_PI / 48.0f;
+            const f32 elevation = std::sin(static_cast<f32>(side) * 0.71f) * 1.3f;
+            const math::vec3 eye(
+              std::sin(azimuth) * std::cos(elevation),
+              std::sin(elevation),
+              std::cos(azimuth) * std::cos(elevation)
+            );
+            view.context.camera().set_look_at(eye * 12.0f, math::vec3(0.0f));
+            view.select({view.lamp});
+            const auto dots = lamp_dots(view.panel);
+            REQUIRE(dots.size() == 2);
+            const auto centre = view.at(math::vec3(0.0f));
+            CHECK(glm::distance(centre, dots[0].centre) > 32.0f);
+            CHECK(std::abs(glm::distance(centre, dots[1].centre) - 24.0f) < 1.5f);
+            view.select({spot});
+            REQUIRE(lamp_dots(view.panel).size() == 3);
+            (void) view.dot_at(view.at(math::vec3(0.0f, -2.0f, 0.0f)));
+        }
+    }
+
+    TEST_CASE("light_handles - when the first line points at the eye the next sideways line works") {
+        light_view view;
+        view.context.camera().set_look_at(view.out * 9.0f, math::vec3(0.0f));
+        view.draw(2);
+        const auto from = view.at(view.in * 2.0f);
+        (void) view.dot_at(from);
+        view.drag(from, view.at(view.in * 3.0f));
+        CHECK(view.light().range == doctest::Approx(3.0f).epsilon(0.01));
+        CHECK(view.light().innerRange == 0.0f);
+    }
+
+    TEST_CASE("light_handles - equal inner and outer values have separate draggable dots") {
+        SUBCASE("point") {
+            light_view view;
+            view.light().innerRange = 2.0f;
+            view.draw();
+            const auto inner = view.at(view.in * 2.0f);
+            const auto outer = view.at(view.out * 2.0f);
+            (void) view.dot_at(inner);
+            (void) view.dot_at(outer);
+            view.drag(inner, view.at(view.in));
+            CHECK(view.light().innerRange == doctest::Approx(1.0f).epsilon(0.03));
+            CHECK(view.light().range == 2.0f);
+            view.drag(outer, view.at(view.out * 3.0f));
+            CHECK(view.light().range == doctest::Approx(3.0f).epsilon(0.01));
+        }
+        SUBCASE("spot") {
+            light_view view(renderer::light_type::SPOT);
+            view.light().innerConeRadians = 0.6f;
+            view.draw();
+            (void) view.dot_at(view.rim(0.6f, 1.0f));
+            const auto inner = view.rim(0.6f, -1.0f);
+            (void) view.dot_at(inner);
+            view.drag(inner, view.rim(0.3f, -1.0f));
+            CHECK(view.light().innerConeRadians == doctest::Approx(0.3f).epsilon(0.06));
+            CHECK(view.light().outerConeRadians == 0.6f);
+        }
+    }
+
+    TEST_CASE("light_handles - no inner dot when the projected range is under 24 pixels") {
+        light_view view;
+        const auto centre = view.at(math::vec3(0.0f));
+        const f32 metre = glm::distance(centre, view.at(view.out));
+        view.light().range = 20.0f / metre;
+        view.draw();
+        REQUIRE(lamp_dots(view.panel).size() == 1);
+        (void) view.dot_at(view.at(view.out * view.light().range));
+        view.light().range = 26.0f / metre;
+        view.draw();
+        REQUIRE(lamp_dots(view.panel).size() == 2);
+        (void) view.dot_at(centre + glm::normalize(view.at(view.in) - centre) * 24.0f);
+    }
+
+    TEST_CASE("light_handles - a dot over a Move arrow wins the press") {
+        light_view view;
+        view.roll(-45.0f);
+        const auto from = view.arrow();
+        const auto centre = view.at(math::vec3(0.0f));
+        const f32 metre = glm::distance(centre, view.at(math::vec3(1.0f, 0.0f, 0.0f)));
+        const f32 start = (from.x - centre.x) / metre;
+        view.light().range = start;
+        view.mouse(from, false, 3);
+        (void) view.dot_at(from);
+        REQUIRE_FALSE(view.panel.gizmo().is_over());
+        const auto to = from + math::vec2(metre, 0.0f);
+        view.drag(from, to, false);
+        CHECK_FALSE(view.panel.gizmo().is_dragging());
+        view.mouse(to, false);
+        CHECK(view.light().range == doctest::Approx(start + 1.0f).epsilon(0.02));
+        CHECK(view.x() == 0.0f);
+        CHECK(view.panel.pick_count() == 0);
+    }
+}
+#endif
 
 TEST_SUITE("editor/ui/panels/viewport_panel") {
 
