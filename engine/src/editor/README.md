@@ -34,6 +34,9 @@ core/game_ui/          game_ui_codegen (private): the C# facades of the project'
 core/commands/commands_project  project.create writes an optional Simple or Empty startup scene in a private world
                        before project.json. Both New forms choose Simple by default when supported and call
                        project.open separately through the existing trust and unsaved changes flow.
+                       Simple has a ground, a sky, a sun with shadows, and a camera whose picture is 1.5 stops
+                       brighter than automatic exposure alone makes it. These live in the scene, so older
+                       projects keep their look.
 core/commands/starting_objects  entity.create expands a kind once, including the active main camera decision.
                        Entity and the scene row put roots on the ground. Scene keeps the snapped point in
                        2D and over empty sky. On a 3D surface or the ground, solids and sprites stand on
