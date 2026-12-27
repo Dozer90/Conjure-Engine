@@ -31,7 +31,9 @@ struct popup_menu_props
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">alignRight</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">anchor</code></td><td><code class="signature">std::optional&lt;<a href="../layout/kit-rect.html">rect</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">keepSide</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">openerWidth</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 </tbody>
 </table>

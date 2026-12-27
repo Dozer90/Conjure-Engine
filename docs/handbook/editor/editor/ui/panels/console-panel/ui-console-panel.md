@@ -51,21 +51,27 @@ class CONJURE_API console_panel final : public editor_panel
 <tr><td>public</td><td><code class="signature">CATEGORY_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"category"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">CLEAR_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"clear"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">FOLLOW_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"follow"</span></code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">LEVEL_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"level"</span></code></td><td>The keys of the panel&#x27;s kit widgets (tests and automation find them in the frame record): the level dropdown and its list, the category field (its edit&#x27;s id is <code>kit::field_id(CATEGORY_KEY)</code>), the Auto-scroll checkbox, the Clear button and the lines.</td></tr>
+<tr><td>public</td><td><code class="signature">GROUP_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"group"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">LEVEL_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"level"</span></code></td><td>The keys of the panel&#x27;s kit widgets (tests and automation find them in the frame record): the level dropdown and its list, the category field (its edit&#x27;s id is <code>kit::field_id(CATEGORY_KEY)</code>), the Group duplicates and Auto-scroll checkboxes, the Clear button and the lines.</td></tr>
 <tr><td>public</td><td><code class="signature">LEVEL_<wbr>LIST_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"level_list"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">LINES_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"lines"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mAutoScroll</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Category<wbr>Filter</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mCountText</code></td><td><code class="signature">std::array&lt;<span class="k">char</span>, <span class="mi">32</span>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mGrouped</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mGroups</code></td><td><code class="signature">std::unique_ptr&lt;<a href="../console-panel.html">groups</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Level<wbr>Override</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLevels</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature">DEFAULT_<wbr>CONSOLE_<wbr>LEVELS</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLine</code></td><td><code class="signature"><a href="../../../console-buffer/console-record.html">console_record</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLinesDrawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMatched</code></td><td><code class="signature"><a href="../../../console-buffer/console-query.html">console_query</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Matched<wbr>Grouped</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Matched<wbr>Levels</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Matched<wbr>Through</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMatches</code></td><td><code class="signature">std::vector&lt;<a href="../../../../../engine/core/types.html#symbol-u64">u64</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Matches<wbr>Known</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMatchStart</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mMinLevel</code></td><td><code class="signature"><a href="../../../../../engine/core/log.html#symbol-log-level">core::log_level</a></code></td><td><code class="signature">core::<wbr>log_<wbr>level::<wbr>INFO</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Newest<wbr>Seq<wbr>Shown</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSaveWarned</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTimeText</code></td><td><code class="signature">std::<wbr>array&lt;<wbr><span class="k">char</span>,<wbr> core::<wbr>LOG_<wbr>TIME_<wbr>LENGTH&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
@@ -116,6 +122,8 @@ class CONJURE_API console_panel final : public editor_panel
 
 <div class="function-declaration" id="function-min-level-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/log.html#symbol-log-level">core::log_level</a> min_level() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+<p>The lowest ticked level, <code>OFF</code> if none.</p>
+
 #### `newest_seq_shown` {#function-newest-seq-shown}
 
 <div class="function-declaration" id="function-newest-seq-shown-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u64">u64</a> newest_seq_shown() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -134,6 +142,8 @@ class CONJURE_API console_panel final : public editor_panel
 <div class="function-declaration" id="function-set-min-level-1"><pre><code><span class="k">void</span> set_min_level(
     <a href="../../../../../engine/core/log.html#symbol-log-level">core::log_level</a> level) <span class="k">noexcept</span>;</code></pre></div>
 
+<p>For this panel, select this level and all higher ones.</p>
+
 ### Private
 
 #### `draw_strip` {#function-draw-strip}
@@ -145,6 +155,12 @@ class CONJURE_API console_panel final : public editor_panel
 
 <div class="function-declaration" id="function-refresh-matches-1"><pre><code><span class="k">void</span> refresh_matches(
     <span class="k">const</span> <a href="../../../console-buffer/console-buffer.html">console_buffer</a> &amp;console);</code></pre></div>
+
+#### `save_choice` {#function-save-choice}
+
+<div class="function-declaration" id="function-save-choice-1"><pre><code><span class="k">void</span> save_choice(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../../../engine/core/types.html#symbol-u32">u32</a> levelBit);</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

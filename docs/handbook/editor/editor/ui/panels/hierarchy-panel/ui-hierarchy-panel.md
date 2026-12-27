@@ -49,7 +49,10 @@ class CONJURE_API hierarchy_panel final : public editor_panel
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature">ADD_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"add"</span></code></td><td>The keys of the panel&#x27;s kit widgets, which tests and automation find in the frame record: the header&#x27;s Add action, the filter field (its edit&#x27;s id is <code>kit::field_id(FILTER_KEY)</code>), the tree, the context menu&#x27;s popup and the empty states.</td></tr>
+<tr><td>public</td><td><code class="signature">ADD_MENU_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"add_entity"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">FILTER_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"filter"</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mAddMoment</code></td><td><code class="signature"><a href="../../../protocol/protocol-message/scene-moment.html">scene_moment</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mAddParent</code></td><td><code class="signature"><a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mAnchor</code></td><td><code class="signature"><a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mCache</code></td><td><code class="signature"><a href="../../hierarchy-cache/ui-hierarchy-cache.html">hierarchy_cache</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDragHolder</code></td><td><code class="signature"><a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -59,6 +62,8 @@ class CONJURE_API hierarchy_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mFilterText</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFooterEnd</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFooterStart</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mHintDirty</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Hint<wbr>Generation</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLastPrimary</code></td><td><code class="signature"><a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMenuAnchor</code></td><td><code class="signature"><a href="../../../kit/layout/kit-rect.html">kit::rect</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMenuGuid</code></td><td><code class="signature"><a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -73,6 +78,8 @@ class CONJURE_API hierarchy_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">m<wbr>Reveal<wbr>Frames</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRowsDrawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Scene<wbr>Expanded</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSceneHint</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mScenePath</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Scroll<wbr>Target</code></td><td><code class="signature"><a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Seen<wbr>Revision</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Selected<wbr>Here</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -81,6 +88,8 @@ class CONJURE_API hierarchy_panel final : public editor_panel
 <tr><td>public</td><td><code class="signature">REVEAL_<wbr>FRAMES</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">3</span></code></td><td>How many frames of the tree drawing a revealed row the reveal is asked for: a tree&#x27;s first frames may draw the row before its window knows its content&#x27;s height (a window ImGui keeps hidden as it appears, a dock node settling), which a scroll is held to, so the request is repeated until it holds. Asking again once the row shows changes nothing.</td></tr>
 <tr><td>public</td><td><code class="signature">SCENE_<wbr>ROW_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td>The tree key of the scene&#x27;s own heading row: the packed bits of the <code>null</code> entity, which no live entity has, so it never names a row of an entity.</td></tr>
 <tr><td>public</td><td><code class="signature">TREE_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"entities"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">UNSAVED_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"title.unsaved"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">UNSAVED_TIP</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"Unsaved changes"</span></code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -161,11 +170,6 @@ class CONJURE_API hierarchy_panel final : public editor_panel
 
 ### Private
 
-#### `add_entity` {#function-add-entity}
-
-<div class="function-declaration" id="function-add-entity-1"><pre><code><span class="k">void</span> add_entity(
-    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
-
 #### `apply_drop` {#function-apply-drop}
 
 <div class="function-declaration" id="function-apply-drop-1"><pre><code><span class="k">void</span> apply_drop(
@@ -191,6 +195,12 @@ class CONJURE_API hierarchy_panel final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <a href="../../../../../engine/core/types.html#symbol-usize">usize</a> row,
     <span class="k">bool</span> expand);</code></pre></div>
+
+#### `draw_add_menu` {#function-draw-add-menu}
+
+<div class="function-declaration" id="function-draw-add-menu-1"><pre><code><span class="k">void</span> draw_add_menu(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell);</code></pre></div>
 
 #### `draw_filter` {#function-draw-filter}
 
@@ -259,6 +269,8 @@ class CONJURE_API hierarchy_panel final : public editor_panel
 <!-- doc-content:notes:end -->
 
 <!-- doc-legacy-anchors:start -->
+<a id="function-add-entity"></a>
+<a id="function-add-entity-1"></a>
 <a id="function-draw-context-menu"></a>
 <a id="function-draw-context-menu-1"></a>
 <a id="function-draw-rename-field"></a>

@@ -2223,6 +2223,7 @@ nav:
                   - handbook/editor/editor/kit/fields.md
                   - "kit::angle_field_props": handbook/editor/editor/kit/fields/kit-angle-field-props.md
                   - "kit::asset_slot_props": handbook/editor/editor/kit/fields/kit-asset-slot-props.md
+                  - "kit::colour_field_props": handbook/editor/editor/kit/fields/kit-colour-field-props.md
                   - "kit::colour_swatch_props": handbook/editor/editor/kit/fields/kit-colour-swatch-props.md
                   - "kit::enum_field_props": handbook/editor/editor/kit/fields/kit-enum-field-props.md
                   - "kit::number_field_props": handbook/editor/editor/kit/fields/kit-number-field-props.md

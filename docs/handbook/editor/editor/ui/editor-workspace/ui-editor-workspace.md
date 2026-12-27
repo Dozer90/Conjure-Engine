@@ -69,6 +69,7 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">mFramesDrawn</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrontFocus</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrontFrames</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mInPlay</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mInstances</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="ui-editor-workspace-panel-instance.html">panel_<wbr>instance</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLayoutFile</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Layout<wbr>Loaded</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -90,6 +91,7 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">m<wbr>Prefab<wbr>Message<wbr>Waiting</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Prefab<wbr>Request</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-workspace.html">support::<wbr>tracked_<wbr>command</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Properties<wbr>Focused</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mRevealGame</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSaveAsError</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Save<wbr>As<wbr>Open<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSaveAsPath</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
@@ -126,11 +128,6 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">m<wbr>Unrecorded<wbr>Request</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-workspace.html">support::<wbr>tracked_<wbr>command</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Unrecorded<wbr>Unasked</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">SAVE_AS_HINT</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"A path under assets://,<wbr> saved as a .scene.json file."</span></code></td><td>The hint over the Save scene as dialog&#x27;s path field: <code>true</code> whether the path typed or pre-filled ends in .<code>scene.json</code> or not (the suffix is added where it is missing, <code>editor_context::normalise_scene_path</code>), and for a path with or without its assets:// scheme.</td></tr>
-<tr><td>public</td><td><code class="signature">TITLE_<wbr>DIVIDER_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"title.divider"</span></code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">TITLE_<wbr>PROJECT_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"title.project"</span></code></td><td>The frame record keys of the menu bar&#x27;s title area (the board&#x27;s title row): the project&#x27;s name (muted), the &quot;/&quot; between (faint), the scene&#x27;s file name (strong) and the unsaved-changes dot, a 7 px circle in the play tone after the name, drawn only while the open scene has unsaved changes (<code>editor_context::scene_dirty</code>), with no text beside it; hovered, it shows <code>TITLE_UNSAVED_TIP</code>.</td></tr>
-<tr><td>public</td><td><code class="signature">TITLE_<wbr>SCENE_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"title.scene"</span></code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">TITLE_<wbr>UNSAVED_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"title.unsaved"</span></code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">TITLE_<wbr>UNSAVED_<wbr>TIP</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"Unsaved changes"</span></code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -520,6 +517,10 @@ class CONJURE_API editor_workspace
 #### `build_default_layout` {#function-build-default-layout}
 
 <div class="function-declaration" id="function-build-default-layout-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> build_default_layout();</code></pre></div>
+
+#### `can_reveal_game` {#function-can-reveal-game}
+
+<div class="function-declaration" id="function-can-reveal-game-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> can_reveal_game();</code></pre></div>
 
 #### `close_others` {#function-close-others}
 

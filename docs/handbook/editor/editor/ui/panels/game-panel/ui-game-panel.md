@@ -57,6 +57,7 @@ class CONJURE_API game_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">m<wbr>Pictures<wbr>Drawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRectMin</code></td><td><code class="signature"><a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a></code></td><td><code class="signature"><a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a>(<span class="mi">0.0</span>f)</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRectSize</code></td><td><code class="signature"><a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a></code></td><td><code class="signature"><a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a>(<span class="mi">1.0</span>f)</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Show<wbr>Save<wbr>Warned</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStatus</code></td><td><code class="signature"><a href="../game-panel.html#symbol-ui-game-view-status">game_view_status</a></code></td><td><code class="signature">game_<wbr>view_<wbr>status::<wbr>NO_<wbr>SCENE</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWasPlaying</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 </tbody>
@@ -127,6 +128,13 @@ class CONJURE_API game_panel final : public editor_panel
 <div class="function-declaration" id="function-status-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../game-panel.html#symbol-ui-game-view-status">game_view_status</a> status() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>What the last frame the panel drew found to show.</p>
+
+#### `toggle_show_on_play` {#function-toggle-show-on-play}
+
+<div class="function-declaration" id="function-toggle-show-on-play-1"><pre><code><span class="k">void</span> toggle_show_on_play(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>Flips and remembers the same preference from the tab bar and its menu.</p>
 
 #### `update` {#function-update}
 

@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/panels/console_panel.h` |
 | C++ guides | [The editor](../../guides/index.md), [The workspace UI](../../guides/workspace-ui.md) |
 
-<p>The console, drawn with the widget kit alone: a tool strip (the least level shown, a category filter, Auto-scroll, Clear and the ring&#x27;s entry count) over a <code><a href="../../kit/views/kit-list-view.html">kit::list_view</a></code> of the <code><a href="../../console-buffer/console-buffer.html">console_buffer</a></code>&#x27;s lines in the <code>LOG</code> look (the local time each was logged at, &quot;12:02:41.118&quot;, its level, category and message). The panel keeps the sequence numbers of the lines its filter matches, adds those of the lines pushed since the last frame and drops those the ring let go, and reads only the lines it shows, by number, into one reused record: a frame&#x27;s work follows the new lines and the visible ones, never the ring, and steady frames allocate nothing. Every matching line the ring holds is listed. Its tab&#x27;s badge counts the warnings and errors since the last clear, in the play tone.</p>
+<p>The Console: per-user Levels and Group duplicates, a category filter, Auto-scroll and Clear. Keep matching sequence numbers in arrival order. A repeat moves its group to the latest occurrence. Only arrivals, evictions and clicks update the row index. Steady frames read the visible rows by number and allocate nothing. The tab&#x27;s badge still counts the warnings and errors since the last clear.</p>
 
 
 
@@ -20,6 +20,14 @@ kind: header
 | File | Description |
 |---|---|
 | [`ui::console_panel`](console-panel/ui-console-panel.md) |  |
+
+## Forward Declarations
+
+### `ui::console_panel::groups` {#symbol-ui-console-panel-groups}
+
+```cpp
+struct groups;
+```
 
 <!-- doc-content:notes:start -->
 

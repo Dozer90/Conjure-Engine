@@ -25,6 +25,14 @@ class window;
 
 ### Public
 
+#### `open_folder` {#function-open-folder}
+
+<div class="function-declaration" id="function-open-folder-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; open_folder(
+    <a href="window/window.html">window</a> &amp;owner,
+    std::string_view path);</code></pre></div>
+
+<p>Opens the folder itself in the system&#x27;s file manager. As <code><a href="#function-open-with-default-program-1">open_with_default_program</a>()</code>, except it requires a directory and reports <code>NOT_FOUND</code> for a file or a missing folder.</p>
+
 #### `open_with_default_program` {#function-open-with-default-program}
 
 <div class="function-declaration" id="function-open-with-default-program-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; open_with_default_program(

@@ -83,6 +83,7 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mDropTaken</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">MENU_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"asset_menu"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mExpanded</code></td><td><code class="signature">std::<wbr>set&lt;<wbr>std::<wbr>string,<wbr> std::<wbr>less&lt;<wbr>&gt;&gt;</code></td><td><code class="signature">{<span class="s">""</span>}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mFilesSince</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFilter</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFolder</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Folder<wbr>Opened</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -317,7 +318,8 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 #### `collect_folders` {#function-collect-folders}
 
 <div class="function-declaration" id="function-collect-folders-1"><pre><code><span class="k">void</span> collect_folders(
-    std::span&lt;<span class="k">const</span> <a href="ui-asset-browser-panel-listed-asset.html">listed_asset</a>&gt; listed);</code></pre></div>
+    std::span&lt;<span class="k">const</span> <a href="ui-asset-browser-panel-listed-asset.html">listed_asset</a>&gt; listed,
+    std::span&lt;<span class="k">const</span> std::string_view&gt; pending);</code></pre></div>
 
 <p>Builds <code>mFolders</code> from the folders the listed paths (relative to assets://) lie in and those on the disk.</p>
 

@@ -186,13 +186,19 @@ class layout_host;
 
 <div class="function-declaration" id="function-kit-menu-item-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> menu_item(std::string_view key, <span class="k">const</span> <a href="popups/kit-menu-item-props.html">menu_item_props</a> &amp;props);</code></pre></div>
 
-<p>A menu item, ImGui&#x27;s MenuItem drawn by the kit (<code>widget_kind::MENU_ITEM</code>, its label recorded). It presses when the mouse button is released over it, wherever it went down (a press on a title, dragged to an item, chooses it), and on Enter or Space while it has the keyboard focus; the pointer moves the keyboard focus to it. A press closes the popup it is in (and the menus it opened from), unless <code>ImGuiItemFlags_AutoClosePopups</code> was turned off. A disabled item takes no hover and never presses, not even through <code>ImGui::ActivateItemByID</code>. In a menu bar it is a title without a shortcut, its check shown as the open look. A shortcut and a detail together assert (the shortcut shows in a build without asserts). Returns whether it was pressed this frame.</p>
+<p>A menu item, ImGui&#x27;s MenuItem drawn by the kit (<code>widget_kind::MENU_ITEM</code>, its label recorded). It presses when the mouse button is released over it, wherever it went down (a press on a title, dragged to an item, chooses it), and on Enter or Space while it has the keyboard focus; the pointer moves the keyboard focus to it. A press closes the popup unless <code>ImGuiItemFlags_AutoClosePopups</code> is off or the row is a group heading. On a heading Right also presses when collapsed and Left when expanded. The caller toggles the group on a press. A disabled item takes no hover and never presses, not even through <code>ImGui::ActivateItemByID</code>. In a menu bar it is a title without a shortcut, its check shown as the open look. A shortcut and a detail together assert (the shortcut shows in a build without asserts). Returns whether it was pressed this frame.</p>
 
 #### `kit::menu_row_width` {#function-kit-menu-row-width}
 
 <div class="function-declaration" id="function-kit-menu-row-width-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a> menu_row_width( <a href="../../../engine/core/types.html#symbol-f32">f32</a> labelWidth, <a href="../../../engine/core/types.html#symbol-f32">f32</a> shortcutWidth, <span class="k">const</span> <a href="popups/kit-menu-columns.html">menu_columns</a> &amp;columns, <span class="k">const</span> <a href="tokens/kit-token-set.html">token_set</a> &amp;tokens ) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>A menu row&#x27;s natural width: <code>PAD_CONTROL</code>, the icon column (<code>ICON</code> and <code>GAP_ROW</code>) when <code>columns</code> has it, the label, <code>MENU_SHORTCUT_GAP</code> and the shortcut when there is one, the mark column (<code>GAP_ROW</code> and <code>ICON_SMALL</code>) when <code>columns</code> has it, and <code>PAD_CONTROL</code>. Pure.</p>
+
+#### `kit::menu_search_index` {#function-kit-menu-search-index}
+
+<div class="function-declaration" id="function-kit-menu-search-index-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/types.html#symbol-usize">usize</a> menu_search_index(<a href="../../../engine/core/types.html#symbol-usize">usize</a> count);</code></pre></div>
+
+<p>Call just before <code>count</code> consecutive results in a popup menu. Returns the index to highlight and accept from the search field: the visible row under the pointer, or zero for the best match when no row has the pointer.</p>
 
 #### `kit::menu_separator` {#function-kit-menu-separator}
 

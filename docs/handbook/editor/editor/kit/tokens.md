@@ -183,7 +183,7 @@ enum class metric : u8 {
     GAP_HEADER,             // 8: inside headers and tool rows
     GAP_LOG,                // 10: between console columns
     GAP_CHECK,              // 5: a checkbox and its label, the status dot and its text
-    GAP_VECTOR,             // 0: between a vector field's components, which abut (owner 2026-12-09)
+    GAP_VECTOR,             // 4: between a vector field's components (owner 2026-12-27)
     GAP_ICON_TEXT,          // 4: a status segment's icon and its text
     TREE_INDENT,            // 16: per depth
     TREE_INDENT_BASE,       // 6

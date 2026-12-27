@@ -48,7 +48,7 @@ class CONJURE_API panel_shell final
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td>private</td><td><code class="signature">mActions</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mActionWidth</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mBegun</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mChrome</code></td><td><code class="signature"><a href="kit-panel-chrome.html">panel_chrome</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mChromeOn</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -113,6 +113,15 @@ class CONJURE_API panel_shell final
     std::string_view label);</code></pre></div>
 
 <p>A header action: a 22 px icon button at the trailing edge of the panel&#x27;s bar (from the edge inwards in the order they are added, the first one outermost), its icon 12 px, <code>label</code> its accessible name and its tooltip (shown while the pointer rests on it, also when it is disabled). It is registered in the dock host&#x27;s tab bar after the bar&#x27;s own items, so it wins the hover over them, and painted with the decoration. Shown while the panel&#x27;s tab is the one its node shows; a panel without the dock chrome gets an icon button at the layout cursor instead (with the same tooltip), and a panel loose for its undock frame none. True in the frame it is pressed (never while disabled). After a visible <code><a href="#function-begin-1">begin</a>()</code>, before <code><a href="#function-begin-content-1">begin_content</a>()</code>; a key is unique within the panel.</p>
+
+#### `header_checkbox` {#function-header-checkbox}
+
+<div class="function-declaration" id="function-header-checkbox-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> header_checkbox(
+    std::string_view key,
+    std::string_view label,
+    <span class="k">bool</span> checked);</code></pre></div>
+
+<p>A dock bar checkbox. True on a press. Hidden without a bar.</p>
 
 #### `set_badge` {#function-set-badge}
 
@@ -186,6 +195,14 @@ class CONJURE_API panel_shell final
 #### `draw_footer` {#function-draw-footer}
 
 <div class="function-declaration" id="function-draw-footer-1"><pre><code><span class="k">void</span> draw_footer();</code></pre></div>
+
+#### `submit_action` {#function-submit-action}
+
+<div class="function-declaration" id="function-submit-action-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> submit_action(
+    std::string_view key,
+    std::string_view icon,
+    std::string_view label,
+    std::optional&lt;<span class="k">bool</span>&gt; checked);</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

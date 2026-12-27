@@ -82,6 +82,12 @@ class CONJURE_API list_view final
 
 <p>The first row of the current run.</p>
 
+#### `first_visible` {#function-first-visible}
+
+<div class="function-declaration" id="function-first-visible-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-usize">usize</a> first_visible() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>First row in view, including a partly scrolled row. A run may start earlier for keyboard navigation.</p>
+
 #### `last` {#function-last}
 
 <div class="function-declaration" id="function-last-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-usize">usize</a> last() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
