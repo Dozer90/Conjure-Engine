@@ -86,6 +86,8 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">m<wbr>Prebuilt<wbr>Managed<wbr>Directory</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mProject</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../../../engine/engine/project/project.html">engine::<wbr>project</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRegistry</code></td><td><code class="signature"><a href="../command-registry/command-registry.html">command_registry</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Rename<wbr>Prompt</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><span class="k">const</span> <a href="../editor-context.html">project_<wbr>rename</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Replacing<wbr>Export</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Requests<wbr>Per<wbr>Frame</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature">protocol_<wbr>server::<wbr>DEFAULT_<wbr>REQUESTS_<wbr>PER_<wbr>FRAME</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mResponses</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../protocol/protocol-message/protocol-response.html">protocol_<wbr>response</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Response<wbr>Sinks</code></td><td><code class="signature">std::vector&lt;<a href="editor-context-sink-entry.html">sink_entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -447,6 +449,13 @@ class CONJURE_API editor_context
 
 <p>Advances <code><a href="#function-asset-folder-revision-1">asset_folder_revision</a>()</code>.</p>
 
+#### `offer_project_rename` {#function-offer-project-rename}
+
+<div class="function-declaration" id="function-offer-project-rename-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; offer_project_rename(
+    std::shared_ptr&lt;<span class="k">const</span> <a href="../editor-context.html">project_rename</a>&gt; request);</code></pre></div>
+
+<p>Ask before opening an older project, even if the folder was trusted previously.</p>
+
 #### `offscreen` {#function-offscreen}
 
 <div class="function-declaration" id="function-offscreen-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> offscreen() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -548,9 +557,19 @@ class CONJURE_API editor_context
 
 <p>The engine is shutting down: every frame task&#x27;s <code>release_engine()</code> runs now and the scene&#x27;s assets are let go, while the engine&#x27;s asset manager and database still exist. The editor&#x27;s frame layer calls it when the engine detaches it (<code>editor_application::engine_stopping</code>); the tasks themselves are destroyed later, by <code><a href="#function-rebind-1">rebind</a>()</code> or the destructor.</p>
 
+#### `rename_prompt` {#function-rename-prompt}
+
+<div class="function-declaration" id="function-rename-prompt-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::shared_ptr&lt;<span class="k">const</span> <a href="../editor-context.html">project_rename</a>&gt; &amp;rename_prompt() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
 #### `renderer` {#function-renderer}
 
 <div class="function-declaration" id="function-renderer-1"><pre><code>[[<span class="na">nodiscard</span>]] renderer::renderer *renderer() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `replacing_export` {#function-replacing-export}
+
+<div class="function-declaration" id="function-replacing-export-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> replacing_export() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True while the export can replace an earlier game. Used by the cancellation question.</p>
 
 #### `rescan_themes` {#function-rescan-themes}
 
@@ -661,7 +680,8 @@ class CONJURE_API editor_context
 #### `set_export_cancel_flag` {#function-set-export-cancel-flag}
 
 <div class="function-declaration" id="function-set-export-cancel-flag-1"><pre><code><span class="k">void</span> set_export_cancel_flag(
-    <span class="k">const</span> std::shared_ptr&lt;<span class="k">bool</span>&gt; &amp;flag) <span class="k">noexcept</span>;</code></pre></div>
+    <span class="k">const</span> std::shared_ptr&lt;<span class="k">bool</span>&gt; &amp;flag,
+    <span class="k">bool</span> replacing = false) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Registers the flag the running <code>project.export</code> task owns (see <code>export_cancel_flag</code>).</p>
 

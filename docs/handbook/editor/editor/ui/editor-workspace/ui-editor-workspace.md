@@ -49,7 +49,9 @@ class CONJURE_API editor_workspace
 <tbody>
 <tr><td>public</td><td><code class="signature">DROP_<wbr>NOT_<wbr>TAKEN_<wbr>LINE</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"Drop files on the Assets panel to import them."</span></code></td><td>The Console line (<code>INFO</code>) of a drop the editor did not import: dropped elsewhere than on the Assets panel, with the panel closed or behind another tab, with a menu or dialog open, or held past <code>DROP_POSITION_WAIT_FRAMES</code> without a pointer position.</td></tr>
 <tr><td>public</td><td><code class="signature">DROP_<wbr>POSITION_<wbr>WAIT_<wbr>FRAMES</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">6</span></code></td><td>How many draws a drop waits for the pointer&#x27;s position while the platform has not told it (Wayland gives none with a drop, only with the next motion): past them the drop is let go.</td></tr>
+<tr><td>private</td><td><code class="signature">mAssetPicker</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-panel.html">asset_<wbr>picker</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Compile<wbr>Request</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-workspace.html">support::<wbr>tracked_<wbr>command</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Confirmed<wbr>Rename</code></td><td><code class="signature">std::<wbr>weak_<wbr>ptr&lt;<wbr><span class="k">const</span> <a href="../../editor-context.html">project_<wbr>rename</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Default<wbr>Layout<wbr>Pending</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Default<wbr>Layouts<wbr>Built</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Default<wbr>Tabs<wbr>Frames</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -78,10 +80,14 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">m<wbr>Lists<wbr>Focused</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Lists<wbr>Question</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLocate</code></td><td><code class="signature"><a href="ui-editor-workspace-script-location.html">script_location</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLocateTree</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-workspace.html">support::<wbr>prompt_<wbr>tree</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLocation</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-workspace.html">support::<wbr>folder_<wbr>picker</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMessage</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Missing<wbr>Recent</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Module<wbr>Consumer</code></td><td><code class="signature"><span class="k">const</span> <a href="../../editor-module-consumer/editor-module-consumer.html">editor_<wbr>module_<wbr>consumer</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Module<wbr>Panels<wbr>Changed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Module<wbr>Panels<wbr>Subscription</code></td><td><code class="signature"><a href="../../../../engine/core/event/event-subscription.html">core::event_subscription</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Open<wbr>Diagnostic</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPanels</code></td><td><code class="signature"><a href="../editor-panel/ui-panel-registry.html">panel_registry</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Panels<wbr>To<wbr>Hide</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Panel<wbr>To<wbr>Front</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
@@ -94,6 +100,7 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">m<wbr>Prefab<wbr>Message<wbr>Waiting</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Prefab<wbr>Request</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-workspace.html">support::<wbr>tracked_<wbr>command</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Properties<wbr>Focused</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mRecentPaths</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRevealGame</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSaveAsError</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Save<wbr>As<wbr>Open<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -101,6 +108,8 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">m<wbr>Save<wbr>As<wbr>Pending</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSavedLayout</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Saved<wbr>Open<wbr>States</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>pair&lt;<wbr>std::<wbr>string,<wbr> <span class="k">bool</span>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Save<wbr>Location</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-workspace.html">support::<wbr>folder_<wbr>picker</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSaveName</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSceneChoice</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSceneList</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Scene<wbr>To<wbr>Ask<wbr>Again</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr>std::<wbr>string&gt;</code></td><td><code class="signature">std::<wbr>make_<wbr>shared&lt;<wbr>std::<wbr>string&gt;()</code></td><td></td></tr>
@@ -108,8 +117,8 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Classes</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Diagnostics</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="ui-editor-workspace-script-diagnostic.html">script_<wbr>diagnostic</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Errors<wbr>Waiting</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Errors<wbr>Width</code></td><td><code class="signature"><a href="ui-editor-workspace-script-errors-width.html">script_errors_width</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Message<wbr>Waiting</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Move<wbr>Pair</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Move<wbr>Problem</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Open<wbr>Refusal</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Template</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -130,7 +139,6 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">m<wbr>Unrecorded<wbr>Message<wbr>Waiting</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Unrecorded<wbr>Request</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-workspace.html">support::<wbr>tracked_<wbr>command</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Unrecorded<wbr>Unasked</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">SAVE_AS_HINT</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"A path under assets://,<wbr> saved as a .scene.json file."</span></code></td><td>The hint over the Save scene as dialog&#x27;s path field: <code>true</code> whether the path typed or pre-filled ends in .<code>scene.json</code> or not (the suffix is added where it is missing, <code>editor_context::normalise_scene_path</code>), and for a path with or without its assets:// scheme.</td></tr>
 </tbody>
 </table>
 
@@ -376,7 +384,7 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-request-save-scene-as-1"><pre><code><span class="k">void</span> request_save_scene_as(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>Opens the Save scene as dialog on the next draw, its path field set to the scene&#x27;s path, or to &quot;scenes/&lt;scene name&gt;&quot; (&quot;scenes/untitled&quot; for an unnamed scene) when it has none. No-op without a scene, while playing or paused, or while the dialog is already pending.</p>
+<p>Opens Save Scene As with the scene&#x27;s name and folder on the next draw. A new scene starts in scenes. No-op without a scene, while playing or paused, or while the dialog is already pending.</p>
 
 #### `resolve_export_question` {#function-resolve-export-question}
 
@@ -404,7 +412,7 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-save-as-path-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;save_as_path() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The path in the Save scene as dialog&#x27;s field.</p>
+<p>The path suggested for Save Scene As, then the path from Name and Location as they change.</p>
 
 #### `save_as_pending` {#function-save-as-pending}
 
@@ -545,8 +553,7 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-draw-create-prefab-dialog-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> draw_create_prefab_dialog(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
-    <a href="../../kit/popups/kit-modal-dialog.html">kit::modal_dialog</a> &amp;dialog,
-    <span class="k">bool</span> appearing);</code></pre></div>
+    <a href="../../kit/popups/kit-modal-dialog.html">kit::modal_dialog</a> &amp;dialog);</code></pre></div>
 
 #### `draw_dialog_body` {#function-draw-dialog-body}
 
@@ -612,8 +619,7 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-draw-new-script-dialog-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> draw_new_script_dialog(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
-    <a href="../../kit/popups/kit-modal-dialog.html">kit::modal_dialog</a> &amp;dialog,
-    <span class="k">bool</span> appearing);</code></pre></div>
+    <a href="../../kit/popups/kit-modal-dialog.html">kit::modal_dialog</a> &amp;dialog);</code></pre></div>
 
 #### `draw_panel` {#function-draw-panel}
 
@@ -871,11 +877,6 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-undo-from-workspace-1"><pre><code><span class="k">void</span> undo_from_workspace(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-#### `unsaved_prompt_action` {#function-unsaved-prompt-action}
-
-<div class="function-declaration" id="function-unsaved-prompt-action-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> std::string_view unsaved_prompt_action(
-    <a href="../editor-workspace.html#symbol-ui-editor-workspace-pending-kind">pending_kind</a> trigger) <span class="k">noexcept</span>;</code></pre></div>
-
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
@@ -885,4 +886,6 @@ class CONJURE_API editor_workspace
 <a id="function-guard-scene-1"></a>
 <a id="function-load-layout-once"></a>
 <a id="function-load-layout-once-1"></a>
+<a id="function-unsaved-prompt-action"></a>
+<a id="function-unsaved-prompt-action-1"></a>
 <!-- doc-legacy-anchors:end -->

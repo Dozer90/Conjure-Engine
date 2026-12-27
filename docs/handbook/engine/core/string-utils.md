@@ -58,6 +58,12 @@ kind: header
 
 <p>Human readable <code><a href="types.html#symbol-byte">byte</a></code> count with binary units: &quot;512 B&quot;, &quot;1.0 KiB&quot;, &quot;1.5 MiB&quot;, &quot;2.0 GiB&quot;. Values below 1 KiB print as whole bytes; larger values print one decimal.</p>
 
+#### `str::format_short_bytes` {#function-str-format-short-bytes}
+
+<div class="function-declaration" id="function-str-format-short-bytes-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string format_short_bytes(<a href="types.html#symbol-u64">u64</a> bytes);</code></pre></div>
+
+<p>The same count as people read it in prompts and progress: &quot;512 B&quot;, &quot;1 KB&quot;, &quot;1.5 MB&quot;, &quot;4 GB&quot;. Still steps of 1024, with &quot;.0&quot; left out.</p>
+
 #### `str::from_utf16` {#function-str-from-utf16}
 
 <div class="function-declaration" id="function-str-from-utf16-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string from_utf16(std::u16string_view utf16);</code></pre></div>

@@ -482,6 +482,12 @@ class CONJURE_API asset_browser_panel final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> std::string &amp;path);</code></pre></div>
 
+#### `reveal_file` {#function-reveal-file}
+
+<div class="function-declaration" id="function-reveal-file-1"><pre><code><span class="k">void</span> reveal_file(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../../../engine/assets/asset-types.html#symbol-asset-id">assets::asset_id</a> &amp;id);</code></pre></div>
+
 #### `row_to_reveal` {#function-row-to-reveal}
 
 <div class="function-declaration" id="function-row-to-reveal-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../../../../../engine/core/types.html#symbol-usize">usize</a>&gt; row_to_reveal();</code></pre></div>

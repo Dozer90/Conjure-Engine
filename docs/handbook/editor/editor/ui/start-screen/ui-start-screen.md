@@ -111,7 +111,7 @@ class CONJURE_API start_screen final
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
     std::string_view folder);</code></pre></div>
 
-<p>What Open does: checks the typed folder (a project&#x27;s folder, or its <code>project.json</code>; quotes around it are dropped) and sends <code>project.open</code>. On failure the sentence for the user is kept (<code><a href="#function-open-problem-1">open_problem</a>()</code>) and the error returned: <code>INVALID_ARGUMENT</code> or <code>NOT_FOUND</code> from the check, or the command&#x27;s error.</p>
+<p>What Open does: checks the typed folder (a project&#x27;s folder, or its .cnjr file; quotes around it are dropped) and sends <code>project.open</code>. On failure the sentence for the user is kept (<code><a href="#function-open-problem-1">open_problem</a>()</code>) and the error returned: <code>INVALID_ARGUMENT</code> or <code>NOT_FOUND</code> from the check, or the command&#x27;s error.</p>
 
 #### `open_recent` {#function-open-recent}
 

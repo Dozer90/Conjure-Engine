@@ -135,6 +135,12 @@ class module_manager;
 class physics_world;
 ```
 
+### `project_rename` {#symbol-project-rename}
+
+```cpp
+struct project_rename;
+```
+
 ### `reflect::type_registry` {#symbol-reflect-type-registry}
 
 ```cpp

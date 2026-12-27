@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/engine/project.h` |
 | C++ guides | [Engine: the application and the frame](guides/index.md), [Running the engine](guides/running-the-engine.md) |
 
-<p><code><a href="project/project.html">project</a>.json</code>: schema version 1, <code>snake_case</code> keys. Unknown top-level keys log one <code>WARN</code> each and are preserved in <code>extensions</code> on save, unless <code>extensions</code> already has a member of that name, which wins; relative paths resolve against the <code><a href="project/project.html">project</a></code> root; &quot;<code>fixed_hz</code>&quot; is stored for readability and converted to fixedDeltaSeconds. The export pipeline writes the same file with &quot;cooked&quot;: <code>true</code> and &quot;<code>runtime_components</code>&quot;, the components the exported game may load at run time (conjure/core/runtime_loading.h).</p>
+<p>A .cnjr <code><a href="project/project.html">project</a></code> or cooked <code><a href="project/project.html">project</a>.json</code>: version 1, <code>snake_case</code> keys. Unknown top-level keys log one <code>WARN</code> each and are preserved in <code>extensions</code> on save, unless <code>extensions</code> already has a member of that name, which wins; relative paths resolve against the <code><a href="project/project.html">project</a></code> root; &quot;<code>fixed_hz</code>&quot; is stored for readability and converted to fixedDeltaSeconds. The export pipeline writes the same file with &quot;cooked&quot;: <code>true</code> and &quot;<code>runtime_components</code>&quot;, the components the exported game may load at run time (conjure/core/runtime_loading.h).</p>
 
 ## Structs
 
@@ -59,6 +59,7 @@ The checks of a start that <code>project::startup_problems()</code> makes, in it
 
 | Name | Type | Value | Description |
 |---|---|---|---|
+| <a id="variable-PROJECT_EXTENSION"></a><code>PROJECT_EXTENSION</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">".cnjr"</span></code> |  |
 | <a id="variable-PROJECT_FILE_NAME"></a><code>PROJECT_FILE_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"project.json"</span></code> |  |
 | <a id="variable-PROJECT_SCHEMA_VERSION"></a><code>PROJECT_SCHEMA_VERSION</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">1</span></code> |  |
 
@@ -84,6 +85,13 @@ The checks of a start that <code>project::startup_problems()</code> makes, in it
     std::string_view name);</code></pre></div>
 
 <p>One portable filename stem for the game, in UTF-8. Two display names can give the same stem.</p>
+
+#### `project_file_name` {#function-project-file-name}
+
+<div class="function-declaration" id="function-project-file-name-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string project_file_name(
+    std::string_view name);</code></pre></div>
+
+<p>The proposed UTF-8 source filename for a new or legacy <code><a href="project/project.html">project</a></code>. A later title change never renames it.</p>
 
 #### `ui_text_fields` {#function-ui-text-fields}
 

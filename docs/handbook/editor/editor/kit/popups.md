@@ -30,6 +30,8 @@ kind: header
 | [`kit::popup_list_props`](popups/kit-popup-list-props.md) | Where a popup list goes, what it shows without rows, and the row of the opener&#x27;s current value. |
 | [`kit::popup_list_search`](popups/kit-popup-list-search.md) | Keep one per searchable popup. Its rows stay fixed for one opening. The list clears the text on opening, measures once, and keeps the original row indices for the life of each query. |
 | [`kit::popup_menu_props`](popups/kit-popup-menu-props.md) | Where a popup opened by a widget goes: below <code>anchor</code> (above it when there is no room below), at least as wide. |
+| [`kit::prompt_fact`](popups/kit-prompt-fact.md) | A fact in a prompt. A path or name on its own has no label. |
+| [`kit::prompt_span`](popups/kit-prompt-span.md) | A <code><a href="../../../engine/core/types.html#symbol-byte">byte</a></code> range in one UTF-8 prompt sentence. Start and end on character boundaries. |
 
 ## Classes
 
@@ -67,6 +69,18 @@ enum class dialog_choice : u8 {
 ```
 
 What a dialog&#x27;s button row reported this frame.
+
+### `kit::prompt_sign` {#symbol-kit-prompt-sign}
+
+```cpp
+enum class prompt_sign : u8 {
+    NONE = 0,
+    WARNING,
+    FAILURE
+};
+```
+
+A prompt marks an irreversible action or unsafe code with a warning and a failure with a red sign.
 
 ## Forward Declarations
 
@@ -235,6 +249,12 @@ class layout_host;
 <div class="function-declaration" id="function-kit-popup-px-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a> popup_px(<a href="../../../engine/core/types.html#symbol-f32">f32</a> base, <span class="k">const</span> <a href="tokens/kit-token-set.html">token_set</a> &amp;tokens) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>A popup constant (the values above, given at 100 %) in pixels at the tokens&#x27; scale, rounded to whole pixels.</p>
+
+#### `kit::prompt_size` {#function-kit-prompt-size}
+
+<div class="function-declaration" id="function-kit-prompt-size-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string prompt_size(<a href="../../../engine/core/types.html#symbol-u64">u64</a> bytes);</code></pre></div>
+
+<p>A compact size for a prompt. Counts in 1024s, with labels such as 100 MB and 5.2 GB.</p>
 
 #### `kit::show_tooltip` {#function-kit-show-tooltip}
 

@@ -118,6 +118,12 @@ struct module_drawer_entry;
 struct project_description;
 ```
 
+### `ui::asset_picker` {#symbol-ui-asset-picker}
+
+```cpp
+class asset_picker;
+```
+
 ### `ui::row_clicks` {#symbol-ui-row-clicks}
 
 ```cpp

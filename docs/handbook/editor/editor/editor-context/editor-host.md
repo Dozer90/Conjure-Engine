@@ -72,6 +72,13 @@ class CONJURE_API editor_host
 
 <p>Validates the project directory now and schedules the engine restart over it for the next frame boundary (the current frame finishes on the old project).</p>
 
+#### `request_project_rename` {#function-request-project-rename}
+
+<div class="function-declaration" id="function-request-project-rename-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; request_project_rename(
+    std::shared_ptr&lt;<span class="k">const</span> <a href="../editor-context.html">project_rename</a>&gt; request) = <span class="mi">0</span>;</code></pre></div>
+
+<p>Queue one confirmed project-file rename for the next frame boundary.</p>
+
 #### `request_quit` {#function-request-quit}
 
 <div class="function-declaration" id="function-request-quit-1"><pre><code><span class="k">virtual</span> <span class="k">void</span> request_quit(

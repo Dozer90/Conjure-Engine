@@ -36,6 +36,14 @@ using panel_factory = std::function<std::unique_ptr<editor_panel>()>;
 
 Creates a panel instance.
 
+## Forward Declarations
+
+### `ui::asset_picker` {#symbol-ui-asset-picker}
+
+```cpp
+class asset_picker;
+```
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->

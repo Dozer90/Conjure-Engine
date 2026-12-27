@@ -50,7 +50,9 @@ class CONJURE_API project
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>private</td><td><code class="signature">mDescription</code></td><td><code class="signature"><a href="project-description.html">project_description</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mFileName</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">"project.cnjr"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Inherited<wbr>Window<wbr>Title</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr>std::<wbr>string&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mOpened</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Root<wbr>Directory</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
@@ -84,11 +86,17 @@ class CONJURE_API project
 
 <div class="function-declaration" id="function-description-2"><pre><code>[[<span class="na">nodiscard</span>]] <a href="project-description.html">project_description</a> &amp;description() <span class="k">noexcept</span>;</code></pre></div>
 
+#### `file_name` {#function-file-name}
+
+<div class="function-declaration" id="function-file-name-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;file_name() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The selected filename, in UTF-8.</p>
+
 #### `file_path` {#function-file-path}
 
 <div class="function-declaration" id="function-file-path-1"><pre><code>[[<span class="na">nodiscard</span>]] std::filesystem::path file_path() <span class="k">const</span>;</code></pre></div>
 
-<p>&lt;root&gt;/project.json.</p>
+<p>The selected file under <code><a href="#function-root-directory-1">root_directory</a>()</code>.</p>
 
 #### `game_name` {#function-game-name}
 
@@ -99,9 +107,17 @@ class CONJURE_API project
 #### `load` {#function-load}
 
 <div class="function-declaration" id="function-load-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;<a href="project.html">project</a>&gt; load(
-    <span class="k">const</span> std::filesystem::path &amp;directory);</code></pre></div>
+    <span class="k">const</span> std::filesystem::path &amp;path,
+    <a href="../project.html#symbol-project-parse-warnings">project_parse_warnings</a> warnings = project_parse_warnings::LOG);</code></pre></div>
 
-<p>Reads &lt;directory&gt;/project.json. <code>PROJECT_NOT_FOUND</code> when the directory or file is missing, then as <code><a href="#function-parse-1">parse</a>()</code>.</p>
+<p>Opens the selected <code><a href="project.html">project</a></code>. Unconverted source projects require an interactive rename first.</p>
+
+#### `locate` {#function-locate}
+
+<div class="function-declaration" id="function-locate-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;std::filesystem::path&gt; locate(
+    <span class="k">const</span> std::filesystem::path &amp;path);</code></pre></div>
+
+<p>Selects one existing .cnjr file or <code><a href="project.html">project</a>.json</code>, without opening or logging. An explicit filename selects just that file. A folder must have at most one .cnjr, which takes priority over <code><a href="project.html">project</a>.json</code>.</p>
 
 #### `module_manifests` {#function-module-manifests}
 
@@ -116,7 +132,15 @@ class CONJURE_API project
     std::filesystem::path rootDirectory,
     <a href="../project.html#symbol-project-parse-warnings">project_parse_warnings</a> warnings = project_parse_warnings::LOG);</code></pre></div>
 
-<p>Parses <code><a href="project.html">project</a>.json</code> text for a <code><a href="project.html">project</a></code> rooted at <code>rootDirectory</code>. <code>PROJECT_PARSE_FAILED</code> (with yyjson&#x27;s line and column), <code>PROJECT_SCHEMA_TOO_NEW</code>, <code>PROJECT_INVALID</code> (a non-object root, a missing or empty &quot;name&quot;, a member of the wrong type, a &quot;ui&quot; path that names no document of its kind, &quot;<code>ui.text.dynamic_pool_pages</code>&quot; 0 or over 16383, &quot;<code>ui.text.rasterise_per_frame</code>&quot; 0). A legacy <code>rendering.anti_aliasing</code> is moved into <code>rendering.defaults</code>, or dropped or kept as <code>renderingSection</code> describes, with one <code>WARN</code>; its values are not checked here. <code>warnings</code> <code>QUIET</code> logs none of the WARNs.</p>
+<p>Parses JSON text for a <code><a href="project.html">project</a></code> rooted at <code>rootDirectory</code>. <code>PROJECT_PARSE_FAILED</code> (with yyjson&#x27;s line and column), <code>PROJECT_SCHEMA_TOO_NEW</code>, <code>PROJECT_INVALID</code> (a non-object root, a missing or empty &quot;name&quot;, a member of the wrong type, a &quot;ui&quot; path that names no document of its kind, &quot;<code>ui.text.dynamic_pool_pages</code>&quot; 0 or over 16383, &quot;<code>ui.text.rasterise_per_frame</code>&quot; 0). A legacy <code>rendering.anti_aliasing</code> is moved into <code>rendering.defaults</code>, or dropped or kept as <code>renderingSection</code> describes, with one <code>WARN</code>; its values are not checked here. <code>warnings</code> <code>QUIET</code> logs none of the WARNs.</p>
+
+#### `reparse` {#function-reparse}
+
+<div class="function-declaration" id="function-reparse-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="project.html">project</a>&gt; reparse(
+    std::string_view text,
+    <a href="../project.html#symbol-project-parse-warnings">project_parse_warnings</a> warnings = project_parse_warnings::QUIET) <span class="k">const</span>;</code></pre></div>
+
+<p>Reads edited JSON for this exact file, retaining its name independently of the new title.</p>
 
 #### `root_directory` {#function-root-directory}
 
@@ -126,7 +150,7 @@ class CONJURE_API project
 
 <div class="function-declaration" id="function-save-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; save() <span class="k">const</span>;</code></pre></div>
 
-<p>Writes &lt;root&gt;/project.json (pretty printed) from <code><a href="#function-to-json-1">to_json</a>()</code> through <code>core::json::document::write_file</code>, which replaces the file in one step after flushing the new contents to the storage device (one device flush per save): a failed save leaves the previous <code><a href="project.html">project</a>.json</code> whole. <code>INVALID_STATE</code> when the document cannot be serialised, <code>INVALID_ARGUMENT</code> when a directory (or a link to one) is at <code><a href="project.html">project</a>.json</code>, <code>IO_FAILURE</code> for anything else (on Windows also a read-only <code><a href="project.html">project</a>.json</code>, or one another program holds open without sharing deletion).</p>
+<p>Atomically writes the pretty printed JSON to the selected file. If a loaded file has disappeared or become a link, saving fails instead of recreating it or following the link.</p>
 
 #### `startup_problems` {#function-startup-problems}
 
@@ -145,6 +169,14 @@ class CONJURE_API project
 #### `inherits_window_title` {#function-inherits-window-title}
 
 <div class="function-declaration" id="function-inherits-window-title-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> inherits_window_title() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `parse_named` {#function-parse-named}
+
+<div class="function-declaration" id="function-parse-named-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;<a href="project.html">project</a>&gt; parse_named(
+    std::string_view text,
+    std::filesystem::path rootDirectory,
+    <a href="../project.html#symbol-project-parse-warnings">project_parse_warnings</a> warnings,
+    std::string_view fileName);</code></pre></div>
 
 ## Operator Overloads
 

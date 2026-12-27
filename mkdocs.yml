@@ -2022,7 +2022,6 @@ nav:
                   - "ui::editor_workspace::panel_instance": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-panel-instance.md
                   - "ui::editor_workspace::pending_action": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-pending-action.md
                   - "ui::editor_workspace::script_diagnostic": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-script-diagnostic.md
-                  - "ui::editor_workspace::script_errors_width": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-script-errors-width.md
                   - "ui::editor_workspace::script_location": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-script-location.md
                   - "ui::menu_request": handbook/editor/editor/ui/editor-workspace/ui-menu-request.md
               - "export_dialog.h":
@@ -2223,6 +2222,7 @@ nav:
               - "fields.h":
                   - handbook/editor/editor/kit/fields.md
                   - "kit::angle_field_props": handbook/editor/editor/kit/fields/kit-angle-field-props.md
+                  - "kit::asset_slot_actions": handbook/editor/editor/kit/fields/kit-asset-slot-actions.md
                   - "kit::asset_slot_props": handbook/editor/editor/kit/fields/kit-asset-slot-props.md
                   - "kit::colour_field_props": handbook/editor/editor/kit/fields/kit-colour-field-props.md
                   - "kit::colour_swatch_props": handbook/editor/editor/kit/fields/kit-colour-swatch-props.md
@@ -2288,6 +2288,8 @@ nav:
                   - "kit::popup_list_search": handbook/editor/editor/kit/popups/kit-popup-list-search.md
                   - "kit::popup_menu": handbook/editor/editor/kit/popups/kit-popup-menu.md
                   - "kit::popup_menu_props": handbook/editor/editor/kit/popups/kit-popup-menu-props.md
+                  - "kit::prompt_fact": handbook/editor/editor/kit/popups/kit-prompt-fact.md
+                  - "kit::prompt_span": handbook/editor/editor/kit/popups/kit-prompt-span.md
               - "record.h":
                   - handbook/editor/editor/kit/record.md
                   - "kit::frame_record": handbook/editor/editor/kit/record/kit-frame-record.md

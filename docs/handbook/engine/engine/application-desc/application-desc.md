@@ -57,7 +57,8 @@ struct CONJURE_API application_desc
 
 <div class="function-declaration" id="function-from-options-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;<a href="application-desc.html">application_desc</a>&gt; from_options(
     <span class="k">const</span> <a href="../command-line/command-line-options.html">command_line_options</a> &amp;options,
-    <span class="k">const</span> <a href="../engine-config/engine-config.html">engine_config</a> &amp;baseConfig);</code></pre></div>
+    <span class="k">const</span> <a href="../engine-config/engine-config.html">engine_config</a> &amp;baseConfig,
+    <a href="../project.html#symbol-project-parse-warnings">project_parse_warnings</a> warnings = project_parse_warnings::LOG);</code></pre></div>
 
 <p>The same merge from already parsed options.</p>
 

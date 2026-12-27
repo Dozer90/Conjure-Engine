@@ -56,6 +56,7 @@ class CONJURE_API editor_application final : public editor_host
 <tr><td>private</td><td><code class="signature">m<wbr>Move<wbr>Warnings</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOptions</code></td><td><code class="signature"><a href="../editor-options/editor-options.html">editor_options</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Project</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr>std::<wbr>filesystem::<wbr>path&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Rename</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><span class="k">const</span> <a href="../editor-context.html">project_<wbr>rename</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Quit<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mScripts</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-application.html">script_<wbr>build</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mServer</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../protocol/protocol-server/protocol-server.html">protocol_<wbr>server</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
@@ -155,7 +156,8 @@ class CONJURE_API editor_application final : public editor_host
 
 <div class="function-declaration" id="function-make-engine-desc-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../../engine/core/result/result.html">core::result</a>&lt;<a href="../../../engine/engine/application-desc/application-desc.html">engine::application_desc</a>&gt; make_engine_desc(
     <span class="k">const</span> <a href="../editor-options/editor-options.html">editor_options</a> &amp;options,
-    <span class="k">const</span> std::filesystem::path &amp;projectPath);</code></pre></div>
+    <span class="k">const</span> std::filesystem::path &amp;projectPath,
+    <a href="../../../engine/engine/project.html#symbol-project-parse-warnings">engine::project_parse_warnings</a> warnings = engine::project_parse_warnings::LOG);</code></pre></div>
 
 <p>The engine configuration the options produce for a project directory (empty = none): the merge of <code>engine_config::defaults()</code> (editor = <code>true</code>), --headless, <code>project.json</code> and the engine arguments, plus the editor&#x27;s scripting policy (<code>scripting.gameAssembly</code> is empty: the editor loads the build of the project&#x27;s own scripts, <code><a href="#function-engine-starting-1">engine_starting</a>()</code>) and, for a headless session that serves the AI protocol (--ai-stdio or a TCP server, without --exec and --export), <code>pacing.paceForcedDelta</code>. An editor with a window renders whatever the project&#x27;s <code>rendering.enabled</code> says (that is its exported game&#x27;s), and only --no-render turns it off. Fails with <code>BAD_ARGUMENTS</code> naming every option neither the editor nor the engine knows, before the project is loaded. Exposed for tests.</p>
 
@@ -196,6 +198,11 @@ class CONJURE_API editor_application final : public editor_host
     <span class="k">const</span> std::filesystem::path &amp;directory) <span class="k">override</span>;</code></pre></div>
 
 <p>Checks <code>project.json</code> in the directory, then that the project is trusted (<code>PROJECT_NOT_TRUSTED</code> otherwise, and nothing is scheduled), then schedules the engine restart over it for the next frame boundary. A project whose trust is revoked before that boundary is not opened: the restart is dropped with a <code>WARN</code> and the editor stays on the project it has.</p>
+
+#### `request_project_rename` {#function-request-project-rename}
+
+<div class="function-declaration" id="function-request-project-rename-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; request_project_rename(
+    std::shared_ptr&lt;<span class="k">const</span> <a href="../editor-context.html">project_rename</a>&gt; request) <span class="k">override</span>;</code></pre></div>
 
 #### `request_quit` {#function-request-quit}
 

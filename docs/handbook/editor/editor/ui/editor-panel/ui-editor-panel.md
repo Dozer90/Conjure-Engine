@@ -50,7 +50,9 @@ class CONJURE_API editor_panel
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>private</td><td><code class="signature">mChrome</code></td><td><code class="signature"><a href="../../kit/containers/kit-panel-chrome.html">kit::panel_chrome</a></code></td><td>—</td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLocalPicker</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-panel.html">asset_<wbr>picker</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOpen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Shared<wbr>Picker</code></td><td><code class="signature"><a href="../editor-panel.html">asset_picker</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -147,6 +149,15 @@ class CONJURE_API editor_panel
     std::string_view registryName);</code></pre></div>
 
 <p>The ImGui window name of a panel without the dock chrome: &quot;&lt;title&gt;###&lt;<code>registryName</code>&gt;&quot; (&quot;Scene###viewport&quot;), or the title alone when <code>registryName</code> is empty. ImGui identifies the window by the part from &quot;###&quot; on, so &quot;###viewport&quot; finds it whatever the name.</p>
+
+### Protected
+
+#### `asset_fields` {#function-asset-fields}
+
+<div class="function-declaration" id="function-asset-fields-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../editor-panel.html">asset_picker</a> &amp;asset_fields(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>The workspace&#x27;s shared asset choices and previews, private to this panel when drawn on its own.</p>
 
 <!-- doc-content:notes:start -->
 

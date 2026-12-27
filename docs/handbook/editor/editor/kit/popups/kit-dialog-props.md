@@ -33,6 +33,7 @@ struct dialog_props
 <tbody>
 <tr><td>public</td><td><code class="signature">minWidth</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature">DIALOG_MIN_WIDTH</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">note</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">prompt</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">title</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>

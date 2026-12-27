@@ -20,7 +20,6 @@ kind: header
 | [`ui::editor_workspace::panel_instance`](editor-workspace/ui-editor-workspace-panel-instance.md) |  |
 | [`ui::editor_workspace::pending_action`](editor-workspace/ui-editor-workspace-pending-action.md) |  |
 | [`ui::editor_workspace::script_diagnostic`](editor-workspace/ui-editor-workspace-script-diagnostic.md) | One diagnostic of the build Compile scripts ran and that failed (<code>script.compile</code>&#x27;s <code>COMPILE_FAILED</code>), as the Script errors dialog lists it. |
-| [`ui::editor_workspace::script_errors_width`](editor-workspace/ui-editor-workspace-script-errors-width.md) | The width of the Script errors list&#x27;s widest line (<code>kit::log_line_width</code>), measured once per set of diagnostics and again only when the <code>LOG</code> font&#x27;s advance or the UI scale it was measured at changes. |
 | [`ui::editor_workspace::script_location`](editor-workspace/ui-editor-workspace-script-location.md) |  |
 | [`ui::menu_request`](editor-workspace/ui-menu-request.md) | A command the menu bar fires with a fixed argument set. |
 
@@ -85,7 +84,7 @@ enum class pending_kind : u8 {
 };
 ```
 
-What raises the unsaved-changes prompt: an action that replaces the open scene or ends the session, held while the prompt asks, and before that while questions about an export or imports do (<code>ends_engine</code>). Its question ends with the trigger&#x27;s own phrase (<code>unsaved_prompt_action</code>, the owner&#x27;s ruling of 2026-12-10), whose switch has no default: a trigger added without a phrase does not compile (-Wswitch, an error with warnings as errors).
+What raises the unsaved-changes prompt: an action that replaces the open scene or ends the session, held while the prompt asks, and before that while questions about an export or imports do (<code>ends_engine</code>).
 
 ### `ui::unsaved_choice` {#symbol-ui-unsaved-choice}
 
@@ -100,6 +99,18 @@ enum class unsaved_choice : u8 {
 An answer to the unsaved-changes prompt.
 
 ## Forward Declarations
+
+### `ui::support::folder_picker` {#symbol-ui-support-folder-picker}
+
+```cpp
+class folder_picker;
+```
+
+### `ui::support::prompt_tree` {#symbol-ui-support-prompt-tree}
+
+```cpp
+struct prompt_tree;
+```
 
 ### `ui::support::tracked_command` {#symbol-ui-support-tracked-command}
 
