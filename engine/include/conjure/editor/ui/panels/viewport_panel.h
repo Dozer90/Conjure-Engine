@@ -371,6 +371,7 @@ namespace conjure::editor::ui {
             [[nodiscard]] bool shows_selected(editor_context &context, const core::uuid &guid) const;
             void draw_editor_overlays(editor_context &context, const kit::rect &picture);
             [[nodiscard]] bool draw_gizmo(editor_context &context);
+            [[nodiscard]] bool shows_light_handles(editor_context &context) const;
             [[nodiscard]] bool draw_light_handles(editor_context &context, const kit::rect &picture, bool canPress);
             [[nodiscard]] std::optional<math::vec2> update_box(editor_context &context, const kit::rect &picture);
             void finish_box(editor_context &context);

@@ -122,13 +122,15 @@ namespace conjure::editor::ui {
             /// manipulation. Call once per frame between ImGui::Begin and End of the viewport window.
             /// Returns true in a frame that moved the selection (ImGuizmo reported a manipulation, or a drag's delta
             /// was applied). While SELECT is the active operation it draws nothing, reports no hover and starts no
-            /// drag; a drag begun with another tool before SELECT was chosen finishes with that tool.
+            /// drag; a drag begun with another tool before SELECT was chosen finishes with that tool. While
+            /// 'covered', something drawn over the handles has the pointer: they neither light nor take the press.
             /// </summary>
             bool draw(
               editor_context &context,
               const math::vec2 &rectMin,
               const math::vec2 &rectSize,
-              bool navigating = false
+              bool navigating = false,
+              bool covered = false
             );
 
             /// <summary>

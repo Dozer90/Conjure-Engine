@@ -249,7 +249,8 @@ namespace conjure::editor::ui {
       editor_context &context,
       const math::vec2 &rectMin,
       const math::vec2 &rectSize,
-      bool navigating
+      bool navigating,
+      bool covered
     ) {
         // ImGuizmo's own hover flag is refreshed only by a frame that draws the gizmo, so it would go stale here; so
         // would the handle it reported, which lights an axis only when the last draw showed the gizmo.
@@ -303,13 +304,19 @@ namespace conjure::editor::ui {
         // Disabling ImGuizmo greys the handles. Hide only the dismissing press for this call so
         // the axes keep their colours and the popup still sees the press. Leave existing drags alone.
         const bool dismissing = !mDragging &&
-          (navigating || (kit::any_popup_open() && kit::mouse_clicked(kit::mouse_button::LEFT)));
+          (navigating || covered || (kit::any_popup_open() && kit::mouse_clicked(kit::mouse_button::LEFT)));
         ImGuiIO &io = ImGui::GetIO();
         const bool down = io.MouseDown[ImGuiMouseButton_Left];
         const bool clicked = io.MouseClicked[ImGuiMouseButton_Left];
+        const ImVec2 pointer = io.MousePos;
+        const bool hidden = covered && !mDragging;
         if (dismissing) {
             io.MouseDown[ImGuiMouseButton_Left] = false;
             io.MouseClicked[ImGuiMouseButton_Left] = false;
+        }
+        if (hidden) {
+            // Far from every handle, so none lights.
+            io.MousePos = ImVec2(rectMin.x - 1.0e4f, rectMin.y - 1.0e4f);
         }
         const bool manipulated = ImGuizmo::Manipulate(
           &view[0][0],
@@ -324,7 +331,8 @@ namespace conjure::editor::ui {
             io.MouseDown[ImGuiMouseButton_Left] = down;
             io.MouseClicked[ImGuiMouseButton_Left] = clicked;
         }
-        mOverHandle = ImGuizmo::IsOver();
+        io.MousePos = pointer;
+        mOverHandle = !hidden && ImGuizmo::IsOver();
         const bool inUse = ImGuizmo::IsUsing();
         if (inUse && !mDragging) {
             begin_drag(context);

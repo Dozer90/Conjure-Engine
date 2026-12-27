@@ -1292,8 +1292,14 @@ namespace conjure::editor::ui {
         // state, so a hover left over from the last selection cannot block the next pick. A drag's edits are the
         // gizmo's: the Persist panel's "Changed by" names it (play_edit_log.h).
         const edit_origin_scope gizmoEdits(context.play(), edit_origin::GIZMO);
-        const bool lightDrag = mLightHandles != nullptr && mLightHandles->is_dragging();
-        return mGizmo.draw(context, mRectMin, mRectSize, mCameraDrag != camera_drag::NONE || lightDrag);
+        // A light's dots lie over the arrows and rings, so the pointer on one is not on the gizmo.
+        bool covered = false;
+        if (mLightHandles != nullptr) {
+            const kit::rect picture = kit::rect::at(mRectMin, mRectSize);
+            covered = mLightHandles->is_dragging() || (shows_light_handles(context) &&
+              mLightHandles->is_over(context, *mItems->target(), picture, mGizmo));
+        }
+        return mGizmo.draw(context, mRectMin, mRectSize, mCameraDrag != camera_drag::NONE, covered);
     }
 
     namespace {
@@ -1329,10 +1335,14 @@ namespace conjure::editor::ui {
         }
     }
 
+    bool viewport_panel::shows_light_handles(editor_context &context) const {
+        return mItems->target().has_value() && context.debug_draw().icons && context.debug_draw().gizmos &&
+          mBox == nullptr && context.current_view_mode() != editor_context::view_mode::TWO_D;
+    }
+
     bool viewport_panel::draw_light_handles(editor_context &context, const kit::rect &picture, bool canPress) {
         const auto &target = mItems->target();
-        if (!target || !context.debug_draw().icons || !context.debug_draw().gizmos || mBox != nullptr ||
-          context.current_view_mode() == editor_context::view_mode::TWO_D) {
+        if (!shows_light_handles(context)) {
             if (mLightHandles != nullptr) {
                 mLightHandles->end_drag(context);
             }

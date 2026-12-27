@@ -322,6 +322,11 @@ namespace conjure::editor::kit {
             void dot(const math::vec2 &centre, f32 diameter, colour_token colour) const;
 
             /// <summary>
+            /// dot() in a literal colour, for one that is data: a light's own colour on its handles.
+            /// </summary>
+            void dot(const math::vec2 &centre, f32 diameter, const theme_colour &colour) const;
+
+            /// <summary>
             /// A circle's outline drawn inside the disc dot() fills for the same centre and diameter: 'thickness'
             /// pixels (0: LINE_WIDTH) wide, so a ring drawn over a dot edges it exactly (a hovered ball of the Scene
             /// view's view-axes disc). Nothing for a diameter at or below the thickness, or one that is not finite.

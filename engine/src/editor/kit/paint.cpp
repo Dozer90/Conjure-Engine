@@ -797,15 +797,18 @@ namespace conjure::editor::kit {
     }
 
     void painter::dot(const math::vec2 &centre, f32 diameter, colour_token colour) const {
-        if (!usable()) {
-            return;
+        if (usable()) {
+            dot(centre, diameter, tokens().colour(colour));
         }
-        if (!(diameter > 0.0f)) {
+    }
+
+    void painter::dot(const math::vec2 &centre, f32 diameter, const theme_colour &colour) const {
+        if (!usable() || !(diameter > 0.0f)) {
             return;
         }
         const f32 radius = diameter * 0.5f;
         const ImVec2 corner(std::round(centre.x - radius), std::round(centre.y - radius));
-        mDrawList->AddCircleFilled(ImVec2(corner.x + radius, corner.y + radius), radius, packed(colour));
+        mDrawList->AddCircleFilled(ImVec2(corner.x + radius, corner.y + radius), radius, to_imcolour(colour));
     }
 
     void painter::circle(const math::vec2 &centre, f32 diameter, colour_token colour, f32 thickness) const {

@@ -68,6 +68,15 @@ namespace conjure::editor::ui {
               bool canPress
             );
 
+            // Whether the pointer is on a dot. Dots lie over the transform gizmo, so the panel asks before it draws
+            // the gizmo: what is on top takes the press.
+            [[nodiscard]] bool is_over(
+              editor_context &context,
+              const shape_target &target,
+              const kit::rect &picture,
+              const gizmo_controller &gizmo
+            ) const;
+
             void end_drag(editor_context &context);
 
         private:

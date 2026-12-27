@@ -854,8 +854,8 @@ The shell after editor UX round 2 (2026-12-09):
   stats card) is off by default (`debug_draw_flags::info`, memory only, `view.debug_draw {info}`); the
   camera frame label is the camera's name; no play banner.
   With Icons and Gizmos enabled in 3D, `light_handles` draws the primary light's ranges or cone angles in every tool.
-  It uses the Scene walk's local axes and a coalesced `component.set` transaction per drag. The transform gizmo gets
-  the press first. Ctrl uses the Move or Rotate step, and Escape puts the original value back.
+  It uses the Scene walk's local axes and a coalesced `component.set` transaction per drag. A dot over the
+  transform gizmo takes the press. Ctrl uses the Move or Rotate step, and Escape puts the original value back.
 - Inspector (`inspector_panel`, `property_drawer`): a header row with the entity pin (play only) and the ⋮ settings
   menu, whose Advanced toggle (per session, off at every launch) shows the guid and entity metadata (the parent link and
   prefab markers read only, since component.set refuses them, and never offered by Add component); the Entity section

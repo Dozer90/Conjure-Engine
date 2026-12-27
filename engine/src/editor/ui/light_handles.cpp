@@ -78,10 +78,12 @@ namespace conjure::editor::ui {
               const shape_target &target,
               const math::mat4 &clip,
               const kit::rect &picture,
-              const std::optional<math::vec2> &pivot,
+              const gizmo_controller &gizmo,
               f32 scale
             ) {
                 const object_shape &shape = target.shape;
+                const auto centre = gizmo.pivot_position();
+                const auto pivot = centre ? project_to_picture(clip, *centre, picture) : std::nullopt;
                 const auto add = [&](const light_field &field, const math::vec3 &line) {
                     const f32 value = shape.*field.member;
                     const math::vec3 offset = field.angle ?
@@ -152,6 +154,10 @@ namespace conjure::editor::ui {
                 return result;
             }
         };
+
+        [[nodiscard]] math::mat4 clip_from_world(const editor_camera &camera, const kit::rect &picture) {
+            return camera.projection_matrix(picture.width() / picture.height()) * camera.view_matrix();
+        }
 
         [[nodiscard]] std::optional<f32> coordinate(
           const math::ray &ray,
@@ -280,6 +286,23 @@ namespace conjure::editor::ui {
         return true;
     }
 
+    bool light_handles::is_over(
+      editor_context &context,
+      const shape_target &target,
+      const kit::rect &picture,
+      const gizmo_controller &gizmo
+    ) const {
+        const auto mouse = kit::mouse_position();
+        if (!mouse || !picture.contains(*mouse)) {
+            return false;
+        }
+        const f32 scale = kit::require_kit().tokens().scale;
+        const math::mat4 view = clip_from_world(context.camera(), picture);
+        handle_list handles = {};
+        handles.gather(target, view, picture, gizmo, scale);
+        return handles.hit(*mouse, project_to_picture(view, target.shape.position, picture), scale) != nullptr;
+    }
+
     void light_handles::end_drag(editor_context &context) {
         if (mDrag && mDrag->transaction) {
             // A scene change can already have cleared the history and its open transactions.
@@ -329,19 +352,17 @@ namespace conjure::editor::ui {
         const f32 scale = paint.tokens().scale;
         const editor_camera &camera = context.camera();
         const f32 aspect = picture.width() / picture.height();
-        const math::mat4 view = camera.projection_matrix(aspect) * camera.view_matrix();
-        const auto pivot = gizmo.pivot_position();
+        const math::mat4 view = clip_from_world(camera, picture);
         handle_list handles = {};
-        handles.gather(target, view, picture, pivot ? project_to_picture(view, *pivot, picture) : std::nullopt, scale);
+        handles.gather(target, view, picture, gizmo, scale);
         const handle *hot = canPress && mouse && !held ?
           handles.hit(*mouse, project_to_picture(view, shape.position, picture), scale) : nullptr;
         for (usize index = 0; index < handles.count; ++index) {
             const handle &dot = handles.dots[index];
             const bool selected = hot == &dot || (mDrag && mDrag->field == dot.field && mDrag->line == dot.line);
-            const f32 radius = scale * (selected ? 6.0f : 4.5f);
-            const f32 inner = radius - 1.5f * scale;
-            paint.fill_colour({dot.screen - radius, dot.screen + radius}, theme_colour{16, 16, 16, 255}, radius);
-            paint.fill_colour({dot.screen - inner, dot.screen + inner}, ink, inner);
+            const f32 size = scale * (selected ? 14.0f : 10.0f);
+            paint.dot(dot.screen, size, theme_colour{16, 16, 16, 255});
+            paint.dot(dot.screen, size - 4.0f * scale, ink);
         }
         if (!mouse || (!held && (hot == nullptr || !kit::mouse_clicked(kit::mouse_button::LEFT)))) {
             return false;
