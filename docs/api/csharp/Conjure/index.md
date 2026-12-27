@@ -73,6 +73,7 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`LayerMask`](LayerMask.md) | A set of physics layers as a 32-bit mask (bit i = layer i); the filter of the physics queries. |
 | [`MaterialAsset`](MaterialAsset.md) |  |
 | [`MeshAsset`](MeshAsset.md) |  |
+| [`MeshRenderer`](MeshRenderer.md) | The mesh, material slots, and shadow switches of one object. |
 | [`ModelAsset`](ModelAsset.md) |  |
 | [`ModuleInfo`](ModuleInfo.md) | One module of the registry as the <code>modules_*</code> entries report it. |
 | [`PhaseIndexSet`](PhaseIndexSet.md) | Index of the instance in each phase list (-1 when absent). |

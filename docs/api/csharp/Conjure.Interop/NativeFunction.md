@@ -189,6 +189,13 @@ public enum NativeFunction
 <tr id="member-windowsettitle"><td><code>WindowSetTitle</code></td><td><code>157</code></td><td><p>The set title function of the window group.</p></td></tr>
 <tr id="member-windowsetsize"><td><code>WindowSetSize</code></td><td><code>158</code></td><td><p>The set size function of the window group.</p></td></tr>
 <tr id="member-windowsetfullscreen"><td><code>WindowSetFullscreen</code></td><td><code>159</code></td><td><p>The set fullscreen function of the window group.</p></td></tr>
+<tr id="member-rendermeshexists"><td><code>RenderMeshExists</code></td><td><code>160</code></td><td><p>The mesh exists function of the render group.</p></td></tr>
+<tr id="member-rendermeshgetasset"><td><code>RenderMeshGetAsset</code></td><td><code>161</code></td><td><p>The mesh get asset function of the render group.</p></td></tr>
+<tr id="member-rendermeshsetasset"><td><code>RenderMeshSetAsset</code></td><td><code>162</code></td><td><p>The mesh set asset function of the render group.</p></td></tr>
+<tr id="member-rendermeshgetshadow"><td><code>RenderMeshGetShadow</code></td><td><code>163</code></td><td><p>The mesh get shadow function of the render group.</p></td></tr>
+<tr id="member-rendermeshsetshadow"><td><code>RenderMeshSetShadow</code></td><td><code>164</code></td><td><p>The mesh set shadow function of the render group.</p></td></tr>
+<tr id="member-rendermeshgetcolour"><td><code>RenderMeshGetColour</code></td><td><code>165</code></td><td><p>The mesh get colour function of the render group.</p></td></tr>
+<tr id="member-rendermeshsetcolour"><td><code>RenderMeshSetColour</code></td><td><code>166</code></td><td><p>The mesh set colour function of the render group.</p></td></tr>
 </tbody>
 </table>
 

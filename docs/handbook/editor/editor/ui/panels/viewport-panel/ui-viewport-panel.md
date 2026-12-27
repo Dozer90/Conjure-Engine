@@ -86,6 +86,8 @@ class CONJURE_API viewport_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mMenuTarget</code></td><td><code class="signature"><a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mNavigation</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../viewport-panel.html">scene_<wbr>navigation</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Navigation<wbr>Keys</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Object<wbr>Shapes<wbr>Drawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Object<wbr>Shapes<wbr>Partial</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOutlines</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Outline<wbr>Visits</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPicks</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -97,6 +99,7 @@ class CONJURE_API viewport_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">m<wbr>Request<wbr>Reveal</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRightPress</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="ui-viewport-panel-right-press.html">right_<wbr>press</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSceneKeys</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Selected<wbr>Marks</code></td><td><code class="signature">std::vector&lt;<a href="../../../../../engine/core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSelection</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../viewport-panel.html">viewport_<wbr>outlines</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mShown</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Surface<wbr>Active</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -194,6 +197,12 @@ class CONJURE_API viewport_panel final : public editor_panel
 <div class="function-declaration" id="function-is-shown-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_shown() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True when the window was visible in the frame before the last <code><a href="#function-update-1">update</a>()</code> (an open panel whose tab is behind another one is not).</p>
+
+#### `object_shapes_drawn` {#function-object-shapes-drawn}
+
+<div class="function-declaration" id="function-object-shapes-drawn-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u32">u32</a> object_shapes_drawn() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The lights and cameras whose shapes the last frame drew whole (Icons): 0 with the flag off.</p>
 
 #### `outline_count` {#function-outline-count}
 
@@ -297,6 +306,14 @@ class CONJURE_API viewport_panel final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;picture);</code></pre></div>
 
+#### `draw_object_shapes` {#function-draw-object-shapes}
+
+<div class="function-declaration" id="function-draw-object-shapes-1"><pre><code><span class="k">void</span> draw_object_shapes(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;picture);</code></pre></div>
+
+<p>What each light reaches and each camera sees, around its icon and in the icon&#x27;s colour: faint, and at full strength for a selected one. A point light&#x27;s shows only then.</p>
+
 #### `draw_options_strip` {#function-draw-options-strip}
 
 <div class="function-declaration" id="function-draw-options-strip-1"><pre><code><span class="k">void</span> draw_options_strip(
@@ -310,9 +327,22 @@ class CONJURE_API viewport_panel final : public editor_panel
     <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;picture,
     <span class="k">bool</span> hovered);</code></pre></div>
 
+#### `draw_scene_icon` {#function-draw-scene-icon}
+
+<div class="function-declaration" id="function-draw-scene-icon-1"><pre><code><span class="k">void</span> draw_scene_icon(
+    <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;picture,
+    <a href="../../../../../engine/core/types.html#symbol-usize">usize</a> mark,
+    <span class="k">bool</span> selected) <span class="k">const</span>;</code></pre></div>
+
 #### `draw_scene_marks` {#function-draw-scene-marks}
 
 <div class="function-declaration" id="function-draw-scene-marks-1"><pre><code><span class="k">void</span> draw_scene_marks(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;picture);</code></pre></div>
+
+#### `draw_selected_icons` {#function-draw-selected-icons}
+
+<div class="function-declaration" id="function-draw-selected-icons-1"><pre><code><span class="k">void</span> draw_selected_icons(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;picture);</code></pre></div>
 
@@ -348,6 +378,14 @@ class CONJURE_API viewport_panel final : public editor_panel
 <div class="function-declaration" id="function-pick-target-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a>&gt; pick_target(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;uv);</code></pre></div>
+
+#### `shows_selected` {#function-shows-selected}
+
+<div class="function-declaration" id="function-shows-selected-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> shows_selected(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;guid) <span class="k">const</span>;</code></pre></div>
+
+<p>True for a selected entity, or one the box being drawn would select.</p>
 
 #### `update_box` {#function-update-box}
 

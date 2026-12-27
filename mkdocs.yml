@@ -139,6 +139,7 @@ nav:
               - "Log": api/csharp/Conjure/Log.md
               - "MaterialAsset": api/csharp/Conjure/MaterialAsset.md
               - "MeshAsset": api/csharp/Conjure/MeshAsset.md
+              - "MeshRenderer": api/csharp/Conjure/MeshRenderer.md
               - "ModelAsset": api/csharp/Conjure/ModelAsset.md
               - "ModuleInfo": api/csharp/Conjure/ModuleInfo.md
               - "ModuleKind": api/csharp/Conjure/ModuleKind.md
@@ -214,6 +215,7 @@ nav:
               - "JointKind": api/csharp/Conjure.Components/JointKind.md
               - "Layer": api/csharp/Conjure.Components/Layer.md
               - "Light": api/csharp/Conjure.Components/Light.md
+              - "LightAttenuation": api/csharp/Conjure.Components/LightAttenuation.md
               - "LightData": api/csharp/Conjure.Components/LightData.md
               - "LightType": api/csharp/Conjure.Components/LightType.md
               - "LocalTransform": api/csharp/Conjure.Components/LocalTransform.md

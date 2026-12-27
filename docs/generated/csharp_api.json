@@ -4434,6 +4434,46 @@
       ]
     },
     {
+      "id": "T:Conjure.Components.LightAttenuation",
+      "namespace": "Conjure.Components",
+      "name": "LightAttenuation",
+      "kind": "enum",
+      "declaration": [
+        "public enum LightAttenuation : byte"
+      ],
+      "doc": {
+        "summary": "How a point light fades from its inner range to the edge of its reach."
+      },
+      "members": [
+        {
+          "id": "F:Conjure.Components.LightAttenuation.Natural",
+          "kind": "enum_member",
+          "name": "Natural",
+          "access": "public",
+          "declaration": [
+            "Natural = 0"
+          ],
+          "value": "0",
+          "doc": {
+            "summary": "Brightness falls with the square of the distance and fades to zero at the edge."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.LightAttenuation.Smooth",
+          "kind": "enum_member",
+          "name": "Smooth",
+          "access": "public",
+          "declaration": [
+            "Smooth = 1"
+          ],
+          "value": "1",
+          "doc": {
+            "summary": "Brightness fades smoothly at a rate set by Falloff."
+          }
+        }
+      ]
+    },
+    {
       "id": "T:Conjure.Components.LightData",
       "namespace": "Conjure.Components",
       "name": "LightData",
@@ -4458,6 +4498,23 @@
             },
             " Type"
           ]
+        },
+        {
+          "id": "F:Conjure.Components.LightData.Attenuation",
+          "kind": "field",
+          "name": "Attenuation",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.LightAttenuation",
+              "text": "LightAttenuation"
+            },
+            " Attenuation"
+          ],
+          "doc": {
+            "summary": "How a point light fades with distance. Defaults to Natural."
+          }
         },
         {
           "id": "F:Conjure.Components.LightData.Position",
@@ -4593,6 +4650,30 @@
           ]
         },
         {
+          "id": "F:Conjure.Components.LightData.InnerRange",
+          "kind": "field",
+          "name": "InnerRange",
+          "access": "public",
+          "declaration": [
+            "public float InnerRange"
+          ],
+          "doc": {
+            "summary": "Distance in metres over which a point light keeps its brightness. Defaults to zero.\nThe light uses at most Range."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.LightData.Falloff",
+          "kind": "field",
+          "name": "Falloff",
+          "access": "public",
+          "declaration": [
+            "public float Falloff"
+          ],
+          "doc": {
+            "summary": "How quickly a point light fades with Smooth attenuation, from 0.1 to 8. Higher values fade faster."
+          }
+        },
+        {
           "id": "P:Conjure.Components.LightData.Default",
           "kind": "property",
           "name": "Default",
@@ -4607,7 +4688,7 @@
             " Default { get; }"
           ],
           "doc": {
-            "summary": "The engine's defaults: a white 10 cd point light pointing down, range 10 m, cones 0.4 / 0.6 rad, source\n0.05 m, no shadows, the default filter, a 512 tile."
+            "summary": "The engine's defaults: a white 10 cd point light pointing down, range 10 m, cones 0.4 / 0.6 rad, source\n0.05 m, no shadows, the default filter, and a 512 tile. Attenuation is Natural, InnerRange is zero,\nand Falloff is 1."
           }
         }
       ]
@@ -13167,6 +13248,97 @@
           "doc": {
             "summary": "The set fullscreen function of the window group."
           }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.RenderMeshExists",
+          "kind": "enum_member",
+          "name": "RenderMeshExists",
+          "access": "public",
+          "declaration": [
+            "RenderMeshExists = 160"
+          ],
+          "value": "160",
+          "doc": {
+            "summary": "The mesh exists function of the render group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.RenderMeshGetAsset",
+          "kind": "enum_member",
+          "name": "RenderMeshGetAsset",
+          "access": "public",
+          "declaration": [
+            "RenderMeshGetAsset = 161"
+          ],
+          "value": "161",
+          "doc": {
+            "summary": "The mesh get asset function of the render group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.RenderMeshSetAsset",
+          "kind": "enum_member",
+          "name": "RenderMeshSetAsset",
+          "access": "public",
+          "declaration": [
+            "RenderMeshSetAsset = 162"
+          ],
+          "value": "162",
+          "doc": {
+            "summary": "The mesh set asset function of the render group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.RenderMeshGetShadow",
+          "kind": "enum_member",
+          "name": "RenderMeshGetShadow",
+          "access": "public",
+          "declaration": [
+            "RenderMeshGetShadow = 163"
+          ],
+          "value": "163",
+          "doc": {
+            "summary": "The mesh get shadow function of the render group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.RenderMeshSetShadow",
+          "kind": "enum_member",
+          "name": "RenderMeshSetShadow",
+          "access": "public",
+          "declaration": [
+            "RenderMeshSetShadow = 164"
+          ],
+          "value": "164",
+          "doc": {
+            "summary": "The mesh set shadow function of the render group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.RenderMeshGetColour",
+          "kind": "enum_member",
+          "name": "RenderMeshGetColour",
+          "access": "public",
+          "declaration": [
+            "RenderMeshGetColour = 165"
+          ],
+          "value": "165",
+          "doc": {
+            "summary": "The mesh get colour function of the render group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.RenderMeshSetColour",
+          "kind": "enum_member",
+          "name": "RenderMeshSetColour",
+          "access": "public",
+          "declaration": [
+            "RenderMeshSetColour = 166"
+          ],
+          "value": "166",
+          "doc": {
+            "summary": "The mesh set colour function of the render group."
+          }
         }
       ]
     },
@@ -14993,6 +15165,178 @@
           "implements": [
             "P:Conjure.IAssetType.TypeName"
           ]
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.MeshRenderer",
+      "namespace": "Conjure",
+      "name": "MeshRenderer",
+      "kind": "struct",
+      "declaration": [
+        "public readonly struct MeshRenderer"
+      ],
+      "doc": {
+        "summary": "The mesh, material slots, and shadow switches of one object. Setters on an entity reserved in a query\nrun in call order when the query closes. A wrong asset type raises a ConjureNativeException.\nA replacement loads in the background. Getters return the old asset until the latest request for that\nslot can draw. Clearing a slot cancels its request immediately. Switching the component off cancels\noutstanding requests and keeps the current look."
+      },
+      "members": [
+        {
+          "id": "F:Conjure.MeshRenderer.MaterialSlotCount",
+          "kind": "constant",
+          "name": "MaterialSlotCount",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public const int MaterialSlotCount = 8"
+          ],
+          "value": "8"
+        },
+        {
+          "id": "F:Conjure.MeshRenderer.Entity",
+          "kind": "field",
+          "name": "Entity",
+          "access": "public",
+          "declaration": [
+            "public readonly ",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            " Entity"
+          ]
+        },
+        {
+          "id": "M:Conjure.MeshRenderer.#ctor(Conjure.Entity)",
+          "kind": "constructor",
+          "name": "MeshRenderer",
+          "access": "public",
+          "declaration": [
+            "public MeshRenderer(\n    ",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            " entity)"
+          ]
+        },
+        {
+          "id": "M:Conjure.MeshRenderer.GetMaterial(System.Int32)",
+          "kind": "method",
+          "name": "GetMaterial",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.AssetRef`1",
+              "text": "AssetRef"
+            },
+            "<",
+            {
+              "ref": "T:Conjure.MaterialAsset",
+              "text": "MaterialAsset"
+            },
+            "> GetMaterial(\n    int slot)"
+          ],
+          "doc": {
+            "summary": "Gets the current material of slot 0 through 7, or a null reference for the default material."
+          }
+        },
+        {
+          "id": "M:Conjure.MeshRenderer.SetMaterial(System.Int32,Conjure.AssetRef{Conjure.MaterialAsset})",
+          "kind": "method",
+          "name": "SetMaterial",
+          "access": "public",
+          "declaration": [
+            "public void SetMaterial(\n    int slot,\n    ",
+            {
+              "ref": "T:Conjure.AssetRef`1",
+              "text": "AssetRef"
+            },
+            "<",
+            {
+              "ref": "T:Conjure.MaterialAsset",
+              "text": "MaterialAsset"
+            },
+            "> material)"
+          ],
+          "doc": {
+            "summary": "Sets one material slot. Assign default to use the default material."
+          }
+        },
+        {
+          "id": "P:Conjure.MeshRenderer.Exists",
+          "kind": "property",
+          "name": "Exists",
+          "access": "public",
+          "declaration": [
+            "public bool Exists { get; }"
+          ],
+          "doc": {
+            "summary": "True if this entity has a Mesh Renderer, even when switched off."
+          }
+        },
+        {
+          "id": "P:Conjure.MeshRenderer.Mesh",
+          "kind": "property",
+          "name": "Mesh",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.AssetRef`1",
+              "text": "AssetRef"
+            },
+            "<",
+            {
+              "ref": "T:Conjure.MeshAsset",
+              "text": "MeshAsset"
+            },
+            "> Mesh { get; set; }"
+          ],
+          "doc": {
+            "summary": "The current mesh. Assign default to clear it."
+          }
+        },
+        {
+          "id": "P:Conjure.MeshRenderer.CastsShadows",
+          "kind": "property",
+          "name": "CastsShadows",
+          "access": "public",
+          "declaration": [
+            "public bool CastsShadows { get; set; }"
+          ],
+          "doc": {
+            "summary": "Whether this object casts shadows."
+          }
+        },
+        {
+          "id": "P:Conjure.MeshRenderer.ReceivesShadows",
+          "kind": "property",
+          "name": "ReceivesShadows",
+          "access": "public",
+          "declaration": [
+            "public bool ReceivesShadows { get; set; }"
+          ],
+          "doc": {
+            "summary": "Whether this object receives shadows."
+          }
+        },
+        {
+          "id": "P:Conjure.MeshRenderer.Colour",
+          "kind": "property",
+          "name": "Colour",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:System.Numerics.Vector4",
+              "text": "Vector4"
+            },
+            " Colour { get; set; }"
+          ],
+          "doc": {
+            "summary": "Linear RGBA multiplied into each material on this object. White keeps the original colour."
+          }
         }
       ]
     },

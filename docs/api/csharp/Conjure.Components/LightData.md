@@ -56,11 +56,14 @@ A script reaches the same fields as [`PostProcessSettings.Exposure`](PostProcess
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
+<tr id="field-attenuation"><td><code class="signature"><a href="LightAttenuation.html">LightAttenuation</a> Attenuation</code></td><td><p>How a point light fades with distance. Defaults to Natural.</p></td></tr>
 <tr id="field-castsshadows"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> CastsShadows</code></td><td></td></tr>
 <tr id="field-colour"><td><code class="signature"><a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> Colour</code></td><td></td></tr>
 <tr id="field-direction"><td><code class="signature"><a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> Direction</code></td><td></td></tr>
+<tr id="field-falloff"><td><code class="signature"><span class="k">float</span> Falloff</code></td><td><p>How quickly a point light fades with Smooth attenuation, from 0.1 to 8. Higher values fade faster.</p></td></tr>
 <tr id="field-filter"><td><code class="signature"><a href="ShadowFilter.html">ShadowFilter</a> Filter</code></td><td></td></tr>
 <tr id="field-innerconeradians"><td><code class="signature"><span class="k">float</span> InnerConeRadians</code></td><td></td></tr>
+<tr id="field-innerrange"><td><code class="signature"><span class="k">float</span> InnerRange</code></td><td><p>Distance in metres over which a point light keeps its brightness. Defaults to zero. The light uses at most <code><a href="../Conjure/RangeAttribute.html">Range</a></code>.</p></td></tr>
 <tr id="field-intensity"><td><code class="signature"><span class="k">float</span> Intensity</code></td><td></td></tr>
 <tr id="field-outerconeradians"><td><code class="signature"><span class="k">float</span> OuterConeRadians</code></td><td></td></tr>
 <tr id="field-pad0"><td><code class="signature"><span class="k">uint</span> Pad0</code></td><td></td></tr>
@@ -77,6 +80,6 @@ A script reaches the same fields as [`PostProcessSettings.Exposure`](PostProcess
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="LightData.html">LightData</a> Default { <span class="k">get</span>; }</code></td><td><p>The engine's defaults: a white 10 cd point light pointing down, range 10 m, cones 0.4 / 0.6 rad, source 0.05 m, no shadows, the default filter, a 512 tile.</p></td></tr>
+<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="LightData.html">LightData</a> Default { <span class="k">get</span>; }</code></td><td><p>The engine's defaults: a white 10 cd point light pointing down, range 10 m, cones 0.4 / 0.6 rad, source 0.05 m, no shadows, the default filter, and a 512 tile. Attenuation is Natural, <code><a href="LightData.html#field-innerrange">InnerRange</a></code> is zero, and <code><a href="LightData.html#field-falloff">Falloff</a></code> is 1.</p></td></tr>
 </tbody>
 </table>

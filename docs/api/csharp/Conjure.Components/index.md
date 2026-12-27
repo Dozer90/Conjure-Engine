@@ -72,6 +72,7 @@ The engine's components as C# structs with the engine's own layout, so a script 
 | [`JointBody`](JointBody.md) | Which body supplies the pivot and axis of a joint. |
 | [`JointDrive`](JointDrive.md) | A free joint, a spring returning to its starting pose, or a motor driving at a set speed. |
 | [`JointKind`](JointKind.md) | The motion allowed between two bodies. |
+| [`LightAttenuation`](LightAttenuation.md) | How a point light fades from its inner range to the edge of its reach. |
 | [`LightType`](LightType.md) | The kind of a light: Directional (parallel rays from far away, like the sun), Point (every direction from one point) or Spot (a cone from one point). |
 | [`MotionType`](MotionType.md) | How a rigid body moves: Static never moves, Kinematic follows its transform or velocity and pushes dynamic bodies aside, Dynamic is simulated (forces, gravity and collisions move it). |
 | [`ProjectionType`](ProjectionType.md) | How a camera projects the scene: Perspective, where things shrink with distance, or Orthographic, where they keep their size. |

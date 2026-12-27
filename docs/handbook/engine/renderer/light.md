@@ -21,6 +21,17 @@ kind: header
 
 ## Enumerations
 
+### `light_attenuation` {#symbol-light-attenuation}
+
+```cpp
+enum class light_attenuation : u8 {
+    NATURAL = 0,   // windowed inverse square
+    SMOOTH         // a smooth transition shaped by falloff
+};
+```
+
+How a point <code><a href="light/light.html">light</a></code> fades between its inner range and its outer limit.
+
 ### `light_type` {#symbol-light-type}
 
 ```cpp
