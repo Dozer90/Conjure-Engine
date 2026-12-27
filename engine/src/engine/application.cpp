@@ -480,6 +480,9 @@ core::result<void> application::initialise() {
     mFrameLoop = std::make_unique<frame_loop>(*this, *mServices);
     mPacer = std::make_unique<frame_pacer>(*mClock, mDesc.config);
     mState = application_state::RUNNING;
+    if (mDesc.progress) {
+        mDesc.progress(mContext, application_progress::READY);
+    }
     CONJURE_LOG_INFO(
       LOG_ENGINE,
       "{} {} running ({} subsystems)",
@@ -522,6 +525,9 @@ int application::run() {
             CONJURE_LOG_ERROR(LOG_ENGINE, "frame {} failed: {}", mTime.frameIndex, stepped.get_error().to_string());
             raise_exit_code(exit_code::RUNTIME_FAILURE);
             break;
+        }
+        if (mDesc.progress) {
+            mDesc.progress(mContext, application_progress::FRAME);
         }
     }
     shutdown();
@@ -1041,6 +1047,9 @@ core::result<void> application::start_subsystems() {
             return started;
         }
         ++mStartedSubsystemCount;
+        if (mDesc.progress) {
+            mDesc.progress(mContext, application_progress::LOADING);
+        }
         CONJURE_LOG_DEBUG(LOG_ENGINE, "subsystem '{}' started (step {})", subsystem.name(), index + 6);
         if (index == modulesIndex) {
             mUserSubsystemBegin = mSubsystems.size();
@@ -1055,6 +1064,9 @@ core::result<void> application::start_subsystems() {
     // Step 17.
     for (const std::unique_ptr<engine_subsystem> &subsystem : mSubsystems) {
         CONJURE_TRY(subsystem->post_startup(mContext));
+        if (mDesc.progress) {
+            mDesc.progress(mContext, application_progress::LOADING);
+        }
     }
 
     // Step 18. A subsystem that cannot register a system stops startup (code sweep F078): the engine never runs
@@ -1181,7 +1193,28 @@ core::result<void> application::load_startup_scene() {
           )
         );
     } else {
+        core::event_subscription binding = {};
+        ecs::observer_id loading = {};
+        if (mDesc.progress) {
+            mDesc.progress(mContext, application_progress::LOADING);
+            scene::scene &active = mServices->scenes->active();
+            binding = active.on_assets_bound().subscribe([this](std::span<const assets::asset_id>) {
+                mDesc.progress(mContext, application_progress::LOADING);
+            });
+            // load() is synchronous. A large archive can keep making objects for longer than
+            // the supervisor's entire idle allowance without reaching the first frame.
+            loading = mServices->world->observe(
+              active.ids().guid,
+              ecs::component_event::ADDED,
+              [this](ecs::world &, ecs::entity, ecs::component_id, ecs::command_buffer &) {
+                  mDesc.progress(mContext, application_progress::LOADING);
+              }
+            );
+        }
         const core::result<scene::scene_id> loaded = mServices->scenes->load(*id, scene::load_mode::REPLACE);
+        if (loading.is_valid()) {
+            mServices->world->unobserve(loading);
+        }
         if (!loaded.has_value()) {
             failure = core::make_error(
               engine_error::STARTUP_SCENE_FAILED,

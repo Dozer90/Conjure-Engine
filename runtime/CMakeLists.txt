@@ -29,6 +29,8 @@ endif()
 set(CONJURE_RUNTIME_SOURCES
     src/main.cpp
     src/player_log.cpp
+    src/startup_report.cpp
+    src/startup_report.h
     src/runtime_platform.h
 )
 set(CONJURE_RUNTIME_PLATFORM_LIBRARIES "")

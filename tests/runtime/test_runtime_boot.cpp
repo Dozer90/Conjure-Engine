@@ -12,6 +12,7 @@
 
 #include "conjure/core/dynamic_library.h"
 #include "conjure/core/hash.h"
+#include "conjure/core/json/document.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
 #include "conjure/core/runtime_loading.h"
@@ -276,6 +277,40 @@ TEST_SUITE("runtime/runtime_boot") {
         CHECK_FALSE(std::filesystem::exists(output / "conjure_runtime.log"));
     }
 #endif
+
+    TEST_CASE("conjure_runtime - the startup report records the scene and completed frames in a fresh file") {
+        log_capture logs = {};
+        temp_directory directory("runtime_startup_report");
+        const test_game game = {};
+        const auto projectDir = directory.path() / "project";
+        const auto outputDir = directory.path() / "out";
+        const auto receipt = directory.path() / "receipt.json";
+        write_tiny_project(projectDir, game.name());
+        export_tiny_project(projectDir, outputDir, false);
+        const auto run = [&] {
+            return run_runtime({
+              "--project", path_argument(outputDir), "--headless", "--frames", "60", "--audio", "null",
+              "--log-file", path_argument(directory.path() / "check.log"), "--startup-report", path_argument(receipt),
+            });
+        };
+        SUBCASE("a new report") {
+            const auto result = run();
+            REQUIRE_MESSAGE(result.exitCode == 0, all_output(result));
+            const auto report = core::json::document::parse_file(receipt);
+            CONJURE_REQUIRE_OK(report);
+            CHECK(report->root()["complete"].as_bool());
+            CHECK(report->root()["frames"].as_i64() == 60);
+            CHECK(report->root()["scene"].as_string() == "loaded");
+            CHECK(report->root()["scripts"].as_string() == "disabled");
+            CHECK(report->root()["progress"].as_i64() > 60);
+            CHECK_FALSE(std::filesystem::exists(outputDir / "conjure_runtime.log"));
+        }
+        SUBCASE("an earlier file is never mistaken for a result or replaced") {
+            write_file(receipt, "existing");
+            CHECK(run().exitCode != 0);
+            CHECK(read_text_file(receipt) == "existing");
+        }
+    }
 
     TEST_CASE("conjure_runtime - boots an exported folder headless for 60 frames and exits 0") {
         log_capture logs = {};
@@ -809,6 +844,27 @@ TEST_SUITE("runtime/runtime_boot") {
         };
         check(result.standardError);
         check(read_text_file(logFile));
+    }
+
+    TEST_CASE(
+      "conjure_runtime - startup report requires a live managed script [dotnet]" * doctest::timeout(240)
+    ) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        temp_directory directory("runtime_startup_scripts");
+        const auto projectDir = directory.path() / "project";
+        const auto receipt = directory.path() / "receipt.json";
+        write_scripted_project(projectDir, test_scripts_assembly());
+        const auto result = run_runtime({
+          "--project", path_argument(projectDir), "--headless", "--scripting", "--frames", "60",
+          "--log-file", path_argument(directory.path() / "check.log"), "--startup-report", path_argument(receipt),
+        });
+        REQUIRE_MESSAGE(result.exitCode == 0, all_output(result));
+        const auto report = core::json::document::parse_file(receipt);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report->root()["complete"].as_bool());
+        CHECK(report->root()["scripts"].as_string() == "started");
+        CHECK(contains(all_output(result), SCRIPT_MARKER));
     }
 
     TEST_CASE(

@@ -8,6 +8,7 @@
 #include "conjure/core/clock.h"
 #include "conjure/core/result.h"
 
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -18,6 +19,17 @@
 // plus the loaded project and an optional clock override. application never re-reads configuration.
 
 namespace conjure::engine {
+
+    struct engine_context;
+
+    /// <summary>
+    /// Milestones a host can report to a supervisor. FRAME follows a completed update, never an attempt.
+    /// </summary>
+    enum class application_progress : u8 {
+        LOADING,
+        READY,
+        FRAME
+    };
 
     struct CONJURE_API application_desc {
         engine_config config = {};
@@ -31,6 +43,11 @@ namespace conjure::engine {
         // Distribution) nothing loads code after startup (docs/CONVENTIONS.md section 9). Editors and
         // tests leave it false and keep the window open.
         bool runtimeLoadingGate = false;
+
+        /// <summary>
+        /// Optional synchronous observer of startup and run(). During LOADING the context is incomplete.
+        /// </summary>
+        std::function<void(const engine_context &, application_progress)> progress = {};
 
         /// <summary>
         /// Performs the whole configuration merge: baseConfig, headless_defaults() when --headless is given

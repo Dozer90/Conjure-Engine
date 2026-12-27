@@ -1,4 +1,5 @@
 #include "runtime_platform.h"
+#include "startup_report.h"
 
 #include "conjure/core/error.h"
 #include "conjure/core/executable_path.h"
@@ -80,7 +81,8 @@ namespace {
         return std::format(
           "{} {} - the Conjure standalone runtime\n"
           "Usage: conjure_runtime [--project <dir>] [options]\n"
-          "Without --project the runtime runs the project.json next to the executable.\n\n{}",
+          "Without --project the runtime runs the project.json next to the executable.\n"
+          "--startup-report <new file>  Report a 60-frame headless startup check.\n\n{}",
           RUNTIME_NAME,
           engine_version_string(),
           command_line_help()
@@ -287,6 +289,17 @@ int main(int argc, char **argv) {
         }
         return static_cast<int>(exit_code::OK);
     }
+    std::filesystem::path startupPath = {};
+    if (options.unrecognisedArguments.size() == 2 && options.unrecognisedArguments[0] == "--startup-report") {
+        startupPath = std::filesystem::path(options.unrecognisedArguments[1]);
+        if (!startupPath.is_absolute() || !options.headless || options.frames != 60 || !options.logFile) {
+            return report.fail(
+              exit_code::BAD_ARGUMENTS,
+              "--startup-report requires a new absolute path, --headless, --frames 60 and --log-file"
+            );
+        }
+        options.unrecognisedArguments.clear();
+    }
     if (!options.unrecognisedArguments.empty()) {
         const std::string unknown = join_arguments(options.unrecognisedArguments);
         const int code = report.fail(exit_code::BAD_ARGUMENTS, "unknown option(s): " + unknown);
@@ -336,6 +349,13 @@ int main(int argc, char **argv) {
 
     // The runtime host is the one process that closes the runtime-loading window after startup (#222).
     merged.value().runtimeLoadingGate = true;
+    runtime::startup_report startup = {};
+    if (!startupPath.empty()) {
+        const auto attached = startup.attach(startupPath, merged.value());
+        if (!attached.has_value()) {
+            return report.fail(exit_code::RUNTIME_FAILURE, attached.get_error().to_string());
+        }
+    }
     application app(std::move(merged).value());
 #if defined(CONJURE_RUNTIME_WITH_BINDINGS) && CONJURE_RUNTIME_WITH_BINDINGS
     // Use the same directory and requirements as the scripting subsystem. Finding hostfxr loads no code.
@@ -377,6 +397,12 @@ int main(int argc, char **argv) {
         // A frame failed or the device was lost: the engine logged why; name the outcome where a player looks.
         const exit_code outcome = static_cast<exit_code>(code);
         return report.fail(outcome, std::format("stopped with {} ({}); see the log", to_string(outcome), code));
+    }
+    if (!startupPath.empty()) {
+        const auto checked = startup.finish();
+        if (!checked.has_value()) {
+            return report.fail(exit_code::RUNTIME_FAILURE, checked.get_error().to_string());
+        }
     }
     return code;
 }
