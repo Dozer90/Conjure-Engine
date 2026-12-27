@@ -15,6 +15,25 @@
 
 namespace conjure::runtime {
 
+    namespace {
+
+        /// <summary>
+        /// Makes 'folder' and the parents it lacks. What is there already stays as it is, a link included; what
+        /// cannot be made is left to the caller's own look at the folder.
+        /// </summary>
+        void make_missing_folders(const std::filesystem::path &folder) {
+            const auto kind = core::vfs::native_kind_of(folder);
+            if (kind.has_value() || kind.get_error().generic_code() != core::error_code::NOT_FOUND) {
+                return;
+            }
+            if (folder.has_relative_path()) {
+                make_missing_folders(folder.parent_path());
+            }
+            // Another player starting at the same time may have made it first.
+            (void) core::vfs::create_native_directory(folder);
+        }
+    }
+
     std::filesystem::path player_log_file(const std::filesystem::path &state, std::string_view name) {
         if (!state.is_absolute()) {
             return {};
@@ -22,18 +41,13 @@ namespace conjure::runtime {
         const std::string key = std::format("{}-{:016x}", engine::game_file_stem(name), core::hash::fnv1a64(name));
         const auto folder = state / "games" / std::u8string(key.begin(), key.end());
         // The user's home or state location may be on another drive. Follow that layout up to Conjure.
-        std::error_code parentError = {};
-        std::filesystem::create_directories(core::native_path(state.parent_path()), parentError);
-        if (parentError) {
-            return {};
-        }
+        make_missing_folders(state.parent_path());
         // Only the three directories owned by the game and the log itself must be free of links.
         for (const auto &current : {state, state / "games", folder}) {
             auto kind = core::vfs::native_kind_of(current);
             if (!kind.has_value() && kind.get_error().generic_code() == core::error_code::NOT_FOUND) {
                 // A simultaneous launch can create this folder between the two checks.
-                std::error_code ignored = {};
-                std::filesystem::create_directory(core::native_path(current), ignored);
+                (void) core::vfs::create_native_directory(current);
                 kind = core::vfs::native_kind_of(current);
             }
             if (!kind.has_value() || kind.value() != core::vfs::native_entry_kind::DIRECTORY) {
