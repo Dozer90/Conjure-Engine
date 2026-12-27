@@ -6,11 +6,14 @@
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/reflection_path.h"
 
+#include "conjure/core/string_id.h"
+#include "conjure/ecs/archetype.h"
+#include "conjure/ecs/serialization.h"
+#include "conjure/ecs/world.h"
 #include "conjure/engine/application.h"
+#include "conjure/engine/engine_context.h"
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-    #include "conjure/ecs/archetype.h"
-    #include "conjure/ecs/world.h"
     #include "conjure/scripting/script_class_registry.h"
     #include "conjure/scripting/script_component.h"
     #include "conjure/scripting/script_host.h"
@@ -20,6 +23,7 @@
 #include <format>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 // play.* (docs/design/04_editor.md 3.7, D9): the play controller does the work; the commands only map
@@ -33,47 +37,82 @@ namespace conjure::editor::support {
         result.set("nonRunningScripts", nonRunning);
     }
 
-    script_availability check_scripts(editor_context &context) {
-        script_availability result = {};
-#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-        const scripting::script_runtime *runtime = context.scripting();
-        if (runtime == nullptr) {
-            return result;
-        }
-        result.host = scripting::to_string(runtime->backend());
-        const ecs::world &world = context.world();
-        const ecs::component_id id = runtime->script_component_id();
-        if (runtime->world() != &world || !id.is_valid()) {
-            return result;
-        }
-        // A deliberately selected null host can be ready and know classes, but cannot execute game code.
-        const bool runs = runtime->backend() == scripting::script_backend::DOTNET && context.can_run_scripts() &&
-          runtime->is_assembly_loaded();
-        // The store also holds sets in undo archives. Only count entries on objects in the world.
-        for (const ecs::archetype *owner : world.archetypes()) {
-            if (!owner->has(id)) {
-                continue;
-            }
-            for (u32 chunk = 0; chunk < owner->chunk_count(); ++chunk) {
-                const auto *scripts = static_cast<const scripting::script_component *>(owner->chunk_column(chunk, id));
-                const u32 count = owner->chunk_entity_count(chunk);
-                for (u32 row = 0; row < count; ++row) {
-                    const scripting::script_set *set = runtime->store().find(scripts[row].setHandle);
-                    if (set == nullptr) {
-                        continue;
-                    }
-                    for (const scripting::script_entry &entry : set->entries) {
-                        if (!runs || runtime->classes().find(entry.classHash) == nullptr) {
-                            ++result.nonRunning;
-                        }
+    namespace {
+        // The script store also holds sets in undo archives. Count only attachments in the live world.
+        template <typename Component, typename Visit>
+        void visit_script_holders(const ecs::world &world, ecs::component_id id, const Visit &visit) {
+            for (const ecs::archetype *owner : world.archetypes()) {
+                if (!owner->has(id)) {
+                    continue;
+                }
+                for (u32 chunk = 0; chunk < owner->chunk_count(); ++chunk) {
+                    const auto *column = static_cast<const Component *>(owner->chunk_column(chunk, id));
+                    const u32 count = owner->chunk_entity_count(chunk);
+                    for (u32 row = 0; row < count; ++row) {
+                        visit(column[row]);
                     }
                 }
             }
         }
-#else
-        (void) context;
+
+        // Without a runtime the archive reader preserves the entire script component as unknown JSON.
+        script_availability unresolved_scripts(const ecs::world &world) {
+            constexpr std::string_view SCRIPT_NAME = "conjure.scripting.script_component";
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            static_assert(SCRIPT_NAME == scripting::SCRIPT_COMPONENT_NAME);
 #endif
+            script_availability result = {};
+            const auto id = world.registry().find(core::string_id(ecs::UNRESOLVED_COMPONENTS_NAME));
+            visit_script_holders<ecs::unresolved_components>(world, id, [&](const auto &saved) {
+                for (const auto &entry : saved.entries) {
+                    if (entry.name != SCRIPT_NAME) {
+                        continue;
+                    }
+                    const auto component = core::json::document::parse(entry.json);
+                    if (!component.has_value()) {
+                        continue;
+                    }
+                    const auto scripts = component.value().root()["scripts"];
+                    if (scripts.is_array()) {
+                        result.nonRunning += scripts.size();
+                    }
+                }
+            });
+            return result;
+        }
+    }
+
+    script_availability check_scripts(editor_context &context) {
+        if (context.engine().context().world == nullptr) {
+            return {};
+        }
+        const ecs::world &world = context.world();
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        const scripting::script_runtime *runtime = context.scripting();
+        if (runtime == nullptr || runtime->world() != &world || !runtime->script_component_id().is_valid()) {
+            return unresolved_scripts(world);
+        }
+        script_availability result = {};
+        result.host = scripting::to_string(runtime->backend());
+        const ecs::component_id id = runtime->script_component_id();
+        // A deliberately selected null host can be ready and know classes, but cannot execute game code.
+        const bool runs = runtime->backend() == scripting::script_backend::DOTNET && context.can_run_scripts() &&
+          runtime->is_assembly_loaded();
+        visit_script_holders<scripting::script_component>(world, id, [&](const auto &component) {
+            const scripting::script_set *set = runtime->store().find(component.setHandle);
+            if (set == nullptr) {
+                return;
+            }
+            for (const scripting::script_entry &entry : set->entries) {
+                if (!runs || runtime->classes().find(entry.classHash) == nullptr) {
+                    ++result.nonRunning;
+                }
+            }
+        });
         return result;
+#else
+        return unresolved_scripts(world);
+#endif
     }
 
     namespace {

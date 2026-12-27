@@ -972,6 +972,40 @@ TEST_SUITE("editor/commands_script") {
         CHECK(editor.fail("script.open", door) == protocol_error_code::IO_ERROR);
     }
 
+    TEST_CASE("play.start - a saved script still counts when scripting is off") {
+        editor_test::headless_editor_options options = {};
+        options.scripting = false;
+        editor_test::headless_editor editor(options);
+        (void) editor.create_entity("Mover");
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        const auto path = editor_test::test_scene_file(editor);
+        auto saved = core::json::document::parse_file(path);
+        CONJURE_REQUIRE_OK(saved);
+        const auto script = core::json::object({{"class", "Game.Mover"}, {"fields", core::json::object({})}});
+        const auto component = core::json::object({{"scripts", core::json::array({script})}});
+        REQUIRE(saved.value().set_pointer(
+          "/archive/entities/0/components/conjure.scripting.script_component", component
+        ));
+        REQUIRE(saved.value().set_pointer("/archive/entities/0/components/Game.Unrelated", component));
+        CONJURE_REQUIRE_OK(saved.value().write_file(path, true));
+        (void) editor.ok("scene.open", core::json::object({{"path", editor_test::TEST_SCENE}}));
+
+        const auto check = [](const core::json::value &result) {
+            CHECK(result["scriptHost"].as_string() == "NONE");
+            CHECK(result["nonRunningScripts"].as_i64(-1) == 1);
+        };
+        check(editor.ok("editor.state").root());
+        const auto refused = editor.send("play.start", core::json::object({{"requireScripts", true}}));
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::NOT_AVAILABLE);
+        check(refused.errorDetails.root());
+        CHECK(editor.context().play().is_editing());
+        check(editor.ok("play.start").root());
+        (void) editor.ok("play.stop");
+        check(editor.ok("editor.state").root());
+    }
+
     TEST_CASE("play.start - requiring scripts allows a scene with no attached entries") {
         editor_test::headless_editor editor = {};
         const auto state = editor.ok("editor.state");
