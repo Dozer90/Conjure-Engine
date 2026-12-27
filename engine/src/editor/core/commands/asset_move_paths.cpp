@@ -336,6 +336,8 @@ namespace conjure::editor::moving {
             std::vector<std::string_view> prefix = {};
             std::string rewritten = {};
             usize copied = 0;
+            usize counted = 0;
+            usize line = 1;
             const auto identifier = [](char c) {
                 return core::str::is_alnum(c) || c == '_' || c == '@' || static_cast<unsigned char>(c) >= 0x80;
             };
@@ -412,7 +414,9 @@ namespace conjure::editor::moving {
                         copied = end;
                         ++plan.scriptPaths;
                     }
-                    const auto line = 1 + std::ranges::count(source.substr(0, start), '\n');
+                    // Include intervening comments and strings, counting each byte at most once.
+                    line += static_cast<usize>(std::ranges::count(source.substr(counted, start - counted), '\n'));
+                    counted = start;
                     if (whole) {
                         plan.warnings.push_back(std::format(
                           "{}, line {}, loads {} by its path.", name, line, paths::filename(path)
