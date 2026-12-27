@@ -226,6 +226,10 @@ void physics_world::state::remove_observers() {
 }
 
 void physics_world::state::on_component_added(ecs::entity target, ecs::component_id id, ecs::command_buffer &deferred) {
+    if (!folderPaths.empty() && (id == ids.rigidBody || id == ids.parent || id == ids.character
+      || ids.is_collider(id))) {
+        revisit_path(target);
+    }
     track_child(target, id);
     if (id == ids.platformId) {
         track_platform(target, true);
@@ -301,6 +305,10 @@ void physics_world::state::on_component_removed(
     if (id == ids.jointId) {
         release_joints(target, true);
         return;
+    }
+    if (!folderPaths.empty() && (id == ids.rigidBody || id == ids.parent || id == ids.character
+      || ids.is_collider(id))) {
+        revisit_path(target);
     }
     // Only what is on can go, or be switched off.
     if (id == ids.rigidBody) {
@@ -383,6 +391,9 @@ void physics_world::state::forget_told_entity_off(ecs::entity target) noexcept {
 }
 
 void physics_world::state::on_entity_switched_off(ecs::entity target, ecs::command_buffer &deferred) {
+    if (!folderPaths.empty()) {
+        revisit_path(target);
+    }
     if (!childColliders.empty()) {
         retire_child(target, deferred);
     }
@@ -425,6 +436,9 @@ void physics_world::state::on_entity_switched_off(ecs::entity target, ecs::comma
 }
 
 void physics_world::state::on_entity_switched_on(ecs::entity target) {
+    if (!folderPaths.empty()) {
+        revisit_path(target);
+    }
     forget_told_entity_off(target);
     const ecs::component_mask mask = world->active_mask_of(target);
     if (mask.test(ids.rigidBody) || mask.test(ids.character) || mask.test(ids.box) || mask.test(ids.sphere)
@@ -436,6 +450,9 @@ void physics_world::state::on_entity_switched_on(ecs::entity target) {
 }
 
 void physics_world::state::on_entity_destroyed(ecs::entity target, ecs::command_buffer &deferred) {
+    if (!folderPaths.empty()) {
+        revisit_path(target);
+    }
     if (!childColliders.empty()) {
         retire_child(target, deferred);
         childColliders.erase(target.to_u64());

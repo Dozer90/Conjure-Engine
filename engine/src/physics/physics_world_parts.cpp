@@ -242,6 +242,69 @@ child_collider_plan plan_child_colliders(
     return {};
 }
 
+// No eligible owner. Neither motion nor collider dimensions can change that answer. Remember the
+// parent edges and the active boundaries that can. Use full entity handles, including on a dead end.
+void physics_world::state::watch_folder_path(ecs::entity target) {
+    if (!folderLinks) {
+        ecs::query_desc desc = {};
+        desc.with.set(ids.parent);
+        desc.changed.set(ids.parent);
+        folderLinks.emplace(*world, desc);
+    }
+    auto cursor = target;
+    for (usize depth = 0; depth <= MAX_PART_DEPTH && world->is_alive(cursor); ++depth) {
+        auto &node = folderPaths[cursor.to_u64()];
+        if (!node.users.insert(target.to_u64()).second) {
+            break;
+        }
+        const auto *parent = std::as_const(*world).get<scene::parent>(cursor);
+        node.parent = parent != nullptr ? parent->value : ecs::NULL_ENTITY;
+        if (node.parent.is_null()) {
+            break;
+        }
+        cursor = node.parent;
+    }
+}
+
+void physics_world::state::revisit_path(ecs::entity target) {
+    // Unlink each affected child along its old path. The next push resolves its final path once.
+    for (;;) {
+        const auto found = folderPaths.find(target.to_u64());
+        if (found == folderPaths.end()) {
+            return;
+        }
+        const auto child = *found->second.users.begin();
+        childColliders.try_emplace(child);
+        auto cursor = child;
+        for (usize depth = 0; depth <= MAX_PART_DEPTH; ++depth) {
+            const auto link = folderPaths.find(cursor);
+            if (link == folderPaths.end() || link->second.users.erase(child) == 0) {
+                break;
+            }
+            cursor = link->second.parent.to_u64();
+            if (link->second.users.empty()) {
+                folderPaths.erase(link);
+            }
+        }
+    }
+}
+
+void physics_world::state::check_folder_links(u64 since) {
+    auto desc = folderLinks->desc();
+    desc.sinceVersion = since;
+    folderLinks->reset(desc);
+    folderLinks->for_each_chunk([this](ecs::chunk_view &chunk) {
+        const auto parents = chunk.get<const scene::parent>();
+        const auto entities = chunk.entities();
+        for (usize i = 0; i < parents.size(); ++i) {
+            const auto watched = folderPaths.find(entities[i].to_u64());
+            if (watched != folderPaths.end() && watched->second.parent != parents[i].value) {
+                revisit_path(entities[i]);
+            }
+        }
+    });
+}
+
 void physics_world::state::track_child(ecs::entity target, ecs::component_id added) {
     if (added == ids.parent) {
         const auto mask = world->active_mask_of(target);
@@ -351,6 +414,9 @@ void physics_world::state::resolve_children(ecs::command_buffer &deferred) {
         child.plan = plan;
         child.signature = signature;
         if (!set.any() || !world->has_raw(target, ids.parent)) {
+            it = childColliders.erase(it);
+        } else if (plan.owner.is_null()) {
+            watch_folder_path(target);
             it = childColliders.erase(it);
         } else {
             ++it;

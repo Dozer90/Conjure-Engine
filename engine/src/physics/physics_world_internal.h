@@ -325,6 +325,12 @@ namespace conjure::physics {
         bool invalidWarning = false;
     };
 
+    // A static folder needs no per-step collider walk. A change on one of its paths wakes only its users.
+    struct folder_path {
+        ecs::entity parent = {};
+        std::set<u64> users = {};
+    };
+
     struct compound_piece {
         ecs::entity entity = {};
         math::vec3 position = math::vec3(0.0f);
@@ -476,6 +482,8 @@ namespace conjure::physics {
         ecs::world *world = nullptr;
         physics_component_ids ids = {};
         std::vector<ecs::observer_id> observers = {};
+        std::map<u64, folder_path> folderPaths = {};
+        std::optional<ecs::query> folderLinks = std::nullopt;
         std::map<u64, child_collider> childColliders = {};
         std::map<u64, compound_body> compounds = {};
         std::vector<joint_record> joints = {};  // ordered by full holder id, empty until the first joint
@@ -752,6 +760,9 @@ namespace conjure::physics {
 
         // Only active child solids are included in their owner's Jolt shape.
         void track_child(ecs::entity target, ecs::component_id added);
+        void watch_folder_path(ecs::entity target);
+        void revisit_path(ecs::entity target);
+        void check_folder_links(u64 since);
         void resolve_children(ecs::command_buffer &deferred);
         void change_owner(ecs::entity owner);
         void retire_child(ecs::entity target, ecs::command_buffer &deferred);

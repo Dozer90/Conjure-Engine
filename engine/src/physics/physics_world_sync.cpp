@@ -189,7 +189,10 @@ void physics_world::push_transforms(f32 fixedDeltaTime, ecs::command_buffer *def
     s.sinceVersion = s.world->version();
     s.world->bump_version();
     // Collider and physics_material edits are found first, so the rebuilds below apply them in this push.
-    if (!s.childColliders.empty()) {
+    if (!s.folderPaths.empty()) {
+        s.check_folder_links(since);
+    }
+    if (!s.childColliders.empty() || !s.compounds.empty()) {
         s.resolve_children(buffer);
     }
     s.push_collider_changes(since);

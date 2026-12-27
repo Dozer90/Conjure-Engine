@@ -117,6 +117,68 @@ TEST_SUITE("physics/child_colliders") {
         CONJURE_CHECK_OK(f.physics.validate());
     }
 
+    TEST_CASE("child colliders - a disabled part already present at attach joins when enabled") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        f.physics.detach();
+        const auto owner = f.spawn_box(math::vec3(0.0f));
+        const auto part = add_part(f, owner, 3.0f);
+        CONJURE_REQUIRE_OK(f.world.add<scene::disabled>(part));
+        CONJURE_REQUIRE_OK(f.physics.attach(f.world));
+        f.run_step();
+        CHECK_FALSE(above(f, 3.0f));
+        CONJURE_REQUIRE_OK(f.world.remove<scene::disabled>(part));
+        f.run_step();
+        CHECK(f.physics.body_count() == 1);
+        CHECK(owner_at(f, 3.0f) == owner);
+    }
+
+    TEST_CASE("child colliders - unchanged folders resume ownership on a path edit or switch") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto root = f.create_at(math::vec3(0.0f));
+        const auto group = f.create_at(math::vec3(0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(group, scene::parent{root}));
+        const auto a = add_part(f, group, 3.0f);
+        const auto b = add_part(f, group, 6.0f);
+        const auto other = f.spawn_box(math::vec3(0.0f), physics::motion_type::STATIC);
+        f.run_steps(4);
+        CHECK(owner_at(f, 3.0f) == a);
+        CHECK(owner_at(f, 6.0f) == b);
+        f.world.get<scene::parent>(group)->value = other;
+        f.run_step();
+        CHECK(owner_at(f, 3.0f) == other);
+        CHECK(owner_at(f, 6.0f) == other);
+        f.world.get<scene::parent>(group)->value = root;
+        f.run_steps(2);
+        CONJURE_REQUIRE_OK(f.world.add<physics::rigid_body>(root));
+        f.run_step();
+        CHECK(owner_at(f, 3.0f) == root);
+        const auto id = f.registry.id_of<physics::rigid_body>();
+        CONJURE_REQUIRE_OK(f.world.set_component_enabled(root, id, false));
+        f.run_steps(2);
+        CHECK(owner_at(f, 6.0f) == b);
+        CONJURE_REQUIRE_OK(f.world.set_component_enabled(root, id, true));
+        f.run_step();
+        CHECK(owner_at(f, 6.0f) == root);
+    }
+
+    TEST_CASE("child colliders - destroying an owner leaves surviving children as static bodies") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto owner = f.spawn_box(math::vec3(0.0f));
+        const auto a = add_part(f, owner, 2.0f);
+        const auto b = add_part(f, owner, 5.0f);
+        f.run_step();
+        REQUIRE(f.physics.body_count() == 1);
+        CONJURE_REQUIRE_OK(f.world.destroy_entity(owner));
+        f.run_step();
+        CHECK(f.physics.body_count() == 2);
+        CHECK(owner_at(f, 2.0f) == a);
+        CHECK(owner_at(f, 5.0f) == b);
+        CONJURE_CHECK_OK(f.physics.validate());
+    }
+
     TEST_CASE("child colliders - owner scale and layer apply once through a grouping node") {
         core::jobs::job_system jobs = {};
         auto settings = still_world();

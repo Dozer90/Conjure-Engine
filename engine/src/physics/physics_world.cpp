@@ -506,14 +506,16 @@ core::result<void> physics_world::attach(ecs::world &target) {
         }
         const bool defining = mask.test(ids.rigidBody) || mask.test(ids.character) || mask.test(ids.box)
           || mask.test(ids.sphere) || mask.test(ids.capsule) || mask.test(ids.convex) || mask.test(ids.mesh);
-        if (!defining || mask.test(ids.disabled) || mask.test(ids.inactive)) {
+        if (!defining) {
             continue;
         }
         for (u32 chunk = 0; chunk < archetype->chunk_count(); ++chunk) {
             for (const ecs::entity entity : archetype->chunk_entities(chunk)) {
-                mState->mark_pending_create(entity);
                 if (mask.test(ids.parent)) {
                     mState->track_child(entity, ids.parent);
+                }
+                if (!mask.test(ids.disabled) && !mask.test(ids.inactive)) {
+                    mState->mark_pending_create(entity);
                 }
             }
         }
@@ -541,6 +543,8 @@ void physics_world::detach() {
     mState->nestedLoads.clear();
     mState->platformOrder.clear();
     mState->riderSlots.clear();
+    mState->folderLinks.reset();
+    mState->folderPaths.clear();
     mState->childColliders.clear();
     mState->compounds.clear();
     mState->connections = nullptr;
