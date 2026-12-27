@@ -413,7 +413,17 @@ namespace conjure::editor::support {
                     for (usize index = 0; index < counts.size(); ++index) {
                         const std::string subPath = std::format("collision/{}", index);
                         const auto shape = ids.find(subPath);
-                        if (shape == ids.end()) {
+                        const auto bound = database.find_by_path(std::format("{}#{}", path, subPath));
+                        if (!bound) {
+                            // A collapsed mesh leaves no live shape. Its old reservation can still be in the
+                            // sidecar, but a live id belonging to a different part is never such a hole.
+                            if (shape != ids.end() && database.find(shape->second).has_value()) {
+                                return false;
+                            }
+                            stamp += shapes[index].to_string();
+                            continue;
+                        }
+                        if (shape == ids.end() || shape->second != *bound) {
                             return false;
                         }
                         const auto live = database.find(shape->second);

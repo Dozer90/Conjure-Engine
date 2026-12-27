@@ -11846,24 +11846,98 @@ TEST_SUITE("editor/commands_asset_prefab") {
         }
     }
 
-    TEST_CASE("asset.import - a failed collision cook leaves the model and settings unchanged") {
+    TEST_CASE("asset.import - a collapsed mesh warns by name and leaves valid collision on its siblings") {
         using testing::gltf_builder::gltf_test_builder;
         editor_test::headless_editor editor = {};
-        gltf_test_builder builder = {};
-        auto broken = gltf_test_builder::quad();
-        broken.indices = {0, 0, 0};
-        builder.add_node({.mesh = builder.add_mesh(broken)});
-        write_file(editor.project_directory() / "incoming.gltf", builder.build_embedded());
-        (void) editor.ok("asset.import", tree_import_args());
-        const auto folder = editor.project_directory() / "assets/props";
-        const auto before = read_tree(folder);
-        const auto steps = editor.context().undo().size();
-        const auto failed = editor.send("asset.import", core::json::object({
-          {"source", TREE_MODEL}, {"options", core::json::object({{"collision", "exact"}})}
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto write = [&](const auto &file, bool collapsed) {
+            gltf_test_builder builder = {};
+            auto helper = gltf_test_builder::quad();
+            helper.name = "Placeholder";
+            if (collapsed) {
+                helper.indices = {0, 0, 0};
+            }
+            builder.add_node({.name = "Helper", .mesh = builder.add_mesh(helper)});
+            builder.add_node({.name = "Seat", .mesh = builder.add_mesh(gltf_test_builder::cube()), .parent = 0});
+            write_file(file, builder.build_embedded());
+        };
+        write(editor.project_directory() / "incoming.gltf", true);
+        auto args = tree_import_args();
+        args.set("options", core::json::object({{"collision", "exact"}}));
+        (void) editor.ok("asset.import", args);
+        const auto model = database.find_by_path(TREE_MODEL);
+        REQUIRE(model.has_value());
+        const auto verify = [&] {
+            const auto diagnostics = database.last_import(*model);
+            CHECK(diagnostics.failure.empty());
+            CHECK(std::ranges::any_of(diagnostics.warnings, [](const auto &message) {
+                return message.find("Placeholder") != std::string::npos &&
+                  message.find("collision") != std::string::npos;
+            }));
+            CHECK_FALSE(database.find_by_path("assets://props/tree.gltf#collision/0").has_value());
+            const auto seat = database.find_by_path("assets://props/tree.gltf#collision/1");
+            REQUIRE(seat.has_value());
+            const auto file = editor.project_directory() / "assets/props/tree.prefab.json";
+            const auto doc = core::json::document::parse_file(file);
+            CONJURE_REQUIRE_OK(doc);
+            const auto entries = doc->root()["archive"]["entities"];
+            REQUIRE(entries.size() == 2);
+            constexpr std::string_view KEY = "conjure.physics.mesh_collider";
+            CHECK_FALSE(entries[0]["components"].contains(KEY));
+            CHECK(entries[1]["components"][KEY]["mesh"].as_string() == seat->to_string());
+        };
+        verify();
+        const auto source = editor.project_directory() / "assets/props/tree.gltf";
+        const auto reimport = [&](bool collapsed) {
+            write(source, collapsed);
+            (void) editor.ok("asset.reimport", core::json::object({{"asset", TREE_MODEL}}));
+        };
+        reimport(false);
+        const auto first = database.find_by_path("assets://props/tree.gltf#collision/0");
+        REQUIRE(first.has_value());
+        reimport(true);
+        verify();
+        reimport(false);
+        CHECK(database.find_by_path("assets://props/tree.gltf#collision/0") == first);
+        (void) editor.ok("asset.import", core::json::object({
+          {"source", TREE_MODEL}, {"options", core::json::object({{"collision", "none"}})}
         }));
-        CHECK_FALSE(failed.ok);
-        CHECK(read_tree(folder) == before);
-        CHECK(editor.context().undo().size() == steps);
+        reimport(true);
+        CHECK_FALSE(database.find_by_path("assets://props/tree.gltf#collision/0").has_value());
+        CHECK(database.find_by_path("assets://props/tree.gltf#collision/1").has_value());
+        CHECK(database.last_import(*model).failure.empty());
+    }
+
+    TEST_CASE("asset.import - neither a flat mesh nor a child of a hidden node gets a solid") {
+        using testing::gltf_builder::gltf_test_builder;
+        gltf_test_builder builder = {};
+        const auto mesh = builder.add_mesh(gltf_test_builder::cube());
+        builder.add_node({.name = "Root", .mesh = mesh});
+        builder.add_node({.name = "Flat", .mesh = mesh, .parent = 0, .scale = math::vec3(1.0f, 0.0f, 1.0f)});
+        builder.add_node({.name = "Hidden", .parent = 0, .scale = math::vec3(0.0f)});
+        builder.add_node({.name = "Child", .mesh = mesh, .parent = 2});
+        builder.add_node({.name = "Visible", .mesh = mesh, .parent = 0, .scale = math::vec3(-1.0f, 1.0f, 1.0f)});
+        for (const std::string_view mode : {"exact", "simplified"}) {
+            CAPTURE(mode);
+            editor_test::headless_editor editor = {};
+            write_file(editor.project_directory() / "incoming.gltf", builder.build_embedded());
+            auto args = tree_import_args();
+            args.set("options", core::json::object({{"collision", mode}}));
+            (void) editor.ok("asset.import", args);
+            const auto file = editor.project_directory() / "assets/props/tree.prefab.json";
+            const auto doc = core::json::document::parse_file(file);
+            CONJURE_REQUIRE_OK(doc);
+            const auto entries = doc->root()["archive"]["entities"];
+            REQUIRE(entries.size() == 5);
+            const std::string_view kind = mode == "exact" ?
+              "conjure.physics.mesh_collider" : "conjure.physics.convex_collider";
+            for (usize index = 0; index < entries.size(); ++index) {
+                const auto components = entries[index]["components"];
+                const auto name = components["conjure.scene.name"]["value"].as_string();
+                CAPTURE(name);
+                CHECK(components.contains(kind) == (name == "Root" || name == "Visible"));
+            }
+        }
     }
 
     TEST_CASE("prefab.create - reject collision ids swapped outside the editor before writing") {

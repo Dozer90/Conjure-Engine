@@ -27,6 +27,24 @@ using namespace conjure::engine;
 
 namespace {
 
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    // Physics falls back to the unscaled shape for a collapsed axis. Don't put that solid on a hidden node.
+    [[nodiscard]] bool has_collision_scale(std::span<const renderer::model_node> nodes, usize index) {
+        math::vec3 scale(1.0f);
+        for (usize remaining = nodes.size(); remaining > 0 && index < nodes.size(); --remaining) {
+            const auto &node = nodes[index];
+            scale *= node.localTransform.scale;
+            if (node.parent == renderer::INVALID_INDEX) {
+                constexpr f32 MIN_SCALE = 1.0e-6f;
+                const auto absolute = glm::abs(scale);
+                return absolute.x >= MIN_SCALE && absolute.y >= MIN_SCALE && absolute.z >= MIN_SCALE;
+            }
+            index = node.parent;
+        }
+        return false;   // The builder diagnoses invalid hierarchies.
+    }
+#endif
+
     /// <summary>
     /// Adds a reflected component value to a prefab node as JSON.
     /// </summary>
@@ -139,7 +157,7 @@ core::result<scene::prefab_document> model_prefab_converter::convert(
             CONJURE_TRY(add_component(builder, added, renderer::MESH_RENDERER_COMPONENT_TYPE_NAME, meshRenderer));
             ++mStats.meshRenderers;
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
-            if (collision && !options.collisionMeshes[node.mesh].is_null()) {
+            if (collision && !options.collisionMeshes[node.mesh].is_null() && has_collision_scale(nodes, index)) {
                 const assets::asset_ref<physics::collision_mesh_asset> shape(options.collisionMeshes[node.mesh]);
                 if (options.collision == renderer::model_collision::EXACT) {
                     CONJURE_TRY(add_component(

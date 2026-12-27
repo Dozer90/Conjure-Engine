@@ -1802,10 +1802,10 @@ core::result<assets::import_output> gltf_asset_importer::import(assets::import_c
         }
         auto shape = mCookCollision(result.meshes[index].cpu_geometry());
         if (!shape.has_value()) {
-            return core::make_error(
-              assets::assets_error::IMPORT_FAILED,
-              "collision for mesh {} '{}': {}", index, result.meshes[index].name(), shape.get_error().message()
-            );
+            context.add_warning(std::format(
+              "No collision for mesh {} '{}': {}", index, result.meshes[index].name(), shape.get_error().message()
+            ));
+            continue;
         }
         shape->subPath = path;
         shape->displayName = std::format("Collision {}", index);
