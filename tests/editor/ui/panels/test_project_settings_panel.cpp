@@ -1331,7 +1331,6 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
             const auto saved = engine::project::load(editor.project_directory());
             CONJURE_REQUIRE_OK(saved);
             CHECK(saved.value().description().window.title == "Outside");
-            return;
         }
         SUBCASE("the previous title survives in history") {
             REQUIRE(panel.apply_setting(editor.context(), "window", "title", empty));

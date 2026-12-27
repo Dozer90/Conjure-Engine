@@ -3968,6 +3968,7 @@ TEST_SUITE("engine/export") {
         CONJURE_REQUIRE_OK(export_from_distribution(game, output, distribution, true));
         const std::string before = file_text(output / "project.json");
         game.description().name = "Next";
+        bool expectOriginalProject = true;
         SUBCASE("a different display name with the same leaf cannot overwrite another file") {
             game.description().name = "A*B";
             CONJURE_REQUIRE_OK(directory.write_text("out/" + old, "mine"));
@@ -3995,7 +3996,7 @@ TEST_SUITE("engine/export") {
             CHECK_FALSE(export_from_distribution(game, output, distribution, true).has_value());
             CHECK_FALSE(std::filesystem::exists(output / "project.json"));
             CHECK(file_text(output / old) == "program");
-            return;
+            expectOriginalProject = false;
         }
         SUBCASE("a receipt cannot redirect removal") {
             CONJURE_REQUIRE_OK(directory.write_text("out/keep", "program"));
@@ -4012,13 +4013,13 @@ TEST_SUITE("engine/export") {
             CONJURE_REQUIRE_OK(export_from_distribution(game, output, distribution, true));
             CHECK(file_text(output / "moved") == "program");
             CHECK(file_text(output / next) == "program");
-            return;
+            expectOriginalProject = false;
         }
         SUBCASE("a missing program may be exported again") {
             REQUIRE(std::filesystem::remove(output / old));
             CONJURE_REQUIRE_OK(export_from_distribution(game, output, distribution, true));
             CHECK(file_text(output / next) == "program");
-            return;
+            expectOriginalProject = false;
         }
         SUBCASE("a link under the earlier name is never followed") {
             REQUIRE(std::filesystem::remove(output / old));
@@ -4028,7 +4029,9 @@ TEST_SUITE("engine/export") {
             CHECK_FALSE(export_from_distribution(game, output, distribution, true).has_value());
             CHECK(file_text(directory.file("linked/keep")) == "mine");
         }
-        CHECK(file_text(output / "project.json") == before);
+        if (expectOriginalProject) {
+            CHECK(file_text(output / "project.json") == before);
+        }
     }
 
     TEST_CASE("export_pipeline - the fixed player name belongs only to a legacy export") {
