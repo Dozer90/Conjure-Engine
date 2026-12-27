@@ -360,7 +360,7 @@ namespace conjure::editor::kit {
             {"enabled", BOOL, "true", {}, BOUND, "False: drawn disabled and never opens."},
         }};
 
-        constexpr std::array<prop_desc, 7> MENU_ITEM_PROPS = {{
+        constexpr std::array<prop_desc, 10> MENU_ITEM_PROPS = {{
             {"label", STRING, "", {}, BOUND, "The item's label."},
             {"shortcut", STRING, "", {}, FIXED, "A shortcut hint (\"Ctrl+S\"); the caller binds the key."},
             {"detail", STRING, "", {}, BOUND, "What tells the row apart (a recent project's folder)."},
@@ -368,11 +368,17 @@ namespace conjure::editor::kit {
             {"emphasis", TONE, "none", {}, FIXED, "Error: a destructive action's row."},
             {"checked", BOOL, "false", {}, BOUND, "A tick in the mark column."},
             {"enabled", BOOL, "true", {}, BOUND, "False: drawn disabled and never pressed."},
+            {"expanded", BOOL, "none", {}, prop_flags::BINDABLE | prop_flags::NULLABLE,
+              "A group's heading with a chevron, open or closed; none: an ordinary item."},
+            {"nested", BOOL, "false", {}, FIXED, "Indented under an open group's heading."},
+            {"suggested", BOOL, "false", {}, BOUND, "The match that Enter takes from a search field."},
         }};
 
-        constexpr std::array<prop_desc, 2> POPUP_MENU_PROPS = {{
+        constexpr std::array<prop_desc, 4> POPUP_MENU_PROPS = {{
             {"anchor", RECT, "none", {}, FIXED_NULLABLE, "The opener's rectangle; none: the item submitted last."},
             {"openerWidth", BOOL, "true", {}, FIXED, "At least as wide as the anchor (a dropdown's menu)."},
+            {"alignRight", BOOL, "false", {}, FIXED, "Its right edge on the opener's, where it fits."},
+            {"keepSide", BOOL, "false", {}, FIXED, "Scrolls on the side it opened as groups open and close."},
         }};
 
         constexpr std::array<prop_desc, 2> CONTEXT_MENU_PROPS = {{
@@ -429,7 +435,7 @@ namespace conjure::editor::kit {
         /*===================================================================*/
         // Views (views.h)
 
-        constexpr std::array<prop_desc, 21> TREE_ROW_PROPS = {{
+        constexpr std::array<prop_desc, 22> TREE_ROW_PROPS = {{
             {"name", STRING, "", {}, BOUND, "The row's name."},
             {"icon", ICON, "", {}, BOUND, "A type icon; none when empty."},
             {"badge", STRING, "", {}, BOUND, "Trailing text in the badge's tone."},
@@ -451,6 +457,7 @@ namespace conjure::editor::kit {
             {"markers", BOOL, "false", {}, FIXED, "Keeps the pin's and the dot's columns when they are empty."},
             {"draggable", BOOL, "true", {}, FIXED, "False: never picked up."},
             {"iconSpace", BOOL, "false", {}, FIXED, "Without an icon, keeps its column."},
+            {"nameDotKey", STRING, "", {}, FIXED, "The key of a status dot after the name; none when empty."},
         }};
 
         constexpr std::array<item_desc, 1> TREE_VIEW_ITEMS = {{
@@ -514,12 +521,16 @@ namespace conjure::editor::kit {
             {"dragStarted", "The tile whose drag began."},
         }};
 
-        constexpr std::array<prop_desc, 5> LOG_LINE_PROPS = {{
+        constexpr std::array<prop_desc, 9> LOG_LINE_PROPS = {{
             {"time", STRING, "", {}, BOUND, "The time it was logged at (\"12:02:41.118\")."},
             {"category", STRING, "", {}, BOUND, "Its category."},
             {"message", STRING, "", {}, BOUND, "Its message, cut with an ellipsis."},
             {"level", ENUM, "info", LOG_LEVELS, BOUND, "Its level, which colours the line."},
             {"pressable", BOOL, "false", {}, FIXED, "It shows that it is under the pointer, and tells of a click."},
+            {"sequence", INTEGER, "0", {}, BOUND, "What keeps a line's identity as lines move; 0: its row."},
+            {"occurrences", INTEGER, "0", {}, BOUND, "Above one, a chevron and how often it was logged."},
+            {"expanded", BOOL, "false", {}, TWO_WAY, "Its single times are listed under it."},
+            {"occurrence", BOOL, "false", {}, FIXED, "One of those times: a time and an indented text."},
         }};
 
         constexpr std::array<prop_desc, 4> HISTORY_ENTRY_PROPS = {{
@@ -604,10 +615,11 @@ namespace conjure::editor::kit {
             {"contextMenu", "The right button released on the row."},
         }};
 
-        constexpr std::array<prop_desc, 3> EMPTY_STATE_PROPS = {{
+        constexpr std::array<prop_desc, 4> EMPTY_STATE_PROPS = {{
             {"icon", ICON, "", {}, FIXED, "An icon over the line."},
             {"text", STRING, "", {}, BOUND, "The line, wrapped and centred."},
             {"action", STRING, "", {}, BOUND, "A button under the line (\"Clear filter\"); none when empty."},
+            {"colour", COLOUR_TOKEN, "muted", {}, FIXED, "The line's colour."},
         }};
 
         /*===================================================================*/
@@ -660,7 +672,7 @@ namespace conjure::editor::kit {
             {"persistScope", STRING, "", {}, FIXED, "Keeps dragged widths per user under this scope; empty: none."},
         }};
 
-        constexpr std::array<prop_desc, 13> PROPERTY_SECTION_PROPS = {{
+        constexpr std::array<prop_desc, 14> PROPERTY_SECTION_PROPS = {{
             {"title", STRING, "", {}, BOUND, "The header's title."},
             {"icon", ICON, "", {}, FIXED, "An icon before the title."},
             {"tag", STRING, "", {}, BOUND, "A mono tag at the header's end."},
@@ -675,6 +687,7 @@ namespace conjure::editor::kit {
             {"widthKey", STRING, "", {}, FIXED, "What keeps its label width in a resizable grid; empty: its key."},
             {"hint", STRING, "", {}, BOUND, "The header's tooltip, including over the tag."},
             {"keepTitle", BOOL, "false", {}, FIXED, "Cut the tag first to leave the title at least half the space."},
+            {"problem", BOOL, "false", {}, BOUND, "A tinted header with an error sign beside the title."},
         }};
 
         constexpr std::array<event_desc, 3> SECTION_EVENTS = {{
