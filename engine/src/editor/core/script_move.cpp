@@ -515,6 +515,7 @@ namespace conjure::editor {
                 const script_move_folders &mFolders;
                 script_move_plan mPlan = {};
                 std::map<std::string, planned_source> mTargets = {};    // by the file the plan puts there
+                std::string mFirstSource = {};
                 std::vector<std::string> mTaken = {};                   // targets another file has
                 std::vector<std::string> mDifferent = {};               // two files that both go to one target
                 std::vector<std::string> mUnportable = {};
@@ -609,7 +610,7 @@ namespace conjure::editor {
                 /// <summary>
                 /// The plan, or why the move is refused.
                 /// </summary>
-                [[nodiscard]] core::result<script_move_plan> finish() {
+                [[nodiscard]] core::result<script_move_plan> finish(script_move_conflict *conflict) {
                     if (!mUnportable.empty()) {
                         return refused(std::format(
                           "Nothing was moved: assets can't have the name of {}. Rename {} and try again.",
@@ -624,6 +625,9 @@ namespace conjure::editor {
                         ));
                     }
                     if (mTaken.size() == 1) {
+                        if (conflict != nullptr) {
+                            *conflict = {.from = std::move(mFirstSource), .to = mTaken.front()};
+                        }
                         return refused(std::format(
                           "Nothing was moved: {} already exists with other content. Rename or delete one of the two "
                           "and try again.",
@@ -670,6 +674,9 @@ namespace conjure::editor {
                         const bool givesWay = !file.wasThere && file.to == PROJECT_FILE && present.has_value() &&
                           *present == engine::game_project_text(mFolders.assetsFolder);
                         if (!file.wasThere && !givesWay) {
+                            if (mTaken.empty()) {
+                                mFirstSource = std::move(file.from);
+                            }
                             mTaken.push_back(std::move(file.to));
                             return {};
                         }
@@ -997,7 +1004,13 @@ namespace conjure::editor {
         return moved;
     }
 
-    core::result<script_move_plan> plan_script_move(const script_move_folders &folders) {
+    core::result<script_move_plan> plan_script_move(
+      const script_move_folders &folders,
+      script_move_conflict *conflict
+    ) {
+        if (conflict != nullptr) {
+            *conflict = {};
+        }
         plan_builder plan(folders);
         const std::filesystem::path target = engine::default_scripts_folder(folders.assets);
         const std::vector<std::filesystem::path> projectFiles =
@@ -1057,7 +1070,7 @@ namespace conjure::editor {
               found.others.size() == 1 ? "stays" : "stay"
             ));
         }
-        return plan.finish();
+        return plan.finish(conflict);
     }
 
     core::result<void> check_same_move(

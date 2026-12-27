@@ -874,6 +874,7 @@ namespace conjure::editor::ui {
           !assets_importing() && !mPending.has_value() && !mSaveAsPending;
         if (isDue && !kit::is_popup_open(SCRIPT_MOVE_DIALOG_KEY)) {
             mScriptMoveProblem.clear();
+            mScriptMovePair.clear();
             kit::open_popup(SCRIPT_MOVE_DIALOG_KEY);
         }
         if (!kit::is_popup_open(SCRIPT_MOVE_DIALOG_KEY)) {
@@ -897,7 +898,7 @@ namespace conjure::editor::ui {
         if (failed) {
             dialog.headline(
               hasScripts ? "The Scripts Weren't Moved" : "Game.csproj Wasn't Moved",
-              mScriptMoveProblem,
+              mScriptMovePair.empty() ? mScriptMoveProblem : "Rename or delete one of these two, then try again:",
               kit::prompt_sign::FAILURE
             );
         } else if (hasScripts) {
@@ -914,12 +915,28 @@ namespace conjure::editor::ui {
         }
         const std::string files = offer->files.size() == offer->scripts ? count :
           std::format("{} Files", offer->files.size());
-        dialog.files(SCRIPT_MOVE_LIST_KEY, offer->files, offer->files.size() > 1 && !failed ? files : "");
+        if (!mScriptMovePair.empty()) {
+            dialog.files(SCRIPT_MOVE_LIST_KEY, mScriptMovePair);
+        } else {
+            dialog.files(SCRIPT_MOVE_LIST_KEY, offer->files, offer->files.size() > 1 ? files : "");
+        }
         switch (dialog.buttons({.confirm = failed ? "Try Again" : "Move", .cancel = "Not Now"})) {
             case kit::dialog_choice::CONFIRM: {
-                const core::result<void> moved =
-                  support::run_status(context, "project.move_scripts", core::json::document::object());
-                if (!support::succeeded(moved, mScriptMoveProblem)) {
+                mScriptMovePair.clear();
+                protocol_request request = {};
+                request.command = "project.move_scripts";
+                request.args = core::json::document::object();
+                const auto answer = context.dispatcher().dispatch(request);
+                if (answer.has_value() && !answer->ok) {
+                    mScriptMoveProblem = answer->errorMessage;
+                    const auto details = answer->errorDetails.root();
+                    if (details["from"].is_string() && details["to"].is_string()) {
+                        mScriptMovePair.emplace_back(details["from"].as_string());
+                        mScriptMovePair.emplace_back(details["to"].as_string());
+                    }
+                    if (!answer->asked) {
+                        CONJURE_LOG_WARN(LOG_EDITOR, "ui: project.move_scripts failed: {}", mScriptMoveProblem);
+                    }
                     return;
                 }
                 dialog.close();

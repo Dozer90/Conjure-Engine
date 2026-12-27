@@ -326,6 +326,7 @@ namespace conjure::editor::ui {
             bool mSaveAsOpenRequested = false;          // open the dialog's popup on the next draw
             bool mScriptErrorsWaiting = false;          // Script errors is due once no other dialog is up
             bool mUnrecordedUnasked = false;            // Don't show this again, ticked in the question that is up
+            std::vector<std::string> mScriptMovePair = {};
             std::string mScriptMoveProblem = "";        // why the move in the question that is up was refused
 
             friend struct workspace_settings_bridge;

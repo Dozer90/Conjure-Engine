@@ -1246,8 +1246,13 @@ namespace conjure::editor::support {
                 return move_scripts_back(invocation, project, back);
             }
             const script_move_folders folders = move_folders_of(project);
-            core::result<script_move_plan> planned = plan_script_move(folders);
+            script_move_conflict conflict = {};
+            core::result<script_move_plan> planned = plan_script_move(folders, &conflict);
             if (!planned.has_value()) {
+                if (invocation.clientId == 0 && context.script_move_prompt() != nullptr && !conflict.to.empty()) {
+                    invocation.errorDetails.set("from", conflict.from);
+                    invocation.errorDetails.set("to", conflict.to);
+                }
                 tell_history(invocation, true);
                 const bool isRefusal = planned.get_error().generic_code() == core::error_code::INVALID_ARGUMENT;
                 std::string message(planned.get_error().message());

@@ -110,15 +110,23 @@ namespace conjure::editor {
         usize scripts = 0;
     };
 
+    struct script_move_conflict {
+        std::string from = {};
+        std::string to = {};
+    };
+
     /// <summary>
     /// Everything a move of this project would do. An empty plan when there is nothing to move. INVALID_ARGUMENT
     /// (core) naming the files when it is refused: another file at a target, a name no script can have
     /// (engine::script_path_problem()), a target behind a link that leads out of the assets, a Game.csproj
     /// move_game_project_text() refuses. IO_FAILURE (core) for a file or folder that cannot be read. Targets are
     /// spelled as on disk where their folders are there already. A Game.csproj gets the reference to Conjure.Ui that
-    /// the next build would add.
+    /// the next build would add. A single occupied destination reports its exact pair for the editor.
     /// </summary>
-    [[nodiscard]] core::result<script_move_plan> plan_script_move(const script_move_folders &folders);
+    [[nodiscard]] core::result<script_move_plan> plan_script_move(
+      const script_move_folders &folders,
+      script_move_conflict *conflict = nullptr
+    );
 
     /// <summary>
     /// Whether 'plan' makes the move again that took the files 'earlier' (their from, to and hash) and was undone. A

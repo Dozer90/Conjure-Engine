@@ -7646,6 +7646,48 @@ TEST_SUITE("editor/ui/editor_workspace") {
     /*===========================================================================*/
     // Scripts outside the assets folder (#424)
 
+    TEST_CASE("editor_workspace - Move Scripts and retry both start on the action and Escape never moves files") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.project_directory();
+        std::filesystem::create_directories(root / "scripts");
+        std::filesystem::create_directories(root / "assets/scripts");
+        std::ofstream(root / "scripts/One.cs") << "class One {}";
+        std::ofstream(root / "scripts/Two.cs") << "class Two {}";
+        std::ofstream(root / "assets/scripts/Two.cs") << "// occupied";
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        draw_frame(editor, workspace, scope);
+        editor.context().set_script_move_prompt_enabled(true);
+        editor.context().look_for_old_scripts();
+        editor.log().allow_errors();
+        for (int frame = 0; frame < 3; ++frame) {
+            REQUIRE(popup_open(editor, workspace, scope, SCRIPT_MOVE_DIALOG));
+        }
+        REQUIRE(ImGui::GetCurrentContext()->NavId == dialog_item(SCRIPT_MOVE_DIALOG, "confirm"));
+        CHECK(find_text(kit::widget_kind::BUTTON, "Show the 2 Scripts") != nullptr);
+        SUBCASE("Escape from the initial offer") {}
+        SUBCASE("Enter retries on the same conflict then Escape dismisses") {
+            for (int attempt = 0; attempt < 2; ++attempt) {
+                press_enter(editor, workspace, scope);
+                REQUIRE(popup_open(editor, workspace, scope, SCRIPT_MOVE_DIALOG));
+                REQUIRE(ImGui::GetCurrentContext()->NavId == dialog_item(SCRIPT_MOVE_DIALOG, "confirm"));
+                CHECK(find_text(kit::widget_kind::BUTTON, "Try Again") != nullptr);
+                CHECK(find_text(kit::widget_kind::TREE_ROW, "scripts/Two.cs") != nullptr);
+                CHECK(find_text(kit::widget_kind::TREE_ROW, "assets/scripts/Two.cs") != nullptr);
+                CHECK(find_text(kit::widget_kind::TREE_ROW, "scripts/One.cs") == nullptr);
+            }
+        }
+        press_escape(editor, workspace, scope);
+        CHECK_FALSE(popup_open(editor, workspace, scope, SCRIPT_MOVE_DIALOG));
+        CHECK(editor.context().script_move_prompt() == nullptr);
+        CHECK(std::filesystem::exists(root / "scripts/One.cs"));
+        CHECK(editor_test::read_text_file(root / "assets/scripts/Two.cs") == "// occupied");
+        CHECK(editor.context().undo().size() == 0);
+    }
+
     TEST_CASE("editor_workspace - an old project's scripts are offered for a move into the assets") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path root = editor.project_directory();
@@ -7708,7 +7750,10 @@ TEST_SUITE("editor/ui/editor_workspace") {
             write("assets/scripts/Mover03.cs", "// another");
             click_dialog_button(editor, workspace, scope, SCRIPT_MOVE_DIALOG, "confirm");
             REQUIRE(popup_open(editor, workspace, scope, SCRIPT_MOVE_DIALOG));
-            CHECK(label_contains("Nothing was moved: assets/scripts/Mover03.cs already exists with other content."));
+            CHECK(label_contains("Rename or delete one of these two, then try again:"));
+            CHECK(find_text(kit::widget_kind::TREE_ROW, "scripts/Mover03.cs") != nullptr);
+            CHECK(find_text(kit::widget_kind::TREE_ROW, "assets/scripts/Mover03.cs") != nullptr);
+            CHECK(find_text(kit::widget_kind::TREE_ROW, "scripts/Mover00.cs") == nullptr);
             CHECK(std::filesystem::exists(root / "scripts" / "Mover00.cs"));
             std::filesystem::remove(root / "assets" / "scripts" / "Mover03.cs");
             click_dialog_button(editor, workspace, scope, SCRIPT_MOVE_DIALOG, "confirm");
