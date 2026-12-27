@@ -1255,6 +1255,9 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         ).lightData.colour = math::vec3(1.0f, 0.0f, 0.0f);
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        // As the editor's renderer sets it (imgui_renderer): so many shapes have more vertices than 16-bit indices
+        // reach without it.
+        ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
         editor_test::ui_kit uiKit;
         draw_pinned(editor, panel, scope);
         draw_pinned(editor, panel, scope);

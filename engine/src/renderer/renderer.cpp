@@ -185,7 +185,8 @@ namespace {
         f32 cosInner = 0.0f;
         if (value.type == light_type::POINT) {
             const f32 inner = std::isfinite(value.innerRange) ? value.innerRange : 0.0f;
-            record.directionCosOuter.x = math::clamp(inner, 0.0f, record.positionRange.w);
+            // Not clamp: a NaN range is user data too, and only a number may be a limit.
+            record.directionCosOuter.x = std::min(std::max(inner, 0.0f), record.positionRange.w);
             if (value.attenuation == light_attenuation::SMOOTH) {
                 const f32 exponent = std::isfinite(value.falloff) ? value.falloff : 1.0f;
                 record.directionCosOuter.y = math::clamp(exponent, 0.1f, 8.0f);

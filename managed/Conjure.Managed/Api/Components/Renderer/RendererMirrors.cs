@@ -166,7 +166,7 @@ public struct CameraSettings : IComponent
     };
 }
 
-// Mirrors the 76-byte renderer::light nested in renderer.light. Pad0 is the runtime entityId, set only in the
+// Mirrors the 80-byte renderer::light nested in renderer.light. Pad0 is the runtime entityId, set only in the
 // extraction's copy.
 /// <summary>
 /// A light's settings. Position is ignored: the engine places the light at its entity's world position. Direction is in
@@ -180,24 +180,11 @@ public struct CameraSettings : IComponent
 public struct LightData
 {
     public LightType Type;
-
-    /// <summary>
-    /// How a point light fades with distance. Defaults to Natural.
-    /// </summary>
-    public LightAttenuation Attenuation;
-
     public Vector3 Position;
     public Vector3 Direction;
     public Vector3 Colour;
     public float Intensity;
     public float Range;
-    public float InnerConeRadians;
-    public float OuterConeRadians;
-    public float SourceRadius;
-    public NativeBool CastsShadows;
-    public ShadowFilter Filter;
-    public ushort ShadowResolution;
-    public uint Pad0;
 
     /// <summary>
     /// Distance in metres over which a point light keeps its brightness. Defaults to zero.
@@ -206,9 +193,22 @@ public struct LightData
     public float InnerRange;
 
     /// <summary>
+    /// How a point light fades with distance. Defaults to Natural.
+    /// </summary>
+    public LightAttenuation Attenuation;
+
+    /// <summary>
     /// How quickly a point light fades with Smooth attenuation, from 0.1 to 8. Higher values fade faster.
     /// </summary>
     public float Falloff;
+
+    public float InnerConeRadians;
+    public float OuterConeRadians;
+    public float SourceRadius;
+    public NativeBool CastsShadows;
+    public ShadowFilter Filter;
+    public ushort ShadowResolution;
+    public uint Pad0;
 
     /// <summary>
     /// The engine's defaults: a white 10 cd point light pointing down, range 10 m, cones 0.4 / 0.6 rad, source
@@ -234,7 +234,7 @@ public struct LightData
     };
 }
 
-// 76 bytes.
+// 80 bytes.
 /// <summary>
 /// A light, shining from its entity; its settings are in LightData.
 /// </summary>

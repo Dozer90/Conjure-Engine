@@ -36,14 +36,17 @@ namespace conjure::renderer {
         PCSS
     };
 
+    // The fields lie in the order they are registered in (components.h): the C# LightData mirrors both at once.
     struct light {
         light_type type = light_type::POINT;
-        light_attenuation attenuation = light_attenuation::NATURAL;   // point lights only
         math::vec3 position = math::vec3(0.0f);
         math::vec3 direction = math::vec3(0.0f, -1.0f, 0.0f);
         math::vec3 colour = math::vec3(1.0f);           // linear
         f32 intensity = 10.0f;                          // lux (directional) or candela (point/spot)
         f32 range = 10.0f;
+        f32 innerRange = 0.0f;                          // metres of constant brightness on a point light
+        light_attenuation attenuation = light_attenuation::NATURAL;   // point lights only
+        f32 falloff = 1.0f;                             // exponent for SMOOTH, clamped to [0.1, 8]
         f32 innerConeRadians = 0.4f;
         f32 outerConeRadians = 0.6f;
         f32 sourceRadius = 0.05f;                       // PCSS penumbra; angular radius for directional
@@ -54,9 +57,6 @@ namespace conjure::renderer {
         // extraction writes the entity id; 0 = derive the identity from the light's attributes).
         // Runtime only: not reflected, never serialised.
         u32 entityId = 0;
-
-        f32 innerRange = 0.0f;   // metres of constant brightness on a point light
-        f32 falloff = 1.0f;      // exponent for SMOOTH, clamped to [0.1, 8]
 
         [[nodiscard]] bool operator==(const light &other) const noexcept = default;
     };

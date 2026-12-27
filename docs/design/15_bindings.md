@@ -395,7 +395,7 @@ even when rendering is disabled at run time. A build without the renderer leaves
 | `AudioListenerData` | `audio.audio_listener` | `float Gain; NativeBool Active; byte Pad0..2` | 8 |
 | `Sprite` | `renderer.sprite` | `AssetRef<TextureAsset> Texture`, `Vector4 UvRect`, `Vector4 Colour`, `Vector2 Size`, `SpriteSpace Space` (byte), `short Layer`, `short Order` | 72 |
 | `CameraSettings` | `renderer.camera` | `CameraData CameraData`, `uint LayerMask`, `int Priority`, `NativeBool IsMain`, `NativeBool PostProcess` | 32 |
-| `Light` | `renderer.light` | `LightData LightData` | 68 |
+| `Light` | `renderer.light` | `LightData LightData` | 80 |
 | `RenderSettingsData` | `renderer.render_settings` | `int Priority`, `NativeBool OverridePostProcess`, `NativeBool OverrideShadows`, `NativeBool OverrideSsao`, `NativeBool OverrideAntiAliasing`, `PostProcessSettings PostProcess`, `ShadowSettings Shadows`, `SsaoSettings Ssao`, `AntiAliasingSettings AntiAliasing` | 100 |
 | `PostProcessData` | `renderer.post_process` | `NativeBool OverridePostProcess`, `NativeBool OverrideSsao`, `byte Pad0`, `byte Pad1`, `PostProcessSettings PostProcess`, `SsaoSettings Ssao` | 56 |
 
@@ -410,7 +410,7 @@ The `[dotnet]` test in `tests/bindings/test_bindings_managed.cpp` uses `NativeSt
 | Nested type | Registered name (without `conjure.`) | Bytes |
 |---|---|---|
 | `CameraData` | `renderer.camera_data` | 20 |
-| `LightData` | `renderer.light_data` | 68 |
+| `LightData` | `renderer.light_data` | 80 |
 | `PostProcessSettings` | `renderer.post_process_settings` | 36 |
 | `ShadowSettings` | `renderer.shadow_settings` | 28 |
 | `SsaoSettings` | `renderer.ssao_settings` | 16 |
