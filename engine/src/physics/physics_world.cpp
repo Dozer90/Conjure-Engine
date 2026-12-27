@@ -512,6 +512,9 @@ core::result<void> physics_world::attach(ecs::world &target) {
         for (u32 chunk = 0; chunk < archetype->chunk_count(); ++chunk) {
             for (const ecs::entity entity : archetype->chunk_entities(chunk)) {
                 mState->mark_pending_create(entity);
+                if (mask.test(ids.parent)) {
+                    mState->track_child(entity, ids.parent);
+                }
             }
         }
     }
@@ -538,6 +541,8 @@ void physics_world::detach() {
     mState->nestedLoads.clear();
     mState->platformOrder.clear();
     mState->riderSlots.clear();
+    mState->childColliders.clear();
+    mState->compounds.clear();
     mState->connections = nullptr;
     mState->destroy_all_bodies();
     if (!mState->ownDeferred->empty()) {
@@ -799,7 +804,13 @@ void physics_world::on_asset_reloaded(assets::asset_id id, std::optional<u32> ve
             mState->mark_rebuild(row.entity, record_dirty_flags::SHAPE);
         }
     }
-    // A parked entity whose colliders name the asset gets one more attempt (code sweep F061).
+    // A parked owner can be waiting for any child's hull or mesh (code sweep F061).
+    for (const auto &entry : mState->childColliders) {
+        const auto &child = entry.second;
+        if (child.plan.joined && child.sources.needs_rebuild(id, version)) {
+            mState->change_owner(child.plan.owner);
+        }
+    }
     // mark_pending_create takes entries out of 'parked', so the entities are gathered first.
     mState->pendingScratch.clear();
     for (const auto &entry : mState->parked) {

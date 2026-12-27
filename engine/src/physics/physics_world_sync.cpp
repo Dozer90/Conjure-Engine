@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <span>
 #include <utility>
 
@@ -188,6 +189,9 @@ void physics_world::push_transforms(f32 fixedDeltaTime, ecs::command_buffer *def
     s.sinceVersion = s.world->version();
     s.world->bump_version();
     // Collider and physics_material edits are found first, so the rebuilds below apply them in this push.
+    if (!s.childColliders.empty()) {
+        s.resolve_children(buffer);
+    }
     s.push_collider_changes(since);
     // Rebuilds go before the creations: one that replaces a body (a rigid_body removed so the colliders make
     // an implicit static body, an implicit static body given a rigid_body, an implicit static body whose
@@ -209,6 +213,12 @@ void physics_world::push_transforms(f32 fixedDeltaTime, ecs::command_buffer *def
     s.push_hierarchy_rows(fixedDeltaTime);
     s.apply_commands(fixedDeltaTime);
     s.settle_ended_moves();
+    if (!s.childColliders.empty()) {
+        s.connect_sensors();
+    }
+    if (!s.compounds.empty()) {
+        std::erase_if(s.compounds, [](const auto &entry) { return entry.second.children.empty(); });
+    }
     if (!s.joints.empty()) {
         s.push_joints();
     }

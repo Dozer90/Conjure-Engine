@@ -119,7 +119,15 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   body components go away again is tombstoned in `rowOfEntity` (`WITHDRAWN_ROW`) and dropped by the next
   flush instead of being erased from the list; a stale rebuild entry is skipped because the row's own
   `dirty` flags are the truth; `body_count()` is a counter kept by `claim_row` / `destroy_body`.
-  Colliders without a `rigid_body` make an implicit static body whose rebuilds compare against a
+  Solid child colliders join their nearest active rigid body (#448). An active character stops the search.
+  The owner supplies mass, layer, and surface. A child trigger stays a separate sensor excluded from its
+  owner. An all-trigger owner leaves solid children separate with a warning. Existing mixed flags on one
+  independent body still warn and resolve to solid. For an independent part, add its own rigid body.
+  `physics_world_parts.cpp` resolves parent links at push and groups the shapes by owner. The first level
+  indexes objects, each with its usual set of shapes. Only parented colliders need the extra records.
+  Edits to relative transforms, switches, and mesh reloads dirty the affected groups. A moving assembly
+  keeps its shape. An object switched off between push and step leaves the installed pieces immediately.
+  Colliders left without a `rigid_body` make an implicit static body whose rebuilds compare against a
   STATIC description (adding a collider to a resting floor is a `SetShape`, not a new body);
   `rigid_body` without colliders has no body (`stats().bodiesWithoutShape`); `rigid_body` +
   `character_controller` warns `CONFLICTING_BODY_COMPONENTS` and the character wins, also when the

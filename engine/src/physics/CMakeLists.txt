@@ -68,6 +68,7 @@ conjure_add_module(physics
         physics_systems.cpp
         physics_world.cpp
         physics_world_bodies.cpp
+        physics_world_parts.cpp
         physics_world_characters.cpp
         physics_world_contacts.cpp
         physics_world_debug.cpp

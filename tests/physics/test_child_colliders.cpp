@@ -1,0 +1,286 @@
+#include "conjure/testing/doctest.h"
+#include "conjure/testing/log_capture.h"
+#include "physics_test_fixture.h"
+
+#include "conjure/core/math/ray.h"
+#include "conjure/core/math/transform.h"
+#include "conjure/core/string_id.h"
+#include "conjure/physics/character_controller.h"
+#include "conjure/physics/components.h"
+#include "conjure/physics/queries.h"
+#include "conjure/scene/components.h"
+
+#include <array>
+#include <optional>
+
+using namespace conjure;
+using namespace physics_test;
+
+namespace {
+    [[nodiscard]] physics::physics_settings still_world() {
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        return settings;
+    }
+
+    [[nodiscard]] ecs::entity add_part(physics_fixture &f, ecs::entity parent, f32 x, bool trigger = false) {
+        const auto part = f.create_at(math::vec3(x, 0.0f, 0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(part, scene::parent{parent}));
+        physics::box_collider box = {};
+        box.isTrigger = trigger;
+        CONJURE_REQUIRE_OK(f.world.add<physics::box_collider>(part, box));
+        return part;
+    }
+
+    [[nodiscard]] std::optional<physics::raycast_hit> above(physics_fixture &f, f32 x, bool sensors = false) {
+        const math::ray ray = {math::vec3(x, 10.0f, 0.0f), math::vec3(0.0f, -1.0f, 0.0f)};
+        physics::query_filter filter = {};
+        filter.includeTriggers = sensors;
+        return f.physics.raycast(ray, 20.0f, filter);
+    }
+
+    [[nodiscard]] ecs::entity owner_at(physics_fixture &f, f32 x) {
+        const auto hit = above(f, x);
+        return hit ? hit->entity : ecs::NULL_ENTITY;
+    }
+}
+
+TEST_SUITE("physics/child_colliders") {
+    TEST_CASE("child colliders - four legs give a parked body its first shape and leave no fixed copies") {
+        for_each_job_mode([](core::jobs::job_system &jobs) {
+            physics_fixture f(jobs, still_world());
+            const auto table = f.create_at(math::vec3(1.0f, 0.0f, 0.0f));
+            CONJURE_REQUIRE_OK(f.world.add<physics::rigid_body>(table));
+            f.run_step();
+            REQUIRE_FALSE(f.physics.has_body(table));
+            std::array<ecs::entity, 4> legs = {};
+            for (u32 i = 0; i < legs.size(); ++i) {
+                legs[i] = add_part(f, table, static_cast<f32>(i) * 2.0f);
+            }
+            f.run_step();
+            CHECK(f.physics.body_count() == 1);
+            CHECK(f.physics.has_body(table));
+            for (const auto leg : legs) {
+                CHECK_FALSE(f.physics.has_body(leg));
+            }
+            math::transform pose = {};
+            pose.position.x = 12.0f;
+            CONJURE_REQUIRE_OK(f.physics.teleport(table, pose));
+            f.run_step();
+            CHECK_FALSE(above(f, 1.0f));
+            for (u32 i = 0; i < legs.size(); ++i) {
+                CHECK(owner_at(f, 12.0f + static_cast<f32>(i) * 2.0f) == table);
+            }
+            for (const auto leg : legs) {
+                CONJURE_REQUIRE_OK(f.world.destroy_entity(leg));
+            }
+            f.run_step();
+            CHECK(f.physics.body_count() == 0);
+            CONJURE_CHECK_OK(f.physics.validate());
+        });
+    }
+
+    TEST_CASE("child colliders - a moved grouping node transfers parts and switches choose the nearest active body") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto a = f.spawn_box(math::vec3(1.0f, 0.0f, 0.0f), physics::motion_type::KINEMATIC);
+        const auto b = f.spawn_box(math::vec3(10.0f, 0.0f, 0.0f), physics::motion_type::STATIC);
+        const auto group = f.create_at(math::vec3(1.0f, 0.0f, 0.0f));
+        const auto part = add_part(f, group, 2.0f);
+        f.run_step();
+        CHECK(owner_at(f, 3.0f) == part);
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(group, scene::parent{a}));
+        f.run_step();
+        CHECK(owner_at(f, 4.0f) == a);
+        f.world.get<scene::parent>(group)->value = b;
+        f.world.get<scene::local_transform>(group)->position.x = 2.0f;
+        f.run_step();
+        CHECK_FALSE(above(f, 4.0f));
+        CHECK(owner_at(f, 14.0f) == b);
+        CONJURE_REQUIRE_OK(f.world.add<physics::rigid_body>(group));
+        f.run_step();
+        CHECK(owner_at(f, 14.0f) == group);
+        const auto bodyId = f.registry.id_of<physics::rigid_body>();
+        CONJURE_REQUIRE_OK(f.world.set_component_enabled(group, bodyId, false));
+        f.run_step();
+        CHECK(owner_at(f, 14.0f) == b);
+        CONJURE_REQUIRE_OK(f.world.set_component_enabled(group, bodyId, true));
+        f.run_step();
+        CHECK(owner_at(f, 14.0f) == group);
+        CONJURE_REQUIRE_OK(f.world.remove<scene::parent>(part));
+        f.run_step();
+        CHECK(owner_at(f, 2.0f) == part);
+        CHECK_FALSE(f.physics.has_body(group));
+        CONJURE_CHECK_OK(f.physics.validate());
+    }
+
+    TEST_CASE("child colliders - owner scale and layer apply once through a grouping node") {
+        core::jobs::job_system jobs = {};
+        auto settings = still_world();
+        REQUIRE(settings.layers.add_layer(core::string_id("props")).has_value());
+        physics_fixture f(jobs, settings);
+        const auto base = f.spawn_box(
+          math::vec3(1.0f, 0.0f, 0.0f),
+          physics::motion_type::STATIC,
+          math::vec3(0.5f),
+          1
+        );
+        f.world.get<scene::local_transform>(base)->scale = math::vec3(2.0f, 2.0f, 1.0f);
+        const auto group = f.create_at(math::vec3(1.0f, 0.0f, 0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(group, scene::parent{base}));
+        const auto part = add_part(f, group, 2.0f);
+        f.world.get<physics::box_collider>(part)->offset.x = 1.0f;
+        f.run_step();
+        const auto hit = above(f, 9.8f);
+        REQUIRE(hit.has_value());
+        CHECK(hit->entity == base);
+        CHECK(hit->layer == 1);
+        CHECK(hit->distance == doctest::Approx(9.0f));
+        CHECK_FALSE(above(f, 7.5f));
+        f.world.get<physics::box_collider>(part)->offset.x = -1.0f;
+        f.run_step();
+        CHECK(owner_at(f, 5.0f) == base);
+        CHECK_FALSE(above(f, 9.8f));
+    }
+
+    TEST_CASE("child colliders - switching off a piece after push retires its support but keeps its siblings") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto holder = f.spawn_box(math::vec3(0.0f));
+        const auto first = add_part(f, holder, 3.0f);
+        const auto other = add_part(f, holder, 6.0f);
+        f.run_step();
+        REQUIRE(owner_at(f, 3.0f) == holder);
+        f.physics.push_transforms(STEP);
+        CONJURE_REQUIRE_OK(f.world.add<scene::inactive>(first));
+        f.physics.step(STEP);
+        f.physics.pull_transforms();
+        f.physics.collect_contact_events();
+        CHECK_FALSE(above(f, 3.0f));
+        CHECK(owner_at(f, 6.0f) == holder);
+        CONJURE_REQUIRE_OK(f.world.remove<scene::inactive>(first));
+        const auto id = f.registry.id_of<physics::box_collider>();
+        CONJURE_REQUIRE_OK(f.world.set_component_enabled(other, id, false));
+        f.run_step();
+        CHECK(owner_at(f, 3.0f) == holder);
+        CHECK_FALSE(above(f, 6.0f));
+        CONJURE_CHECK_OK(f.physics.validate());
+    }
+
+    TEST_CASE("child colliders - a sensor never touches its owner and keeps its own identity with outsiders") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto cart = f.spawn_box(math::vec3(0.0f));
+        const auto sensor = add_part(f, cart, 0.0f, true);
+        f.world.get<physics::box_collider>(sensor)->halfExtents = math::vec3(4.0f);
+        const auto rail = add_part(f, cart, 2.0f);
+        const auto load = f.spawn_box(math::vec3(3.5f, 0.0f, 0.0f));
+        f.run_step();
+        CHECK_FALSE(f.physics.has_body(rail));
+        const auto hit = above(f, -2.0f, true);
+        REQUIRE(hit.has_value());
+        CHECK(hit->entity == sensor);
+        CHECK(hit->isTrigger);
+        const auto events = f.physics.contact_events();
+        REQUIRE(events.size() == 1);
+        CHECK(events[0].kind == physics::contact_kind::TRIGGER_ENTER);
+        const auto other = events[0].a == sensor ? events[0].b : events[0].a;
+        CHECK(other == load);
+        CHECK((events[0].a == sensor || events[0].b == sensor));
+    }
+
+    TEST_CASE("child colliders - an all-trigger owner leaves a solid child separate and warns once") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto parent = f.spawn_box(math::vec3(0.0f));
+        f.world.get<physics::box_collider>(parent)->isTrigger = true;
+        const auto child = add_part(f, parent, 3.0f);
+        testing::log_capture logs = {};
+        f.run_steps(4);
+        CHECK(logs.contains("TRIGGER_PARENT"));
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(owner_at(f, 3.0f) == child);
+        CHECK_FALSE(above(f, 0.0f));
+        f.world.get<physics::box_collider>(parent)->isTrigger = false;
+        f.run_step();
+        CHECK(owner_at(f, 3.0f) == parent);
+        CONJURE_CHECK_OK(f.physics.validate());
+    }
+
+    TEST_CASE("child colliders - a mixed child keeps its own sensor alongside a solid contribution") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto parent = f.spawn_box(math::vec3(0.0f));
+        const auto part = add_part(f, parent, 3.0f);
+        physics::sphere_collider trigger = {};
+        trigger.isTrigger = true;
+        trigger.offset.x = 2.0f;
+        CONJURE_REQUIRE_OK(f.world.add<physics::sphere_collider>(part, trigger));
+        f.run_step();
+        CHECK(owner_at(f, 3.0f) == parent);
+        CHECK_FALSE(above(f, 5.0f));
+        const auto sensor = above(f, 5.0f, true);
+        REQUIRE(sensor.has_value());
+        CHECK(sensor->isTrigger);
+        CHECK(sensor->entity == part);
+        f.world.get<physics::box_collider>(parent)->isTrigger = true;
+        testing::log_capture logs = {};
+        f.run_step();
+        CHECK(logs.contains("TRIGGER_PARENT"));
+        CHECK(logs.contains("MIXED_TRIGGER_FLAGS"));
+        CHECK(owner_at(f, 3.0f) == part);
+        CHECK(f.physics.body_count() == 2);
+    }
+
+    TEST_CASE("child colliders - a character blocks attachment until its controller switches off") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto base = f.spawn_box(math::vec3(0.0f));
+        const auto walker = f.spawn_character(math::vec3(3.0f, 0.0f, 0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(walker, scene::parent{base}));
+        const auto part = add_part(f, walker, 2.0f);
+        f.run_step();
+        CHECK(owner_at(f, 5.0f) == part);
+        const auto id = f.registry.id_of<physics::character_controller>();
+        CONJURE_REQUIRE_OK(f.world.set_component_enabled(walker, id, false));
+        f.run_step();
+        CHECK(owner_at(f, 5.0f) == base);
+    }
+
+    TEST_CASE("child colliders - a joint binds the body with a child shape and waits on its former endpoint") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto body = f.create_at(math::vec3(0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<physics::rigid_body>(body));
+        const auto part = add_part(f, body, 1.0f);
+        f.world.get<scene::local_transform>(body)->scale.x = 2.0f;
+        physics::joint pivot = {};
+        pivot.anchor.x = 1.0f;
+        CONJURE_REQUIRE_OK(f.world.add<physics::joint>(body, pivot));
+        const auto box = f.spawn_box(math::vec3(5.0f, 0.0f, 0.0f));
+        physics::joint link = {};
+        link.toWorld = false;
+        link.other = part;
+        CONJURE_REQUIRE_OK(f.world.add<physics::joint>(box, link));
+        f.run_step();
+        const auto placed = f.physics.joint_pose(body);
+        REQUIRE(placed.has_value());
+        CHECK(placed->pivot.x == doctest::Approx(2.0f));
+        CHECK_FALSE(f.physics.joint_pose(box).has_value());
+        CONJURE_CHECK_OK(f.physics.validate());
+    }
+
+    TEST_CASE("child colliders - unsupported shear keeps the unscaled shape at the transformed location") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto body = f.spawn_box(math::vec3(0.0f), physics::motion_type::STATIC);
+        f.world.get<scene::local_transform>(body)->scale.x = 3.0f;
+        const auto part = add_part(f, body, 2.0f);
+        f.world.get<scene::local_transform>(part)->rotation = math::quat(0.9238795f, 0.0f, 0.0f, 0.3826834f);
+        testing::log_capture logs = {};
+        f.run_steps(3);
+        CHECK(logs.contains("INVALID_SHAPE_SCALE"));
+        CHECK(owner_at(f, 6.0f) == body);
+        CHECK_FALSE(above(f, 7.0f));
+    }
+}

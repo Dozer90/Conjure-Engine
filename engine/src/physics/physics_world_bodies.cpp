@@ -226,6 +226,7 @@ void physics_world::state::remove_observers() {
 }
 
 void physics_world::state::on_component_added(ecs::entity target, ecs::component_id id, ecs::command_buffer &deferred) {
+    track_child(target, id);
     if (id == ids.platformId) {
         track_platform(target, true);
         return;
@@ -382,6 +383,9 @@ void physics_world::state::forget_told_entity_off(ecs::entity target) noexcept {
 }
 
 void physics_world::state::on_entity_switched_off(ecs::entity target, ecs::command_buffer &deferred) {
+    if (!childColliders.empty()) {
+        retire_child(target, deferred);
+    }
     if (!joints.empty()) {
         suspend_joints(target);
     }
@@ -432,7 +436,11 @@ void physics_world::state::on_entity_switched_on(ecs::entity target) {
 }
 
 void physics_world::state::on_entity_destroyed(ecs::entity target, ecs::command_buffer &deferred) {
-    CONJURE_UNUSED(deferred);
+    if (!childColliders.empty()) {
+        retire_child(target, deferred);
+        childColliders.erase(target.to_u64());
+    }
+    compounds.erase(target.to_u64());
     if (!suspended.empty()) {
         suspended.erase(target);
     }
@@ -773,7 +781,7 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
     const motion_type motion = body == nullptr ? motion_type::STATIC : body->motionType;
     const math::transform pose = compose_world_pose(target);
     const shape_build_input input = gather_colliders(target, motion, pose.scale);
-    const shape_build_result built = build_shape(input, shapes);
+    const shape_build_result built = body_shape(input, true);
     if (!built.hasCollider) {
         if (body == nullptr) {
             // Nothing defines a body any more, or the entity is off: the pending entry is dropped, and what its
@@ -966,6 +974,9 @@ void physics_world::state::destroy_body(u32 rowIndex, ecs::command_buffer *defer
     body_record &row = records[rowIndex];
     if (row.is_free()) {
         return;
+    }
+    if (!childColliders.empty() && connections != nullptr) {
+        disconnect_sensors(row.bodyId);
     }
     if (!joints.empty()) {
         release_joints(row.entity, false);
@@ -1544,7 +1555,7 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
             const math::transform pose = compose_world_pose(target);
             const motion_type shapeMotion = shapeFirst ? authored.motionType : row->motion;
             const shape_build_input input = gather_colliders(target, shapeMotion, pose.scale);
-            const shape_build_result built = build_shape(input, shapes);
+            const shape_build_result built = body_shape(input, false);
             // Whatever the build made of them, these colliders have been read: a build that failed keeps the
             // body's shape and is not tried again until a collider changes.
             row->colliderSignature = collider_signature(input);
@@ -1571,7 +1582,8 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
             // colliders it no longer has (code sweep F058). A shape Jolt refused is the other case: the body
             // keeps the one it has, and the WARN says why.
             const bool nothingToBuild = built.shape == nullptr && !built.pendingAsset && !built.refused;
-            if (built.shape == nullptr && (shapeFirst || nothingToBuild)) {
+            const bool lostParts = !compounds.empty() && compounds.contains(target.to_u64());
+            if (built.shape == nullptr && (shapeFirst || nothingToBuild || lostParts)) {
                 // Nor can the body keep a shape that was built for another motion type. Either way it goes, as
                 // it would not have been created: with an asset still loading the entity waits in the pending
                 // list, otherwise it is parked until its colliders, its motion type or an asset they name
@@ -1615,6 +1627,9 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
                     release_joints(row->entity, false);
                 }
                 bodies.SetShape(row->bodyId, built.shape.GetPtr(), false, JPH::EActivation::Activate);
+                if (lostParts && !platforms.empty()) {
+                    reset_platform(target);
+                }
                 if (triggerChanged && row->motion != motion_type::STATIC) {
                     // SetShape does nothing, waking included, when it is handed the shape the body has, and a
                     // single collider at the origin comes out of the shape cache as that very shape. A body

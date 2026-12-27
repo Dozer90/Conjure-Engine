@@ -47,6 +47,28 @@ namespace {
 
 TEST_SUITE("physics/moving_platform") {
 
+    TEST_CASE("moving_platform - a load straddling two child plates takes the owner's motion once") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto cart = f.create_at(math::vec3(0.0f, -0.5f, 0.0f));
+        physics::rigid_body driven = {};
+        driven.motionType = physics::motion_type::KINEMATIC;
+        CONJURE_REQUIRE_OK(f.world.add<physics::rigid_body>(cart, driven));
+        CONJURE_REQUIRE_OK(f.world.add<physics::moving_platform>(cart));
+        for (const f32 x : {-1.0f, 1.0f}) {
+            const auto plate = f.create_at(math::vec3(x, 0.0f, 0.0f));
+            CONJURE_REQUIRE_OK(f.world.add<scene::parent>(plate, scene::parent{cart}));
+            physics::box_collider deckPart = {};
+            deckPart.halfExtents = math::vec3(1.0f, 0.5f, 2.0f);
+            CONJURE_REQUIRE_OK(f.world.add<physics::box_collider>(plate, deckPart));
+        }
+        const auto load = slippery_box(f, math::vec3(0.0f, 0.497f, 0.0f));
+        f.run_steps(10);
+        REQUIRE(f.physics.has_body(cart));
+        move_deck(f, cart, math::vec3(2.0f, 0.0f, 0.0f));
+        CHECK(std::abs(speed_of(f, load).x - 2.0f) < 0.001f);
+    }
+
     TEST_CASE("moving_platform - a flat centred load does not yaw an unlocked cart") {
         core::jobs::job_system jobs = {};
         physics_fixture f(jobs);

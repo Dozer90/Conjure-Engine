@@ -18,6 +18,7 @@
 #include "conjure/physics/physics_error.h"
 #include "conjure/physics/queries.h"
 #include "conjure/physics/register.h"
+#include "conjure/scene/components.h"
 
 #include <algorithm>
 #include <array>
@@ -292,6 +293,48 @@ f -4 -8 -5 -1
 }
 
 TEST_SUITE("physics/collision_mesh_asset") {
+
+    TEST_CASE("collision_mesh_asset - child hulls wait together and a transfer leaves valid siblings") {
+        core::jobs::job_system jobs = {};
+        const loaded_mesh hull(box_mesh(math::vec3(0.5f)));
+        const loaded_mesh second(box_mesh(math::vec3(0.4f)), core::uuid(13, 27));
+        auto settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture f(jobs, settings);
+        const auto owner = f.spawn_box(math::vec3(0.0f));
+        const auto first = f.create_at(math::vec3(3.0f, 0.0f, 0.0f));
+        const auto other = f.create_at(math::vec3(6.0f, 0.0f, 0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(first, scene::parent{owner}));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(other, scene::parent{owner}));
+        physics::convex_collider convex = {};
+        convex.mesh = hull.ref();
+        CONJURE_REQUIRE_OK(f.world.add<physics::convex_collider>(first, convex));
+        convex.mesh = assets::asset_ref<physics::collision_mesh_asset>(second.id);
+        CONJURE_REQUIRE_OK(f.world.add<physics::convex_collider>(other, convex));
+        f.run_step();
+        CHECK_FALSE(f.physics.has_body(owner));
+        f.world.get<physics::convex_collider>(other)->mesh = second.ref();
+        f.run_step();
+        const auto at = [&](f32 x) {
+            const math::ray ray = {math::vec3(x, 4.0f, 0.0f), math::vec3(0.0f, -1.0f, 0.0f)};
+            const auto hit = f.physics.raycast(ray, 6.0f);
+            return hit ? hit->entity : ecs::NULL_ENTITY;
+        };
+        REQUIRE(at(3.0f) == owner);
+        REQUIRE(at(6.0f) == owner);
+        f.physics.on_asset_reloaded(hull.id);
+        f.physics.on_asset_reloaded(second.id);
+        f.run_step();
+        CHECK(f.physics.body_count() == 1);
+        CONJURE_REQUIRE_OK(f.world.remove<scene::parent>(first));
+        f.world.get<physics::convex_collider>(other)->mesh =
+          assets::asset_ref<physics::collision_mesh_asset>(core::uuid(2, 6));
+        f.run_step();
+        CHECK(at(0.0f) == owner);
+        CHECK(at(3.0f) == first);
+        CHECK(at(6.0f).is_null());
+        CONJURE_CHECK_OK(f.physics.validate());
+    }
 
     TEST_CASE("collision_mesh_asset - from_geometry rejects bad indices and keeps only proper triangles") {
         const std::array<math::vec3, 4> positions = {

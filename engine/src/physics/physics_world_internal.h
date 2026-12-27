@@ -36,6 +36,7 @@
 #include <atomic>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <optional>
 #include <memory>
 #include <set>
@@ -291,6 +292,31 @@ namespace conjure::physics {
         JPH::BodyID changed = {};   // the body that changed
     };
 
+    // Only parented colliders need these records. Neither a body nor a shape owns an ECS pointer.
+    struct child_collider {
+        child_collider_plan plan = {};
+        u64 signature = 0;
+        collider_assets sources = {};
+        JPH::BodyID sensorId = {};
+        JPH::BodyID ownerId = {};
+        u8 pending = 0;
+        bool surfaceWarning = false;
+    };
+
+    struct compound_piece {
+        ecs::entity entity = {};
+        math::vec3 position = math::vec3(0.0f);
+        math::quat rotation = math::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        JPH::RefConst<JPH::Shape> shape = {};
+    };
+
+    struct compound_body {
+        u8 pending = 0;
+        math::vec3 jointScale = math::vec3(1.0f);
+        std::vector<ecs::entity> children = {};
+        std::vector<compound_piece> pieces = {};  // The shape installed in Jolt, including the owner's own piece.
+    };
+
     // Owned by this world and referenced only by bodies in suppressed pairs. Membership
     // changes on the owner thread outside Update. Solver jobs only read the pair table.
     class joint_filter final : public JPH::GroupFilter {
@@ -336,6 +362,8 @@ namespace conjure::physics {
     struct joint_record {
         ecs::entity holder = {};
         joint authored = {};
+        math::vec3 firstScale = math::vec3(1.0f);
+        math::vec3 secondScale = math::vec3(1.0f);
         ecs::entity first = {};
         JPH::Ref<JPH::TwoBodyConstraint> constraint = {};
         math::vec3 pivot = math::vec3(0.0f);
@@ -424,6 +452,8 @@ namespace conjure::physics {
         ecs::world *world = nullptr;
         physics_component_ids ids = {};
         std::vector<ecs::observer_id> observers = {};
+        std::map<u64, child_collider> childColliders = {};
+        std::map<u64, compound_body> compounds = {};
         std::vector<joint_record> joints = {};  // ordered by full holder id, empty until the first joint
         std::vector<platform_record> platforms = {};
         std::vector<platform_rider> platformLoads = {};
@@ -695,6 +725,16 @@ namespace conjure::physics {
         /// tag is still there, and the other one may stay or leave with the same command buffer.
         /// </summary>
         void on_entity_switched_on(ecs::entity target);
+
+        // Only active child solids are included in their owner's Jolt shape.
+        void track_child(ecs::entity target, ecs::component_id added);
+        void resolve_children(ecs::command_buffer &deferred);
+        void change_owner(ecs::entity owner);
+        void retire_child(ecs::entity target, ecs::command_buffer &deferred);
+        void connect_sensors();
+        void disconnect_sensor(child_collider &child);
+        void disconnect_sensors(JPH::BodyID id);
+        [[nodiscard]] shape_build_result body_shape(const shape_build_input &input, bool creating);
 
         /// <summary>
         /// Puts the entity in pendingCreate: the next flush builds its body from its components. An entity

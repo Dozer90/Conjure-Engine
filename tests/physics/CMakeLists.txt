@@ -19,6 +19,7 @@ conjure_add_test_module(physics
         physics_test_fixture.h
         test_character_controller.cpp
         test_colliders.cpp
+        test_child_colliders.cpp
         test_collision_mesh_asset.cpp
         test_component_sync.cpp
         test_components.cpp

@@ -20,6 +20,10 @@
 // knowledge. Fields marked [runtime] are read-only in the inspector but serialised (a saved scene reopens
 // with its velocities); the C# mirrors of 15_bindings.md 2.6 restate these field lists byte for byte (R48).
 
+namespace conjure::ecs {
+    class world;
+}
+
 namespace conjure::physics {
 
     /// <summary>
@@ -238,12 +242,42 @@ namespace conjure::physics {
     /// <summary>
     /// The colliders of one entity, null for a kind it has none of (an entity holds one of each at most).
     /// </summary>
-    struct collider_set {
+    struct CONJURE_API collider_set {
         const box_collider *box = nullptr;
         const sphere_collider *sphere = nullptr;
         const capsule_collider *capsule = nullptr;
         const convex_collider *convex = nullptr;
         const mesh_collider *mesh = nullptr;
+
+        /// <summary>
+        /// Only the sensors or only the solids on this object.
+        /// </summary>
+        [[nodiscard]] collider_set matching(bool triggers) const noexcept;
+
+        /// <summary>
+        /// True if at least one collider is present, including one waiting for its asset.
+        /// </summary>
+        [[nodiscard]] bool any() const noexcept {
+            return box != nullptr || sphere != nullptr || capsule != nullptr || convex != nullptr || mesh != nullptr;
+        }
+    };
+
+    /// <summary>
+    /// Placement under the nearest rigid body. Only solid parts join, in the owner's rigid frame.
+    /// The scale already includes the owner's. A trigger owner keeps the child's own body separate.
+    /// </summary>
+    struct child_collider_plan {
+        ecs::entity owner = {};
+        motion_type motion = motion_type::STATIC;
+        math::vec3 position = math::vec3(0.0f);
+        math::quat rotation = math::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        math::vec3 scale = math::vec3(1.0f);
+        bool joined = false;
+        bool sensor = false;
+        bool unscaled = false;
+        bool invalid = false;
+
+        [[nodiscard]] bool operator==(const child_collider_plan &) const = default;
     };
 
     /// <summary>
@@ -287,6 +321,16 @@ namespace conjure::physics {
       const collider_set &colliders,
       motion_type motion,
       const math::vec3 &scale
+    ) noexcept;
+
+    /// <summary>
+    /// Resolve the active path at the current authored transforms for physics and the Scene overlay.
+    /// A null owner leaves the object's existing body rules in effect.
+    /// </summary>
+    [[nodiscard]] CONJURE_API child_collider_plan plan_child_colliders(
+      const ecs::world &world,
+      ecs::entity entity,
+      const collider_set &colliders
     ) noexcept;
 }
 

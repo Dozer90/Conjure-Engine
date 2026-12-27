@@ -85,7 +85,7 @@ namespace {
         const auto rotation = jolt::from_jolt(a.GetRotation());
         const auto undo = glm::conjugate(jolt::from_jolt(b.GetRotation()));
         const auto separation = jolt::from_jolt(a.GetPosition() - b.GetPosition());
-        auto error = undo * (separation + rotation * frame.pivot) - joint_scale(b) * link.pivot;
+        auto error = undo * (separation + rotation * frame.pivot) - link.secondScale * link.pivot;
         if (kind == joint_kind::SLIDER) {
             error -= glm::dot(error, link.axis) * link.axis;
         }
@@ -111,7 +111,7 @@ namespace {
     // relative to the replacement centres of mass, without resetting angular zero.
     [[nodiscard]] joint_frame frame_of(joint_record &link, const JPH::Body &a, const JPH::Body &b) {
         joint_frame frame = {};
-        frame.pivot = joint_scale(a) * link.authored.anchor;
+        frame.pivot = link.firstScale * link.authored.anchor;
         frame.axis = glm::normalize(link.authored.axis);
         frame.normal = link.authored.local_normal();
         if (link.checkFrame && link.framed) {
@@ -126,7 +126,7 @@ namespace {
             if (link.authored.kind == joint_kind::DISTANCE) {
                 link.pivot = link.authored.toWorld ? pivot + link.authored.worldOffset : link.authored.otherAnchor;
             } else {
-                link.pivot = (undo * pivot) / joint_scale(b);
+                link.pivot = (undo * pivot) / link.secondScale;
             }
             link.axis = undo * (rotation * frame.axis);
             link.normal = undo * (rotation * frame.normal);
@@ -143,7 +143,7 @@ namespace {
         const auto frame = frame_of(link, a, b);
         JPH::FixedConstraintSettings weld = {};
         weld.mSpace = JPH::EConstraintSpace::LocalToBodyCOM;
-        weld.mPoint1 = joint_point(b, joint_scale(b) * link.pivot);
+        weld.mPoint1 = joint_point(b, link.secondScale * link.pivot);
         weld.mAxisX1 = jolt::to_jolt(link.axis);
         weld.mAxisY1 = jolt::to_jolt(link.normal);
         weld.mPoint2 = joint_point(a, frame.pivot);
@@ -154,8 +154,8 @@ namespace {
 
     [[nodiscard]] bool strained(const joint_record &link, const JPH::Body &a, const JPH::Body &b) {
         const auto separation = jolt::from_jolt(a.GetPosition() - b.GetPosition());
-        const auto from = jolt::from_jolt(a.GetRotation()) * (joint_scale(a) * link.authored.anchor);
-        const auto to = jolt::from_jolt(b.GetRotation()) * (joint_scale(b) * link.pivot);
+        const auto from = jolt::from_jolt(a.GetRotation()) * (link.firstScale * link.authored.anchor);
+        const auto to = jolt::from_jolt(b.GetRotation()) * (link.secondScale * link.pivot);
         const f32 length = glm::length(separation + from - to);
         constexpr f32 SLOP = 0.001f; // A millimetre of roundoff must not wake a taut chain.
         return length < link.authored.minimumLength - SLOP || length > link.authored.maximumLength + SLOP;
@@ -186,7 +186,7 @@ namespace {
         const auto frame = frame_of(link, a, b);
         JPH::DistanceConstraintSettings tie = {};
         tie.mSpace = JPH::EConstraintSpace::LocalToBodyCOM;
-        tie.mPoint1 = joint_point(b, joint_scale(b) * link.pivot);
+        tie.mPoint1 = joint_point(b, link.secondScale * link.pivot);
         tie.mPoint2 = joint_point(a, frame.pivot);
         tie.mMinDistance = link.authored.minimumLength;
         tie.mMaxDistance = link.authored.maximumLength;
@@ -229,7 +229,7 @@ namespace {
         const auto frame = frame_of(link, a, b);
         JPH::HingeConstraintSettings hinge = {};
         hinge.mSpace = JPH::EConstraintSpace::LocalToBodyCOM;
-        hinge.mPoint1 = joint_point(b, joint_scale(b) * link.pivot);
+        hinge.mPoint1 = joint_point(b, link.secondScale * link.pivot);
         hinge.mHingeAxis1 = jolt::to_jolt(link.axis);
         hinge.mNormalAxis1 = jolt::to_jolt(link.normal);
         hinge.mPoint2 = joint_point(a, frame.pivot);
@@ -242,7 +242,7 @@ namespace {
         const auto frame = frame_of(link, a, b);
         JPH::SliderConstraintSettings rail = {};
         rail.mSpace = JPH::EConstraintSpace::LocalToBodyCOM;
-        rail.mPoint1 = joint_point(b, joint_scale(b) * link.pivot);
+        rail.mPoint1 = joint_point(b, link.secondScale * link.pivot);
         rail.mSliderAxis1 = jolt::to_jolt(link.axis);
         rail.mNormalAxis1 = jolt::to_jolt(link.normal);
         rail.mPoint2 = joint_point(a, frame.pivot);
@@ -299,8 +299,8 @@ std::optional<joint_placement> physics_world::joint_pose(ecs::entity holder) con
     const auto rotation = jolt::from_jolt(b.GetRotation());
     joint_placement pose = {};
     pose.pivot = jolt::from_jolt(a.GetPosition()) +
-      jolt::from_jolt(a.GetRotation()) * (joint_scale(a) * it->authored.anchor);
-    pose.origin = jolt::from_jolt(b.GetPosition()) + rotation * (joint_scale(b) * it->pivot);
+      jolt::from_jolt(a.GetRotation()) * (it->firstScale * it->authored.anchor);
+    pose.origin = jolt::from_jolt(b.GetPosition()) + rotation * (it->secondScale * it->pivot);
     pose.axis = rotation * it->axis;
     pose.normal = rotation * it->normal;
     return pose;
@@ -591,6 +591,14 @@ void physics_world::state::push_joints() {
         if (connections == nullptr) {
             connections = new joint_filter();
         }
+        // A compound scales each object separately. Its outer shape no longer tells us the
+        // scale of the joint frame, especially when the only shape is a child.
+        const auto scaleOf = [&](const JPH::Body &body) {
+            const auto group = compounds.find(body.GetUserData());
+            return group == compounds.end() ? joint_scale(body) : group->second.jointScale;
+        };
+        link.firstScale = scaleOf(*a);
+        link.secondScale = value->toWorld ? math::vec3(1.0f) : scaleOf(*b);
         connections->holders.emplace(first.to_u64(), link.holder.to_u64());
         if (!value->toWorld) {
             connections->holders.emplace(value->other.to_u64(), link.holder.to_u64());
