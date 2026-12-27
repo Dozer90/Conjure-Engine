@@ -526,6 +526,80 @@ TEST_SUITE("physics/child_colliders") {
         CHECK(owner_at(f, 5.0f) == base);
     }
 
+    TEST_CASE("child colliders - a hinge and its collision exclusion survive removal between push and step") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto beam = f.spawn_box(math::vec3(0.0f), physics::motion_type::STATIC);
+        const auto end = add_part(f, beam, 4.0f);
+        const auto load = f.spawn_box(math::vec3(0.0f));
+        physics::joint hinge = {};
+        hinge.toWorld = false;
+        hinge.other = beam;
+        CONJURE_REQUIRE_OK(f.world.add<physics::joint>(load, hinge));
+        f.run_steps(3);
+        REQUIRE(f.physics.joint_pose(load).has_value());
+        f.physics.push_transforms(STEP);
+        CONJURE_REQUIRE_OK(f.world.destroy_entity(end));
+        f.physics.step(STEP);
+        f.physics.pull_transforms();
+        f.physics.collect_contact_events();
+        CHECK(f.physics.joint_pose(load).has_value());
+        CHECK(f.physics.contact_events().empty());
+        CHECK(glm::length(f.position_of(load)) < 0.001f);
+        f.run_steps(3);
+        CHECK(glm::length(f.position_of(load)) < 0.001f);
+    }
+
+    TEST_CASE("child colliders - moving a static hook's part keeps the connected sleeper and joint frame") {
+        core::jobs::job_system jobs = {};
+        using kind_type = physics::joint_kind;
+        for (const auto kind : {kind_type::HINGE, kind_type::SLIDER, kind_type::FIXED, kind_type::DISTANCE}) {
+            CAPTURE(static_cast<u32>(kind));
+            physics_fixture f(jobs, still_world());
+            const auto hook = f.spawn_box(math::vec3(0.0f, 5.0f, 0.0f), physics::motion_type::STATIC);
+            const auto arm = add_part(f, hook, 2.0f);
+            const auto load = f.spawn_box(math::vec3(0.0f));
+            f.world.get<physics::rigid_body>(load)->flags |= physics::rigid_body_flags::START_ASLEEP;
+            physics::joint link = {};
+            link.kind = kind;
+            link.toWorld = false;
+            link.other = hook;
+            link.minimumLength = 5.0f;
+            link.maximumLength = 5.0f;
+            CONJURE_REQUIRE_OK(f.world.add<physics::joint>(load, link));
+            f.run_steps(3);
+            REQUIRE(f.settled(load));
+            REQUIRE(f.physics.joint_pose(load).has_value());
+            for (u32 move = 0; move < 5; ++move) {
+                f.world.get<scene::local_transform>(arm)->position.x += 0.5f;
+                f.run_step();
+                CHECK(f.settled(load));
+            }
+            CONJURE_REQUIRE_OK(f.physics.wake(load));
+            f.run_steps(10);
+            CHECK(glm::length(f.position_of(load)) < 0.001f);
+        }
+    }
+
+    TEST_CASE("child colliders - changing the owner's scale rebuilds a scaled hinge anchor") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto owner = f.spawn_box(math::vec3(0.0f));
+        (void)add_part(f, owner, 2.0f);
+        physics::joint link = {};
+        link.anchor.x = 1.0f;
+        CONJURE_REQUIRE_OK(f.world.add<physics::joint>(owner, link));
+        f.run_step();
+        const auto start = f.physics.joint_pose(owner);
+        REQUIRE(start.has_value());
+        REQUIRE(start->pivot.x == doctest::Approx(1.0f));
+        f.world.get<scene::local_transform>(owner)->scale = math::vec3(2.0f);
+        f.physics.push_transforms(STEP);
+        const auto changed = f.physics.joint_pose(owner);
+        REQUIRE(changed.has_value());
+        CHECK(changed->pivot.x == doctest::Approx(2.0f));
+    }
+
     TEST_CASE("child colliders - a joint binds the body with a child shape and waits on its former endpoint") {
         core::jobs::job_system jobs = {};
         physics_fixture f(jobs, still_world());

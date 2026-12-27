@@ -44,8 +44,10 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
 ## How it works
 
 - A switchable joint stores metres and a local direction. The push builds a hinge after
-  teleports. A private row retains its world frame through shape changes. A connector
-  leaves Jolt before either its body or its old centre of mass disappears.
+  teleports. A private row retains its world frame through shape changes. A body or joint scale change
+  requires new anchors. A change to the centre of mass alone updates both endpoint frames in place
+  with `NotifyShapeChanged` as each body changes. Hinges, sliders, welds, and distance constraints
+  keep their solver history and collision exclusions even when a piece leaves between push and step.
   Angular stops bracket zero. Spring returns to the original orientation even when
   tuned in motion. The Inspector converts radians to degrees. Zero torque cap is unlimited.
   A child joint can use the parent body's frame. Other accepts a pasted guid. Clearing it

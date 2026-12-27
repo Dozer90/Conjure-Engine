@@ -1658,7 +1658,7 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
                 // Mass properties follow separately: SetShape alone would either keep the stale inertia
                 // (false) or discard the authored mass (true).
                 if (!joints.empty()) {
-                    release_joints(row->entity, false);
+                    update_joint_shape(*row, *built.shape);
                 }
                 if (lostParts && !platforms.empty()) {
                     shift_platform_center(target, before, *built.shape);

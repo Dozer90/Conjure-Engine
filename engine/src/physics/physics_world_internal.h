@@ -728,6 +728,7 @@ namespace conjure::physics {
         void wake_joint_partners(ecs::entity target);
         void refresh_angular_cap(ecs::entity target, JPH::Body &body);
         void release_joints(ecs::entity target, bool remove, bool checkFrame = false);
+        void update_joint_shape(const body_record &row, const JPH::Shape &next);
         void push_joints();
         void track_platform(ecs::entity target, bool enabled);
         [[nodiscard]] platform_record *platform_of(ecs::entity target);

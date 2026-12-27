@@ -50,8 +50,7 @@ namespace {
     }
 
     // The shape in use knows whether a requested scale succeeded or fell back to unscaled.
-    [[nodiscard]] math::vec3 joint_scale(const JPH::Body &body) {
-        const auto *shape = body.GetShape();
+    [[nodiscard]] math::vec3 joint_scale(const JPH::Shape *shape) {
         if (shape->GetSubType() == JPH::EShapeSubType::Scaled) {
             return jolt::from_jolt(static_cast<const JPH::ScaledShape *>(shape)->GetScale());
         }
@@ -492,6 +491,38 @@ void physics_world::state::release_joints(ecs::entity target, bool remove, bool 
     }
 }
 
+// The authored pivot is relative to the body origin. A constraint stores it relative to the
+// centre of mass instead. Translate that frame in place before SetShape releases the old shape.
+void physics_world::state::update_joint_shape(const body_record &row, const JPH::Shape &next) {
+    if (connections == nullptr) {
+        return;
+    }
+    const u64 key = row.entity.to_u64();
+    const auto &holders = connections->holders;
+    auto it = holders.lower_bound({key, 0});
+    if (it == holders.end() || it->first != key) {
+        return;
+    }
+    const auto group = compounds.find(key);
+    const auto scale = group == compounds.end() || group->second.children.empty()
+      ? joint_scale(&next) : group->second.jointScale;
+    const auto *body = physicsSystem->GetBodyLockInterfaceNoLock().TryGetBody(row.bodyId);
+    const auto delta = next.GetCenterOfMass() - body->GetShape()->GetCenterOfMass();
+    for (; it != holders.end() && it->first == key; ++it) {
+        const auto holder = ecs::entity::from_u64(it->second);
+        const auto link = std::lower_bound(joints.begin(), joints.end(), holder, joint_precedes);
+        const auto &previous = link->first == row.entity ? link->firstScale : link->secondScale;
+        if (previous != scale) {
+            // Every constraint at this endpoint has the same old scale. Rebuild the scaled anchors.
+            release_joints(row.entity, false);
+            return;
+        }
+        if (!delta.IsNearZero(0.0f)) {
+            link->constraint->NotifyShapeChanged(row.bodyId, delta);
+        }
+    }
+}
+
 void physics_world::state::wake_joint_partners(ecs::entity target) {
     if (connections == nullptr) {
         return;
@@ -595,7 +626,7 @@ void physics_world::state::push_joints() {
         // scale of the joint frame, especially when the only shape is a child.
         const auto scaleOf = [&](const JPH::Body &body) {
             const auto group = compounds.find(body.GetUserData());
-            return group == compounds.end() ? joint_scale(body) : group->second.jointScale;
+            return group == compounds.end() ? joint_scale(body.GetShape()) : group->second.jointScale;
         };
         link.firstScale = scaleOf(*a);
         link.secondScale = value->toWorld ? math::vec3(1.0f) : scaleOf(*b);

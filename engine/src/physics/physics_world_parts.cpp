@@ -640,7 +640,7 @@ void physics_world::state::flush_retired() {
         }
         const auto before = support_state_of(*row);
         if (!joints.empty()) {
-            release_joints(row->entity, false);
+            update_joint_shape(*row, *shape);
         }
         if (!platforms.empty()) {
             shift_platform_center(row->entity, before, *shape);
