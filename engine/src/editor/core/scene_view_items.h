@@ -44,6 +44,15 @@ namespace conjure::editor {
         bool active = true;
     };
 
+    // Only the primary selection needs a frame for editing. Keep the composed axes from the same
+    // hierarchy walk that placed its shape, without adding a matrix to every light in the scene.
+    struct shape_target {
+        object_shape shape = {};
+        ecs::entity entity = {};
+        ecs::component_id component = {};
+        math::mat3 axes = math::mat3(1.0f);
+    };
+
     // Scene-only scratch. Collect once before rendering and reuse for the picture's overlays.
     class scene_view_items {
         private:
@@ -57,8 +66,13 @@ namespace conjure::editor {
             std::vector<scene_icon> mIcons = {};
             std::vector<object_shape> mShapes = {};
             std::vector<scene_mark> mMarks = {};
+            std::optional<shape_target> mTarget = {};
 
         public:
+            [[nodiscard]] const std::optional<shape_target> &target() const noexcept {
+                return mTarget;
+            }
+
             void collect(editor_context &context, bool overlays = true);
             void project(const math::mat4 &clipFromWorld, bool show, bool twoD = false);
 

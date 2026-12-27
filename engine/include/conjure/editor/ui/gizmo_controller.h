@@ -199,6 +199,17 @@ namespace conjure::editor::ui {
                 return mSnapScale;
             }
 
+            /// <summary>
+            /// World centre of the handles, including the shared pivot of a multiple selection. Other Scene
+            /// tools leave the gizmo's centre clear even when their own object is away from that pivot.
+            /// </summary>
+            [[nodiscard]] std::optional<math::vec3> pivot_position() const noexcept {
+                if (active_operation() == gizmo_operation::SELECT || mDragged.empty() || mAwaitRelease) {
+                    return std::nullopt;
+                }
+                return math::vec3(mPivot[3]);
+            }
+
             [[nodiscard]] bool is_dragging() const noexcept {
                 return mDragging;
             }

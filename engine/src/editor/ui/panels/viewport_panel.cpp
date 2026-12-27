@@ -7,6 +7,7 @@
 #include "editor/kit/shaded_line.h"
 #include "editor/kit/widget_look.h"
 #include "editor/ui/display_text.h"
+#include "editor/ui/light_handles.h"
 #include "editor/ui/panels/asset_placement.h"
 #include "editor/ui/panels/entity_menu.h"
 #include "editor/ui/scene_overlays.h"
@@ -1055,7 +1056,8 @@ namespace conjure::editor::ui {
             ++mPicturesDrawn;
         }
         // Under the gizmo: the game camera's frame and the selection's outlines, a box's while one is drawn.
-        const bool dragging = mBox != nullptr || mGizmo.is_dragging();
+        const bool lightDrag = mLightHandles != nullptr && mLightHandles->is_dragging();
+        const bool dragging = mBox != nullptr || mGizmo.is_dragging() || lightDrag;
         mItems->project(editor_clip_from_world(context.camera(), mRectSize), context.debug_draw().icons,
           context.current_view_mode() == editor_context::view_mode::TWO_D);
         const std::optional<math::vec2> click = update_box(context, picture);
@@ -1109,18 +1111,26 @@ namespace conjure::editor::ui {
             active = reply.held;
         }
         mSurfaceActive = active;
-        if (dragging || mGizmo.is_dragging()) {
-            end_navigation(context);
-        } else {
-            handle_camera_input(context, hovered, active);
-        }
-        if (!mNavigationKeys) {
-            handle_tool_shortcuts();
-        }
-        update_context_menu(context, hovered);
-        const bool clicked = !menuWasOpen && !cameraDragging && !mNavigationKeys && hovered &&
-          kit::mouse_clicked(kit::mouse_button::LEFT);
         const bool gizmoBusy = gizmoUsed || mGizmo.is_over() || mGizmo.is_dragging();
+        const bool lightUsed = (lightDrag || mItems->target()) && draw_light_handles(
+          context, picture, hovered && !gizmoBusy && !dragging && !menuWasOpen && !cameraDragging &&
+            !mNavigationKeys && !kit::any_popup_open() && !kit::application_focus_lost()
+        );
+        if (lightDrag || lightUsed) {
+            mRightPress.reset();
+        } else {
+            if (dragging || mGizmo.is_dragging()) {
+                end_navigation(context);
+            } else {
+                handle_camera_input(context, hovered, active);
+            }
+            if (!mNavigationKeys) {
+                handle_tool_shortcuts();
+            }
+            update_context_menu(context, hovered);
+        }
+        const bool clicked = !lightDrag && !lightUsed && !menuWasOpen && !cameraDragging && !mNavigationKeys &&
+          hovered && kit::mouse_clicked(kit::mouse_button::LEFT);
         if (clicked && !gizmoBusy && context.has_scene() && mouse.has_value()) {
             const math::vec2 uv = (*mouse - picture.min) / mRectSize;
             if (mGizmo.operation() == gizmo_operation::SELECT) {
@@ -1137,9 +1147,10 @@ namespace conjure::editor::ui {
         draw_overlays(context, picture, hovered);
         // The workspace checks dialogs after every panel has drawn. A drag owns its release frame too.
         mSceneKeys = kit::window_focused() && !mNavigationKeys && !dragging && !mGizmo.is_dragging() &&
-          mBox == nullptr && !menuWasOpen && !kit::any_popup_open();
+          !lightUsed && mBox == nullptr && !menuWasOpen && !kit::any_popup_open();
 
-        if (const auto asset = dragged_asset(); !mNavigationKeys && asset && mouse && picture.contains(*mouse)) {
+        if (const auto asset = dragged_asset(); !lightDrag && !lightUsed && !mNavigationKeys && asset &&
+          mouse && picture.contains(*mouse)) {
             const kit::painter outline = kit::painter::window();
             const f32 width = tokens.px(kit::metric::OVERLINE);
             outline.stroke(picture.inset(width, width), kit::colour_token::DROP_LINE, 0.0f, width);
@@ -1281,7 +1292,8 @@ namespace conjure::editor::ui {
         // state, so a hover left over from the last selection cannot block the next pick. A drag's edits are the
         // gizmo's: the Persist panel's "Changed by" names it (play_edit_log.h).
         const edit_origin_scope gizmoEdits(context.play(), edit_origin::GIZMO);
-        return mGizmo.draw(context, mRectMin, mRectSize, mCameraDrag != camera_drag::NONE);
+        const bool lightDrag = mLightHandles != nullptr && mLightHandles->is_dragging();
+        return mGizmo.draw(context, mRectMin, mRectSize, mCameraDrag != camera_drag::NONE || lightDrag);
     }
 
     namespace {
@@ -1315,6 +1327,22 @@ namespace conjure::editor::ui {
             }
             return ink;
         }
+    }
+
+    bool viewport_panel::draw_light_handles(editor_context &context, const kit::rect &picture, bool canPress) {
+        const auto &target = mItems->target();
+        if (!target || !context.debug_draw().icons || !context.debug_draw().gizmos || mBox != nullptr ||
+          context.current_view_mode() == editor_context::view_mode::TWO_D) {
+            if (mLightHandles != nullptr) {
+                mLightHandles->end_drag(context);
+            }
+            return false;
+        }
+        if (mLightHandles == nullptr) {
+            mLightHandles = std::make_unique<light_handles>();
+        }
+        const theme_colour ink = icon_ink(target->shape.tint, target->shape.active, true, kit::require_kit().tokens());
+        return mLightHandles->draw(context, *target, picture, mGizmo, ink, canPress);
     }
 
     std::optional<core::uuid> viewport_panel::pick_target(editor_context &context, const math::vec2 &uv) {
@@ -1686,7 +1714,9 @@ namespace conjure::editor::ui {
                 }
                 const theme_colour ink = icon_ink(shape.tint, shape.active, selected, paint.tokens());
                 lines.set_ink(selected ? ink : with_opacity(ink, OBJECT_SHAPE_OPACITY));
-                if (!emit_object_shape(shape, aspect, selected, lines)) {
+                const auto &target = mItems->target();
+                const auto *axes = selected && target && target->shape.guid == shape.guid ? &target->axes : nullptr;
+                if (!emit_object_shape(shape, aspect, selected, lines, axes)) {
                     mObjectShapesPartial = true;
                     return;
                 }
@@ -2178,6 +2208,10 @@ namespace conjure::editor::ui {
     }
 
     void viewport_panel::end_navigation(editor_context &context) {
+        // Also called when a hidden panel or a closing workspace will no longer see a release.
+        if (mLightHandles != nullptr) {
+            mLightHandles->end_drag(context);
+        }
         mCameraDrag = camera_drag::NONE;
         if (std::exchange(mNavigation->flying, false)) {
             context.set_scene_flying(false);

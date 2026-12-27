@@ -842,7 +842,7 @@ The shell after editor UX round 2 (2026-12-09):
 - Title area (the kit menu bar, `editor_workspace_menus.cpp`): the project name, "/", the scene file name and, only
   while that scene has unsaved changes, a 7 px dot in the play tone with the tooltip "Unsaved changes"
   (`TITLE_UNSAVED_KEY`). It is the editor's one unsaved-changes indicator.
-- Toolbar (`toolbar_panel`): Select (no handles, Q), Move, Rotate, Scale (the universal gizmo stays in code, not on the
+- Toolbar (`toolbar_panel`): Select (no transform handles, Q), Move, Rotate, Scale (the universal gizmo stays off the
   toolbar); the local/global space toggle (18 px icons); Snap; then Play/Pause (one toggle, lit in the play tone while
   paused), Stop and Step (Step pauses first when playing), all laid out in `draw_play_controls`. No state text, no
   undo/redo buttons, no Persist pill. Play, Pause and Resume use the same hand cursor as Stop and Step.
@@ -853,6 +853,9 @@ The shell after editor UX round 2 (2026-12-09):
 - Scene view (`viewport_panel`): the options strip is a text button (2D or 3D) and icon controls; Info (the
   stats card) is off by default (`debug_draw_flags::info`, memory only, `view.debug_draw {info}`); the
   camera frame label is the camera's name; no play banner.
+  With Icons and Gizmos enabled in 3D, `light_handles` draws the primary light's ranges or cone angles in every tool.
+  It uses the Scene walk's local axes and a coalesced `component.set` transaction per drag. The transform gizmo gets
+  the press first. Ctrl uses the Move or Rotate step, and Escape puts the original value back.
 - Inspector (`inspector_panel`, `property_drawer`): a header row with the entity pin (play only) and the ⋮ settings
   menu, whose Advanced toggle (per session, off at every launch) shows the guid and entity metadata (the parent link and
   prefab markers read only, since component.set refuses them, and never offered by Add component); the Entity section

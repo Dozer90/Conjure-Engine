@@ -79,6 +79,7 @@ namespace conjure::editor::ui {
 
     struct box_drag;
     struct scene_navigation;
+    class light_handles;
     class scene_picture;
     class viewport_outlines;
 
@@ -144,6 +145,7 @@ namespace conjure::editor::ui {
             gizmo_controller mGizmo = {};
             std::unique_ptr<scene_navigation> mNavigation{};
             std::unique_ptr<scene_view_items> mItems{};
+            std::unique_ptr<light_handles> mLightHandles{};
             bool mNavigationKeys = false;
             // The off-screen picture (engine/src/editor/ui/scene_picture.h); it dies with the panel, which the
             // editor layer destroys before the renderer goes.
@@ -369,6 +371,7 @@ namespace conjure::editor::ui {
             [[nodiscard]] bool shows_selected(editor_context &context, const core::uuid &guid) const;
             void draw_editor_overlays(editor_context &context, const kit::rect &picture);
             [[nodiscard]] bool draw_gizmo(editor_context &context);
+            [[nodiscard]] bool draw_light_handles(editor_context &context, const kit::rect &picture, bool canPress);
             [[nodiscard]] std::optional<math::vec2> update_box(editor_context &context, const kit::rect &picture);
             void finish_box(editor_context &context);
             void draw_box(const kit::rect &picture);

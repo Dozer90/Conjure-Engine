@@ -91,6 +91,11 @@ namespace conjure::editor {
     );
 
     /// <summary>
+    /// The primary light's local axes in world space. Its shape and handles use the same frame.
+    /// </summary>
+    [[nodiscard]] math::mat3 shape_axes(const object_shape &shape, const math::mat4 &pose) noexcept;
+
+    /// <summary>
     /// Hands the shape's lines to the sink as overlay_mark::OBJECT and inner limits as OBJECT_INNER. A
     /// camera's view has the width 'aspect' gives its height. A 'selected' camera's view and spot light's cones are
     /// drawn whole, another's only as far as CAMERA_EDGE_LENGTH and LIGHT_EDGE_LENGTH, where their edges have faded
@@ -100,6 +105,7 @@ namespace conjure::editor {
       const object_shape &shape,
       f32 aspect,
       bool selected,
-      overlay_line_sink &sink
+      overlay_line_sink &sink,
+      const math::mat3 *axes = nullptr
     );
 }

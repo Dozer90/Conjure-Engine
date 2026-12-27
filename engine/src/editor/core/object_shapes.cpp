@@ -105,13 +105,15 @@ namespace conjure::editor {
             return true;
         }
 
-        [[nodiscard]] bool emit_reach(const object_shape &shape, bool selected, overlay_line_sink &sink) {
+        [[nodiscard]] bool emit_reach(
+          const object_shape &shape, bool selected, overlay_line_sink &sink, const math::mat3 &frame
+        ) {
             if (!sink.sees(math::aabb::from_center_extents(shape.position, math::vec3(shape.range)))) {
                 return true;
             }
-            const math::vec3 x(1.0f, 0.0f, 0.0f);
-            const math::vec3 y(0.0f, 1.0f, 0.0f);
-            const math::vec3 z(0.0f, 0.0f, 1.0f);
+            const math::vec3 x = frame[0];
+            const math::vec3 y = frame[1];
+            const math::vec3 z = frame[2];
             for (const plane_axes &axes : {plane_axes{x, y}, plane_axes{y, z}, plane_axes{z, x}}) {
                 if (!emit_arc(
                   shape.position, axes, shape.range, 0.0f, math::TWO_PI, overlay_mark::OBJECT, sink
@@ -129,6 +131,7 @@ namespace conjure::editor {
 
         [[nodiscard]] bool emit_cone(
           const object_shape &shape,
+          const plane_axes &axes,
           f32 radians,
           bool whole,
           overlay_mark mark,
@@ -136,7 +139,6 @@ namespace conjure::editor {
         ) {
             // The light ends at its range in every direction, so every edge is as long as that and the cone's end is a
             // piece of a sphere.
-            const plane_axes axes = across(shape.forward);
             const f32 along = std::cos(radians);
             const f32 aside = std::sin(radians);
             for (const math::vec3 &side : {axes.x, axes.y, -axes.x, -axes.y}) {
@@ -153,7 +155,14 @@ namespace conjure::editor {
             return !whole || emit_arc(centre, axes, shape.range * aside, 0.0f, math::TWO_PI, mark, sink);
         }
 
-        [[nodiscard]] bool emit_cones(const object_shape &shape, bool selected, overlay_line_sink &sink) {
+        [[nodiscard]] bool emit_cones(
+          const object_shape &shape, bool selected, overlay_line_sink &sink, const plane_axes &axes
+        ) {
+            // A fully closed cone still has a tip and can be opened again by its handles.
+            if (shape.outerRadians == 0.0f) {
+                const f32 length = selected ? shape.range : std::min(shape.range, LIGHT_EDGE_LENGTH);
+                return sink.line(shape.position, shape.position + shape.forward * length, overlay_mark::OBJECT);
+            }
             const bool whole = selected || shape.range < LIGHT_EDGE_LENGTH;
             const f32 reach = whole ? shape.range : LIGHT_EDGE_LENGTH;
             math::aabb box = {};
@@ -168,11 +177,10 @@ namespace conjure::editor {
             if (!sink.sees(box)) {
                 return true;
             }
-            if (!emit_cone(shape, shape.outerRadians, whole, overlay_mark::OBJECT, sink)) {
+            if (!emit_cone(shape, axes, shape.outerRadians, whole, overlay_mark::OBJECT, sink)) {
                 return false;
             }
             if (whole) {
-                const plane_axes axes = across(shape.forward);
                 for (const math::vec3 &side : {axes.x, axes.y}) {
                     const plane_axes cap = {shape.forward, side};
                     if (!emit_arc(
@@ -184,7 +192,7 @@ namespace conjure::editor {
                 }
             }
             const bool inside = shape.innerRadians > 0.0f && shape.innerRadians < shape.outerRadians;
-            return !inside || emit_cone(shape, shape.innerRadians, whole, overlay_mark::OBJECT_INNER, sink);
+            return !inside || emit_cone(shape, axes, shape.innerRadians, whole, overlay_mark::OBJECT_INNER, sink);
         }
 
         [[nodiscard]] bool emit_view(
@@ -258,7 +266,8 @@ namespace conjure::editor {
                     shape.kind = object_shape_kind::CONE;
                     shape.outerRadians = std::min(light.outerConeRadians, math::HALF_PI);
                     shape.innerRadians = light.innerConeRadians;
-                    return positive(light.range) && positive(light.outerConeRadians);
+                    return positive(light.range) && std::isfinite(light.outerConeRadians) &&
+                      light.outerConeRadians >= 0.0f;
             }
             return false;
         }
@@ -321,14 +330,30 @@ namespace conjure::editor {
         return std::nullopt;
     }
 
-    bool emit_object_shape(const object_shape &shape, f32 aspect, bool selected, overlay_line_sink &sink) {
+    math::mat3 shape_axes(const object_shape &shape, const math::mat4 &pose) noexcept {
+        // Preserve the object's roll, but never stretch a range or turn a circular rim into an ellipse
+        // under a scaled parent. For a spot the actual beam, including its local direction, fixes the normal.
+        const math::vec3 z = shape.kind == object_shape_kind::CONE ? shape.forward :
+          math::safe_normalize(math::vec3(pose[2]), math::vec3(0.0f, 0.0f, 1.0f));
+        const math::vec3 x = math::vec3(pose[0]);
+        const math::vec3 alternate = glm::cross(math::vec3(pose[1]), z);
+        const math::vec3 right = math::safe_normalize(
+          glm::cross(glm::cross(z, x), z), math::safe_normalize(alternate, across(z).x)
+        );
+        return math::mat3(right, glm::cross(z, right), z);
+    }
+
+    bool emit_object_shape(
+      const object_shape &shape, f32 aspect, bool selected, overlay_line_sink &sink, const math::mat3 *axes
+    ) {
         switch (shape.kind) {
             case object_shape_kind::DIRECTION:
                 return emit_direction(shape, sink);
             case object_shape_kind::SPHERE:
-                return emit_reach(shape, selected, sink);
+                return emit_reach(shape, selected, sink, axes != nullptr ? *axes : math::mat3(1.0f));
             case object_shape_kind::CONE:
-                return emit_cones(shape, selected, sink);
+                return emit_cones(shape, selected, sink,
+                  axes != nullptr ? plane_axes{(*axes)[0], (*axes)[1]} : across(shape.forward));
             case object_shape_kind::FRUSTUM:
             case object_shape_kind::BOX:
                 return emit_view(shape, aspect, selected, sink);

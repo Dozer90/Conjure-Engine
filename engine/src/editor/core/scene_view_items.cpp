@@ -114,6 +114,7 @@ namespace conjure::editor {
         mBounds.clear();
         mIcons.clear();
         mShapes.clear();
+        mTarget.reset();
         mMarks.clear();
         mWalk = {};
         auto &camera = context.camera();
@@ -128,6 +129,8 @@ namespace conjure::editor {
         const auto &scene = context.scene();
         const auto &world = scene.world();
         const pick_components ids = overlay_pick_components(scene);
+        const core::uuid primary = icons && fit && context.debug_draw().gizmos ?
+          context.selection().primary() : core::uuid{};
         constexpr core::string_id SOUND("conjure.audio.audio_source");
         const auto sound = icons ? world.registry().find(SOUND) : ecs::component_id{};
         const math::vec3 forward = camera.forward();
@@ -202,6 +205,10 @@ namespace conjure::editor {
                                     shape->guid = icon.guid;
                                     shape->active = icon.active;
                                     mShapes.push_back(*shape);
+                                    if (icon.guid == primary && (shape->kind == object_shape_kind::SPHERE ||
+                                      shape->kind == object_shape_kind::CONE)) {
+                                        mTarget = shape_target{*shape, entity, ids.light, shape_axes(*shape, pose)};
+                                    }
                                 }
                             }
                         }
