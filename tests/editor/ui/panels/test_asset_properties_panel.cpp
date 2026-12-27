@@ -15,6 +15,7 @@
 #include "conjure/core/uuid.h"
 #include "conjure/core/vfs/file_system.h"
 #include "conjure/editor/editor_context.h"
+#include "conjure/editor/kit/fields.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/record.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
@@ -74,6 +75,23 @@ namespace {
 
         std::string paint_file() {
             return editor_test::read_text_file(editor.project_directory() / "assets/paint.cmat");
+        }
+
+        const kit::record_item &base_colour_part(std::string_view key) {
+            const auto &record = uiKit.kit().record();
+            const auto &row = CONJURE_REQUIRE_NOT_NULL(record.find("baseColourFactor_value"));
+            REQUIRE(row.kind == kit::widget_kind::VECTOR_FIELD);
+            const auto part = std::ranges::find_if(record.items(), [&](const kit::record_item &item) {
+                return item.bounds.min.y == row.bounds.min.y && record.key_of(item) == key;
+            });
+            REQUIRE(part != record.items().end());
+            return *part;
+        }
+
+        void open_base_colour() {
+            const auto &swatch = base_colour_part(kit::COLOUR_FIELD_SWATCH_KEY);
+            REQUIRE(swatch.kind == kit::widget_kind::COLOUR_SWATCH);
+            editor_ui_test::draw_kit_panel(editor, panel, scope, swatch.id);
         }
 
         math::vec2 drag_metal() {
@@ -223,13 +241,55 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
         CHECK(record.find("emissiveStrength") != nullptr);
     }
 
+    TEST_CASE("asset_properties_panel - dragging one colour channel writes once and takes one Undo step") {
+        properties_view view = {};
+        view.paint();
+        const auto before = view.paint_file();
+        auto &history = view.editor.context().undo();
+        REQUIRE(history.size() == 0);
+        const auto &red = view.base_colour_part("##x");
+        REQUIRE(red.kind == kit::widget_kind::NUMBER_FIELD);
+        auto point = red.bounds.centre();
+        view.scope.set_mouse(point, false);
+        view.frame();
+        view.scope.set_mouse(point, true);
+        view.frame();
+        for (u32 step = 0; step < 3; ++step) {
+            point.x -= 10.0f;
+            view.scope.set_mouse(point, true);
+            view.frame();
+            CHECK(view.paint_file() == before);
+            CHECK(history.size() == 0);
+        }
+        REQUIRE(view.panel.can_undo_waiting(view.editor.context()));
+        view.scope.set_mouse(point, false);
+        view.frame();
+        view.frame();
+        CHECK_FALSE(view.panel.can_undo_waiting(view.editor.context()));
+        REQUIRE(history.size() == 1);
+        const auto after = view.paint_file();
+        const auto saved = core::json::document::parse(after);
+        CONJURE_REQUIRE_OK(saved);
+        const auto colour = saved->root()["baseColourFactor"];
+        REQUIRE(colour.size() == 4);
+        CHECK(colour[0].as_f32() > 0.0f);
+        CHECK(colour[0].as_f32() < 1.0f);
+        CHECK(colour[1].as_f32() == 1.0f);
+        CHECK(colour[2].as_f32() == 1.0f);
+        CHECK(colour[3].as_f32() == 1.0f);
+        (void) view.editor.ok("history.undo");
+        CHECK(view.paint_file() == before);
+        (void) view.editor.ok("history.redo");
+        CHECK(view.paint_file() == after);
+    }
+
     TEST_CASE("asset_properties_panel - cancelling a colour drag leaves its picker open for the next edit") {
         properties_view view = {};
         ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;       // Escape ends a drag only with it
         view.paint();
         const auto before = view.paint_file();
         const auto &record = view.uiKit.kit().record();
-        view.activate("baseColourFactor_value");
+        view.open_base_colour();
         view.frame();
         const auto area = CONJURE_REQUIRE_NOT_NULL(record.find("area")).bounds;
         const auto sample = area.centre();
@@ -331,7 +391,7 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
         const auto reset = core::json::document::parse(view.paint_file());
         CONJURE_REQUIRE_OK(reset);
         CHECK(reset->root()["metallicFactor"].as_f32(-1.0f) == 0.0f);
-        view.activate("baseColourFactor_value");
+        view.open_base_colour();
         view.frame();
         CHECK(std::ranges::any_of(record.items(), [](const kit::record_item &item) {
             return item.kind == kit::widget_kind::COLOUR_PICKER;

@@ -15,6 +15,7 @@
 #include "conjure/core/error.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/editor/kit/containers.h"
+#include "conjure/editor/kit/fields.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/record.h"
 #include "conjure/editor/theme.h"
@@ -570,16 +571,32 @@ TEST_SUITE("editor/ui/panels/theme_editor_panel") {
         draw_frame(editor, layer, scope);
         draw_frame(editor, layer, scope);
         const kit::frame_record &record = layer.kit().record();
-        // A swatch per colour role, keyed "role" in the role's id scope; no stock colour editor is submitted.
-        usize roles = 0;
+        // Each role records its number row followed by a preview in that row's scope.
+        const auto items = record.items();
+        const auto roles = theme_colour_roles();
+        usize seen = 0;
         const kit::record_item *first = nullptr;
-        for (const kit::record_item &item : record.items()) {
-            if (item.kind == kit::widget_kind::COLOUR_SWATCH && record.key_of(item) == "role") {
-                first = first == nullptr ? &item : first;
-                ++roles;
+        for (usize i = 0; i < items.size(); ++i) {
+            if (items[i].kind != kit::widget_kind::VECTOR_FIELD || record.key_of(items[i]) != "role") {
+                continue;
             }
+            REQUIRE(seen < roles.size());
+            const auto name = roles[seen].name;
+            CAPTURE(name);
+            const usize count = theme_editor_panel::role_may_be_translucent(name) ? 4 : 3;
+            REQUIRE(i + count + 1 < items.size());
+            for (usize channel = 1; channel <= count; ++channel) {
+                CHECK(items[i + channel].kind == kit::widget_kind::NUMBER_FIELD);
+            }
+            const auto &preview = items[i + count + 1];
+            REQUIRE(preview.kind == kit::widget_kind::COLOUR_SWATCH);
+            CHECK(record.key_of(preview) == kit::COLOUR_FIELD_SWATCH_KEY);
+            if (first == nullptr) {
+                first = &preview;
+            }
+            ++seen;
         }
-        CHECK(roles == theme_colour_roles().size());
+        CHECK(seen == roles.size());
         // A stop editor per chrome fill that is a gradient, none for a flat one.
         const theme &value = *panel.working();
         const std::array<const theme_fill *, 4> fills = {
@@ -1689,6 +1706,35 @@ TEST_SUITE("editor/ui/panels/theme_editor_panel") {
         CHECK(panel.unsaved());
     }
 
+    TEST_CASE("theme_editor_panel - colour channels round to the nearest byte and survive a save and reload") {
+        editor_test::headless_editor editor = {};
+        imgui_frame_scope scope(editor_ui_test::display_size());
+        editor_test::ui_kit uiKit;
+        theme_editor_panel panel = {};
+        panel.set_open(true);
+        CONJURE_REQUIRE_OK(panel.duplicate(editor.context(), "Aurora"));
+        type_hex(editor, panel, scope, "overlay", "#10203080");
+        auto expected = builtin("Aurora").colours;
+        expected.overlay = {0x10, 0x20, 0x30, 0x80};
+        REQUIRE(panel.working()->colours == expected);
+
+        const auto &blue = CONJURE_REQUIRE_NOT_NULL(keyed_after("overlay", kit::widget_kind::NUMBER_FIELD, "##z"));
+        type_into(editor, panel, scope, blue.id, "0.5");
+        expected.overlay.b = 128;
+        CHECK(panel.working()->colours == expected);
+        const auto &alpha = CONJURE_REQUIRE_NOT_NULL(keyed_after("overlay", kit::widget_kind::NUMBER_FIELD, "##w"));
+        type_into(editor, panel, scope, alpha.id, "0.333");
+        expected.overlay.a = 85;
+        CHECK(panel.working()->colours == expected);
+        frames(editor, panel, scope, 3);
+        CHECK(panel.working()->colours == expected);
+        const auto saved = panel.save(editor.context());
+        CONJURE_REQUIRE_OK(saved);
+        editor.context().themes().reload();
+        const auto &entry = CONJURE_REQUIRE_NOT_NULL(editor.context().themes().find(saved.value()));
+        CHECK(entry.value.colours == expected);
+    }
+
     TEST_CASE("theme_editor_panel - an edit makes a colour that may not be translucent opaque, a status stop's too") {
         // The readability rules read the text roles and the status fill's colours: an edit there writes them opaque,
         // also where the copy held them translucent (a theme that broke the ALPHA rule).
@@ -2188,10 +2234,10 @@ TEST_SUITE("editor/ui/panels/theme_editor_panel") {
             settle(40);
         };
         // The Chrome section's status text row's divider dragged to the least.
-        const kit::record_item *swatch = item_after("status_text", kit::widget_kind::COLOUR_SWATCH);
-        REQUIRE(swatch != nullptr);
+        const kit::record_item *channels = item_after("status_text", kit::widget_kind::VECTOR_FIELD);
+        REQUIRE(channels != nullptr);
         const f32 gap = kit_test::label_gap(tokens);
-        const math::vec2 from(swatch->bounds.min.x - gap * 0.5f, row_of("status_text").centre().y);
+        const math::vec2 from(channels->bounds.min.x - gap * 0.5f, row_of("status_text").centre().y);
         editor_ui_test::drag_with_mouse(from, from - math::vec2(1000.0f, 0.0f), frame);
         settle(2);
         rest_on("viewportBackdrop");

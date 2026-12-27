@@ -1071,12 +1071,12 @@ TEST_SUITE("editor/ui/property_drawer") {
         CHECK(items_of(frame, kit::widget_kind::COLOUR_SWATCH).empty());
         type_into(frame, body, number_in(frame, "/tint", 0), "0.5");
         CHECK(colour.to_string() == R"([0.5,"inf",0.0,1.0])");
-        // Finite again, it is a colour swatch again.
+        // A finite colour keeps its numbers alongside the preview.
         type_into(frame, body, number_in(frame, "/tint", 1), "0.75");
         CHECK(colour.to_string() == R"([0.5,0.75,0.0,1.0])");
         (void) frame_of(frame, body);
         CHECK(items_of(frame, kit::widget_kind::COLOUR_SWATCH).size() == 1);
-        CHECK(number_texts(frame).empty());
+        CHECK(number_texts(frame) == std::vector<std::string>{"0.5", "0.75", "0", "1"});
     }
 
     TEST_CASE("regression - phase4a images-2 a colour's swatch is HDR only where its field or its value allows it") {
