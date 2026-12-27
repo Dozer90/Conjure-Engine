@@ -10192,9 +10192,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
 
         click_menu(editor, workspace, scope, "Entity", "Attach script...");
         REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
-        const std::string hint = std::format("Adds the script to '{}'.", display::short_guid(guid->to_string()));
-        CAPTURE(hint);
-        CHECK(find_text(kit::widget_kind::LABEL, hint) != nullptr);
+        const std::string heading = std::format("Attach a Script to {}", display::short_guid(guid->to_string()));
+        CAPTURE(heading);
+        CHECK(find_text(kit::widget_kind::DIALOG, heading) != nullptr);
         ImGui::ActivateItemByID(dialog_item(ATTACH_DIALOG, "script"));
         draw_frame(editor, workspace, scope);
         draw_frame(editor, workspace, scope);

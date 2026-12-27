@@ -145,6 +145,33 @@ TEST_SUITE("editor/asset_resolution") {
         CHECK(test.current() == stone);
     }
 
+    TEST_CASE("asset.delete - Undo and Redo still work once the open scene was saved") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        const auto stone = test.texture("stone.png");
+        (void) editor.ok("scene.save");
+        (void) editor.ok("asset.delete", test.confirm(test.ask("replace", stone)));
+        (void) editor.ok("scene.save");
+        const auto name = std::string(editor.context().scene_path().substr(std::string_view("assets://").size()));
+        const auto scene = test.assets / name;
+        REQUIRE(editor_test::read_text_file(scene).find(stone) != std::string::npos);
+        for (int pass = 0; pass < 2; ++pass) {
+            (void) editor.ok("history.undo");
+            CHECK(test.current() == test.sky);
+            CHECK(std::filesystem::exists(test.assets / "box/sky.png"));
+            // The saved file still has the replacement, so the scene has something to save.
+            CHECK(editor.context().scene_dirty());
+            (void) editor.ok("scene.save");
+            CHECK(editor_test::read_text_file(scene).find(test.sky) != std::string::npos);
+            (void) editor.ok("history.redo");
+            CHECK(test.current() == stone);
+            CHECK_FALSE(std::filesystem::exists(test.assets / "box/sky.png"));
+            CHECK(editor.context().scene_dirty());
+            (void) editor.ok("scene.save");
+            CHECK(editor_test::read_text_file(scene).find(stone) != std::string::npos);
+        }
+    }
+
     TEST_CASE("asset.delete - a late user or changed source invalidates the preview") {
         resolution_fixture test;
         const auto earlier = test.confirm(test.ask("clear"));
