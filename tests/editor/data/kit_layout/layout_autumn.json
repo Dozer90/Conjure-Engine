@@ -148,20 +148,20 @@
             "note": "item 2: the globe or the cube, alone in its segmented group after the tools; replaces the Pivot button"
         },
         {
-            "name": "Toolbar: Snap",
+            "name": "Toolbar: Snap, off",
             "select": {
-                "kind": "button",
+                "kind": "toggle",
                 "key": "snap"
             },
             "rect": {
                 "y": 34,
+                "w": 28,
                 "h": 26
             },
             "tokens": {
-                "fill": "control",
-                "line": "controlLine"
+                "fill": "clear"
             },
-            "note": "item 3: the magnet, no label, joined to its step field; accent while snapping"
+            "note": "the magnet, a toggle in one segmented track with its step field; lit while snapping"
         },
         {
             "name": "Toolbar: Play/Pause, on while paused",
@@ -424,7 +424,7 @@
             "note": "32 plus its 1 px line2, under the tab strip's line"
         },
         {
-            "name": "Scene: 2D, on",
+            "name": "Scene: 2D",
             "select": {
                 "kind": "toggle",
                 "key": "2d"
@@ -436,11 +436,11 @@
                 "h": 24
             },
             "tokens": {
-                "fill": "accentSoft",
-                "text": "accentText",
+                "fill": "clear",
+                "text": "text",
                 "role": "control"
             },
-            "note": "item 7: a small icon toggle in the accent tone while on, its name in a tooltip"
+            "note": "the view's mode as text, 2D or 3D, never lit; its name in a tooltip"
         },
         {
             "name": "Scene: Orthographic, disabled in 2D",
@@ -524,23 +524,6 @@
                 "fill": "clear"
             },
             "note": "item 8: Info, off by default, after Gizmos (no stats card while off)"
-        },
-        {
-            "name": "Scene: Focus",
-            "select": {
-                "kind": "icon_button",
-                "key": "focus"
-            },
-            "rect": {
-                "right": 1251,
-                "y": 101,
-                "w": 24,
-                "h": 24
-            },
-            "tokens": {
-                "fill": "clear"
-            },
-            "note": "item 7: an icon button after the separator"
         },
         {
             "name": "Scene: the picture",
@@ -1125,7 +1108,7 @@
             },
             "rect": {
                 "x": 957,
-                "h": 22
+                "h": 24
             },
             "tokens": {
                 "fill": "control",
@@ -1164,7 +1147,7 @@
                 "key": "clear"
             },
             "rect": {
-                "h": 22
+                "h": 24
             },
             "tokens": {
                 "fill": "control"
