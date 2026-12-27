@@ -503,6 +503,8 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK_FALSE(dialog.is_running());
         CHECK(dialog.status().find("exported 2 assets") != std::string::npos);
         draw_dialog(editor, dialog, scope);
+        // The window grows to the form again a frame after it comes back.
+        draw_dialog(editor, dialog, scope);
         CHECK_FALSE(recorded(export_dialog::EXPORT_KEY).has(kit::item_state_flags::DISABLED));
         CHECK(find_text(kit::widget_kind::LABEL, dialog.status()) != nullptr);
     }
