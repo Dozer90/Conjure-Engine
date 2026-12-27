@@ -11939,9 +11939,9 @@ TEST_SUITE("editor/commands_asset_prefab") {
         REQUIRE(source.has_value());
         const auto diagnostics = database.last_import(*source);
         const bool warned = std::ranges::any_of(diagnostics.warnings, [](const auto &message) {
-            return message.find("Miniature") != std::string::npos && message.find("1 of 3") != std::string::npos;
+            return message.find("Exact collision") != std::string::npos;
         });
-        CHECK(warned == mixed);
+        CHECK_FALSE(warned);
         (void) editor.ok("prefab.instantiate", core::json::object({{"prefab", "tile.prefab.json"}}));
         editor.pump(1);
         CONJURE_REQUIRE_NOT_NULL(context.assets()).flush();
@@ -11956,6 +11956,44 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(std::abs(hit->point.z - 0.025f) < 0.0001f);
         CHECK_FALSE(probe(0.055f).has_value());
         CHECK(probe(1.2f).has_value() == mixed);
+    }
+
+    TEST_CASE("asset.import - Exact alone warns about a distinct face lost in collision quantisation") {
+        using testing::gltf_builder::gltf_test_builder;
+        testing::gltf_builder::mesh_input mesh = {};
+        mesh.name = "Panel";
+        // The second triangle has positive area but its points quantise together against a 20 m span.
+        // A cyclic repeat across a render seam and a zero-area face don't increase the area at risk.
+        mesh.positions = {
+            {0.0f, 0.0f, 0.0f}, {20.0f, 0.0f, 0.0f}, {0.0f, 20.0f, 0.0f},
+            {0.0f, 0.0f, 1.0f}, {1.0e-7f, 0.0f, 1.0f}, {0.0f, 1.0e-7f, 1.0f},
+            {0.0f, 0.0f, 0.0f}, {20.0f, 0.0f, 0.0f}, {0.0f, 20.0f, 0.0f}
+        };
+        mesh.indices = {0, 1, 2, 3, 4, 5, 7, 8, 6, 0, 0, 0};
+        gltf_test_builder builder = {};
+        builder.add_node({.mesh = builder.add_mesh(mesh)});
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        write_file(editor.project_directory() / "assets/panel.gltf", builder.build_embedded());
+        for (const std::string_view mode : {"exact", "simplified", "none"}) {
+            CAPTURE(mode);
+            (void) editor.ok("asset.import", core::json::object({
+              {"source", "panel.gltf"}, {"options", core::json::object({{"collision", mode}})}
+            }));
+            const auto source = database.find_by_path("assets://panel.gltf");
+            REQUIRE(source.has_value());
+            REQUIRE(database.find_by_path("assets://panel.gltf#collision/0").has_value());
+            const auto diagnostics = database.last_import(*source);
+            usize omissions = 0;
+            for (const auto &message : diagnostics.warnings) {
+                if (message.find("Exact collision") != std::string::npos) {
+                    CHECK(message.find("Panel") != std::string::npos);
+                    CHECK(message.find("1 of 2 triangles") != std::string::npos);
+                    ++omissions;
+                }
+            }
+            CHECK(omissions == (mode == "exact" ? 1u : 0u));
+        }
     }
 
     TEST_CASE("asset.import - a collapsed mesh warns by name and leaves valid collision on its siblings") {

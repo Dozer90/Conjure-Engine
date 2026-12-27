@@ -65,11 +65,25 @@ using namespace conjure::engine;
 namespace {
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    // Work on welded, non-degenerate triangles. As in Jolt, cyclic permutations are one face, but
+    // opposite winding supplies a different colliding side. Only count when a cook appears to lose faces.
+    [[nodiscard]] u32 distinct_collision_faces(std::span<const u32> indices) {
+        std::vector<std::array<u32, 3>> faces = {};
+        faces.reserve(indices.size() / 3);
+        for (usize at = 0; at + 2 < indices.size(); at += 3) {
+            auto &face = faces.emplace_back(std::array{indices[at], indices[at + 1], indices[at + 2]});
+            std::rotate(face.begin(), std::ranges::min_element(face), face.end());
+        }
+        std::ranges::sort(faces);
+        return static_cast<u32>(std::unique(faces.begin(), faces.end()) - faces.begin());
+    }
+
     // A hull uses every position, including any vertices left behind by discarded triangles.
     // Only carry vertices used by sound triangles into the shared triangle and hull payload.
     [[nodiscard]] core::result<assets::imported_asset> cook_model_collision(
       renderer::cpu_geometry_view geometry,
-      u32 &retained
+      u32 &retained,
+      u32 *distinct
     ) {
         using physics::collision_mesh_asset;
         CONJURE_TRY_ASSIGN(const auto mesh, collision_mesh_asset::from_geometry(geometry.positions, geometry.indices));
@@ -96,6 +110,9 @@ namespace {
         retained = compact.retained_triangle_count();
         if (retained == 0) {
             return core::make_error(physics::physics_error::GEOMETRY_INVALID, "no usable collision triangles remain");
+        }
+        if (distinct != nullptr) {
+            *distinct = retained < compact.triangle_count() ? distinct_collision_faces(compact.indices()) : retained;
         }
         return assets::imported_asset{
             .type = assets::asset_type_traits<collision_mesh_asset>::id(),

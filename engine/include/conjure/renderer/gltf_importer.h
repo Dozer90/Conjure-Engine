@@ -67,9 +67,12 @@ namespace conjure::renderer {
 
     /// <summary>
     /// Cook one original mesh in local space, independently of its material parts and instances.
-    /// Report how many triangles remain usable so the importer can name a mesh with missing faces.
+    /// Report how many triangles remain usable. For Exact the caller also requests the number of
+    /// distinct non-degenerate faces in the input, to distinguish holes from harmless duplicates.
     /// </summary>
-    using gltf_collision_cooker = core::result<assets::imported_asset> (*)(cpu_geometry_view geometry, u32 &retained);
+    using gltf_collision_cooker = core::result<assets::imported_asset> (*)(
+      cpu_geometry_view geometry, u32 &retained, u32 *distinct
+    );
 
     /// <summary>
     /// 'generateTangents' decides how a primitive gets its tangents when the file does not give them

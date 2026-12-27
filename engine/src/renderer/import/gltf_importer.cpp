@@ -1801,19 +1801,20 @@ core::result<assets::import_output> gltf_asset_importer::import(assets::import_c
             continue;
         }
         const auto geometry = result.meshes[index].cpu_geometry();
+        const bool exact = options->collision == model_collision::EXACT;
         u32 retained = 0;
-        auto shape = mCookCollision(geometry, retained);
+        u32 distinct = 0;
+        auto shape = mCookCollision(geometry, retained, exact ? &distinct : nullptr);
         if (!shape.has_value()) {
             context.add_warning(std::format(
               "No collision for mesh {} '{}': {}", index, result.meshes[index].name(), shape.get_error().message()
             ));
             continue;
         }
-        const usize total = geometry.indices.size() / 3;
-        if (retained < total) {
+        if (exact && retained < distinct) {
             context.add_warning(std::format(
               "Exact collision for mesh {} '{}' omits {} of {} triangles",
-              index, result.meshes[index].name(), total - retained, total
+              index, result.meshes[index].name(), distinct - retained, distinct
             ));
         }
         shape->subPath = path;
