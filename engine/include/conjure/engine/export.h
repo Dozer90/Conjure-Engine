@@ -226,6 +226,8 @@ namespace conjure::engine {
     /// </summary>
     using progress_fn = std::function<void(std::string_view step, f32 fraction)>;
 
+    struct export_review;
+
     struct export_settings {
         // Created when missing; a failed or cancelled export removes it again then.
         std::filesystem::path outputDirectory = {};
@@ -277,6 +279,8 @@ namespace conjure::engine {
         bool checkStartup = false;
         // A time-stamped export needs a fresh leaf, even if another writer gets there first.
         bool requireNewDirectory = false;
+        // Present only when a person owns the export. Reuse for the retry after a Replace question.
+        std::weak_ptr<export_review> review = {};
     };
 
     /// <summary>
@@ -290,6 +294,21 @@ namespace conjure::engine {
         std::string scripts = "pending";
         std::optional<i32> exitCode = {};
         std::string cause = {};
+    };
+
+    /// <summary>
+    /// One interactive export. After a failed player check a polling host can keep the staged export
+    /// (still subject to verification), discard it, or leave keep empty until the person decides.
+    /// Releasing the review while waiting discards the stage. Blocking exports never ask.
+    /// </summary>
+    struct export_review {
+        struct destination;
+        std::optional<export_startup_check> failure = {};
+        std::optional<bool> keep = {};
+
+        private:
+            friend class export_pipeline;
+            std::shared_ptr<const destination> mDestination = {};
     };
 
     struct export_report {

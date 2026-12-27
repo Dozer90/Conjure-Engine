@@ -1,5 +1,7 @@
 #include "engine/export_startup.h"
 
+#include "engine/export_folder.h"
+
 #include "conjure/engine/log_category.h"
 
 #include "conjure/core/clock.h"
@@ -143,7 +145,7 @@ bool startup_watch::confirms(core::json::value report, bool scene, bool scripts)
       && report["scene"].as_string() == (scene ? "loaded" : "none") && ready;
 }
 
-core::status startup_files::record(const std::filesystem::path &stage) {
+core::status startup_files::record(const std::filesystem::path &stage, bool destination) {
     using kind = core::vfs::native_entry_kind;
     entries.clear();
     std::vector<std::filesystem::path> folders = {stage};
@@ -156,6 +158,9 @@ core::status startup_files::record(const std::filesystem::path &stage) {
         }
         CONJURE_TRY_ASSIGN(const auto contents, core::vfs::list_native_directory(folder));
         for (const auto &entry : contents) {
+            if (destination && folder == stage && entry.path.filename() == EXPORT_WORK_DIRECTORY) {
+                continue;
+            }
             if (entry.kind == kind::DIRECTORY) {
                 entries.emplace(entry.path, std::nullopt);
                 folders.push_back(entry.path);
@@ -174,9 +179,9 @@ core::status startup_files::record(const std::filesystem::path &stage) {
     return core::status::success();
 }
 
-core::status startup_files::verify(const std::filesystem::path &stage) const {
+core::status startup_files::verify(const std::filesystem::path &stage, bool destination) const {
     startup_files now = {};
-    CONJURE_TRY(now.record(stage));
+    CONJURE_TRY(now.record(stage, destination));
     for (const auto &[path, before] : entries) {
         const auto found = now.entries.find(path);
         // A scan may change attributes alone. Keep the file identity, size, and last write checks.
@@ -256,7 +261,13 @@ void export_startup::finish(bool cancel, export_report &report) {
     }
 }
 
-core::status export_startup::verify() const {
+core::status export_startup::verify(bool keptFailure) const {
+    if (keptFailure) {
+        CONJURE_TRY_ASSIGN(const auto identity, core::runtime_loading::file_identity(mGame.program));
+        if (identity != mGame.identity) {
+            return core::error(core::error_code::IO_FAILURE, "The staged player changed before publication.");
+        }
+    }
     return mFiles.verify(mGame.project);
 }
 
@@ -312,13 +323,15 @@ core::status export_startup::launch(std::stop_token stop, const std::filesystem:
         }
         return watch.timeout();
     };
+    // A held program can time out before the first launch attempt. Keep must still verify the
+    // original stage. A retry after a scanner hold must not bless files added during that hold.
+    CONJURE_TRY(mFiles.record(mGame.project));
     std::optional<core::process> player = {};
     while (!player) {
         if (desc.cancelLaunch()) {
             return stopped();
         }
         if (!core::vfs::is_file_in_use(mGame.program).value_or(false)) {
-            CONJURE_TRY(mFiles.record(mGame.project));
             CONJURE_TRY_ASSIGN(const auto identity, core::runtime_loading::file_identity(mGame.program));
             if (identity != mGame.identity) {
                 return core::error(core::error_code::IO_FAILURE, "The staged player changed before launch.");

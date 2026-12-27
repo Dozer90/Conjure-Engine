@@ -533,7 +533,10 @@ namespace {
     void remove_created_folders(std::span<const std::filesystem::path> created) {
         for (const std::filesystem::path &folder : created) {
             std::error_code ignored = {};
-            std::filesystem::remove(core::native_path(folder), ignored);
+            const auto kind = core::vfs::native_kind_of(folder);
+            if (kind.has_value() && *kind == core::vfs::native_entry_kind::DIRECTORY) {
+                std::filesystem::remove(core::native_path(folder), ignored);
+            }
         }
     }
 
@@ -2429,6 +2432,27 @@ namespace {
 
 /*===========================================================================*/
 /*===========================================================================*/
+// The person confirms the contents of a particular folder, even if a later frame repeats the
+// request. Check again before the swap. The export's own staging folder comes and goes meanwhile.
+struct export_review::destination {
+    std::filesystem::path path = {};
+    core::vfs::native_file_identity root = {};
+    startup_files files = {};
+
+    [[nodiscard]] core::status verify(const std::filesystem::path &folder) const {
+        const auto now = core::vfs::identify_native_directory(folder);
+        if (path != folder || !now.has_value() || now->volume != root.volume || now->file != root.file
+            || !files.verify(folder, true).has_value()) {
+            return core::make_error(
+              core::error_code::IO_FAILURE,
+              "The export folder '{}' has changed. Check its contents and export again.",
+              display_utf8(folder)
+            );
+        }
+        return core::status::success();
+    }
+};
+
 // export_run::state
 
 // What a run keeps between two calls of export_run::advance(): the locals of the one function the six steps used to
@@ -2498,6 +2522,8 @@ struct export_run::state {
     std::optional<tool_run> tool = {};                      // the tool 'current' started and waits for
     std::string programIdentity = {};
     std::optional<export_startup> startup = {};
+    std::shared_ptr<const export_review::destination> confirmed = {};
+    bool reviewing = false;
     std::optional<core::error> endedBy = {};                // what ended the run before its last step
     bool resultTaken = false;
 
@@ -2761,6 +2787,11 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
             CONJURE_TRY(check_prebuilt_managed_sdk(prebuilt, config.scripting));
         }
     }
+    const auto review = settings.review.lock();
+    if (review && review->mDestination) {
+        // A Replace answer refers to the earlier refusal, even if the folder is now missing.
+        CONJURE_TRY(review->mDestination->verify(output));
+    }
     const auto parent = settings.requireNewDirectory ? output.parent_path() : output;
     auto createdFolders = missing_folders(parent);
     std::filesystem::create_directories(core::native_path(parent), fsError);
@@ -2827,6 +2858,15 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
               display_utf8(output)
             ));
         }
+        if (review && !review->mDestination) {
+            auto held = std::make_shared<export_review::destination>();
+            held->path = output;
+            CONJURE_TRY_ASSIGN(held->root, core::vfs::identify_native_directory(output));
+            if (!held->files.record(output, true).has_value()) {
+                return export_error("prepare", "The export folder contains links or unreadable files.");
+            }
+            review->mDestination = std::move(held);
+        }
         CONJURE_TRY_ASSIGN(
           const folder_use use,
           check_folder_use("prepare", output, settings.replaceEarlierExport)
@@ -2884,6 +2924,9 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
     std::unique_ptr<export_run::state> initial = std::make_unique<export_run::state>();
     initial->watch = watch;
     initial->settings = settings;
+    if (review) {
+        initial->confirmed = review->mDestination;
+    }
     initial->progress = progress;
     initial->loaded = *loaded;
     initial->config = config;
@@ -3022,6 +3065,9 @@ core::result<void> export_run::state::check_modules(std::string_view step) const
 core::result<void> export_run::state::cook() {
     // The modules the cook works for are the ones the export began with, and step 4 asks again before it ships them.
     CONJURE_TRY(check_modules(export_pipeline::STEP_NAMES[1]));
+    if (confirmed) {
+        CONJURE_TRY(confirmed->verify(folder));
+    }
     // 2. Cook. Everything is written into a folder of the export's own and moved into the chosen one at the end, so an
     // export that fails or is cancelled leaves that one as it was.
     {
@@ -3747,9 +3793,12 @@ core::result<void> export_run::state::move_into_place(export_wait wait) {
         return core::result<void>::success();
     }
     waitingFor.clear();
+    if (confirmed) {
+        CONJURE_TRY(confirmed->verify(folder));
+    }
     if (startup) {
         // Revalidate even when a file in the previous export held up the swap for several frames.
-        const auto verified = startup->verify();
+        const auto verified = startup->verify(report.startupCheck.status != "passed");
         if (!verified.has_value()) {
             report.startupCheck.status = "failed";
             report.startupCheck.cause = verified.get_error().message();
@@ -3777,6 +3826,10 @@ core::result<void> export_run::state::move_into_place(export_wait wait) {
 
 void export_run::state::advance(export_wait wait) {
     if (current == phase::DONE) {
+        return;
+    }
+    if (work && !work->owns_stage()) {
+        fail(export_error("prepare", "The staging folder changed during export."));
         return;
     }
     if (tool.has_value()) {
@@ -3848,13 +3901,33 @@ void export_run::state::advance(export_wait wait) {
                 }
                 waitingFor.clear();
                 startup->finish(false, report);
+                current = phase::MOVE;
                 if (report.startupCheck.status != "passed") {
+                    const auto review = settings.review.lock();
+                    if (review && wait == export_wait::POLL) {
+                        review->failure = report.startupCheck;
+                        reviewing = true;
+                        return;
+                    }
                     worked = export_error("check_startup", report.startupCheck.cause);
                 }
-                current = phase::MOVE;
                 break;
             }
             case phase::MOVE: {
+                if (reviewing) {
+                    const auto review = settings.review.lock();
+                    if (review && !review->keep.has_value() && wait == export_wait::POLL) {
+                        return;
+                    }
+                    if (!review || !review->keep.value_or(false)) {
+                        fail(core::error(core::error_code::CANCELLED, "The staged export was discarded."));
+                        return;
+                    }
+                    reviewing = false;
+                    report.warnings.push_back(
+                      std::format("Kept despite the failed startup check. {}", report.startupCheck.cause)
+                    );
+                }
                 worked = move_into_place(wait);
                 break;
             }

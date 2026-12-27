@@ -38,8 +38,11 @@ namespace conjure::engine {
     struct startup_files {
         std::map<std::filesystem::path, std::optional<core::vfs::native_file_identity>> entries = {};
 
-        [[nodiscard]] core::status record(const std::filesystem::path &stage);
-        [[nodiscard]] core::status verify(const std::filesystem::path &stage) const;
+        [[nodiscard]] core::status record(const std::filesystem::path &stage, bool destination = false);
+        [[nodiscard]] core::status verify(
+          const std::filesystem::path &stage,
+          bool destination = false
+        ) const;
     };
 
     struct startup_game {
@@ -85,7 +88,7 @@ namespace conjure::engine {
             [[nodiscard]] bool waiting() const noexcept;
             [[nodiscard]] bool finished() const noexcept;
             void finish(bool cancel, export_report &report);
-            [[nodiscard]] core::status verify() const;
+            [[nodiscard]] core::status verify(bool keptFailure) const;
 
         private:
             void run(std::stop_token stop);

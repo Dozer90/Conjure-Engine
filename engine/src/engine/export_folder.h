@@ -3,6 +3,7 @@
 #include "conjure/core/file_lock.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
+#include "conjure/core/vfs/native_file_system.h"
 
 #include <filesystem>
 #include <optional>
@@ -68,6 +69,7 @@ namespace conjure::engine {
         private:
             std::filesystem::path mFolder = {};     // the chosen folder; empty once moved from or removed
             core::file_lock mLock = {};
+            core::vfs::native_file_identity mIdentity = {};
             bool mKeepsEarlier = false;             // previous/ holds the earlier export: an undo failed
 
         public:
@@ -90,6 +92,11 @@ namespace conjure::engine {
             /// Where the export writes: new/.
             /// </summary>
             [[nodiscard]] std::filesystem::path output() const;
+
+            /// <summary>
+            /// Whether the staging folder still belongs to this export after yielding to the editor.
+            /// </summary>
+            [[nodiscard]] bool owns_stage() const;
 
             /// <summary>
             /// The move that brings everything in new/ into the chosen folder. 'earlier' names the entries directly in

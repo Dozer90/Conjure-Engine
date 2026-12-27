@@ -6910,6 +6910,188 @@ TEST_SUITE("engine/export") {
         CHECK_FALSE(std::filesystem::exists(outputDir / "modules" / "old"));
     }
 
+    TEST_CASE("export_pipeline - cancelling at every stage removes only the partial export") {
+        log_capture logs = {};
+        temp_directory directory("stage_cancel");
+        project loaded = engine_test::write_project(directory.path() / "project", "Stages");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        const auto folder = directory.path() / "out";
+        for (const auto step : export_pipeline::STEP_NAMES) {
+            CAPTURE(step);
+            auto begun = pipeline.begin(stepwise_settings(folder));
+            CONJURE_REQUIRE_OK(begun);
+            auto &run = *begun.value();
+            while (run.current_step() != step) {
+                REQUIRE_FALSE(run.finished());
+                run.advance(export_wait::BLOCK);
+            }
+            run.cancel();
+            CONJURE_CHECK_ERROR(run.take_result(), core::error_code::CANCELLED);
+            CHECK_FALSE(std::filesystem::exists(folder));
+        }
+        app.shutdown();
+    }
+
+    TEST_CASE("export_pipeline - replacing from the dialog needs the same destination through publication") {
+        log_capture logs = {};
+        temp_directory directory("export_consent");
+        project loaded = engine_test::write_project(directory.path() / "project", "Consent");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "v1"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/project.json", R"({"cooked": true})"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/cooked/content.cpak", "earlier"));
+        const auto folder = directory.path() / "out";
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        auto settings = stepwise_settings(folder);
+        const auto review = std::make_shared<export_review>();
+        settings.review = review;
+        settings.replaceEarlierExport = false;
+        CONJURE_CHECK_ERROR(pipeline.begin(settings), core::error_code::ALREADY_EXISTS);
+        settings.replaceEarlierExport = true;
+        SUBCASE("a changed pack while deciding") {
+            CONJURE_REQUIRE_OK(directory.write_text("out/cooked/content.cpak", "outside edit"));
+            CHECK_FALSE(pipeline.begin(settings).has_value());
+            CHECK(file_text(folder / "cooked/content.cpak") == "outside edit");
+        }
+        SUBCASE("a moved destination must not be recreated") {
+            std::error_code error = {};
+            std::filesystem::rename(folder, directory.path() / "elsewhere", error);
+            REQUIRE_FALSE(error);
+            CHECK_FALSE(pipeline.begin(settings).has_value());
+            CHECK_FALSE(std::filesystem::exists(folder));
+        }
+        SUBCASE("a link points to a different game at the same path") {
+            std::error_code error = {};
+            std::filesystem::rename(folder, directory.path() / "elsewhere", error);
+            REQUIRE_FALSE(error);
+            CONJURE_REQUIRE_OK(directory.write_text("other/project.json", R"({"cooked": true})"));
+            const auto failed = link_folder(directory.file("other"), folder);
+            REQUIRE_MESSAGE(failed.empty(), failed);
+            CHECK_FALSE(pipeline.begin(settings).has_value());
+            CHECK(file_text(directory.file("other/project.json")) == R"({"cooked": true})");
+            CHECK_FALSE(std::filesystem::exists(directory.file("other/.conjure_export")));
+        }
+        SUBCASE("a change between cooking and publication") {
+            auto begun = pipeline.begin(settings);
+            CONJURE_REQUIRE_OK(begun);
+            auto &run = *begun.value();
+            while (run.current_step() != "write_project") {
+                REQUIRE_FALSE(run.finished());
+                run.advance(export_wait::BLOCK);
+            }
+            CONJURE_REQUIRE_OK(directory.write_text("out/cooked/content.cpak", "new user data"));
+            run.advance(export_wait::BLOCK);
+            REQUIRE(run.finished());
+            CHECK_FALSE(run.take_result().has_value());
+            CHECK(file_text(folder / "cooked/content.cpak") == "new user data");
+            CHECK_FALSE(std::filesystem::exists(folder / ".conjure_export"));
+        }
+        app.shutdown();
+    }
+
+    TEST_CASE("export_pipeline - cancellation leaves a substituted work folder alone") {
+        log_capture logs = {};
+        temp_directory directory("export_work_identity");
+        project loaded = engine_test::write_project(directory.path() / "project", "Untouched");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        const auto folder = directory.path() / "out";
+        auto begun = pipeline.begin(stepwise_settings(folder));
+        CONJURE_REQUIRE_OK(begun);
+        auto &run = *begun.value();
+        run.advance(export_wait::BLOCK);
+        run.advance(export_wait::BLOCK);
+        REQUIRE_FALSE(run.finished());
+        std::error_code error = {};
+        std::filesystem::rename(folder, directory.path() / "moved", error);
+        if (error) {
+            // Windows can keep the folder in place while the export owns the lock.
+            CHECK(CONJURE_PLATFORM_WINDOWS != 0);
+            CHECK(std::filesystem::exists(folder / ".conjure_export/new"));
+        } else {
+            CONJURE_REQUIRE_OK(directory.write_text("out/.conjure_export/new/notes", "keep"));
+        }
+        run.cancel();
+        if (!error) {
+            CHECK(file_text(folder / ".conjure_export/new/notes") == "keep");
+        }
+        app.shutdown();
+    }
+
+    TEST_CASE("export_pipeline - a failed player check waits only for the local export and keeps the same stage") {
+        log_capture logs = {};
+        temp_directory directory("review_export");
+        project loaded = engine_test::write_project(directory.path() / "project", "Review");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "v1"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/project.json", R"({"cooked": true})"));
+        write_distribution(directory);
+        const auto folder = directory.path() / "out";
+        const auto stage = folder / ".conjure_export/new";
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        auto settings = stepwise_settings(folder, directory.path() / "dist");
+        auto review = std::make_shared<export_review>();
+        settings.review = review;
+        settings.checkStartup = true;
+        auto begun = pipeline.begin(settings);
+        CONJURE_REQUIRE_OK(begun);
+        auto &run = *begun.value();
+        while (run.current_step() != "check_startup") {
+            REQUIRE_FALSE(run.finished());
+            run.advance(export_wait::POLL);
+        }
+        bool keep = false;
+        SUBCASE("cancel during the check") {
+            run.cancel();
+        }
+        SUBCASE("keep or discard the staged game") {
+            while (!review->failure.has_value()) {
+                REQUIRE_FALSE(run.finished());
+                run.advance(export_wait::POLL);
+            }
+            CHECK(review->failure->status == "failed");
+            CHECK_FALSE(review->failure->cause.empty());
+            const auto staged = file_text(stage / "project.json");
+            REQUIRE_FALSE(staged.empty());
+            run.advance(export_wait::POLL);
+            REQUIRE_FALSE(run.finished());
+            CHECK(file_text(folder / "project.json") == R"({"cooked": true})");
+            SUBCASE("keep publishes exactly this export") {
+                review->keep = true;
+                keep = true;
+            }
+            SUBCASE("discard") {
+                review->keep = false;
+            }
+            SUBCASE("the window went away") {
+                review.reset();
+            }
+            SUBCASE("even Keep cannot ship outside edits") {
+                CONJURE_REQUIRE_OK(directory.write_text("out/.conjure_export/new/extra", "foreign"));
+                review->keep = true;
+            }
+            run.advance(export_wait::POLL);
+            if (keep) {
+                CHECK(file_text(folder / "project.json") == staged);
+            }
+        }
+        REQUIRE(run.finished());
+        const auto result = run.take_result();
+        CHECK(result.has_value() == keep);
+        if (!keep) {
+            CHECK(file_text(folder / "project.json") == R"({"cooked": true})");
+        }
+        CHECK_FALSE(std::filesystem::exists(folder / ".conjure_export"));
+        app.shutdown();
+    }
+
     TEST_CASE("export_pipeline - a fresh destination cannot replace a racing writer") {
         log_capture logs = {};
         temp_directory directory("export_fresh");

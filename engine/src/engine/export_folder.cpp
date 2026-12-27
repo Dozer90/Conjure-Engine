@@ -736,11 +736,16 @@ export_folder::export_folder(std::filesystem::path folder) :
 export_folder::export_folder(export_folder &&other) noexcept :
     mFolder(std::exchange(other.mFolder, {})),
     mLock(std::move(other.mLock)),
+    mIdentity(other.mIdentity),
     mKeepsEarlier(other.mKeepsEarlier) {}
 
 export_folder::~export_folder() {
     // A move that could not be undone stays for repair_interrupted_export(): its files are the earlier export's.
     if (mFolder.empty() || mKeepsEarlier) {
+        return;
+    }
+    if (!owns_stage()) {
+        CONJURE_LOG_WARN(LOG_ENGINE, "export: staging changed at '{}', nothing removed", to_utf8(mFolder));
         return;
     }
     const core::result<void> removed = remove_work_folder(mFolder, mLock);
@@ -773,12 +778,24 @@ core::result<export_folder> export_folder::create(const std::filesystem::path &f
           std::format("another export is writing into '{}'", to_utf8(folder))
         );
     }
+    CONJURE_TRY_ASSIGN(const auto identity, core::vfs::identify_native_directory(folder / EXPORT_WORK_DIRECTORY));
     // From here on the destructor removes the folder.
     export_folder created(folder);
     created.mLock = std::move(lock);
+    created.mIdentity = identity;
     CONJURE_TRY(write_state(folder, PHASE_WRITING));
     CONJURE_TRY(files.create_directories(NEW_FOLDER));
     return created;
+}
+
+bool export_folder::owns_stage() const {
+    const auto stage = mFolder / EXPORT_WORK_DIRECTORY;
+    const auto kind = core::vfs::native_kind_of(stage);
+    if (!kind.has_value() || *kind != core::vfs::native_entry_kind::DIRECTORY) {
+        return false;
+    }
+    const auto now = core::vfs::identify_native_directory(stage);
+    return now.has_value() && now->volume == mIdentity.volume && now->file == mIdentity.file;
 }
 
 std::filesystem::path export_folder::output() const {
