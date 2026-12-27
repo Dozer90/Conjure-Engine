@@ -72,7 +72,7 @@ namespace conjure::bindings {
         private:
             binding_context mContext = {};
             script_residency mResidency = {};
-            std::unique_ptr<detail::mesh_assignments> mMeshAssignments = nullptr;
+            std::unique_ptr<detail::mesh_assignments> mMeshAssignments{};
             core::event_subscription mUnloadSubscription = {};
             bool mFilled = false;
 
