@@ -2,6 +2,7 @@
 
 #include "editor/core/project_lists.h"
 #include "editor/core/property_help.h"
+#include "editor/kit/colour_forms.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_tile.h"
@@ -844,7 +845,7 @@ namespace conjure::editor::ui {
                 kit::colour_field_props props = {};
                 props.marks = context.marks;
                 props.hdr = allows_hdr(context, components);
-                (void) kit::colour_field(key, components, props, bounds);
+                (void) kit::detail::colour_row(key, components, props, bounds, context.form);
             } else {
                 kit::vector_field_props props = {};
                 props.number.speed = drag_speed(context, FLOAT_SPEED);
@@ -1072,27 +1073,36 @@ namespace conjure::editor::ui {
 
         bool draw_quat(const property_draw_context &context, core::json::document &value) {
             if (context.form == VALUE_FORM_QUATERNION) {
+                const kit::id_scope mode(VALUE_FORM_QUATERNION);
                 return draw_quaternion(context, value, line_of(context, 0));
             }
             return draw_rotation(context, value, line_of(context, 0));
         }
 
-        constexpr std::array<value_form, 2> ROTATION_FORMS = {{
-            {VALUE_FORM_ANGLES, "As angles"},
-            {VALUE_FORM_QUATERNION, "As quaternion"},
-        }};
-
-        /// <summary>
-        /// The forms the built-in drawer of a kind can show its value in, the one it shows by itself first; none for a
-        /// kind with one form only.
-        /// </summary>
-        [[nodiscard]] std::span<const value_form> forms_of(field_kind kind) noexcept {
-            switch (kind) {
-                case field_kind::QUAT:
-                    return ROTATION_FORMS;
-                default:
-                    return {};
+        // A colour with non-finite channels falls back to a plain numeric vector, including its menu.
+        [[nodiscard]] std::span<const value_form> forms_of(
+          field_kind kind,
+          const property_draw_context &context,
+          const core::json::value &value,
+          bool &hdr
+        ) {
+            if (kind == field_kind::QUAT) {
+                return ROTATION_FORMS;
             }
+            if ((kind == field_kind::VEC3 || kind == field_kind::VEC4) && looks_like_colour(context) &&
+              !looks_like_corner_rect(context)) {
+                std::array<f32, 4> channels = {};
+                const auto shown = std::span(channels).first(kind == field_kind::VEC3 ? 3 : 4);
+                if (read_floats(value, shown) && all_finite(shown)) {
+                    hdr = allows_hdr(context, shown);
+                    return COLOUR_FORMS;
+                }
+            }
+            return {};
+        }
+
+        [[nodiscard]] std::string_view default_form(const property_values &values, std::span<const value_form> forms) {
+            return forms.front().id == VALUE_FORM_ANGLES ? values.rotationDefault : values.colourDefault;
         }
 
         bool draw_mat4(const property_draw_context &context, core::json::document &value) {
@@ -1560,7 +1570,8 @@ namespace conjure::editor::ui {
       const core::json::value &value,
       bool readOnly,
       std::span<const value_form> forms,
-      std::string_view form
+      std::string_view form,
+      bool hdr
     ) const {
         std::function<bool(const core::json::value &)> fits = {};
         if (!readOnly && values != nullptr && values->fits) {
@@ -1576,13 +1587,14 @@ namespace conjure::editor::ui {
             .fits = fits,
             .forms = forms,
             .form = form,
+            .hdr = hdr,
         };
         field_menu_reply reply = draw_field_menu(clicks, menu);
         menu_answer answer = {};
         answer.pinChosen = reply.pin;
         if (!reply.form.empty()) {
-            // The first form is what a value without a choice shows: it is forgotten, not kept.
-            values->chooseForm(form_key(), reply.form == forms.front().id ? std::string_view() : reply.form);
+            const auto fallback = default_form(*values, forms);
+            values->chooseForm(form_key(), reply.form == fallback ? std::string_view() : reply.form);
         }
         if (reply.reset && menu.resets) {
             answer.value = core::json::document::from_value(
@@ -1713,16 +1725,23 @@ namespace conjure::editor::ui {
           !mReplaced[kindIndex];
         // The form a person chose, where the built-in drawer has more than one and the caller keeps the choice.
         std::span<const value_form> forms = {};
+        bool hdr = false;
         if (hasMenu && builtIn && walk->values != nullptr && walk->values->form && walk->values->chooseForm) {
-            forms = forms_of(kind);
+            forms = forms_of(kind, inner, value.root(), hdr);
         }
         if (!forms.empty()) {
             const std::string_view chosen = walk->values->form(walk->form_key());
-            const auto known = std::ranges::find(forms, chosen, &value_form::id);
-            inner.form = known != forms.end() ? known->id : forms.front().id;
+            inner.form = displayed_form(forms, chosen, default_form(*walk->values, forms), hdr);
         }
         property_row_reply reply = {};
         if (module == nullptr) {
+            // Stop can restore a scene with the very same guid. Keep active fields local to each session.
+            std::optional<kit::id_scope> sceneScope = {};
+            std::optional<kit::id_scope> playScope = {};
+            if (!forms.empty() && inner.objects != nullptr) {
+                sceneScope.emplace(inner.objects->scene);
+                playScope.emplace(inner.objects->play);
+            }
             const bool disabled = walk != nullptr && walk->values != nullptr && walk->values->disableFields;
             const kit::disabled_scope controls(disabled);
             const bool layer = walk != nullptr && (walk->path == "conjure.physics.rigid_body.layer" ||
@@ -1746,7 +1765,7 @@ namespace conjure::editor::ui {
         if (hasMenu) {
             const property_field field = walk->here(context.field, false);
             field_walk::menu_answer answer =
-              walk->answer_menu(clicks_of(row), field, marks, value.root(), context.readOnly, forms, inner.form);
+              walk->answer_menu(clicks_of(row), field, marks, value.root(), context.readOnly, forms, inner.form, hdr);
             reply.pinPressed = reply.pinPressed || answer.pinChosen;
             if (answer.value.has_value()) {
                 value = std::move(*answer.value);

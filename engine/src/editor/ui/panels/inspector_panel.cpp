@@ -2240,6 +2240,8 @@ namespace conjure::editor::ui {
               access::check_component(scene, entity, id.value(), next.root()).has_value();
         };
         values.formScope = typeName;
+        values.rotationDefault = context.user_settings().rotationForm;
+        values.colourDefault = context.user_settings().colourForm;
         values.form = [&context](std::string_view formKey) {
             const auto &forms = context.user_settings().valueForms;
             const auto found = forms.find(formKey);
@@ -2273,24 +2275,7 @@ namespace conjure::editor::ui {
     }
 
     void inspector_panel::choose_value_form(editor_context &context, std::string_view key, std::string_view form) {
-        // Kept as the widths a person drags are: for this editor at once, and in the settings file, that key alone.
-        set_value_form(context.user_settings(), key, form);
-        if (!context.keeps_column_widths()) {
-            return;
-        }
-        const core::result<editor_user_settings> written = update_user_settings(
-          context.user_config_directory(),
-          [key, form](editor_user_settings &settings) {
-              set_value_form(settings, key, form);
-          }
-        );
-        if (!written.has_value() && !context.user_config_directory().empty() && !std::exchange(mFormsWarned, true)) {
-            CONJURE_LOG_WARN(
-              LOG_EDITOR,
-              "the form of a value could not be saved ({}): it lasts this session",
-              written.get_error().to_string()
-            );
-        }
+        keep_form(context, key, form, &mFormsWarned);
     }
 
     void inspector_panel::draw_scripts(

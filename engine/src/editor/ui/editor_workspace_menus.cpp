@@ -1,6 +1,7 @@
 #include "conjure/editor/ui/editor_workspace.h"
 
 #include "editor/core/script_build.h"
+#include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_drop.h"
 #include "editor/ui/panels/entity_menu.h"
@@ -1148,6 +1149,20 @@ namespace conjure::editor::ui {
                         support::fire_command(context, "editor.preferences.set", std::move(args));
                     }
                     (void) kit::tooltip(entry.tip);
+                }
+            }
+            constexpr std::string_view MODES = "Default Inspector Mode";
+            if (const kit::menu modes(MODES, {.label = MODES}); modes.open()) {
+                const auto &settings = context.user_settings();
+                const auto rotation = form_menu("Rotation", ROTATION_FORMS, settings.rotationForm);
+                if (!rotation.empty() && rotation != settings.rotationForm) {
+                    auto args = core::json::object({{"rotationForm", rotation}});
+                    support::fire_command(context, "editor.preferences.set", std::move(args));
+                }
+                const auto colour = form_menu("Colour", COLOUR_FORMS, settings.colourForm);
+                if (!colour.empty() && colour != settings.colourForm) {
+                    auto args = core::json::object({{"colourForm", colour}});
+                    support::fire_command(context, "editor.preferences.set", std::move(args));
                 }
             }
             if (item("Undo history...")) {

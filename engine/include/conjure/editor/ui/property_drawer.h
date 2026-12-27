@@ -288,6 +288,8 @@ namespace conjure::editor::ui {
         std::function<std::string_view(std::string_view key)> form = {};    // the form kept; empty: none
         std::function<void(std::string_view key, std::string_view form)> chooseForm = {};
         bool disableFields = false;   // keep the value controls disabled while a row can still offer Copy
+        std::string_view rotationDefault = VALUE_FORM_ANGLES;
+        std::string_view colourDefault = "rgba";
     };
 
     /// <summary>
@@ -430,7 +432,8 @@ namespace conjure::editor::ui {
                   const core::json::value &value,
                   bool readOnly,
                   std::span<const value_form> forms = {},
-                  std::string_view form = {}
+                  std::string_view form = {},
+                  bool hdr = false
                 ) const;
 
                 /// <summary>
