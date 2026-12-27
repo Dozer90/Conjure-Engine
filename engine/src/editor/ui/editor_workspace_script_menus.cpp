@@ -753,18 +753,30 @@ namespace conjure::editor::ui {
             mScriptDiagnostics.reserve(diagnostics.size());
             const std::filesystem::path assets =
               context.project() != nullptr ? context.project()->assets_directory() : std::filesystem::path();
+            mOpenDiagnostic = diagnostics.size();
             for (usize index = 0; index < diagnostics.size(); ++index) {
                 const core::json::value diagnostic = diagnostics[index];
                 script_diagnostic entry = {};
-                entry.code = std::string(diagnostic["code"].as_string());
-                entry.location = diagnostic_location(diagnostic, folder);
+                const auto code = diagnostic["code"].as_string();
+                const auto location = diagnostic_location(diagnostic, folder);
                 entry.message = std::string(diagnostic["message"].as_string());
-                entry.text = diagnostic_text(entry.location, entry.message);
-                entry.script = diagnostic_script(diagnostic["file"].as_string(), assets);
+                const auto file = diagnostic["file"].as_string();
+                entry.summary = std::string(file.substr(file.find_last_of("/\\") + 1));
+                if (!entry.summary.empty() && diagnostic["line"].as_u64() != 0) {
+                    entry.summary += std::format(":{}", diagnostic["line"].as_u64());
+                }
+                entry.text = diagnostic_text(location, entry.message);
+                if (!code.empty()) {
+                    entry.text = std::format("{} {}", code, entry.text);
+                }
+                entry.script = diagnostic_script(file, assets);
                 entry.isError = diagnostic["severity"].as_string() == "error";
+                if (!entry.script.empty() && (mOpenDiagnostic == diagnostics.size() ||
+                    (entry.isError && !mScriptDiagnostics[mOpenDiagnostic].isError))) {
+                    mOpenDiagnostic = index;
+                }
                 mScriptDiagnostics.push_back(std::move(entry));
             }
-            mOpenDiagnostic = 0;
             if (script_error_count() > 0) {
                 mScriptErrorsWaiting = true;
                 return;
@@ -969,9 +981,6 @@ namespace conjure::editor::ui {
             );
             mScriptOpenRefusal = opened.has_value() ? std::string() : std::string(opened.get_error().message());
         };
-        while (mOpenDiagnostic < mScriptDiagnostics.size() && mScriptDiagnostics[mOpenDiagnostic].script.empty()) {
-            ++mOpenDiagnostic;
-        }
         const auto &tokens = kit::require_kit().tokens();
         const f32 width = kit::available_width();
         const usize shownRows = std::min(mScriptDiagnostics.size(), MAX_ERROR_ROWS);
@@ -985,14 +994,19 @@ namespace conjure::editor::ui {
         };
         {
             kit::list_view list(ERRORS_LIST_KEY, props);
+            if (dialog.appearing() && mOpenDiagnostic < mScriptDiagnostics.size()) {
+                list.reveal(mOpenDiagnostic);
+            }
             while (list.step()) {
                 for (usize index = list.first(); index < list.last(); ++index) {
                     const script_diagnostic &diagnostic = mScriptDiagnostics[index];
                     const kit::log_line line = {
-                      .category = diagnostic.code,
-                      .message = diagnostic.text,
+                      .category = diagnostic.summary,
+                      .message = diagnostic.message,
                       .level = diagnostic.isError ? core::log_level::ERR : core::log_level::WARN,
                       .pressable = !diagnostic.script.empty(),
+                      .diagnostic = diagnostic.text,
+                      .selected = index == mOpenDiagnostic,
                     };
                     if (list.line(index, line)) {
                         open(index);
@@ -1001,7 +1015,8 @@ namespace conjure::editor::ui {
             }
         }
         const auto answer = dialog.buttons({
-          .confirm = "Open Script", .cancel = "Close", .confirmEnabled = mOpenDiagnostic < mScriptDiagnostics.size()
+          .confirm = "Open Script", .cancel = "Close", .confirmEnabled = mOpenDiagnostic < mScriptDiagnostics.size(),
+          .focusConfirm = true
         });
         if (answer == kit::dialog_choice::CONFIRM && mOpenDiagnostic < mScriptDiagnostics.size()) {
             open(mOpenDiagnostic);

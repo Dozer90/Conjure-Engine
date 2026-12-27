@@ -2161,7 +2161,8 @@ namespace conjure::editor::kit {
                 // A file list is information. Start on the action, leaving the disclosure reachable by Tab.
                 const bool protect = row.destructive || mWarning;
                 if ((protect && button.choice == dialog_choice::CANCEL) ||
-                    (!protect && mFileList && button.enabled && button.choice == dialog_choice::CONFIRM)) {
+                    (!protect && (mFileList || row.focusConfirm) && button.enabled &&
+                      button.choice == dialog_choice::CONFIRM)) {
                     ImGui::SetItemDefaultFocus();
                 }
             }

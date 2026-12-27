@@ -182,7 +182,7 @@ namespace conjure::editor::kit {
         const auto ink = [disabled](colour_token colour) {
             return disabled ? colour_token::DISABLED_TEXT : colour;
         };
-        const colour_token fill = line.pressable ? detail::look_of_row(false, item.look(), disabled).fill :
+        const colour_token fill = line.pressable ? detail::look_of_row(line.selected, item.look(), disabled).fill :
           colour_token::CLEAR;
         const colour_token messageInk = ink(line.occurrence ? colour_token::MUTED : colours.message);
         item.describe(fill, colour_token::CLEAR, messageInk, type_role::LOG);
@@ -197,6 +197,33 @@ namespace conjure::editor::kit {
         const painter paint = item.paint();
         if (fill != colour_token::CLEAR) {
             paint.fill(detail::fill_of_row(bounds, kit.tokens()), fill, kit.tokens().px(metric::RADIUS_FIELD));
+        }
+        if (!line.diagnostic.empty()) {
+            // A compact location keeps the message in view. Hover and accessible text keep the compiler detail.
+            const auto &tokens = kit.tokens();
+            const f32 gap = tokens.px(metric::GAP_LOG);
+            const f32 pad = tokens.px(metric::PAD_CONTROL);
+            const f32 end = std::max(bounds.min.x + pad, bounds.max.x - pad);
+            f32 x = bounds.min.x + pad;
+            const auto column = [&](f32 width) {
+                const f32 stop = std::min(end, x + width);
+                const rect area{{x, bounds.min.y}, {stop, bounds.max.y}};
+                x = std::min(end, stop + gap);
+                return area;
+            };
+            const auto severity = line.level == core::log_level::ERR ? "Error" : "Warning";
+            paint.text_in(type_role::BODY, column(52.0f * tokens.scale), ink(colours.level), severity);
+            if (paint.draw_list() != nullptr) {
+                const painter text(*paint.draw_list(), kit);
+                const auto locationInk = line.selected ? colour_token::STRONG : colour_token::MUTED;
+                text.text_in(type_role::LOG, column(170.0f * tokens.scale), ink(locationInk), line.category);
+                detail::log_line_buffer first = {};
+                text.text_in(type_role::BODY, column(bounds.width()), ink(colour_token::STRONG),
+                  detail::shown_log_message(line.message, first));
+            }
+            kit.record().append_text(item.record_index(), line.diagnostic);
+            (void) tooltip(line.diagnostic);
+            return line.pressable && item.pressed() && ImGui::GetIO().MouseClickedLastCount[ImGuiMouseButton_Left] == 1;
         }
         if (mProps.showTime) {
             paint.text_in(type_role::LOG, moved(mColumns.time), ink(colour_token::FAINT), line.time);

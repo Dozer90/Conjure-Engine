@@ -720,6 +720,7 @@ namespace conjure::editor::kit {
                                                 // its press confirms, Enter does nothing (Escape still cancels), and
                                                 // the keyboard starts on Cancel
         bool alternativeLeft = false;           // another way out, such as changing the limit
+        bool focusConfirm = false;              // prefer this to the scrolling body when safe
     };
 
     /// <summary>

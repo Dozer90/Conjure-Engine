@@ -216,14 +216,10 @@ namespace conjure::editor::ui {
             /// the Script errors dialog lists it.
             /// </summary>
             struct script_diagnostic {
-                std::string code = "";                  // "CS1002"
-                std::string location = "";              // "<file>(<line>,<column>)", the file relative to
-                                                        // the project's folder when inside it; "" when none is named
                 std::string message = "";
-                std::string text = "";                  // the line's message: "<location>: <message>", or the
-                                                        // message alone without a location
-                std::string script = "";                // the script it names, relative to <project>/scripts: a click
-                                                        // opens it; "" for another file or none
+                std::string summary = "";               // file:line for the location column
+                std::string text = "";                  // full compiler code, location, and message for hover
+                std::string script = "";                // absolute path in the assets folder, empty if not openable
                 bool isError = false;                   // the severity: an error, or else a warning
             };
 
@@ -253,7 +249,7 @@ namespace conjure::editor::ui {
             // Braces, not '= nullptr': GCC needs tracked_command complete for the copy-initialised form.
             std::unique_ptr<support::tracked_command> mCompileRequest{};
             std::vector<script_diagnostic> mScriptDiagnostics = {};    // the last failed compile's, for Script errors
-            usize mOpenDiagnostic = 0;         // last line opened, initially the first with a script
+            usize mOpenDiagnostic = 0;         // last line opened, initially the first usable error
             std::string mScriptMessageWaiting = "";     // a compile's message held while another dialog is up
             std::string mScriptOpenRefusal = "";        // of the last line clicked in Script errors, held likewise
             // Create prefab's prefab.create, answered once the new prefab loaded; made by the first Create.

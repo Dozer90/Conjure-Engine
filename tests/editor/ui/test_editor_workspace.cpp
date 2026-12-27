@@ -8434,6 +8434,76 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
     }
 
+    TEST_CASE("editor_workspace - Open Script follows the selected error or the first usable warning [scripting]") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        (void) editor.ok("script.create", core::json::object({{"name", "Timer"}}));
+        std::vector<std::string> opened = {};
+        editor.context().set_file_opener([&](const std::filesystem::path &file, bool) -> core::result<void> {
+            opened.push_back(file.filename().generic_string());
+            return core::result<void>::success();
+        });
+        async_reply parked = {};
+        park_script_compile(editor, parked);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "Assets", "Compile scripts");
+        REQUIRE(parked.is_valid());
+        const std::string scripts = project_text(editor) + "/assets/scripts/";
+        bool usableError = true;
+        bool escape = false;
+        SUBCASE("the second row is the first usable error") {}
+        SUBCASE("only a warning points to a script") {
+            usableError = false;
+        }
+        SUBCASE("Escape leaves both closed") {
+            escape = true;
+        }
+        auto diagnostics = core::json::document::array();
+        diagnostics.push_back(compile_diagnostic(scripts + "Timer.cs", 3, 1, false, "CS0168", "unused"));
+        diagnostics.push_back(compile_diagnostic(usableError ? scripts + "Mover.cs" : "MSBUILD",
+          8, 2, true, "CS1002", "; expected"));
+        parked.fail(protocol_error_code::COMPILE_FAILED, "failed", core::json::object({{"diagnostics", diagnostics}}));
+        pump_answer(editor, workspace, scope);
+        REQUIRE(popup_open(editor, workspace, scope, "script_errors"));
+        const auto rows = dialog_log_rows("script_errors");
+        REQUIRE(rows.size() == 2);
+        const usize target = usableError ? 1 : 0;
+        CHECK(rows[target]->fill == kit::colour_token::ACCENT_SOFT);
+        CHECK(rows[1 - target]->fill != kit::colour_token::ACCENT_SOFT);
+        REQUIRE(ImGui::GetCurrentContext()->NavId == dialog_item("script_errors", "confirm"));
+        const auto first = rows[0]->bounds.centre();
+        if (escape) {
+            press_escape(editor, workspace, scope);
+            CHECK_FALSE(popup_open(editor, workspace, scope, "script_errors"));
+            CHECK(opened.empty());
+        } else {
+            press_enter(editor, workspace, scope);
+            REQUIRE(opened.size() == 1);
+            CHECK(opened.front() == (usableError ? "Mover.cs" : "Timer.cs"));
+            scope.set_mouse(first, false);
+            draw_frame(editor, workspace, scope);
+            scope.set_mouse(first, true);
+            draw_frame(editor, workspace, scope);
+            scope.set_mouse(first, false);
+            draw_frame(editor, workspace, scope);
+            scope.set_mouse(math::vec2(-1000.0f, -1000.0f), false);
+            draw_frame(editor, workspace, scope);
+            const auto selected = dialog_log_rows("script_errors");
+            REQUIRE(selected.size() == 2);
+            CHECK(selected[0]->fill == kit::colour_token::ACCENT_SOFT);
+            CHECK(selected[1]->fill != kit::colour_token::ACCENT_SOFT);
+            click_dialog_button(editor, workspace, scope, "script_errors", "confirm");
+            REQUIRE(opened.size() == 3);
+            CHECK(opened[1] == "Timer.cs");
+            CHECK(opened[2] == "Timer.cs");
+        }
+    }
+
     TEST_CASE("editor_workspace - Script errors lists each diagnostic where it points, ten rows high [scripting]"
       * doctest::timeout(60)) {
         editor_test::headless_editor editor = {};

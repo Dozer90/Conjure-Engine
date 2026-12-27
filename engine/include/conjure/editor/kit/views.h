@@ -868,6 +868,8 @@ namespace conjure::editor::kit {
         usize occurrences = 0;      // more than one shows a disclosure arrow and a count
         bool expanded = false;
         bool occurrence = false;    // nested timestamp and indented text only
+        std::string_view diagnostic = {};   // full detail for a diagnostic row with location in category
+        bool selected = false;              // persistent selection, e.g. the script Open Script will open
     };
 
     /// <summary>
