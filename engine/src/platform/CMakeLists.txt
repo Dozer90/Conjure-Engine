@@ -53,7 +53,7 @@ set(CONJURE_PLATFORM_SOURCES
 set(CONJURE_PLATFORM_PRIVATE_DEPS "")
 if(WIN32)
     list(APPEND CONJURE_PLATFORM_SOURCES
-        file_opener_windows.cpp file_picker_windows.cpp user_directories_windows.cpp
+        file_opener_windows.cpp file_opener_windows.h file_picker_windows.cpp user_directories_windows.cpp
     )
     list(APPEND CONJURE_PLATFORM_PRIVATE_DEPS ole32 shell32 uuid)
 else()

@@ -1,5 +1,6 @@
 #include "conjure/platform/file_opener.h"
 #include "platform/file_opener_internal.h"
+#include "platform/file_opener_windows.h"
 #include "platform/file_picker_internal.h"
 
 #include "conjure/platform/native_handle.h"
@@ -64,6 +65,17 @@ namespace {
         return failure == ERROR_CANCELLED ? ERROR_SUCCESS : failure;
     }
 
+    [[nodiscard]] DWORD open_directory(HWND owner, const std::wstring &folder) {
+        SHELLEXECUTEINFOW info = {};
+        const DWORD prepared = detail::prepare_folder_open(owner, folder.c_str(), info);
+        if (prepared != ERROR_SUCCESS) {
+            return prepared;
+        }
+        const DWORD failure = ShellExecuteExW(&info) != FALSE ? ERROR_SUCCESS : GetLastError();
+        CoTaskMemFree(info.lpIDList);
+        return failure;
+    }
+
     /// <summary>
     /// Opens the folder of 'file' in the Explorer with the file selected; the system's error, 0 when it went well.
     /// </summary>
@@ -78,6 +90,29 @@ namespace {
     }
 }
 
+DWORD detail::prepare_folder_open(HWND owner, const wchar_t *folder, SHELLEXECUTEINFOW &info) {
+    // A bare name in lpFile lets the shell try a neighbouring .exe or .bat before the directory.
+    PIDLIST_ABSOLUTE item = nullptr;
+    constexpr SFGAOF required = SFGAO_FOLDER | SFGAO_FILESYSTEM;
+    SFGAOF attributes = 0;
+    const HRESULT parsed = SHParseDisplayName(folder, nullptr, &item, required, &attributes);
+    if (FAILED(parsed)) {
+        return error_of_hresult(static_cast<u32>(parsed));
+    }
+    if ((attributes & required) != required) {
+        CoTaskMemFree(item);
+        return ERROR_DIRECTORY;
+    }
+    info = {};
+    info.cbSize = sizeof(info);
+    info.fMask = SEE_MASK_IDLIST | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    info.hwnd = owner;
+    info.lpVerb = L"open";
+    info.lpIDList = item;
+    info.nShow = SW_SHOWNORMAL;
+    return ERROR_SUCCESS;
+}
+
 core::result<void> detail::hand_to_system(window &owner, std::string_view path, open_action action) {
     const HWND handle = static_cast<HWND>(owner.native_handle().window);
     // The shell parses only a whole path in its own separators.
@@ -88,7 +123,11 @@ core::result<void> detail::hand_to_system(window &owner, std::string_view path, 
     core::jobs::dedicated_thread shellThread("file opener", [&](std::stop_token) {
         const HRESULT initialised = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         if (SUCCEEDED(initialised)) {
-            failure = action == open_action::OPEN ? open_file(handle, file) : show_file(file);
+            if (action == open_action::OPEN_FOLDER) {
+                failure = open_directory(handle, file);
+            } else {
+                failure = action == open_action::OPEN ? open_file(handle, file) : show_file(file);
+            }
             CoUninitialize();
         } else {
             failure = detail::error_of_hresult(static_cast<u32>(initialised));

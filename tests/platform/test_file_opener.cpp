@@ -9,14 +9,24 @@
 #include "platform/file_opener_internal.h"
 
 #include "conjure/core/error.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
+
+#if CONJURE_PLATFORM_WINDOWS
+    #include "conjure/core/com_scope.h"
+    #include "platform/file_opener_windows.h"
+
+    #include <objbase.h>
+    #include <shlobj_core.h>
+#endif
 
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <vector>
 
 // file_opener.h (#422): a file handed to the desktop. What is refused before the desktop is asked, and the POSIX
@@ -59,6 +69,39 @@ TEST_SUITE("platform/file_opener") {
         CONJURE_CHECK_ERROR(open_folder(*owner, utf8_of(file)), core::error_code::NOT_FOUND);
         CONJURE_CHECK_ERROR(open_folder(*owner, utf8_of(scratch.path() / "Gone")), core::error_code::NOT_FOUND);
         CONJURE_CHECK_ERROR(open_folder(*owner, utf8_of(scratch.path())), platform_error::FEATURE_UNAVAILABLE);
+    }
+
+    TEST_CASE("file_opener - #495 a folder beside a program uses the folder itself") {
+        const testing::temp_directory scratch("folder_identity");
+        const auto folder = scratch.path() / "tools";
+        std::error_code error = {};
+        REQUIRE(std::filesystem::create_directory(folder, error));
+        const auto executable = scratch.write_file("tools.exe", "unused");
+        const auto batch = scratch.write_file("tools.bat", "unused");
+        const std::string path = utf8_of(folder);
+        const auto owner = test_support::create_null_window();
+        CONJURE_CHECK_ERROR(open_folder(*owner, path), platform_error::FEATURE_UNAVAILABLE);
+        CONJURE_CHECK_ERROR(open_folder(*owner, utf8_of(executable)), core::error_code::NOT_FOUND);
+        CONJURE_CHECK_ERROR(open_folder(*owner, utf8_of(batch)), core::error_code::NOT_FOUND);
+        CHECK(opener_command(true, path, open_action::OPEN_FOLDER).arguments == std::vector<std::string>{path});
+        CHECK(opener_command(false, path, open_action::OPEN_FOLDER).arguments == std::vector<std::string>{path});
+#if CONJURE_PLATFORM_WINDOWS
+        const core::com_scope com;
+        APTTYPE apartment = APTTYPE_CURRENT;
+        APTTYPEQUALIFIER qualifier = APTTYPEQUALIFIER_NONE;
+        REQUIRE(CoGetApartmentType(&apartment, &qualifier) == S_OK);
+        SHELLEXECUTEINFOW info = {};
+        REQUIRE(prepare_folder_open(nullptr, folder.c_str(), info) == ERROR_SUCCESS);
+        CHECK(info.lpFile == nullptr);
+        CHECK((info.fMask & SEE_MASK_IDLIST) != 0);
+        REQUIRE(info.lpIDList != nullptr);
+        wchar_t parsed[MAX_PATH] = {};
+        const bool resolved = SHGetPathFromIDListW(static_cast<PCIDLIST_ABSOLUTE>(info.lpIDList), parsed) != FALSE;
+        CoTaskMemFree(info.lpIDList);
+        REQUIRE(resolved);
+        CHECK(std::filesystem::equivalent(folder, parsed, error));
+        CHECK(prepare_folder_open(nullptr, executable.c_str(), info) != ERROR_SUCCESS);
+#endif
     }
 
     TEST_CASE("file_opener - a window of the null backend opens nothing and says so") {

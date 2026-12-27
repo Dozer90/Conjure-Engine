@@ -1,6 +1,6 @@
 #pragma once
 
-// The parts of file_opener.h below its two functions: the backend's half (file_opener_windows.cpp,
+// The parts of file_opener.h below its three functions: the backend's half (file_opener_windows.cpp,
 // file_opener_posix.cpp) and the plain functions the tests check on every host. Private to engine/src/platform.
 
 #include "conjure/core/process.h"
@@ -18,11 +18,12 @@ namespace conjure::platform::detail {
 
     enum class open_action : u8 {
         OPEN = 0,           // with the program set for the file's kind
-        SHOW_IN_FOLDER      // in the file manager
+        SHOW_IN_FOLDER,     // in the file manager
+        OPEN_FOLDER         // the directory itself, never a program with the same stem
     };
 
     /// <summary>
-    /// The backend's half, for a real window and an absolute path with a file at it.
+    /// The backend's half, for a real window and an absolute path with a file or directory at it.
     /// </summary>
     [[nodiscard]] core::result<void> hand_to_system(window &owner, std::string_view path, open_action action);
 
