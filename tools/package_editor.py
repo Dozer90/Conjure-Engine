@@ -75,6 +75,9 @@ import tempfile
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+import project_file  # noqa: E402
+
 WINDOWS = os.name == "nt"
 # The Subsystem values of a Windows executable's optional header: the GUI editor opens no console window, its twin is
 # the console program a shell waits for (04_editor.md D29).
@@ -266,7 +269,6 @@ def tool_environment() -> dict[str, str]:
     the installed binaries."""
     if not WINDOWS:
         return dict(os.environ)
-    sys.path.insert(0, str(ROOT / "tools"))
     import build  # noqa: E402  (tools/build.py, the build driver)
     return build.msvc_environment()
 
@@ -415,8 +417,8 @@ def component_problems(exported: pathlib.Path, player: pathlib.Path, component: 
 
 def add_dynamic_text(game: pathlib.Path) -> None:
     """Gives the project at <game> the smoke test's screen with DYNAMIC text: SMOKE_TEXT_FILES below its assets root and
-    SMOKE_TEXT_SETTINGS as the "ui" section of its project.json."""
-    settings_file = game / "project.json"
+    SMOKE_TEXT_SETTINGS as the "ui" section of its source project."""
+    settings_file = project_file.require(game)
     settings = json.loads(settings_file.read_text(encoding="utf-8"))
     assets = game / settings.get("assets_root", "assets")
     for relative, document in SMOKE_TEXT_FILES.items():

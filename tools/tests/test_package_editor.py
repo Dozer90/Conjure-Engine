@@ -727,14 +727,14 @@ def dynamic_text_checked(tool) -> None:
         assert tool.component_problems(exported, player, "freetype", True, needed=False) == [
             "unneeded conjure_freetype.dll", "THIRD_PARTY_NOTICES.txt holds THIRD_PARTY_NOTICES.freetype.txt"]
 
-    # The game gets the screen below its assets root and the ui section, and keeps the rest of its project.json.
+    # The game gets the screen below its assets root and the ui section, and keeps the rest of its SmokeGame.cnjr.
     with tempfile.TemporaryDirectory() as scratch:
         game = pathlib.Path(scratch) / "SmokeGame"
         game.mkdir()
-        (game / "project.json").write_text(
+        (game / "SmokeGame.cnjr").write_text(
             json.dumps({"name": "SmokeGame", "assets_root": "content", "ui": {"registry": ""}}), encoding="utf-8")
         tool.add_dynamic_text(game)
-        settings = json.loads((game / "project.json").read_text(encoding="utf-8"))
+        settings = json.loads((game / "SmokeGame.cnjr").read_text(encoding="utf-8"))
         assert settings["name"] == "SmokeGame" and settings["assets_root"] == "content", settings
         assert settings["ui"] == tool.SMOKE_TEXT_SETTINGS, settings["ui"]
         registry = json.loads((game / "content" / "ui" / "game.uiregistry.json").read_text(encoding="utf-8"))
@@ -790,8 +790,43 @@ def release_cleanup_fixed(_tool) -> None:
         assert delete in cleanup and "if: always()" in cleanup, f"{job}: no always() delete of $root"
 
 
+def project_file_choice(tool) -> None:
+    """Smoke preparation edits just one source project, preserving the leaf and every other file."""
+    with tempfile.TemporaryDirectory() as scratch:
+        folder = pathlib.Path(scratch)
+        chosen = folder / "First Game.CNJR"
+        chosen.write_text("{}", encoding="utf-8")
+        (folder / "project.json").write_text("untouched", encoding="utf-8")
+        assert tool.project_file.require(folder) == chosen
+        (folder / "Other.cnjr").write_text("{}", encoding="utf-8")
+        assert tool.project_file.find(folder) is None
+        try:
+            tool.add_dynamic_text(folder)
+        except ValueError as error:
+            assert ".cnjr" in str(error), error
+        else:
+            raise AssertionError("Smoke preparation selected a sibling")
+        assert chosen.read_text(encoding="utf-8") == "{}"
+        assert (folder / "project.json").read_text(encoding="utf-8") == "untouched"
+        assert not (folder / "assets").exists()
+
+
+def project_association(tool) -> None:
+    """A double click supplies one file argument even when both paths contain spaces."""
+    source = (tool.ROOT / "cmake/packaging/NSIS.template.in").read_text(encoding="utf-8")
+    install, uninstall = source.split('Section "Uninstall"')
+    command = r'"$INSTDIR\${APP_EXE}" --project "%1"'
+    assert r'!define PROJECT_EXT "Software\Classes\.cnjr"' in install
+    assert command in install and command in uninstall
+    assert r'OpenWithProgids' in install and 'ReadRegStr $1 HKCR ".cnjr"' in install
+    assert r'DeleteRegKey SHCTX "${PROJECT_EXT}"' not in uninstall
+    assert 'SHChangeNotify' in install and 'SHChangeNotify' in uninstall
+
+
 def main() -> int:
     cases = [
+        ("package_editor - smoke preparation requires one .cnjr file", project_file_choice),
+        ("package_editor - the .cnjr association quotes both paths and keeps existing handlers", project_association),
         ("package_editor - a release tag gives its label only for the project's version", tag_gives_label),
         ("package_editor - the project's version is read from CMakeLists.txt", project_version_read),
         ("package_editor - the package name is read from the CPack configuration", package_name_read),

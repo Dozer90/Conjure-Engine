@@ -29,6 +29,9 @@ RequestExecutionLevel user
 ; The GUI editor, which the shortcuts and the finish page start: no console window opens beside it. Its console twin,
 ; conjure_editor_cli.exe, is installed next to it for terminals and scripts and gets no shortcut (04_editor.md D29).
 !define APP_EXE "conjure_editor.exe"
+!define PROJECT_ID "Conjure.Project"
+!define PROJECT_CLASS "Software\Classes\${PROJECT_ID}"
+!define PROJECT_EXT "Software\Classes\.cnjr"
 !define UNINSTALLER "Uninstall.exe"
 !define SETTINGS_KEY "Software\Conjure"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Conjure"
@@ -308,6 +311,18 @@ Section "Conjure" SectionConjure
     ${GetSize} "$INSTDIR" "/S=0K" $1 $2 $3
     WriteRegDWORD SHCTX "${UNINSTALL_KEY}" "EstimatedSize" $1
 
+    ; Use the selected install scope. An existing handler keeps the default, including one
+    ; visible from the other hive. Explorer's per-user UserChoice belongs to Windows.
+    ReadRegStr $1 HKCR ".cnjr" ""
+    WriteRegStr SHCTX "${PROJECT_CLASS}" "" "Conjure Project"
+    WriteRegStr SHCTX "${PROJECT_CLASS}\DefaultIcon" "" '"$INSTDIR\${APP_EXE}",0'
+    WriteRegStr SHCTX "${PROJECT_CLASS}\shell\open\command" "" '"$INSTDIR\${APP_EXE}" --project "%1"'
+    WriteRegStr SHCTX "${PROJECT_EXT}\OpenWithProgids" "${PROJECT_ID}" ""
+    ${If} $1 == ""
+        WriteRegStr SHCTX "${PROJECT_EXT}" "" "${PROJECT_ID}"
+    ${EndIf}
+    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+
     Call OfferDotnet10Sdk
 SectionEnd
 
@@ -347,6 +362,19 @@ Function un.onInit
 FunctionEnd
 
 Section "Uninstall"
+    ; A newer installation or another editor may now own the extension.
+    ReadRegStr $1 SHCTX "${PROJECT_CLASS}\shell\open\command" ""
+    ${If} $1 == '"$INSTDIR\${APP_EXE}" --project "%1"'
+        ReadRegStr $2 SHCTX "${PROJECT_EXT}" ""
+        ${If} $2 == "${PROJECT_ID}"
+            DeleteRegValue SHCTX "${PROJECT_EXT}" ""
+        ${EndIf}
+        DeleteRegValue SHCTX "${PROJECT_EXT}\OpenWithProgids" "${PROJECT_ID}"
+        DeleteRegKey /ifempty SHCTX "${PROJECT_EXT}\OpenWithProgids"
+        DeleteRegKey /ifempty SHCTX "${PROJECT_EXT}"
+        DeleteRegKey SHCTX "${PROJECT_CLASS}"
+        System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+    ${EndIf}
     @CPACK_NSIS_DELETE_FILES@
     @CPACK_NSIS_DELETE_DIRECTORIES@
     Delete "$INSTDIR\${UNINSTALLER}"
