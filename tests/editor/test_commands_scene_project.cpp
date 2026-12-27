@@ -1124,6 +1124,18 @@ TEST_SUITE("editor/commands_scene_project") {
 #endif
     }
 
+    TEST_CASE("project.create - a new game inherits its title without writing a title override") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path other = editor.project_directory() / "new_game";
+        (void) editor.ok("project.create", core::json::object({{"path", other.generic_string()}, {"name", "New"}}));
+        const auto file = core::json::document::parse(editor_test::read_text_file(other / "project.json"));
+        CONJURE_REQUIRE_OK(file);
+        CHECK_FALSE(file.value().root()["window"].contains("title"));
+        const auto loaded = engine::project::load(other);
+        CONJURE_REQUIRE_OK(loaded);
+        CHECK(loaded.value().description().window.title == "New");
+    }
+
     TEST_CASE("project.create / info / set_settings - a project is written and its settings edited with undo") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path other = editor.project_directory() / "other_project";

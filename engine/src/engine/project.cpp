@@ -901,6 +901,10 @@ core::result<project> project::parse(
     CONJURE_TRY(read_bool(root, "cooked", description.cooked));
     CONJURE_TRY(read_modules(root, description.modules));
     CONJURE_TRY(read_window(root, description.window));
+    if (!root["window"].contains("title")) {
+        description.window.title = result.game_name();
+        result.mInheritedWindowTitle = description.window.title;
+    }
     CONJURE_TRY(read_time(root, description.time));
     CONJURE_TRY(read_physics(root, description));
     CONJURE_TRY(read_rendering(root, description, warnings));
@@ -988,7 +992,9 @@ core::json::document project::to_json() const {
     root.set("modules", modules);
 
     core::json::document window = core::json::document::object();
-    window.set("title", desc.window.title);
+    if (!inherits_window_title()) {
+        window.set("title", desc.window.title);
+    }
     window.set("width", desc.window.width);
     window.set("height", desc.window.height);
     window.set("fullscreen", desc.window.fullscreen);
@@ -1150,7 +1156,7 @@ void project::apply_to(engine_config &config) const {
     // reading that as a choice would switch off the debug layer a Debug build starts with. --gpu-validation,
     // applied after this merge (D9), sets any level for one run (code sweep F458).
     config.rendering.gpuValidation = std::max(desc.rendering.gpuValidation, config.rendering.gpuValidation);
-    config.window.title = desc.window.title;
+    config.window.title = inherits_window_title() ? game_name() : desc.window.title;
     config.window.fullscreen = desc.window.fullscreen;
     config.window.resizable = desc.window.resizable;
     config.window.vsync = desc.window.vsync;

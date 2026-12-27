@@ -543,8 +543,8 @@ namespace conjure::editor::help {
           "The modules the project can't do without: it doesn't start when one is missing."},
         // window
         {"window", "title",
-          "The text in the title bar of the game's window. The editor's window uses it too, the next time the "
-          "project opens."},
+          "The text in the game's title bar. Clear it to use the project name again. The editor uses it too "
+          "when you next open the project."},
         {"window", "width",
           "How wide the game's window is when it opens, in pixels on a screen at 100 % scale. The editor's window "
           "uses it too, the next time the project opens."},

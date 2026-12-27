@@ -96,6 +96,27 @@ namespace {
 
 TEST_SUITE("engine/project") {
 
+    TEST_CASE("project - only an omitted window title follows the game name through save and reopen") {
+        temp_directory directory("engine_project_title");
+        for (const std::string_view title : {"", "Conjure", "First"}) {
+            CAPTURE(title);
+            const std::string window = title.empty() ? "" : std::format(R"(,"window":{{"title":"{}"}})", title);
+            auto game = project::parse(std::format(R"({{"name":"First"{}}})", window), directory.path());
+            CONJURE_REQUIRE_OK(game);
+            CHECK(game.value().game_name() == "First");
+            CHECK(game.value().description().window.title == (title.empty() ? "First" : title));
+            game.value().description().name = "Second";
+            engine_config config = engine_config::defaults();
+            game.value().apply_to(config);
+            CHECK(config.window.title == (title.empty() ? "Second" : title));
+            CONJURE_REQUIRE_OK(game.value().save());
+            const auto reopened = project::load(directory.path());
+            CONJURE_REQUIRE_OK(reopened);
+            CHECK(reopened.value().description().window.title == config.window.title);
+            CHECK(reopened.value().to_json().root()["window"].contains("title") == !title.empty());
+        }
+    }
+
     TEST_CASE("project - parse reads every section") {
         log_capture logs = {};
         const core::result<project> parsed = project::parse(FULL_PROJECT, std::filesystem::path("C:/projects/full"));

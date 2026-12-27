@@ -111,6 +111,9 @@ namespace {
         };
         add("", "folder");
         const core::json::document file = project.to_json();
+        if (!file.root()["window"].contains("title")) {
+            add("window", "title");
+        }
         for (const core::json::member entry : file.root().members()) {
             if (entry.key == "extensions") {
                 continue;       // each module's own

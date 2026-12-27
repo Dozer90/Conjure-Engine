@@ -581,17 +581,18 @@ namespace conjure::editor::ui {
         const core::json::document file = project->to_json();
         const std::string pointer = field_pointer(section, key);
         const core::json::value stored = file.at_pointer(pointer);
-        if (same_value(stored, value.root())) {
+        const bool title = section == "window" && key == "title" && value.root().is_string();
+        const bool clearTitle = title && value.root().as_string().empty();
+        const bool inherited = title && !stored.is_valid();
+        if ((inherited && (clearTitle || value.root().as_string() == project->game_name())) ||
+            (!clearTitle && same_value(stored, value.root()))) {
             mLastError.clear();
             mErrorPointer.clear();
             return true;
         }
-        // A merge patch of the one member: project.set_settings keeps every other setting as it is, but writes the
-        // whole file in its own spelling (every member, project::to_json()). Its undo writes the file's earlier bytes
-        // back only while that file still matched the editor's settings (otherwise project::to_json()), and it
-        // overwrites any hand edit made to project.json after the change.
+        // In a merge patch, null removes the override. The command checks for outside edits before saving.
         core::json::document settings = core::json::document::object();
-        if (!settings.set_pointer(pointer, value)) {
+        if (!(clearTitle ? settings.set_pointer(pointer, nullptr) : settings.set_pointer(pointer, value))) {
             mErrorPointer = pointer;
             mLastError = std::format("{} is not a setting path", pointer);
             return false;
@@ -810,6 +811,10 @@ namespace conjure::editor::ui {
             return;
         }
         const bool editable = section != EXTENSIONS_SECTION;
+        if (section == "window" && !members.contains("title")) {
+            const auto inherited = core::json::init_value(context.project()->game_name()).to_document();
+            draw_row(context, body, section, "title", inherited.root(), editable);
+        }
         // The rendering defaults are no read-only object while the renderer publishes them: after the engine keys,
         // their own group, a row per reflected field.
         const bool renderDefaults = draws_render_defaults(context, section);

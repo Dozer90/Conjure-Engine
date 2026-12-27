@@ -175,6 +175,12 @@ namespace conjure::engine {
         private:
             std::filesystem::path mRootDirectory = {};
             project_description mDescription = {};
+            // Keep direct edits through description() even when the loaded file had no override.
+            std::optional<std::string> mInheritedWindowTitle = std::nullopt;
+
+            [[nodiscard]] bool inherits_window_title() const noexcept {
+                return mInheritedWindowTitle.has_value() && *mInheritedWindowTitle == mDescription.window.title;
+            }
 
         public:
             project();
@@ -217,7 +223,15 @@ namespace conjure::engine {
             [[nodiscard]] core::result<void> save() const;
 
             /// <summary>
-            /// The document save() writes: every section in schema order, "fixed_hz" instead of the delta,
+            /// The game's display name, before any adjustments to make a filename.
+            /// </summary>
+            [[nodiscard]] const std::string &game_name() const noexcept {
+                return mDescription.name;
+            }
+
+            /// <summary>
+            /// The document save() writes: an inherited window title stays omitted.
+            /// Every section in schema order, "fixed_hz" instead of the delta,
             /// unknown keys inside "extensions". "physics" and "rendering" are the raw sections the file had
             /// (physicsSection, renderingSection) with the engine's own keys written over them, so keys the
             /// engine does not read, rendering.defaults among them, are kept as they were; a legacy

@@ -595,6 +595,9 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         for (const auto [key, item] : file.root().members()) {
             expected += item.is_object() ? item.size() : (item.is_array() ? item.size() : 1);
             sections += item.is_object() || item.is_array() ? 1u : 0u;
+            if (key == "window" && !item.contains("title")) {
+                ++expected;     // An inherited title still has a field.
+            }
             if (key == "ui") {
                 // The Text header replaces the single object row. Each member has its own field.
                 expected += item["text"].size() - 1;
@@ -1311,6 +1314,43 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(panel.apply_setting(editor.context(), "window", "vsync", core::json::init_value(false).to_document()));
         frames(editor, panel, scope, 2);
         CHECK_FALSE(label_holds("INVALID_ARGS"));
+    }
+
+    TEST_CASE("project_settings_panel - clearing Title follows Name through rename, Undo, Redo, and reopen") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        type_into(editor, panel, scope, field_id("window", "title"), "My Title");
+        CHECK(description(editor).window.title == "My Title");
+        const auto empty = core::json::init_value("").to_document();
+        SUBCASE("a change to Title outside the editor wins") {
+            editor_test::write_project(editor.project_directory(), "editor_test", R"("window":{"title":"Outside"})");
+            CHECK_FALSE(panel.apply_setting(editor.context(), "window", "title", empty));
+            const auto saved = engine::project::load(editor.project_directory());
+            CONJURE_REQUIRE_OK(saved);
+            CHECK(saved.value().description().window.title == "Outside");
+            return;
+        }
+        SUBCASE("the previous title survives in history") {
+            REQUIRE(panel.apply_setting(editor.context(), "window", "title", empty));
+            CHECK(description(editor).window.title == description(editor).name);
+            REQUIRE(panel.apply_setting(editor.context(), "", "name", core::json::init_value("Next").to_document()));
+            CHECK(description(editor).window.title == "Next");
+            for (int pass = 0; pass < 2; ++pass) {
+                (void) editor.ok("history.undo");
+                CHECK(description(editor).window.title == "editor_test");
+                (void) editor.ok("history.undo");
+                CHECK(description(editor).window.title == "My Title");
+                (void) editor.ok("history.redo");
+                (void) editor.ok("history.redo");
+                const auto reopened = engine::project::load(editor.project_directory());
+                CONJURE_REQUIRE_OK(reopened);
+                CHECK(reopened.value().description().window.title == "Next");
+                CHECK_FALSE(reopened.value().to_json().root()["window"].contains("title"));
+            }
+        }
     }
 
     TEST_CASE("project_settings_panel - its fields send one edit when committed") {
