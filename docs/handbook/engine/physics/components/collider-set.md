@@ -17,7 +17,7 @@ kind: struct
 ## Syntax
 
 ```cpp
-struct collider_set
+struct CONJURE_API collider_set
 ```
 
 
@@ -38,6 +38,23 @@ struct collider_set
 <tr><td>public</td><td><code class="signature">sphere</code></td><td><code class="signature"><span class="k">const</span> <a href="sphere-collider.html">sphere_collider</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 </tbody>
 </table>
+
+## Functions
+
+### Public
+
+#### `any` {#function-any}
+
+<div class="function-declaration" id="function-any-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> any() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True if at least one collider is present, including one waiting for its asset.</p>
+
+#### `matching` {#function-matching}
+
+<div class="function-declaration" id="function-matching-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="collider-set.html">collider_set</a> matching(
+    <span class="k">bool</span> triggers) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Only the sensors or only the solids on this object.</p>
 
 <!-- doc-content:notes:start -->
 

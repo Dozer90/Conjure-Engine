@@ -12,7 +12,7 @@ kind: csharp-type
 | Namespace | [`Conjure`](index.md) |
 | Assembly | `Conjure.Managed` |
 
-<p>Scene queries, gravity and the layer table through the <code>physics_*</code> entries. <code><a href="https://learn.microsoft.com/dotnet/api/system.notsupportedexception">NotSupportedException</a></code> when the build or the configuration has no physics. Queries return what they hit and never throw for "nothing hit"; a short span truncates and the full count comes back. A query without a mask tests every layer; an explicit mask is used as given, so <code><a href="LayerMask.html#field-none">LayerMask.None</a></code> hits nothing. Each query has an overload with a required <code><a href="QueryFlags.html">QueryFlags</a></code> (right after the hit or result parameter) that can include trigger volumes or exclude static bodies; the overloads without it skip trigger volumes and include static bodies (<code><a href="QueryFlags.html#member-none">QueryFlags.None</a></code>). A <code><a href="QueryFlags.html">QueryFlags</a></code> value outside the defined bits throws <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code>.</p>
+<p>Scene queries, gravity and the layer table through the <code>physics_*</code> entries. <code><a href="https://learn.microsoft.com/dotnet/api/system.notsupportedexception">NotSupportedException</a></code> when the build or the configuration has no physics. Queries return what they hit and never throw for "nothing hit"; a short span truncates and the full count comes back. A query without a mask tests every layer; an explicit mask is used as given, so <code><a href="LayerMask.html#field-none">LayerMask.None</a></code> hits nothing. Each query has an overload with a required <code><a href="QueryFlags.html">QueryFlags</a></code> (right after the hit or result parameter) that can include trigger volumes or exclude static bodies; the overloads without it skip trigger volumes and include static bodies (<code><a href="QueryFlags.html#member-none">QueryFlags.None</a></code>). A <code><a href="QueryFlags.html">QueryFlags</a></code> value outside the defined bits throws <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code>. Pass a body in <code>ignore</code> to skip the whole body. Passing a joined child skips only that child's solid colliders and its own trigger volume. Other parts of the body still count.</p>
 
 ## Syntax
 
@@ -147,6 +147,18 @@ throws `ArgumentException` and the gravity in effect stays, so a script that sca
 
 <p><code><a href="Physics.html#function-overlapbox">OverlapBox</a></code> with <code>flags</code> choosing whether trigger volumes and static bodies count, and an entity left out of the result (<code>ignore</code>, typically the caller's own).</p>
 
+<div class="function-declaration" id="function-overlapbox-3"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">int</span> OverlapBox(
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> center,
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> halfExtents,
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.quaternion">Quaternion</a> rotation,
+    <a href="https://learn.microsoft.com/dotnet/api/system.span-1">Span</a>&lt;<a href="Entity.html">Entity</a>&gt; entities,
+    <a href="https://learn.microsoft.com/dotnet/api/system.span-1">Span</a>&lt;<a href="Entity.html">Entity</a>&gt; parts,
+    <a href="QueryFlags.html">QueryFlags</a> flags,
+    <a href="LayerMask.html">LayerMask</a>? mask = <span class="k">null</span>,
+    <a href="Entity.html">Entity</a> ignore = <span class="k">default</span>)</code></pre></div>
+
+<p>Returns one result per body. The matching entry in parts names the first overlapping collider object, preferring the body itself, then the child with the lowest entity ID. Pass an empty span to omit parts. A nonempty parts span must be at least as long as entities and separate from it.</p>
+
 #### `OverlapSphere` {#function-overlapsphere}
 
 <div class="function-declaration" id="function-overlapsphere-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">int</span> OverlapSphere(
@@ -166,6 +178,17 @@ throws `ArgumentException` and the gravity in effect stays, so a script that sca
     <a href="Entity.html">Entity</a> ignore = <span class="k">default</span>)</code></pre></div>
 
 <p><code><a href="Physics.html#function-overlapsphere">OverlapSphere</a></code> with <code>flags</code> choosing whether trigger volumes and static bodies count, and an entity left out of the result (<code>ignore</code>, typically the caller's own).</p>
+
+<div class="function-declaration" id="function-overlapsphere-3"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">int</span> OverlapSphere(
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> center,
+    <span class="k">float</span> radius,
+    <a href="https://learn.microsoft.com/dotnet/api/system.span-1">Span</a>&lt;<a href="Entity.html">Entity</a>&gt; entities,
+    <a href="https://learn.microsoft.com/dotnet/api/system.span-1">Span</a>&lt;<a href="Entity.html">Entity</a>&gt; parts,
+    <a href="QueryFlags.html">QueryFlags</a> flags,
+    <a href="LayerMask.html">LayerMask</a>? mask = <span class="k">null</span>,
+    <a href="Entity.html">Entity</a> ignore = <span class="k">default</span>)</code></pre></div>
+
+<p>Returns one result per body. The matching entry in parts names the first overlapping collider object, preferring the body itself, then the child with the lowest entity ID. Pass an empty span to omit parts. A nonempty parts span must be at least as long as entities and separate from it.</p>
 
 #### `Raycast` {#function-raycast}
 

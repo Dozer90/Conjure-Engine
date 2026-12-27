@@ -19,6 +19,7 @@ kind: header
 |---|---|
 | [`box_collider`](components/box-collider.md) | Axis-aligned box in entity space. &quot;<code>conjure.physics.<a href="components/box-collider.html">box_collider</a></code>&quot;. |
 | [`capsule_collider`](components/capsule-collider.md) | Capsule along the entity&#x27;s Y axis; total height 2 * (<code>halfHeight</code> + radius). &quot;<code>conjure.physics.<a href="components/capsule-collider.html">capsule_collider</a></code>&quot;. |
+| [`child_collider_plan`](components/child-collider-plan.md) | Placement under the nearest rigid body. Only solid parts join, in the owner&#x27;s rigid frame. The scale already includes the owner&#x27;s. A trigger owner keeps the child&#x27;s own body separate. |
 | [`collider_body_plan`](components/collider-body-plan.md) | What the physics world builds of an entity&#x27;s colliders, as its shape builder decides it: which colliders become part of the body; whether the body waits for a collision mesh to load (then nothing is built); whether it is a trigger (every collider is one); and whether the entity&#x27;s scale applies to it (<code>true</code> for a unit scale; <code>false</code> where a collider cannot carry the scale, so the body is built unscaled). |
 | [`collider_set`](components/collider-set.md) | The colliders of one entity, <code>null</code> for a kind it has none of (an entity holds one of each at most). |
 | [`convex_collider`](components/convex-collider.md) | Convex hull of a collision mesh asset. &quot;<code>conjure.physics.<a href="components/convex-collider.html">convex_collider</a></code>&quot;. |
@@ -101,6 +102,14 @@ enum class rigid_body_flags : u16 {
 
 Per-body switches.
 
+## Forward Declarations
+
+### `world` {#symbol-world}
+
+```cpp
+class world;
+```
+
 ## Macros
 
 ### `CONJURE_COMPONENT` {#symbol-conjure-component}
@@ -136,6 +145,15 @@ CONJURE_REFLECT_STRUCT(conjure::physics::rigid_body, "conjure.physics.rigid_body
 ## Functions
 
 ### Public
+
+#### `plan_child_colliders` {#function-plan-child-colliders}
+
+<div class="function-declaration" id="function-plan-child-colliders-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="components/child-collider-plan.html">child_collider_plan</a> plan_child_colliders(
+    <span class="k">const</span> <a href="../ecs/world/world.html">ecs::world</a> &amp;world,
+    <a href="../ecs/entity/entity.html">ecs::entity</a> entity,
+    <span class="k">const</span> <a href="components/collider-set.html">collider_set</a> &amp;colliders) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Resolve the active path at the current authored transforms for physics and the Scene overlay. A <code>null</code> owner leaves the object&#x27;s existing body rules in effect.</p>
 
 #### `plan_collider_body` {#function-plan-collider-body}
 
@@ -195,7 +213,6 @@ CONJURE_REFLECT_STRUCT(conjure::physics::rigid_body, "conjure.physics.rigid_body
 <a id="dependencies"></a>
 <a id="direct-header-dependencies"></a>
 <a id="extension-points"></a>
-<a id="forward-declarations"></a>
 <a id="internals-and-algorithms"></a>
 <a id="mesh_collider"></a>
 <a id="mesh_collideristrigger"></a>

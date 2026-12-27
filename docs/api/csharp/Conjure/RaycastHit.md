@@ -44,9 +44,10 @@ public readonly struct RaycastHit
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
 <tr id="field-distance"><td><code class="signature"><span class="k">readonly</span> <span class="k">float</span> Distance</code></td><td></td></tr>
-<tr id="field-entity"><td><code class="signature"><span class="k">readonly</span> <a href="Entity.html">Entity</a> Entity</code></td><td></td></tr>
+<tr id="field-entity"><td><code class="signature"><span class="k">readonly</span> <a href="Entity.html">Entity</a> Entity</code></td><td><p>The object that owns the body. For a compound this can be a parent of the object you hit.</p></td></tr>
 <tr id="field-layer"><td><code class="signature"><span class="k">readonly</span> <span class="k">int</span> Layer</code></td><td></td></tr>
 <tr id="field-normal"><td><code class="signature"><span class="k">readonly</span> <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> Normal</code></td><td></td></tr>
+<tr id="field-part"><td><code class="signature"><span class="k">readonly</span> <a href="Entity.html">Entity</a> Part</code></td><td><p>The object whose collider was hit. This is <code><a href="Entity.html">Entity</a></code> itself for the body's own colliders.</p></td></tr>
 <tr id="field-point"><td><code class="signature"><span class="k">readonly</span> <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> Point</code></td><td></td></tr>
 </tbody>
 </table>

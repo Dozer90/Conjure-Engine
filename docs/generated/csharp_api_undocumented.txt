@@ -464,7 +464,6 @@ F:Conjure.MouseButton.Middle
 F:Conjure.MouseButton.Right
 F:Conjure.Prefab.Asset
 F:Conjure.RaycastHit.Distance
-F:Conjure.RaycastHit.Entity
 F:Conjure.RaycastHit.Layer
 F:Conjure.RaycastHit.Normal
 F:Conjure.RaycastHit.Point

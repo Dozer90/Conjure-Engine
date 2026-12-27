@@ -16169,7 +16169,7 @@
         "public static class Physics"
       ],
       "doc": {
-        "summary": "Scene queries, gravity and the layer table through the physics_* entries. NotSupportedException when the build or\nthe configuration has no physics. Queries return what they hit and never throw for \"nothing hit\"; a short span\ntruncates and the full count comes back. A query without a mask tests every layer; an explicit mask is used as\ngiven, so LayerMask.None hits nothing. Each query has an overload with a required QueryFlags (right after the hit or\nresult parameter) that can include trigger volumes or exclude static bodies; the overloads without it skip trigger\nvolumes and include static bodies (QueryFlags.None). A QueryFlags value outside the defined bits throws\nArgumentException."
+        "summary": "Scene queries, gravity and the layer table through the physics_* entries. NotSupportedException when the build or\nthe configuration has no physics. Queries return what they hit and never throw for \"nothing hit\"; a short span\ntruncates and the full count comes back. A query without a mask tests every layer; an explicit mask is used as\ngiven, so LayerMask.None hits nothing. Each query has an overload with a required QueryFlags (right after the hit or\nresult parameter) that can include trigger volumes or exclude static bodies; the overloads without it skip trigger\nvolumes and include static bodies (QueryFlags.None). A QueryFlags value outside the defined bits throws\nArgumentException. Pass a body in 'ignore' to skip the whole body. Passing a joined child skips only\nthat child's solid colliders and its own trigger volume. Other parts of the body still count."
       },
       "members": [
         {
@@ -16694,6 +16694,59 @@
           }
         },
         {
+          "id": "M:Conjure.Physics.OverlapSphere(System.Numerics.Vector3,System.Single,System.Span{Conjure.Entity},System.Span{Conjure.Entity},Conjure.QueryFlags,System.Nullable{Conjure.LayerMask},Conjure.Entity)",
+          "kind": "method",
+          "name": "OverlapSphere",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static int OverlapSphere(\n    ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " center,\n    float radius,\n    ",
+            {
+              "ref": "T:System.Span`1",
+              "text": "Span"
+            },
+            "<",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            "> entities,\n    ",
+            {
+              "ref": "T:System.Span`1",
+              "text": "Span"
+            },
+            "<",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            "> parts,\n    ",
+            {
+              "ref": "T:Conjure.QueryFlags",
+              "text": "QueryFlags"
+            },
+            " flags,\n    ",
+            {
+              "ref": "T:Conjure.LayerMask",
+              "text": "LayerMask"
+            },
+            "? mask = null,\n    ",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            " ignore = default)"
+          ],
+          "doc": {
+            "summary": "Returns one result per body. The matching entry in parts names the first overlapping collider object,\npreferring the body itself, then the child with the lowest entity ID. Pass an empty span to omit parts.\nA nonempty parts span must be at least as long as entities and separate from it."
+          }
+        },
+        {
           "id": "M:Conjure.Physics.OverlapBox(System.Numerics.Vector3,System.Numerics.Vector3,System.Numerics.Quaternion,System.Span{Conjure.Entity},System.Nullable{Conjure.LayerMask})",
           "kind": "method",
           "name": "OverlapBox",
@@ -16787,6 +16840,69 @@
           ],
           "doc": {
             "summary": "OverlapBox with 'flags' choosing whether trigger volumes and static bodies count, and an entity left out\nof the result ('ignore', typically the caller's own)."
+          }
+        },
+        {
+          "id": "M:Conjure.Physics.OverlapBox(System.Numerics.Vector3,System.Numerics.Vector3,System.Numerics.Quaternion,System.Span{Conjure.Entity},System.Span{Conjure.Entity},Conjure.QueryFlags,System.Nullable{Conjure.LayerMask},Conjure.Entity)",
+          "kind": "method",
+          "name": "OverlapBox",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static int OverlapBox(\n    ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " center,\n    ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " halfExtents,\n    ",
+            {
+              "ref": "T:System.Numerics.Quaternion",
+              "text": "Quaternion"
+            },
+            " rotation,\n    ",
+            {
+              "ref": "T:System.Span`1",
+              "text": "Span"
+            },
+            "<",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            "> entities,\n    ",
+            {
+              "ref": "T:System.Span`1",
+              "text": "Span"
+            },
+            "<",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            "> parts,\n    ",
+            {
+              "ref": "T:Conjure.QueryFlags",
+              "text": "QueryFlags"
+            },
+            " flags,\n    ",
+            {
+              "ref": "T:Conjure.LayerMask",
+              "text": "LayerMask"
+            },
+            "? mask = null,\n    ",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            " ignore = default)"
+          ],
+          "doc": {
+            "summary": "Returns one result per body. The matching entry in parts names the first overlapping collider object,\npreferring the body itself, then the child with the lowest entity ID. Pass an empty span to omit parts.\nA nonempty parts span must be at least as long as entities and separate from it."
           }
         },
         {
@@ -17488,7 +17604,10 @@
               "text": "Entity"
             },
             " Entity"
-          ]
+          ],
+          "doc": {
+            "summary": "The object that owns the body. For a compound this can be a parent of the object you hit."
+          }
         },
         {
           "id": "F:Conjure.RaycastHit.Point",
@@ -17535,6 +17654,23 @@
           "declaration": [
             "public readonly int Layer"
           ]
+        },
+        {
+          "id": "F:Conjure.RaycastHit.Part",
+          "kind": "field",
+          "name": "Part",
+          "access": "public",
+          "declaration": [
+            "public readonly ",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            " Part"
+          ],
+          "doc": {
+            "summary": "The object whose collider was hit. This is Entity itself for the body's own colliders."
+          }
         },
         {
           "id": "M:Conjure.RaycastHit.#ctor(Conjure.Entity,System.Numerics.Vector3,System.Numerics.Vector3,System.Single,System.Int32)",
@@ -19169,7 +19305,7 @@
             " collision)"
           ],
           "doc": {
-            "summary": "Runs when this entity's body starts touching a solid body, with the other entity, the contact point, the normal\nand the impulse of the hit. A fixed step with more contacts than the project's max_contact_events_per_step\nreports some of them a step or more late. A late enter has an impulse of 0, or only that of another part of the\nbody that touched in the step that reports it, and a contact that ends before its late enter was reported calls\nneither this nor OnCollisionExit. With several collision steps a fast body can touch, leave and touch again\nwithin one fixed step: a contact that begins twice calls this once, with the impulses of both hits added up, and\none that was touching, left and touches again calls neither this nor OnCollisionExit."
+            "summary": "Runs when this entity's body starts touching a solid body, with the other entity, the contact point, the normal\nand the impulse of the hit. A fixed step with more contacts than the project's max_contact_events_per_step\nreports some of them a step or more late. A late enter has an impulse of 0, or only that of another part of the\nbody that touched in the step that reports it, and a contact that ends before its late enter was reported calls\nneither this nor OnCollisionExit. With several collision steps a fast body can touch, leave and touch again\nwithin one fixed step: a contact that begins twice calls this once, with the impulses of both hits added up, and\none that was touching, left and touches again calls neither this nor OnCollisionExit.\nWhen a child's solid collider joins a parent's body, only scripts on the entity with the Rigidbody receive\nthis for that side of the contact. Move the handler there to keep receiving it."
           }
         },
         {
@@ -19186,7 +19322,7 @@
             " collision)"
           ],
           "doc": {
-            "summary": "Runs when a contact OnCollisionEnter reported ends, with the other entity; the point and normal are zero. It\nalso runs when the pair's bodies fall asleep (and OnCollisionEnter again when one wakes), when the other entity\nis destroyed (check Other.IsAlive before using it), and at the end of a contact whose collider was made a\ntrigger while it touched. Under a short contact budget it can come late, and a pair that touches again before\nits late exit was reported counts as one contact, with no second OnCollisionEnter."
+            "summary": "Runs when a contact OnCollisionEnter reported ends, with the other entity; the point and normal are zero. It\nalso runs when the pair's bodies fall asleep (and OnCollisionEnter again when one wakes), when the other entity\nis destroyed (check Other.IsAlive before using it), and at the end of a contact whose collider was made a\ntrigger while it touched. Under a short contact budget it can come late, and a pair that touches again before\nits late exit was reported counts as one contact, with no second OnCollisionEnter.\nWhen a child's solid collider joins a parent's body, only scripts on the entity with the Rigidbody receive\nthis for that side of the contact. Move the handler there to keep receiving it."
           }
         },
         {
@@ -19203,7 +19339,7 @@
             " collision)"
           ],
           "doc": {
-            "summary": "Runs every fixed step a solid contact persists after OnCollisionEnter, with the contact's current point and\nnormal and an impulse of 0. A pair whose bodies fall asleep reports OnCollisionExit instead (and\nOnCollisionEnter when one wakes); triggers have no stay. The engine converts these contacts only while some\nloaded script overrides this method."
+            "summary": "Runs every fixed step a solid contact persists after OnCollisionEnter, with the contact's current point and\nnormal and an impulse of 0. A pair whose bodies fall asleep reports OnCollisionExit instead (and\nOnCollisionEnter when one wakes); triggers have no stay. The engine converts these contacts only while some\nloaded script overrides this method.\nWhen a child's solid collider joins a parent's body, only scripts on the entity with the Rigidbody receive\nthis for that side of the contact. Move the handler there to keep receiving it."
           }
         },
         {

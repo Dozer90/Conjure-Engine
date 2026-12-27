@@ -268,9 +268,10 @@ class CONJURE_API physics_world
     <span class="k">const</span> <a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a> &amp;halfExtents,
     <span class="k">const</span> <a href="../../core/math/glm-types.html#symbol-quat">math::quat</a> &amp;rotation,
     std::span&lt;<a href="../../ecs/entity/entity.html">ecs::entity</a>&gt; out,
-    <span class="k">const</span> <a href="../queries/query-filter.html">query_filter</a> &amp;filter = {}) <span class="k">const</span>;</code></pre></div>
+    <span class="k">const</span> <a href="../queries/query-filter.html">query_filter</a> &amp;filter = {},
+    std::span&lt;<a href="../../ecs/entity/entity.html">ecs::entity</a>&gt; parts = {}) <span class="k">const</span>;</code></pre></div>
 
-<p>Entities whose bodies overlap the oriented box, one entry per body. Returns the number written, at most <code>out.size()</code>; a result equal to <code>out.size()</code> may be truncated.</p>
+<p>Entities whose bodies overlap the oriented box, one entry per body. Returns the number written, at most <code>out.size()</code>; a result equal to <code>out.size()</code> may be truncated. An optional parallel span receives the first overlapping part for each owner that fits, preferring the owner&#x27;s own collider, then the lowest child entity handle.</p>
 
 #### `overlap_sphere` {#function-overlap-sphere}
 
@@ -278,9 +279,10 @@ class CONJURE_API physics_world
     <span class="k">const</span> <a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a> &amp;center,
     <a href="../../core/types.html#symbol-f32">f32</a> radius,
     std::span&lt;<a href="../../ecs/entity/entity.html">ecs::entity</a>&gt; out,
-    <span class="k">const</span> <a href="../queries/query-filter.html">query_filter</a> &amp;filter = {}) <span class="k">const</span>;</code></pre></div>
+    <span class="k">const</span> <a href="../queries/query-filter.html">query_filter</a> &amp;filter = {},
+    std::span&lt;<a href="../../ecs/entity/entity.html">ecs::entity</a>&gt; parts = {}) <span class="k">const</span>;</code></pre></div>
 
-<p>Entities whose bodies overlap the sphere, one entry per body. Returns the number written, at most <code>out.size()</code>; a result equal to <code>out.size()</code> may be truncated.</p>
+<p>Entities whose bodies overlap the sphere, one entry per body. Returns the number written, at most <code>out.size()</code>; a result equal to <code>out.size()</code> may be truncated. An optional parallel span receives the first overlapping part for each owner that fits, preferring the owner&#x27;s own collider, then the lowest child entity handle.</p>
 
 #### `pull_transforms` {#function-pull-transforms}
 
