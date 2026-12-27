@@ -2436,6 +2436,53 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(editor.context().undo().size() == steps);
     }
 
+    TEST_CASE("asset_browser_panel - focused Enter and Escape take back an active drop") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const testing::temp_directory outside("drop");
+        write_text_files(outside, 6);
+        const auto folder = editor.project_directory() / "assets" / "first";
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        ImGuiIO &io = ImGui::GetIO();
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        frames(scope, panel, editor, 2);
+        const usize steps = editor.context().undo().size();
+        const std::array<std::string, 1> drop = {dropped_path(outside.path() / "first")};
+        panel.import_files(editor.context(), drop);
+        frames(scope, panel, editor, 3);
+        editor.pump();
+        REQUIRE(panel.importing());
+        REQUIRE(std::filesystem::is_directory(folder));
+        const auto &imgui = *ImGui::GetCurrentContext();
+        const auto cancel = CONJURE_REQUIRE_NOT_NULL(record().find("cancel")).id;
+        REQUIRE(imgui.NavId == cancel);
+        const auto press = [&](ImGuiKey key) {
+            io.AddKeyEvent(key, true);
+            draw_frame(scope, panel, editor);
+            io.AddKeyEvent(key, false);
+            draw_frame(scope, panel, editor);
+        };
+        SUBCASE("Enter") {
+            if (!imgui.NavCursorVisible) {
+                press(ImGuiKey_Tab);
+                REQUIRE(imgui.NavId == cancel);
+                REQUIRE(imgui.NavCursorVisible);
+            }
+            press(ImGuiKey_Enter);
+        }
+        SUBCASE("Escape") {
+            press(ImGuiKey_Escape);
+        }
+        CHECK(label_holds("Cancelling: the files are being taken back."));
+        finish_import(editor, panel);
+        frames(scope, panel, editor, 2);
+        CHECK(record().find(asset_browser_panel::PROGRESS_DIALOG_KEY) == nullptr);
+        CHECK_FALSE(std::filesystem::exists(folder));
+        CHECK(editor.context().undo().size() == steps);
+    }
+
     TEST_CASE("asset_browser_panel - a drop with nothing to import says so once, at INFO") {
         editor_test::headless_editor editor = {};
         const testing::temp_directory outside("drop");

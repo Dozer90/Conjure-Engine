@@ -491,6 +491,25 @@ namespace {
             keyboard_navigation_scope &operator=(const keyboard_navigation_scope &) = delete;
     };
 
+    // A pointer can hide the keyboard cursor. Check the initial target before making it visible for Enter.
+    void press_cancel_key(
+      editor_test::headless_editor &editor,
+      editor_workspace &workspace,
+      imgui_frame_scope &scope,
+      const char *dialog,
+      ImGuiKey key
+    ) {
+        const auto &imgui = *ImGui::GetCurrentContext();
+        const ImGuiID cancel = dialog_item(dialog, "cancel");
+        REQUIRE(imgui.NavId == cancel);
+        if (key == ImGuiKey_Enter && !imgui.NavCursorVisible) {
+            press_key(editor, workspace, scope, ImGuiKey_Tab);
+            REQUIRE(imgui.NavId == cancel);
+            REQUIRE(imgui.NavCursorVisible);
+        }
+        press_key(editor, workspace, scope, key);
+    }
+
     /// <summary>
     /// Replaces the text of a dialog's field (by its key, "path") with 'text', and presses Enter in it when 'enter'
     /// (which commits the field and confirms the dialog), drawing the frames that takes. Without Enter the field is
@@ -3513,6 +3532,116 @@ TEST_SUITE("editor/ui/editor_workspace") {
         }
     }
 
+    TEST_CASE("editor_workspace - Enter reaches the focused field in every empty menu form") {
+        const std::array<std::array<const char *, 4>, 7> dialogs = {{
+            {"File", "Open project...", "open_project", "##folder"},
+            {"File", "New project...", "new_project", "##name"},
+            {"Assets", "Import...", "import_asset", "##file"},
+            {"Assets", "Create > Folder...", "new_folder", "##path"},
+            {"Assets", "Create > Material...", "new_material", "##path"},
+            {"Assets", "Create > Audio > Music...", "new_music", "##file"},
+            {"Assets", "Create > Audio > Sound...", "new_sound", "##file"},
+        }};
+        editor_test::headless_editor editor = {};
+        for (const auto &dialog : dialogs) {
+            CAPTURE(dialog[2]);
+            editor_workspace workspace = {};
+            set_up(editor, workspace);
+            imgui_frame_scope scope{};
+            editor_test::ui_kit uiKit;
+            keyboard_navigation_scope keys;
+            draw_frame(editor, workspace, scope);
+            draw_frame(editor, workspace, scope);
+            click_menu(editor, workspace, scope, dialog[0], dialog[1]);
+            REQUIRE(popup_open(editor, workspace, scope, dialog[2]));
+            REQUIRE(ImGui::GetActiveID() == dialog_item(dialog[2], dialog[3]));
+            REQUIRE(workspace.dialog_problem().empty());
+            press_enter(editor, workspace, scope);
+            CHECK(popup_open(editor, workspace, scope, dialog[2]));
+            CHECK_FALSE(workspace.dialog_problem().empty());
+            CHECK_FALSE(editor.application().has_pending_project_open());
+            press_escape(editor, workspace, scope);
+            CHECK_FALSE(popup_open(editor, workspace, scope, dialog[2]));
+        }
+    }
+
+    TEST_CASE("editor_workspace - the scene list consumes its own keys before the Open action") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.new", core::json::object({{"name", "other"}, {"path", "scenes/other.scene.json"}}));
+        (void) editor.ok("scene.save");
+        const auto listed = editor.ok("project.list_scenes");
+        const auto scenes = listed.root()["scenes"];
+        REQUIRE(scenes.size() == 2);
+        const std::string before(editor.context().scene_path());
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        keyboard_navigation_scope keys;
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "File", "Open scene...");
+        REQUIRE(popup_open(editor, workspace, scope, "open_scene"));
+        const auto &imgui = *ImGui::GetCurrentContext();
+        REQUIRE(imgui.NavId == dialog_item("open_scene", "scene"));
+        const auto revision = editor.context().revision();
+        SUBCASE("Enter with the cursor hidden opens the displayed scene") {
+            REQUIRE_FALSE(imgui.NavCursorVisible);
+            press_enter(editor, workspace, scope);
+            CHECK_FALSE(popup_open(editor, workspace, scope, "open_scene"));
+            CHECK(editor.context().scene_path() == scenes[0].as_string());
+        }
+        SUBCASE("the list has keyboard focus") {
+            if (!imgui.NavCursorVisible) {
+                press_key(editor, workspace, scope, ImGuiKey_Tab);
+            }
+            REQUIRE(imgui.NavId == dialog_item("open_scene", "scene"));
+            press_key(editor, workspace, scope, ImGuiKey_Space);
+            draw_frame(editor, workspace, scope);
+            REQUIRE(list_rows().size() == 2);
+            SUBCASE("Escape dismisses only the list") {
+                press_escape(editor, workspace, scope);
+            }
+            SUBCASE("Enter chooses the second row without opening the scene") {
+                press_key(editor, workspace, scope, ImGuiKey_DownArrow);
+                press_enter(editor, workspace, scope);
+                REQUIRE(popup_open(editor, workspace, scope, "open_scene"));
+                const auto id = dialog_item("open_scene", "scene");
+                const auto &field = CONJURE_REQUIRE_NOT_NULL(kit::current()->record().find_id(id));
+                const auto path = scenes[1].as_string();
+                std::string_view leaf = path.substr(path.rfind('/') + 1);
+                leaf.remove_suffix(std::string_view(".scene.json").size());
+                CHECK(kit::current()->record().text_of(field) == leaf);
+            }
+            CHECK(list_rows().empty());
+            REQUIRE(popup_open(editor, workspace, scope, "open_scene"));
+            CHECK(editor.context().scene_path() == before);
+            CHECK(editor.context().revision() == revision);
+            press_escape(editor, workspace, scope);
+            CHECK_FALSE(popup_open(editor, workspace, scope, "open_scene"));
+        }
+    }
+
+    TEST_CASE("editor_workspace - About closes with focused Enter or a fresh Escape") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        keyboard_navigation_scope keys;
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "Help", "About Conjure...");
+        REQUIRE(popup_open(editor, workspace, scope, "about"));
+        draw_frame(editor, workspace, scope);
+        SUBCASE("Enter") {
+            press_cancel_key(editor, workspace, scope, "about", ImGuiKey_Enter);
+        }
+        SUBCASE("Escape") {
+            press_cancel_key(editor, workspace, scope, "about", ImGuiKey_Escape);
+        }
+        CHECK_FALSE(popup_open(editor, workspace, scope, "about"));
+    }
+
     TEST_CASE("editor_workspace - the default layout docks the panels of its regions, and Export and Themes float") {
         editor_test::headless_editor editor = {};
         editor_workspace workspace = {};
@@ -5201,6 +5330,36 @@ TEST_SUITE("editor/ui/editor_workspace") {
     /*===========================================================================*/
     // Switching scenes and projects: the unsaved-changes prompt (F105)
 
+    TEST_CASE("editor_workspace - focused Enter and Escape cancel waiting for imports but keep the imports") {
+        const editor_test::busy_clock busy = {};
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        editor.context().imports().set_clock(&busy);
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        keyboard_navigation_scope keys;
+        draw_frame(editor, workspace, scope);
+        editor_test::put_off_pictures(editor, 8);
+        press_key(editor, workspace, scope, ImGuiKey_F5);
+        editor.pump(1);
+        REQUIRE(popup_open(editor, workspace, scope, "import_wait"));
+        draw_frame(editor, workspace, scope);
+        REQUIRE(editor.context().imports().has_waiting_action());
+        SUBCASE("Enter") {
+            press_cancel_key(editor, workspace, scope, "import_wait", ImGuiKey_Enter);
+        }
+        SUBCASE("Escape") {
+            press_cancel_key(editor, workspace, scope, "import_wait", ImGuiKey_Escape);
+        }
+        CHECK_FALSE(popup_open(editor, workspace, scope, "import_wait"));
+        CHECK_FALSE(editor.context().imports().has_waiting_action());
+        CHECK(editor.context().imports().running());
+        editor.pump(4);
+        CHECK_FALSE(editor.context().imports().running());
+        CHECK(editor.context().play().is_editing());
+    }
+
     TEST_CASE("editor_workspace - Play waits for the imports the start put off, with a count and Cancel") {
         constexpr const char *WAIT_DIALOG = "import_wait";
         const editor_test::busy_clock busy = {};
@@ -6109,6 +6268,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         set_up(editor, workspace);
         imgui_frame_scope scope{};
         editor_test::ui_kit uiKit;
+        keyboard_navigation_scope keys;
         draw_frame(editor, workspace, scope);
         editor.context().set_trust_prompt_enabled(true);
         CONJURE_CHECK_OK(workspace.request_open_project(editor.context(), other.generic_string()));
@@ -6120,12 +6280,13 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(label_contains("It can run any code on your computer."));
         CHECK(find_text(kit::widget_kind::BUTTON, "Trust and Open") != nullptr);
         CHECK(find_text(kit::widget_kind::BUTTON, "Cancel") != nullptr);
-        SUBCASE("Enter never grants trust and Escape dismisses the request") {
-            press_enter(editor, workspace, scope);
+        SUBCASE("Enter never grants trust") {
+            press_cancel_key(editor, workspace, scope, "trust_project", ImGuiKey_Enter);
             CHECK_FALSE(editor.application().has_pending_project_open());
-            if (editor.context().trust_prompt().has_value()) {
-                press_escape(editor, workspace, scope);
-            }
+            CHECK_FALSE(editor.context().trust_prompt().has_value());
+        }
+        SUBCASE("Escape dismisses a fresh request") {
+            press_cancel_key(editor, workspace, scope, "trust_project", ImGuiKey_Escape);
             CHECK_FALSE(editor.context().trust_prompt().has_value());
             CHECK_FALSE(editor.application().has_pending_project_open());
         }
@@ -6854,11 +7015,21 @@ TEST_SUITE("editor/ui/editor_workspace") {
         // New material: a text typed, then Escape puts the field's text back and keeps the dialog; a second closes it.
         click_menu(editor, workspace, scope, "Assets", "Create > Material...");
         REQUIRE(popup_open(editor, workspace, scope, "new_material"));
+        const auto path = dialog_item("new_material", "##path");
+        const auto field = [&]() {
+            const auto &record = kit::current()->record();
+            return std::string(record.text_of(CONJURE_REQUIRE_NOT_NULL(record.find_id(path))));
+        };
+        const auto before = field();
         io.AddInputCharactersUTF8("abandoned");
         draw_frame(editor, workspace, scope);
+        const auto *state = ImGui::GetInputTextState(path);
+        REQUIRE(state != nullptr);
+        CHECK(std::string_view(state->TextA.Data, static_cast<usize>(state->TextLen)) == "abandoned");
         press_escape(editor, workspace, scope);
         CHECK(popup_open(editor, workspace, scope, "new_material"));
         CHECK(ImGui::GetActiveID() == 0);
+        CHECK(field() == before);
         press_escape(editor, workspace, scope);
         CHECK_FALSE(popup_open(editor, workspace, scope, "new_material"));
         CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "abandoned"));
@@ -8241,6 +8412,40 @@ TEST_SUITE("editor/ui/editor_workspace") {
             editor.pump(1);
             CHECK_FALSE(editor.context().play().is_editing());
         }
+        editor.context().scripts()->set_clock(nullptr);
+    }
+
+    TEST_CASE("editor_workspace - focused Enter and Escape both cancel waiting for scripts [scripting]") {
+        editor_test::headless_editor_options options = {};
+        options.compileScripts = true;
+        options.beforeStart = [](const std::filesystem::path &project) {
+            editor_test::write_file_with_folders(project / "assets" / "scripts" / "Mover.cs", "// a script\n");
+        };
+        core::manual_clock clock = {};
+        editor_test::headless_editor editor(options);
+        editor.context().scripts()->set_clock(&clock);
+        const testing::temp_directory tools("editor_workspace_script_keys");
+        editor_test::use_fake_dotnet(editor, tools, "when build exit 1\necho 10.0.100\n");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        keyboard_navigation_scope keys;
+        draw_frame(editor, workspace, scope);
+        support::start_play(editor.context());
+        clock.advance(0.5);
+        REQUIRE(popup_open(editor, workspace, scope, "script_wait"));
+        draw_frame(editor, workspace, scope);
+        REQUIRE(editor.context().scripts()->has_waiting_play());
+        SUBCASE("Enter") {
+            press_cancel_key(editor, workspace, scope, "script_wait", ImGuiKey_Enter);
+        }
+        SUBCASE("Escape") {
+            press_cancel_key(editor, workspace, scope, "script_wait", ImGuiKey_Escape);
+        }
+        CHECK_FALSE(popup_open(editor, workspace, scope, "script_wait"));
+        CHECK_FALSE(editor.context().scripts()->has_waiting_play());
+        CHECK(editor.context().play().is_editing());
         editor.context().scripts()->set_clock(nullptr);
     }
 
