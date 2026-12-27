@@ -1296,7 +1296,7 @@ namespace conjure::editor::support {
                 // Compare the whole list with the copy opened by this editor before replacing it.
                 if (patch["audio"].contains("groups")) {
                     if (project.description().sourceGroups != onDisk.value().description().sourceGroups) {
-                        return project_write_refused("Sound Groups");
+                        return project_write_refused(project, "Sound Groups");
                     }
                     (void)opened.set_pointer("/audio/groups", reading.root()["audio"]["groups"]);
                 }
