@@ -868,6 +868,57 @@ TEST_SUITE("editor/commands_component") {
         CHECK(editor.scene().local_transform_of(entity)->rotation.w == -1.0f);
     }
 
+    TEST_CASE("component.expect - use field precision, absolute tolerance, and the same paths as get") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Player");
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", guid}, {"path", "transform.position.x"}, {"value", 0.1},
+        }));
+        const auto before = editor_test::capture_snapshot(editor);
+        auto args = core::json::object({
+          {"entity", guid}, {"path", "transform.position.x"}, {"expected", static_cast<f64>(0.1f)},
+        });
+        CHECK(editor.ok("component.expect", args).root()["value"].as_f32() == 0.1f);
+        args.set("expected", 0.100001);
+        const auto failed = editor.send("component.expect", args);
+        REQUIRE_FALSE(failed.ok);
+        CHECK(failed.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(failed.errorDetails.root()["actual"].as_f32() == 0.1f);
+        CHECK(failed.errorDetails.root()["expected"].as_f64() == 0.100001);
+        args.set("tolerance", 0.000002);
+        (void) editor.ok("component.expect", args);
+        args.set("tolerance", -1);
+        CHECK(editor.fail("component.expect", args) == protocol_error_code::INVALID_ARGS);
+        args.set("tolerance", 0);
+        args.set("path", "transform.position");
+        args.set("expected", core::json::array({static_cast<f64>(0.1f), 0, 0}));
+        (void) editor.ok("component.expect", args);
+        args.set("expected", core::json::array({0.1, 0, 0.125}));
+        args.set("tolerance", 0.125);
+        (void) editor.ok("component.expect", args);
+        args.set("tolerance", 0.124);
+        CHECK(editor.fail("component.expect", args) == protocol_error_code::INVALID_ARGS);
+        args.set("expected", core::json::array({0.1, 0}));
+        CHECK(editor.fail("component.expect", args) == protocol_error_code::INVALID_ARGS);
+        args.set("path", "transform.position.x");
+        args.set("expected", "0.1");
+        CHECK(editor.fail("component.expect", args) == protocol_error_code::INVALID_ARGS);
+        args.set("expected", 1.0e80);
+        CHECK(editor.fail("component.expect", args) == protocol_error_code::INVALID_ARGS);
+        args.set("path", "transform");
+        auto transform = core::json::document::from_value(editor.ok(
+          "component.get", core::json::object({{"entity", guid}, {"path", "transform"}})
+        ).root()["value"]);
+        REQUIRE(transform.set_pointer("/position/0", static_cast<f64>(0.1f)));
+        args.set("expected", transform);
+        args.set("tolerance", 0);
+        (void) editor.ok("component.expect", args);
+        args.set("path", "transform.bad");
+        CHECK(editor.fail("component.expect", args) == protocol_error_code::PATH_NOT_FOUND);
+        const auto after = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(before == after, editor_test::describe_difference(before, after));
+    }
+
     TEST_CASE("component.add / remove / set - each is undoable and restores the serialised scene") {
         editor_test::headless_editor editor = {};
         const std::string guid = editor.create_entity("Target");

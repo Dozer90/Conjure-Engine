@@ -404,7 +404,8 @@ TEST_SUITE("editor/command_catalogue") {
         // Pinned on purpose: flagging one more command read_only opens it to every inspect-only client, and
         // that is a decision to take here, in the open (docs/design/04_editor.md D25).
         const std::set<std::string> expected = {
-            "asset.importers", "asset.info", "asset.list", "component.get", "component.list", "console.read",
+            "asset.importers", "asset.info", "asset.list", "component.expect", "component.get", "component.list",
+            "console.read",
             "editor.schema",
             "editor.state", "editor.wait_frames", "entity.bounds", "entity.find", "entity.get", "history.list",
             "module.list", "physics.overlap_sphere", "physics.raycast", "play.state", "profiler.frame_stats",
@@ -469,7 +470,7 @@ TEST_SUITE("editor/command_catalogue") {
             CHECK(response.errorMessage.find(descriptor->name) != std::string::npos);
             ++refused;
         }
-        CHECK(allowed == 39);
+        CHECK(allowed == 40);
         CHECK(refused == editor.context().registry().size() - allowed);
 
         // Nothing happened: editor.quit, play.start, scene.close, entity.destroy_many and the rest never ran.

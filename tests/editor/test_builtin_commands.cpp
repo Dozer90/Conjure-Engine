@@ -69,7 +69,7 @@ namespace {
         "entity.duplicate", "entity.rename", "entity.set_parent", "entity.set_enabled", "entity.set_transform",
         "entity.get", "entity.find", "entity.bounds",
         "component.add", "component.remove", "component.set", "component.set_many", "component.set_enabled",
-        "component.get", "component.list",
+        "component.get", "component.expect", "component.list",
         "asset.import", "asset.importers", "asset.list", "asset.info", "asset.create_folder", "asset.delete",
         "asset.delete_folder", "asset.reimport",
         "asset.create_material", "asset.set", "asset.restore", "asset.unload_unused",

@@ -1177,6 +1177,24 @@ TEST_SUITE("editor/editor_context") {
         CHECK(state.root()["project"].is_null());
     }
 
+    TEST_CASE("editor.exec_file - an unmet component.expect fails the run before the next command") {
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Player");
+        {
+            std::ofstream file(editor.project_directory() / "check.json");
+            REQUIRE(file.is_open());
+            file << R"([{"cmd":"component.expect","args":{"entity":"Player","path":"transform.scale.x","expected":1}},)"
+                 << R"({"cmd":"component.expect","args":{"entity":"Player","path":"transform.scale.x","expected":2}},)"
+                 << R"({"cmd":"entity.create","args":{"name":"Never"}}])";
+        }
+        const auto summary = editor.ok("editor.exec_file", core::json::object({{"path", "check.json"}}));
+        CHECK(summary.root()["succeeded"].as_u64() == 1);
+        CHECK(summary.root()["failed"].as_u64() == 1);
+        CHECK(summary.root()["firstFailedIndex"].as_i64() == 1);
+        CHECK(summary.root()["exitCode"].as_i64() == 1);
+        CHECK(editor.scene().find_path("Never").is_null());
+    }
+
     TEST_CASE("regression - code sweep F187 editor.exec_file reads a relative path against the project root") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path root = editor.context().project()->root_directory();

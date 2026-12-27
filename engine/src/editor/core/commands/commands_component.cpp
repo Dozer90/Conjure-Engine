@@ -5,6 +5,8 @@
 #include "conjure/editor/reflection_path.h"
 
 #include "conjure/core/json/writer.h"
+#include "conjure/core/reflect/field_info.h"
+#include "conjure/core/reflect/type_info.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
 #include "conjure/ecs/serialization.h"
@@ -17,7 +19,10 @@
 #endif
 
 #include <algorithm>
+#include <cmath>
 #include <format>
+#include <limits>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -880,7 +885,116 @@ namespace conjure::editor::support {
         }
 #endif
 
-        core::result<command_outcome> component_get(command_invocation &invocation) {
+        // Keep adjacent 64-bit integers distinct even above 2^53. Subtract the high and low words
+        // separately so a small difference is exact, including across a word boundary.
+        struct number_parts {
+            f64 high = 0.0;
+            f64 low = 0.0;
+        };
+
+        number_parts split_number(const core::json::value &number) {
+            constexpr f64 WORD = 4294967296.0;
+            if (!number.is_integer()) {
+                const f64 value = number.as_f64();
+                const f64 high = std::trunc(value / WORD) * WORD;
+                return {high, value - high};
+            }
+            const i64 signedValue = number.as_i64();
+            const bool negative = signedValue < 0;
+            const u64 magnitude = negative ? static_cast<u64>(-(signedValue + 1)) + 1 : number.as_u64();
+            const f64 sign = negative ? -1.0 : 1.0;
+            return {sign * static_cast<f64>(magnitude >> 32) * WORD, sign * static_cast<f64>(magnitude & 0xffffffffu)};
+        }
+
+        using core::reflect::field_kind;
+
+        bool single_precision(field_kind kind) {
+            return kind == field_kind::F32 || kind == field_kind::VEC2 || kind == field_kind::VEC3 ||
+              kind == field_kind::VEC4 || kind == field_kind::QUAT || kind == field_kind::MAT4 ||
+              kind == field_kind::TRANSFORM;
+        }
+
+        // The command reads the same JSON as component.get. Follow reflected types inside a whole
+        // component too. Use a work list for deeply nested JSON from custom serializers.
+        bool matches_expected(
+          const core::json::value &result,
+          const field_ref &field,
+          const core::json::value &expected,
+          f64 tolerance
+        ) {
+            struct comparison {
+                core::json::value actual = {};
+                core::json::value wanted = {};
+                field_kind kind = field_kind::COUNT;
+                const core::reflect::type_info *type = nullptr;
+                field_kind element = field_kind::COUNT;
+            };
+
+            const auto *type = field.field != nullptr ? field.field->structType : field.type;
+            const field_kind element = field.field != nullptr ? field.field->elementKind : field_kind::COUNT;
+            comparison root = {result["value"], expected, field.kind, type, element};
+            const auto script = result["scriptKind"].as_string();
+            if (!script.empty()) {
+                const auto kind = script == "LIST" ? result["elementKind"].as_string() : script;
+                if (kind == "FLOAT" || kind == "COLOR" ||
+                    single_precision(core::reflect::parse_field_kind(kind).value_or(field_kind::COUNT))) {
+                    root.kind = field_kind::F32;
+                }
+            }
+            std::vector<comparison> pending = {root};
+            while (!pending.empty()) {
+                const auto [actual, wanted, kind, objectType, itemKind] = pending.back();
+                pending.pop_back();
+                if (actual.is_number() && wanted.is_number()) {
+                    if (single_precision(kind)) {
+                        constexpr f32 INVALID = std::numeric_limits<f32>::quiet_NaN();
+                        const f64 a = static_cast<f64>(actual.as_f32(INVALID));
+                        const f64 b = static_cast<f64>(wanted.as_f32(INVALID));
+                        if (!std::isfinite(a) || !std::isfinite(b) || std::abs(a - b) > tolerance) {
+                            return false;
+                        }
+                    } else {
+                        const number_parts a = split_number(actual);
+                        const number_parts b = split_number(wanted);
+                        if (std::abs((a.high - b.high) + (a.low - b.low)) > tolerance) {
+                            return false;
+                        }
+                    }
+                } else if (actual.is_array() && wanted.is_array() && actual.size() == wanted.size()) {
+                    const field_kind child = kind == field_kind::ARRAY ? itemKind : kind;
+                    auto item = wanted.begin();
+                    for (const auto value : actual) {
+                        pending.push_back({value, *item, child, objectType});
+                        ++item;
+                    }
+                } else if (actual.is_object() && wanted.is_object() && actual.size() == wanted.size()) {
+                    // Match duplicate keys in occurrence order, as core::json::value equality does.
+                    std::multimap<std::string_view, core::json::value> members = {};
+                    for (const auto member : wanted.members()) {
+                        members.emplace(member.key, member.item);
+                    }
+                    for (const auto member : actual.members()) {
+                        const auto match = members.lower_bound(member.key);
+                        if (match == members.end() || match->first != member.key) {
+                            return false;
+                        }
+                        const auto *info = objectType != nullptr ? objectType->find_field(member.key) : nullptr;
+                        if (info != nullptr) {
+                            pending.push_back({member.item, match->second, info->kind, info->structType,
+                              info->elementKind});
+                        } else {
+                            pending.push_back({member.item, match->second, kind});
+                        }
+                        members.erase(match);
+                    }
+                } else if (actual != wanted) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        core::result<command_outcome> read_property(command_invocation &invocation, bool compare) {
             scene::scene &scene = invocation.context.scene();
             CONJURE_TRY_ASSIGN(const ecs::entity entity, resolve_entity(invocation, invocation.args["entity"]));
             CONJURE_TRY_ASSIGN(const std::string_view pathText, require_string(invocation.args, "path"));
@@ -903,6 +1017,16 @@ namespace conjure::editor::support {
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
             describe_script_field(invocation.context, resolved, current.root(), outcome.result);
 #endif
+            if (compare) {
+                const auto expected = invocation.args["expected"];
+                const f64 tolerance = invocation.args["tolerance"].as_f64();
+                if (!matches_expected(outcome.result.root(), resolved.reference, expected, tolerance)) {
+                    invocation.errorDetails.set("actual", value);
+                    invocation.errorDetails.set("expected", expected);
+                    invocation.errorDetails.set("tolerance", tolerance);
+                    return invalid_args(std::format("args.expected: '{}' does not match the expected value", pathText));
+                }
+            }
             return outcome;
         }
 
@@ -1084,7 +1208,24 @@ namespace conjure::editor::support {
             R"("enabled":{"type":"boolean"},"kind":{"type":"string"},"scriptKind":{"type":"string"},)"
             R"("elementKind":{"type":"string"}}})",
             command_flags::REQUIRES_SCENE | command_flags::READ_ONLY,
-            &component_get
+            [](command_invocation &invocation) { return read_property(invocation, false); }
+          )
+        );
+        add_command(
+          registry,
+          make_command(
+            "component.expect",
+            "Reads like component.get. Fails with INVALID_ARGS and details.actual and details.expected on a mismatch. "
+            "Numbers compare at the field's precision with an optional absolute tolerance (default 0).",
+            std::format(
+              R"({{"type":"object","properties":{{"entity":{},"path":{{"type":"string"}},"expected":{{}},)"
+              R"("tolerance":{{"type":"number","minimum":0}}}},"required":["entity","path","expected"]}})",
+              entityRef
+            ),
+            R"({"type":"object","properties":{"value":{},"type":{"type":"string"},"path":{"type":"string"},)"
+            R"("kind":{"type":"string"},"scriptKind":{"type":"string"},"elementKind":{"type":"string"}}})",
+            command_flags::REQUIRES_SCENE | command_flags::READ_ONLY,
+            [](command_invocation &invocation) { return read_property(invocation, true); }
           )
         );
         add_command(

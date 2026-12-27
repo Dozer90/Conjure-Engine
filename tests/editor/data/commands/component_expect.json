@@ -1,0 +1,24 @@
+{
+  "setup": [
+    {
+      "cmd": "entity.create",
+      "args": {
+        "name": "Target"
+      }
+    }
+  ],
+  "request": {
+    "cmd": "component.expect",
+    "args": {
+      "entity": "Target",
+      "path": "transform.scale",
+      "expected": [1, 1, 1]
+    }
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "kind": "VEC3"
+    }
+  }
+}

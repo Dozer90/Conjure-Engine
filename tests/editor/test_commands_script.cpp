@@ -1187,6 +1187,41 @@ TEST_SUITE("editor/commands_script") {
     }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("component.expect - script floats round once and integer comparisons retain the low bits") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Mover");
+        auto type = follower_class();
+        scripting::script_field_info speed = {};
+        speed.name = "Speed";
+        speed.hash = scripting::script_name_hash(speed.name);
+        speed.kind = scripting::script_field_kind::FLOAT;
+        speed.defaultValue = core::json::document::parse("0.0").value();
+        type.fields.push_back(std::move(speed));
+        set_known_script_classes(editor, {type});
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", guid}, {"className", "Game.Follower"}, {"fields", core::json::object({{"Speed", 0.1f}})}
+        }));
+        (void) editor.ok("component.expect", core::json::object({
+          {"entity", guid}, {"path", "script.scripts[0].fields.Speed"}, {"expected", static_cast<f64>(0.1f)},
+        }));
+        constexpr u64 LARGE = 9007199254740993ull;
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", guid}, {"className", "Game.Unknown"},
+          {"fields", core::json::object({{"Large", LARGE}, {"Precise", 0.1}})},
+        }));
+        auto args = core::json::object({
+          {"entity", guid}, {"path", "script.scripts[1].fields.Precise"}, {"expected", static_cast<f64>(0.1f)},
+        });
+        CHECK(editor.fail("component.expect", args) == protocol_error_code::INVALID_ARGS);
+        args.set("path", "script.scripts[1].fields.Large");
+        args.set("expected", LARGE - 1);
+        CHECK(editor.fail("component.expect", args) == protocol_error_code::INVALID_ARGS);
+        args.set("tolerance", 0.5);
+        CHECK(editor.fail("component.expect", args) == protocol_error_code::INVALID_ARGS);
+        args.set("tolerance", 1);
+        (void) editor.ok("component.expect", args);
+    }
+
     TEST_CASE("component.get - known script field types agree with script.list without changing reflection kinds") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("script.create", core::json::object({{"name", "Follower"}}));
