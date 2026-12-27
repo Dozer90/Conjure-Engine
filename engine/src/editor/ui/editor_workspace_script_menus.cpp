@@ -346,7 +346,7 @@ namespace conjure::editor::ui {
         if constexpr (SCRIPTING_BUILT) {
             // script.attach is a scene edit allowed while playing (the play-edit log keeps it); it needs a runtime.
             const bool canAttach = hasPrimary && context.can_run_scripts();
-            if (kit::menu_item("Attach script...", {.label = "Attach script...", .enabled = canAttach})) {
+            if (kit::menu_item("Attach script...", {.label = "Attach Script...", .enabled = canAttach})) {
                 open_dialog(context, dialog_kind::ATTACH_SCRIPT);
             }
         }
@@ -355,7 +355,7 @@ namespace conjure::editor::ui {
         const bool waiting = mPrefabRequest != nullptr && mPrefabRequest->waiting();
         const bool canCreatePrefab = hasPrimary && context.play().is_editing() && context.asset_database() != nullptr &&
           context.assets() != nullptr && !waiting;
-        if (kit::menu_item("Create prefab...", {.label = "Create prefab...", .enabled = canCreatePrefab})) {
+        if (kit::menu_item("Create prefab...", {.label = "Create Prefab...", .enabled = canCreatePrefab})) {
             open_dialog(context, dialog_kind::CREATE_PREFAB);
         }
     }

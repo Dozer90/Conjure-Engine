@@ -145,6 +145,8 @@ namespace conjure::ecs {
         std::vector<std::byte> defaultValue = {};      // default bytes of trivial types; empty = zero-fill
         component_id offTag = {};                      // the tag that switches this type off; INVALID without one
         component_id switches = {};                    // on such a tag: the type it switches off
+        core::string_id menuGroup = {};               // Add Component group, retained across a type reload
+        core::string_id menuTitle = {};               // optional shorter title within that group
 
         /// <summary>
         /// True when the type has the TAG flag (no storage).

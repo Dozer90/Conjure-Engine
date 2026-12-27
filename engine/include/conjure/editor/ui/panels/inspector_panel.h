@@ -47,7 +47,7 @@
 //   context menu (Remove, Copy as JSON) on its header. Asset references show the asset's name outside Advanced and
 //   their guid in it. The entity's own components (name, guid, parent, disabled, layer, prefab markers) are never
 //   drawn here: the entity block and the Entity section show them.
-// - Add component: a dashed button opening a kit popup menu of the types the entity has not, filtered as you type.
+// - Add Component groups the types the entity lacks by registration and lists matches as you type.
 //
 // While playing or paused (D16, 3.13) it also offers play-mode persist through the kit's row marks: the entity pin, a
 // pin on each component's header beside a "changed in play" dot, and on each field's row a leading status column (the
@@ -139,6 +139,7 @@ namespace conjure::editor::ui {
             const property_drawer_registry *mDrawers = nullptr;
             kit::property_reveal mReveal = {};
             std::string mAddComponentFilter = "";
+            std::vector<std::string> mOpenComponentGroups = {};
             kit::rect mMenuAnchor = {};                         // where the open section menu was asked for
             core::uuid mNameEditEntity = {};                    // the entity the open name edit began on
             std::vector<component_marker> mMarkers = {};        // valid for the key below

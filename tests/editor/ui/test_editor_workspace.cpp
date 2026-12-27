@@ -1576,7 +1576,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         editor_test::ui_kit uiKit;
         draw_frame(editor, workspace, scope);
         draw_frame(editor, workspace, scope);
-        // A saved scene: the project, "/" and the scene's file name, no dot.
+        // A saved scene has no dot either.
         checkBar();
         CHECK(dot() == nullptr);
         // An edit marks the scene dirty: the dot appears, 7 x 7 in the play tone, GAP_ROW (6) after the name and
@@ -4350,7 +4350,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         const ImGuiWindow *edit = open_menu(editor, workspace, scope, "Edit");
         CHECK(editor_test::count_text_vertices(edit, hint) == glyph_vertices("Ctrl+Z"));
         const usize redo = glyph_vertices("Redo") + glyph_vertices("Ctrl+Y");
-        const usize deleteSelection = glyph_vertices("Delete selection") + glyph_vertices("Del");
+        const usize deleteSelection = glyph_vertices("Delete Selection") + glyph_vertices("Del");
         CHECK(editor_test::count_text_vertices(edit, disabled) == redo + deleteSelection);
         press_escape(editor, workspace, scope);
         // The Help menu's AI protocol line is a disabled item too.
@@ -4459,10 +4459,39 @@ TEST_SUITE("editor/ui/editor_workspace") {
             (void) editor.ok("play.stop");
         }
     }
+    TEST_CASE("editor_workspace - Entity separates creation from actions and marks destructive actions in red") {
+        editor_test::headless_editor editor = {};
+        select_only(editor, editor.create_entity("Selected"));
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        const kit::frame_record &record = uiKit.kit().record();
+        (void) open_menu(editor, workspace, scope, "Entity");
+        bool afterSound = false;
+        usize breaks = 0;
+        for (const auto &row : record.items()) {
+            if (record.key_of(row) == "Sound") {
+                afterSound = true;
+            } else if (afterSound && row.kind == kit::widget_kind::SEPARATOR) {
+                ++breaks;
+            } else if (record.key_of(row) == "Duplicate") {
+                REQUIRE(afterSound);
+                break;
+            }
+        }
+        CHECK(breaks == 1);
+        const auto alert = kit::colours_of(kit::tone::ERR).text;
+        CHECK(CONJURE_REQUIRE_NOT_NULL(record.find("Delete")).text == alert);
+        close_menus(editor, workspace, scope);
+        (void) open_menu(editor, workspace, scope, "Edit");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(record.find("Delete selection")).text == alert);
+        close_menus(editor, workspace, scope);
+    }
 
-    TEST_CASE("editor_workspace - every menu title, menu item and dialog title reads in sentence case") {
-        // 3.16.12, one rule for every label the kit draws, following the mockup ("Project settings", "AI session",
-        // "Reset layout"): before, the File, Edit, Assets and Entity menus and the dialogs were in Title Case.
+    TEST_CASE("editor_workspace - Edit and Entity use Title Case actions and other menu labels keep sentence case") {
         editor_test::headless_editor editor = {};
         // Create prefab and Attach script open on the primary selection.
         select_only(editor, editor.create_entity("Chosen"));
@@ -4491,7 +4520,22 @@ TEST_SUITE("editor/ui/editor_workspace") {
                 }
                 const std::string_view text = record.text_of(item);
                 CAPTURE(text);
-                CHECK(sentence_case(text));
+                const std::string_view key = record.key_of(item);
+                if (key == "Create entity") {
+                    CHECK(text == "Create Entity");
+                } else if (key == "Delete selection") {
+                    CHECK(text == "Delete Selection Del");
+                } else if (key == "Create empty") {
+                    CHECK(text == "Create Empty");
+                } else if (key == "Create child") {
+                    CHECK(text == "Create Child");
+                } else if (key == "Attach script...") {
+                    CHECK(text == "Attach Script...");
+                } else if (key == "Create prefab...") {
+                    CHECK(text == "Create Prefab...");
+                } else {
+                    CHECK(sentence_case(text));
+                }
                 ++checked;
             }
         };

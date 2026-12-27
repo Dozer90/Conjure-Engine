@@ -21,6 +21,7 @@
 #include <format>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -369,11 +370,19 @@ component_registry::~component_registry() {
 // Public methods
 
 core::result<component_id> component_registry::register_described(const component_type_desc &desc) {
+    return register_described(desc, "Plugin");
+}
+
+core::result<component_id> component_registry::register_described(
+  const component_type_desc &desc,
+  std::string_view menuGroup
+) {
     if (desc.name == nullptr) {
         return core::error(core::error_code::INVALID_ARGUMENT, "component_type_desc has no name");
     }
     component_info info = {};
     info.name = core::string_id(std::string_view(desc.name));
+    info.menuGroup = core::string_id::intern(menuGroup.empty() ? "Plugin" : menuGroup);
     info.size = desc.size;
     info.alignment = desc.alignment;
     info.flags = desc.flags;
@@ -425,6 +434,7 @@ core::result<component_id> component_registry::register_dynamic(const dynamic_co
     info.size = desc.size;
     info.alignment = desc.alignment;
     info.flags = dynamic_flags(desc);
+    info.menuGroup = core::string_id::intern("Script");
     info.reflection = type.get();
     info.defaultValue.assign(desc.defaultValue.begin(), desc.defaultValue.end());
     const core::result<component_id> registered = register_info(std::move(info));
@@ -462,6 +472,7 @@ core::result<void> component_registry::redefine_dynamic(component_id id, const d
     component_info replacement = {};
     replacement.id = id;
     replacement.name = info(id).name;
+    replacement.menuGroup = info(id).menuGroup;
     replacement.size = desc.size;
     replacement.alignment = desc.alignment;
     replacement.flags = dynamic_flags(desc);
@@ -540,6 +551,8 @@ core::result<void> component_registry::rebind_ops(component_id id, const compone
     component_info replacement = {};
     replacement.id = id;
     replacement.name = current.name;
+    replacement.menuGroup = current.menuGroup;
+    replacement.menuTitle = current.menuTitle;
     replacement.size = desc.size;
     replacement.alignment = desc.alignment;
     replacement.flags = desc.flags;

@@ -2515,6 +2515,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(has_recorded("rename"));
         CHECK(has_recorded("focus"));
         CHECK(has_recorded("delete"));
+        CHECK(recorded("delete").text == kit::colours_of(kit::tone::ERR).text);
         CHECK_FALSE(has_recorded("enabled"));
         REQUIRE(has_recorded("duplicate"));
         CHECK(panel.pick_count() == 2);

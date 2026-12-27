@@ -50,10 +50,10 @@
 //
 // The menu bar, its menus and the dialogs are the widget kit's (docs/design/04b_editor_widget_kit.md 3.16.5, 3.16.11):
 // kit::menu_bar, kit::menu, kit::menu_item and kit::modal_dialog draw them, so ImGui draws nothing of its own here. A
-// menu's or an item's key is its label, so ids are the ones ImGui's BeginMenu and MenuItem gave the same labels
-// (automation and tests activate them by id); a kit item that is disabled never presses, not even by id. Labels and
-// titles are in sentence case ("Save scene as...", "Unsaved changes"), and a menu whose items are all disabled shows
-// its title disabled (3.16.12). The global shortcuts are kit::shortcut's, on ImGui's global route. The file includes
+// menu or item keeps its original key when its label changes, preserving the old BeginMenu and MenuItem ids
+// for automation. A disabled item never presses, even by id. Edit and Entity use Title Case on the revised actions.
+// A menu whose items are all disabled shows its title disabled (3.16.12). The global shortcuts are kit::shortcut's,
+// on ImGui's global route. The file includes
 // no ImGui (the kit-only rule, 3.16.7). The Assets menu's script items, the Entity menu's Attach script and Create
 // prefab, their dialogs and the answers they wait for are editor_workspace_script_menus.cpp's.
 
@@ -1086,10 +1086,14 @@ namespace conjure::editor::ui {
             fire_menu_item(context, REDO_ITEM);
         }
         kit::menu_separator();
-        if (item("Create entity", {}, hasScene) && entity_menu::create(context)) {
+        if (kit::menu_item("Create entity", {.label = "Create Entity", .enabled = hasScene}) &&
+            entity_menu::create(context)) {
             reveal_created(context);
         }
-        if (item("Delete selection", "Del", canDelete)) {
+        const kit::menu_item_props remove = {
+          .label = "Delete Selection", .shortcut = "Del", .emphasis = kit::tone::ERR, .enabled = canDelete,
+        };
+        if (kit::menu_item("Delete selection", remove)) {
             destroy_selection(context);
         }
         kit::menu_separator();
@@ -1182,19 +1186,26 @@ namespace conjure::editor::ui {
             return;
         }
         const core::uuid primary = context.selection().primary();
-        if (item("Create empty", {}, hasScene) && entity_menu::create(context)) {
+        if (kit::menu_item("Create empty", {.label = "Create Empty", .enabled = hasScene}) &&
+            entity_menu::create(context)) {
             reveal_created(context);
         }
-        if (item("Create child", {}, hasScene && !primary.is_null()) && entity_menu::create(context, primary)) {
+        const bool canCreateChild = hasScene && !primary.is_null();
+        if (kit::menu_item("Create child", {.label = "Create Child", .enabled = canCreateChild}) &&
+            entity_menu::create(context, primary)) {
             reveal_created(context);
         }
         if (hasScene && entity_menu::draw_kinds(context)) {
             reveal_created(context);
         }
+        kit::menu_separator();
         if (item("Duplicate", "Ctrl+D", selected) && entity_menu::duplicate(context)) {
             reveal_created(context);
         }
-        if (item("Delete", "Del", selected)) {
+        const kit::menu_item_props remove = {
+          .label = "Delete", .shortcut = "Del", .emphasis = kit::tone::ERR, .enabled = selected,
+        };
+        if (kit::menu_item("Delete", remove)) {
             destroy_selection(context);
         }
         kit::menu_separator();

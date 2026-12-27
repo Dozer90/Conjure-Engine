@@ -350,6 +350,9 @@ namespace conjure::editor::kit {
         tone emphasis = tone::NONE;             // ERR (or WARNING): a row in the error tone, a destructive action
         bool checked = false;                   // a check.tick in the mark column
         bool enabled = true;                    // false: drawn disabled, never pressed (inside a disabled_scope too)
+        std::optional<bool> expanded = {};       // group heading with a leading chevron, toggled in place
+        bool nested = false;                    // indent a child under an expanded heading
+        bool suggested = false;                 // first match accepted by Enter from a search field
     };
 
     /// <summary>
@@ -366,7 +369,8 @@ namespace conjure::editor::kit {
     /// A menu item, ImGui's MenuItem drawn by the kit (widget_kind::MENU_ITEM, its label recorded). It presses when the
     /// mouse button is released over it, wherever it went down (a press on a title, dragged to an item, chooses it),
     /// and on Enter or Space while it has the keyboard focus; the pointer moves the keyboard focus to it. A press
-    /// closes the popup it is in (and the menus it opened from), unless ImGuiItemFlags_AutoClosePopups was turned off.
+    /// closes the popup unless ImGuiItemFlags_AutoClosePopups is off or the row is a group heading. On a heading
+    /// Right also presses when collapsed and Left when expanded. The caller toggles the group on a press.
     /// A disabled item takes no hover and never presses, not even through ImGui::ActivateItemByID. In a menu bar it is
     /// a title without a shortcut, its check shown as the open look. A shortcut and a detail together assert (the
     /// shortcut shows in a build without asserts). Returns whether it was pressed this frame.

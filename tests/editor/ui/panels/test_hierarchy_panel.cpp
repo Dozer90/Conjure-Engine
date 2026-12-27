@@ -2331,6 +2331,8 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         const auto &create = CONJURE_REQUIRE_NOT_NULL(record().find("create"));
         CHECK(create.kind == kit::widget_kind::MENU);
         CHECK(record().text_of(create) == "Create");
+        const auto &remove = CONJURE_REQUIRE_NOT_NULL(record().find("delete"));
+        CHECK(remove.text == kit::colours_of(kit::tone::ERR).text);
         CHECK(record().find("enabled") == nullptr);
         const std::array<std::string_view, 5> labels = {
             "Duplicate", "Rename", "Focus", "Move to root", "Delete",

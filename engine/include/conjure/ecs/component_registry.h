@@ -186,14 +186,23 @@ namespace conjure::ecs {
             /// COMPONENT_TOO_LARGE, BAD_ALIGNMENT and UNSUPPORTED_FIELD as documented in 01_ecs.md 6.
             /// INVALID_ARGUMENT for a tag or a TRANSIENT type that is SWITCHABLE (a tag has no value to
             /// keep, and the state of a type that is never saved would be saved alone).
+            /// The Add Component group and optional short title are presentation only. First registration wins.
             /// </summary>
             template <named_component ComponentType>
-            [[nodiscard]] core::result<component_id> register_component(component_flags flags = component_flags::NONE) {
+            [[nodiscard]] core::result<component_id> register_component(
+              component_flags flags = component_flags::NONE,
+              std::string_view menuGroup = "Plugin",
+              std::string_view menuTitle = {}
+            ) {
                 using plain_type = std::remove_cvref_t<ComponentType>;
                 static_assert(!std::is_polymorphic_v<plain_type>, "components must be plain data types");
 
                 component_info info = {};
                 info.name = core::string_id(component_name<plain_type>::VALUE);
+                info.menuGroup = core::string_id::intern(menuGroup.empty() ? "Plugin" : menuGroup);
+                if (!menuTitle.empty()) {
+                    info.menuTitle = core::string_id::intern(menuTitle);
+                }
                 info.flags = derive_component_flags<plain_type>(flags);
                 info.size = std::is_empty_v<plain_type> ? 0u : static_cast<u32>(sizeof(plain_type));
                 info.alignment = static_cast<u32>(alignof(plain_type));
@@ -225,6 +234,12 @@ namespace conjure::ecs {
             /// size) is INVALID_ARGUMENT.
             /// </summary>
             [[nodiscard]] core::result<component_id> register_described(const component_type_desc &desc);
+
+            /// <summary>Register with a named Add Component group without extending the module ABI record.</summary>
+            [[nodiscard]] core::result<component_id> register_described(
+              const component_type_desc &desc,
+              std::string_view menuGroup
+            );
 
             /// <summary>
             /// Registers a runtime-described type. Builds a reflection description from the fields,

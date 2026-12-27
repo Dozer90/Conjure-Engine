@@ -332,13 +332,13 @@ core::result<void> renderer_subsystem::startup(engine_context &context) {
     // Each of them does something in the game, so each can be switched off on its entity.
     constexpr ecs::component_flags SWITCHABLE = ecs::component_flags::SWITCHABLE;
     ecs::component_registry &components = *mServices->components;
-    CONJURE_TRY(components.register_component<renderer::mesh_renderer_component>(SWITCHABLE));
-    CONJURE_TRY(components.register_component<renderer::sprite_component>(SWITCHABLE));
-    CONJURE_TRY(components.register_component<renderer::camera_component>(SWITCHABLE));
-    CONJURE_TRY(components.register_component<renderer::light_component>(SWITCHABLE));
-    CONJURE_TRY(components.register_component<renderer::environment_component>(SWITCHABLE));
-    CONJURE_TRY(components.register_component<renderer::render_settings_component>(SWITCHABLE));
-    CONJURE_TRY(components.register_component<renderer::post_process_component>(SWITCHABLE));
+    CONJURE_TRY(components.register_component<renderer::mesh_renderer_component>(SWITCHABLE, "Rendering"));
+    CONJURE_TRY(components.register_component<renderer::sprite_component>(SWITCHABLE, "Rendering"));
+    CONJURE_TRY(components.register_component<renderer::camera_component>(SWITCHABLE, "Rendering"));
+    CONJURE_TRY(components.register_component<renderer::light_component>(SWITCHABLE, "Rendering"));
+    CONJURE_TRY(components.register_component<renderer::environment_component>(SWITCHABLE, "Rendering"));
+    CONJURE_TRY(components.register_component<renderer::render_settings_component>(SWITCHABLE, "Rendering"));
+    CONJURE_TRY(components.register_component<renderer::post_process_component>(SWITCHABLE, "Rendering"));
     CONJURE_TRY(renderer::renderer::register_asset_types(
       mServices->assetManager->types(),
       mServices->importers,

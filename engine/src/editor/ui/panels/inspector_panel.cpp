@@ -25,6 +25,7 @@
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/reflect/field_info.h"
 #include "conjure/core/reflect/type_info.h"
+#include "conjure/core/string_utils.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/hierarchy.h"
 #include "conjure/scene/prefab.h"
@@ -56,6 +57,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <tuple>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -890,6 +892,56 @@ namespace conjure::editor::ui {
             const scene::scene_component_ids &ids = scene.ids();
             return id == ids.guid || id == ids.parent || id == ids.children || id == ids.prefabInstance ||
               id == ids.prefabLink;
+        }
+
+        struct component_choice {
+            std::string_view registered = {};
+            std::string_view group = {};
+            std::string title = {};
+            bool shared = false;
+        };
+
+        /// <summary>Keep search by section title and module even when a group uses shorter names.</summary>
+        [[nodiscard]] std::vector<component_choice> component_choices(
+          editor_context &context,
+          const core::uuid &guid,
+          std::string_view filter
+        ) {
+            scene::scene &scene = context.scene();
+            const ecs::entity entity = scene.find_guid(guid);
+            std::vector<component_choice> rows = {};
+            std::unordered_map<std::string, usize> counts = {};
+            for (const ecs::component_info &info : context.components().types()) {
+                if (!access::is_editable(info) || info.is_tag() || scene_managed_component(scene, info.id)) {
+                    continue;
+                }
+                const auto registered = info.name.view();
+                const auto group = info.menuGroup.view();
+                const std::string full = display::component_title(registered);
+                const std::string title = info.menuTitle.is_null() ? full : info.menuTitle.to_string();
+                // Count even a type already present. Its namesake still needs the disambiguating detail.
+                ++counts[title];
+                if (!entity.is_null() && scene.world().has_raw(entity, info.id)) {
+                    continue;
+                }
+                // An exact module name still finds its types, including Physics finding the Collider group.
+                const auto module = display::component_name(registered.substr(0, registered.rfind('.')));
+                if (filter.empty() || core::str::icontains_unicode(title, filter) ||
+                    core::str::icontains_unicode(group, filter) || core::str::icontains_unicode(full, filter) ||
+                    core::str::iequals(module, filter)) {
+                    rows.push_back({registered, group, title});
+                }
+            }
+            for (auto &row : rows) {
+                row.shared = counts[row.title] > 1;
+            }
+            std::sort(rows.begin(), rows.end(), [filter](const component_choice &a, const component_choice &b) {
+                if (filter.empty() && a.group != b.group) {
+                    return a.group < b.group;
+                }
+                return std::tie(a.title, a.registered) < std::tie(b.title, b.registered);
+            });
+            return rows;
         }
 
         /// <summary>
@@ -2525,26 +2577,18 @@ namespace conjure::editor::ui {
         }
         if (value != nullptr && scriptEntry.has_value()) {
             const core::json::value entry = value->root()["scripts"][*scriptEntry];
-            const kit::menu_item_props open = {.label = OPEN_SCRIPT_ITEM, .enabled = !missingScript};
-            const kit::menu_item_props show = {.label = SHOW_IN_FOLDER_ITEM, .enabled = !missingScript};
+            const kit::menu_item_props open = {.label = "Open Script", .enabled = !missingScript};
+            const kit::menu_item_props show = {.label = "Open in Explorer", .enabled = !missingScript};
             if (kit::menu_item(OPEN_SCRIPT_ITEM, open)) {
                 support::fire_command(context, "script.open", open_script_args(entry, false));
             }
             if (kit::menu_item(SHOW_IN_FOLDER_ITEM, show)) {
                 support::fire_command(context, "script.open", open_script_args(entry, true));
             }
-            kit::menu_separator();
         }
         scene::scene &scene = context.scene();
         const ecs::entity entity = scene.find_guid(guid);
         const core::result<ecs::component_id> id = access::resolve_component_type(context.components(), typeName);
-        const bool removable = id.has_value() && id.value() != scene.ids().localTransform &&
-          (!missingScript || context.play().is_editing());
-        const kit::menu_item_props remove = {.label = REMOVE_ITEM, .emphasis = kit::tone::ERR, .enabled = removable};
-        if (kit::menu_item(REMOVE_ITEM, remove)) {
-            remove_inspected_entry(context, guid, typeName, value, scriptEntry);
-            return true;
-        }
         if (kit::menu_item(COPY_JSON_ITEM, {.label = COPY_JSON_ITEM})) {
             if (value != nullptr && scriptEntry.has_value()) {
                 // One script's section copies that script alone, as the component holding it only: still a value
@@ -2564,6 +2608,14 @@ namespace conjure::editor::ui {
                     kit::set_clipboard_text(read.value().to_string(true));
                 }
             }
+        }
+        kit::menu_separator();
+        const bool removable = id.has_value() && id.value() != scene.ids().localTransform &&
+          (!missingScript || context.play().is_editing());
+        const kit::menu_item_props remove = {.label = REMOVE_ITEM, .emphasis = kit::tone::ERR, .enabled = removable};
+        if (kit::menu_item(REMOVE_ITEM, remove)) {
+            remove_inspected_entry(context, guid, typeName, value, scriptEntry);
+            return true;
         }
         return false;
     }
@@ -2595,7 +2647,7 @@ namespace conjure::editor::ui {
         const kit::rect rule{wrapper.min, math::vec2(right, origin.y + line)};
         kit::separator({kit::separator_direction::HORIZONTAL}, rule);
         const kit::button_props props = {
-          .label = "Add component",
+          .label = "Add Component",
           .icon = "action.add",
           .look = kit::button_look::DASHED,
           .height = kit::control_height::LARGE,
@@ -2604,71 +2656,78 @@ namespace conjure::editor::ui {
         };
         if (kit::button(ADD_COMPONENT_KEY, props, button)) {
             mAddComponentFilter.clear();
+            mOpenComponentGroups.clear();
             mFilterFocus = true;
             kit::open_popup(ADD_COMPONENT_MENU_KEY);
         }
         (void) kit::tooltip("Add a component to the entity");
 
-        const kit::popup_menu menu(ADD_COMPONENT_MENU_KEY, {.anchor = button});
+        const kit::popup_menu menu(ADD_COMPONENT_MENU_KEY, {.anchor = button, .openerWidth = false});
         if (!menu.open()) {
             return;
         }
         // The filter takes the keyboard as the menu appears and narrows the list while it is typed.
         const kit::search_field_props filter = {
-          .placeholder = "Filter components",
+          .placeholder = "Search components",
           .height = kit::field_height::SMALL,
           .width = kit::popup_px(ADD_FILTER_WIDTH, tokens),
           .takeFocus = mFilterFocus,
           .live = true,
         };
-        (void) kit::search_field(ADD_FILTER_KEY, mAddComponentFilter, filter);
+        const auto edit = kit::search_field(ADD_FILTER_KEY, mAddComponentFilter, filter);
         mFilterFocus = false;
-        const auto lowered = [](std::string_view text) {
-            std::string out(text);
-            std::transform(out.begin(), out.end(), out.begin(), [](char c) {
-                return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
-            });
-            return out;
-        };
-        const std::string wanted = lowered(mAddComponentFilter);
-        scene::scene &scene = context.scene();
-        const ecs::entity entity = scene.find_guid(guid);
-        // Each type the entity lacks as its title and registered name, in the order of the titles the rows show (the
-        // registered name breaks a tie between two types of one title), and the titles of all types it could have.
-        std::vector<std::pair<std::string, std::string>> rows = {};
-        std::vector<std::string> titles = {};
-        for (const ecs::component_info &info : context.components().types()) {
-            if (!access::is_editable(info) || info.is_tag() || scene_managed_component(scene, info.id)) {
-                continue;
-            }
-            std::string registered = std::string(info.name.view());
-            std::string title = display::component_title(registered);
-            titles.push_back(title);
-            if (!entity.is_null() && scene.world().has_raw(entity, info.id)) {
-                continue;
-            }
-            // Keep one sorted list. Physics also finds the group without requiring a registered name.
-            const bool physicsGroup = wanted == "physics" && registered.starts_with("conjure.physics.");
-            if (wanted.empty() || physicsGroup || lowered(title).find(wanted) != std::string::npos) {
-                rows.emplace_back(std::move(title), std::move(registered));
-            }
-        }
-        std::sort(rows.begin(), rows.end());
+        const math::vec2 gap(filter.width, kit::popup_px(3.0f, tokens));
+        reserve_block("filter_gap", kit::rect::at(kit::layout_cursor(), gap));
+
+        const auto rows = component_choices(context, guid, mAddComponentFilter);
         if (rows.empty()) {
             kit::label({"No component matches.", kit::type_role::BODY, kit::colour_token::MUTED});
             return;
         }
-        for (const auto &[title, registered] : rows) {
-            // The title alone, as the section shows it. Only where a game's own types share one title does the
-            // registered name follow it (muted, never a faint hint), as nothing else tells them apart.
-            const bool shared = std::ranges::count(titles, title) > 1;
-            const std::string_view detail = shared ? std::string_view(registered) : std::string_view();
-            if (kit::menu_item(registered, {.label = title, .detail = detail})) {
+        const bool searching = !mAddComponentFilter.empty();
+        std::string_view group = {};
+        bool expanded = false;
+        for (const auto &row : rows) {
+            if (!searching && row.group != group) {
+                group = row.group;
+                const kit::id_scope headings("groups");
+                const auto found = std::ranges::find(mOpenComponentGroups, group);
+                expanded = found != mOpenComponentGroups.end();
+                if (kit::menu_item(group, {.label = group, .expanded = expanded})) {
+                    if (expanded) {
+                        mOpenComponentGroups.erase(found);
+                    } else {
+                        mOpenComponentGroups.emplace_back(group);
+                    }
+                    expanded = !expanded;
+                }
+            }
+            if (!searching && !expanded) {
+                continue;
+            }
+
+            std::string detail = searching ? std::string(row.group) : std::string();
+            if (row.shared) {
+                if (searching) {
+                    detail += " / ";
+                }
+                detail += row.registered;
+            }
+            const bool first = searching && &row == &rows.front();
+            const kit::menu_item_props choice = {
+              .label = row.title, .detail = detail, .nested = !searching, .suggested = first,
+            };
+            const bool picked = kit::menu_item(row.registered, choice);
+            if (picked || (first && edit.submitted)) {
+                if (!picked) {
+                    kit::close_current_popup();
+                }
                 support::fire_command(
                   context,
                   "component.add",
-                  core::json::object({{"entity", guid.to_string()}, {"type", registered}})
+                  core::json::object({{"entity", guid.to_string()}, {"type", row.registered}})
                 );
+                return;
             }
         }
     }

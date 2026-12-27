@@ -355,6 +355,29 @@ TEST_SUITE("ecs/component_registry") {
         CHECK(registry.info(id.value()).ops.constructDefault == &binary_ops<1>::construct);
     }
 
+    TEST_CASE("component_registry - Add Component groups survive a reload without changing a component's identity") {
+        component_registry registry = {};
+        const auto custom = registry.register_component<position>(component_flags::NONE, "Gameplay", "Point");
+        CONJURE_REQUIRE_OK(custom);
+        const auto again = registry.register_component<position>();
+        CONJURE_REQUIRE_OK(again);
+        CHECK(custom.value() == again.value());
+        CHECK(registry.info(custom.value()).menuGroup.view() == "Gameplay");
+        CHECK(registry.info(custom.value()).menuTitle.view() == "Point");
+
+        const auto plugin = registry.register_described(binary_ops<0>::desc());
+        CONJURE_REQUIRE_OK(plugin);
+        CHECK(registry.info(plugin.value()).menuGroup.view() == "Plugin");
+        CONJURE_REQUIRE_OK(registry.detach_ops(plugin.value()));
+        CONJURE_REQUIRE_OK(registry.rebind_ops(plugin.value(), binary_ops<1>::desc()));
+        CHECK(registry.info(plugin.value()).menuGroup.view() == "Plugin");
+
+        const std::array fields = {dynamic_field_desc{core::string_id("hits"), core::reflect::type_id_of<i32>(), 0}};
+        const auto script = registry.register_dynamic(make_dynamic("game.Health", fields, 4, 4));
+        CONJURE_REQUIRE_OK(script);
+        CHECK(registry.info(script.value()).menuGroup.view() == "Script");
+    }
+
     TEST_CASE("component_registry - register trivial non trivial and tag") {
         component_registry registry = {};
         CHECK(registry.count() == 1);

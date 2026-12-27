@@ -105,8 +105,8 @@ core::result<void> audio_subsystem::startup(engine_context &context) {
 
     // Components and asset types exist whatever the enabled flag says: a scene with sources still loads.
     constexpr ecs::component_flags SWITCHABLE = ecs::component_flags::SWITCHABLE;
-    CONJURE_TRY(mServices->components->register_component<audio::audio_source>(SWITCHABLE));
-    CONJURE_TRY(mServices->components->register_component<audio::audio_listener>(SWITCHABLE));
+    CONJURE_TRY(mServices->components->register_component<audio::audio_source>(SWITCHABLE, "Audio", "Source"));
+    CONJURE_TRY(mServices->components->register_component<audio::audio_listener>(SWITCHABLE, "Audio", "Listener"));
     CONJURE_TRY(audio::register_asset_types(mServices->assetManager->types(), mServices->importers));
 
     mEnabled = config.audio.enabled;

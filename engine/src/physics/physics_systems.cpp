@@ -36,16 +36,16 @@ namespace {
 
 core::result<void> register_components(ecs::component_registry &registry) {
     constexpr ecs::component_flags SWITCHABLE = ecs::component_flags::SWITCHABLE;
-    CONJURE_TRY(registry.register_component<rigid_body>(SWITCHABLE));
-    CONJURE_TRY(registry.register_component<box_collider>(SWITCHABLE));
-    CONJURE_TRY(registry.register_component<sphere_collider>(SWITCHABLE));
-    CONJURE_TRY(registry.register_component<capsule_collider>(SWITCHABLE));
-    CONJURE_TRY(registry.register_component<convex_collider>(SWITCHABLE));
-    CONJURE_TRY(registry.register_component<mesh_collider>(SWITCHABLE));
-    CONJURE_TRY(registry.register_component<physics_material>(SWITCHABLE));
-    CONJURE_TRY(registry.register_component<character_controller>(SWITCHABLE));
-    CONJURE_TRY(registry.register_component<joint>(SWITCHABLE));
-    CONJURE_TRY(registry.register_component<moving_platform>(SWITCHABLE));
+    CONJURE_TRY(registry.register_component<rigid_body>(SWITCHABLE, "Physics"));
+    CONJURE_TRY(registry.register_component<box_collider>(SWITCHABLE, "Collider", "Box"));
+    CONJURE_TRY(registry.register_component<sphere_collider>(SWITCHABLE, "Collider", "Sphere"));
+    CONJURE_TRY(registry.register_component<capsule_collider>(SWITCHABLE, "Collider", "Capsule"));
+    CONJURE_TRY(registry.register_component<convex_collider>(SWITCHABLE, "Collider", "Convex"));
+    CONJURE_TRY(registry.register_component<mesh_collider>(SWITCHABLE, "Collider", "Mesh"));
+    CONJURE_TRY(registry.register_component<physics_material>(SWITCHABLE, "Physics"));
+    CONJURE_TRY(registry.register_component<character_controller>(SWITCHABLE, "Physics"));
+    CONJURE_TRY(registry.register_component<joint>(SWITCHABLE, "Physics"));
+    CONJURE_TRY(registry.register_component<moving_platform>(SWITCHABLE, "Physics"));
     return core::result<void>::success();
 }
 

@@ -844,14 +844,27 @@ namespace conjure::editor::kit {
             std::string_view icon = {};
             tone emphasis = tone::NONE;
             row_mark mark = row_mark::NONE;
+            std::optional<bool> expanded = {};
+            bool nested = false;
         };
+
+        /// <summary>One level for a heading's disclosure and another for each child label.</summary>
+        [[nodiscard]] f32 menu_indent(const token_set &tokens, bool heading, bool nested) {
+            const f32 step = tokens.px(metric::ICON_TINY) + tokens.px(metric::GAP_ROW);
+            return heading ? step : (nested ? 2.0f * step : 0.0f);
+        }
 
         /// <summary>
         /// Paints a menu row (an item, or a submenu's row) in its look and records its tokens.
         /// </summary>
         void paint_menu_row(row_scope &row, const row_content &content, const menu_columns &columns, bool open) {
-            const row_colours colours = colours_of_row(content.emphasis, row.look(), row.disabled(), open);
-            row.describe(colours.fill, colour_token::CLEAR, colours.text, type_role::CONTROL);
+            row_colours colours = colours_of_row(content.emphasis, row.look(), row.disabled(), open);
+            const bool heading = content.expanded.has_value();
+            const type_role role = heading ? type_role::HEADING : type_role::CONTROL;
+            if (heading && !row.disabled()) {
+                colours.text = colour_token::STRONG;
+            }
+            row.describe(colours.fill, colour_token::CLEAR, colours.text, role);
             if (!row.visible()) {
                 return;
             }
@@ -863,11 +876,23 @@ namespace conjure::editor::kit {
             const bool shortcut = !content.shortcut.empty();
             const std::string_view trailing = shortcut ? content.shortcut : content.detail;
             const f32 trailingWidth = popups_text_width(metrics, type_role::CONTROL, trailing);
-            const menu_row_parts parts = arrange_menu_row(bounds, trailingWidth, columns, tokens);
+            menu_row_parts parts = arrange_menu_row(bounds, trailingWidth, columns, tokens);
+            if (heading && paint.draw_list() != nullptr) {
+                const f32 size = tokens.px(metric::ICON_TINY);
+                const math::vec2 corner(parts.label.min.x, centre_in(bounds.min.y, bounds.height(), size));
+                ImDrawList &list = *paint.draw_list();
+                const int first = list.VtxBuffer.Size;
+                paint.icon(SUBMENU_ICON, corner, size, colours.chevron);
+                if (!*content.expanded) {
+                    turn_to_point_right(list, first, corner + math::vec2(size * 0.5f));
+                }
+            }
+            const f32 indent = menu_indent(tokens, heading, content.nested);
+            parts.label.min.x = std::min(parts.label.min.x + indent, parts.label.max.x);
             if (!content.icon.empty() && !parts.icon.empty()) {
                 paint.icon(content.icon, parts.icon.min, tokens.px(metric::ICON), colours.text);
             }
-            paint.text_in(type_role::CONTROL, parts.label, colours.text, content.label);
+            paint.text_in(role, parts.label, colours.text, content.label);
             if (!trailing.empty()) {
                 const colour_token ink = shortcut ? colours.shortcut : colours.detail;
                 paint.text_in(type_role::CONTROL, parts.shortcut, ink, trailing);
@@ -1253,7 +1278,9 @@ namespace conjure::editor::kit {
     // Menu items and separators
 
     math::vec2 measure(const menu_item_props &props, const text_metrics &metrics, const token_set &tokens) {
-        const f32 label = metrics.measure(type_role::CONTROL, props.label).x;
+        const bool heading = props.expanded.has_value();
+        const type_role role = heading ? type_role::HEADING : type_role::CONTROL;
+        const f32 label = metrics.measure(role, props.label).x + menu_indent(tokens, heading, props.nested);
         const std::string_view trailing = props.shortcut.empty() ? props.detail : props.shortcut;
         const f32 shortcut = trailing.empty() ? 0.0f : metrics.measure(type_role::CONTROL, trailing).x;
         const menu_columns columns{!props.icon.empty(), props.checked};
@@ -1289,7 +1316,9 @@ namespace conjure::editor::kit {
                 pressed = row.pressed();
             } else {
                 const menu_columns columns = shared_columns(menu_columns{!props.icon.empty(), props.checked});
-                const f32 label = metrics.measure(type_role::CONTROL, props.label).x;
+                const bool heading = props.expanded.has_value();
+                const type_role role = heading ? type_role::HEADING : type_role::CONTROL;
+                const f32 label = metrics.measure(role, props.label).x + menu_indent(tokens, heading, props.nested);
                 const std::string_view trailing = props.shortcut.empty() ? props.detail : props.shortcut;
                 const f32 shortcut = popups_text_width(metrics, type_role::CONTROL, trailing);
                 const f32 width = menu_row_width(label, shortcut, columns, tokens);
@@ -1301,14 +1330,21 @@ namespace conjure::editor::kit {
                 content.icon = props.icon;
                 content.emphasis = props.emphasis;
                 content.mark = props.checked ? row_mark::CHECK : row_mark::NONE;
-                paint_menu_row(row, content, columns, false);
+                content.expanded = props.expanded;
+                content.nested = props.nested;
+                const bool suggested = props.suggested && context.ActiveId != 0 && context.HoveredIdPreviousFrame == 0;
+                paint_menu_row(row, content, columns, suggested);
                 pressed = row.pressed();
+                if (heading && !row.disabled() && context.NavWindow == window && context.NavId == row.id() &&
+                    context.NavMoveDir == (*props.expanded ? ImGuiDir_Left : ImGuiDir_Right)) {
+                    ImGui::NavMoveRequestCancel();
+                    pressed = true;
+                }
             }
         }
-        // A press closes the popup the item is in (and the menus it opened from), as ImGui's Selectable does unless
-        // the caller turned ImGuiItemFlags_AutoClosePopups off around it.
+        // A heading toggles in place. Only the final choice closes the popup and any parent menus.
         const bool autoClose = (context.LastItemData.ItemFlags & ImGuiItemFlags_AutoClosePopups) != 0;
-        if (pressed && (window->Flags & ImGuiWindowFlags_Popup) != 0 && autoClose) {
+        if (pressed && !props.expanded.has_value() && (window->Flags & ImGuiWindowFlags_Popup) != 0 && autoClose) {
             ImGui::CloseCurrentPopup();
         }
         return pressed;

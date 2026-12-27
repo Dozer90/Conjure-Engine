@@ -470,7 +470,7 @@ namespace conjure::editor::ui::entity_menu {
             );
         }
         kit::menu_separator();
-        if (kit::menu_item("delete", {.label = "Delete", .shortcut = "Del"})) {
+        if (kit::menu_item("delete", {.label = "Delete", .shortcut = "Del", .emphasis = kit::tone::ERR})) {
             destroy_selection(context, target);
         }
         return result;

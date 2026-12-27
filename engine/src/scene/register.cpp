@@ -67,16 +67,16 @@ core::result<void> register_components(ecs::component_registry &registry) {
 
     CONJURE_TRY(registry.register_component<parent>());
     CONJURE_TRY(registry.register_component<children>(TRANSIENT));
-    CONJURE_TRY(registry.register_component<local_transform>());
+    CONJURE_TRY(registry.register_component<local_transform>(ecs::component_flags::NONE, "Entity"));
     CONJURE_TRY(registry.register_component<world_transform>(TRANSIENT));
     CONJURE_TRY(registry.register_component<render_world_transform>(TRANSIENT));
     CONJURE_TRY(registry.register_component<interpolated_transform>(TRANSIENT));
     CONJURE_TRY(registry.register_component<transform_state>(HIDDEN));
     CONJURE_TRY(registry.register_component<transform_dirty>(HIDDEN));
     CONJURE_TRY(register_depth_tags(registry, std::make_integer_sequence<u8, MAX_HIERARCHY_DEPTH - 1>{}));
-    CONJURE_TRY(registry.register_component<name>());
-    CONJURE_TRY(registry.register_component<tag>());
-    CONJURE_TRY(registry.register_component<layer>());
+    CONJURE_TRY(registry.register_component<name>(ecs::component_flags::NONE, "Entity"));
+    CONJURE_TRY(registry.register_component<tag>(ecs::component_flags::NONE, "Entity"));
+    CONJURE_TRY(registry.register_component<layer>(ecs::component_flags::NONE, "Entity"));
     CONJURE_TRY(registry.register_component<guid>());
     CONJURE_TRY(registry.register_component<disabled>());
     CONJURE_TRY(registry.register_component<inactive>(HIDDEN));

@@ -406,5 +406,5 @@ core::result<ecs::component_id> conjure::scripting::register_script_component(ec
     // script set through archives, scene files, prefabs and snapshots (R29).
     desc.reflection = nullptr;
     desc.serializer = script_component_serializer();
-    return registry.register_described(desc);
+    return registry.register_described(desc, "Script");
 }

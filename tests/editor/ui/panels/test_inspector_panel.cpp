@@ -379,6 +379,46 @@ namespace {
         activate(editor, panel, scope, item->id);
     }
 
+    /// <summary>Expand every group so a collapsed group cannot hide an unwanted row from a test.</summary>
+    void expand_component_groups(
+      editor_test::headless_editor &editor,
+      inspector_panel &panel,
+      imgui_frame_scope &scope
+    ) {
+        std::vector<std::string> groups = {};
+        for (const auto &row : record().items()) {
+            if (row.kind == kit::widget_kind::MENU_ITEM) {
+                CHECK(row.role == kit::type_role::HEADING);
+                groups.emplace_back(record().key_of(row));
+            }
+        }
+        REQUIRE_FALSE(groups.empty());
+        CHECK(std::ranges::is_sorted(groups));
+        for (const auto &group : groups) {
+            click_menu_item(editor, panel, scope, group);
+        }
+        draw(editor, panel, scope);
+    }
+
+    void check_section_menu(bool script) {
+        std::vector<std::string> order = {};
+        for (const auto &row : record().items()) {
+            if (row.kind == kit::widget_kind::MENU_ITEM) {
+                order.emplace_back(text_of(row));
+            } else if (!order.empty() && order.back() == "Copy as JSON" && row.kind == kit::widget_kind::SEPARATOR) {
+                order.emplace_back("|");
+            }
+        }
+        std::vector<std::string> expected = {};
+        if (script) {
+            expected = {"Open Script", "Open in Explorer"};
+        }
+        expected.insert(expected.end(), {"Copy as JSON", "|", "Remove"});
+        CHECK(order == expected);
+        const auto &remove = CONJURE_REQUIRE_NOT_NULL(menu_item(inspector_panel::REMOVE_ITEM));
+        CHECK(remove.text == kit::colours_of(kit::tone::ERR).text);
+    }
+
     void select(editor_test::headless_editor &editor, const std::string &guid) {
         (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
     }
@@ -2071,6 +2111,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         // A right click on a section's header opens its menu: Remove reaches an enabled item, and the sprite goes.
         REQUIRE(has_component(editor, guid, SPRITE));
         right_click(editor, panel, scope, centre_of(*section_of(SPRITE)));
+        check_section_menu(false);
         const kit::record_item *remove = record().find(inspector_panel::REMOVE_ITEM);
         REQUIRE(remove != nullptr);
         activate(editor, panel, scope, remove->id);
@@ -3823,6 +3864,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(opened.size() == 1);
         draw(editor, panel, scope);
         right_click(editor, panel, scope, centre_of(*section_of(SCRIPT_SECTION)));
+        check_section_menu(true);
         click_menu_item(editor, panel, scope, inspector_panel::OPEN_SCRIPT_ITEM);
         right_click(editor, panel, scope, centre_of(*section_of(SCRIPT_SECTION)));
         click_menu_item(editor, panel, scope, inspector_panel::SHOW_IN_FOLDER_ITEM);
@@ -3989,6 +4031,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         draw(editor, panel, scope);
         activate(editor, panel, scope, record().find(inspector_panel::ADD_COMPONENT_KEY)->id);
         draw(editor, panel, scope);
+        expand_component_groups(editor, panel, scope);
         REQUIRE(menu_item(SPRITE) != nullptr);
         const std::array<std::string_view, 5> keptByScene = {
           "conjure.scene.parent",
@@ -5594,12 +5637,11 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         draw(editor, panel, scope);
         const kit::record_item *button = record().find(inspector_panel::ADD_COMPONENT_KEY);
         REQUIRE(button != nullptr);
-        CHECK(text_of(*button) == "Add component");
+        CHECK(text_of(*button) == "Add Component");
         CHECK(button->bounds.height() == doctest::Approx(28.0f));
         activate(editor, panel, scope, button->id);
-        // Every editable type the entity has not, by title, the transform it has not among them.
-        REQUIRE(menu_item(SPRITE) != nullptr);
-        CHECK(text_of(*menu_item(SPRITE)).starts_with("Sprite"));
+        REQUIRE(menu_item("Rendering") != nullptr);
+        CHECK(menu_item(SPRITE) == nullptr);
         CHECK(menu_item(TRANSFORM) == nullptr);
         // The filter has the keyboard: what is typed narrows the list at once, by title.
         const kit::record_item *filter = record().find("##filter");
@@ -5610,6 +5652,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         draw(editor, panel, scope);
         REQUIRE(menu_item(SPRITE) != nullptr);
         CHECK(menu_item("conjure.renderer.camera") == nullptr);
+        CHECK(text_of(*menu_item(SPRITE)) == "Sprite Rendering");
         activate(editor, panel, scope, menu_item(SPRITE)->id);
         CHECK(has_component(editor, guid, SPRITE));
         // A filter nothing matches says so. A registered name, which no row shows, matches nothing either.
@@ -5622,6 +5665,86 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             said = said || text_of(item) == "No component matches.";
         }
         CHECK(said);
+    }
+
+    TEST_CASE("inspector_panel - Add Component opens and closes groups and accepts a search with Enter") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Visual");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        activate(editor, panel, scope, record().find(inspector_panel::ADD_COMPONENT_KEY)->id);
+        const auto key = [&](ImGuiKey code) {
+            kit_test::key(code, true);
+            draw(editor, panel, scope);
+            kit_test::key(code, false);
+            draw(editor, panel, scope);
+        };
+        SUBCASE("search and submit from the keyboard") {
+            kit_test::type_text("SpRiTe");
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            REQUIRE(menu_item(SPRITE) != nullptr);
+            CHECK(text_of(*menu_item(SPRITE)) == "Sprite Rendering");
+            CHECK(menu_item("Rendering") == nullptr);
+            key(ImGuiKey_Enter);
+            CHECK(has_component(editor, guid, SPRITE));
+            CHECK(record().find("##filter") == nullptr);
+            (void) editor.ok("history.undo");
+            CHECK_FALSE(has_component(editor, guid, SPRITE));
+        }
+        SUBCASE("Entity offers Tag and Layer without a second Transform") {
+            click_menu_item(editor, panel, scope, "Entity");
+            const auto &tag = CONJURE_REQUIRE_NOT_NULL(menu_item("conjure.scene.tag"));
+            const auto &layer = CONJURE_REQUIRE_NOT_NULL(menu_item(LAYER));
+            CHECK(text_of(tag) == "Tag");
+            CHECK(text_of(layer) == "Layer");
+            CHECK(menu_item(TRANSFORM) == nullptr);
+        }
+        SUBCASE("a group stays open for a choice") {
+            click_menu_item(editor, panel, scope, "Rendering");
+            REQUIRE(menu_item(SPRITE) != nullptr);
+            CHECK(text_of(*menu_item(SPRITE)) == "Sprite");
+            CHECK(menu_item(TRANSFORM) == nullptr);
+            click_menu_item(editor, panel, scope, "Rendering");
+            CHECK(menu_item(SPRITE) == nullptr);
+            CHECK_FALSE(has_component(editor, guid, SPRITE));
+        }
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        SUBCASE("Audio has short titles in order") {
+            click_menu_item(editor, panel, scope, "Audio");
+            const auto &listener = CONJURE_REQUIRE_NOT_NULL(menu_item("conjure.audio.audio_listener"));
+            const auto &source = CONJURE_REQUIRE_NOT_NULL(menu_item("conjure.audio.audio_source"));
+            CHECK(text_of(listener) == "Listener");
+            CHECK(text_of(source) == "Source");
+            CHECK(listener.bounds.min.y < source.bounds.min.y);
+        }
+#endif
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+        SUBCASE("Collider expands in place, with a short title for each shape") {
+            click_menu_item(editor, panel, scope, "Collider");
+            std::vector<std::string> labels = {};
+            for (const auto &row : record().items()) {
+                if (row.kind == kit::widget_kind::MENU_ITEM && row.role == kit::type_role::CONTROL) {
+                    labels.emplace_back(text_of(row));
+                }
+            }
+            CHECK(labels == std::vector<std::string>{"Box", "Capsule", "Convex", "Mesh", "Sphere"});
+        }
+        SUBCASE("matching a short title shows the group") {
+            kit_test::type_text("box");
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            const auto &box = CONJURE_REQUIRE_NOT_NULL(menu_item("conjure.physics.box_collider"));
+            CHECK(text_of(box) == "Box Collider");
+            CHECK(menu_item("conjure.physics.capsule_collider") == nullptr);
+        }
+#endif
     }
 
     TEST_CASE("inspector_panel - Add component's rows run in the order of their titles and show no type names") {
@@ -5651,10 +5774,20 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         draw(editor, panel, scope);
         activate(editor, panel, scope, record().find(inspector_panel::ADD_COMPONENT_KEY)->id);
         draw(editor, panel, scope);
+        expand_component_groups(editor, panel, scope);
         std::vector<kit::record_item> rows = {};
+        std::vector<std::string> groups = {};
+        std::string group = {};
         for (const kit::record_item &item : record().items()) {
-            if (item.kind == kit::widget_kind::MENU_ITEM) {
+            if (item.kind != kit::widget_kind::MENU_ITEM) {
+                continue;
+            }
+            if (item.role == kit::type_role::HEADING) {
+                group = text_of(item);
+            } else {
+                REQUIRE_FALSE(group.empty());
                 rows.push_back(item);
+                groups.push_back(group);
             }
         }
         REQUIRE(rows.size() > 3);
@@ -5676,6 +5809,8 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         };
         REQUIRE(menu_item("conjure.renderer.render_settings") != nullptr);
         CHECK(text_of(*menu_item("conjure.renderer.render_settings")) == "Render settings");
+        CHECK(std::ranges::is_sorted(groups));
+        CHECK(menu_item(TRANSFORM) == nullptr);
         CHECK(text_of(*menu_item(SPRITE)) == "Sprite");
         CHECK(std::ranges::count_if(rows, shares_title) == 2);
         for (usize index = 1; index < rows.size(); ++index) {
@@ -5685,7 +5820,9 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             CAPTURE(before);
             const std::string title = title_of(rows[index]);
             const std::string titleBefore = title_of(rows[index - 1]);
-            CHECK((titleBefore < title || (titleBefore == title && before < registered)));
+            if (groups[index] == groups[index - 1]) {
+                CHECK((titleBefore < title || (titleBefore == title && before < registered)));
+            }
         }
         // The registered name where it stands is muted, never a faint hint (3.27 to 3.81:1 on the popup's fill). No
         // other row has any ink but its title's.
@@ -5722,6 +5859,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         draw(editor, panel, scope);
         activate(editor, panel, scope, record().find(inspector_panel::ADD_COMPONENT_KEY)->id);
         draw(editor, panel, scope);
+        click_menu_item(editor, panel, scope, "Script");
         CHECK(menu_item(SAME_TITLE[0]) == nullptr);
         REQUIRE(menu_item(SAME_TITLE[1]) != nullptr);
         CHECK(text_of(*menu_item(SAME_TITLE[1])) == "Health Town.Health");
@@ -6054,7 +6192,8 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         draw(editor, panel, scope);
         draw(editor, panel, scope);
         REQUIRE(menu_item(PLATFORM) != nullptr);
-        CHECK(text_of(*menu_item(PLATFORM)) == "Moving Platform");
+        CHECK(text_of(*menu_item(PLATFORM)) == "Moving Platform Physics");
+        CHECK(menu_item("conjure.physics.box_collider") != nullptr);
         CHECK(menu_item("conjure.physics.rigid_body") != nullptr);
         CHECK(menu_item(SPRITE) == nullptr);
         activate(editor, panel, scope, menu_item(PLATFORM)->id);

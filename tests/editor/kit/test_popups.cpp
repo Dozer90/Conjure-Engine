@@ -1368,6 +1368,52 @@ TEST_SUITE("editor/kit/popups") {
         frame.kit().set_metrics(nullptr);
     }
 
+    TEST_CASE("menu_item - grouped choices expand in place, indent, and stay keyboard accessible") {
+        kit_test::kit_test_frame frame;
+        enable_keyboard();
+        bool expanded = false;
+        bool picked = false;
+        const std::function<void()> body = [&] {
+            const menu_bar bar;
+            if (!bar.open()) {
+                return;
+            }
+            const menu file("File", {.label = "File"});
+            if (!file.open()) {
+                return;
+            }
+            if (menu_item("Group", {.label = "Group", .expanded = expanded})) {
+                expanded = !expanded;
+            }
+            if (expanded && menu_item("Child", {.label = "Child", .nested = true})) {
+                picked = true;
+            }
+        };
+        frames(frame, body, 2);
+        ImGui::ActivateItemByID(title_id("File"));
+        frames(frame, body, 3);
+        REQUIRE(find(frame, "Group") != nullptr);
+        CHECK(find(frame, "Group")->role == type_role::HEADING);
+        press(frame, ImGuiKey_RightArrow, body);
+        REQUIRE(expanded);
+        REQUIRE(find(frame, "Child") != nullptr);
+        const auto &tokens = frame.kit().tokens();
+        const auto &metrics = frame.kit().metrics();
+        const auto plain = measure(menu_item_props{.label = "Child"}, metrics, tokens);
+        const auto child = measure(menu_item_props{.label = "Child", .nested = true}, metrics, tokens);
+        CHECK(child.x - plain.x == doctest::Approx(32.0f));
+        press(frame, ImGuiKey_LeftArrow, body);
+        REQUIRE_FALSE(expanded);
+        REQUIRE(shown_window(MENU_WINDOW) != nullptr);
+        press(frame, ImGuiKey_Enter, body);
+        REQUIRE(expanded);
+        press(frame, ImGuiKey_DownArrow, body);
+        REQUIRE(ImGui::GetCurrentContext()->NavId == find(frame, "Child")->id);
+        press(frame, ImGuiKey_Enter, body);
+        CHECK(picked);
+        CHECK(shown_window(MENU_WINDOW) == nullptr);
+    }
+
     TEST_CASE("menu_item - with ImGuiItemFlags_AutoClosePopups off a press leaves the menu open") {
         kit_test::kit_test_frame frame;
         i32 presses = 0;
