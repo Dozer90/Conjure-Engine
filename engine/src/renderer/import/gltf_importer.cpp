@@ -35,6 +35,7 @@ namespace {
     constexpr std::string_view KEY_SCALE = "scale";
     constexpr std::string_view KEY_IMPORT_CAMERAS = "importCameras";
     constexpr std::string_view KEY_IMPORT_LIGHTS = "importLights";
+    constexpr std::string_view KEY_COLLISION = "collision";
 
     constexpr int GLTF_FILTER_NEAREST = 9728;
     constexpr int GLTF_FILTER_NEAREST_MIPMAP_NEAREST = 9984;
@@ -1628,6 +1629,17 @@ core::result<gltf_import_options> conjure::renderer::gltf_import_options_from_js
     CONJURE_TRY(readBool(KEY_GENERATE_TANGENTS, options.generateTangents));
     CONJURE_TRY(readBool(KEY_IMPORT_CAMERAS, options.importCameras));
     CONJURE_TRY(readBool(KEY_IMPORT_LIGHTS, options.importLights));
+    if (const auto mode = source[KEY_COLLISION]; mode.is_valid()) {
+        if (mode.as_string() == "exact") {
+            options.collision = model_collision::EXACT;
+        } else if (mode.as_string() == "simplified") {
+            options.collision = model_collision::SIMPLIFIED;
+        } else if (mode.as_string() != "none") {
+            return core::make_error(
+              core::error_code::INVALID_ARGUMENT, "gltf collision must be none, exact or simplified"
+            );
+        }
+    }
     if (const core::json::value scale = source[KEY_SCALE]; scale.is_valid()) {
         if (!scale.is_number() || !(scale.as_f32(0.0f) > 0.0f)) {
             return core::make_error(
@@ -1643,6 +1655,10 @@ core::result<gltf_import_options> conjure::renderer::gltf_import_options_from_js
 core::json::document conjure::renderer::gltf_import_options_to_document(const gltf_import_options &options) {
     core::json::writer out = {};
     out.begin_object();
+    out.key(KEY_COLLISION);
+    const std::string_view mode = options.collision == model_collision::EXACT ? "exact" :
+      options.collision == model_collision::SIMPLIFIED ? "simplified" : "none";
+    out.value(mode);
     out.key(KEY_GENERATE_TANGENTS);
     out.value(options.generateTangents);
     out.key(KEY_IMPORT_CAMERAS);
@@ -1663,6 +1679,9 @@ core::json::document conjure::renderer::gltf_import_options_to_document(const gl
 
 gltf_asset_importer::gltf_asset_importer() {}
 
+gltf_asset_importer::gltf_asset_importer(gltf_collision_cooker cooker) :
+    mCookCollision(cooker) {}
+
 gltf_asset_importer::~gltf_asset_importer() {}
 
 std::string_view gltf_asset_importer::id() const noexcept {
@@ -1681,10 +1700,37 @@ core::json::document gltf_asset_importer::default_settings() const {
     return gltf_import_options_to_document(gltf_import_options());
 }
 
+core::json::document gltf_asset_importer::describe_settings() const {
+    using core::json::array;
+    using core::json::object;
+    auto collision = object({
+        {"key", KEY_COLLISION}, {"label", "Collision"}, {"kind", "choice"},
+        {"choices", array({
+            object({{"value", "none"}, {"title", "None"}}),
+            object({{"value", "exact"}, {"title", "Exact"}}),
+            object({{"value", "simplified"}, {"title", "Simplified"}})
+        })}
+    });
+    if (mCookCollision == nullptr) {
+        collision.set("onlyWhile", object({{"key", KEY_COLLISION}, {"values", core::json::document::array()}}));
+    }
+    return array({
+        collision,
+        object({{"key", KEY_SCALE}, {"label", "Scale"}, {"kind", "number"}, {"min", 0.0}}),
+        object({{"key", KEY_GENERATE_TANGENTS}, {"label", "Generate Tangents"}, {"kind", "switch"}}),
+        object({{"key", KEY_IMPORT_CAMERAS}, {"label", "Import Cameras"}, {"kind", "switch"}}),
+        object({{"key", KEY_IMPORT_LIGHTS}, {"label", "Import Lights"}, {"kind", "switch"}})
+    });
+}
+
 core::result<assets::import_output> gltf_asset_importer::import(assets::import_context &context) const {
     core::result<gltf_import_options> options = gltf_import_options_from_json(context.settings());
     if (!options.has_value()) {
         return core::make_error(assets::assets_error::IMPORT_FAILED, options.get_error().message());
+    }
+    const bool collision = options->collision != model_collision::NONE;
+    if (collision && mCookCollision == nullptr) {
+        return core::make_error(assets::assets_error::IMPORT_FAILED, "model collision needs physics support");
     }
     const gltf_file_reader reader = [&context](std::string_view relativePath) {
         return context.read_side_file(relativePath);
@@ -1746,6 +1792,24 @@ core::result<assets::import_output> gltf_asset_importer::import(assets::import_c
         asset.payload = result.meshes[index].write_blob();
         output.assets.push_back(std::move(asset));
         static_cast<void>(model.add_mesh(id));
+        // Originals precede the appended material parts. Never cook a second shape for a part.
+        if (mCookCollision == nullptr || result.meshSubPaths[index].find("/part/") != std::string::npos) {
+            continue;
+        }
+        const std::string path = std::format("collision/{}", index);
+        if (!collision && !context.has_sub_asset(path)) {
+            continue;
+        }
+        auto shape = mCookCollision(result.meshes[index].cpu_geometry());
+        if (!shape.has_value()) {
+            return core::make_error(
+              assets::assets_error::IMPORT_FAILED,
+              "collision for mesh {} '{}': {}", index, result.meshes[index].name(), shape.get_error().message()
+            );
+        }
+        shape->subPath = path;
+        shape->displayName = std::format("Collision {}", index);
+        output.assets.push_back(std::move(shape).value());
     }
     for (const model_node &node : result.model.nodes()) {
         static_cast<void>(model.add_node(node));

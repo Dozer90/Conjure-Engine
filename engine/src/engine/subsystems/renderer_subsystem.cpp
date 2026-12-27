@@ -14,6 +14,10 @@
 #include "conjure/engine/main_camera.h"
 #include "conjure/engine/project.h"
 
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #include "conjure/physics/collision_mesh_asset.h"
+#endif
+
 #include "conjure/core/containers/flat_hash_map.h"
 #include "conjure/core/error.h"
 #include "conjure/core/json/document.h"
@@ -30,6 +34,7 @@
 #include "conjure/ecs/view.h"
 #include "conjure/renderer/debug_draw.h"
 #include "conjure/renderer/environment_asset.h"
+#include "conjure/renderer/gltf_importer.h"
 #include "conjure/renderer/material_asset.h"
 #include "conjure/renderer/mesh_asset.h"
 #include "conjure/renderer/render_target.h"
@@ -49,11 +54,37 @@
 #include <span>
 #include <string>
 #include <utility>
+#include <vector>
 
 using namespace conjure;
 using namespace conjure::engine;
 
 namespace {
+
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    // A hull uses every position, including any vertices left behind by discarded triangles.
+    // Only carry vertices used by sound triangles into the shared triangle and hull payload.
+    [[nodiscard]] core::result<assets::imported_asset> cook_model_collision(renderer::cpu_geometry_view geometry) {
+        using physics::collision_mesh_asset;
+        CONJURE_TRY_ASSIGN(const auto mesh, collision_mesh_asset::from_geometry(geometry.positions, geometry.indices));
+        std::vector<u32> remap(mesh.positions().size(), renderer::INVALID_INDEX);
+        std::vector<math::vec3> points = {};
+        std::vector<u32> triangles = {};
+        triangles.reserve(mesh.indices().size());
+        for (const u32 index : mesh.indices()) {
+            if (remap[index] == renderer::INVALID_INDEX) {
+                remap[index] = static_cast<u32>(points.size());
+                points.push_back(mesh.positions()[index]);
+            }
+            triangles.push_back(remap[index]);
+        }
+        CONJURE_TRY_ASSIGN(const auto compact, collision_mesh_asset::from_geometry(points, triangles));
+        return assets::imported_asset{
+            .type = assets::asset_type_traits<collision_mesh_asset>::id(),
+            .payload = compact.to_payload()
+        };
+    }
+#endif
 
     // The bounds system (docs/design/13_scene.md 2.1 and 6, code sweep W5-FEATURE-TEST-H). It is added whether or not
     // a renderer exists: the bounds come from the mesh asset, not the GPU, so a headless run on the null device (or
@@ -339,10 +370,15 @@ core::result<void> renderer_subsystem::startup(engine_context &context) {
     CONJURE_TRY(components.register_component<renderer::environment_component>(SWITCHABLE, "Rendering"));
     CONJURE_TRY(components.register_component<renderer::render_settings_component>(SWITCHABLE, "Rendering"));
     CONJURE_TRY(components.register_component<renderer::post_process_component>(SWITCHABLE, "Rendering"));
+    renderer::gltf_collision_cooker cooker = nullptr;
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    cooker = &cook_model_collision;
+#endif
     CONJURE_TRY(renderer::renderer::register_asset_types(
       mServices->assetManager->types(),
       mServices->importers,
-      &mServices->jobs
+      &mServices->jobs,
+      cooker
     ));
 
     if (!config.rendering.enabled || mServices->device == nullptr) {

@@ -58,6 +58,16 @@ namespace conjure::renderer {
     inline constexpr f32 GLTF_MIN_LIGHT_RANGE = 0.1f;
     inline constexpr f32 GLTF_MAX_LIGHT_RANGE = 100.0f;
 
+    /// <summary>Shapes on the nodes of a generated model prefab. Missing settings keep old models decorative.</summary>
+    enum class model_collision : u8 {
+        NONE,
+        EXACT,
+        SIMPLIFIED
+    };
+
+    /// <summary>Cook one original mesh in local space, independently of its material parts and instances.</summary>
+    using gltf_collision_cooker = core::result<assets::imported_asset> (*)(cpu_geometry_view geometry);
+
     /// <summary>
     /// 'generateTangents' decides how a primitive gets its tangents when the file does not give them
     /// (docs/design/02_renderer.md R20): true builds them from the TEXCOORD_0 derivatives
@@ -83,6 +93,7 @@ namespace conjure::renderer {
         f32 scale = 1.0f;
         bool importCameras = false;
         bool importLights = true;
+        model_collision collision = model_collision::NONE;
 
         [[nodiscard]] bool operator==(const gltf_import_options &other) const noexcept = default;
     };
@@ -154,12 +165,18 @@ namespace conjure::renderer {
     /// materials and textures are sub-assets ("mesh/<index>", "material/<index>", "texture/<index>")
     /// with stable uuids. Parts use "mesh/<index>/part/<n>" with n starting at 1.
     /// Settings mirror gltf_import_options as
-    /// { "generateTangents": true, "scale": 1.0, "importCameras": false, "importLights": true }.
+    /// { "generateTangents": true, "scale": 1.0, "importCameras": false, "importLights": true, "collision": "none" }.
+    /// Both "exact" and "simplified" publish the same "collision/<index>" geometry. Once issued,
+    /// these ids keep their data for placed copies even when the choice goes back to "none".
     /// The importer's warnings become the import's warnings.
     /// </summary>
     class CONJURE_API gltf_asset_importer final : public assets::asset_importer {
+        private:
+            gltf_collision_cooker mCookCollision = nullptr;
+
         public:
             gltf_asset_importer();
+            explicit gltf_asset_importer(gltf_collision_cooker cooker);
             ~gltf_asset_importer() override;
 
         public:
@@ -167,6 +184,7 @@ namespace conjure::renderer {
             [[nodiscard]] u32 version() const noexcept override;
             [[nodiscard]] std::span<const std::string_view> extensions() const noexcept override;
             [[nodiscard]] core::json::document default_settings() const override;
+            [[nodiscard]] core::json::document describe_settings() const override;
             [[nodiscard]] core::result<assets::import_output> import(assets::import_context &context) const override;
     };
 

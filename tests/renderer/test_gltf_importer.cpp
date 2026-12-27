@@ -1736,6 +1736,28 @@ TEST_SUITE("renderer/gltf_importer") {
         CHECK(externalContext.side_files()[0] == "assets://models/ext.bin");
     }
 
+    TEST_CASE("gltf_asset_importer - collision requires an explicit mode and a cooker") {
+        const gltf_asset_importer importer = {};
+        CHECK(importer.default_settings().root()["collision"].as_string() == "none");
+        CHECK(importer.describe_settings().root()[0]["onlyWhile"].is_object());
+        core::vfs::memory_file_system files = {};
+        const auto bytes = bytes_of(scene_builder().build_embedded());
+        assets::sub_asset_table ids = {};
+        const auto cook = [&](const core::json::document &settings) {
+            assets::import_context context(
+              files, "assets://rig.gltf", "assets/rig.gltf", bytes, settings.root(), "windows",
+              renderer_support::test_asset_id(20), ids, {}
+            );
+            return importer.import(context);
+        };
+        CONJURE_REQUIRE_OK(cook(core::json::document::object()));
+        for (const auto mode : {"exact", "simplified", "guess"}) {
+            CAPTURE(mode);
+            CHECK_FALSE(cook(core::json::object({{"collision", mode}})).has_value());
+        }
+        CONJURE_REQUIRE_OK(cook(core::json::object({{"collision", "none"}})));
+    }
+
     TEST_CASE("gltf_asset_importer - generateTangents in the settings reaches the cooked mesh and the warnings") {
         gltf_test_builder builder = {};
         add_placed_mesh(builder, turned_uv_quad("wall", add_normal_mapped_material(builder, "bricks")));

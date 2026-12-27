@@ -74,6 +74,7 @@
 #endif
 
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -1089,6 +1090,57 @@ TEST_SUITE("editor/commands_asset_prefab") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("asset.import - one local collision mesh per original survives switching to None") {
+        using testing::gltf_builder::gltf_test_builder;
+        gltf_test_builder builder = {};
+        auto first = gltf_test_builder::quad(1.0f, builder.add_material({}));
+        first.positions.push_back(math::vec3(500.0f));
+        first.normals.push_back(math::vec3(0.0f, 0.0f, 1.0f));
+        first.uv0.push_back(math::vec2(0.0f));
+        first.indices.insert(first.indices.end(), {4, 4, 4});
+        const auto mesh = builder.add_mesh(first);
+        for (u32 index = 1; index < 9; ++index) {
+            builder.add_primitive(mesh, gltf_test_builder::quad(1.0f, builder.add_material({})));
+        }
+        builder.add_node({.mesh = mesh});
+        builder.add_node({.mesh = mesh});
+        editor_test::headless_editor editor = {};
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        write_file(editor.project_directory() / "assets/part.gltf", builder.build_embedded());
+        const auto import = [&](std::string_view mode) {
+            (void) editor.ok("asset.import", core::json::object({
+              {"source", "part.gltf"}, {"options", core::json::object({{"collision", mode}, {"scale", 3.0}})}
+            }));
+        };
+        (void) editor.ok("asset.import", core::json::object({{"source", "part.gltf"}}));
+        constexpr std::string_view PATH = "assets://part.gltf#collision/0";
+        CHECK_FALSE(database.find_by_path(PATH).has_value());
+        import("exact");
+        const auto id = database.find_by_path(PATH);
+        REQUIRE(id.has_value());
+        CHECK(database.find_by_path("assets://part.gltf#mesh/0/part/2").has_value());
+        CHECK_FALSE(database.find_by_path("assets://part.gltf#collision/1").has_value());
+        auto &cache = CONJURE_REQUIRE_NOT_NULL(database.cache());
+        const auto blob = cache.read(*id);
+        CONJURE_REQUIRE_OK(blob);
+        const auto cooked = physics::collision_mesh_asset::from_payload(blob->payload);
+        CONJURE_REQUIRE_OK(cooked);
+        CHECK(cooked->indices().size() == 9 * 6);
+        for (const auto &position : cooked->positions()) {
+            CHECK(position.z == 0.0f);
+            CHECK(std::abs(position.x) == 1.0f);
+        }
+        for (const auto mode : {"simplified", "none"}) {
+            import(mode);
+            CHECK(database.find_by_path(PATH) == id);
+            const auto again = cache.read(*id);
+            CONJURE_REQUIRE_OK(again);
+            CHECK(again->payload == blob->payload);
+        }
+    }
+    #endif
+
     TEST_CASE("asset.import - a binary GLB model prefab carries a mesh, its material and a light") {
         using testing::gltf_builder::gltf_test_builder;
         gltf_test_builder builder = {};

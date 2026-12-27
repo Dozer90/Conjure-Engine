@@ -43,6 +43,11 @@ asset_id sub_asset_table::id_for(std::string_view subPath) {
     return allocated;
 }
 
+bool sub_asset_table::contains(std::string_view subPath) const {
+    const std::scoped_lock lock(mMutex);
+    return std::ranges::find(mEntries, subPath, &sub_asset_entry::subPath) != mEntries.end();
+}
+
 std::vector<sub_asset_entry> sub_asset_table::entries() const {
     std::vector<sub_asset_entry> copy = {};
     {
@@ -112,6 +117,10 @@ asset_id import_context::sub_asset_id(std::string_view subPath) {
         return asset_id();
     }
     return mSubAssets->id_for(subPath);
+}
+
+bool import_context::has_sub_asset(std::string_view subPath) const {
+    return mSubAssets->contains(subPath);
 }
 
 std::optional<asset_id> import_context::find_asset_by_path(std::string_view path) const {

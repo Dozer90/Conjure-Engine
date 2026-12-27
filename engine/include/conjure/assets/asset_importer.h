@@ -51,6 +51,9 @@ namespace conjure::assets {
             /// </summary>
             [[nodiscard]] asset_id id_for(std::string_view subPath);
 
+            /// <summary>Whether this path already has a reserved id. Does not allocate an id.</summary>
+            [[nodiscard]] bool contains(std::string_view subPath) const;
+
             /// <summary>
             /// Every entry, sorted by sub path.
             /// </summary>
@@ -149,6 +152,9 @@ namespace conjure::assets {
             /// Stable uuid for a named sub-asset; allocated on first use, persisted to the meta.
             /// </summary>
             [[nodiscard]] asset_id sub_asset_id(std::string_view subPath);
+
+            /// <summary>Whether an earlier import reserved this sub-asset, even if since removed.</summary>
+            [[nodiscard]] bool has_sub_asset(std::string_view subPath) const;
 
             /// <summary>
             /// Uuid of another source of the project by asset path ("assets://textures/a.png") or

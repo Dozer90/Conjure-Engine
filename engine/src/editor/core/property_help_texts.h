@@ -23,7 +23,16 @@ namespace conjure::editor::help {
     };
 
     // Import settings and cooked facts, by the id the importer writes to the sidecar.
-    inline constexpr std::array<help_entry, 10> IMPORT_SETTING_TEXTS = {{
+    inline constexpr auto IMPORT_SETTING_TEXTS = std::to_array<help_entry>({
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        {"conjure.renderer.gltf", "collision",
+          "Exact keeps openings for static or kinematic objects. Simplified wraps each mesh for moving objects "
+          "and fills holes and hollows. Split an arch into posts and a lintel, or use Exact for a fixed arch."},
+        {"conjure.renderer.gltf", "scale", "Multiplies the size of the model. Use a number above zero."},
+        {"conjure.renderer.gltf", "generateTangents", "Builds directions for normal maps from the texture layout."},
+        {"conjure.renderer.gltf", "importCameras", "Adds the cameras from the model to the prefab."},
+        {"conjure.renderer.gltf", "importLights", "Adds the lights from the model to the prefab."},
+#endif
         {"conjure.audio.clip", "kind",
           "Whether Assets lists it as music or as a sound. It changes nothing about how it plays.\n"
           "Automatic: a streamed file is music, any other a sound."},
@@ -46,11 +55,12 @@ namespace conjure::editor::help {
           "What is drawn past the edge: the texture again, its last pixels, or the texture mirrored."},
         {"conjure.renderer.texture", "generateMips",
           "Smaller copies for when it is far away. Without them it shimmers. Takes a third more memory."},
-    }};
+    });
 
     inline constexpr std::string_view STREAMED_HELP =
       "Does nothing for a streamed file. Set Storage to In memory to use it.";
-    inline constexpr std::array<help_entry, 4> IMPORT_DISABLED_TEXTS = {{
+    inline constexpr std::array<help_entry, 5> IMPORT_DISABLED_TEXTS = {{
+        {"conjure.renderer.gltf", "collision", "This editor was built without physics support."},
         {"conjure.audio.clip", "streamThresholdSeconds", "Only used while Storage is Automatic."},
         {"conjure.audio.clip", "forceMono", STREAMED_HELP},
         {"conjure.audio.clip", "sampleRate", STREAMED_HELP},

@@ -18,7 +18,8 @@ using namespace conjure;
 core::result<void> conjure::renderer::renderer::register_asset_types(
   assets::asset_type_registry &types,
   assets::importer_registry &importers,
-  core::jobs::job_system *jobs
+  core::jobs::job_system *jobs,
+  gltf_collision_cooker cookCollision
 ) {
     CONJURE_TRY(
       types.register_type(assets::make_asset_type_desc<mesh_asset>(std::make_unique<mesh_loader>(), MESH_BLOB_VERSION))
@@ -39,7 +40,7 @@ core::result<void> conjure::renderer::renderer::register_asset_types(
     CONJURE_TRY(types.register_type(
       assets::make_asset_type_desc<environment_asset>(std::make_unique<environment_loader>(), ENVIRONMENT_BLOB_VERSION)
     ));
-    CONJURE_TRY(importers.register_importer(std::make_unique<gltf_asset_importer>()));
+    CONJURE_TRY(importers.register_importer(std::make_unique<gltf_asset_importer>(cookCollision)));
     CONJURE_TRY(importers.register_importer(std::make_unique<texture_importer>(jobs)));
     CONJURE_TRY(importers.register_importer(std::make_unique<material_importer>()));
     CONJURE_TRY(importers.register_importer(std::make_unique<environment_importer>(jobs)));

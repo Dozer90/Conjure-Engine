@@ -339,6 +339,9 @@ TEST_SUITE("assets/asset_importer") {
             1
           ), subAssets, resolver
         );
+        CHECK(context.has_sub_asset("mesh/Body"));
+        CHECK_FALSE(context.has_sub_asset("mesh/Head"));
+        CHECK_FALSE(subAssets.changed());
         CHECK(context.sub_asset_id("mesh/Body") == test_id(5));
         const asset_id fresh = context.sub_asset_id("mesh/Head");
         CHECK(context.sub_asset_id("mesh/Head") == fresh);

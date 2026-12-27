@@ -1,6 +1,7 @@
 #pragma once
 
 #include "conjure/renderer/environment_asset.h"
+#include "conjure/renderer/gltf_importer.h"
 #include "conjure/renderer/gpu_ids.h"
 #include "conjure/renderer/limits.h"
 #include "conjure/renderer/material_asset.h"
@@ -465,7 +466,8 @@ namespace conjure::renderer {
             [[nodiscard]] static core::result<void> register_asset_types(
               assets::asset_type_registry &types,
               assets::importer_registry &importers,
-              core::jobs::job_system *jobs = nullptr
+              core::jobs::job_system *jobs = nullptr,
+              gltf_collision_cooker cookCollision = nullptr
             );
 
             /// <summary>
