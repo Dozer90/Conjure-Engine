@@ -9,6 +9,10 @@
 #include "conjure/core/math/ray.h"
 #include "conjure/editor/picker.h"
 
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #include "conjure/physics/physics_world.h"
+#endif
+
 #include <string>
 #include <vector>
 
@@ -300,6 +304,25 @@ TEST_SUITE("editor/picker") {
         CHECK_FALSE(pick_bounds(scene, none, entity_of(sprite)).has_value());
         CHECK_FALSE(pick_bounds(scene, none, entity_of(camera)).has_value());
     }
+
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("pick - physics selects the joined child under the ray") {
+        editor_test::headless_editor editor = {};
+        const auto owner = editor.create_entity("Table");
+        const auto leg = editor.create_entity("Leg", owner);
+        (void) editor.ok("component.add", core::json::object({{"entity", owner}, {"type", "rigid_body"}}));
+        (void) editor.ok("component.add", core::json::object({{"entity", leg}, {"type", "box_collider"}}));
+        editor.pump(1);
+        pick_context context = {};
+        context.scene = &editor.scene();
+        context.physics = editor.context().physics();
+        REQUIRE(context.physics != nullptr);
+        context.physics->push_transforms(1.0f / 60.0f);
+        const auto picked = pick(forward_ray(), {}, pick_mode::PHYSICS, context);
+        REQUIRE(picked.hit);
+        CHECK(picked.guid.to_string() == leg);
+    }
+#endif
 
     TEST_CASE("pick - physics mode delegates to the physics world and misses without bodies") {
         editor_test::headless_editor editor = {};

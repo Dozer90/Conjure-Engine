@@ -519,6 +519,79 @@ TEST_SUITE("editor/overlay_shapes") {
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
 
+    TEST_CASE("emit_colliders - a joined box follows the scaled and rotated owner exactly once") {
+        editor_test::headless_editor editor = {};
+        const auto cart = editor.create_entity("Cart");
+        const auto rail = editor.create_entity("Rail", cart);
+        (void) editor.ok("component.add", core::json::object({{"entity", cart}, {"type", "rigid_body"}}));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", cart},
+          {"position", core::json::array({10.0f, 2.0f, 3.0f})},
+          {"rotation", core::json::array({0.0f, 0.0f, 90.0f})},
+          {"scale", core::json::array({2.0f, 2.0f, 2.0f})},
+        }));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", rail},
+          {"position", core::json::array({2.0f, 0.0f, 0.0f})},
+        }));
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", rail},
+          {"type", "box_collider"},
+          {"value", core::json::object({
+            {"halfExtents", core::json::array({1.0f, 0.5f, 0.25f})},
+            {"offset", core::json::array({0.0f, 1.0f, 0.0f})},
+          })},
+        }));
+        editor.pump(1);
+        convex_hull_cache hulls = {};
+        recording_sink sink = {};
+        hulls.begin_frame();
+        REQUIRE(emit_colliders(editor.scene(), hulls, sink).complete);
+        REQUIRE(sink.count(overlay_mark::COLLIDER) == 12);
+        // (2,1,0) in cart space becomes (-2,4,0), and the X and Y extents exchange places.
+        CHECK(near(
+          sink.extent(overlay_mark::COLLIDER),
+          math::aabb{math::vec3(7.0f, 4.0f, 2.5f), math::vec3(9.0f, 8.0f, 3.5f)}
+        ));
+    }
+
+    TEST_CASE("emit_colliders - Play waits for a whole new assembly but keeps live solids during a load") {
+        editor_test::headless_editor editor = {};
+        const auto hull = import_collision_mesh(editor, "rail.obj", DENTED_CUBE_OBJ);
+        const auto cart = editor.create_entity("Cart");
+        const auto rail = editor.create_entity("Rail", cart);
+        const auto hood = editor.create_entity("Hood", cart);
+        editor.pump(1);
+        auto &simulation = CONJURE_REQUIRE_NOT_NULL(editor.context().physics());
+        (void) editor.ok("component.add", core::json::object({{"entity", cart}, {"type", "rigid_body"}}));
+        for (const auto &part : {cart, rail, hood}) {
+            (void) editor.ok("component.add", core::json::object({{"entity", part}, {"type", "box_collider"}}));
+        }
+        bool live = false;
+        SUBCASE("before first creation") {
+            REQUIRE(simulation.body_count() == 0);
+        }
+        SUBCASE("after first creation") {
+            simulation.push_transforms(1.0f / 60.0f);
+            REQUIRE(simulation.body_count() == 1);
+            live = true;
+        }
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", rail},
+          {"type", "convex_collider"},
+          {"value", core::json::object({{"mesh", hull}})},
+        }));
+        require_load_queued(editor, hull);
+        simulation.push_transforms(1.0f / 60.0f);
+        CHECK(simulation.body_count() == (live ? 1u : 0u));
+        convex_hull_cache hulls = {};
+        hulls.begin_frame();
+        recording_sink sink = {};
+        const auto shown = emit_colliders(editor.scene(), hulls, sink, &simulation);
+        CHECK(shown.shapes == (live ? 3u : 0u));
+        CHECK(sink.count(overlay_mark::COLLIDER) == (live ? 36u : 0u));
+    }
+
     TEST_CASE("emit_colliders - a child supplies the joint geometry and keeps its own trigger") {
         editor_test::headless_editor editor = {};
         const auto cart = editor.create_entity("Cart");

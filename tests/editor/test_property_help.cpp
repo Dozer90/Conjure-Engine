@@ -244,6 +244,24 @@ namespace {
 TEST_SUITE("editor/property_help") {
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("property_help - the body and trigger texts explain child colliders") {
+        editor_test::headless_editor editor = {};
+        bool motion = false;
+        usize triggers = 0;
+        for (const auto &[name, text] : component_texts(editor)) {
+            if (name == "conjure.physics.rigid_body.motionType") {
+                CHECK(text.find("child without its own rigid body") != std::string::npos);
+                motion = true;
+            } else if (name.starts_with("conjure.physics.") && name.ends_with("_collider.isTrigger")) {
+                CAPTURE(name);
+                CHECK(text.find("child of a solid body") != std::string::npos);
+                ++triggers;
+            }
+        }
+        CHECK(motion);
+        CHECK(triggers == 5);
+    }
+
     TEST_CASE("property_help - the lift departure help names the choice shown in the Inspector") {
         editor_test::headless_editor editor = {};
         bool found = false;

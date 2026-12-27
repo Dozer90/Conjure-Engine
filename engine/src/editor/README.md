@@ -795,6 +795,9 @@ frame it is open, so it stays the renderer's
 first view; its view sets `renderer::view_flags::KEEP_COVERAGE_ALPHA`, so the theme's backdrop and the Grid show where
 nothing drew, and the overlays stack in the options strip's order (Grid under the scene, bounds under the colliders);
 the play outline is drawn last, over every overlay.
+Physics picking returns the object contributing the hit shape. In Play, collider lines wait for the
+owner's first body. On a live assembly, a loading mesh no longer hides the same child's ready solids.
+The editing preview works from the authored components without requiring a simulation.
 Physics also draws joint pivots, travel and length markers. A dashed warning cross means
 the connection is waiting. Edit previews the authored pose and Play uses both live ends.
 Pinning either Other or To World persists them together. Also pin a new partner created

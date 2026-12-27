@@ -822,10 +822,22 @@ namespace conjure::editor {
             } else {
                 const auto colliders = colliders_of(world, entity, ids);
                 const auto part = physics::plan_child_colliders(world, entity, colliders);
-                if (part.joined && !part.invalid) {
+                // In Play the whole assembly waits for first creation. Later edits can leave
+                // working shapes installed while an individual mesh is still loading.
+                if (part.joined && !part.invalid && (simulation == nullptr || simulation->has_body(part.owner))) {
                     const auto owner = scene.world_transform_of(part.owner);
                     if (owner.has_value()) {
-                        const auto solids = colliders.matching(false);
+                        auto solids = colliders.matching(false);
+                        if (simulation != nullptr) {
+                            if (solids.convex != nullptr && solids.convex->mesh.get() == nullptr) {
+                                solids.convex = nullptr;
+                            }
+                            if (solids.mesh != nullptr && physics::plan_collider_body(
+                              {.mesh = solids.mesh}, part.motion, math::vec3(1.0f)
+                            ).pending) {
+                                solids.mesh = nullptr;
+                            }
+                        }
                         const auto plan = physics::plan_collider_body(solids, part.motion, part.scale);
                         math::transform relative = {};
                         relative.position = part.position;
@@ -840,6 +852,10 @@ namespace conjure::editor {
                 if (drawn != shape_drawn::STOPPED && (!part.joined || part.sensor)) {
                     const auto local = part.joined ? colliders.matching(true) : colliders;
                     const auto *body = read<physics::rigid_body>(world, entity, ids.body);
+                    if (body != nullptr && simulation != nullptr && !simulation->has_body(entity)
+                      && world.has<scene::children>(entity)) {
+                        return true;
+                    }
                     const auto motion = body == nullptr ? physics::motion_type::STATIC : body->motionType;
                     const auto plan = physics::plan_collider_body(local, motion, pose->scale);
                     const auto placement = plan.scaled ? pose->to_matrix() : unscaled_matrix(*pose);

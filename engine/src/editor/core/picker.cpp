@@ -399,7 +399,7 @@ namespace conjure::editor {
             result.point = hit->point;
             result.normal = hit->normal;
             result.distance = hit->distance;
-            result.guid = context.scene->guid_of(hit->entity).value_or(core::uuid::null());
+            result.guid = context.scene->guid_of(hit->part).value_or(core::uuid::null());
 #endif
             return result;
         }

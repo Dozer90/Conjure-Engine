@@ -175,7 +175,7 @@ namespace conjure::editor::help {
           "From the starting pivot in world metres. This end stays still."},
         {"conjure.physics.rigid_body", "motionType",
           "Static never moves, Kinematic is moved by scripts and pushes others aside, and Dynamic is moved by "
-          "gravity, forces and collisions. The entity needs a collider too."},
+          "gravity, forces, and collisions. Add a collider here or on a child without its own rigid body."},
         {"conjure.physics.rigid_body", "layer",
           "The number of the physics layer, which decides what this collides with. A new project has only layer 0, "
           "and a number without a layer counts as 0. It is separate from the entity's own layer."},
@@ -208,15 +208,17 @@ namespace conjure::editor::help {
         {"conjure.physics.box_collider", "rotation",
           "How the shape is turned compared with the entity, in degrees."},
         {"conjure.physics.box_collider", "isTrigger",
-          "Lets others pass through and only tells scripts that they touched it, for pickups and doors. A dynamic "
-          "body with it falls through the floor. An entity with several colliders needs it on in all of them."},
+          "Lets others pass through and tells scripts when they touch it. A dynamic trigger falls through the "
+          "floor. Turn this on for all colliders together, except on a child of a solid body, where a trigger "
+          "can sit beside a solid collider."},
         {"conjure.physics.sphere_collider", "radius",
           "The sphere's radius, in metres. It follows the entity's scale only when that is the same on every axis."},
         {"conjure.physics.sphere_collider", "offset",
           "How far the shape's centre lies from the entity's position, in metres before the entity's scale."},
         {"conjure.physics.sphere_collider", "isTrigger",
-          "Lets others pass through and only tells scripts that they touched it, for pickups and doors. A dynamic "
-          "body with it falls through the floor. An entity with several colliders needs it on in all of them."},
+          "Lets others pass through and tells scripts when they touch it. A dynamic trigger falls through the "
+          "floor. Turn this on for all colliders together, except on a child of a solid body, where a trigger "
+          "can sit beside a solid collider."},
         {"conjure.physics.capsule_collider", "radius",
           "The radius of the capsule and its round ends, in metres. It follows the entity's scale only when that is "
           "the same on every axis."},
@@ -228,8 +230,9 @@ namespace conjure::editor::help {
         {"conjure.physics.capsule_collider", "rotation",
           "How the shape is turned compared with the entity, in degrees."},
         {"conjure.physics.capsule_collider", "isTrigger",
-          "Lets others pass through and only tells scripts that they touched it, for pickups and doors. A dynamic "
-          "body with it falls through the floor. An entity with several colliders needs it on in all of them."},
+          "Lets others pass through and tells scripts when they touch it. A dynamic trigger falls through the "
+          "floor. Turn this on for all colliders together, except on a child of a solid body, where a trigger "
+          "can sit beside a solid collider."},
         {"conjure.physics.convex_collider", "mesh",
           "The collision mesh to wrap, such as an imported OBJ file. The shape is its outer hull, so hollows are "
           "filled in. Without a mesh this collider does nothing."},
@@ -241,15 +244,16 @@ namespace conjure::editor::help {
         {"conjure.physics.convex_collider", "convexRadius",
           "The most the shape's edges are rounded, in metres. A small shape gets less. The default is 0.05."},
         {"conjure.physics.convex_collider", "isTrigger",
-          "Lets others pass through and only tells scripts that they touched it, for pickups and doors. A dynamic "
-          "body with it falls through the floor. An entity with several colliders needs it on in all of them."},
+          "Lets others pass through and tells scripts when they touch it. A dynamic trigger falls through the "
+          "floor. Turn this on for all colliders together, except on a child of a solid body, where a trigger "
+          "can sit beside a solid collider."},
         {"conjure.physics.mesh_collider", "mesh",
           "The collision mesh to use as the exact shape, such as an imported OBJ file, for floors and walls. A "
           "dynamic body can't use it: take a convex collider there. Without a mesh this collider does nothing."},
         {"conjure.physics.mesh_collider", "isTrigger",
           "Lets others pass through and only tells scripts when they touch the surface: something fully inside isn't "
-          "noticed, so take another collider for an area. An entity with several colliders needs it on in all of "
-          "them."},
+          "noticed. Turn this on for all colliders together, except on a child of a solid body, where a trigger "
+          "can sit beside a solid collider."},
         {"conjure.physics.physics_material", "friction",
           "How much the surface grips: 0 slides like ice, 1 holds well. Two touching surfaces share a value between "
           "theirs."},
