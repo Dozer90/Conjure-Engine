@@ -1998,6 +1998,42 @@ TEST_SUITE("editor/kit/popups") {
     /*=======================================================================*/
     // Modal dialogs
 
+    TEST_CASE("modal_dialog - folder decoration stays on the specified line and follows a wrapped name") {
+        kit_test::kit_test_frame frame;
+        const std::string name = "folder " + std::string(132, 'a');
+        const std::string support = "A folder and a file";
+        bool wrap = false;
+        SUBCASE("the supporting sentence happens to mention the same folder") {}
+        SUBCASE("the marked name spans lines of the supporting sentence") {
+            wrap = true;
+        }
+        const std::function<void()> body = [&] {
+            if (button("open", {.label = "Open"}, rect::at(math::vec2(20, 20), math::vec2(100, 26)))) {
+                open_popup("folder");
+            }
+            modal_dialog prompt("folder");
+            if (prompt.open()) {
+                if (wrap) {
+                    prompt.headline("Move?", name, prompt_sign::NONE, {}, {0, name.size()});
+                } else {
+                    prompt.headline("Delete folder?", support, prompt_sign::NONE, {7, 6});
+                }
+                (void) prompt.buttons({.cancel = "Cancel"});
+            }
+        };
+        open_dialog(frame, body);
+        const auto &line = CONJURE_REQUIRE_NOT_NULL(label_with(frame, wrap ? name : support));
+        const auto &window = CONJURE_REQUIRE_NOT_NULL(popup_window(kit_id("folder")));
+        const auto ink = frame.kit().tokens().colour(colour_token::STRONG);
+        if (wrap) {
+            REQUIRE(line.bounds.height() >= 34.0f);
+            const auto last = rect::at({line.bounds.min.x, line.bounds.max.y - 16.0f}, {line.bounds.width(), 16.0f});
+            CHECK(vertices_in(*window.DrawList, ink, last) > 0);
+        } else {
+            CHECK(vertices_in(*window.DrawList, ink, line.bounds.inset(1.0f)) == 0);
+        }
+    }
+
     TEST_CASE("prompt_size - binary steps with decimal labels trim only a trailing zero") {
         constexpr u64 MB = 1024 * 1024;
         constexpr u64 GB = 1024 * MB;
@@ -2022,7 +2058,7 @@ TEST_SUITE("editor/kit/popups") {
             if (!prompt.open()) {
                 return;
             }
-            prompt.headline("Delete ui?", "This can't be undone.", prompt_sign::WARNING, "ui");
+            prompt.headline("Delete ui?", "This can't be undone.", prompt_sign::WARNING, {7, 2});
             prompt.facts({{"Needs", "2 GB"}, {"Your limit", "1 GB"}});
             prompt.form_row("Name");
             (void) button("first", {.label = "One"});

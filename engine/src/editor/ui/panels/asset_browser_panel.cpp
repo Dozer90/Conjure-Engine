@@ -2273,14 +2273,15 @@ namespace conjure::editor::ui {
         const auto title = std::format("{} {}?", permanent ? "Permanently Delete" : "Delete", folder);
         const auto line = used != 0 ? std::string("References that need resolving:") :
           std::format("Are you sure you want to delete this folder and {} file{}?", count, count == 1 ? "" : "s");
-        dialog.headline(title, line, permanent ? kit::prompt_sign::WARNING : kit::prompt_sign::NONE, folder);
+        const kit::prompt_span name = {title.size() - folder.size() - 1, folder.size()};
+        dialog.headline(title, line, permanent ? kit::prompt_sign::WARNING : kit::prompt_sign::NONE, name);
         if (used != 0 || count == 0) {
             support::hint_line(std::format("{} {}, {} in use", count, count == 1 ? "file" : "files", used));
         }
         if (preview["missingInUse"].as_bool()) {
             support::hint_line("Some files in use are already missing.");
         }
-        if (preview["fileCountWithMeta"].as_u64() != count) {
+        if (count == 0 && preview["fileCountWithMeta"].as_u64() != 0) {
             support::hint_line("The .meta files go with the folder.");
         }
         if (preview["links"].as_u64() != 0) {

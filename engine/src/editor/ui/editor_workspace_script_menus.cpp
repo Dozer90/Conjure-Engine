@@ -536,7 +536,8 @@ namespace conjure::editor::ui {
               std::format("Copy {} into the Project?", file),
               std::format("Only scripts in {} are used.", folder),
               kit::prompt_sign::NONE,
-              folder
+              {},
+              {std::string_view("Only scripts in ").size(), folder.size()}
             );
             dialog.facts({{"To", mLocate.folder, true}});
         } else {
@@ -900,11 +901,13 @@ namespace conjure::editor::ui {
               kit::prompt_sign::FAILURE
             );
         } else if (hasScripts) {
+            const auto title = std::format("Move {} into {}?", count, assetsFolder);
             dialog.headline(
-              std::format("Move {} into {}?", count, assetsFolder),
+              title,
               std::format("Only scripts in {} are used.", assetsFolder),
               kit::prompt_sign::NONE,
-              assetsFolder
+              {title.size() - assetsFolder.size() - 1, assetsFolder.size()},
+              {std::string_view("Only scripts in ").size(), assetsFolder.size()}
             );
         } else {
             dialog.headline("Move Game.csproj to the Project Folder?");

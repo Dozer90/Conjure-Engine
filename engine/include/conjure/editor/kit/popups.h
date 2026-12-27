@@ -680,6 +680,14 @@ namespace conjure::editor::kit {
     [[nodiscard]] std::string prompt_size(u64 bytes);
 
     /// <summary>
+    /// A byte range in one UTF-8 prompt sentence. Start and end on character boundaries.
+    /// </summary>
+    struct prompt_span {
+        usize start = 0;
+        usize length = 0;
+    };
+
+    /// <summary>
     /// A fact in a prompt. A path or name on its own has no label.
     /// </summary>
     struct prompt_fact {
@@ -825,7 +833,8 @@ namespace conjure::editor::kit {
               std::string_view text,
               std::string_view line = {},
               prompt_sign sign = prompt_sign::NONE,
-              std::string_view folder = {}
+              prompt_span folder = {},
+              prompt_span lineFolder = {}
             );
 
             /// <summary>

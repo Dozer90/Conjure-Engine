@@ -3863,6 +3863,29 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(std::filesystem::exists(file));
     }
 
+    TEST_CASE("asset_browser_panel - an unused folder shows its file count without internal metadata advice") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor_test::write_tiny_png(editor.project_directory() / "assets/folder/image.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "folder/image.png"}}));
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        frames(scope, panel, editor, 3);
+        const usize row = row_of(editor, panel, scope, "folder");
+        click_asset_menu(editor, panel, scope, row, asset_browser_panel::DELETE_ITEM);
+        frames(scope, panel, editor, 3);
+        CHECK(label_holds("Are you sure you want to delete this folder and 1 file?"));
+        CHECK_FALSE(label_holds(".meta files go with the folder"));
+        REQUIRE(ImGui::GetCurrentContext()->NavId == CONJURE_REQUIRE_NOT_NULL(record().find("cancel")).id);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+        draw_frame(scope, panel, editor);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+        frames(scope, panel, editor, 2);
+        CHECK(record().find("confirm") == nullptr);
+        CHECK(std::filesystem::exists(file));
+    }
+
     TEST_CASE("asset_browser_panel - sidecars alone still ask before the folder goes") {
         editor_test::headless_editor editor = {};
         const auto meta = editor.project_directory() / "assets/box/old.png.meta";

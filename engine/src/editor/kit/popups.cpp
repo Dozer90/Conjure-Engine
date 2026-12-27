@@ -2226,7 +2226,7 @@ namespace conjure::editor::kit {
           std::string_view key,
           std::string_view text,
           type_role role,
-          std::string_view folder,
+          prompt_span folder,
           prompt_sign sign,
           bool supporting = false
         ) {
@@ -2239,8 +2239,9 @@ namespace conjure::editor::kit {
             const f32 pad = popup_px(4.0f, tokens);
             const f32 indent = sign == prompt_sign::NONE ? 0.0f : popup_px(28.0f, tokens);
             const f32 width = std::max(1.0f, available_width() - indent);
-            const usize pos = folder.empty() ? std::string_view::npos : text.rfind(folder);
-            const f32 reserve = pos == std::string_view::npos ? 0.0f : icon + 3.0f * pad;
+            const usize pos = std::min(folder.start, text.size());
+            const usize limit = pos + std::min(folder.length, text.size() - pos);
+            const f32 reserve = pos == limit ? 0.0f : icon + 3.0f * pad;
             const f32 wrap = std::max(1.0f, (width - reserve) / scale);
             usize count = 0;
             detail::for_each_wrapped_line(text, wrap, metrics, role, [&](std::string_view) { ++count; });
@@ -2260,15 +2261,22 @@ namespace conjure::editor::kit {
                 paint.icon("asset.problem", at, popup_px(18.0f, tokens), colour);
             }
             at.x += indent;
+            bool marked = false;
             detail::for_each_wrapped_line(text, wrap, metrics, role, [&](std::string_view line) {
                 const usize offset = static_cast<usize>(line.data() - text.data());
-                if (pos >= offset && pos < offset + line.size()) {
-                    const auto prefix = line.substr(0, pos - offset);
-                    const auto name = line.substr(prefix.size(), folder.size());
+                const usize first = std::max(pos, offset);
+                const usize last = std::min(limit, offset + line.size());
+                if (first < last) {
+                    const auto prefix = line.substr(0, first - offset);
+                    const auto name = line.substr(prefix.size(), last - first);
                     prompt_text(paint, role, at, ink, prefix, scale);
-                    math::vec2 part(at.x + metrics.measure(role, prefix).x * scale + pad, at.y);
-                    paint.icon("asset.folder", part, icon, colour_token::STRONG);
-                    part.x += icon + pad;
+                    math::vec2 part(at.x + metrics.measure(role, prefix).x * scale, at.y);
+                    if (!marked) {
+                        part.x += pad;
+                        paint.icon("asset.folder", part, icon, colour_token::STRONG);
+                        part.x += icon + pad;
+                        marked = true;
+                    }
                     prompt_text(paint, role, part, colour_token::STRONG, name, scale);
                     const f32 end = part.x + metrics.measure(role, name).x * scale;
                     const f32 base = part.y + height;
@@ -2304,13 +2312,14 @@ namespace conjure::editor::kit {
       std::string_view text,
       std::string_view line,
       prompt_sign sign,
-      std::string_view folder
+      prompt_span folder,
+      prompt_span lineFolder
     ) {
         mWarning = sign == prompt_sign::WARNING;
         prompt_line(*mKit, mPromptKey, text, type_role::HEADING, folder, sign);
         if (!line.empty()) {
             prompt_gap(3.0f, mKit->tokens());
-            prompt_line(*mKit, {}, line, type_role::BODY, folder, sign, true);
+            prompt_line(*mKit, {}, line, type_role::BODY, lineFolder, sign, true);
         }
     }
 
