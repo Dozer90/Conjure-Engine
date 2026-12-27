@@ -140,7 +140,9 @@ namespace {
         for (const kit::record_item &item : drawn.items()) {
             if (item.kind == kit::widget_kind::TREE_ROW) {
                 tree = true;
-                if (drawn.text_of(item) == "prefabs") {
+                // Its text goes on with its badge, such as "Cut".
+                const std::string_view text = drawn.text_of(item);
+                if (text == "prefabs" || text.starts_with("prefabs ")) {
                     return true;
                 }
             }

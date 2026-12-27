@@ -66,6 +66,10 @@ namespace {
 
         project_settings_panel &stage_layer() {
             scope.set_display_size(math::vec2(1600.0f, 1200.0f));
+            // Properties comes up first, as when a person opens one panel after the other: of two that begin in the same
+            // frame, the later one takes the front.
+            frame();
+            frame();
             REQUIRE(workspace.show_panel("project_settings"));
             auto *settings = dynamic_cast<project_settings_panel *>(workspace.find_panel("project_settings"));
             REQUIRE(settings != nullptr);
