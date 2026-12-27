@@ -14,6 +14,8 @@
 #include <charconv>
 #include <format>
 #include <iterator>
+#include <span>
+#include <vector>
 
 namespace conjure::editor::moving {
 
@@ -250,13 +252,71 @@ namespace conjure::editor::moving {
             return core::status::success();
         }
 
-        // This identifies likely calls by spelling and deliberately makes no claim about
-        // overload resolution, aliases, or paths assembled at run time.
-        [[nodiscard]] bool path_call(std::string_view prefix) {
-            if (prefix.ends_with("Scene.Load(") || prefix.ends_with("Prefab.Find(")) {
+        // Only recognise a whole receiver. A suffix such as MyScene.Load and an
+        // unrelated generic call after AssetRef<T> do not identify an engine load.
+        [[nodiscard]] bool path_call(std::span<const std::string_view> tokens) {
+            const auto take = [&](std::string_view token) {
+                if (tokens.empty() || tokens.back() != token) {
+                    return false;
+                }
+                tokens = tokens.first(tokens.size() - 1);
                 return true;
+            };
+            if (!take("(")) {
+                return false;
             }
-            return prefix.ends_with(">.Find(") && prefix.find("AssetRef<") != std::string_view::npos;
+            if (take("Load")) {
+                if (!take(".") || !take("Scene")) {
+                    return false;
+                }
+            } else if (take("Find") && take(".")) {
+                if (!take("Prefab")) {
+                    if (!take(">")) {
+                        return false;
+                    }
+                    usize depth = 1;
+                    while (!tokens.empty() && depth != 0) {
+                        if (take("<")) {
+                            --depth;
+                        } else if (take(">")) {
+                            ++depth;
+                        } else {
+                            tokens = tokens.first(tokens.size() - 1);
+                        }
+                    }
+                    if (depth != 0 || !take("AssetRef")) {
+                        return false;
+                    }
+                }
+            } else {
+                return false;
+            }
+            if (take(".")) {
+                if (!take("Conjure")) {
+                    return false;
+                }
+                if (take("::") && !take("global")) {
+                    return false;
+                }
+            }
+            return !take(".") && !take("::");
+        }
+
+        [[nodiscard]] usize skip_trivia(std::string_view source, usize i) {
+            while (i < source.size()) {
+                const auto rest = source.substr(i);
+                if (core::str::is_space(source[i])) {
+                    ++i;
+                } else if (rest.starts_with("//")) {
+                    i = std::min(source.size(), source.find('\n', i));
+                } else if (rest.starts_with("/*")) {
+                    const auto end = source.find("*/", i + 2);
+                    i = end == std::string_view::npos ? source.size() : end + 2;
+                } else {
+                    break;
+                }
+            }
+            return i;
         }
 
         // The same spelling fits a regular, a verbatim, and a raw literal, so the quotes around it can stay.
@@ -268,31 +328,36 @@ namespace conjure::editor::moving {
 
         // Lists each literal path that moves, and prepares the script with only those literals changed.
         void inspect_script(changes &plan, const std::string &name, std::string_view source) {
-            std::string prefix = {};
+            std::vector<std::string_view> prefix = {};
             std::string rewritten = {};
             usize copied = 0;
-            for (usize i = 0; i < source.size();) {
+            const auto identifier = [](char c) {
+                return core::str::is_alnum(c) || c == '_' || c == '@' || static_cast<unsigned char>(c) >= 0x80;
+            };
+            usize i = source.starts_with("\xEF\xBB\xBF") ? 3 : 0;
+            while (i < source.size()) {
+                i = skip_trivia(source, i);
+                if (i == source.size()) {
+                    break;
+                }
                 const auto rest = source.substr(i);
-                if (rest.starts_with("//")) {
-                    i = std::min(source.size(), source.find('\n', i));
-                    continue;
-                }
-                if (rest.starts_with("/*")) {
-                    const auto end = source.find("*/", i + 2);
-                    i = end == std::string_view::npos ? source.size() : end + 2;
-                    continue;
-                }
                 const bool verbatim = rest.starts_with("@\"");
                 const bool raw = rest.starts_with("\"\"\"");
                 if (source[i] != '"' && source[i] != '\'' && !verbatim) {
-                    if (!core::str::is_space(source[i])) {
-                        if (source[i] == ';' || source[i] == '{' || source[i] == '}') {
-                            prefix.clear();
+                    const auto start = i;
+                    if (source[i] == ';' || source[i] == '{' || source[i] == '}') {
+                        prefix.clear();
+                        ++i;
+                    } else {
+                        if (identifier(source[i])) {
+                            do {
+                                ++i;
+                            } while (i < source.size() && identifier(source[i]));
                         } else {
-                            prefix += source[i];
+                            i += rest.starts_with("::") ? usize(2) : usize(1);
                         }
+                        prefix.push_back(source.substr(start, i - start));
                     }
-                    ++i;
                     continue;
                 }
                 const auto start = i;
@@ -334,16 +399,24 @@ namespace conjure::editor::moving {
                 }
                 const auto next = path.empty() || !path_call(prefix) ? path : translate(plan, path);
                 if (next != path) {
-                    if (plain_literal(next) && source.substr(end).starts_with('"')) {
+                    const auto tail = skip_trivia(source, i);
+                    const bool whole = tail < source.size() && (source[tail] == ')' || source[tail] == ',');
+                    if (whole && plain_literal(next) && source.substr(end).starts_with('"')) {
                         rewritten.append(source.substr(copied, begin - copied));
                         rewritten += next;
                         copied = end;
                         ++plan.scriptPaths;
                     }
                     const auto line = 1 + std::ranges::count(source.substr(0, start), '\n');
-                    plan.warnings.push_back(std::format(
-                      "{}, line {}, loads {} by its path.", name, line, paths::filename(path)
-                    ));
+                    if (whole) {
+                        plan.warnings.push_back(std::format(
+                          "{}, line {}, loads {} by its path.", name, line, paths::filename(path)
+                        ));
+                    } else {
+                        plan.warnings.push_back(std::format(
+                          "{}, line {}, builds a path from {}. Change it by hand.", name, line, paths::filename(path)
+                        ));
+                    }
                 }
                 prefix.clear();
             }

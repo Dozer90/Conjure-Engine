@@ -127,6 +127,10 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    values. The Inspector may send them back unchanged with another edit, and undo can restore them.
    An `assets` array selects distinct primary assets for one database removal. The group shares one
    history entry and one preflight of all destinations. Its restores run as an atomic batch.
+   `asset.move` previews paths in scripts. A literal must fill the first argument of Scene.Load,
+   Prefab.Find or AssetRef<T>.Find, optionally qualified by Conjure or global::Conjure. A matching
+   fragment gets a warning only. Both answers use the same preview token. Only opting in to
+   updateScripts changes a script, and scriptPaths counts the replaceable literals.
    `asset.delete_folder` moves an entire project asset folder to one F756 slot. Preview counts ordinary
    files separately from sidecars. References to a missing source, a part or a linked asset still count
    even when no source bytes travel. A registered file link has only its asset row. Confirmation and Redo
