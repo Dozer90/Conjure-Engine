@@ -1,9 +1,10 @@
 #include "conjure/editor/ui/editor_layer.h"
 
+#include "editor/kit/edit_session.h"
 #include "editor/ui/ui_common.h"
-
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/kit/icons.h"
+#include "conjure/editor/kit/input.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/ui/editor_icon.h"
 #include "conjure/editor/ui/panels/viewport_panel.h"
@@ -13,6 +14,7 @@
 #include "conjure/engine/project.h"
 #include "conjure/platform/file_opener.h"
 #include "conjure/platform/file_picker.h"
+#include "conjure/platform/input.h"
 #include "conjure/platform/platform_error.h"
 #include "conjure/platform/window.h"
 
@@ -112,6 +114,9 @@ namespace conjure::editor::ui {
     }
 
     editor_layer::~editor_layer() {
+        if (mHostRegistered && number_captured() && mContext->ui_host() == this) {
+            release_number_pointer(mContext->engine_context(), true);
+        }
         unregister_host();
     }
 
@@ -144,7 +149,7 @@ namespace conjure::editor::ui {
     }
 
     void editor_layer::on_detach(engine::engine_context &engineContext) {
-        (void) engineContext;
+        release_number_pointer(engineContext, true);
         unregister_host();
         release_module_icons();
         mKit.set_picker({});
@@ -179,8 +184,64 @@ namespace conjure::editor::ui {
         }
     }
 
+    void editor_layer::update_number_pointer(engine::engine_context &engineContext) {
+        platform::window *window = engineContext.window;
+        const auto press = mKit.edits().number_press(number_captured());
+        if (!press || window == nullptr || !window->is_focused() || kit::application_focus_lost()) {
+            release_number_pointer(engineContext, true);
+            return;
+        }
+        if (!number_captured()) {
+            if (window->current_cursor_mode() != platform::cursor_mode::NORMAL) {
+                return;
+            }
+            // The platform keeps reporting logical motion past either screen edge. The field still applies its
+            // ordinary threshold, speed, and modifiers, and an unmoved click still enters text on release.
+            const auto locked = window->set_cursor_mode(platform::cursor_mode::DISABLED);
+            if (!locked.has_value()) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "Cannot lock the number pointer: {}", locked.get_error().to_string());
+                return;
+            }
+            mNumberPress = press;
+            if (engineContext.input != nullptr) {
+                engineContext.input->skip_next_mouse_delta();
+            }
+        } else if (window->current_cursor_mode() != platform::cursor_mode::DISABLED) {
+            // Another owner changed the mode. Neither restore over it nor take it back mid-gesture.
+            mNumberPress.reset();
+            return;
+        }
+        // While playing, virtual positions still belong to the field even beyond the Game panel.
+        kit::capture_input();
+    }
+
+    void editor_layer::release_number_pointer(engine::engine_context &engineContext, bool restore) {
+        if (!mNumberPress) {
+            return;
+        }
+        platform::window *window = engineContext.window;
+        if (window != nullptr && window->current_cursor_mode() == platform::cursor_mode::DISABLED) {
+            const auto released = window->set_cursor_mode(platform::cursor_mode::NORMAL);
+            if (!released.has_value()) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "Cannot release the number pointer: {}", released.get_error().to_string());
+                return;
+            }
+            if (restore && window->is_focused() && !kit::application_focus_lost()) {
+                // A Wayland lock restores its own origin. Other backends can also correct for motion between
+                // the press and the frame that took the lock, without scaling to framebuffer or desktop pixels.
+                if (window->native_handle().kind != platform::native_handle_kind::WAYLAND) {
+                    window->set_cursor_position(*mNumberPress);
+                }
+                kit::restore_pointer(*mNumberPress);
+            }
+            if (engineContext.input != nullptr) {
+                engineContext.input->skip_next_mouse_delta();
+            }
+        }
+        mNumberPress.reset();
+    }
+
     void editor_layer::on_imgui(engine::engine_context &engineContext) {
-        (void) engineContext;
         if (mWorkspace == nullptr || !support::frame_is_open()) {
             return;
         }
@@ -195,6 +256,7 @@ namespace conjure::editor::ui {
         const kit::current_kit_scope kitScope(mKit);
         mKit.begin_frame();
         mWorkspace->draw(*mContext);
+        update_number_pointer(engineContext);
         (void) mKit.end_frame();
         // The glyphs this frame's texts added are in the texture before the renderer draws them.
         (void) mThemes.upload_glyphs(*mContext);
@@ -211,7 +273,10 @@ namespace conjure::editor::ui {
     }
 
     bool editor_layer::on_event(engine::engine_context &engineContext, const platform::event &event) {
-        (void) engineContext;
+        if (const auto *focus = platform::event_as<platform::focus_event>(event); focus != nullptr && !focus->focused) {
+            // There may be no frame until focus returns.
+            release_number_pointer(engineContext, false);
+        }
         // Files dropped on the window: their paths live until the next pump, so the workspace copies them for its
         // next draw (the Assets panel imports a drop on it).
         const platform::drop_files_event *drop = platform::event_as<platform::drop_files_event>(event);

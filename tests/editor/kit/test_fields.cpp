@@ -883,6 +883,64 @@ TEST_SUITE("editor/kit/fields") {
         }
     }
 
+    TEST_CASE("number_field - only a held mouse scrub requests the pointer, starting at the press (#494)") {
+        kit_test::kit_test_frame frame;
+        i32 value = 0;
+        edit_log log = {};
+        const math::vec2 point(40.0f, 111.0f);
+        const rect bounds = rect::at(math::vec2(20.0f, 100.0f), math::vec2(100.0f, 22.0f));
+        const auto draw = [&] {
+            (void) frame.frame([&] {
+                log.add(number_field("count", value, {.speed = 1.0}, bounds));
+            });
+        };
+        auto &session = frame.kit().edits();
+        SUBCASE("Enter edits the text without asking for a mouse lock") {
+            draw();
+            enter_on(recorded(frame, "##count").id);
+            draw();
+            CHECK(session.owns(recorded(frame, "##count").id));
+        }
+        const auto start = [&] {
+            press(frame, point, draw);
+            REQUIRE(session.number_press(false) == point);
+            CHECK(log == edit_log{});
+        };
+        SUBCASE("click in place begins text input") {
+            start();
+            release(frame, point, draw);
+            CHECK(session.owns(recorded(frame, "##count").id));
+        }
+        SUBCASE("Escape before the first change ends the hold") {
+            start();
+            tap(ImGuiKey_Escape, draw);
+            CHECK(log == edit_log{});
+        }
+        SUBCASE("the field disappears") {
+            start();
+            (void) frame.frame([] {});
+        }
+        SUBCASE("a single drag continues outside either edge") {
+            start();
+            frame.set_mouse(math::vec2(8192.0f, point.y), true);
+            draw();
+            CHECK(value > 0);
+            CHECK_FALSE(session.number_press(false).has_value());
+            CHECK(session.number_press(true) == point);
+            const u64 drag = drag_of_frame();
+            REQUIRE(drag != 0);
+            frame.set_mouse(math::vec2(-8192.0f, point.y), true);
+            draw();
+            CHECK(value < 0);
+            CHECK(drag_of_frame() == drag);
+            CHECK(session.number_press(true) == point);
+            release(frame, math::vec2(-8192.0f, point.y), draw);
+            CHECK(log.started == 1);
+            CHECK(log.committed == 1);
+        }
+        CHECK_FALSE(session.number_press(true).has_value());
+    }
+
     TEST_CASE("number_field - shows the shortest exact text, a drag changes it live and commits once at release") {
         kit_test::kit_test_frame frame;
         f32 value = 1.0f;

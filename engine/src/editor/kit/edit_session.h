@@ -3,6 +3,7 @@
 #include "conjure/editor/kit/layout.h"
 #include "conjure/editor/kit/widget.h"
 
+#include "conjure/core/math.h"
 #include "conjure/core/types.h"
 
 #include <array>
@@ -72,6 +73,8 @@ namespace conjure::editor::kit {
             rect mFrame = {};                   // where the owner's edit last ran
             u32 mOwner = 0;
             u32 mPendingOwner = 0;
+            u32 mHeldNumber = 0;                // mouse hold, even before the first change
+            i32 mHeldNumberFrame = -1;
             u32 mDragOwner = 0;
             u64 mDrags = 0;                     // how many drags reported a change since the session was made
             i32 mDragFrame = -1;                // the ImGui frame in which the last of them reported one
@@ -206,6 +209,17 @@ namespace conjure::editor::kit {
             /// dialog takes that Escape as its own, where an Escape that put a changed text back is the edit's alone.
             /// </summary>
             [[nodiscard]] bool escaped_unchanged_this_frame() const noexcept;
+
+            /// <summary>
+            /// Notes the active mouse-held number each frame it is submitted. Text and keyboard edits do not hold it.
+            /// </summary>
+            void hold_number(u32 id) noexcept;
+
+            /// <summary>
+            /// The click in logical window coordinates while this frame's number still owns the mouse. Ask for an
+            /// existing hold only while locked, so losing the lock cannot start it again without a fresh press.
+            /// </summary>
+            [[nodiscard]] std::optional<math::vec2> number_press(bool includeHeld) const noexcept;
 
             /// <summary>
             /// Starts the drag of the float field 'id' from 'start' (a drag of another field is forgotten).

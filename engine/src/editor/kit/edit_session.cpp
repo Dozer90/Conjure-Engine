@@ -377,6 +377,25 @@ namespace conjure::editor::kit {
         return ImGui::GetCurrentContext() != nullptr && mEscapedUnchangedFrame == ImGui::GetFrameCount();
     }
 
+    void edit_session::hold_number(u32 id) noexcept {
+        follow_context();
+        mHeldNumber = id;
+        mHeldNumberFrame = ImGui::GetFrameCount();
+    }
+
+    std::optional<math::vec2> edit_session::number_press(bool includeHeld) const noexcept {
+        if (mHeldNumber == 0 || ImGui::GetCurrentContext() != mContext || mHeldNumberFrame != mContext->FrameCount ||
+          mContext->ActiveId != mHeldNumber) {
+            return std::nullopt;
+        }
+        const ImGuiIO &io = mContext->IO;
+        if (!io.MouseDown[ImGuiMouseButton_Left] || (!includeHeld && !io.MouseClicked[ImGuiMouseButton_Left])) {
+            return std::nullopt;
+        }
+        const ImVec2 press = io.MouseClickedPos[ImGuiMouseButton_Left];
+        return math::vec2(press.x, press.y);
+    }
+
     void edit_session::begin_drag(u32 id, f64 start) noexcept {
         follow_context();
         mDragOwner = id;
@@ -433,6 +452,8 @@ namespace conjure::editor::kit {
         mUnbounded = false;
         mEscapedUnchangedFrame = -1;
         mPasteRow = 0;
+        mHeldNumber = 0;
+        mHeldNumberFrame = -1;
         mDragFrame = -1;        // the count goes on: another drag never takes an earlier one's number
         end_drag();
     }

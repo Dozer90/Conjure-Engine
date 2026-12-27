@@ -6,6 +6,7 @@
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/play_controller.h"
+#include "conjure/editor/ui/editor_layer.h"
 #include "conjure/editor/user_settings.h"
 
 #include "conjure/core/log.h"
@@ -32,7 +33,12 @@ namespace conjure::editor::ui {
         constexpr std::string_view BORDER_KEY = "game_border";
         constexpr std::string_view STATUS_KEY = "game_status";
 
-        // The idle editor's cursor, when neither Game nor a flight in Scene owns the pointer.
+        // A hidden pointer also serves flight in Scene and scrubbing a number in any panel.
+        [[nodiscard]] bool editor_holds_pointer(const editor_context &context) noexcept {
+            const auto *layer = dynamic_cast<const editor_layer *>(context.ui_host());
+            return context.scene_flying() || (layer != nullptr && layer->number_captured());
+        }
+
         constexpr platform::cursor_mode EDITOR_CURSOR_MODE = platform::cursor_mode::NORMAL;
 
         /// <summary>
@@ -178,7 +184,8 @@ namespace conjure::editor::ui {
         // (another panel took the focus, the tab was hidden): a game's "click to capture the mouse" would otherwise
         // leave the editor without a usable cursor. Only on that change, never every frame: a game that sets its
         // mode in every update would otherwise have it switched back and forth each frame.
-        if (!context.scene_flying() && ((mGameHadInput && !gameHasInput) || (mWasPlaying && !playing) || mFocusTaken)) {
+        const bool lostInput = (mGameHadInput && !gameHasInput) || (mWasPlaying && !playing) || mFocusTaken;
+        if (lostInput && !editor_holds_pointer(context)) {
             restore_editor_cursor(context);
         }
         mFocusTaken = false;
@@ -287,7 +294,7 @@ namespace conjure::editor::ui {
         // While playing, the events the panel receives belong to the game, over the bars too, as in the exported
         // game's window: moves and releases reach it there, and the frame loop drops presses and scrolls against the
         // picture handed over below, unless the game holds the cursor (engine::game_picture::framed).
-        const bool playing = context.play().state() == play_state::PLAYING && !context.scene_flying();
+        const bool playing = context.play().state() == play_state::PLAYING && !editor_holds_pointer(context);
         const engine::engine_context &engineContext = context.engine_context();
         const platform::cursor_mode mode =
           engineContext.window != nullptr ? engineContext.window->current_cursor_mode() : EDITOR_CURSOR_MODE;

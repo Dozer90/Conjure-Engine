@@ -906,8 +906,13 @@ namespace conjure::editor::kit {
                     value = dragged;
                     result.changed = true;
                 }
+                const bool held = context.ActiveId == id && context.ActiveIdSource == ImGuiInputSource_Mouse;
+                const bool escape = (held || session.dragging(id)) && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+                if (held && !escape) {
+                    // Lock on press: at a screen edge the pointer might never reach the drag threshold otherwise.
+                    session.hold_number(id);
+                }
                 if (session.dragging(id)) {
-                    const bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
                     if (escape || context.ActiveId != id) {
                         const ValueType start = drag_start_of<ValueType>(session);
                         session.end_drag();
@@ -916,15 +921,15 @@ namespace conjure::editor::kit {
                             value = start;
                             result.changed = true;
                             result.cancelled = true;
-                            if (context.ActiveId == id) {
-                                ImGui::ClearActiveID();
-                            }
                         } else if (!same_value(value, start)) {
                             result.committed = true;
                         } else {
                             result.cancelled = true;
                         }
                     }
+                }
+                if (escape && context.ActiveId == id) {
+                    ImGui::ClearActiveID();
                 }
             }
 

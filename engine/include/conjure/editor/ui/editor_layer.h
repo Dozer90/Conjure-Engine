@@ -9,6 +9,7 @@
 
 #include "conjure/core/api.h"
 #include "conjure/core/event.h"
+#include "conjure/core/math.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 #include "conjure/engine/engine_context.h"
@@ -17,6 +18,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -63,6 +65,7 @@ namespace conjure::editor::ui {
             core::event_subscription mModuleRecords = {};               // the module consumer's on_records_changed
             const editor_module_consumer *mModuleConsumer = nullptr;    // the consumer mModuleRecords is on
             std::vector<std::string> mModuleIcons = {};                 // the module icons it added to mKit's registry
+            std::optional<math::vec2> mNumberPress = {};                // a lock we took, in logical window units
             u32 mFramesDrawn = 0;
             bool mHostRegistered = false;               // this layer is the context's UI host
             bool mThemeRefreshPending = false;
@@ -157,6 +160,13 @@ namespace conjure::editor::ui {
                 return mKit;
             }
 
+            /// <summary>
+            /// A number field owns the hidden pointer, so the Game panel must leave it to the editor.
+            /// </summary>
+            [[nodiscard]] bool number_captured() const noexcept {
+                return mNumberPress.has_value();
+            }
+
             [[nodiscard]] editor_workspace *workspace() noexcept {
                 return mWorkspace.get();
             }
@@ -174,6 +184,8 @@ namespace conjure::editor::ui {
 
         private:
             void unregister_host() noexcept;
+            void update_number_pointer(engine::engine_context &engineContext);
+            void release_number_pointer(engine::engine_context &engineContext, bool restore);
 
             /// <summary>
             /// Makes the module icons of the kit's registry those of the loaded modules (see the header comment); a

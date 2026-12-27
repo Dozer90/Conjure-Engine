@@ -11,6 +11,8 @@
 #include "editor/kit/text/baked_characters.h"
 #include "editor/kit/typography.h"
 
+#include "conjure/core/json/document.h"
+#include "conjure/core/json/json.h"
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
 #include "conjure/core/vfs/native_file_system.h"
@@ -20,6 +22,7 @@
 #include "conjure/editor/editor_options.h"
 #include "conjure/editor/editor_ui_host.h"
 #include "conjure/editor/kit/icons.h"
+#include "conjure/editor/kit/record.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/theme.h"
 #include "conjure/editor/theme_library.h"
@@ -27,7 +30,9 @@
 #include "conjure/editor/ui/editor_panel.h"
 #include "conjure/editor/ui/editor_workspace.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
+#include "conjure/editor/ui/panels/game_panel.h"
 #include "conjure/editor/ui/start_screen.h"
+#include "conjure/editor/undo_stack.h"
 #include "conjure/editor/user_settings.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_context.h"
@@ -53,6 +58,7 @@
 
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -572,6 +578,124 @@ TEST_SUITE("editor/ui/editor_layer") {
         CHECK_FALSE(click());
         CHECK(focused("assets"));
         application.shutdown();
+    }
+
+    TEST_CASE("editor_layer - number drags own a hidden pointer until release or interruption (#494)") {
+        editor_test::headless_editor editor = {};
+        auto &engineContext = editor.context().engine_context();
+        platform::null_backend *window = engineContext.window->as_null();
+        REQUIRE(window != nullptr);
+        window->simulate_focus(true);
+        window->simulate_monitor_scale(math::vec2(1.25f));
+        const std::string guid = editor.create_entity("Box");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        imgui_frame_scope scope(math::vec2(2000.0f, 1125.0f));
+        editor_layer layer(editor.context());
+        CONJURE_REQUIRE_OK(layer.on_attach(engineContext));
+        REQUIRE(layer.workspace()->show_panel("inspector"));
+        const auto draw = [&] { draw_frame(editor, layer, scope); };
+        for (i32 i = 0; i < 5; ++i) {
+            draw();
+        }
+        const kit::frame_record &record = layer.kit().record();
+        const kit::record_item *row = record.find("/position");
+        REQUIRE(row != nullptr);
+        std::optional<math::vec2> field = {};
+        for (const kit::record_item &item : record.items()) {
+            if (item.kind == kit::widget_kind::NUMBER_FIELD && row->bounds.contains(item.bounds.centre())) {
+                field = item.bounds.centre();
+                break;
+            }
+        }
+        REQUIRE(field.has_value());
+        const math::vec2 press(std::floor(field->x), std::floor(field->y));
+        const auto point = [&](math::vec2 at, bool down) {
+            scope.set_mouse(at, down);
+            draw();
+        };
+        const math::vec2 elsewhere(1.0f, 1.0f);
+        window->set_cursor_position(elsewhere);
+        const auto cursor = editor.context().undo().cursor();
+        point(press, false);
+        CHECK(window->current_cursor_mode() == platform::cursor_mode::NORMAL);
+        const auto position = [&] {
+            const auto got =
+              editor.ok("component.get", core::json::object({{"entity", guid}, {"path", "transform.position"}}));
+            return got.root()["value"][0].as_f32();
+        };
+        const auto start = [&] {
+            point(press, true);
+            REQUIRE(window->current_cursor_mode() == platform::cursor_mode::DISABLED);
+            point(math::vec2(8192.0f, press.y), true);
+            REQUIRE(window->current_cursor_mode() == platform::cursor_mode::DISABLED);
+            REQUIRE(position() > 0.0f);
+            CHECK(layer.number_captured());
+        };
+        math::vec2 expected = press;
+        platform::cursor_mode mode = platform::cursor_mode::NORMAL;
+        SUBCASE("another owner already holds the pointer") {
+            mode = platform::cursor_mode::CAPTURED;
+            expected = elsewhere;
+            CONJURE_REQUIRE_OK(window->set_cursor_mode(mode));
+            point(press, true);
+            point(press, false);
+        }
+        SUBCASE("the pointer changes hands during a drag") {
+            start();
+            mode = platform::cursor_mode::HIDDEN;
+            expected = elsewhere;
+            CONJURE_REQUIRE_OK(window->set_cursor_mode(mode));
+            draw();
+            point(press, false);
+        }
+        SUBCASE("both directions outside the window still make one Undo step") {
+            start();
+            const math::vec2 left(-8192.0f, press.y);
+            point(left, true);
+            CHECK(position() < 0.0f);
+            point(left, false);
+            CHECK(editor.context().undo().cursor() == cursor + 1);
+            (void) editor.ok("history.undo");
+            CHECK(position() == 0.0f);
+        }
+        SUBCASE("Escape gives back the pointer while still held") {
+            start();
+            ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+            draw();
+            CHECK(position() == 0.0f);
+        }
+        SUBCASE("closing the Inspector leaves no field to see a release") {
+            start();
+            REQUIRE(layer.workspace()->close_panel("inspector"));
+            draw();
+        }
+        SUBCASE("focus loss unlocks immediately without moving another window's pointer") {
+            start();
+            window->simulate_focus(false);
+            CHECK_FALSE(layer.on_event(engineContext, platform::event(platform::focus_event{.focused = false})));
+            expected = elsewhere;
+        }
+        SUBCASE("the Game panel only releases a lock of its own on Pause") {
+            start();
+            game_panel game;
+            (void) editor.ok("play.start");
+            game.update(editor.context());
+            (void) editor.ok("play.pause");
+            game.update(editor.context());
+            CHECK(window->current_cursor_mode() == platform::cursor_mode::DISABLED);
+            (void) editor.ok("play.stop");
+            layer.on_detach(engineContext);
+        }
+        SUBCASE("detaching the workspace unlocks before the next draw") {
+            start();
+            layer.on_detach(engineContext);
+        }
+        CHECK_FALSE(layer.number_captured());
+        CHECK(window->current_cursor_mode() == mode);
+        CHECK(window->cursor_position() == expected);
+        if (layer.workspace() != nullptr) {
+            layer.on_detach(engineContext);
+        }
     }
 
     TEST_CASE("regression - editor.layout.reset reaches the workspace of an attached layer") {
