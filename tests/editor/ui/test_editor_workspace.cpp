@@ -2905,13 +2905,20 @@ TEST_SUITE("editor/ui/editor_workspace") {
         draw();
         auto &browser = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<asset_browser_panel *>(workspace.find_panel("assets")));
         const auto &record = uiKit.kit().record();
+        // A job lists the folders on the disk, and their rows push the files down. Take the row once they are there.
         std::optional<math::vec2> row = {};
-        for (const auto &item : record.items()) {
-            if (item.kind == kit::widget_kind::TABLE_ROW && record.text_of(item).starts_with("stone.cmat")) {
-                row = item.bounds.centre();
+        REQUIRE(editor_test::step_until(draw, [&] {
+            bool settled = false;
+            row.reset();
+            for (const auto &item : record.items()) {
+                if (item.kind == kit::widget_kind::TABLE_ROW && record.text_of(item).starts_with("stone.cmat")) {
+                    row = item.bounds.centre();
+                }
+                settled = settled || (item.kind == kit::widget_kind::TABLE_ROW
+                    && record.text_of(item).starts_with("prefabs"));
             }
-        }
-        REQUIRE(row.has_value());
+            return settled && row.has_value();
+        }));
         for (const bool down : {false, true, false}) {
             scope.set_mouse(*row, down);
             draw();
