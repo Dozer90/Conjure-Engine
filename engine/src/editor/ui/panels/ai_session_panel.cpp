@@ -50,7 +50,7 @@ namespace conjure::editor::ui {
             } else {
                 return {};
             }
-            return std::format("{} failed, {} succeeded, {} total\n{}", failed, succeeded, failed + succeeded, text);
+            return std::format("{} failed, {} succeeded, {} run\n{}", failed, succeeded, failed + succeeded, text);
         }
 
         /// <summary>
