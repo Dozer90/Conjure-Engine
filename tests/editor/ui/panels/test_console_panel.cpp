@@ -902,6 +902,46 @@ TEST_SUITE("editor/ui/panels/console_panel") {
         CONJURE_CHECK_NO_ALLOCATIONS(draw(editor, panel, scope));
     }
 
+    TEST_CASE("console_panel - #276 a full ring shrinking above the reader shifts the bottom once") {
+        editor_test::headless_editor editor = {};
+        console_buffer &console = editor.context().console();
+        console.clear();
+        constexpr usize DISTINCT = 200;
+        REQUIRE(console.entry_capacity() > DISTINCT);
+        for (usize index = 0; index < DISTINCT; ++index) {
+            console.push(core::log_level::INFO, "game", std::to_string(index));
+        }
+        for (usize index = DISTINCT; index < console.entry_capacity(); ++index) {
+            console.push(core::log_level::INFO, "game", "repeat");
+        }
+        console_panel panel;
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 3);
+        choose(editor, panel, scope, id_of(console_panel::FOLLOW_KEY));
+        REQUIRE_FALSE(panel.auto_scroll());
+        const f32 bottom = lines_window()->ScrollMax.y;
+        REQUIRE(lines_window()->Scroll.y == bottom);
+        const auto before = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE(before.size() > 2);
+        const std::string reading(record().text_of(before[2]));
+        const f32 height = before[2].bounds.height();
+        for (const int burst : {1, 30}) {
+            CAPTURE(burst);
+            const f32 previous = lines_window()->ScrollMax.y;
+            for (int i = 0; i < burst; ++i) {
+                console.push(core::log_level::INFO, "game", "repeat");
+            }
+            draw(editor, panel, scope);
+            CHECK(lines_window()->ScrollMax.y == doctest::Approx(previous - static_cast<f32>(burst) * height));
+            CHECK(lines_window()->Scroll.y == lines_window()->ScrollMax.y);
+            const auto now = items_of(kit::widget_kind::LOG_ROW);
+            REQUIRE(now.size() > 2);
+            CHECK(record().text_of(now[2]) == reading);
+            CHECK(now[2].bounds.min.y == before[2].bounds.min.y);
+        }
+    }
+
     TEST_CASE("console_panel - lines the ring lets go leave the list, the newest stay listed") {
         editor_test::headless_editor editor = {};
         console_buffer &console = editor.context().console();

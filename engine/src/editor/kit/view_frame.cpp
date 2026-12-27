@@ -266,11 +266,13 @@ namespace conjure::editor::kit::detail {
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
         frame.open = true;
+        const f32 shift = static_cast<f32>(rowShift.value_or(0)) * frame.rowHeight;
+        const f32 content = std::max(1.0f, frame.rowHeight * static_cast<f32>(rows));
         if (follow || rowShift.has_value()) {
-            // ImGui normally measures the previous frame's content. Give it the rows being drawn now, even when the
-            // tab was hidden. Zero would ask for the old measurement, so an empty list takes one pixel.
-            const f32 content = frame.rowHeight * static_cast<f32>(rows);
-            ImGui::SetNextWindowContentSize(ImVec2(0.0f, std::max(1.0f, content)));
+            // Zero asks ImGui for last frame's measurement, so an empty list takes one pixel. For a
+            // negative shift leave room for the rows lost above the reader. Otherwise BeginChild
+            // clamps the old bottom to the new one before we can subtract those rows.
+            ImGui::SetNextWindowContentSize(ImVec2(0.0f, content - std::min(shift, 0.0f)));
         }
         // The overlay scrollbar is the kit's: ImGui reserves no gutter for one it does not draw, and the wheel scrolls
         // the window still.
@@ -287,7 +289,16 @@ namespace conjure::editor::kit::detail {
             if (rowShift.has_value()) {
                 // Translate the scroll after the wheel, before the overlay grab. Keep the part-row offset too.
                 const f32 before = window.Scroll.y;
-                const f32 shift = static_cast<f32>(*rowShift) * frame.rowHeight;
+                if (shift < 0.0f) {
+                    // Restore the unpadded list's true height for layout, clipping, and the scrollbar.
+                    window.ContentSizeExplicit.y = content;
+                    window.ContentSize.y = content;
+                    window.ContentSizeIdeal.y = content;
+                    window.WorkRect.Max.y = window.WorkRect.Min.y + content;
+                    window.ParentWorkRect = window.WorkRect;
+                    window.ContentRegionRect.Max.y = window.ContentRegionRect.Min.y + content;
+                    window.ScrollMax.y = std::max(0.0f, content - window.InnerRect.GetHeight());
+                }
                 window.Scroll.y = std::clamp(before + shift, 0.0f, window.ScrollMax.y);
                 follow_scroll(window, before);
             } else if (follow) {
