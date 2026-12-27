@@ -190,11 +190,14 @@ namespace conjure::editor::moving {
             return core::status::success();
         }
 
+        [[nodiscard]] core::result<void> replay_documents(changes &plan, const history &previous, bool undo);
+
         [[nodiscard]] core::result<void> check_records(
           editor_context &context,
           changes &plan,
           const std::vector<transfer> &roots,
-          bool replaying
+          const history *previous,
+          bool undo
         ) {
             const auto &database = *context.asset_database();
             const auto pending = ", " + context.pending_import_files() + ", ";
@@ -232,7 +235,7 @@ namespace conjure::editor::moving {
                 }
                 if (context.has_scene() && core::str::iends_with(name, ".scene.json") &&
                     context.is_open_scene(record.id)) {
-                    if (!replaying && context.scene_dirty()) {
+                    if (previous == nullptr && context.scene_dirty()) {
                         return invalid_args(std::format("Save {} before moving it.", stem(database, name)));
                     }
                     plan.scene = "assets://" + placed->second;
@@ -252,6 +255,10 @@ namespace conjure::editor::moving {
                 }
             }
             CONJURE_TRY(gather_references(context, plan));
+            // Only documents this step can still edit need write access or a Properties check.
+            if (previous != nullptr) {
+                CONJURE_TRY(replay_documents(plan, *previous, undo));
+            }
             const auto check = [&](const std::string &name) -> core::result<void> {
                 const auto path = "assets://" + name;
                 if (pending.find(", " + path + ", ") != std::string::npos ||
@@ -396,7 +403,11 @@ namespace conjure::editor::moving {
                 return std::ranges::find(previous.edits, key, &replacement::name);
             };
             std::erase_if(plan.documents, [&](const replacement &edit) {
-                return is_script(edit) && recorded(edit) == previous.edits.end();
+                if (!is_script(edit)) {
+                    return false;
+                }
+                const auto old = recorded(edit);
+                return old == previous.edits.end() || old->scriptId != edit.scriptId;
             });
             if (std::ranges::count_if(previous.edits, std::not_fn(is_script)) !=
                 std::ranges::count_if(plan.documents, std::not_fn(is_script))) {
@@ -482,10 +493,7 @@ namespace conjure::editor::moving {
             forward.push_back(core::json::object({{"from", from}, {"to", to}}));
             backward.push_back(core::json::object({{"from", to}, {"to", from}}));
         }
-        CONJURE_TRY(check_records(context, plan, roots, previous != nullptr));
-        if (previous != nullptr) {
-            CONJURE_TRY(replay_documents(plan, *previous, invocation.files.undo));
-        }
+        CONJURE_TRY(check_records(context, plan, roots, previous, invocation.files.undo));
         std::optional<engine::project> edited = {};
         std::vector<std::string> rewritten = {};
         for (const auto &edit : plan.documents) {
@@ -514,6 +522,9 @@ namespace conjure::editor::moving {
         for (const auto *edits : {&plan.documents, &plan.scripts}) {
             for (const auto &edit : *edits) {
                 plan.stamps.push_back(edit.name + ":" + std::to_string(core::hash::fnv1a64(edit.before)));
+                if (!edit.scriptId.is_null()) {
+                    plan.stamps.push_back(edit.name + ":" + edit.scriptId.to_string());
+                }
             }
         }
         plan.stamps.push_back(forward.to_string());

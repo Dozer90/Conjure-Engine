@@ -327,7 +327,12 @@ namespace conjure::editor::moving {
         }
 
         // Lists each literal path that moves, and prepares the script with only those literals changed.
-        void inspect_script(changes &plan, const std::string &name, std::string_view source) {
+        void inspect_script(
+          changes &plan,
+          const std::string &name,
+          std::string_view source,
+          const assets::asset_id &scriptId
+        ) {
             std::vector<std::string_view> prefix = {};
             std::string rewritten = {};
             usize copied = 0;
@@ -422,7 +427,7 @@ namespace conjure::editor::moving {
             }
             if (copied != 0) {
                 rewritten += source.substr(copied);
-                plan.scripts.push_back({name, std::string(source), std::move(rewritten)});
+                plan.scripts.push_back({name, std::string(source), std::move(rewritten), scriptId});
             }
         }
 
@@ -521,7 +526,7 @@ namespace conjure::editor::moving {
             if (iends_with(name, ".cs")) {
                 const auto source = read_document(plan.root, name);
                 if (source.has_value()) {
-                    inspect_script(plan, name, source.value());
+                    inspect_script(plan, name, source.value(), record.id);
                 } else {
                     plan.warnings.push_back(std::format("Check {} for paths. Conjure could not read it.", name));
                 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "conjure/assets/asset_types.h"
 #include "conjure/core/result.h"
 
 #include <filesystem>
@@ -28,6 +29,7 @@ namespace conjure::editor {
             std::string name = "";
             std::string before = "";
             std::string after = "";
+            assets::asset_id scriptId = {};  // Only history needs this, recovery uses the two byte checksums.
         };
 
         struct location {
