@@ -2344,8 +2344,7 @@ namespace conjure::editor::ui {
             props.icon = missing ? "asset.problem" : icon_of(typeName);
             props.tag = missing ? (className.empty() ? "unknown class" : className) : nameSpace;
             props.keepTitle = true;
-            props.problem = status != nullptr && (status->state == engine::script_section_state::FILE_ERROR ||
-              status->state == engine::script_section_state::BUILD_ERROR);
+            props.problem = status != nullptr && status->state == engine::script_section_state::FILE_ERROR;
             std::string reason = {};
             if (props.problem) {
                 reason = std::format("Script failed to compile. {}", status->tooltip);
@@ -2407,10 +2406,16 @@ namespace conjure::editor::ui {
                 }
             } else if (props.problem) {
                 if (kit::button("open_failed_script", {.label = "Open Script", .fill = true})) {
-                    support::fire_command(context, "script.open", open_script_args(entry, false));
+                    // An unfinished declaration may be invisible to the class search. script.open validates the
+                    // diagnosed file against the current project and checks it is still there.
+                    support::fire_command(context, "script.open", core::json::object({
+                      {"path", support::utf8_from_path(status->lastFile)},
+                    }));
                 }
             } else if (status != nullptr && !status->lines[0].empty()) {
-                note_lines(section, {status->lines[0], status->lines[1]}, status->tooltip, kit::colour_token::FAINT);
+                const auto tone = status->state == engine::script_section_state::BUILD_ERROR ?
+                  kit::colour_token::ERR : kit::colour_token::FAINT;
+                note_lines(section, {status->lines[0], status->lines[1]}, status->tooltip, tone);
             } else if (status == nullptr && !context.can_run_scripts()) {
                 note_lines(section, SCRIPTING_UNAVAILABLE_NOTE, SCRIPTING_UNAVAILABLE_HINT);
             } else if (status == nullptr && type == nullptr) {

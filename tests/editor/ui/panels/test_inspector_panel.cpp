@@ -2893,6 +2893,70 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(opened.filename() == "Swing.cs");
     }
 
+    TEST_CASE("inspector_panel - #488 only the failing script opens its last source after the declaration is lost") {
+        const testing::temp_directory tools;
+        editor_test::headless_editor_options options = {};
+        options.compileScripts = true;
+        options.beforeStart = [](const std::filesystem::path &root) {
+            editor_test::write_file_with_folders(
+              root / "assets/scripts/Swing.cs", "namespace Game; public class Swing : Conjure.ScriptBehaviour {}"
+            );
+            editor_test::write_script_build(root, R"({"classes":[{"name":"Game.Swing","fields":[]}]})");
+        };
+        editor_test::headless_editor editor(options);
+        const auto guid = editor.create_entity("Scripted");
+        bool failing = false;
+        SUBCASE("a comment hides the loaded class") {
+            failing = true;
+            (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Swing"}}));
+        }
+        SUBCASE("another file has not compiled because of this one") {
+            (void) editor.ok("script.write", editor_test::script_write_args(
+              "Door.cs", "namespace Game; public class Door : Conjure.ScriptBehaviour {}"
+            ));
+            (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Door"}}));
+        }
+        select(editor, guid);
+        editor_test::use_fake_dotnet(
+          editor, tools, "when build echo-exit 1 Swing.cs(3,1): error CS1035: End needed [Game.csproj]\necho 10.0.100\n"
+        );
+        editor.log().allow_errors();
+        (void) editor.ok("script.write", editor_test::script_write_args("Swing.cs", "/* namespace Game; class Swing"));
+        editor_test::parked_client agent(editor);
+        REQUIRE_FALSE(agent.dispatch("script.compile").has_value());
+        REQUIRE(agent.wait().errorCode == protocol_error_code::COMPILE_FAILED);
+        editor.pump(2);
+        std::filesystem::path opened = {};
+        editor.context().set_file_opener([&opened](const std::filesystem::path &file, bool) {
+            opened = file;
+            return core::result<void>::success();
+        });
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto *button = record().find("open_failed_script");
+        if (!failing) {
+            CHECK(button == nullptr);
+            CHECK(label_shown("Not compiled:"));
+            CHECK(label_shown("Swing.cs has an error"));
+            return;
+        }
+        REQUIRE(button != nullptr);
+        const auto point = centre_of(*button);
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMousePosEvent(point.x, point.y);
+        draw(editor, panel, scope);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        draw(editor, panel, scope);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        draw(editor, panel, scope);
+        editor.pump(2);
+        CHECK(opened == editor.project_directory() / "assets/scripts/Swing.cs");
+    }
+
     TEST_CASE("inspector_panel - #424 a script moved out while closed shows its lost class and disabled values") {
         const testing::temp_directory project("lost_script");
         const std::filesystem::path file = project.path() / "assets" / "enemies" / "Swing.cs";
