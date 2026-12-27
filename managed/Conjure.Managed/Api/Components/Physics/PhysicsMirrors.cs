@@ -77,6 +77,9 @@ public enum JointBody : byte
 [StructLayout(LayoutKind.Sequential)]
 public struct MovingPlatformData : IComponent
 {
+    /// <summary>
+    /// Reserved for the engine: leave it 0.
+    /// </summary>
     public byte Reserved;
 }
 
@@ -477,9 +480,24 @@ public struct PhysicsMaterialData : IComponent
 /// </summary>
 public enum PlatformLeave : byte
 {
+    /// <summary>
+    /// Keeps the ground's speed along the ground, not its rise or fall. The default.
+    /// </summary>
     KeepSidewaysSpeed,
+
+    /// <summary>
+    /// Keeps the ground's whole speed: a rising lift throws a jump higher, a sinking one holds it back.
+    /// </summary>
     KeepAllSpeed,
+
+    /// <summary>
+    /// Keeps the ground's speed except its fall, so a sinking lift never makes a jump lower.
+    /// </summary>
     KeepAllButDownwardSpeed,
+
+    /// <summary>
+    /// Keeps none of the ground's speed.
+    /// </summary>
     DropSpeed,
 }
 
