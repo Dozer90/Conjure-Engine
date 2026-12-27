@@ -124,9 +124,10 @@ void startup_report::inspect_scripts(const engine::engine_context &context) {
                 mFailure = std::format("Script '{}' could not run.", entry.className);
                 return;
             }
+            // A script created by the last update's flush has no start pass until frame 61.
             if (entry.has_flag(flags::CREATED) && entry.has_flag(flags::STARTED)) {
                 mScripts = "started";
-            } else if (mFrames == 60) {
+            } else if (mFrames == 60 && !entry.has_flag(flags::CREATED)) {
                 mFailure = std::format("Script '{}' did not start.", entry.className);
                 return;
             }

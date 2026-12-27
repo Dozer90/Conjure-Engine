@@ -936,6 +936,29 @@ TEST_SUITE("runtime/runtime_boot") {
         CHECK(contains(all_output(result), SCRIPT_MARKER));
     }
 
+    TEST_CASE("conjure_runtime - startup accepts a script created by the last flush of frame 60 [dotnet]"
+      * doctest::timeout(240)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        temp_directory directory("runtime_last_spawn");
+        const auto projectDir = directory.path() / "project";
+        const auto receipt = directory.path() / "receipt.json";
+        write_scripted_project(projectDir, test_scripts_assembly(), "Conjure.TestScripts.StartupSpawner");
+        const auto result = run_runtime({
+          "--project", path_argument(projectDir), "--headless", "--scripting", "--frames", "60",
+          "--log-file", path_argument(directory.path() / "check.log"), "--startup-report", path_argument(receipt),
+        });
+        const auto output = all_output(result);
+        REQUIRE_MESSAGE(result.exitCode == 0, output);
+        CHECK(contains(output, "StartupChild.OnCreate"));
+        CHECK_FALSE(contains(output, "StartupChild.OnStart"));
+        const auto report = core::json::document::parse_file(receipt);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report->root()["complete"].as_bool());
+        CHECK(report->root()["frames"].as_u64() == 60);
+        CHECK(report->root()["scripts"].as_string() == "started");
+    }
+
     TEST_CASE("conjure_runtime - startup report rejects an early quit and script faults [dotnet]"
       * doctest::timeout(240)) {
         CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
