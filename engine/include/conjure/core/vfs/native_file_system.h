@@ -306,10 +306,11 @@ namespace conjure::core::vfs {
     /// </summary>
     struct native_file_identity {
         u64 volume = 0;                     // the volume's serial number (Windows) or device number (POSIX)
-        std::array<u64, 2> file = {};       // the file on that volume: a move there keeps it, a copy has another
+        std::array<u64, 2> file = {};       // the file on that volume, subject to stableFileNumber below
         u64 size = 0;                       // bytes
         u64 writeTime = 0;                  // of the last write, in the operating system's own unit
         u64 changeTime = 0;                 // of the last change of any kind, which no program can set; 0 if unknown
+        bool stableFileNumber = true;       // false for a legacy index that can change on a move (e.g. FAT)
 
         /// <summary>
         /// Whether both are the same file with the same size and write time. A move, a new hard link or an attribute

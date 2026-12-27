@@ -638,6 +638,7 @@ result<native_file_identity> internal::identify_file(
         static_assert(sizeof(identity.file) == sizeof(wide.FileId));
         std::memcpy(identity.file.data(), &wide.FileId, sizeof(wide.FileId));
     } else {
+        identity.stableFileNumber = false;
         identity.volume = info.dwVolumeSerialNumber;
         identity.file[0] = joined(info.nFileIndexHigh, info.nFileIndexLow);
     }

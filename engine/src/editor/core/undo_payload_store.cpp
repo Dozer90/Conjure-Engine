@@ -1527,25 +1527,40 @@ namespace conjure::editor {
         for (const core::vfs::native_entry &entry : entries.value()) {
             const std::string name = utf8_of(entry.path.filename());
             std::string_view process = {};
-            // This process's own sessions are alive, and a network drive may give a process its own lock again.
-            if (!is_session_name(name, process) || process == self ||
-              !safe_session(*mSession, entry.path) || entry.kind != core::vfs::native_entry_kind::DIRECTORY) {
+            if (!is_session_name(name, process) || entry.kind != core::vfs::native_entry_kind::DIRECTORY ||
+                !safe_session(*mSession, entry.path)) {
                 continue;
             }
-            // One of another computer may be in use, whatever its lock looks like from here.
+            // A reused PID may delay ordinary cleanup. A pending move must be resolved before
+            // scanning, even if the new editor itself has that PID. Its session lock decides.
+            const bool pending = moving::pending(entry.path);
+            const bool repairing = !assets.empty();
+            if (pending != repairing || (!pending && (process == self || moving::disputed(entry.path)))) {
+                continue;
+            }
             if (!names_this_computer(entry.path, computer)) {
+                if (pending) {
+                    return undo_io_error(std::format(
+                      "Finish the interrupted move on the other computer before opening this project. Check '{}'.",
+                      utf8_of(entry.path)
+                    ));
+                }
                 report_foreign(entry.path);
                 continue;
             }
-            // A server that lost touch with its editor gives the lock away. Another program that has the id by now
-            // only delays the clean-up.
-            if (is_running(process)) {
+            if (!pending && is_running(process)) {
                 continue;
             }
             core::result<core::file_lock> lock = core::file_lock::try_acquire(
               entry.path / LOCK_FILE_NAME,
               core::file_lock_open::EXISTING
             );
+            if (pending && (!lock.has_value() || !lock.value().held())) {
+                return undo_io_error(std::format(
+                  "Cannot lock '{}' to repair an interrupted move. Close the other editor and try again.",
+                  utf8_of(entry.path)
+                ));
+            }
             if (!lock.has_value()) {
                 if (lock.get_error().generic_code() == core::error_code::NOT_FOUND) {
                     // Without a lock file its editor may be about to make one: only an empty folder goes.
@@ -1556,21 +1571,18 @@ namespace conjure::editor {
             if (!lock.value().held()) {
                 continue;       // another editor has the project open
             }
-            // Never clean up a disputed move or its document backups. Only the pre-scan
-            // pass can put a split file pair back without a scan assigning another ID.
-            if (moving::pending(entry.path)) {
-                if (!assets.empty()) {
-                    const auto result = moving::recover({mProject, assets}, entry.path);
-                    if (!result.has_value()) {
-                        return undo_io_error(std::format(
-                          "Check the interrupted move in '{}'. {}", utf8_of(entry.path), result.get_error().message()
-                        ));
-                    }
-                    repaired = true;
+            if (pending) {
+                const auto result = moving::recover({mProject, assets}, entry.path, true);
+                if (!result.has_value()) {
+                    return undo_io_error(std::format(
+                      "Check the interrupted move in '{}'. {}", utf8_of(entry.path), result.get_error().message()
+                    ));
                 }
+                repaired = true;
                 continue;
             }
-            if (!assets.empty()) {
+            // Recheck under the lock before cleaning up a session that could have changed hands.
+            if (moving::pending(entry.path) || moving::disputed(entry.path)) {
                 continue;
             }
             core::result<std::vector<moved_file>> noted = read_note(entry.path);

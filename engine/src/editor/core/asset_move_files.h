@@ -49,7 +49,12 @@ namespace conjure::editor {
         );
 
         [[nodiscard]] bool pending(const std::filesystem::path &session);
-        [[nodiscard]] core::result<void> recover(const location &root, const std::filesystem::path &session);
+        [[nodiscard]] bool disputed(const std::filesystem::path &session);
+        [[nodiscard]] core::result<void> recover(
+          const location &root,
+          const std::filesystem::path &session,
+          bool startup
+        );
 
     }   // namespace moving
 }   // namespace conjure::editor
