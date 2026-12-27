@@ -598,6 +598,7 @@ void physics_world::state::retire_child(
     ++group.retired;
     if (group.retired == pieces.size()) {
         retiredGroups.erase(plan.owner.to_u64());
+        suspend_motion(*row);
         destroy_body(row->bodyId.GetIndex(), &deferred, true);
         mark_pending_create(plan.owner);
         return;
@@ -617,6 +618,7 @@ void physics_world::state::flush_retired() {
         group.retired = 0;
         const auto shape = assemble(row->entity, group.pieces);
         if (shape == nullptr) {
+            suspend_motion(*row);
             destroy_body(row->bodyId.GetIndex(), nullptr, true);
             mark_pending_create(ecs::entity::from_u64(key));
             continue;

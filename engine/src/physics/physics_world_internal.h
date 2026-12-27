@@ -756,6 +756,7 @@ namespace conjure::physics {
         /// components are removed, and it waits for none.
         /// </summary>
         void on_entity_switched_off(ecs::entity target, ecs::command_buffer &deferred);
+        void suspend_motion(const body_record &row);
 
         /// <summary>
         /// One of the two tags leaves the entity: the next push looks at what it has then. Not here, because the

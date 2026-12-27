@@ -393,6 +393,24 @@ void physics_world::state::forget_told_entity_off(ecs::entity target) noexcept {
     }
 }
 
+// A switch or loss of the last child shape can recreate the same rigid body. Its
+// initial sleep flag and the velocities of a completed move must not replay.
+void physics_world::state::suspend_motion(const body_record &row) {
+    if (row.kind != record_kind::BODY || row.motion == motion_type::STATIC
+      || (!row.showsMoveLinear && !row.showsMoveAngular && !has_flag(row.mirror.flags, rigid_body_flags::START_ASLEEP))
+      || has_flag(row.dirty, record_dirty_flags::RIGID_BODY_REMOVED)
+      || !world->is_component_enabled(row.entity, ids.rigidBody)) {
+        return;
+    }
+    suspended_motion saved = {};
+    saved.linear = row.mirror.linearVelocity;
+    saved.angular = row.mirror.angularVelocity;
+    saved.expireLinear = row.showsMoveLinear;
+    saved.expireAngular = row.showsMoveAngular;
+    saved.wasAwake = is_awake(row);
+    suspended.insert_or_assign(row.entity, saved);
+}
+
 void physics_world::state::on_entity_switched_off(ecs::entity target, ecs::command_buffer &deferred) {
     if (!folderPaths.empty()) {
         revisit_path(target);
@@ -416,19 +434,7 @@ void physics_world::state::on_entity_switched_off(ecs::entity target, ecs::comma
             collect_events();
             contactPhase = contact_phase::COLLECTED_EARLY;
         }
-        if (row->kind == record_kind::BODY && row->motion != motion_type::STATIC
-          && (row->showsMoveLinear || row->showsMoveAngular
-            || has_flag(row->mirror.flags, rigid_body_flags::START_ASLEEP))
-          && !has_flag(row->dirty, record_dirty_flags::RIGID_BODY_REMOVED)
-          && world->is_component_enabled(target, ids.rigidBody)) {
-            suspended_motion saved = {};
-            saved.linear = row->mirror.linearVelocity;
-            saved.angular = row->mirror.angularVelocity;
-            saved.expireLinear = row->showsMoveLinear;
-            saved.expireAngular = row->showsMoveAngular;
-            saved.wasAwake = is_awake(*row);
-            suspended.insert_or_assign(target, saved);
-        }
+        suspend_motion(*row);
         destroy_body(static_cast<u32>(row - records.data()), &deferred, true);
         return;
     }

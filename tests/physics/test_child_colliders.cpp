@@ -374,6 +374,51 @@ TEST_SUITE("physics/child_colliders") {
         CONJURE_CHECK_OK(f.physics.validate());
     }
 
+    TEST_CASE("child colliders - swapping the sole piece keeps a falling body awake") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto crate = f.create_at(math::vec3(0.0f, 4.0f, 0.0f));
+        physics::rigid_body body = {};
+        body.flags |= physics::rigid_body_flags::START_ASLEEP;
+        CONJURE_REQUIRE_OK(f.world.add<physics::rigid_body>(crate, body));
+        const auto panel = add_part(f, crate, 0.0f);
+        f.run_step();
+        REQUIRE(f.settled(crate));
+        CONJURE_REQUIRE_OK(f.physics.wake(crate));
+        f.run_steps(4);
+        const f32 height = f.position_of(crate).y;
+        REQUIRE(height < 4.0f);
+        CONJURE_REQUIRE_OK(f.world.remove<physics::box_collider>(panel));
+        CONJURE_REQUIRE_OK(f.world.add<physics::sphere_collider>(panel));
+        f.run_step();
+        CHECK_FALSE(f.physics.is_sleeping(crate));
+        CHECK(f.position_of(crate).y < height);
+    }
+
+    TEST_CASE("child colliders - swapping the sole piece expires a lift's completed move") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto lift = f.create_at(math::vec3(0.0f));
+        physics::rigid_body body = {};
+        body.motionType = physics::motion_type::KINEMATIC;
+        CONJURE_REQUIRE_OK(f.world.add<physics::rigid_body>(lift, body));
+        const auto plate = add_part(f, lift, 0.0f);
+        f.run_step();
+        math::transform target = {};
+        target.position.y = 0.1f;
+        target.rotation = glm::angleAxis(0.1f, math::vec3(0.0f, 1.0f, 0.0f));
+        CONJURE_REQUIRE_OK(f.physics.move_kinematic(lift, target));
+        f.run_step();
+        REQUIRE(f.position_of(lift).y == doctest::Approx(target.position.y));
+        CONJURE_REQUIRE_OK(f.world.remove<physics::box_collider>(plate));
+        CONJURE_REQUIRE_OK(f.world.add<physics::sphere_collider>(plate));
+        f.run_steps(3);
+        const auto &stopped = CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(lift));
+        CHECK(stopped.linearVelocity == math::vec3(0.0f));
+        CHECK(stopped.angularVelocity == math::vec3(0.0f));
+        CHECK(f.position_of(lift).y == doctest::Approx(target.position.y));
+    }
+
     TEST_CASE("child colliders - a burst of removals leaves no contact on the very next step") {
         core::jobs::job_system jobs = {};
         physics_fixture f(jobs, still_world());
