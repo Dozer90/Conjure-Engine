@@ -163,6 +163,7 @@ namespace conjure::editor {
         box_selection boxSelection = box_selection::ENCOMPASS;      // what a box in the Scene view selects
         u32 consoleLevels = DEFAULT_CONSOLE_LEVELS;
         bool groupDuplicates = true;
+        bool checkGameStartup = true;                             // run the staged player from the Export window
         bool showOnPlay = true;                                   // bring Game forward at the start of Play
         bool matchGameExposure = true;                            // the lit Scene view follows the game camera
 

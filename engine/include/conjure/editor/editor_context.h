@@ -90,6 +90,10 @@ namespace conjure::renderer {
     class renderer;
 }
 
+namespace conjure::engine {
+    struct export_review;
+}
+
 namespace conjure::physics {
     class physics_world;
 }
@@ -186,6 +190,7 @@ namespace conjure::editor {
     struct export_status {
         std::string step = "";              // IMPORT_EXPORT_STEP or one of export_pipeline::STEP_NAMES, "done" after
                                             // the last; empty: none yet
+        std::string directory = "";         // resolved destination, including the name and any local timecode
         std::string waitingFor = "";        // what the person has to do before the export can go on; empty: nothing
         f32 fraction = 0.0f;
     };
@@ -367,6 +372,8 @@ namespace conjure::editor {
             std::vector<std::unique_ptr<frame_task>> mFrameTasks = {};
             std::weak_ptr<void> mScriptCompileToken = {};   // held by the running script.compile task
             std::weak_ptr<bool> mExportCancel = {};         // held by the running project.export task
+            u32 mExportReviewer = 0;
+            std::weak_ptr<engine::export_review> mExportReview = {};
             export_status mExportStatus = {};
             bool mReplacingExport = false;
             std::string mScenePath = "";
@@ -1246,6 +1253,22 @@ namespace conjure::editor {
 
             void set_export_status(export_status status) {
                 mExportStatus = std::move(status);
+            }
+
+            /// <summary>
+            /// Lends a decision channel to the Export window's own request during dispatch. Other clients cannot
+            /// request an interactive wait or answer on the person's behalf.
+            /// </summary>
+            void set_export_review(u32 clientId, const std::shared_ptr<engine::export_review> &review) noexcept {
+                mExportReviewer = clientId;
+                mExportReview = review;
+            }
+
+            /// <summary>
+            /// Empty outside the matching dispatch. A task keeps only this weak reference.
+            /// </summary>
+            [[nodiscard]] std::weak_ptr<engine::export_review> export_review_for(u32 clientId) const noexcept {
+                return clientId == mExportReviewer ? mExportReview : std::weak_ptr<engine::export_review>{};
             }
 
             /// <summary>

@@ -9,18 +9,21 @@
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/protocol/protocol_message.h"
+#include "conjure/editor/user_settings.h"
 
 #include "conjure/core/json/value.h"
+#include "conjure/core/log.h"
+#include "conjure/core/result.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
+#include "conjure/platform/key.h"
 
 #include <algorithm>
 #include <array>
 #include <filesystem>
 #include <format>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -48,6 +51,9 @@ namespace conjure::editor::ui {
         /// A step's text; for a name that is no step (DONE_STEP), the last step's.
         /// </summary>
         [[nodiscard]] std::string_view step_text(std::string_view step) noexcept {
+            if (step == "check_startup") {
+                return "Checking the game";
+            }
             for (usize index = 0; index < STEP_TEXTS.size(); ++index) {
                 if (engine::export_pipeline::STEP_NAMES[index] == step) {
                     return STEP_TEXTS[index];
@@ -77,6 +83,9 @@ namespace conjure::editor::ui {
     }
 
     void export_dialog::update(editor_context &context) {
+        if (!is_open() && mReview && mReview->failure && !mReview->keep.has_value()) {
+            mReview->keep = false;
+        }
         if (context.export_cancel_flag() == nullptr) {
             mRefused = false;
         } else if (mState == nullptr) {
@@ -113,6 +122,9 @@ namespace conjure::editor::ui {
               response.result.root()["directory"].as_string("")
             );
             mProgress = 1.0f;
+            if (response.result.root()["startupCheck"]["status"].as_string("") == "passed") {
+                mStatus += ". The game started and ran for 60 frames without a window.";
+            }
             // What the export says needs attention (a runtime that was not copied, a game folder that cannot start
             // as it is), each under the status line.
             for (const core::json::value warning : response.result.root()["warnings"]) {
@@ -137,6 +149,10 @@ namespace conjure::editor::ui {
     }
 
     void export_dialog::end_export() {
+        if (!asks_to_replace()) {
+            mReview.reset();
+        }
+        mStopping.reset();
         release_callbacks();
         mWaiting = false;
         mRunning = false;
@@ -162,48 +178,83 @@ namespace conjure::editor::ui {
         }
     }
 
-    void export_dialog::draw_contents(editor_context &context, kit::panel_shell &shell) {
-        (void) shell;
-        // The panel's body is drawn with the kit alone (a stock widget here would show the canary, 3.16.7): without
-        // a current kit context there is nothing to draw it with.
+    void export_dialog::decorate(editor_context &, kit::panel_shell &shell) {
+        shell.set_prompt();
+    }
+
+    void export_dialog::draw_form(editor_context &context) {
+        const engine::project &project = *context.project();
+        kit::prompt_form_row("Folder", true);
+        // Relative paths and the browser both start at the project's root.
+        const std::filesystem::path typed = support::path_from_utf8(support::trim_path_text(mDirectory));
+        const std::string start =
+          typed.empty() ? std::string() : support::utf8_from_path(project.root_directory() / typed);
+        const kit::path_field_props folder = {
+          .kind = kit::path_kind::PICK_FOLDER,
+          .folder = start,
+          .height = kit::field_height::REGULAR,
+        };
+        (void) kit::path_field(DIRECTORY_KEY, mDirectory, folder);
+        kit::prompt_form_row("Name", false);
+        (void) kit::text_field(
+          NAME_KEY,
+          mName,
+          {.placeholder = project.game_name(), .height = kit::field_height::REGULAR, .live = true}
+        );
+        kit::prompt_form_row("Graphics", false);
+        static constexpr std::array<std::string_view, 4> BACKENDS = {"Auto", "D3D12", "Vulkan", "Null"};
+        usize selected = mBackend.value_or(static_cast<usize>(project.description().rendering.backend));
+        const kit::enum_field_props graphics = {.names = BACKENDS, .height = kit::field_height::REGULAR};
+        if (kit::enum_field(BACKEND_KEY, selected, graphics).committed) {
+            mBackend = selected;
+        }
+        if (kit::checkbox(TIMECODE_KEY, {.label = "Append Current Timecode", .checked = mAppendTimecode})) {
+            mAppendTimecode = !mAppendTimecode;
+        }
+        bool &check = context.user_settings().checkGameStartup;
+        if (kit::checkbox(STARTUP_KEY, {.label = "Check Game Startup", .checked = check})) {
+            check = !check;
+            if (context.keeps_column_widths()) {
+                const auto &folderPath = context.user_config_directory();
+                const auto saved = update_user_settings(folderPath, [check](editor_user_settings &settings) {
+                    settings.checkGameStartup = check;
+                });
+                if (!saved.has_value() && !folderPath.empty() && !std::exchange(mWarned, true)) {
+                    CONJURE_LOG_WARN(
+                      LOG_EDITOR,
+                      "Could not save Check Game Startup ({}). It lasts this session.",
+                      saved.get_error().to_string()
+                    );
+                }
+            }
+        }
+        const auto &scripts = project.description().scripting;
+        if (scripts.enabled && scripts.exportMode == engine::script_export_mode::FRAMEWORK_DEPENDENT) {
+            support::hint_line("Players need the .NET 10 Runtime for scripts.");
+        }
+    }
+
+    void export_dialog::draw_contents(editor_context &context, kit::panel_shell &) {
         if (kit::current() == nullptr) {
             return;
         }
         const kit::stock_canary_scope canary;
-        if (!context.has_project()) {
+        if (context.project() == nullptr) {
             support::hint_line("Open a project to export it.");
             return;
         }
-        if (mDirectory.empty() && context.project() != nullptr) {
-            mDirectory = (context.project()->root_directory() / "export").generic_string();
-        }
-        {
-            const kit::disabled_scope running(mRunning);
-            kit::label({.text = "Output directory", .role = kit::type_role::BODY, .colour = kit::colour_token::MUTED});
-            // project.export takes a relative folder against the project root (as every path argument), so "..."
-            // opens where the export would write, not against the editor's working folder.
-            const std::filesystem::path typed = support::path_from_utf8(support::trim_path_text(mDirectory));
-            const engine::project *project = context.project();
-            const std::string start = typed.empty() || project == nullptr ? std::string() :
-              support::utf8_from_path(project->root_directory() / typed);
-            const kit::path_field_props folder = {
-              .kind = kit::path_kind::PICK_FOLDER,
-              .folder = start,
-              .height = kit::field_height::REGULAR,
-            };
-            (void) kit::path_field(DIRECTORY_KEY, mDirectory, folder);
-        }
-        if (const auto *project = context.project()) {
-            const auto &scripts = project->description().scripting;
-            if (scripts.enabled && scripts.exportMode == engine::script_export_mode::FRAMEWORK_DEPENDENT) {
-                support::hint_line("Players need the .NET 10 Runtime for scripts.");
-            }
-        }
-        draw_buttons(context);
+        kit::prompt_heading("export_heading", mRunning ? "Exporting Your Game" : "Export Your Game");
         if (mRunning) {
-            // The running export's progress across the width left on the line (the kit's passive progress bar); the
-            // status line under it says the same in words.
+            const auto &directory = context.last_export_status().directory;
+            if (context.export_cancel_flag() != nullptr && !directory.empty()) {
+                kit::prompt_facts({{"", directory, true}});
+            } else {
+                const auto path = context.project()->root_directory() / support::path_from_utf8(mDirectory);
+                kit::prompt_facts({{"", support::utf8_from_path(path), true}});
+            }
             kit::progress({.fraction = mProgress});
+        } else {
+            draw_form(context);
         }
         // A failure is a problem, BODY in the error colour (3.16.12), what the export waits for a warning; the progress
         // and the outcome, a cancelled export among them, are hints.
@@ -220,7 +271,10 @@ namespace conjure::editor::ui {
         for (const std::string &warning : mWarnings) {
             support::warning_line(warning);
         }
+        draw_buttons(context);
         draw_replace_question(context);
+        draw_stop_question(context);
+        draw_check_question();
     }
 
     void export_dialog::draw_buttons(editor_context &context) {
@@ -228,24 +282,83 @@ namespace conjure::editor::ui {
         const kit::button_props exports = {.label = "Export", .look = kit::button_look::PRIMARY};
         const kit::button_props cancels = {.label = "Cancel"};
         const math::vec2 cursor = kit::layout_cursor();
-        // Asked before Export can start one: the press that starts an export draws no Cancel in the same frame.
-        const bool running = mRunning;
-        {
-            const kit::disabled_scope off(running);
-            if (kit::button(EXPORT_KEY, exports)) {
+        const math::vec2 size = kit::measure(cancels, kit.metrics(), kit.tokens());
+        const f32 x = cursor.x + kit::available_width() - size.x;
+        const bool idle = !mRunning;
+        if (idle) {
+            const auto extent = kit::measure(exports, kit.metrics(), kit.tokens());
+            const f32 left = x - kit.tokens().px(kit::metric::GAP_ROW) - extent.x;
+            const kit::layout_guard guard;
+            if (kit::button(EXPORT_KEY, exports, kit::rect::at({left, cursor.y}, extent))) {
                 start_export(context);
             }
         }
-        if (!running) {
+        const bool escape = kit::window_focused() && !kit::text_input_active() && !kit::any_popup_open() &&
+          kit::key_pressed(platform::key::ESCAPE);
+        const bool cancel = kit::button(CANCEL_KEY, cancels, kit::rect::at({x, cursor.y}, size));
+        if (cancel || escape) {
+            if (idle) {
+                set_open(false);
+            } else {
+                mStopping = context.export_cancel_flag();
+            }
+        }
+    }
+
+    void export_dialog::draw_stop_question(editor_context &context) {
+        const auto task = mStopping.lock();
+        const bool asking = task && task == context.export_cancel_flag() && !*task;
+        // The Escape that asks the question must not answer it.
+        if (asking && !kit::any_popup_open() && !kit::key_pressed(platform::key::ESCAPE)) {
+            kit::open_popup(STOP_DIALOG_KEY);
+        }
+        kit::modal_dialog dialog(STOP_DIALOG_KEY);
+        if (!dialog.open()) {
             return;
         }
-        // At an explicit rectangle after Export: the layout goes on below Export, as it does without Cancel.
-        const kit::layout_guard guard;
-        const f32 x = cursor.x + kit::measure(exports, kit.metrics(), kit.tokens()).x +
-          kit.tokens().px(kit::metric::GAP_ROW);
-        const math::vec2 size = kit::measure(cancels, kit.metrics(), kit.tokens());
-        if (kit::button(CANCEL_KEY, cancels, kit::rect::at(math::vec2(x, cursor.y), size))) {
+        if (!asking) {
+            dialog.close();
+            return;
+        }
+        dialog.headline(
+          "Cancel Export?",
+          context.replacing_export() ? "Your previously exported game remains unchanged." :
+            "You will need to start a new export later."
+        );
+        const auto answer = dialog.buttons({.confirm = "Cancel Export", .cancel = "Keep Going", .destructive = true});
+        if (answer == kit::dialog_choice::CONFIRM) {
             support::fire_command(context, "project.cancel_export", core::json::document::object());
+        }
+        if (answer != kit::dialog_choice::NONE) {
+            mStopping.reset();
+            dialog.close();
+        }
+    }
+
+    void export_dialog::draw_check_question() {
+        const bool asking = !mFollows && mRunning && mReview && mReview->failure && !mReview->keep.has_value();
+        if (asking && !kit::any_popup_open() && mStopping.expired()) {
+            kit::open_popup(CHECK_DIALOG_KEY);
+        }
+        kit::modal_dialog dialog(CHECK_DIALOG_KEY);
+        if (!dialog.open()) {
+            return;
+        }
+        if (!asking) {
+            dialog.close();
+            return;
+        }
+        const auto &failure = *mReview->failure;
+        dialog.headline(
+          "Keep This Export?",
+          failure.status == "timedOut" ? "The export is ready, but the startup check timed out." :
+            "The export is ready, but the game stopped with an error when Conjure started it."
+        );
+        support::warning_line(failure.cause);
+        const auto answer = dialog.buttons({.confirm = "Keep This Export", .cancel = "Discard", .destructive = true});
+        if (answer != kit::dialog_choice::NONE) {
+            mReview->keep = answer == kit::dialog_choice::CONFIRM;
+            dialog.close();
         }
     }
 
@@ -265,10 +378,11 @@ namespace conjure::editor::ui {
             case kit::dialog_choice::CONFIRM:
                 mReplaceFolder.clear();
                 dialog.close();
-                send_export(context, mReplaceDirectory, true);
+                send_export(context, true);
                 break;
             case kit::dialog_choice::CANCEL:
                 mReplaceFolder.clear();
+                mReview.reset();
                 dialog.close();
                 break;
             case kit::dialog_choice::ALTERNATIVE:
@@ -278,17 +392,31 @@ namespace conjure::editor::ui {
     }
 
     void export_dialog::start_export(editor_context &context) {
-        mReplaceDirectory = mDirectory;
-        send_export(context, mDirectory, false);
+        const auto *project = context.project();
+        if (mRunning || asks_to_replace() || project == nullptr || mDirectory.empty()) {
+            return;
+        }
+        const auto backend = mBackend ? static_cast<engine::rhi_backend_choice>(*mBackend)
+                                      : project->description().rendering.backend;
+        // Freeze all choices across the Replace question. Editing the form cannot redirect that answer.
+        mSubmitted = core::json::object({
+          {"directory", mDirectory},
+          {"name", mName},
+          {"appendTimecode", mAppendTimecode},
+          {"graphicsBackend", engine::to_string(backend)},
+          {"checkStartup", context.user_settings().checkGameStartup},
+        });
+        mReview = std::make_shared<engine::export_review>();
+        send_export(context, false);
     }
 
-    void export_dialog::send_export(editor_context &context, const std::string &directory, bool replaces) {
+    void export_dialog::send_export(editor_context &context, bool replaces) {
         if (mRunning) {
             // Replace, pressed after an agent's export has begun: this one is not started, and the panel says so.
             mRefused = mFollows;
             return;
         }
-        if (directory.empty() || !context.has_project()) {
+        if (!context.has_project()) {
             return;
         }
         mReplaceFolder.clear();
@@ -300,14 +428,14 @@ namespace conjure::editor::ui {
         protocol_request request = {};
         request.id = make_id("export");
         request.command = "project.export";
-        request.args = core::json::object({{"directory", directory}});
-        // #315 adds the interactive choice to run the staged player.
-        request.args.set("checkStartup", false);
+        request.args = mSubmitted;
         if (replaces) {
             request.args.set("overwrite", true);
         }
         request.clientId = state->clientId;
+        context.set_export_review(state->clientId, mReview);
         std::optional<protocol_response> immediate = context.dispatcher().dispatch(request);
+        context.set_export_review(0, nullptr);
         if (immediate.has_value()) {
             state->response = std::move(immediate);
         }

@@ -1558,9 +1558,11 @@ namespace conjure::editor::support {
                 /// <summary>
                 /// 'context' outlives this: it owns the frame task that exports.
                 /// </summary>
-                export_progress(editor_context &context, u32 clientId) :
+                export_progress(editor_context &context, u32 clientId, const std::filesystem::path &output) :
                     mContext(&context),
-                    mClientId(clientId) {}
+                    mClientId(clientId) {
+                    mStatus.directory = display_path(output);
+                }
 
             public:
                 void tell_step(std::string_view step, f32 fraction) {
@@ -1569,7 +1571,9 @@ namespace conjure::editor::support {
                         step = IMPORT_EXPORT_STEP;
                         fraction = 0.0f;
                     }
-                    mStatus = {.step = std::string(step), .waitingFor = "", .fraction = fraction};
+                    mStatus.step = step;
+                    mStatus.waitingFor.clear();
+                    mStatus.fraction = fraction;
                     emit();
                 }
 
@@ -1923,6 +1927,7 @@ namespace conjure::editor::support {
             }
             settings.copyRuntime = bool_or(invocation.args, "copyRuntime", !settings.distributionDirectory.empty());
             settings.checkStartup = bool_or(invocation.args, "checkStartup", true);
+            settings.review = context.export_review_for(invocation.clientId);
             settings.copyShaders = settings.copyRuntime;
             if (settings.copyRuntime && !distribution.empty()) {
                 // The folder the runtime is copied from must be there before anything is cooked: checked here, a
@@ -1975,7 +1980,7 @@ namespace conjure::editor::support {
             request.note =
               std::make_unique<export_note>(context.project()->root_directory(), settings.outputDirectory);
             const std::shared_ptr<export_progress> progress =
-              std::make_shared<export_progress>(context, invocation.clientId);
+              std::make_shared<export_progress>(context, invocation.clientId, settings.outputDirectory);
             engine::export_pipeline pipeline(exportContext);
             core::result<std::unique_ptr<engine::export_run>> started = pipeline.begin(
               settings,

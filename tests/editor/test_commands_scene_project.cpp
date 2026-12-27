@@ -1779,6 +1779,34 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(std::filesystem::is_empty(sibling));
     }
 
+    TEST_CASE("project.export - an export during Play leaves the scene and both earlier edits alone") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const auto scene = editor.project_directory() / "assets/scenes/test.scene.json";
+        const auto saved = editor_test::read_text_file(scene);
+        const u32 initial = editor.context().project()->description().window.width;
+        (void) editor.ok("project.set_settings", window_width_patch(1037));
+        (void) editor.ok("project.set_settings", window_width_patch(1041));
+        const auto edits = editor.context().undo().size();
+        REQUIRE(edits >= 2);
+        (void) editor.ok("play.start");
+        (void) editor.create_entity("Play Only");
+        auto args = plain_export_args("during");
+        args.set("name", "Play Build");
+        args.set("graphicsBackend", "vulkan");
+        (void) editor.ok("project.export", args);
+        const auto shipped = engine::project::load(editor.project_directory() / "during/Play Build/project.json");
+        CONJURE_REQUIRE_OK(shipped);
+        CHECK(shipped->description().window.width == 1041u);
+        CHECK(editor_test::read_text_file(scene) == saved);
+        CHECK(editor.ok("play.stop").root()["fileChanges"].as_u64() == 0);
+        CHECK(editor.context().undo().size() == edits);
+        (void) editor.ok("history.undo");
+        CHECK(editor.context().project()->description().window.width == 1037u);
+        (void) editor.ok("history.undo");
+        CHECK(editor.context().project()->description().window.width == initial);
+    }
+
     TEST_CASE("project.export - a player that cannot start leaves the previous game untouched by default") {
         testing::log_capture logs = {};
         editor_test::headless_editor editor = {};

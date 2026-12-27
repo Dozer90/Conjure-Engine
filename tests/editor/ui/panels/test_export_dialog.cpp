@@ -20,6 +20,10 @@
 #include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/export_dialog.h"
+#include "conjure/editor/user_settings.h"
+#include "conjure/engine/engine_config.h"
+#include "conjure/engine/export.h"
+#include "conjure/engine/project.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -213,7 +217,7 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         const kit::record_item *status = find_text(kit::widget_kind::LABEL, dialog.status());
         REQUIRE(status != nullptr);
         CHECK(status->text == kit::colour_token::MUTED);
-        CHECK(status->bounds.min.y > recorded(export_dialog::EXPORT_KEY).bounds.max.y);
+        CHECK(status->bounds.max.y < recorded(export_dialog::EXPORT_KEY).bounds.min.y);
         CHECK_FALSE(dialog.failed());
     }
 
@@ -444,13 +448,13 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         editor_test::ui_kit uiKit;
         draw_dialog(editor, dialog, scope);
         draw_dialog(editor, dialog, scope);
-        // The field starts at the project's export folder, in MONO under its label.
-        const std::filesystem::path suggested = editor.project_directory() / "export";
+        // The field starts at the project's relative export folder, in MONO beside its label.
+        const std::filesystem::path suggested = "exported/";
         const kit::record_item &field = recorded(field_key(export_dialog::DIRECTORY_KEY));
         CHECK(field.kind == kit::widget_kind::TEXT_FIELD);
         CHECK(field.role == kit::type_role::MONO);
         CHECK(record().text_of(field) == suggested.generic_string());
-        CHECK(find_text(kit::widget_kind::LABEL, "Output directory") != nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, "Folder") != nullptr);
         CHECK(recorded(export_dialog::EXPORT_KEY).kind == kit::widget_kind::BUTTON);
         CHECK(recorded(export_dialog::EXPORT_KEY).fill == kit::colour_token::ACCENT_FILL);
 
@@ -466,16 +470,17 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         kit_test::key(ImGuiKey_Enter, false);
         draw_dialog(editor, dialog, scope);
         CHECK(record().text_of(recorded(field_key(export_dialog::DIRECTORY_KEY))) == typed.generic_string());
-        ImGui::ActivateItemByID(recorded(export_dialog::EXPORT_KEY).id);
+        const u32 exportId = recorded(export_dialog::EXPORT_KEY).id;
+        ImGui::ActivateItemByID(exportId);
         draw_dialog(editor, dialog, scope);
         REQUIRE(dialog.is_running());
         CHECK(*sent == typed.generic_string());
         REQUIRE(parked->is_valid());
 
-        // While it runs, the field and Export are disabled, and the progress shows under them.
+        // While it runs, the path and the progress take the place of the form.
         draw_dialog(editor, dialog, scope);
-        CHECK(recorded(export_dialog::EXPORT_KEY).has(kit::item_state_flags::DISABLED));
-        CHECK(recorded(field_key(export_dialog::DIRECTORY_KEY)).has(kit::item_state_flags::DISABLED));
+        CHECK(record().find(export_dialog::EXPORT_KEY) == nullptr);
+        CHECK(record().find(field_key(export_dialog::DIRECTORY_KEY)) == nullptr);
         const kit::record_item *progress = nullptr;
         for (const kit::record_item &item : record().items()) {
             if (item.kind == kit::widget_kind::PROGRESS) {
@@ -485,10 +490,11 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         REQUIRE(progress != nullptr);
         CHECK(progress->fill == kit::colour_token::SUNKEN);
         CHECK(progress->line == kit::colour_token::CONTROL_LINE);
-        CHECK(progress->bounds.min.y > recorded(export_dialog::EXPORT_KEY).bounds.max.y);
-        // A press while it runs starts nothing more: the button is disabled.
+        CHECK(progress->bounds.min.y > recorded("facts").bounds.max.y);
+        CHECK(record().text_of(recorded("facts")) == typed.generic_string());
+        // A second activation of the original button cannot start another export.
         sent->clear();
-        ImGui::ActivateItemByID(recorded(export_dialog::EXPORT_KEY).id);
+        ImGui::ActivateItemByID(exportId);
         draw_dialog(editor, dialog, scope);
         CHECK(sent->empty());
         // Answered, it ends: the status says so and the controls come back.
@@ -574,6 +580,158 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK(ended->text == kit::colour_token::MUTED);
     }
 
+    TEST_CASE("export_dialog - the form submits its controls and saves only the startup choice") {
+        editor_test::headless_editor editor(exporting_editor());
+        editor.context().set_keeps_column_widths(true);
+        editor.context().project()->description().rendering.backend = engine::rhi_backend_choice::VULKAN;
+        const auto sent = std::make_shared<core::json::document>();
+        command_registry &registry = editor.context().registry();
+        REQUIRE(registry.remove("project.export"));
+        command_descriptor recording = {};
+        recording.name = "project.export";
+        recording.summary = "Record the form choices.";
+        recording.argsSchema = R"({"type":"object","additionalProperties":true})";
+        recording.resultSchema = R"({"type":"object"})";
+        recording.owner = "test";
+        recording.handler = [sent](command_invocation &invocation) -> core::result<command_outcome> {
+            *sent = core::json::document::from_value(invocation.args);
+            return command_outcome{};
+        };
+        CONJURE_REQUIRE_OK(registry.add(std::move(recording)));
+        export_dialog dialog = {};
+        dialog.set_open(true);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        const auto frames = [&] {
+            draw_dialog(editor, dialog, scope);
+            draw_dialog(editor, dialog, scope);
+        };
+        frames();
+        REQUIRE(find_text(kit::widget_kind::DIALOG, "Export Your Game") != nullptr);
+        const auto &cancel = recorded(export_dialog::CANCEL_KEY);
+        const auto start = recorded(export_dialog::EXPORT_KEY);
+        CHECK(start.bounds.max.x < cancel.bounds.min.x);
+        CHECK(start.bounds.max.y == cancel.bounds.max.y);
+        ImGui::ActivateItemByID(recorded(field_key(export_dialog::NAME_KEY)).id);
+        frames();
+        kit_test::type_text("Evening Sky");
+        frames();
+        kit_test::key(ImGuiKey_Enter, true);
+        draw_dialog(editor, dialog, scope);
+        kit_test::key(ImGuiKey_Enter, false);
+        frames();
+        ImGui::ActivateItemByID(recorded(export_dialog::TIMECODE_KEY).id);
+        frames();
+        ImGui::ActivateItemByID(recorded(export_dialog::STARTUP_KEY).id);
+        frames();
+        CHECK_FALSE(load_user_settings(editor.user_config_directory()).settings.checkGameStartup);
+        ImGui::ActivateItemByID(start.id);
+        frames();
+        CHECK(sent->root()["directory"].as_string() == "exported/");
+        CHECK(sent->root()["name"].as_string() == "Evening Sky");
+        CHECK(sent->root()["graphicsBackend"].as_string() == "vulkan");
+        CHECK(sent->root()["appendTimecode"].as_bool(false));
+        CHECK_FALSE(sent->root()["checkStartup"].as_bool(true));
+        finish_export(editor, dialog);
+        frames();
+        ImGui::ActivateItemByID(recorded(export_dialog::CANCEL_KEY).id);
+        frames();
+        CHECK_FALSE(dialog.is_open());
+    }
+
+    TEST_CASE("export_dialog - Escape asks for this run only and never cancels the next one") {
+        editor_test::headless_editor editor(exporting_editor());
+        export_dialog dialog = {};
+        dialog.set_open(true);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        auto running = std::make_shared<bool>(false);
+        editor.context().set_export_cancel_flag(running, true);
+        const auto frames = [&] {
+            draw_dialog(editor, dialog, scope);
+            draw_dialog(editor, dialog, scope);
+        };
+        frames();
+        kit_test::key(ImGuiKey_Escape, true);
+        draw_dialog(editor, dialog, scope);
+        kit_test::key(ImGuiKey_Escape, false);
+        frames();
+        CHECK(find_text(kit::widget_kind::LABEL, "Your previously exported game remains unchanged.") != nullptr);
+        CHECK_FALSE(*running);
+        SUBCASE("Keep Going leaves the export alone") {
+            ImGui::ActivateItemByID(recorded("cancel").id);
+            frames();
+            CHECK_FALSE(*running);
+        }
+        SUBCASE("the run ends while the question is open") {
+            const auto confirm = recorded("confirm").id;
+            running = std::make_shared<bool>(false);
+            editor.context().set_export_cancel_flag(running);
+            ImGui::ActivateItemByID(confirm);
+            frames();
+            CHECK_FALSE(*running);
+        }
+        CHECK(record().find("confirm") == nullptr);
+        CHECK(dialog.is_running());
+    }
+
+    TEST_CASE("export_dialog - a failed local startup check asks once about the very same run") {
+        editor_test::headless_editor editor(exporting_editor());
+        command_registry &registry = editor.context().registry();
+        REQUIRE(registry.remove("project.export"));
+        const auto parked = std::make_shared<async_reply>();
+        const auto review = std::make_shared<std::weak_ptr<engine::export_review>>();
+        command_descriptor waiting = {};
+        waiting.name = "project.export";
+        waiting.summary = "Wait for an answer about the staged player.";
+        waiting.argsSchema = R"({"type":"object","additionalProperties":true})";
+        waiting.resultSchema = R"({"type":"object"})";
+        waiting.flags = command_flags::ASYNC;
+        waiting.owner = "test";
+        waiting.handler = [parked, review](command_invocation &invocation) -> core::result<command_outcome> {
+            *review = invocation.context.export_review_for(invocation.clientId);
+            *parked = invocation.reply;
+            return command_outcome{};
+        };
+        CONJURE_REQUIRE_OK(registry.add(std::move(waiting)));
+        export_dialog dialog = {};
+        dialog.set_open(true);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        dialog.start_export(editor.context());
+        const auto decision = review->lock();
+        REQUIRE(decision != nullptr);
+        CHECK(editor.context().export_review_for(0).expired());
+        editor.context().events().emit(
+          editor_event::PROGRESS,
+          core::json::object({{"operation", "project.export"}, {"fraction", 0.95}, {"message", "check_startup"}})
+        );
+        draw_dialog(editor, dialog, scope);
+        draw_dialog(editor, dialog, scope);
+        CHECK(dialog.status() == "Checking the game");
+        bool keep = false;
+        SUBCASE("Discard") {}
+        SUBCASE("Keep This Export after timeout") {
+            keep = true;
+        }
+        engine::export_startup_check failed = {};
+        failed.status = keep ? "timedOut" : "failed";
+        failed.cause = "Startup cause";
+        decision->failure = failed;
+        draw_dialog(editor, dialog, scope);
+        draw_dialog(editor, dialog, scope);
+        CHECK_FALSE(decision->keep.has_value());
+        CHECK(find_text(kit::widget_kind::LABEL, failed.cause) != nullptr);
+        ImGui::ActivateItemByID(recorded(keep ? "confirm" : "cancel").id);
+        draw_dialog(editor, dialog, scope);
+        draw_dialog(editor, dialog, scope);
+        CHECK(decision->keep == keep);
+        CHECK(record().find("confirm") == nullptr);
+        REQUIRE(parked->is_valid());
+        parked->succeed(core::json::object({{"assetCount", 1}, {"bytes", 10}, {"directory", "out"}}));
+        finish_export(editor, dialog);
+    }
+
     TEST_CASE("export_dialog - Cancel stops the running export, which is no failure") {
         testing::log_capture logs = {};
         editor_test::headless_editor editor(exporting_editor());
@@ -584,23 +742,25 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         editor_test::ui_kit uiKit;
         draw_dialog(editor, dialog, scope);
         draw_dialog(editor, dialog, scope);
-        CHECK(record().find(export_dialog::CANCEL_KEY) == nullptr);
+        CHECK(record().find(export_dialog::CANCEL_KEY) != nullptr);
         const std::filesystem::path output = editor.project_directory() / "cancelled_export";
         dialog.set_directory(output.generic_string());
         ImGui::ActivateItemByID(recorded(export_dialog::EXPORT_KEY).id);
         draw_dialog(editor, dialog, scope);
         REQUIRE(dialog.is_running());
         draw_dialog(editor, dialog, scope);
-        // Beside Export, on its line, and it can be pressed while Export cannot.
-        const kit::record_item exports = recorded(export_dialog::EXPORT_KEY);
+        CHECK(record().find(export_dialog::EXPORT_KEY) == nullptr);
         const kit::record_item cancels = recorded(export_dialog::CANCEL_KEY);
-        CHECK(exports.has(kit::item_state_flags::DISABLED));
         CHECK_FALSE(cancels.has(kit::item_state_flags::DISABLED));
-        CHECK(cancels.bounds.min.x > exports.bounds.max.x);
-        CHECK(cancels.bounds.min.y == exports.bounds.min.y);
-        CHECK(cancels.bounds.max.y == exports.bounds.max.y);
-
+        CHECK(cancels.bounds.max.x == recorded("facts").bounds.max.x);
         ImGui::ActivateItemByID(cancels.id);
+        draw_dialog(editor, dialog, scope);
+        draw_dialog(editor, dialog, scope);
+        CHECK(find_text(kit::widget_kind::DIALOG, "Cancel Export?") != nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, "You will need to start a new export later.") != nullptr);
+        REQUIRE(editor.context().export_cancel_flag() != nullptr);
+        CHECK_FALSE(*editor.context().export_cancel_flag());
+        ImGui::ActivateItemByID(recorded("confirm").id);
         draw_dialog(editor, dialog, scope);
         finish_export(editor, dialog);
         CHECK_FALSE(dialog.is_running());
@@ -611,7 +771,7 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         const kit::record_item *said = find_text(kit::widget_kind::LABEL, dialog.status());
         REQUIRE(said != nullptr);
         CHECK(said->text == kit::colour_token::MUTED);
-        CHECK(record().find(export_dialog::CANCEL_KEY) == nullptr);
+        CHECK(record().find(export_dialog::CANCEL_KEY) != nullptr);
         CHECK_FALSE(recorded(export_dialog::EXPORT_KEY).has(kit::item_state_flags::DISABLED));
         // At once again.
         dialog.start_export(editor.context());
@@ -667,12 +827,16 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         draw_dialog(editor, dialog, scope);
         CHECK(dialog.status() == "Preparing the assets");
         check_bar(1.0f / 6.0f);
-        CHECK(recorded(export_dialog::EXPORT_KEY).has(kit::item_state_flags::DISABLED));
-        CHECK(recorded(field_key(export_dialog::DIRECTORY_KEY)).has(kit::item_state_flags::DISABLED));
+        CHECK(record().find(export_dialog::EXPORT_KEY) == nullptr);
+        CHECK(record().find(field_key(export_dialog::DIRECTORY_KEY)) == nullptr);
         const kit::record_item cancels = recorded(export_dialog::CANCEL_KEY);
         CHECK_FALSE(cancels.has(kit::item_state_flags::DISABLED));
         if (stops) {
             ImGui::ActivateItemByID(cancels.id);
+            draw_dialog(editor, dialog, scope);
+            draw_dialog(editor, dialog, scope);
+            CHECK(find_text(kit::widget_kind::DIALOG, "Cancel Export?") != nullptr);
+            ImGui::ActivateItemByID(recorded("confirm").id);
             draw_dialog(editor, dialog, scope);
         }
         finish_export(editor, dialog);
@@ -686,7 +850,7 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK_FALSE(dialog.is_running());
         CHECK_FALSE(dialog.failed());
         draw_dialog(editor, dialog, scope);
-        CHECK(record().find(export_dialog::CANCEL_KEY) == nullptr);
+        CHECK(record().find(export_dialog::CANCEL_KEY) != nullptr);
         CHECK_FALSE(recorded(export_dialog::EXPORT_KEY).has(kit::item_state_flags::DISABLED));
         agent.reset();
         CHECK(editor.context().events().client_count() == clientsBefore);
@@ -1032,13 +1196,16 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK(dialog.status().find("exported") != std::string::npos);
         const core::result<core::json::document> args = core::json::document::parse(*sent);
         CONJURE_REQUIRE_OK(args);
-        // The output directory, and no start check (#449): that one is for commands and scripts, until the dialog has
-        // a switch for it (#315). Nothing else: project.export refuses a "config" member (INVALID_ARGS).
+        // Export controls include the startup check (#449). There is still no configuration choice.
         CHECK(args.value().root()["directory"].as_string() == output.generic_string());
         CHECK_FALSE(args.value().root().contains("config"));
         CHECK(args.value().root()["checkStartup"].is_bool());
-        CHECK_FALSE(args.value().root()["checkStartup"].as_bool(true));
-        CHECK(args.value().root().size() == 2);
+        CHECK(args.value().root()["checkStartup"].as_bool(false));
+        CHECK(args.value().root()["name"].as_string("missing").empty());
+        CHECK_FALSE(args.value().root()["appendTimecode"].as_bool(true));
+        const auto backend = editor.context().project()->description().rendering.backend;
+        CHECK(args.value().root()["graphicsBackend"].as_string() == engine::to_string(backend));
+        CHECK(args.value().root().size() == 5);
     }
 
     TEST_CASE("export_dialog - a failed export says so as a problem, in the error colour, until the next one starts") {

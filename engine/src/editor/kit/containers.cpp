@@ -1175,6 +1175,9 @@ namespace conjure::editor::kit {
         }
         // Begin is always paired with End, whatever it returned.
         ImGui::End();
+        if (mPrompt) {
+            ImGui::PopStyleVar(2);
+        }
     }
 
     void panel_shell::set_icon(std::string_view icon) {
@@ -1258,7 +1261,9 @@ namespace conjure::editor::kit {
         panel_chrome &chrome = *mChrome;
         chrome.mTabMenuRequested = false;
         mKit = current();
-        ImFont *chromeFont = mKit != nullptr && !chrome.mRegistryName.empty() ? current_chrome_font() : nullptr;
+        mPrompt = mPrompt && mKit != nullptr;
+        ImFont *chromeFont = !mPrompt && mKit != nullptr && !chrome.mRegistryName.empty()
+          ? current_chrome_font() : nullptr;
         mChromeOn = chromeFont != nullptr;
         f32 barHeight = 0.0f;
         if (mChromeOn) {
@@ -1287,7 +1292,17 @@ namespace conjure::editor::kit {
         // never the size of its first frame's contents (the Theme editor's tool row alone, 234 x 67, the v11 images).
         // A window its caller sized or placed this frame (a test's) keeps that; ImGui applies these only to a window
         // it has no settings for, so a docked or saved window keeps its place.
-        if (mKit != nullptr) {
+        if (mPrompt) {
+            const ImGuiViewport *viewport = ImGui::GetMainViewport();
+            const auto scale = mKit->tokens().scale;
+            const f32 width = std::min(viewport->WorkSize.x, std::round(420.0f * scale));
+            const f32 inset = std::round(16.0f * scale);
+            const f32 gap = std::round(12.0f * scale);
+            ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+            ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.0f), ImVec2(width, viewport->WorkSize.y));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(inset, inset));
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
+        } else if (mKit != nullptr) {
             place_first_float(mKit->tokens(), mFloatingSize);
         }
 
@@ -1298,6 +1313,10 @@ namespace conjure::editor::kit {
         }
         push_chrome(chromeFont, barHeight);
         ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse;
+        if (mPrompt) {
+            flags |= ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize |
+              ImGuiWindowFlags_NoSavedSettings;
+        }
         if (!mScrollable) {
             flags |= ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
         }

@@ -532,6 +532,25 @@ TEST_SUITE("editor/user_settings") {
         }
     }
 
+    TEST_CASE("user_settings - checking the exported game defaults on and persists just this preference") {
+        CHECK(editor_user_settings{}.checkGameStartup);
+        const auto unknown = parse_user_settings(R"({"checkGameStartup":"future"})");
+        CONJURE_REQUIRE_OK(unknown);
+        CHECK(unknown.value().checkGameStartup);
+        const testing::temp_directory directory = {};
+        CONJURE_REQUIRE_OK(update_user_settings(directory.path(), [](editor_user_settings &settings) {
+            settings.showOnPlay = false;
+        }));
+        for (const bool check : {false, true}) {
+            CONJURE_REQUIRE_OK(update_user_settings(directory.path(), [check](editor_user_settings &settings) {
+                settings.checkGameStartup = check;
+            }));
+            const auto settings = load_user_settings(directory.path()).settings;
+            CHECK(settings.checkGameStartup == check);
+            CHECK_FALSE(settings.showOnPlay);
+        }
+    }
+
     TEST_CASE("regression - #435 matching the game exposure is on unless explicitly turned off") {
         const editor_user_settings defaults = {};
         CHECK(defaults.matchGameExposure);

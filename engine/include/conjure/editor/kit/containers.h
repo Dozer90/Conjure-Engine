@@ -741,6 +741,7 @@ namespace conjure::editor::kit {
             bool mBegun = false;
             bool mVisible = false;
             bool mChromeOn = false;
+            bool mPrompt = false;
             bool mContentOpen = false;
             bool mFooter = false;
             bool mFlush = false;                // the window begins without padding (set_flush)
@@ -818,6 +819,14 @@ namespace conjure::editor::kit {
             /// ignored).
             /// </summary>
             void set_floating_size(const math::vec2 &size) noexcept;
+
+            /// <summary>
+            /// A floating, non-dockable window with the width and insets of a prompt. Its body supplies the heading
+            /// and actions and may change in place while a command runs.
+            /// </summary>
+            void set_prompt() noexcept {
+                mPrompt = true;
+            }
 
             /// <summary>
             /// Begins the panel's window: with the dock chrome, under the name that spells the tab's width (rebuilt

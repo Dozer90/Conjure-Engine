@@ -697,6 +697,21 @@ namespace conjure::editor::kit {
     };
 
     /// <summary>
+    /// A heading inside a prompt-style panel, drawn the same way as a modal headline.
+    /// </summary>
+    CONJURE_API void prompt_heading(std::string_view key, std::string_view text);
+
+    /// <summary>
+    /// A sunken group of facts, wrapping long paths inside the prompt.
+    /// </summary>
+    CONJURE_API void prompt_facts(std::initializer_list<prompt_fact> values);
+
+    /// <summary>
+    /// Starts a labelled prompt row. Only the first row keeps the normal gap above it.
+    /// </summary>
+    CONJURE_API void prompt_form_row(std::string_view name, bool first);
+
+    /// <summary>
     /// A dialog's title and least width.
     /// </summary>
     struct dialog_props {

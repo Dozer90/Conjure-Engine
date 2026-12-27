@@ -2324,9 +2324,17 @@ namespace conjure::editor::kit {
         prompt_line(*mKit, mPromptKey, text, type_role::TITLE, subject, prompt_sign::NONE);
     }
 
+    void prompt_heading(std::string_view key, std::string_view text) {
+        prompt_line(require_kit(), key, text, type_role::HEADING, {}, prompt_sign::NONE);
+    }
+
     void modal_dialog::facts(std::initializer_list<prompt_fact> values) {
-        const auto &metrics = mKit->metrics();
-        const auto &tokens = mKit->tokens();
+        prompt_facts(values);
+    }
+
+    void prompt_facts(std::initializer_list<prompt_fact> values) {
+        const auto &metrics = require_kit().metrics();
+        const auto &tokens = require_kit().tokens();
         const f32 gap = popup_px(28.0f, tokens);
         const f32 pad = popup_px(8.0f, tokens);
         const f32 row = popup_px(16.0f, tokens);
@@ -2362,11 +2370,16 @@ namespace conjure::editor::kit {
         lines([&](const prompt_fact &, std::string_view, bool) { ++count; });
         const f32 height = 2 * pad + row * (stack ? static_cast<f32>(count) : 1.0f);
         widget_scope frame("facts", math::vec2(width, height), detail::frame_options(widget_kind::CONTAINER));
+        const bool singlePath = values.size() == 1 && values.begin()->label.empty();
+        if (singlePath) {
+            // Record the path once, without spaces at visual line breaks.
+            require_kit().record().append_text(frame.record_index(), values.begin()->value);
+        }
         frame.describe(colour_token::SUNKEN, colour_token::CLEAR, colour_token::STRONG, type_role::BODY);
         if (!frame.visible()) {
             return;
         }
-        const painter paint = frame.paint();
+        const painter paint = singlePath ? painter(*frame.paint().draw_list(), require_kit()) : frame.paint();
         const rect area = frame.bounds();
         paint.fill(area, colour_token::SUNKEN, popup_px(5.0f, tokens));
         f32 x = area.min.x + (width - total) * 0.5f;
@@ -2488,11 +2501,15 @@ namespace conjure::editor::kit {
     }
 
     void modal_dialog::form_row(std::string_view name) {
-        const token_set &tokens = mKit->tokens();
-        if (mForm) {
+        prompt_form_row(name, !mForm);
+        mForm = true;
+    }
+
+    void prompt_form_row(std::string_view name, bool first) {
+        const token_set &tokens = require_kit().tokens();
+        if (!first) {
             prompt_gap(5.0f, tokens);
         }
-        mForm = true;
         const math::vec2 size(popup_px(90.0f, tokens), tokens.px(metric::CONTROL_HEIGHT));
         label({.text = name, .colour = colour_token::MUTED}, rect::at(layout_cursor(), size));
         ImGui::SameLine(0.0f, popup_px(14.0f, tokens));

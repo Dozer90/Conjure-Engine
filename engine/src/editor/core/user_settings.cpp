@@ -225,6 +225,7 @@ namespace conjure::editor {
                 settings.consoleLevels = static_cast<u32>(levels.as_u64());
             }
             settings.groupDuplicates = root["groupDuplicates"].as_bool(true);
+            settings.checkGameStartup = root["checkGameStartup"].as_bool(true);
             settings.showOnPlay = root["showOnPlay"].as_bool(true);
             settings.matchGameExposure = root["matchGameExposure"].as_bool(true);
             if (!root.contains("recentProjects")) {
@@ -318,6 +319,9 @@ namespace conjure::editor {
             }
             if (!settings.groupDuplicates || document.root().contains("groupDuplicates")) {
                 document.set("groupDuplicates", settings.groupDuplicates);
+            }
+            if (!settings.checkGameStartup || document.root().contains("checkGameStartup")) {
+                document.set("checkGameStartup", settings.checkGameStartup);
             }
             if (!settings.showOnPlay || document.root().contains("showOnPlay")) {
                 document.set("showOnPlay", settings.showOnPlay);
