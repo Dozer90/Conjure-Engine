@@ -36,14 +36,24 @@ namespace {
         return std::string(text.begin(), text.end());
     }
 
-    [[nodiscard]] core::result<void> open_checked(window &owner, std::string_view path, detail::open_action action) {
+    [[nodiscard]] core::result<void> open_checked(
+      window &owner,
+      std::string_view path,
+      detail::open_action action,
+      bool folder = false
+    ) {
         CONJURE_ASSERT(core::jobs::is_main_thread(), "a file is opened from the main thread");
         const std::filesystem::path file = opener_path_from_utf8(path);
         if (!file.is_absolute()) {
             return core::make_error(core::error_code::INVALID_ARGUMENT, std::format("'{}' is not absolute", path));
         }
         std::error_code error = {};
-        if (!std::filesystem::is_regular_file(core::native_path(file), error)) {
+        if (folder) {
+            if (path.find('\0') != std::string_view::npos ||
+                !std::filesystem::is_directory(core::native_path(file), error)) {
+                return core::make_error(core::error_code::NOT_FOUND, std::format("There is no folder '{}'.", path));
+            }
+        } else if (!std::filesystem::is_regular_file(core::native_path(file), error)) {
             return core::make_error(core::error_code::NOT_FOUND, std::format("There is no file '{}'.", path));
         }
         if (owner.native_handle().kind == native_handle_kind::NONE) {
@@ -58,6 +68,10 @@ namespace {
 
 core::result<void> platform::open_with_default_program(window &owner, std::string_view path) {
     return open_checked(owner, path, detail::open_action::OPEN);
+}
+
+core::result<void> platform::open_folder(window &owner, std::string_view path) {
+    return open_checked(owner, path, detail::open_action::OPEN, true);
 }
 
 core::result<void> platform::show_in_file_manager(window &owner, std::string_view path) {

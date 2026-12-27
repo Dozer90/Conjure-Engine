@@ -51,6 +51,16 @@ TEST_SUITE("platform/file_opener") {
         CHECK(folder.get_error().is(core::error_code::NOT_FOUND));
     }
 
+    TEST_CASE("file_opener - #495 Open in Explorer accepts only absolute existing folders before the desktop") {
+        const auto owner = test_support::create_null_window();
+        const testing::temp_directory scratch("open_folder");
+        const auto file = scratch.write_file("Notes.txt", "text");
+        CONJURE_CHECK_ERROR(open_folder(*owner, "assets"), core::error_code::INVALID_ARGUMENT);
+        CONJURE_CHECK_ERROR(open_folder(*owner, utf8_of(file)), core::error_code::NOT_FOUND);
+        CONJURE_CHECK_ERROR(open_folder(*owner, utf8_of(scratch.path() / "Gone")), core::error_code::NOT_FOUND);
+        CONJURE_CHECK_ERROR(open_folder(*owner, utf8_of(scratch.path())), platform_error::FEATURE_UNAVAILABLE);
+    }
+
     TEST_CASE("file_opener - a window of the null backend opens nothing and says so") {
         const std::unique_ptr<window> owner = test_support::create_null_window();
         const testing::temp_directory scratch("file_opener");

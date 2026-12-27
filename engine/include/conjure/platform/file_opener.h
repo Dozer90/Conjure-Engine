@@ -26,6 +26,12 @@ namespace conjure::platform {
     [[nodiscard]] CONJURE_API core::result<void> open_with_default_program(window &owner, std::string_view path);
 
     /// <summary>
+    /// Opens the folder itself in the system's file manager. As open_with_default_program(), except it requires
+    /// a directory and reports NOT_FOUND for a file or a missing folder.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<void> open_folder(window &owner, std::string_view path);
+
+    /// <summary>
     /// Shows the file in the system's file manager: selected on Windows and macOS, its folder on Linux. Fails as
     /// open_with_default_program() does.
     /// </summary>
