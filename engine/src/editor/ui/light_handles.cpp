@@ -32,6 +32,8 @@
 #include <cmath>
 #include <format>
 #include <iterator>
+#include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 
@@ -70,94 +72,116 @@ namespace conjure::editor::ui {
             return math::safe_normalize(delta * math::vec2(size.x, -size.y), math::vec2(0.0f));
         }
 
+        // One dot for each number the shape shows: a sphere or a rim is the same radius all the way round.
         struct handle_list {
-            std::array<handle, 12> dots = {};     // two sets of six on the spheres, or one tip and two rims of four
+            std::array<handle, 3> dots = {};
             usize count = 0;
 
             void gather(
               const shape_target &target,
-              const math::mat4 &clip,
+              const editor_camera &camera,
               const kit::rect &picture,
               const gizmo_controller &gizmo,
-              f32 scale
+              f32 scale,
+              const light_field *heldField,
+              const math::vec3 &heldLine
             ) {
                 const object_shape &shape = target.shape;
+                const f32 aspect = picture.width() / picture.height();
+                const math::mat4 clip = camera.projection_matrix(aspect) * camera.view_matrix();
                 const auto centre = gizmo.pivot_position();
                 const auto pivot = centre ? project_to_picture(clip, *centre, picture) : std::nullopt;
-                const auto add = [&](const light_field &field, const math::vec3 &line) {
+                const math::vec2 middle = project_to_picture(clip, shape.position, picture).value_or(picture.centre());
+                const math::vec3 look = camera.screen_ray((middle - picture.min) / picture.size(), aspect).direction;
+
+                const auto place = [&](const light_field &field, const math::vec3 &line) -> std::optional<math::vec2> {
                     const f32 value = shape.*field.member;
-                    const math::vec3 offset = field.angle ?
-                      (shape.forward * std::cos(value) + line * std::sin(value)) * shape.range : line * value;
-                    auto screen = project_to_picture(clip, shape.position + offset, picture);
+                    const math::vec3 foot = field.angle ?
+                      shape.position + shape.forward * (std::cos(value) * shape.range) : shape.position;
+                    const f32 reach = field.angle ? std::sin(value) * shape.range : value;
+                    auto screen = project_to_picture(clip, foot + line * reach, picture);
                     if (!screen) {
-                        return;
+                        return std::nullopt;
                     }
-                    if (&field == &INNER_RANGE && value == 0.0f) {
-                        // Only the grab point moves away from the centre. The drag still starts at zero.
-                        const math::vec2 away = direction_on_screen(clip, shape.position, line, picture.size());
-                        if (glm::dot(away, away) == 0.0f) {
-                            return;
+                    // A small inner range lies under the icon, a small rim under the tip's dot. Only the grab
+                    // point moves out: the drag still starts at the stored value.
+                    const auto from = project_to_picture(clip, foot, picture);
+                    const f32 gap = (field.angle ? 16.0f : 24.0f) * scale;
+                    if (&field != &RANGE_FIELD && from && glm::distance(*screen, *from) < gap) {
+                        const auto limit = project_to_picture(clip, foot + line * shape.range, picture);
+                        const math::vec2 away = direction_on_screen(clip, foot, line, picture.size());
+                        if (glm::dot(away, away) == 0.0f || (limit && glm::distance(*limit, *from) < gap)) {
+                            return std::nullopt;
                         }
-                        *screen += away * (24.0f * scale);
+                        *screen = *from + away * gap;
                     }
                     if (!picture.contains(*screen) || (pivot && glm::distance(*screen, *pivot) < 18.0f * scale)) {
-                        return;
+                        return std::nullopt;
                     }
-                    dots[count++] = {&field, line, *screen};
+                    return screen;
                 };
-                switch (shape.kind) {
-                    case object_shape_kind::SPHERE:
-                        for (i32 axis = 0; axis < 3; ++axis) {
-                            for (const math::vec3 &line : {target.axes[axis], -target.axes[axis]}) {
-                                add(RANGE_FIELD, line);
-                                add(INNER_RANGE, line);
-                            }
+
+                // The first line seen well enough from the side wins, so the dot keeps its place while the
+                // camera moves a little. A line that points at the eye would put the dot on the centre.
+                const auto add = [&](
+                  const light_field &field, std::span<const math::vec3> lines, const math::vec3 &taken
+                ) {
+                    handle best = {};
+                    f32 bestSide = 0.0f;
+                    if (&field == heldField) {
+                        lines = std::span(&heldLine, 1);
+                    }
+                    for (const math::vec3 &line : lines) {
+                        const f32 side = std::min(glm::length(glm::cross(line, look)), 0.6f);
+                        if (line == taken || (side <= bestSide && &field != heldField)) {
+                            continue;
                         }
-                        break;
-                    case object_shape_kind::CONE:
-                        add(RANGE_FIELD, shape.forward);
-                        for (i32 axis = 0; axis < 2; ++axis) {
-                            for (const math::vec3 &line : {target.axes[axis], -target.axes[axis]}) {
-                                add(OUTER_CONE, line);
-                                add(INNER_CONE, line);
-                            }
+                        if (const auto screen = place(field, line)) {
+                            best = {&field, line, *screen};
+                            bestSide = side;
                         }
-                        break;
-                    default:
-                        break;
+                    }
+                    if (best.field != nullptr) {
+                        dots[count++] = best;
+                    }
+                    return best.line;
+                };
+
+                const math::vec3 x = target.axes[0];
+                const math::vec3 y = target.axes[1];
+                const math::vec3 z = target.axes[2];
+                if (shape.kind == object_shape_kind::SPHERE) {
+                    // Between the axes, clear of the transform gizmo's arrows.
+                    std::array<math::vec3, 12> lines = {
+                      x + y, y - x, y + z, y - z, x + z, x - z, -x - y, x - y, -y - z, z - y, -x - z, z - x
+                    };
+                    for (math::vec3 &line : lines) {
+                        line = math::safe_normalize(line, math::vec3(0.0f));
+                    }
+                    const math::vec3 taken = add(RANGE_FIELD, lines, math::vec3(0.0f));
+                    (void) add(INNER_RANGE, lines, taken);
+                } else if (shape.kind == object_shape_kind::CONE) {
+                    // Where the lines down the cone's side meet its rims.
+                    const std::array lines = {x, -x, y, -y};
+                    (void) add(RANGE_FIELD, std::span(&shape.forward, 1), math::vec3(0.0f));
+                    const math::vec3 taken = add(OUTER_CONE, lines, math::vec3(0.0f));
+                    (void) add(INNER_CONE, lines, taken);
                 }
             }
 
-            [[nodiscard]] const handle *hit(
-              const math::vec2 &mouse, const std::optional<math::vec2> &centre, f32 scale
-            ) const {
+            [[nodiscard]] const handle *hit(const math::vec2 &mouse, f32 scale) const {
                 f32 nearest = 7.0f * scale;
                 const handle *result = nullptr;
                 for (usize index = 0; index < count; ++index) {
-                    const handle &dot = dots[index];
-                    const f32 distance = glm::distance(mouse, dot.screen);
-                    // At touching limits the two dots coincide. Grab their inner half to pull them apart
-                    // from inside, or the outer half to move the outer limit.
-                    const bool inside = centre && glm::dot(dot.screen - *centre, mouse - dot.screen) < 0.0f;
-                    const bool inner = dot.field == &INNER_RANGE || dot.field == &INNER_CONE;
-                    // At zero aperture the ring covers the tip. Keep its centre for Range and use the
-                    // edge to reopen the ring. The first side wins a tie between sides of one ring.
-                    const bool coversTip = result != nullptr && result->field == &RANGE_FIELD &&
-                      dot.field->angle;
-                    const bool changeRing = result != nullptr && inner && inside && result->field != dot.field;
-                    if (distance < nearest || (distance == nearest &&
-                      (coversTip ? distance > 3.0f * scale : changeRing))) {
+                    const f32 distance = glm::distance(mouse, dots[index].screen);
+                    if (distance < nearest) {
                         nearest = distance;
-                        result = &dot;
+                        result = &dots[index];
                     }
                 }
                 return result;
             }
         };
-
-        [[nodiscard]] math::mat4 clip_from_world(const editor_camera &camera, const kit::rect &picture) {
-            return camera.projection_matrix(picture.width() / picture.height()) * camera.view_matrix();
-        }
 
         [[nodiscard]] std::optional<f32> coordinate(
           const math::ray &ray,
@@ -297,10 +321,9 @@ namespace conjure::editor::ui {
             return false;
         }
         const f32 scale = kit::require_kit().tokens().scale;
-        const math::mat4 view = clip_from_world(context.camera(), picture);
         handle_list handles = {};
-        handles.gather(target, view, picture, gizmo, scale);
-        return handles.hit(*mouse, project_to_picture(view, target.shape.position, picture), scale) != nullptr;
+        handles.gather(target, context.camera(), picture, gizmo, scale, nullptr, math::vec3(0.0f));
+        return handles.hit(*mouse, scale) != nullptr;
     }
 
     void light_handles::end_drag(editor_context &context) {
@@ -352,14 +375,14 @@ namespace conjure::editor::ui {
         const f32 scale = paint.tokens().scale;
         const editor_camera &camera = context.camera();
         const f32 aspect = picture.width() / picture.height();
-        const math::mat4 view = clip_from_world(camera, picture);
         handle_list handles = {};
-        handles.gather(target, view, picture, gizmo, scale);
-        const handle *hot = canPress && mouse && !held ?
-          handles.hit(*mouse, project_to_picture(view, shape.position, picture), scale) : nullptr;
+        handles.gather(
+          target, camera, picture, gizmo, scale, held ? mDrag->field : nullptr, held ? mDrag->line : math::vec3(0.0f)
+        );
+        const handle *hot = canPress && mouse && !held ? handles.hit(*mouse, scale) : nullptr;
         for (usize index = 0; index < handles.count; ++index) {
             const handle &dot = handles.dots[index];
-            const bool selected = hot == &dot || (mDrag && mDrag->field == dot.field && mDrag->line == dot.line);
+            const bool selected = hot == &dot || (mDrag && mDrag->field == dot.field);
             const f32 size = scale * (selected ? 14.0f : 10.0f);
             paint.dot(dot.screen, size, theme_colour{16, 16, 16, 255});
             paint.dot(dot.screen, size - 4.0f * scale, ink);
