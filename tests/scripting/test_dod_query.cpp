@@ -1533,8 +1533,10 @@ TEST_SUITE("scripting/dod_query") {
         // A reused slot must not let a stale managed reference touch the replacement.
         const auto next = fixture.add_script(entity, "Conjure.TestScripts.SwitchOnCreate");
         fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
-        CHECK(fixture.field_i64(probe, "DeadRead") == 1);
-        CHECK(fixture.field_string(probe, "DeadWrite") == "InvalidOperationException");
+        // The observer moved into the removed script's place in the entity's list.
+        const script_entry_id moved{probe.setHandle, static_cast<u8>(probe.entryIndex - 1)};
+        CHECK(fixture.field_i64(moved, "DeadRead") == 1);
+        CHECK(fixture.field_string(moved, "DeadWrite") == "InvalidOperationException");
         fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
         CHECK(fixture.field_i64(next, "Updates") == 0);
         CHECK(logs.count(core::log_level::ERR) == 0);

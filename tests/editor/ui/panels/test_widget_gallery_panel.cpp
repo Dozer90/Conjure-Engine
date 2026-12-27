@@ -1270,7 +1270,8 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
         // Sprite collapsed first: the reveal opens it on the way.
         const kit::record_item *sprite = find_key(record, kit::widget_kind::SECTION, "sprite");
         REQUIRE(sprite != nullptr);
-        click_at(bench, math::vec2(sprite->bounds.min.x + 60.0f, sprite->bounds.centre().y));
+        // On its title: the switch before it only turns the component off.
+        click_at(bench, math::vec2(sprite->bounds.min.x + 90.0f, sprite->bounds.centre().y));
         bench.draw();
         CHECK(find_key(record, kit::widget_kind::PROPERTY_ROW, "colour") == nullptr);
         const kit::record_item *reveal = find_text(record, kit::widget_kind::BUTTON, "Go to the pinned colour");

@@ -496,7 +496,9 @@ TEST_SUITE("bindings/bindings_managed") {
         log_capture logs = {};
         managed_fixture fixture = {};
         const auto owner = fixture.create("Switches");
-        const auto probe = fixture.attach(owner, "Conjure.TestScripts.SwitchFacadeProbe");
+        // OnCreate alone, before a frame in which the audio system takes the request.
+        const auto probe = fixture.attach(owner, "Conjure.TestScripts.SwitchFacadeProbe", 0);
+        fixture.runtime().flush_pending();
         CHECK(fixture.field_string(probe, "Errors") == "none");
         CHECK(fixture.field_i64(probe, "Sound") == 1);
         CHECK(fixture.field_i64(probe, "Listener") == 1);
@@ -510,6 +512,12 @@ TEST_SUITE("bindings/bindings_managed") {
         const auto *source = fixture.app().context().world->get<audio::audio_source>(owner);
         REQUIRE(source != nullptr);
         CHECK(source->playbackRequest == audio::audio_playback_request::PLAY);
+        // The audio system takes it as the request of a source that is on: one that is off is told so.
+        fixture.step(1);
+        source = fixture.app().context().world->get<audio::audio_source>(owner);
+        REQUIRE(source != nullptr);
+        CHECK(source->playbackRequest == audio::audio_playback_request::NONE);
+        CHECK_FALSE(logs.contains("is asked to play"));
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
