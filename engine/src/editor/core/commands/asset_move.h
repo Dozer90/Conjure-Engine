@@ -32,7 +32,7 @@ namespace conjure::editor::moving {
         std::vector<replacement> documents = {};
         std::vector<std::string> warnings = {};
         std::vector<std::string> facts = {};
-        std::vector<std::pair<std::string, std::string>> stamps = {};
+        std::vector<std::string> stamps = {};
         std::string scene = "";
     };
 

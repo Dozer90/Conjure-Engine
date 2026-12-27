@@ -174,7 +174,10 @@ namespace conjure::editor::moving {
                         pending.push_back(name + "/" + text(child.path.filename()));
                     }
                 }
-                plan.stamps.emplace_back(name, key + suffix + ":" + stamp);
+                // These names are relative to the corresponding top-level item in either direction.
+                const auto part = key + suffix;
+                plan.facts.push_back(part + (directory ? ":directory" : ":file"));
+                plan.stamps.push_back(part + ":" + stamp);
             }
             return core::status::success();
         }
@@ -182,7 +185,8 @@ namespace conjure::editor::moving {
         [[nodiscard]] core::result<void> check_records(
           editor_context &context,
           changes &plan,
-          const std::vector<transfer> &roots
+          const std::vector<transfer> &roots,
+          bool replaying
         ) {
             const auto &database = *context.asset_database();
             const auto pending = ", " + context.pending_import_files() + ", ";
@@ -215,12 +219,12 @@ namespace conjure::editor::moving {
                 }
                 if (context.has_scene() && core::str::iends_with(name, ".scene.json") &&
                     context.is_open_scene(record.id)) {
-                    if (context.scene_dirty()) {
+                    if (!replaying && context.scene_dirty()) {
                         return invalid_args(std::format("Save {} before moving it.", stem(database, name)));
                     }
                     plan.scene = "assets://" + placed->second;
                 }
-                plan.facts.push_back(record.id.to_string());
+                plan.facts.push_back(record.id.to_string() + ":" + std::min(name, placed->second));
             }
             for (const auto &path : plan.paths) {
                 const auto &name = path.first;
@@ -453,13 +457,12 @@ namespace conjure::editor::moving {
             forward.push_back(core::json::object({{"from", from}, {"to", to}}));
             backward.push_back(core::json::object({{"from", to}, {"to", from}}));
         }
-        CONJURE_TRY(check_records(context, plan, roots));
+        CONJURE_TRY(check_records(context, plan, roots, previous != nullptr));
         if (previous != nullptr) {
             CONJURE_TRY(replay_documents(plan, *previous, invocation.files.undo));
         }
         std::optional<engine::project> edited = {};
         std::vector<std::string> rewritten = {};
-        core::flat_hash_set<std::string> patched = {};
         for (const auto &edit : plan.documents) {
             if (edit.name.empty()) {
                 CONJURE_TRY_ASSIGN(edited, engine::project::parse(
@@ -467,18 +470,15 @@ namespace conjure::editor::moving {
                 ));
             } else {
                 rewritten.push_back(edit.name);
-                patched.insert(edit.name);
             }
         }
-        for (const auto &[name, fact] : plan.stamps) {
-            if (!patched.contains(name)) {
-                plan.facts.push_back(fact);
-            }
-        }
+        // Undo follows the same assets through ordinary saves. Confirmation also checks each
+        // file's state since the preview, and replay_documents protects edited document bytes.
         const auto layout = digest(plan.facts);
         if (previous != nullptr && layout != previous->layout) {
             return outside(roots.front().from);
         }
+        plan.facts.insert(plan.facts.end(), plan.stamps.begin(), plan.stamps.end());
         auto warnings = core::json::document::array();
         for (const auto &message : plan.warnings) {
             warnings.push_back(message);
@@ -531,7 +531,11 @@ namespace conjure::editor::moving {
             *project = std::move(*edited);
         }
         if (!plan.scene.empty()) {
+            const bool dirty = context.scene_dirty();
             context.set_scene_path(std::move(plan.scene));
+            if (dirty) {
+                context.set_scene_dirty(true);
+            }
         }
         context.note_asset_folders_changed();
         return outcome;
