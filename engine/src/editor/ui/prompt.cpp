@@ -509,7 +509,8 @@ namespace conjure::editor::ui {
                 if (row && afterRow) {
                     kit::detail::set_line_gap(px(LIST_GAP));
                 }
-                afterRow = row;
+                // The caller's own fields form one block with the rows after them.
+                afterRow = row || item.kind == line_kind::WIDGETS;
                 if (item.kind == line_kind::BOX) {
                     draw_box(std::span(lines).subspan(i + 1, item.count), item.box);
                     i += item.count + 1;
@@ -716,6 +717,9 @@ namespace conjure::editor::ui {
         dialog.title(mTitle, mIcon.name, mIcon.colour, !mEnterPresses);
         drawing drawn = {*this, kit::require_kit(), dialog.appearing()};
         drawn.draw_lines();
+        if (mButtons.empty()) {
+            return false;
+        }
 
         // The dialog's row knows three places: the main button, another one and the way out.
         const auto with = [&](button_look look) {

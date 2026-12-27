@@ -487,22 +487,18 @@ namespace conjure::editor::ui {
             void add_rows(prompt &question, editor_context &context, std::string_view browser) {
                 question.begin_content_box({.visibleRows = 14});
                 std::set<std::string> warnings = {};
-                for (const auto item : preview.root()["referenceRows"]) {
+                // A choice replaces the preview while its row is still drawn.
+                const auto shown = std::make_shared<const core::json::document>(preview);
+                usize index = 0;
+                for (const auto item : shown->root()["referenceRows"]) {
                     const auto path = item["path"].as_string();
                     const auto part = item["part"].as_string();
                     string_builder name = {};
                     name.append_asset_ref(part.empty() ? path : part, {look_of_asset(item["type"].as_string()).icon});
-                    // A choice replaces the preview, so the cell finds its row again.
-                    const std::string asset(item["asset"].as_string());
-                    question.add_cell(std::move(name), [this, asset, &context, browser](const kit::rect &area) {
-                        const auto current = preview;
-                        for (const auto row : current.root()["referenceRows"]) {
-                            if (row["asset"].as_string() == asset) {
-                                action_cell(context, row, area, browser);
-                                return;
-                            }
-                        }
+                    question.add_cell(std::move(name), [this, shown, index, &context, browser](const kit::rect &area) {
+                        action_cell(context, shown->root()["referenceRows"][index], area, browser);
                     });
+                    ++index;
                     const auto users = item["users"];
                     string_builder used = {};
                     used.append_note("Used by ");
