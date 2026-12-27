@@ -1394,6 +1394,9 @@ TEST_SUITE("editor/kit/popups") {
         frames(frame, body, 3);
         REQUIRE(find(frame, "Group") != nullptr);
         CHECK(find(frame, "Group")->role == type_role::HEADING);
+        // The first arrow gives the opened menu the keyboard, on its first row.
+        press(frame, ImGuiKey_DownArrow, body);
+        REQUIRE(ImGui::GetCurrentContext()->NavId == find(frame, "Group")->id);
         press(frame, ImGuiKey_RightArrow, body);
         REQUIRE(expanded);
         REQUIRE(find(frame, "Child") != nullptr);

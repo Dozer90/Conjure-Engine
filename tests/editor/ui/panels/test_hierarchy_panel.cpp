@@ -67,12 +67,17 @@ namespace {
     /// <summary>
     /// update() and one kit frame of the panel in a window pinned at the origin, 400 x 600.
     /// </summary>
-    void draw(editor_test::headless_editor &editor, hierarchy_panel &panel, imgui_frame_scope &scope) {
+    void draw(
+      editor_test::headless_editor &editor,
+      hierarchy_panel &panel,
+      imgui_frame_scope &scope,
+      f32 left = 0.0f
+    ) {
         panel.update(editor.context());
         scope.begin_frame();
         {
             const editor_test::kit_frame kitFrame(editor.context());
-            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowPos(ImVec2(left, 0.0f), ImGuiCond_Always);
             ImGui::SetNextWindowSize(ImVec2(400.0f, 600.0f), ImGuiCond_Always);
             panel.draw(editor.context());
         }
@@ -501,14 +506,20 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         hierarchy_panel panel = {};
         imgui_frame_scope scope(math::vec2(1000.0f, 700.0f));
         editor_test::ui_kit uiKit;
-        frames(editor, panel, scope, 2);
-        choose(editor, panel, scope, hierarchy_panel::ADD_KEY);
-        frames(editor, panel, scope, 2);
+        // Undocked, the button stands at the panel's left edge: the panel lies far enough in for the menu to reach
+        // left of it.
+        constexpr f32 LEFT = 500.0f;
+        draw(editor, panel, scope, LEFT);
+        draw(editor, panel, scope, LEFT);
+        ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find(hierarchy_panel::ADD_KEY)).id);
+        for (int frame = 0; frame < 4; ++frame) {
+            draw(editor, panel, scope, LEFT);
+        }
         const auto &button = CONJURE_REQUIRE_NOT_NULL(record().find(hierarchy_panel::ADD_KEY));
         const auto &popups = ImGui::GetCurrentContext()->OpenPopupStack;
         REQUIRE_FALSE(popups.empty());
         const auto &menu = CONJURE_REQUIRE_NOT_NULL(popups.front().Window);
-        CHECK(menu.Pos.x >= 0.0f);
+        CHECK(menu.Size.x > button.bounds.width());
         CHECK(menu.Pos.x + menu.Size.x == doctest::Approx(button.bounds.max.x));
         CHECK(menu.Pos.y >= button.bounds.max.y);
     }

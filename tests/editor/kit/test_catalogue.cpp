@@ -974,7 +974,7 @@ namespace {
     /// stack, colour conversions, and the frame machinery a panel and the dock space run on (panel_chrome, dock_chrome,
     /// dockspace_scope, property_reveal).
     /// </summary>
-    constexpr std::array<std::string_view, 74> HELPER_ENTRY_POINTS = {
+    constexpr std::array<std::string_view, 75> HELPER_ENTRY_POINTS = {
         "any_modal_open", "any_popup_open", "arrange", "arrange_colour_picker", "arrange_columns",
         "arrange_empty_state", "arrange_gradient_stops",
         "arrange_grid_tile", "arrange_list_row", "arrange_log_line", "arrange_menu_row", "arrange_overlay",
@@ -984,9 +984,10 @@ namespace {
         "empty_state_text_size", "first_floating_place", "format_number", "gradient_colour", "gradient_handle",
         "grid_columns", "grid_tile_rect", "grid_tile_size",
         "hdr_intensity", "height_of", "intensity_text", "is_popup_open", "log_line_width", "log_time_width", "measure",
-        "menu_bar_height", "menu_row_width", "open_popup", "paint_checkerboard", "paint_mixed_mark", "panel_chrome",
-        "parse_number", "place_overlay", "popup_id", "popup_list_size", "popup_px", "property_label_room",
-        "property_label_width", "property_reveal", "reveal_strength", "rounded_number",
+        "menu_bar_height", "menu_row_width", "menu_search_index", "open_popup",
+        "paint_checkerboard", "paint_mixed_mark", "panel_chrome", "parse_number", "place_overlay", "popup_id",
+        "popup_list_size", "popup_px", "property_label_room", "property_label_width",
+        "property_reveal", "reveal_strength", "rounded_number",
         "shown_colour", "shown_hdr_colour", "size_of",
         "sparkline_points", "sparkline_range", "sparkline_sample_at", "spell_window_name", "tab_width", "to_hsv",
         "to_rgb", "to_string", "tooltip_due", "tooltip_size", "view_px",

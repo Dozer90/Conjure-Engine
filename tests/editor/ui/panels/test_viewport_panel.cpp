@@ -4082,7 +4082,10 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         // control draws text beside its icon.
         for (const kit::record_item &item : record().items()) {
             const bool inStrip = item.bounds.min.y >= strip.min.y && item.bounds.max.y <= strip.max.y;
-            CHECK_FALSE((item.kind == kit::widget_kind::LABEL && inStrip));
+            CAPTURE(record().text_of(item));
+            // The fly speed is a number, so its field has its name beside it (#489).
+            const bool speed = record().text_of(item) == "Speed";
+            CHECK_FALSE((item.kind == kit::widget_kind::LABEL && inStrip && !speed));
         }
         CHECK(logs.count(core::log_level::WARN) == 0);
         // In 2D Orthographic is disabled, always on: its tooltip says so.

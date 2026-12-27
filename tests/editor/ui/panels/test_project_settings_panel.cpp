@@ -1004,11 +1004,13 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         const kit::text_metrics &metrics = uiKit.kit().metrics();
         frames_at(editor, panel, scope, 340.0f, 3);
         const f32 text = metrics.measure(kit::type_role::MONO, "-9.81").x;
+        // A number that needs it takes half the field's padding on both sides before it is cut (fields.cpp), and the
+        // spaces between the components (#481) leave gravity needing a little of it.
         for (const std::string_view component : {"x", "y", "z"}) {
             CAPTURE(component);
             const kit::record_item *field = field_in("/physics/gravity", component);
             REQUIRE(field != nullptr);
-            const f32 room = field->bounds.width() - 2.0f * tokens.px(kit::metric::PAD_FIELD);
+            const f32 room = field->bounds.width() - tokens.px(kit::metric::PAD_FIELD);
             CHECK(text <= room);
         }
         CHECK(record().text_of(*field_in("/physics/gravity", "y")) == "-9.81");

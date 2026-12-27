@@ -2264,7 +2264,7 @@ TEST_SUITE("editor/ui/editor_panel") {
     /*===========================================================================*/
     // Panels' header actions
 
-    TEST_CASE("editor_panel - the Hierarchy's header action adds an entity under the primary selection") {
+    TEST_CASE("editor_panel - the Hierarchy's header action offers Create, under the primary selection") {
         chrome_bench bench{};
         bench.frames(4);
         const kit::panel_chrome &chrome = bench.panel("hierarchy").chrome();
@@ -2284,7 +2284,11 @@ TEST_SUITE("editor/ui/editor_panel") {
         const std::string parent = editor.create_entity("Parent");
         (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({parent})}}));
         const u32 before = editor.context().world().entity_count();
+        // The button opens the Create menu, and its first choice creates (#489).
         bench.click_item("add");
+        bench.frames(3);
+        CHECK(editor.context().world().entity_count() == before);
+        bench.click_item("empty");
         CHECK(editor.context().world().entity_count() == before + 1);
         const ecs::entity parentEntity = editor.scene().find_guid(*core::uuid::parse(parent));
         CHECK(editor.scene().tree().children_of(parentEntity).size() == 1);
