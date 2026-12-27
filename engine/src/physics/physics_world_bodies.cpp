@@ -1246,7 +1246,15 @@ void physics_world::state::wake_after_separation(std::span<const u64> pairs) {
         // the world bounds of a turning beam can still contain the load as its end drops.
         const JPH::Quat rotation = support.GetRotation();
         const JPH::Vec3 delta(load.GetCenterOfMassPosition() - support.GetCenterOfMassPosition());
-        const JPH::Vec3 nearest = support.GetShape()->GetLocalBounds().GetClosestPoint(rotation.Conjugated() * delta);
+        const JPH::Vec3 local = rotation.Conjugated() * delta;
+        const JPH::Vec3 nearest = support.GetShape()->GetLocalBounds().GetClosestPoint(local);
+        // A load can be inside an open frame's bounds after its ledge has left.
+        // No separation direction exists there. Test speed at the load instead.
+        if (!compounds.empty() && nearest == local && compounds.contains(support.GetUserData())) {
+            const auto atLoad = support.GetPointVelocityCOM(delta);
+            return atLoad.LengthSq() > calmSpeed * calmSpeed
+              && (atLoad - load.GetLinearVelocity()).LengthSq() > calmSpeed * calmSpeed;
+        }
         const JPH::Vec3 arm = rotation * nearest;
         const JPH::Vec3 offset = arm - delta;
         // A load with reversed gravity rests on a ceiling. At zero factor keep the world's

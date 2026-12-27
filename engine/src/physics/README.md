@@ -334,7 +334,9 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
     the other. The nearest point on its oriented bounds must be at or below the other's centre in the
     direction of gravity. A negative `gravityFactor` on the load reverses that direction. Zero keeps
     the world's direction. Both the point's speed, including rotation, and its separation speed
-    must exceed twice the sleep threshold.
+    must exceed twice the sleep threshold. Inside the bounds of a joined assembly the nearest point is
+    the load's centre itself, so the pass tests relative speed there in any direction. This covers an
+    open frame whose ledge has just left the load.
     The pass ignores two sleepers and wakes the loads in ID order, restarting their timers before pull.
     A neighbouring body may stay awake longer. A support that stops before removal can escape this check.
   - **Not covered.** A new body is not noted, so a static body created where a body sleeps leaves it asleep

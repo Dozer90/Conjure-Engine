@@ -431,6 +431,27 @@ TEST_SUITE("physics/resting_bodies") {
         }
     }
 
+    TEST_CASE("resting bodies - a load falls when the ledge of an open child frame shoots away") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        (void)spawn_plate(fixture, plate_drive::MOVE_COMMAND, false);
+        const auto frame = fixture.create_at(math::vec3(0.0f, 2.5f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(frame));
+        // Only the centre ledge touches the plate. The posts keep the load inside the
+        // bounding box for several steps after the last contact with the ledge.
+        for (const f32 side : {-1.0f, 0.0f, 1.0f}) {
+            const auto part = fixture.create_at(math::vec3(6.0f * side, std::abs(side), 2.0f * side));
+            CONJURE_REQUIRE_OK(fixture.world.add<scene::parent>(part, scene::parent{frame}));
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(part));
+        }
+        const auto load = fixture.spawn_box(math::vec3(0.0f, 3.5f, 0.0f));
+        fixture.run_steps(180);
+        require_calm(fixture, {frame, load}, 1.0f, 2.0f);
+        CONJURE_REQUIRE_OK(fixture.physics.set_linear_velocity(frame, math::vec3(30.0f, 0.0f, 0.0f)));
+        fixture.run_steps(180);
+        check_landing(fixture, {frame, load}, 1.0f, 2.0f);
+    }
+
     TEST_CASE("regression - #361 a load with reversed gravity rises to the plate when its support is shot away") {
         core::jobs::job_system jobs = {};
         physics_fixture fixture(jobs);
