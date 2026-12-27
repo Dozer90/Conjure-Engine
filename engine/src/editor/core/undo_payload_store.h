@@ -250,6 +250,7 @@ namespace conjure::editor {
 
             std::filesystem::path mProject = {};    // empty without a project
             std::shared_ptr<undo_session> mSession = {};
+            std::weak_ptr<std::string> mDuplicateProgress = {};
             core::file_lock mLock = {};             // on the session folder's lock file
             std::unordered_map<std::string, std::weak_ptr<undo_payload>> mLive = {};    // by name
             usize mPruneAt = 64;                    // how many of them let reserve() drop those that are gone
@@ -293,6 +294,17 @@ namespace conjure::editor {
 
             /// <summary>The checked, locked session for an asset move and its recovery note.</summary>
             [[nodiscard]] core::result<std::filesystem::path> move_session();
+
+            // Duplicate has exclusive use of its own slot while copying. Only one job per project.
+            [[nodiscard]] std::shared_ptr<std::string> duplicate_progress() const {
+                return mDuplicateProgress.lock();
+            }
+
+            void track_duplicate(const std::shared_ptr<std::string> &progress) {
+                mDuplicateProgress = progress;
+            }
+
+            void set_copy_parked(undo_payload &slot, u64 bytes, bool parked);
 
             /// <summary>Repair interrupted moves before scanning. Deliver warnings once the Console is ready.</summary>
             [[nodiscard]] static core::result<bool> repair_moves(

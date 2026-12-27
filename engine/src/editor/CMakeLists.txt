@@ -176,6 +176,10 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/commands/asset_undo_files.h
     core/commands/command_support.cpp
     core/commands/command_support.h
+    core/commands/asset_duplicate.cpp
+    core/commands/asset_duplicate.h
+    core/commands/asset_duplicate_files.cpp
+    core/commands/asset_duplicate_plan.cpp
     core/commands/asset_move.cpp
     core/commands/asset_move.h
     core/commands/asset_move_paths.cpp

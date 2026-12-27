@@ -4,6 +4,7 @@
 #include "conjure/core/result.h"
 
 #include <filesystem>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -44,11 +45,19 @@ namespace conjure::editor {
         [[nodiscard]] core::result<std::string> identity(const std::filesystem::path &file, bool folder);
         [[nodiscard]] core::result<std::string> read_document(const location &root, std::string_view name);
 
+        // A duplicate publishes from (or parks in) a single reserved Undo slot. Its index update
+        // runs inside the same recovery window, before the move note is retired.
+        struct copy_batch {
+            std::string_view slot = {};
+            std::function<core::result<void>()> updateIndex = {};
+        };
+
         [[nodiscard]] core::result<void> apply(
           undo_payload_store &store,
           const location &root,
           std::span<const transfer> entries,
-          std::span<const replacement> documents
+          std::span<const replacement> documents,
+          const copy_batch *copy = nullptr
         );
 
         [[nodiscard]] bool pending(const std::filesystem::path &session);

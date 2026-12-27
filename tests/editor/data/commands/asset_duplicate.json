@@ -1,0 +1,29 @@
+{
+  "files": {
+    "incoming/cell.png": "@tiny_png"
+  },
+  "setup": [
+    {
+      "cmd": "asset.import",
+      "args": {
+        "source": "${project}/incoming/cell.png",
+        "destination": "textures/cell.png"
+      }
+    }
+  ],
+  "request": {
+    "cmd": "asset.duplicate",
+    "args": {
+      "assets": ["assets://textures/cell.png"]
+    }
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "files": 1,
+      "copies": [
+        { "from": "assets://textures/cell.png", "to": "assets://textures/cell 2.png" }
+      ]
+    }
+  }
+}

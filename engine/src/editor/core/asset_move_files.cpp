@@ -179,13 +179,25 @@ namespace conjure::editor::moving {
           const location &root,
           const core::json::value &row,
           restore_side side,
-          std::string &reason
+          std::string &reason,
+          const std::filesystem::path &slot
         ) {
             const auto from = std::string(row["from"].as_string());
             const auto to = std::string(row["to"].as_string());
             const auto temporary = std::string(row["temp"].as_string());
             const bool exact = !temporary.empty();
-            if (!valid_name(from) || !valid_name(to) || (exact && !valid_name(temporary))) {
+            if (!slot.empty()) {
+                // Never trust a note to move arbitrary files into the private store. One end
+                // must be a direct child of this session's slot, the other a normal asset.
+                const auto privateEnd = [&](const std::string &name) {
+                    const auto path = native(name);
+                    return path.parent_path() == slot && paths::is_portable_name(text(path.filename()));
+                };
+                const auto &live = privateEnd(from) ? to : from;
+                if (exact || privateEnd(from) == privateEnd(to) || !valid_name(live)) {
+                    return changed(from);
+                }
+            } else if (!valid_name(from) || !valid_name(to) || (exact && !valid_name(temporary))) {
                 return changed(from);
             }
             if (side == restore_side::LEAVE) {
@@ -214,7 +226,13 @@ namespace conjure::editor::moving {
             const auto &wanted = side == restore_side::DESTINATION ? to : from;
             const auto &current = between ? temporary : (old ? from : to);
             if (current != wanted) {
-                if (!exact && current == to) {
+                if (!slot.empty()) {
+                    const auto stamp = identity(root.assets / native(current), row["dir"].as_bool());
+                    if (!stamp.has_value() || stamp.value() != row["id"].as_string()) {
+                        reason = "the copy was replaced";
+                        return restore_side::LEAVE;
+                    }
+                } else if (!exact && current == to) {
                     const auto folders = restore_parents(root.assets, native(current), native(wanted));
                     if (!folders.has_value()) {
                         reason = std::format(
@@ -355,6 +373,18 @@ namespace conjure::editor::moving {
             !names.is_array() || !documents.is_array()) {
             return changed(text(session));
         }
+        const auto copy = note.root()["copySlot"].as_string();
+        auto transferRoot = root;
+        std::filesystem::path slot = {};
+        if (!copy.empty()) {
+            if (copy.size() != 20 || !copy.ends_with(".tmp") ||
+                copy.substr(0, 16).find_first_not_of("0123456789abcdef") != std::string_view::npos ||
+                documents.size() != 0) {
+                return changed(text(session));
+            }
+            transferRoot.assets = root.project;
+            slot = session.lexically_relative(root.project) / native(copy);
+        }
         // A renamed document can have both a name dispute and a content dispute. Report it once.
         std::map<std::string, std::string> disputes = {};
         auto side = restore_side::ORIGINAL;
@@ -364,7 +394,17 @@ namespace conjure::editor::moving {
             const auto from = row["from"].as_string();
             const auto wanted = from == sidecar ? side : restore_side::ORIGINAL;
             std::string reason = {};
-            CONJURE_TRY_ASSIGN(side, reverse_one(root, row, wanted, reason));
+            if (!slot.empty()) {
+                const auto prefix = text(root.assets.lexically_relative(root.project)) + "/";
+                const auto permitted = [&](std::string_view name) {
+                    return native(name).parent_path() == slot ||
+                      (name.starts_with(prefix) && valid_name(name.substr(prefix.size())));
+                };
+                if (!permitted(from) || !permitted(row["to"].as_string())) {
+                    return changed(text(session));
+                }
+            }
+            CONJURE_TRY_ASSIGN(side, reverse_one(transferRoot, row, wanted, reason, slot));
             if (!reason.empty()) {
                 disputes[std::string(from)] = std::format("move to '{}': {}", row["to"].as_string(), reason);
             }
@@ -420,7 +460,8 @@ namespace conjure::editor::moving {
       undo_payload_store &store,
       const location &root,
       std::span<const transfer> entries,
-      std::span<const replacement> documents
+      std::span<const replacement> documents,
+      const copy_batch *copy
     ) {
         CONJURE_TRY_ASSIGN(const auto session, store.move_session());
         if (pending(session)) {
@@ -428,7 +469,7 @@ namespace conjure::editor::moving {
               core::error_code::IO_FAILURE, "Reopen the project to repair the interrupted move before moving files."
             );
         }
-        if (entries.size() == 1 && entries.front().temporary.empty() && documents.empty()) {
+        if (!copy && entries.size() == 1 && entries.front().temporary.empty() && documents.empty()) {
             return transfer_one(root, entries.front());
         }
         auto saved = core::json::document::array();
@@ -442,9 +483,12 @@ namespace conjure::editor::moving {
         // Until every edited document is in place, no name has moved. File numbers for
         // individually moved documents are known only after the atomic replacements.
         const auto record = [&](const core::json::document &names) {
-            const auto note = core::json::object({
+            auto note = core::json::object({
                 {"assets", text(root.assets.lexically_relative(root.project))}, {"documents", saved}, {"moves", names}
             });
+            if (copy) {
+                note.set("copySlot", copy->slot);
+            }
             return vfs::write_native_file_atomic(session / NOTE, bytes(note.to_string()));
         };
         auto names = core::json::document::array();
@@ -468,8 +512,12 @@ namespace conjure::editor::moving {
                 names.push_back(item);
             }
             CONJURE_TRY(record(names));
+            const auto transferRoot = copy ? location{root.project, root.project} : root;
             for (const auto &entry : prepared) {
-                CONJURE_TRY(transfer_one(root, entry));
+                CONJURE_TRY(transfer_one(transferRoot, entry));
+            }
+            if (copy) {
+                CONJURE_TRY(copy->updateIndex());
             }
             // Retiring the intent is the commit. A crash after this needs only the normal scan.
             return clear_note(root, session);

@@ -1493,6 +1493,11 @@ namespace conjure::editor {
         return size.has_value() && size.value() == payload.mByteSize;
     }
 
+    void undo_payload_store::set_copy_parked(undo_payload &slot, u64 bytes, bool parked) {
+        slot.mFile = parked ? file_of(slot) : std::filesystem::path{};
+        slot.mByteSize = parked ? bytes : 0;
+    }
+
     std::filesystem::path undo_payload_store::file_of(const undo_payload &payload) const {
         return mSession->folder / payload.mName;
     }

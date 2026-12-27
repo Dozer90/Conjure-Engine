@@ -569,6 +569,81 @@ namespace {
 
 TEST_SUITE("editor/commands_asset_prefab") {
 
+    TEST_CASE("asset.duplicate - a generated pair gets its own IDs and keeps the original instance connected") {
+        editor_test::headless_editor editor = {};
+        import_tree(editor);
+        const auto root = editor.project_directory() / "assets/props";
+        const auto original = read_tree(root);
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto mesh = database.find_by_path("assets://props/tree.gltf#mesh/0");
+        REQUIRE(mesh.has_value());
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", TREE_PREFAB}}));
+        const auto guid = placed.root()["guids"][0].as_string();
+        (void) editor.ok("scene.save");
+        (void) editor.ok("asset.duplicate", core::json::object({{"assets", core::json::array({TREE_MODEL})}}));
+        const auto model = database.find_by_path("assets://props/tree 2.gltf");
+        const auto copy = database.find_by_path("assets://props/tree 2.gltf#mesh/0");
+        const auto prefab = database.find_by_path("assets://props/tree 2.prefab.json");
+        REQUIRE(model.has_value());
+        REQUIRE(copy.has_value());
+        REQUIRE(prefab.has_value());
+        CHECK(model != database.find_by_path(TREE_MODEL));
+        CHECK(copy != mesh);
+        CHECK(prefab != database.find_by_path(TREE_PREFAB));
+        CHECK(is_instance(editor, guid));
+        const auto info = editor.ok("entity.get", core::json::object({{"entity", guid}}));
+        CHECK(info.root()["components"]["conjure.renderer.mesh_renderer"]["mesh"].as_string() == mesh->to_string());
+        const auto saved = editor_test::read_text_file(root / "tree 2.prefab.json");
+        CHECK(saved.find(copy->to_string()) != std::string::npos);
+        CHECK(saved.find(mesh->to_string()) == std::string::npos);
+        const auto meta = database.read_meta(*prefab);
+        CONJURE_REQUIRE_OK(meta);
+        const auto stamp = meta.value().unknown.root()["modelPrefab"];
+        CHECK(stamp["model"].as_string() == model->to_string());
+        CHECK(stamp["prefab"].as_string() == prefab->to_string());
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(database.contains(*copy));
+        CHECK_FALSE(database.contains(*prefab));
+        CHECK(read_tree(root) == original);
+        (void) editor.ok("history.redo");
+        CHECK(database.find_by_path("assets://props/tree 2.gltf#mesh/0") == copy);
+        CHECK(editor_test::read_text_file(root / "tree 2.prefab.json") == saved);
+        write_file(root / "tree 2.gltf", renamed_triangle());
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", model->to_string()}}));
+        const auto updated = editor_test::read_text_file(root / "tree 2.prefab.json");
+        CHECK(updated.find("FreshFromExporter") != std::string::npos);
+        CHECK(read_tree(root) == original);
+    }
+
+    TEST_CASE("asset.duplicate - a standalone prefab loses ownership and an edited model pair refuses") {
+        editor_test::headless_editor editor = {};
+        import_tree(editor);
+        const auto root = editor.project_directory() / "assets/props";
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        SUBCASE("standalone copy") {
+            (void) editor.ok("asset.duplicate", core::json::object({{"assets", core::json::array({TREE_PREFAB})}}));
+            const auto id = database.find_by_path("assets://props/tree 2.prefab.json");
+            REQUIRE(id.has_value());
+            const auto meta = database.read_meta(*id);
+            CONJURE_REQUIRE_OK(meta);
+            CHECK_FALSE(meta.value().unknown.root().contains("modelPrefab"));
+            CHECK_FALSE(std::filesystem::exists(root / "tree 2.gltf"));
+            CHECK(editor_test::read_text_file(root / "tree 2.prefab.json") == read_tree(root).prefab);
+        }
+        SUBCASE("a hand edit after generation") {
+            auto source = read_tree(root).prefab;
+            const auto name = source.find("triangle");
+            REQUIRE(name != std::string::npos);
+            source.replace(name, 8, "Different");
+            write_file(root / "tree.prefab.json", source);
+            const auto before = editor_test::project_file_snapshot(editor.project_directory());
+            CHECK_FALSE(editor.send("asset.duplicate", core::json::object({
+              {"assets", core::json::array({TREE_MODEL})}
+            })).ok);
+            CHECK(editor_test::project_file_snapshot(editor.project_directory()) == before);
+        }
+    }
+
     TEST_CASE("asset.move - a connected model keeps its mesh and generated prefab across rename and replay") {
         editor_test::headless_editor editor = {};
         import_tree(editor);
