@@ -353,7 +353,9 @@ std::optional<raycast_hit> physics_world::raycast(
       || (!filter.ignore.is_null() && s.childColliders.contains(filter.ignore.to_u64()))) {
         raycast_hit nearest = {};
         span_ray_collector collector(s.compounds, filter.ignore, std::span(&nearest, 1), cast, distance);
-        const JPH::RayCastSettings settings = {};
+        // Match the closest-hit overload even when filtering requires a collector.
+        JPH::RayCastSettings settings = {};
+        settings.mBackFaceModeTriangles = JPH::EBackFaceMode::CollideWithBackFaces;
         s.physicsSystem->GetNarrowPhaseQuery().CastRay(cast, settings, collector, broadPhase, objectLayers, bodies);
         return collector.count() == 0 ? std::nullopt : std::optional(nearest);
     }

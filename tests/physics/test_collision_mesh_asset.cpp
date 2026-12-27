@@ -296,6 +296,36 @@ f -4 -8 -5 -1
 
 TEST_SUITE("physics/collision_mesh_asset") {
 
+    TEST_CASE("collision_mesh_asset - closest rays still hit the inner wall when filtering joined parts") {
+        const loaded_mesh room(box_mesh(math::vec3(2.0f)));
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto walls = f.create_at(math::vec3(0.0f));
+        physics::mesh_collider mesh = {};
+        mesh.mesh = room.ref();
+        CONJURE_REQUIRE_OK(f.world.add<physics::mesh_collider>(walls, mesh));
+        const auto tank = f.spawn_box(math::vec3(10.0f, 0.0f, 0.0f), physics::motion_type::STATIC);
+        const auto turret = f.create_at(math::vec3(3.0f, 0.0f, 0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(turret, scene::parent{tank}));
+        CONJURE_REQUIRE_OK(f.world.add<physics::box_collider>(turret));
+        f.physics.push_transforms(STEP);
+        REQUIRE_FALSE(f.physics.has_body(turret));
+        const math::ray ray = {math::vec3(0.25f, 0.0f, 0.0f), math::vec3(0.0f, 0.0f, 1.0f)};
+        const auto check = [&](ecs::entity ignore) {
+            physics::query_filter filter = {};
+            filter.ignore = ignore;
+            const auto hit = f.physics.raycast(ray, 4.0f, filter);
+            REQUIRE(hit.has_value());
+            CHECK(hit->entity == walls);
+            CHECK(hit->distance == doctest::Approx(2.0f));
+        };
+        check(ecs::NULL_ENTITY);
+        check(tank);
+        check(turret);
+        CONJURE_REQUIRE_OK(f.world.destroy_entity(turret));
+        check(ecs::NULL_ENTITY);
+    }
+
     TEST_CASE("collision_mesh_asset - a failed child leaves the body usable and can recover") {
         core::jobs::job_system jobs = {};
         const loaded_mesh repaired(box_mesh(math::vec3(0.5f)));
