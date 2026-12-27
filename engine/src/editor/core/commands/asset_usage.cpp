@@ -1,6 +1,7 @@
 #include "editor/core/commands/asset_usage.h"
 
 #include "editor/core/commands/asset_move.h"
+#include "editor/core/commands/command_support.h"
 #include "editor/core/component_access.h"
 #include "editor/core/script_source.h"
 #include "conjure/editor/editor_context.h"
@@ -155,7 +156,15 @@ namespace conjure::editor::resolving {
                         if (path.starts_with("assets://")) {
                             path.remove_prefix(9);
                         }
-                        const auto found = keys.find("assets://" + core::vfs::path_utils::normalize(path));
+                        const auto full = "assets://" + core::vfs::path_utils::normalize(path);
+                        auto found = keys.find(full);
+                        // Startup Scene also permits another spelling of the same file on this volume.
+                        if (found == keys.end() && pointer == "/startup_scene") {
+                            found = std::find_if(keys.begin(), keys.end(), [&](const auto &pair) {
+                                const auto id = core::uuid::parse(pair.second);
+                                return id && context.names_asset(full, *id);
+                            });
+                        }
                         if (found != keys.end()) {
                             const bool known = !pointer.empty();
                             add(items.at(found->second), std::string(pointer),
@@ -255,7 +264,8 @@ namespace conjure::editor::resolving {
             entry.path = path;
             entry.type = type ? type->name : "";
             entry.part = record->subPath;
-            entry.missing = record->status == assets::asset_record_status::MISSING_SOURCE;
+            const auto owner = record->is_sub_asset() ? record->parentId : id;
+            entry.missing = support::presence_of(context, owner) != support::source_presence::THERE;
             scan.keys[database.asset_path_of(id).value_or(path)] = key;
         }
         for (const auto &path : files) {
@@ -322,9 +332,9 @@ namespace conjure::editor::resolving {
         return std::move(scan.items);
     }
 
-    core::json::document broken_users(const inventory &items) {
+    core::json::document broken_users(const inventory &items, std::span<const std::string> otherOwners) {
         std::set<std::string> removed = {};
-        std::set<std::string> users = {};
+        std::set<std::string> users(otherOwners.begin(), otherOwners.end());
         for (const auto &[key, entry] : items) {
             removed.insert(entry.path);
         }

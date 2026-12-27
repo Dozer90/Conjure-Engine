@@ -19,6 +19,7 @@
 
 #include <filesystem>
 #include <format>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -344,6 +345,37 @@ TEST_SUITE("editor/asset_resolution") {
         CHECK(test.current() == test.sky);
         CHECK(std::filesystem::exists(test.assets / "box/sky.png"));
         CHECK(editor_test::read_text_file(test.assets / "stone.png.meta") == "outside");
+    }
+
+    TEST_CASE("asset.delete - a late live conflict puts files and records back and leaves Undo retryable") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        const auto stone = test.texture("stone.png");
+        const auto other = test.texture("other.png");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", test.sprite}, {"path", "item"}}));
+        const auto file = test.assets / "item.prefab.json";
+        const auto before = editor_test::read_text_file(file);
+        (void) editor.ok("asset.delete", test.confirm(test.ask("replace", stone)));
+        const auto replaced = editor_test::read_text_file(file);
+        const auto cursor = editor.context().undo().cursor();
+        const auto change = [&](const std::string &id) {
+            // Simulate a change to the live owner without appending another history entry.
+            const command_request edit{"component.set", core::json::object({
+              {"entity", test.sprite}, {"path", "sprite.texture"}, {"value", id}
+            })};
+            CONJURE_REQUIRE_OK(editor.context().dispatcher().dispatch_replays(std::span(&edit, 1), 0));
+        };
+        change(other);
+        REQUIRE_FALSE(editor.send("history.undo").ok);
+        CHECK(editor.context().undo().cursor() == cursor);
+        CHECK(editor_test::read_text_file(file) == replaced);
+        CHECK_FALSE(std::filesystem::exists(test.assets / "box/sky.png"));
+        CHECK_FALSE(std::filesystem::exists(test.assets / "box/sky.png.meta"));
+        CHECK_FALSE(editor.context().asset_database()->find_by_path("assets://box/sky.png").has_value());
+        change(stone);
+        (void) editor.ok("history.undo");
+        CHECK(test.current() == test.sky);
+        CHECK(editor_test::read_text_file(file) == before);
     }
 
     TEST_CASE("asset.delete - Redo rechecks the replacement before writing any references") {

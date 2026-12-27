@@ -3322,8 +3322,18 @@ namespace conjure::editor::support {
                   invocation, *database, records, missingIds, selected
                 ));
             }
-            const auto users = invocation.takingBack ? core::json::document::array() :
-              resolving::broken_users(resolving::inspect(context, removedIds));
+            auto users = core::json::document::array();
+            if (!invocation.takingBack) {
+                std::vector<std::string> owners = {};
+                if (const auto *snapshot = context.play().snapshot(); snapshot && !closeScene) {
+                    const auto edited = document_asset_ids(context, snapshot->archive);
+                    if (std::ranges::any_of(removedIds, [&](const auto &id) { return edited.contains(id); })) {
+                        owners.push_back(context.scene_path().empty() ?
+                          std::string(context.scene().name()) : context.scene_path());
+                    }
+                }
+                users = resolving::broken_users(resolving::inspect(context, removedIds), owners);
+            }
             const std::string label = group ? std::format("Delete {} assets", targets.size()) :
               std::format("Delete '{}'", targets.front().path);
             const undo_size files = deletion_size(context, *database, targets);
@@ -3992,7 +4002,7 @@ namespace conjure::editor::support {
             if (!invocation.takingBack) {
                 const std::set<std::string> names(listing.files.begin(), listing.files.end());
                 outcome.result.set("brokenReferences", resolving::broken_users(
-                  resolving::inspect(context, uses.removed, names)
+                  resolving::inspect(context, uses.removed, names), uses.references
                 ));
             }
             if (previous == nullptr && !uses.used.empty() && !bool_or(invocation.args, "force", false)) {
@@ -5842,7 +5852,8 @@ namespace conjure::editor::support {
             "keep, move to a folder, replace with a UUID via to, or clear) and send expected to apply them. "
             "Links move without their targets. dryRun lists assets, counts with and without .meta, uses, "
             "Missing Scripts, bytes and whether removal would be permanent. Send expected from that preview "
-            "to refuse a changed listing or uses. Used files require force. Permanent deletion also requires "
+            "to refuse a changed listing or uses. Without resolutions, used files require force and "
+            "brokenReferences lists the users left behind. Permanent deletion also requires "
             "allowUnrecorded. Close the open scene and apply or revert changes in Properties for files inside "
             "the folder first. Cannot run in a batch.",
             R"({"type":"object","properties":{"path":{"type":"string"},"force":{"type":"boolean"},)"

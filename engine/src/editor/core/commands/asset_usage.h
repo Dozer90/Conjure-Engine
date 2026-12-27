@@ -47,7 +47,9 @@ namespace conjure::editor {
         [[nodiscard]] inventory inspect(
           editor_context &context, std::span<const assets::asset_id> ids, const std::set<std::string> &files = {}
         );
-        [[nodiscard]] core::json::document broken_users(const inventory &items);
+        [[nodiscard]] core::json::document broken_users(
+          const inventory &items, std::span<const std::string> otherOwners = {}
+        );
 
     }   // namespace resolving
 }   // namespace conjure::editor

@@ -188,6 +188,12 @@ namespace conjure::editor::resolving {
                     CONJURE_TRY(check(doc.name));
                     rewritten.push_back(doc.name);
                 }
+                // An ordinary edit between operations should not leave an interrupted journal.
+                // The final atomic replacement checks the bytes again.
+                CONJURE_TRY_ASSIGN(const auto current, moving::read_document(root, doc.name));
+                if (current != doc.before) {
+                    return changed(doc.name.empty() ? root.projectFile : doc.name);
+                }
             }
             usize completed = 0;
             bool live = false;
