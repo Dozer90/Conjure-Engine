@@ -35,6 +35,7 @@ namespace conjure::editor::ui {
             core::json::document mDefaults = {};
             core::json::document mHeld = {};
             std::string mField = {};
+            std::string_view mHeldForm = {};   // a stable id from COLOUR_FORMS during an edit
             std::string mProblem = {};
             std::array<std::shared_ptr<material_map>, 3> mMaps = {};
             assets::asset_id mFix = {};

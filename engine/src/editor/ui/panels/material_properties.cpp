@@ -5,6 +5,7 @@
 #include "editor/core/commands/material_edit.h"
 #include "editor/core/commands/command_support.h"
 #include "editor/core/undo_payload_store.h"
+#include "editor/kit/colour_forms.h"
 #include "editor/ui/cooked_files.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/panels/asset_tile.h"
@@ -148,6 +149,7 @@ namespace conjure::editor::ui {
           core::json::value current,
           core::json::document &answer,
           bool alpha,
+          std::string_view form,
           kit::rect bounds
         ) {
             const auto name = std::format("{}_value", key);
@@ -158,7 +160,8 @@ namespace conjure::editor::ui {
                 }
                 const auto visible = alpha ? current.size() : usize{3};
                 const kit::colour_field_props props = {.alpha = alpha, .hdr = key == "emissiveFactor"};
-                const auto edit = kit::colour_field(name, std::span(channels).first(visible), props, bounds);
+                const auto edit =
+                  kit::detail::colour_row(name, std::span(channels).first(visible), props, bounds, form);
                 if (edit.changed || edit.committed) {
                     answer = core::json::document::array();
                     for (usize i = 0; i < current.size(); ++i) {
@@ -338,6 +341,13 @@ namespace conjure::editor::ui {
         const auto fields = mRead->fields.root();
         const auto saved = fields[key];
         const auto initial = mDefaults.root()[key];
+        const bool hdr = key == "emissiveFactor";
+        const auto formKey = saved.is_array() ? std::format("material.{}", key) : std::string();
+        const auto form = saved.is_array() ? colour_form(context, formKey, hdr) : std::string_view();
+        if (key == mField && form != mHeldForm) {
+            // A live default can change even during a drag. Never carry a preview between two sets of units.
+            cancel(context);
+        }
         const bool held = key == mField;
         const auto current = held ? mHeld.root() : saved;
         const bool differs = current != initial;
@@ -348,7 +358,7 @@ namespace conjure::editor::ui {
         });
         const bool alpha = key == "baseColourFactor" && fields["alphaMode"].as_string() != "opaque";
         core::json::document value = {};
-        auto edit = material_control(key, current, value, alpha, line.line(0));
+        auto edit = material_control(key, current, value, alpha, form, line.line(0));
         if (!editable) {
             return;
         }
@@ -356,8 +366,20 @@ namespace conjure::editor::ui {
             return fits_material_row(key, current, item);
         };
         const auto menu = draw_field_menu(clicks_of(line), {
-          .name = key, .marks = marks, .value = current, .resets = differs, .fits = fits
+          .name = key,
+          .marks = marks,
+          .value = current,
+          .resets = differs,
+          .fits = fits,
+          .forms = saved.is_array() ? std::span<const value_form>(COLOUR_FORMS) : std::span<const value_form>(),
+          .form = form,
+          .hdr = hdr,
+          .alpha = alpha,
         });
+        if (!menu.form.empty()) {
+            const bool follows = menu.form == context.user_settings().colourForm;
+            keep_form(context, formKey, follows ? std::string_view() : menu.form);
+        }
         if (menu.reset || menu.pasted) {
             value = menu.reset ? core::json::document::from_value(initial) : *menu.pasted;
             edit = {.changed = true, .committed = true};
@@ -379,7 +401,14 @@ namespace conjure::editor::ui {
             } else {
                 commit(context, key, title, value);
             }
+        } else if (!edit.changed && edit.started && current.is_array()) {
+            // Also track a text edit before it writes, so Play and external changes cancel it as they do a drag.
+            mHeld = core::json::document::from_value(current);
+            mHeldForm = form;
+            mField = key;
+            mVisited = true;
         } else if (edit.changed && (current.is_number() || current.is_array())) {
+            mHeldForm = form;
             mField = key;
             mVisited = true;
             mHeld = std::move(value);

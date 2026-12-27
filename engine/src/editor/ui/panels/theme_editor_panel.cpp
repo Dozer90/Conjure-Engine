@@ -1,5 +1,7 @@
 #include "conjure/editor/ui/panels/theme_editor_panel.h"
 
+#include "editor/kit/colour_forms.h"
+#include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
@@ -199,13 +201,14 @@ namespace conjure::editor::ui {
 
         /// <summary>
         /// A colour row labelled 'label', its tooltip 'hint' (none when empty; a cut label shows whole in place): the
-        /// kit's colour field keyed 'fieldKey' in the row's values: its channels, 0 to 1, and its swatch, which opens
-        /// the kit's colour picker (the hex, the channels; Escape puts back the colour it opened on). Both show the
+        /// row shows its channels or a packed value alongside a swatch, which opens the picker. All theme colours
+        /// share a display choice, independent of the theme being edited. Both field and picker show the
         /// alpha only when 'alpha' allows. The theme keeps whole steps of 255, the nearest to a number. True when the
         /// colour changed; a colour that may not be translucent is made opaque by an edit, as the readability rules
         /// read it.
         /// </summary>
         bool colour_row(
+          editor_context &context,
           kit::property_section &section,
           std::string_view key,
           std::string_view fieldKey,
@@ -222,7 +225,28 @@ namespace conjure::editor::ui {
             props.marks = marks;
             constexpr f32 STEPS = 255.0f;
             std::array<f32, 4> channels = {colour.r / STEPS, colour.g / STEPS, colour.b / STEPS, colour.a / STEPS};
-            (void) kit::colour_field(fieldKey, std::span<f32>(channels), props, row.line(0));
+            constexpr std::string_view FORM_KEY = "theme.colour";
+            const auto form = colour_form(context, FORM_KEY, false);
+            const auto visible = std::span(channels).first(alpha ? 4 : 3);
+            (void) kit::detail::colour_row(fieldKey, visible, props, row.line(0), form);
+            if (row.menu_requested()) {
+                kit::open_popup(COPY_NAME_MENU_KEY);
+            }
+            const kit::context_menu popup(COPY_NAME_MENU_KEY, {.target = kit::context_target::NONE});
+            if (popup.open()) {
+                const auto chosen = form_menu("Show As", COLOUR_FORMS, form);
+                if (!chosen.empty()) {
+                    const bool follows = chosen == context.user_settings().colourForm;
+                    keep_form(context, FORM_KEY, follows ? std::string_view() : chosen);
+                }
+                copy_colour_as(visible, false);
+                auto next = channels;
+                const auto target = std::span(next).first(visible.size());
+                const bool fits = kit::detail::read_colour(kit::clipboard_text(), target, false);
+                if (kit::menu_item("Paste", {.label = "Paste", .enabled = fits})) {
+                    channels = next;
+                }
+            }
             colour = kit::shown_colour(channels);
             if (colour == before) {
                 return false;
@@ -244,6 +268,7 @@ namespace conjure::editor::ui {
         /// commits a new value).
         /// </summary>
         bool fill_rows(
+          editor_context &context,
           kit::property_section &section,
           std::string_view name,
           const file_row &naming,
@@ -283,6 +308,7 @@ namespace conjure::editor::ui {
             if (fill.kind == theme_fill_kind::FLAT) {
                 const kit::field_mark_flags marks = marks_of(problems, form);
                 const bool edited = colour_row(
+                  context,
                   section, "colour", THEME_EDITOR_PANEL_VALUE_KEY, COLOUR_LABEL, {}, fill.colour, alpha, marks
                 );
                 return edited || changed;
@@ -1207,6 +1233,7 @@ namespace conjure::editor::ui {
                     const bool alpha = role_may_be_translucent(role.name);
                     const file_row naming = file_row_of(role.name, path);
                     changed = colour_row(
+                      context,
                       section,
                       role.name,
                       "role",
@@ -1234,10 +1261,11 @@ namespace conjure::editor::ui {
                     // The status colours are read by the contrast rule against the status text: they stay opaque.
                     const bool status = name == "status";
                     const file_row naming = file_row_of(name, path);
-                    changed = fill_rows(section, name, naming, path, *fill, !status, problems) || changed;
+                    changed = fill_rows(context, section, name, naming, path, *fill, !status, problems) || changed;
                     if (status) {
                         const file_row text = file_row_of("statusText", "chrome.status.text");
                         changed = colour_row(
+                          context,
                           section,
                           "status_text",
                           THEME_EDITOR_PANEL_VALUE_KEY,
@@ -1251,6 +1279,7 @@ namespace conjure::editor::ui {
                 }
                 const file_row gridNaming = file_row_of("grid", "chrome.grid");
                 changed = colour_row(
+                  context,
                   section,
                   "grid",
                   THEME_EDITOR_PANEL_VALUE_KEY,
@@ -1262,6 +1291,7 @@ namespace conjure::editor::ui {
                 ) || changed;
                 const file_row majorNaming = file_row_of("gridMajor", "chrome.gridMajor");
                 changed = colour_row(
+                  context,
                   section,
                   "grid_major",
                   THEME_EDITOR_PANEL_VALUE_KEY,
