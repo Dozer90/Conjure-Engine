@@ -129,7 +129,10 @@ namespace {
             REQUIRE(workspace.import_question_pending());
             frame();
             frame();
-            REQUIRE(shows("Import settings of brick.png are not applied"));
+            REQUIRE(shows("Apply the import settings for assets://brick.png?"));
+            REQUIRE(shows("Apply"));
+            REQUIRE(shows("Discard"));
+            REQUIRE(shows("Cancel"));
             press(key);
         }
 
@@ -234,7 +237,7 @@ TEST_SUITE("editor/ui/import_guard") {
         view.workspace.request_quit(context);
         view.frame();
         view.frame();
-        REQUIRE(view.shows("Import settings of slate.png are not applied"));
+        REQUIRE(view.shows("Apply the import settings for assets://slate.png?"));
         view.press("confirm");
         view.frame();
         REQUIRE(view.shows("Importing slate.png..."));
@@ -358,7 +361,7 @@ TEST_SUITE("editor/ui/import_guard") {
             CONJURE_REQUIRE_OK(view.workspace.request_open_project(context, other.generic_string()));
             view.frame();
             view.frame();
-            REQUIRE(view.shows("Do you trust the authors of this project?"));
+            REQUIRE(view.shows("Do You Trust This Project?"));
             view.press("confirm");
             CHECK_FALSE(context.trust_prompt().has_value());
         }
@@ -382,7 +385,7 @@ TEST_SUITE("editor/ui/import_guard") {
             REQUIRE(view.editor.fail("project.open", args) == protocol_error_code::PROJECT_NOT_TRUSTED);
             REQUIRE(context.trust_prompt().has_value());
         };
-        constexpr std::string_view TRUST = "Do you trust the authors of this project?";
+        constexpr std::string_view TRUST = "Do You Trust This Project?";
         SUBCASE("during the import question") {
             view.workspace.request_quit(context);
             view.frame();
