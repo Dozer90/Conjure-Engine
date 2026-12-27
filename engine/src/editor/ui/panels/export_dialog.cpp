@@ -210,9 +210,12 @@ namespace conjure::editor::ui {
         if (kit::enum_field(BACKEND_KEY, selected, graphics).committed) {
             mBackend = selected;
         }
+        // The checkboxes stand in the fields' column, their rows as close as the others.
+        kit::prompt_form_row("", false);
         if (kit::checkbox(TIMECODE_KEY, {.label = "Append Current Timecode", .checked = mAppendTimecode})) {
             mAppendTimecode = !mAppendTimecode;
         }
+        kit::prompt_form_row("", false);
         bool &check = context.user_settings().checkGameStartup;
         if (kit::checkbox(STARTUP_KEY, {.label = "Check Game Startup", .checked = check})) {
             check = !check;
@@ -254,7 +257,9 @@ namespace conjure::editor::ui {
                 const auto path = context.project()->root_directory() / support::path_from_utf8(mDirectory);
                 kit::prompt_facts({{"", support::utf8_from_path(path), true}});
             }
-            kit::progress({.fraction = mProgress});
+            // As thin as every prompt's bar.
+            const math::vec2 bar(kit::available_width(), kit::popup_px(6.0f, kit::require_kit().tokens()));
+            kit::progress({.fraction = mProgress}, kit::rect::at(kit::layout_cursor(), bar));
         } else {
             draw_form(context);
         }
