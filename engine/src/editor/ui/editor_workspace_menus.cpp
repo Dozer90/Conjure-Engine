@@ -1554,8 +1554,9 @@ namespace conjure::editor::ui {
                 } else {
                     mSceneChoice = std::min(mSceneChoice, mSceneList.size() - 1);
                     // The scene to open, chosen from the project's scenes in a list under the field.
+                    const auto labels = display::prompt_choices(mSceneList, '/');
                     const kit::dropdown_props props = {
-                      .value = without_assets_scheme(mSceneList[mSceneChoice]),
+                      .value = labels[mSceneChoice],
                       .look = kit::dropdown_look::FIELD,
                       .open = kit::is_popup_open(SCENE_LIST_KEY),
                       .fill = true,
@@ -1565,8 +1566,8 @@ namespace conjure::editor::ui {
                     }
                     std::vector<kit::list_row> rows = {};
                     rows.reserve(mSceneList.size());
-                    for (const std::string &scene : mSceneList) {
-                        rows.push_back(kit::list_row{.text = without_assets_scheme(scene)});
+                    for (const std::string_view label : labels) {
+                        rows.push_back(kit::list_row{.text = label});
                     }
                     if (const std::optional<usize> chosen = kit::popup_list(SCENE_LIST_KEY, rows); chosen.has_value()) {
                         mSceneChoice = *chosen;

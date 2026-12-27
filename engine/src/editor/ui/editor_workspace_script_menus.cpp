@@ -1041,9 +1041,9 @@ namespace conjure::editor::ui {
             }
         } else {
             mScriptChoice = std::min(mScriptChoice, mScriptClasses.size() - 1);
-            // The class, chosen from the project's in a list under the field, by its full name ("Game.Mover").
+            const auto labels = display::prompt_choices(mScriptClasses, '.');
             const kit::dropdown_props props = {
-              .value = mScriptClasses[mScriptChoice],
+              .value = labels[mScriptChoice],
               .look = kit::dropdown_look::FIELD,
               .open = kit::is_popup_open(SCRIPT_LIST_KEY),
               .fill = true,
@@ -1053,8 +1053,8 @@ namespace conjure::editor::ui {
             }
             std::vector<kit::list_row> rows = {};
             rows.reserve(mScriptClasses.size());
-            for (const std::string &className : mScriptClasses) {
-                rows.push_back(kit::list_row{.text = className});
+            for (const std::string_view label : labels) {
+                rows.push_back(kit::list_row{.text = label});
             }
             const kit::popup_list_props listProps = {.selected = mScriptChoice};
             const std::optional<usize> chosen = kit::popup_list(SCRIPT_LIST_KEY, rows, listProps);

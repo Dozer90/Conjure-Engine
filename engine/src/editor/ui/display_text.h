@@ -9,9 +9,12 @@
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unordered_map>
+#include <vector>
 
 // How the editor's UI words what it shows (docs/design/04b_editor_widget_kit.md 3.16.12): the names people see for
 // components and fields (the inspector's section titles and row labels, in sentence case), a value in short as the
@@ -342,6 +345,44 @@ namespace conjure::editor::ui::display {
     [[nodiscard]] inline std::string script_title(std::string_view className) {
         const usize dot = className.rfind('.');
         return std::string(dot == std::string_view::npos ? className : className.substr(dot + 1));
+    }
+
+    /// <summary>
+    /// A scene path or a qualified class name. The displayed names borrow the choices in their original order.
+    /// Keep the full name wherever the short form could refer to more than one choice.
+    /// </summary>
+    [[nodiscard]] inline std::vector<std::string_view> prompt_choices(
+      std::span<const std::string> values,
+      char separator
+    ) {
+        const auto full = [&](std::string_view value) {
+            if (separator == '/' && value.starts_with("assets://")) {
+                value.remove_prefix(std::string_view("assets://").size());
+            }
+            return value;
+        };
+        std::unordered_map<std::string_view, usize> counts = {};
+        std::vector<std::string_view> labels = {};
+        labels.reserve(values.size());
+        for (const auto &value : values) {
+            const std::string_view name = full(value);
+            const usize split = name.rfind(separator);
+            std::string_view leaf = split == std::string_view::npos ? name : name.substr(split + 1);
+            if (separator == '/' && leaf.ends_with(".scene.json")) {
+                leaf.remove_suffix(std::string_view(".scene.json").size());
+            }
+            labels.push_back(leaf);
+            ++counts[leaf];
+            if (leaf != name) {
+                ++counts[name];
+            }
+        }
+        for (usize i = 0; i < labels.size(); ++i) {
+            if (labels[i].empty() || counts[labels[i]] > 1) {
+                labels[i] = full(values[i]);
+            }
+        }
+        return labels;
     }
 
     /// <summary>

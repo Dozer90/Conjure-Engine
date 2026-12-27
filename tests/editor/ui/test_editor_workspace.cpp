@@ -4205,6 +4205,24 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(std::filesystem::equivalent(editor.context().project()->root_directory(), first));
     }
 
+    TEST_CASE("editor_workspace - prompt choices keep paths and namespaces for ambiguous names") {
+        const std::vector<std::string> scenes = {
+          "assets://rooms/main.scene.json", "assets://outdoors/main.scene.json", "assets://test.v1.scene.json",
+        };
+        const auto labels = display::prompt_choices(scenes, '/');
+        REQUIRE(labels.size() == 3);
+        CHECK(labels[0] == "rooms/main.scene.json");
+        CHECK(labels[1] == "outdoors/main.scene.json");
+        CHECK(labels[2] == "test.v1");
+
+        const std::vector<std::string> classes = {"Game.Mover", "World.Mover", "Game.Timer"};
+        const auto names = display::prompt_choices(classes, '.');
+        REQUIRE(names.size() == 3);
+        CHECK(names[0] == "Game.Mover");
+        CHECK(names[1] == "World.Mover");
+        CHECK(names[2] == "Timer");
+    }
+
     TEST_CASE("editor_workspace - Open scene's dialog opens the scene chosen in its list") {
         constexpr const char *SCENE_DIALOG = "open_scene";
         editor_test::headless_editor editor = {};
@@ -4224,8 +4242,12 @@ TEST_SUITE("editor/ui/editor_workspace") {
         click_menu(editor, workspace, scope, "File", "Open scene...");
         REQUIRE(popup_open(editor, workspace, scope, SCENE_DIALOG));
         // The scene field shows the first scene; pressed, it lists the project's scenes under it.
-        const std::string first = std::string(scenes[0].as_string()).substr(std::string_view("assets://").size());
-        const std::string label = chosen.substr(std::string_view("assets://").size());
+        const auto sceneName = [](std::string_view path) {
+            const auto leaf = path.substr(path.rfind('/') + 1);
+            return leaf.substr(0, leaf.size() - std::string_view(".scene.json").size());
+        };
+        const std::string_view first = sceneName(scenes[0].as_string());
+        const std::string_view label = sceneName(chosen);
         const kit::record_item *field = kit::current()->record().find_id(dialog_item(SCENE_DIALOG, "scene"));
         REQUIRE(field != nullptr);
         CHECK(field->kind == kit::widget_kind::DROPDOWN);
@@ -9103,19 +9125,19 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
         CHECK(find_text(kit::widget_kind::LABEL, NO_SCRIPT_YET) == nullptr);
         CHECK(dialog_button_enabled(ATTACH_DIALOG, "confirm"));
-        CHECK(dropdown_text(ATTACH_DIALOG, "script") == "Game.Mover");
+        CHECK(dropdown_text(ATTACH_DIALOG, "script") == "Mover");
         ImGui::ActivateItemByID(dialog_item(ATTACH_DIALOG, "script"));
         draw_frame(editor, workspace, scope);
         draw_frame(editor, workspace, scope);
         const std::vector<const kit::record_item *> rows = list_rows();
         REQUIRE(rows.size() == 2);
-        CHECK(kit::current()->record().text_of(*rows[0]) == "Game.Mover");
-        CHECK(kit::current()->record().text_of(*rows[1]) == "Game.Timer");
+        CHECK(kit::current()->record().text_of(*rows[0]) == "Mover");
+        CHECK(kit::current()->record().text_of(*rows[1]) == "Timer");
         ImGui::ActivateItemByID(rows[1]->id);
         draw_frame(editor, workspace, scope);
         draw_frame(editor, workspace, scope);
         REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
-        CHECK(dropdown_text(ATTACH_DIALOG, "script") == "Game.Timer");
+        CHECK(dropdown_text(ATTACH_DIALOG, "script") == "Timer");
 
         // Attach: the entity's script component holds Game.Timer (by its name's hash: no build loaded it yet).
         const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
@@ -9361,8 +9383,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         draw_frame(editor, workspace, scope);
         const std::vector<const kit::record_item *> rows = list_rows();
         REQUIRE(rows.size() == 2);
-        CHECK(kit::current()->record().text_of(*rows[0]) == "Game.Loaded");
-        CHECK(kit::current()->record().text_of(*rows[1]) == "Game.Mover");
+        CHECK(kit::current()->record().text_of(*rows[0]) == "Loaded");
+        CHECK(kit::current()->record().text_of(*rows[1]) == "Mover");
         press_escape(editor, workspace, scope);
         press_escape(editor, workspace, scope);
         CHECK_FALSE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
@@ -9435,8 +9457,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         draw_frame(editor, workspace, scope);
         const std::vector<const kit::record_item *> rows = list_rows();
         REQUIRE(rows.size() == 2);
-        CHECK(kit::current()->record().text_of(*rows[0]) == "Game.Gate");
-        CHECK(kit::current()->record().text_of(*rows[1]) == "Game.Hatch");
+        CHECK(kit::current()->record().text_of(*rows[0]) == "Gate");
+        CHECK(kit::current()->record().text_of(*rows[1]) == "Hatch");
     }
 
     TEST_CASE("editor_workspace - Attach script whose script.list is refused shows the refusal, not the no-script "
@@ -9529,7 +9551,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         click_menu(editor, workspace, scope, "Entity", "Attach script...");
         REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
         CHECK(imgui.NavId == dialog_item(ATTACH_DIALOG, "script"));
-        CHECK(dropdown_text(ATTACH_DIALOG, "script") == "Game.Mover");
+        CHECK(dropdown_text(ATTACH_DIALOG, "script") == "Mover");
         press_enter(editor, workspace, scope);
         CHECK_FALSE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
         CHECK(workspace.dialog_problem().empty());
@@ -9589,7 +9611,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         press_key(editor, workspace, scope, ImGuiKey_DownArrow);
         press_enter(editor, workspace, scope);
         REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
-        CHECK(dropdown_text(ATTACH_DIALOG, "script") == "Game.Timer");
+        CHECK(dropdown_text(ATTACH_DIALOG, "script") == "Timer");
         CHECK(editor.context().revision() == revision);
         press_key(editor, workspace, scope, ImGuiKey_Tab);
         CHECK(imgui.NavId == dialog_item(ATTACH_DIALOG, "confirm"));
