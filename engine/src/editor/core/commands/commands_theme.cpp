@@ -171,8 +171,7 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
-        /// {activeTheme, uiScale, codeLigatures, undoSteps, undoSizeMib, warnUnrecorded}: the user's preferences as
-        /// this editor holds them.
+        /// The user's preferences as this editor holds them.
         /// </summary>
         [[nodiscard]] core::json::document preferences_json(const editor_user_settings &settings) {
             return core::json::object({
@@ -180,6 +179,8 @@ namespace conjure::editor::support {
               {"uiScale", settings.uiScale},
               {"codeLigatures", settings.codeLigatures},
               {"boxSelection", to_string(settings.boxSelection)},
+              {"rotationForm", std::string_view(settings.rotationForm)},
+              {"colourForm", std::string_view(settings.colourForm)},
               {"undoSteps", settings.undoSteps},
               {"undoSizeMib", settings.undoSizeMib},
               {"warnUnrecorded", settings.warnUnrecorded},
@@ -402,7 +403,15 @@ namespace conjure::editor::support {
             if (args.contains("warnUnrecorded")) {
                 warn = args["warnUnrecorded"].as_bool(true);
             }
-            const user_settings_change change = [ligatures, box, steps, sizeMib, warn](editor_user_settings &settings) {
+            const auto rotation = args["rotationForm"].as_string();
+            const auto colour = args["colourForm"].as_string();
+            const user_settings_change change = [=](editor_user_settings &settings) {
+                if (!rotation.empty()) {
+                    settings.rotationForm = rotation;
+                }
+                if (!colour.empty()) {
+                    settings.colourForm = colour;
+                }
                 settings.codeLigatures = ligatures.value_or(settings.codeLigatures);
                 settings.boxSelection = box.value_or(settings.boxSelection);
                 settings.undoSteps = steps.value_or(settings.undoSteps);
@@ -410,10 +419,13 @@ namespace conjure::editor::support {
                 settings.warnUnrecorded = warn.value_or(settings.warnUnrecorded);
             };
             const bool limits = steps.has_value() || sizeMib.has_value();
-            const usize changed =
-              usize{limits} + usize{ligatures.has_value()} + usize{box.has_value()} + usize{warn.has_value()};
+            const bool forms = !rotation.empty() || !colour.empty();
+            const usize changed = usize{limits} + usize{ligatures.has_value()} + usize{box.has_value()} +
+              usize{warn.has_value()} + usize{forms};
             std::string_view what = "preferences: the changed settings";
-            if (changed == 1 && limits) {
+            if (changed == 1 && forms) {
+                what = "preferences: the default Inspector mode";
+            } else if (changed == 1 && limits) {
                 what = "preferences: the undo limits";
             } else if (changed == 1 && box.has_value()) {
                 what = "preferences: the box selection setting";
@@ -532,6 +544,8 @@ namespace conjure::editor::support {
           R"("codeLigatures":{"type":"boolean","description":"the code font's ligatures are drawn"},)"
           R"("boxSelection":{"type":"string","enum":["intersect","origin","encompass"],"description":"what a box )"
           R"(drawn in the Scene view selects: what it touches, what has its origin in it, what lies in it whole"},)"
+          R"("rotationForm":{"type":"string","enum":["angles","quaternion"]},)"
+          R"("colourForm":{"type":"string","enum":["rgba","rgba255","hsva","hex","integer"]},)"
           R"("undoSteps":{"type":"integer","description":"the most steps the undo history keeps"},)"
           R"("undoSizeMib":{"type":"integer","description":"the most MiB it takes, in memory and on disk together"},)"
           R"("warnUnrecorded":{"type":"boolean","description":"the editor window asks before a change that is too )"
@@ -542,8 +556,8 @@ namespace conjure::editor::support {
             "editor.preferences.get",
             "Get Preferences",
             "The user's editor preferences as this editor holds them: the chosen theme, the UI scale, the code "
-            "ligatures switch, what a box in the Scene view selects, the limits of the undo history and the question "
-            "before a change that cannot be undone.",
+            "ligatures switch, default rotation and colour forms, what a box in the Scene view selects, the limits "
+            "of the undo history, and the question before a change that cannot be undone.",
             R"({"type":"object","additionalProperties":false})",
             std::format(R"({{"type":"object","properties":{{{}}}}})", PREFERENCES_PROPERTIES),
             command_flags::NONE,
@@ -558,7 +572,8 @@ namespace conjure::editor::support {
             "Changes the preferences given, at least one, and saves them in the user settings: codeLigatures switches "
             "the code font's ligatures (Edit > Preferences > Code ligatures), boxSelection chooses what a box in the "
             "Scene view selects (Edit > Preferences > Box selection), undoSteps and undoSizeMib limit the undo "
-            "history, and lowering one drops the oldest undo steps at once; warnUnrecorded switches the question the "
+            "history, and lowering one drops the oldest undo steps at once. rotationForm and colourForm set the "
+            "default Inspector modes for rows without their own choice. warnUnrecorded switches the question the "
             "editor window asks before a change of its own that is too large to undo (off, such a change runs at once "
             "and clears the undo history, but one that deletes still asks). In memory only without a user "
             "configuration folder, or when the file cannot be written (one warning). Works headless too. Per-user UI "
@@ -566,6 +581,8 @@ namespace conjure::editor::support {
             std::format(
               R"({{"type":"object","properties":{{"codeLigatures":{{"type":"boolean"}},)"
               R"("boxSelection":{{"type":"string","enum":["intersect","origin","encompass"]}},)"
+              R"("rotationForm":{{"type":"string","enum":["angles","quaternion"]}},)"
+              R"("colourForm":{{"type":"string","enum":["rgba","rgba255","hsva","hex","integer"]}},)"
               R"("undoSteps":{{"type":"integer","minimum":{},"maximum":{}}},)"
               R"("undoSizeMib":{{"type":"integer","minimum":{},"maximum":{}}},)"
               R"("warnUnrecorded":{{"type":"boolean"}}}},"additionalProperties":false}})",

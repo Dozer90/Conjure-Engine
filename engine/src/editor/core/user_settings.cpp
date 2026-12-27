@@ -199,6 +199,14 @@ namespace conjure::editor {
                     settings.columnWidths.emplace(std::string(entry.key), entry.item.as_f32());
                 }
             }
+            const std::string_view rotation = root["rotationForm"].as_string();
+            if (rotation == "angles" || rotation == "quaternion") {
+                settings.rotationForm = rotation;
+            }
+            const std::string_view colour = root["colourForm"].as_string();
+            if (colour == "rgba" || colour == "rgba255" || colour == "hsva" || colour == "hex" || colour == "integer") {
+                settings.colourForm = colour;
+            }
             for (const core::json::member entry : root["valueForms"].members()) {
                 if (entry.item.is_string() && usable_value_form(entry.key, entry.item.as_string())) {
                     settings.valueForms.emplace(std::string(entry.key), std::string(entry.item.as_string()));
@@ -282,6 +290,12 @@ namespace conjure::editor {
             }
             if (!settings.columnWidths.empty() || document.root().contains("columnWidths")) {
                 document.set("columnWidths", widths);
+            }
+            if (settings.rotationForm != "angles" || document.root().contains("rotationForm")) {
+                document.set("rotationForm", std::string_view(settings.rotationForm));
+            }
+            if (settings.colourForm != "rgba" || document.root().contains("colourForm")) {
+                document.set("colourForm", std::string_view(settings.colourForm));
             }
             core::json::document forms = core::json::document::object();
             for (const auto &[key, form] : settings.valueForms) {

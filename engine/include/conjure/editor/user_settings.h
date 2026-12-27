@@ -154,6 +154,8 @@ namespace conjure::editor {
                                                                     // deletes is asked about either way
         std::map<std::string, f32, std::less<>> columnWidths = {};  // dragged widths in pixels at 100 % by the key of
                                                                     // a panel's section or column (kit::width_store)
+        std::string rotationForm = "angles";                       // default for rotations without a Show As choice
+        std::string colourForm = "rgba";                           // default for colours without a Show As choice
         std::map<std::string, std::string, std::less<>> valueForms = {};    // the form a value is shown in where a
                                                                     // person chose one ("quaternion"), by
                                                                     // "<component>.<field>"
@@ -240,9 +242,10 @@ namespace conjure::editor {
     /// USER_SETTINGS_SCHEMA_VERSION, activeTheme is not a non-empty string, uiScale is not an integer from
     /// MIN_UI_SCALE to MAX_UI_SCALE, codeLigatures or warnUnrecorded is not a boolean, undoSteps or undoSizeMib is not
     /// an integer in its range, recentProjects is not an array, or an entry is not an object with a string root naming
-    /// an absolute folder and a string name. A columnWidths or valueForms member that is not an object, each entry of
-    /// them set_column_width or set_value_form would not keep, an assetsView that names no view, a boxSelection that
-    /// names no style and a non-boolean matchGameExposure are dropped on their own, without a message.
+    /// an absolute folder and a string name. An unknown rotationForm or colourForm falls back to its own default.
+    /// A columnWidths or valueForms member that is not an object, each entry of them set_column_width or
+    /// set_value_form would not keep, an assetsView that names no view, a boxSelection that names no style,
+    /// and a non-boolean matchGameExposure are dropped on their own, without a message.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<editor_user_settings> parse_user_settings(std::string_view text);
 
