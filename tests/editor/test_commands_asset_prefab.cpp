@@ -5,6 +5,7 @@
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "gltf_test_builder.h"
+    #include "engine/subsystems/renderer_components.h"
 #endif
 
 #include "conjure/testing/log_capture.h"
@@ -39,6 +40,7 @@
 #include "conjure/ecs/component.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/component_type_desc.h"
+#include "conjure/ecs/world.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/command_registry.h"
 #include "conjure/editor/editor_command.h"
@@ -2865,6 +2867,104 @@ TEST_SUITE("editor/commands_asset_prefab") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("entity.bounds - wait for the whole mesh subtree without changing the scene or keeping handles") {
+        editor_test::headless_editor editor = {};
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        write_file(editor.project_directory() / "assets/panel.gltf", TRIANGLE_GLTF);
+        (void) editor.ok("asset.import", core::json::object({{"source", "panel.gltf"}}));
+        const auto mesh = database.find_by_path("assets://panel.gltf#mesh/0");
+        REQUIRE(mesh.has_value());
+        const std::string root = editor.create_entity("Root");
+        const std::string left = editor.create_entity("Left", root);
+        const std::string right = editor.create_entity("Right", root);
+        const auto bare = core::json::object({{"entity", root}});
+        const auto wait = core::json::object({{"entity", root}, {"waitForMesh", true}});
+        CHECK(editor.ok("entity.bounds", wait) == editor.ok("entity.bounds", bare));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", right}, {"position", core::json::array({4, 0, 0})},
+        }));
+        // Unbound references isolate the request's holds from those an editor mesh assignment takes.
+        renderer::mesh_renderer_component model = {};
+        model.mesh = assets::asset_ref<renderer::mesh_asset>(*mesh);
+        auto &scene = editor.scene();
+        const auto add = [&](const std::string &guid) {
+            const auto entity = scene.find_guid(core::uuid::parse(guid).value());
+            CONJURE_REQUIRE_OK(scene.world().add<renderer::mesh_renderer_component>(entity, model));
+        };
+        add(left);
+        add(right);
+        editor_test::parked_client client(editor);
+        const auto immediate = client.dispatch("entity.bounds", bare);
+        REQUIRE(immediate.has_value());
+        REQUIRE(immediate->ok);
+        CHECK_FALSE(immediate->result.root()["fromRenderBounds"].as_bool(true));
+        REQUIRE(manager.state_of(*mesh) != assets::asset_state::LOADED);
+        const auto revision = editor.context().revision();
+        const auto steps = editor.context().undo().size();
+        const auto check = [](const core::json::value &bounds) {
+            CHECK(bounds["fromRenderBounds"].as_bool());
+            CHECK(bounds["min"][0].as_f32(-1.0f) == doctest::Approx(0.0f));
+            CHECK(bounds["max"][0].as_f32() == doctest::Approx(5.0f));
+            CHECK(bounds["max"][1].as_f32() == doctest::Approx(1.0f));
+        };
+        SUBCASE("a cold query parks, then a warm one uses the new payload before render sync") {
+            testing::log_capture logs = {};
+            {
+                const asset_frame_scope frame(manager);
+                REQUIRE_FALSE(client.dispatch("entity.bounds", wait).has_value());
+            }
+            const auto reply = client.wait();
+            REQUIRE_MESSAGE(reply.ok, reply.errorMessage);
+            check(reply.result.root());
+            CHECK_FALSE(logs.contains(core::log_level::WARN, "load_blocking"));
+            CHECK(editor.context().revision() == revision);
+            CHECK(editor.context().undo().size() == steps);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(manager.find_slot(*mesh)).strongRefs.load() == 0);
+            const auto warm = client.dispatch("entity.bounds", wait);
+            REQUIRE(warm.has_value());
+            REQUIRE(warm->ok);
+            check(warm->result.root());
+        }
+        SUBCASE("a batch answers inside the handler even with a cold mesh") {
+            const auto request = core::json::object({{"cmd", "entity.bounds"}, {"args", wait}});
+            const auto batch = editor.ok("editor.batch", core::json::object({
+              {"commands", core::json::array({request})},
+            }));
+            check(batch.root()["results"][0]["result"]);
+        }
+        SUBCASE("a mesh disappears while the query is parked") {
+            REQUIRE_FALSE(client.dispatch("entity.bounds", wait).has_value());
+            (void) editor.ok("component.remove", core::json::object({{"entity", right}, {"type", "mesh_renderer"}}));
+            CHECK(client.wait().errorCode == protocol_error_code::STALE_STATE);
+        }
+        SUBCASE("cancelling the client drops its temporary hold") {
+            REQUIRE_FALSE(client.dispatch("entity.bounds", wait).has_value());
+            REQUIRE(CONJURE_REQUIRE_NOT_NULL(manager.find_slot(*mesh)).strongRefs.load() == 1);
+            editor.context().dispatcher().cancel_client(client.client_id());
+            editor.pump(1);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(manager.find_slot(*mesh)).strongRefs.load() == 0);
+        }
+        SUBCASE("a Play transition invalidates the edit query") {
+            REQUIRE_FALSE(client.dispatch("entity.bounds", wait).has_value());
+            (void) editor.ok("play.start");
+            CHECK(client.wait().errorCode == protocol_error_code::STALE_STATE);
+            (void) editor.ok("play.stop");
+        }
+        SUBCASE("a bad mesh cannot leave a plausible partial answer") {
+            model.mesh = assets::asset_ref<renderer::mesh_asset>(core::uuid::generate());
+            add(root);
+            const auto reply = editor.send("entity.bounds", wait);
+            CHECK_FALSE(reply.ok);
+            CHECK(reply.errorCode != protocol_error_code::TIMEOUT);
+        }
+        SUBCASE("a refused wait still allows the immediate answer at the pending cap") {
+            editor.context().dispatcher().set_max_pending_per_client(0);
+            CHECK(editor.fail("entity.bounds", wait) == protocol_error_code::BUSY);
+            CHECK_FALSE(editor.ok("entity.bounds", bare).root()["fromRenderBounds"].as_bool(true));
+        }
+    }
+
     TEST_CASE("regression - code sweep F178 a mesh keeps its second material and that material's texture") {
         editor_test::headless_editor editor = {};
         auto &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());

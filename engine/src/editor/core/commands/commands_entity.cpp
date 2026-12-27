@@ -2,8 +2,19 @@
 #include "editor/core/commands/starting_objects.h"
 #include "editor/core/component_access.h"
 
+#include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/entity_ref.h"
 #include "conjure/editor/log_category.h"
+#include "conjure/editor/play_controller.h"
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/assets/asset_manager.h"
+    #include "conjure/assets/asset_ref.h"
+    #include "conjure/ecs/world.h"
+    #include "conjure/renderer/components.h"
+    #include "conjure/renderer/mesh_asset.h"
+    #include "conjure/scene/hierarchy.h"
+#endif
 
 #include "conjure/core/reflect/json_conversion.h"
 #include "conjure/core/string_utils.h"
@@ -13,6 +24,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <memory>
 #include <optional>
 #include <span>
 #include <unordered_map>
@@ -996,14 +1008,182 @@ namespace conjure::editor::support {
             return outcome;
         }
 
+        core::json::document bounds_answer(const math::aabb &bounds, bool rendered) {
+            auto result = aabb_json(bounds);
+            result.set("fromRenderBounds", rendered);
+            return result;
+        }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        // Capture references, not pointers into the world. The editor can change the subtree while the
+        // request waits. Multiple instances of one mesh share one load and one temporary hold.
+        constexpr core::string_id BOUNDS_MESH_TYPE("conjure.renderer.mesh_renderer");
+        using mesh_uses = std::vector<std::pair<ecs::entity, assets::asset_id>>;
+        using mesh_holds = std::unordered_map<assets::asset_id, assets::asset_handle>;
+
+        mesh_uses subtree_meshes(const scene::scene &scene, ecs::entity root) {
+            mesh_uses result = {};
+            const auto meshType = scene.world().registry().find(BOUNDS_MESH_TYPE);
+            if (!meshType.is_valid()) {
+                return result;
+            }
+            scene.tree().for_each_in_subtree(root, [&](ecs::entity entity) {
+                const auto *model = static_cast<const renderer::mesh_renderer_component *>(
+                  scene.world().get_raw(entity, meshType)
+                );
+                if (model != nullptr && !model->mesh.id().is_null()) {
+                    result.emplace_back(entity, model->mesh.id());
+                }
+            });
+            return result;
+        }
+
+        bool meshes_ready(const mesh_holds &holds) {
+            return std::ranges::all_of(holds, [](const auto &item) { return item.second.is_terminal(); });
+        }
+
+        // A freshly loaded mesh may have no local_bounds yet, or still have the previous mesh's.
+        // Use the payload and current world transform directly, without running SYNC or writing a component.
+        core::result<core::json::document> mesh_bounds(
+          const scene::scene &scene,
+          ecs::entity root,
+          const mesh_uses &uses,
+          const mesh_holds &holds
+        ) {
+            math::aabb total = {};
+            for (const auto &[entity, id] : uses) {
+                const auto found = holds.find(id);
+                const auto *mesh = found == holds.end() ? nullptr : found->second.get<renderer::mesh_asset>();
+                const auto transform = scene.world_transform_of(entity);
+                if (mesh == nullptr || !mesh->bounds().is_valid() || !transform.has_value()) {
+                    return not_available(std::format("entity.bounds: mesh {} has no usable bounds", id.to_string()));
+                }
+                total.expand(mesh->bounds().transformed(transform->to_matrix()));
+            }
+            const auto meshType = scene.world().registry().find(BOUNDS_MESH_TYPE);
+            scene.tree().for_each_in_subtree(root, [&](ecs::entity entity) {
+                if (!scene.world().has_raw(entity, meshType)) {
+                    if (const auto bounds = scene.world_bounds(entity); bounds.has_value()) {
+                        total.expand(*bounds);
+                    }
+                }
+            });
+            return bounds_answer(total, true);
+        }
+
+        class mesh_bounds_task final : public frame_task {
+            private:
+                async_reply mReply = {};
+                u64 mScene = 0;
+                u64 mPlayChanges = 0;
+                ecs::entity mRoot = ecs::NULL_ENTITY;
+                mesh_uses mUses = {};
+                mesh_holds mHolds = {};
+
+            public:
+                mesh_bounds_task(command_invocation &invocation, ecs::entity root, mesh_uses uses, mesh_holds holds) :
+                    mReply(invocation.reply),
+                    mScene(invocation.context.scene_generation()),
+                    mPlayChanges(invocation.context.play().state_changes()),
+                    mRoot(root),
+                    mUses(std::move(uses)),
+                    mHolds(std::move(holds)) {}
+
+                ~mesh_bounds_task() override {
+                    cancel();
+                }
+
+                bool tick(editor_context &context) override {
+                    if (!mReply.is_valid()) {
+                        return true;
+                    }
+                    if (!context.has_scene() || context.scene_generation() != mScene ||
+                        context.play().state_changes() != mPlayChanges || !context.scene().contains(mRoot)) {
+                        mReply.fail(protocol_error_code::STALE_STATE, "entity.bounds: the scene or target changed");
+                        return true;
+                    }
+                    if (!meshes_ready(mHolds)) {
+                        return false;
+                    }
+                    if (subtree_meshes(context.scene(), mRoot) != mUses) {
+                        mReply.fail(protocol_error_code::STALE_STATE, "entity.bounds: the subtree's meshes changed");
+                        return true;
+                    }
+                    auto answer = mesh_bounds(context.scene(), mRoot, mUses, mHolds);
+                    if (!answer.has_value()) {
+                        mReply.fail(classify_error(answer.get_error()), answer.get_error().message());
+                    } else {
+                        mReply.succeed(std::move(answer).value());
+                    }
+                    return true;
+                }
+
+                void release_engine(editor_context &) override {
+                    cancel();
+                }
+
+            private:
+                void cancel() {
+                    mHolds.clear();
+                    if (mReply.is_valid()) {
+                        mReply.fail(protocol_error_code::CANCELLED, "entity.bounds: cancelled before meshes loaded");
+                    }
+                }
+        };
+
+        core::result<void> request_mesh_bounds(command_invocation &invocation, ecs::entity root, mesh_uses uses) {
+            editor_context &context = invocation.context;
+            auto *manager = context.assets();
+            if (manager == nullptr || manager->is_shut_down()) {
+                return not_available("entity.bounds: no asset manager to load the meshes");
+            }
+            const bool synchronous = context.dispatcher().requires_synchronous_completion();
+            mesh_holds holds = {};
+            for (const auto &use : uses) {
+                const assets::asset_id id = use.second;
+                if (holds.contains(id)) {
+                    continue;
+                }
+                if (synchronous) {
+                    auto loaded = manager->load_blocking(id, assets::blocking_load_warning::EXPECTED);
+                    if (!loaded.has_value()) {
+                        return wrap(loaded.get_error());
+                    }
+                    holds.emplace(id, std::move(loaded).value());
+                } else {
+                    holds.emplace(id, manager->load(id));
+                }
+            }
+            if (synchronous || meshes_ready(holds)) {
+                CONJURE_TRY_ASSIGN(auto answer, mesh_bounds(context.scene(), root, uses, holds));
+                invocation.reply.succeed(std::move(answer));
+                return core::status::success();
+            }
+            if (context.dispatcher().exceeds_pending_limit(invocation.clientId)) {
+                return core::make_error(protocol_error_code::BUSY, "entity.bounds: too many pending requests");
+            }
+            context.add_frame_task(std::make_unique<mesh_bounds_task>(
+              invocation, root, std::move(uses), std::move(holds)
+            ));
+            return core::status::success();
+        }
+#endif
+
         core::result<command_outcome> entity_bounds(command_invocation &invocation) {
             scene::scene &scene = invocation.context.scene();
             CONJURE_TRY_ASSIGN(const ecs::entity entity, resolve_entity(invocation, invocation.args["entity"]));
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            if (bool_or(invocation.args, "waitForMesh", false)) {
+                mesh_uses meshes = subtree_meshes(scene, entity);
+                if (!meshes.empty()) {
+                    CONJURE_TRY(request_mesh_bounds(invocation, entity, std::move(meshes)));
+                    return command_outcome{};
+                }
+            }
+#endif
             const subtree_box box = subtree_bounds_or_boxes(scene, entity);
-            command_outcome outcome = {};
-            outcome.result = aabb_json(box.bounds);
-            outcome.result.set("fromRenderBounds", box.fromRenderBounds);
-            return outcome;
+            invocation.reply.succeed(bounds_answer(box.bounds, box.fromRenderBounds));
+            return command_outcome{};
         }
     }
 
@@ -1212,11 +1392,17 @@ namespace conjure::editor::support {
           make_command(
             "entity.bounds",
             "The world bounds of an entity's subtree (a 1 m box around every entity of the subtree when nothing has "
-            "render bounds).",
-            std::format(R"({{"type":"object","properties":{{"entity":{}}},"required":["entity"]}})", entityRef),
+            "render bounds). waitForMesh waits for all referenced meshes and uses their loaded bounds. "
+            "A load failure or changed target fails the request. With no mesh the usual answer applies.",
+            std::format(
+              R"({{"type":"object","properties":{{"entity":{},"waitForMesh":{{"type":"boolean"}}}},)"
+              R"("required":["entity"]}})",
+              entityRef
+            ),
             R"({"type":"object","properties":{"min":{"type":"array"},"max":{"type":"array"},)"
             R"("fromRenderBounds":{"type":"boolean"}}})",
-            command_flags::REQUIRES_SCENE | command_flags::READ_ONLY,
+            command_flags::REQUIRES_SCENE | command_flags::READ_ONLY | command_flags::ASYNC |
+              command_flags::SYNC_IN_BATCH,
             &entity_bounds
           )
         );

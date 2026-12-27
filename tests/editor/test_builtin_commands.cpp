@@ -160,7 +160,8 @@ TEST_SUITE("editor/builtin_commands") {
     TEST_CASE("register_builtin_commands - the asynchronous commands are exactly the ones the design lists") {
         command_registry registry = {};
         register_builtin_commands(registry);
-        const std::array<std::string_view, 11> asynchronous = {
+        const std::array<std::string_view, 12> asynchronous = {
+            "entity.bounds",
             "editor.wait_frames", "editor.exec_file", "project.export", "script.compile", "play.step",
             "view.screenshot",
             "module.build",
@@ -179,7 +180,8 @@ TEST_SUITE("editor/builtin_commands") {
               "batchable") {
         command_registry registry = {};
         register_builtin_commands(registry);
-        const std::array<std::string_view, 4> batchable = {
+        const std::array<std::string_view, 5> batchable = {
+            "entity.bounds",
             "prefab.create", "prefab.instantiate", "prefab.apply", "prefab.revert",
         };
         for (const command_descriptor *descriptor : registry.descriptors()) {
@@ -190,7 +192,12 @@ TEST_SUITE("editor/builtin_commands") {
             CHECK_MESSAGE(has_command_flag(*descriptor, command_flags::SYNC_IN_BATCH) == expected, descriptor->name);
             if (expected) {
                 CHECK_MESSAGE(has_command_flag(*descriptor, command_flags::ASYNC), descriptor->name);
-                CHECK_MESSAGE(has_command_flag(*descriptor, command_flags::MUTATES), descriptor->name);
+                if (descriptor->name == "entity.bounds") {
+                    CHECK_MESSAGE(has_command_flag(*descriptor, command_flags::READ_ONLY), descriptor->name);
+                    CHECK_MESSAGE(!has_command_flag(*descriptor, command_flags::MUTATES), descriptor->name);
+                } else {
+                    CHECK_MESSAGE(has_command_flag(*descriptor, command_flags::MUTATES), descriptor->name);
+                }
                 CHECK_MESSAGE(!has_command_flag(*descriptor, command_flags::NOT_IN_BATCH), descriptor->name);
             }
         }
