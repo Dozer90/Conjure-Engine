@@ -761,7 +761,7 @@ shape_build_input physics_world::state::gather_colliders(
 }
 
 u8 physics_world::state::resolve_layer(ecs::entity target, u8 requested) const {
-    if (requested < settings.layers.count()) {
+    if (!settings.layers.name(requested).is_null()) {
         return requested;
     }
     CONJURE_LOG_WARN(
@@ -1227,11 +1227,12 @@ void physics_world::state::wake_body(const JPH::BodyID &bodyId) {
     physicsSystem->GetBodyInterface().ActivateBodies(&bodyId, 1);
 }
 
-void physics_world::state::wake_dynamic_bodies() {
+void physics_world::state::wake_dynamic_bodies(physics_layer_mask layers) {
     // A row sits at its body's index, so the rows in their order are the bodies in the order of their ids.
     wakeScratch.clear();
     for (const body_record &row : records) {
-        if (!row.is_free() && row.kind == record_kind::BODY && row.motion == motion_type::DYNAMIC) {
+        if (!row.is_free() && row.kind == record_kind::BODY && row.motion == motion_type::DYNAMIC
+          && layers.includes(row.layer)) {
             wakeScratch.push_back(row.bodyId);
         }
     }

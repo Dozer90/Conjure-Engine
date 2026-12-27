@@ -4,6 +4,7 @@
 
 #include "conjure/core/assert.h"
 
+#include <algorithm>
 #include <string>
 #include <utility>
 
@@ -53,7 +54,7 @@ core::result<physics_layer_table> physics_layer_table::from_json(const core::jso
     table.mNames.clear();
     table.mCollides.fill(0);
     for (const core::json::value item : names) {
-        if (!item.is_string() || item.as_string().empty()) {
+        if (!item.is_string() || item.as_string().find_first_not_of(" \t\n\r") == std::string_view::npos) {
             return core::make_error(
               physics_error::LAYER_CONFIG_INVALID,
               "physics_layers.names entries must be strings"
@@ -91,6 +92,22 @@ core::result<physics_layer_table> physics_layer_table::from_json(const core::jso
         }
         table.set_collides(*first, *second, false);
     }
+    // Parse pairs first, while even the names reserved for Restore can still be resolved.
+    const auto retired = section["retired"];
+    if (retired.is_valid() && !retired.is_array()) {
+        return core::make_error(physics_error::LAYER_CONFIG_INVALID, "physics_layers.retired must be an array");
+    }
+    for (const auto slot : retired) {
+        const u64 index = slot.as_u64();
+        if (!slot.is_integer() || index == 0 || index >= table.count()
+          || (table.mRetired & layer_bit(static_cast<u8>(index))) != 0) {
+            return core::make_error(
+              physics_error::LAYER_CONFIG_INVALID,
+              "physics_layers.retired needs distinct slots between 1 and the last named slot"
+            );
+        }
+        table.mRetired |= layer_bit(static_cast<u8>(index));
+    }
     return table;
 }
 
@@ -101,7 +118,7 @@ core::result<u8> physics_layer_table::add_layer(core::string_id layerName) {
     if (layerName.is_null()) {
         return core::make_error(physics_error::DUPLICATE_LAYER, "the null name cannot be a layer");
     }
-    if (find(layerName).has_value()) {
+    if (std::find(mNames.begin(), mNames.end(), layerName) != mNames.end()) {
         return core::make_error(physics_error::DUPLICATE_LAYER, "layer '{}' already exists", layerName);
     }
 
@@ -145,7 +162,7 @@ physics_layer_mask physics_layer_table::collision_mask(u8 layer) const noexcept 
 
 std::optional<u8> physics_layer_table::find(core::string_id layerName) const noexcept {
     for (usize index = 0; index < mNames.size(); ++index) {
-        if (mNames[index] == layerName) {
+        if (mNames[index] == layerName && (mRetired & layer_bit(static_cast<u8>(index))) == 0) {
             return static_cast<u8>(index);
         }
     }
@@ -153,7 +170,7 @@ std::optional<u8> physics_layer_table::find(core::string_id layerName) const noe
 }
 
 core::string_id physics_layer_table::name(u8 layer) const noexcept {
-    if (layer >= mNames.size()) {
+    if (layer >= mNames.size() || (mRetired & layer_bit(layer)) != 0) {
         return core::string_id::null();
     }
     return mNames[layer];
@@ -226,11 +243,21 @@ core::result<void> physics_layer_table::to_json(core::json::writer &out) const {
         out.value(mNames[layer].view());
     }
     out.end_array();
+    if (mRetired != 0) {
+        out.key("retired");
+        out.begin_array();
+        for (u8 layer = 1; layer < layerCount; ++layer) {
+            if ((mRetired & layer_bit(layer)) != 0) {
+                out.value(layer);
+            }
+        }
+        out.end_array();
+    }
     out.end_object();
     return core::result<void>::success();
 }
 
 bool physics_layer_table::operator==(const physics_layer_table &other) const noexcept {
-    return mNames == other.mNames && mCollides == other.mCollides;
+    return mNames == other.mNames && mCollides == other.mCollides && mRetired == other.mRetired;
 }
 }

@@ -2,6 +2,7 @@
 #include "conjure/testing/log_capture.h"
 #include "physics_test_fixture.h"
 
+#include "conjure/core/json/document.h"
 #include "conjure/core/string_id.h"
 #include "conjure/physics/components.h"
 #include "conjure/physics/physics_error.h"
@@ -86,6 +87,54 @@ TEST_SUITE("physics/layers") {
             }
         }
         CHECK_FALSE(anyWithPlate);
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE("layers - replacing a stopped world's pairs wakes a sleeper that loses its support") {
+        core::jobs::job_system jobs = {};
+        auto settings = layered_settings();
+        settings.allowSleeping = true;
+        physics_fixture fixture(jobs, settings);
+        (void)fixture.spawn_ground(1);
+        const auto ball = fixture.spawn_sphere(math::vec3(0.0f, 0.5f, 0.0f));
+        auto *body = fixture.world.get<physics::rigid_body>(ball);
+        REQUIRE(body != nullptr);
+        body->flags |= physics::rigid_body_flags::START_ASLEEP;
+        fixture.run_steps(90);
+        REQUIRE(fixture.physics.is_sleeping(ball));
+        CONJURE_REQUIRE_OK(fixture.physics.replace_layers(settings.layers, STEP));
+        CHECK(fixture.physics.is_sleeping(ball));
+
+        settings.layers.set_collides(0, 1, false);
+        CONJURE_REQUIRE_OK(fixture.physics.replace_layers(settings.layers, STEP));
+        CHECK(fixture.physics.has_body(ball));
+        CHECK_FALSE(fixture.physics.is_sleeping(ball));
+        fixture.run_steps(60);
+        CHECK(fixture.position_of(ball).y < -2.0f);
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE("layers - a retired slot simulates on zero and keeps the saved body number") {
+        core::jobs::job_system jobs = {};
+        auto settings = layered_settings();
+        const auto file = core::json::document::parse(R"({
+          "names":["default","Old"],"ignore":[["default","Old"]],"retired":[1]
+        })");
+        CONJURE_REQUIRE_OK(file);
+        auto table = physics::physics_layer_table::from_json(file.value().root());
+        CONJURE_REQUIRE_OK(table);
+        settings.layers = table.value();
+        physics_fixture fixture(jobs, settings);
+        (void)fixture.spawn_ground();
+        const auto box = fixture.spawn_box(
+          math::vec3(0.0f, 2.0f, 0.0f),
+          physics::motion_type::DYNAMIC,
+          math::vec3(0.5f),
+          1
+        );
+        fixture.run_steps(90);
+        CHECK(fixture.position_of(box).y == doctest::Approx(0.5f).epsilon(0.05));
+        CHECK(fixture.world.get<physics::rigid_body>(box)->layer == 1);
         CONJURE_CHECK_OK(fixture.physics.validate());
     }
 

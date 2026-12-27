@@ -905,7 +905,7 @@ namespace conjure::physics {
         /// Wakes every DYNAMIC body, in the order of their body ids: for a change that reaches all of them
         /// (a new gravity).
         /// </summary>
-        void wake_dynamic_bodies();
+        void wake_dynamic_bodies(physics_layer_mask layers = physics_layer_mask::all());
         [[nodiscard]] body_record &claim_row(const JPH::BodyID &bodyId, ecs::entity target);
         [[nodiscard]] shape_build_input gather_colliders(
           ecs::entity target,

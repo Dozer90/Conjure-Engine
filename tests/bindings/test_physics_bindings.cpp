@@ -1306,6 +1306,24 @@ TEST_SUITE("bindings/physics_bindings") {
         CHECK(gravity.y == doctest::Approx(-9.81f));
     }
 
+    TEST_CASE("physics - a retired layer is missing from all three lookups") {
+        physics_fixture fixture = {};
+        const auto file = core::json::document::parse(R"({"names":["default","player","enemy"],"retired":[1]})");
+        CONJURE_REQUIRE_OK(file);
+        const auto table = physics::physics_layer_table::from_json(file.value().root());
+        CONJURE_REQUIRE_OK(table);
+        CONJURE_REQUIRE_OK(fixture.base.physics->replace_layers(table.value(), STEP));
+        const auto &api = fixture.base.api();
+        const auto player = utf8("player");
+        const auto enemy = utf8("enemy");
+        const auto missing = to_status(bindings_error::NOT_FOUND);
+        CHECK(api.physics_layer_index(player.data, player.length) == missing);
+        CHECK(api.physics_layer_name(1, nullptr, 0) == missing);
+        CHECK(api.physics_layers_collide(0, 1) == missing);
+        CHECK(api.physics_layers_collide(1, 2) == missing);
+        CHECK(api.physics_layer_index(enemy.data, enemy.length) == 2);
+    }
+
     TEST_CASE("physics - layer index, name and collide come from the layer table") {
         physics_fixture fixture = {};
         conjure_native_api &api = fixture.base.api();

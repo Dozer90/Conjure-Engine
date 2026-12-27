@@ -92,6 +92,7 @@ namespace conjure::physics {
         private:
             core::small_vector<core::string_id, 8> mNames = {};
             std::array<u32, MAX_PHYSICS_LAYERS> mCollides = {};
+            u32 mRetired = 0;
 
         public:
             /// <summary>
@@ -108,7 +109,8 @@ namespace conjure::physics {
         public:
             /// <summary>
             /// Builds a table from the project.json section: "names" (required, 1..32 unique strings) and
-            /// "ignore" (optional pairs of names that do not collide). LAYER_CONFIG_INVALID,
+            /// "ignore" (optional pairs of names that do not collide). Optional "retired" reserves slots
+            /// without exposing their names to queries or disturbing the saved matrix. LAYER_CONFIG_INVALID,
             /// LAYER_LIMIT_REACHED, DUPLICATE_LAYER, UNKNOWN_LAYER. Everything collides unless ignored.
             /// </summary>
             [[nodiscard]] static core::result<physics_layer_table> from_json(const core::json::value &section);
@@ -140,12 +142,12 @@ namespace conjure::physics {
             [[nodiscard]] std::optional<u8> find(core::string_id name) const noexcept;
 
             /// <summary>
-            /// The name of a layer (the null id for an index outside the table).
+            /// The name of a layer (the null id for a retired or unknown slot).
             /// </summary>
             [[nodiscard]] core::string_id name(u8 layer) const noexcept;
 
             /// <summary>
-            /// Number of layers (at least 1).
+            /// Number of reserved slots including retired layers (at least 1).
             /// </summary>
             [[nodiscard]] u32 count() const noexcept;
 

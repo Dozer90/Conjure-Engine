@@ -596,6 +596,56 @@ void physics_world::detach() {
     mState->toldOff.clear();
 }
 
+core::result<void> physics_world::replace_layers(const physics_layer_table &layers, f32 fixedDeltaTime) {
+    if (!mState->is_owner_thread()) {
+        return core::make_error(physics_error::WRONG_THREAD, "replace_layers is owner-thread only");
+    }
+    if (mState->world == nullptr) {
+        return core::make_error(physics_error::NOT_ATTACHED, "attach the world before replacing its layers");
+    }
+    if (mState->busy.load(std::memory_order_acquire) || mState->world->is_locked()) {
+        return core::make_error(physics_error::STEP_IN_PROGRESS, "cannot replace layers during a step");
+    }
+    const auto &previous = mState->settings.layers;
+    if (previous == layers) {
+        return {};
+    }
+    CONJURE_TRY(layers.validate());
+    // Recheck the rows whose supports could have changed, including a removed layer falling back to zero.
+    const auto resolve = [](const physics_layer_table &table, u8 slot) -> u8 {
+        return table.name(slot).is_null() ? 0 : slot;
+    };
+    auto affected = physics_layer_mask::none();
+    bool rebuild = false;
+    for (u8 a = 0; a < MAX_PHYSICS_LAYERS; ++a) {
+        const u8 before = resolve(previous, a);
+        const u8 after = resolve(layers, a);
+        rebuild = rebuild || before != after;
+        for (u8 b = 0; b < MAX_PHYSICS_LAYERS; ++b) {
+            if (previous.collides(before, resolve(previous, b)) != layers.collides(after, resolve(layers, b))) {
+                affected = affected.with(after);
+                break;
+            }
+        }
+    }
+    if (!rebuild && affected.bits == 0) {
+        mState->settings.layers = layers;
+        return {};
+    }
+    // Jolt keeps references to its filters. Prepare a new state before retiring the old one. The scheduler,
+    // asset listener and script bindings all retain the same physics_world address.
+    physics_settings next = mState->settings;
+    next.gravity = mState->gravity;
+    next.layers = layers;
+    physics_world replacement(next, *mState->jobs);
+    CONJURE_TRY(replacement.attach(*mState->world));
+    detach();
+    mState.swap(replacement.mState);
+    push_transforms(fixedDeltaTime);
+    mState->wake_dynamic_bodies(affected);
+    return {};
+}
+
 bool physics_world::is_attached() const noexcept {
     return mState->world != nullptr;
 }

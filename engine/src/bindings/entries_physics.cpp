@@ -835,6 +835,9 @@ int32_t conjure::bindings::entries::physics_layer_name(int32_t layer, char *utf8
         return fail_entry(ID, bindings_error::NOT_FOUND, "layer index");
     }
     const core::string_id name = layers.name(static_cast<u8>(layer));
+    if (name.is_null()) {
+        return fail_entry(ID, bindings_error::NOT_FOUND, "layer index");
+    }
     const std::string_view interned = name.view();
     if (!interned.empty()) {
         return marshal::write_utf8(interned, utf8, capacity);
@@ -851,7 +854,8 @@ int32_t conjure::bindings::entries::physics_layers_collide(int32_t layerA, int32
     }
     const physics::physics_layer_table &layers = world()->layers();
     const bool known = layerA >= 0 && layerB >= 0 && static_cast<u32>(layerA) < layers.count()
-      && static_cast<u32>(layerB) < layers.count();
+      && static_cast<u32>(layerB) < layers.count() && !layers.name(static_cast<u8>(layerA)).is_null()
+      && !layers.name(static_cast<u8>(layerB)).is_null();
     if (!known) {
         // NOT_FOUND like physics_layer_name: a layer is looked up, not validated as a shape (15_bindings.md 2.2).
         return fail_entry(ID, bindings_error::NOT_FOUND, "layer index");

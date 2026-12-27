@@ -156,6 +156,47 @@ TEST_SUITE("physics/physics_layers") {
         CONJURE_CHECK_ERROR(physics_layer_table::from_json(core::json::value()), physics_error::LAYER_CONFIG_INVALID);
     }
 
+    TEST_CASE("physics_layer_table - retiring a slot keeps its name reserved and restores symmetric pairs") {
+        const auto file = core::json::document::parse(R"({
+          "names":["default","Player","Bullet"],"ignore":[["Bullet","Player"]],"retired":[1]
+        })");
+        CONJURE_REQUIRE_OK(file);
+        auto table = physics_layer_table::from_json(file.value().root());
+        CONJURE_REQUIRE_OK(table);
+        CHECK(table.value().count() == 3);
+        CHECK_FALSE(table.value().find(id("Player")).has_value());
+        CHECK(table.value().name(1).is_null());
+        CHECK(table.value().find(id("Bullet")) == 2);
+        CONJURE_CHECK_ERROR(table.value().add_layer(id("Player")), physics_error::DUPLICATE_LAYER);
+
+        core::json::writer writer = {};
+        CONJURE_REQUIRE_OK(table.value().to_json(writer));
+        auto saved = core::json::document::parse(writer.finish());
+        CONJURE_REQUIRE_OK(saved);
+        CHECK(saved.value().root()["retired"][0].as_u64() == 1);
+        saved.value().set("retired", core::json::document::array());
+        const auto restored = physics_layer_table::from_json(saved.value().root());
+        CONJURE_REQUIRE_OK(restored);
+        CHECK(restored.value().find(id("Player")) == 1);
+        CHECK_FALSE(restored.value().collides(2, 1));
+        CHECK_FALSE(restored.value().collides(1, 2));
+        CHECK(restored.value().collides(2, 0));
+    }
+
+    TEST_CASE("physics_layer_table - the first layer and unknown or repeated slots cannot be retired") {
+        for (const auto list : {"[0]", "[2]", "[-1]", "[1,1]", "[1.5]", "[true]", "1"}) {
+            CAPTURE(list);
+            const auto file = core::json::document::parse(
+              std::string(R"({"names":["a","b"],"retired":)") + list + "}"
+            );
+            CONJURE_REQUIRE_OK(file);
+            CONJURE_CHECK_ERROR(
+              physics_layer_table::from_json(file.value().root()),
+              physics_error::LAYER_CONFIG_INVALID
+            );
+        }
+    }
+
     TEST_CASE("physics_layer_table - to_json round trips canonically") {
         const core::result<core::json::document> parsed = core::json::document::parse(SAMPLE);
         CONJURE_REQUIRE_OK(parsed);

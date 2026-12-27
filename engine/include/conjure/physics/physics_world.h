@@ -140,6 +140,12 @@ namespace conjure::physics {
 
             [[nodiscard]] bool is_attached() const noexcept;
 
+            /// <summary>
+            /// Between sessions on the owner thread, rebuild an attached world's filters and bodies before
+            /// gameplay starts. Drops queued commands and old contacts. An unchanged table does nothing.
+            /// </summary>
+            [[nodiscard]] core::result<void> replace_layers(const physics_layer_table &layers, f32 fixedDeltaTime);
+
             /*---------------------------------------------------------------*/
             // Step pipeline. The systems of register_systems call exactly these; tests call them directly.
 
