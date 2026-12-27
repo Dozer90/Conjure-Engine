@@ -496,6 +496,75 @@ TEST_SUITE("engine/project_scripts") {
         CHECK(read_text(file).find(">other/managed</ConjureManagedDir>") != std::string::npos);
     }
 
+    TEST_CASE("write_script_build_props - a moved project finds the new SDK and still allows a build override") {
+        const testing::temp_directory directory = {};
+        const std::filesystem::path first = directory.path() / "first";
+        const std::filesystem::path moved = directory.path() / u8"Jeu de L\u00E9a";
+        CONJURE_REQUIRE_OK(write_script_build_props(first, "old/managed"));
+        std::filesystem::rename(first, moved);
+        const std::filesystem::path managed = u8"J\u00F6rg's R&D 50%;$(x)@home/managed";
+        CONJURE_REQUIRE_OK(write_script_build_props(moved, managed));
+
+        const std::filesystem::path file = script_artifacts_folder(moved) / "Conjure.props";
+        const std::string text = read_text(file);
+        CHECK(text.find("Condition=\"'$(ConjureManagedDir)' == ''\"") != std::string::npos);
+        CHECK(text.find(">J\xC3\xB6rg's R&amp;D 50%25%3B%24(x)%40home/managed</ConjureManagedDir>") !=
+              std::string::npos);
+        CHECK(text.find("old/managed") == std::string::npos);
+        std::filesystem::remove(file);
+        CONJURE_REQUIRE_OK(write_script_build_props(moved, managed));
+        CHECK(read_text(file) == text);
+    }
+
+    TEST_CASE("write_script_build_props - leaves an unfamiliar file and additions to a generated file intact") {
+        const testing::temp_directory directory = {};
+        const std::filesystem::path file = script_artifacts_folder(directory.path()) / "Conjure.props";
+        CONJURE_REQUIRE_OK(write_script_build_props(directory.path(), "old/managed"));
+        std::string previous = read_text(file);
+        SUBCASE("an unrelated file") {
+            previous = "<Project/>";
+        }
+        SUBCASE("another property under the same generated comment") {
+            const usize end = previous.find("</ConjureManagedDir>");
+            REQUIRE(end != std::string::npos);
+            previous.insert(end, "</ConjureManagedDir><Mine>1</Mine><ConjureManagedDir>");
+        }
+        SUBCASE("a hard link to the original file") {
+            std::error_code error = {};
+            std::filesystem::create_hard_link(file, directory.path() / "mine.props", error);
+            REQUIRE_MESSAGE(!error, "cannot link the props file: " << error.message());
+        }
+        write_file(file, previous);
+        const auto changed = write_script_build_props(directory.path(), "new/managed");
+        CONJURE_CHECK_ERROR(changed, core::error_code::IO_FAILURE);
+        CHECK(read_text(file) == previous);
+    }
+
+    TEST_CASE("write_script_build_props - refuses a linked folder or destination") {
+        const testing::temp_directory directory = {};
+        const std::filesystem::path shared = directory.path() / "shared";
+        const std::filesystem::path root = directory.path() / "game";
+        std::filesystem::create_directories(shared);
+        std::filesystem::path link = {};
+        SUBCASE("the state folder") {
+            link = root / ".conjure";
+        }
+        SUBCASE("the scripts folder") {
+            link = script_artifacts_folder(root);
+        }
+        SUBCASE("the props file itself") {
+            link = script_artifacts_folder(root) / "Conjure.props";
+        }
+        std::filesystem::create_directories(link.parent_path());
+        const std::string failure = testing::link_folder(shared, link);
+        REQUIRE_MESSAGE(failure.empty(), "cannot link a folder: " << failure);
+        CONJURE_CHECK_ERROR(write_script_build_props(root, "engine/managed"), core::error_code::IO_FAILURE);
+        CHECK(std::filesystem::is_empty(shared));
+        const auto kind = core::vfs::native_kind_of(link);
+        CONJURE_REQUIRE_OK(kind);
+        CHECK(kind.value() == core::vfs::native_entry_kind::LINK);
+    }
+
     TEST_CASE("find_scripts - every script a build takes, sorted, without MSBuild's output at any depth") {
         const testing::temp_directory directory = {};
         const std::filesystem::path folder = directory.path() / "scripts";

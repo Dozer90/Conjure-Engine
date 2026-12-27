@@ -11,6 +11,7 @@
 #include "conjure/core/json/value.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/core/vfs/path_utils.h"
 
 #include <algorithm>
@@ -20,6 +21,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -273,6 +275,75 @@ namespace {
         return core::vfs::write_native_file_atomic(file, bytes);
     }
 
+    constexpr std::string_view PROPS_START =
+      "<Project>\n"
+      "  <!-- Written by the Conjure editor. Game.csproj reads it, so an IDE finds Conjure's DLLs. -->\n"
+      "  <PropertyGroup Condition=\"'$(ConjureManagedDir)' == ''\">\n"
+      "    <ConjureManagedDir>";
+    constexpr std::string_view PROPS_END = "</ConjureManagedDir>\n  </PropertyGroup>\n</Project>\n";
+
+    /// <summary>
+    /// Opening a project may replace our own old SDK path. Never follow a link below the project or overwrite
+    /// someone's MSBuild additions, even when they left our generated comment in place.
+    /// </summary>
+    [[nodiscard]] core::result<bool> script_props_need_write(
+      const std::filesystem::path &file,
+      std::string_view wanted
+    ) {
+        using kind = core::vfs::native_entry_kind;
+        const std::filesystem::path scripts = file.parent_path();
+        for (const auto &path : {scripts.parent_path(), scripts, file}) {
+            const auto entry = core::vfs::native_kind_of(path);
+            if (!entry.has_value()) {
+                if (entry.get_error().generic_code() == core::error_code::NOT_FOUND) {
+                    return true;
+                }
+                return entry.get_error();
+            }
+            if (entry.value() != (path == file ? kind::REGULAR_FILE : kind::DIRECTORY)) {
+                return core::error(
+                  core::error_code::IO_FAILURE,
+                  std::format("cannot write Conjure.props through '{}'", generic_utf8(path))
+                );
+            }
+        }
+
+        // A foreign file could be very large. Even a 32K path expanded into XML entities fits this limit.
+        constexpr u64 MAX_PROPS_BYTES = 256 * 1024;
+        core::vfs::native_file_system folder(scripts, true);
+        CONJURE_TRY_ASSIGN(const auto input, folder.open_read(BUILD_PROPS_FILE_NAME));
+        const auto preserve = [&file]() {
+            return core::error(
+              core::error_code::IO_FAILURE,
+              std::format("left '{}' alone because it changed or has another name", generic_utf8(file))
+            );
+        };
+        if (input->size() > MAX_PROPS_BYTES) {
+            return preserve();
+        }
+        std::string previous(static_cast<usize>(input->size()), '\0');
+        CONJURE_TRY_ASSIGN(const usize read, input->read_at(0, std::as_writable_bytes(std::span(previous))));
+        if (read != previous.size()) {
+            return preserve();
+        }
+        if (previous == wanted) {
+            return false;
+        }
+        std::string_view value(previous);
+        if (!value.starts_with(PROPS_START) || !value.ends_with(PROPS_END)) {
+            return preserve();
+        }
+        value.remove_prefix(PROPS_START.size());
+        value.remove_suffix(PROPS_END.size());
+        // msbuild_text escapes both markup and property expressions in the single path.
+        std::error_code error = {};
+        if (value.empty() || value.find_first_of("<>\"\r\n$@") != std::string_view::npos ||
+            std::filesystem::hard_link_count(core::native_path(file), error) != 1 || error) {
+            return preserve();
+        }
+        return true;
+    }
+
     /// <summary>
     /// 'file' lies in 'folder' or below it, by its spelling.
     /// </summary>
@@ -524,19 +595,14 @@ core::result<void> conjure::engine::write_script_build_props(
   const std::filesystem::path &projectRoot,
   const std::filesystem::path &managedDirectory
 ) {
-    const std::string text = std::format(
-      "<Project>\n"
-      "  <!-- Written by the Conjure editor. Game.csproj reads it, so an IDE finds Conjure's DLLs. -->\n"
-      "  <PropertyGroup Condition=\"'$(ConjureManagedDir)' == ''\">\n"
-      "    <ConjureManagedDir>{}</ConjureManagedDir>\n"
-      "  </PropertyGroup>\n"
-      "</Project>\n",
-      msbuild_text(generic_utf8(managedDirectory))
-    );
-    return write_if_changed(
-      script_artifacts_folder(projectRoot) / std::filesystem::path(BUILD_PROPS_FILE_NAME),
-      text
-    );
+    const std::filesystem::path file = script_artifacts_folder(projectRoot) / BUILD_PROPS_FILE_NAME;
+    const std::string path = msbuild_text(generic_utf8(managedDirectory));
+    const std::string text = std::format("{}{}{}", PROPS_START, path, PROPS_END);
+    CONJURE_TRY_ASSIGN(const bool changed, script_props_need_write(file, text));
+    if (!changed) {
+        return {};
+    }
+    return core::vfs::write_native_file_atomic(file, std::as_bytes(std::span(text)));
 }
 
 std::vector<project_script> conjure::engine::find_project_scripts(
