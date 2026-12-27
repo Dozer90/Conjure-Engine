@@ -1,6 +1,7 @@
 #include "conjure/editor/ui/panels/project_settings_panel.h"
 
 #include "editor/core/property_help.h"
+#include "editor/ui/asset_picker.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_tile.h"
@@ -940,16 +941,26 @@ namespace conjure::editor::ui {
               : std::format("{}{}\nRight-click to move or remove this entry.", prefix, path);
             const kit::property_row row(section, pointer, {.label = label, .hint = rowHint});
             ++mFieldsDrawn;
-            if (kit::asset_slot(VALUE_KEY, path, props, row.line(0)).committed) {
-                const bool dropped = dragged.has_value() && dropPath.has_value() && path == *dragged;
-                if (dropped && std::any_of(stored.begin(), stored.end(), [&](const core::json::value &item) {
-                    return item.as_string() == *dropPath;
+            const auto changeMade = asset_fields(context).draw(
+              VALUE_KEY, path, props, row.line(0), {.path = true, .revision = mIncludeGeneration}
+            );
+            if (changeMade == asset_picker::change::CLEARED && !append) {
+                change = action::REMOVE;
+                position = index;
+            } else if (changeMade != asset_picker::change::NONE) {
+                const bool dropped = dragged && dropPath && path == *dragged;
+                if (dropped) {
+                    path = *dropPath;
+                }
+                const bool picked = dropped || changeMade == asset_picker::change::PICKED;
+                if (picked && std::any_of(stored.begin(), stored.end(), [&](const core::json::value &item) {
+                    return item.as_string() == path;
                 })) {
-                    CONJURE_LOG_WARN(LOG_EDITOR, "'{}' is already in Always include.", *dropPath);
+                    CONJURE_LOG_WARN(LOG_EDITOR, "'{}' is already in Always include.", path);
                 } else {
                     change = action::SET;
                     position = index;
-                    replacement = dropped ? *dropPath : path;
+                    replacement = std::move(path);
                 }
             }
             if (append) {
@@ -1108,7 +1119,31 @@ namespace conjure::editor::ui {
         if (current.is_string()) {
             // A text field writes its value only when its edit is committed.
             std::string text(current.as_string());
-            if (kit::text_field(VALUE_KEY, text, {}, slot).committed) {
+            std::string_view type = {};
+            std::string_view refusal = {};
+            if (section.empty() && key == "startup_scene") {
+                type = "conjure.scene.scene";
+                refusal = "Choose a scene.";
+            } else if (section == "ui" && key == "registry") {
+                type = "conjure.ui.registry";
+                refusal = "Choose a UI registry.";
+            } else if (section == "ui" && key == "default_font") {
+                type = "conjure.text.font";
+                refusal = "Choose a font document.";
+            }
+            bool committed = false;
+            if (!type.empty()) {
+                const kit::asset_slot_props props = {
+                  .icon = look_of_asset(type).icon, .placeholder = "None", .refusal = refusal,
+                };
+                const auto edit = asset_fields(context).draw(
+                  VALUE_KEY, text, props, slot, {.type = type, .path = true}
+                );
+                committed = edit != asset_picker::change::NONE;
+            } else {
+                committed = kit::text_field(VALUE_KEY, text, {}, slot).committed;
+            }
+            if (committed) {
                 (void) apply_setting(context, section, key, core::json::init_value(text).to_document());
             }
             return;

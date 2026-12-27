@@ -2087,6 +2087,90 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(editor.context().undo().size() == before + steps);
     }
 
+    TEST_CASE("project_settings_panel - #487 scene choices use paths and file conflicts refuse Clear") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        (void) editor.ok("scene.save");
+        CONJURE_REQUIRE_OK(editor.context().asset_database()->scan());
+        REQUIRE(panel.apply_setting(
+          editor.context(), "", "startup_scene", core::json::init_value("").to_document()
+        ));
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const auto click = [&](std::string_view pointer, std::string_view button) {
+            const auto &row = record().items()[row_index(pointer)];
+            const auto items = record().items();
+            const auto found = std::ranges::find_if(items, [&](const kit::record_item &item) {
+                return record().key_of(item) == button && row.bounds.contains(item.bounds.centre());
+            });
+            REQUIRE(found != items.end());
+            ImGui::ActivateItemByID(found->id);
+            frames(editor, panel, scope, 2);
+        };
+        const auto before = editor.context().undo().size();
+        const auto file = editor.project_directory() / "project.json";
+        const auto original = editor_test::read_text_file(file);
+        click("/startup_scene", "slot_list");
+        const auto items = record().items();
+        const auto scene = std::ranges::find_if(items, [&](const kit::record_item &item) {
+            return item.kind == kit::widget_kind::LIST_ROW &&
+              record().text_of(item).find("test") != std::string_view::npos;
+        });
+        REQUIRE(scene != items.end());
+        ImGui::ActivateItemByID(scene->id);
+        frames(editor, panel, scope, 2);
+        const auto selected = editor_test::read_text_file(file);
+        CHECK(engine::detail::startup_scene_asset_path(description(editor).startupScene) == editor_test::TEST_SCENE);
+        REQUIRE(editor.context().undo().size() == before + 1);
+        SUBCASE("clear and restore") {
+            click("/startup_scene", "slot_clear");
+            CHECK(description(editor).startupScene.empty());
+            CHECK(editor.context().undo().size() == before + 2);
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(file) == selected);
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(file) == original);
+            (void) editor.ok("history.redo");
+            CHECK(editor_test::read_text_file(file) == selected);
+        }
+        SUBCASE("outside edit") {
+            const auto outsideScene = R"("startup_scene":"other.scene.json")";
+            editor_test::write_project(editor.project_directory(), "editor_test", outsideScene);
+            const auto outside = editor_test::read_text_file(file);
+            click("/startup_scene", "slot_clear");
+            CHECK(editor_test::read_text_file(file) == outside);
+            CHECK(editor.context().undo().size() == before + 1);
+            CHECK_FALSE(panel.last_error().empty());
+        }
+    }
+
+    TEST_CASE("project_settings_panel - #487 X removes only the chosen broken include and Undo keeps duplicates") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("assets":{"always_include":["assets://a.bytes","assets://a.bytes"]})";
+        editor_test::headless_editor editor(options);
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const auto before = editor.context().undo().size();
+        const auto items = record().items();
+        const auto clear = [&](std::string_view pointer) {
+            const auto row = items[row_index(pointer)].bounds;
+            return std::ranges::find_if(items, [&](const kit::record_item &item) {
+                return record().key_of(item) == "slot_clear" && row.contains(item.bounds.centre());
+            });
+        };
+        CHECK(clear("/assets/always_include") == items.end());
+        const auto second = clear("/assets/always_include/1");
+        REQUIRE(second != items.end());
+        ImGui::ActivateItemByID(second->id);
+        frames(editor, panel, scope, 2);
+        CHECK(description(editor).alwaysInclude == std::vector<std::string>{"assets://a.bytes"});
+        CHECK(editor.context().undo().size() == before + 1);
+        (void) editor.ok("history.undo");
+        CHECK(description(editor).alwaysInclude == std::vector<std::string>{"assets://a.bytes", "assets://a.bytes"});
+    }
     TEST_CASE("regression - #324 include rows preserve missing entries and duplicates through edits and Undo") {
         editor_test::headless_editor_options options = {};
         options.extraProjectJson = R"("assets":{"always_include":["assets://a.bytes","assets://a.bytes"]})";
@@ -2098,7 +2182,21 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         const auto original = editor_test::read_text_file(file);
         const auto before = editor.context().undo().size();
         frames(editor, panel, scope, 2);
-        CHECK(record().count(kit::widget_kind::ASSET_SLOT) == 3);
+        const auto include_slots = [] {
+            usize slots = 0;
+            bool include = false;
+            for (const auto &item : record().items()) {
+                if (item.kind == kit::widget_kind::PROPERTY_ROW) {
+                    include = record().key_of(item).starts_with("/assets/always_include");
+                }
+                if (include && item.kind == kit::widget_kind::ASSET_SLOT) {
+                    ++slots;
+                }
+            }
+            return slots;
+        };
+        CHECK(record().count(kit::widget_kind::ASSET_SLOT) == 6);
+        CHECK(include_slots() == 3);
         const auto *missing = field_in("/assets/always_include/0");
         REQUIRE(missing != nullptr);
         CHECK(missing->text == kit::colour_token::WARNING);
@@ -2157,7 +2255,8 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         menu("/assets/always_include/0", "Remove");
         menu("/assets/always_include/0", "Remove");
         CHECK(listed().empty());
-        CHECK(record().count(kit::widget_kind::ASSET_SLOT) == 1);
+        CHECK(record().count(kit::widget_kind::ASSET_SLOT) == 4);
+        CHECK(include_slots() == 1);
     }
 
     TEST_CASE("regression - #324 a drop adds a code-only export root once and a row drop replaces it") {
