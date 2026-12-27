@@ -1,5 +1,7 @@
 #pragma once
 
+#include "conjure/editor/editor_context.h"
+
 #include "conjure/core/types.h"
 
 #include <filesystem>
@@ -15,11 +17,12 @@
 // removed outside the editor shows by itself, and at once after a command that made or removed one or after another
 // project was opened, whose list begins empty.
 
-namespace conjure::editor {
-    class editor_context;
-}
-
 namespace conjure::editor::ui {
+
+    /// <summary>
+    /// Remaps a moved root or any descendant. Returns whether the path changed.
+    /// </summary>
+    bool follow_folder_move(std::string &path, const editor_context::asset_folder_moves &moves);
 
     /// <summary>
     /// The folders under assets:// on the disk. Main thread only; the job it runs holds what it needs, so the list may
@@ -83,5 +86,10 @@ namespace conjure::editor::ui {
             /// Forget the removed tree and discard any pass begun before its removal.
             /// </summary>
             void removed(std::string_view path, u64 revision);
+
+            /// <summary>
+            /// Follow moved folders immediately, discarding any pass started under the old names.
+            /// </summary>
+            void moved(const editor_context::asset_folder_moves &moves, u64 revision);
     };
 }

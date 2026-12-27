@@ -8,6 +8,7 @@
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/vfs/native_file_system.h"
+#include "conjure/core/vfs/path_utils.h"
 #include "conjure/engine/project.h"
 
 #include <algorithm>
@@ -111,6 +112,28 @@ namespace conjure::editor::ui {
         std::erase_if(mFolders, inside);
         std::erase_if(mLinks, inside);
         std::erase_if(mWithFiles, inside);
+        mPass = std::make_shared<pass>();
+        mPassRevision = revision;
+    }
+
+    bool follow_folder_move(std::string &path, const editor_context::asset_folder_moves &moves) {
+        for (std::string_view root = path; !root.empty(); root = core::vfs::path_utils::parent(root)) {
+            const auto found = moves.find(root);
+            if (found != moves.end()) {
+                path.replace(0, root.size(), found->second);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void asset_folder_list::moved(const editor_context::asset_folder_moves &moves, u64 revision) {
+        for (auto *paths : {&mFolders, &mLinks, &mWithFiles}) {
+            for (auto &path : *paths) {
+                follow_folder_move(path, moves);
+            }
+            std::ranges::sort(*paths);
+        }
         mPass = std::make_shared<pass>();
         mPassRevision = revision;
     }

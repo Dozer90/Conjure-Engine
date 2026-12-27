@@ -357,12 +357,6 @@ namespace conjure::editor::moving {
                         return outside(from);
                     }
                 }
-                if (!folder && !row["meta"].as_string().empty()) {
-                    CONJURE_TRY_ASSIGN(const auto id, identity(root.assets / native(from + ".meta"), false));
-                    if (id != row["meta"].as_string()) {
-                        return outside(from + ".meta");
-                    }
-                }
                 roots.push_back({.from = from, .to = to, .folder = folder});
             }
             if (roots.empty()) {
@@ -550,6 +544,15 @@ namespace conjure::editor::moving {
             }
         }
         context.note_asset_folders_changed();
+        editor_context::asset_folder_moves folders = {};
+        for (const auto &row : roots) {
+            if (row.folder) {
+                folders.emplace(row.from, row.to);
+            }
+        }
+        if (!folders.empty()) {
+            context.on_asset_folders_moved().emit(folders);
+        }
         return outcome;
     }
 

@@ -5702,8 +5702,7 @@ namespace conjure::editor::support {
             "Move files or folders under assets:// together with their identities and update supported paths. "
             "Use dryRun to check script references. Send expected from that preview to accept its warnings.",
             R"({"type":"object","properties":{"moves":{"type":"array","items":{"type":"object","properties":{)"
-            R"("from":{"type":"string"},"to":{"type":"string"},"identity":{"type":"string"},)"
-            R"("meta":{"type":"string"}},)"
+            R"("from":{"type":"string"},"to":{"type":"string"},"identity":{"type":"string"}},)"
             R"("required":["from","to"]}},"dryRun":{"type":"boolean"},"expected":{"type":"string"}},)"
             R"("required":["moves"]})",
             ANY_OBJECT_SCHEMA.data(),

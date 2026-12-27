@@ -481,7 +481,7 @@ namespace conjure::editor::kit {
     }
 
     void grid_view::read_keys() {
-        if (mDisabled || !detail::has_focus(*mFrame)) {
+        if (!has_keyboard()) {
             return;
         }
         // Every key is claimed each frame the view has the keyboard, pressed or not, so the routes stay its own.

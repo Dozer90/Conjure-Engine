@@ -23,6 +23,7 @@
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
 #include "conjure/core/api.h"
+#include "conjure/core/event.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
@@ -38,6 +39,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -228,6 +230,11 @@ namespace conjure::editor {
             using pending_import_query = std::function<std::string(editor_context &)>;
 
             /// <summary>
+            /// The old and new paths of moved folder roots, relative to assets://.
+            /// </summary>
+            using asset_folder_moves = std::map<std::string, std::string, std::less<>>;
+
+            /// <summary>
             /// The viewport projection mode view.set_mode switches.
             /// </summary>
             enum class view_mode : u8 {
@@ -354,6 +361,7 @@ namespace conjure::editor {
             u64 mSceneGeneration = 0;                       // see scene_generation()
             u64 mSceneEdits = 0;                            // see scene_edits()
             u64 mAssetFolderRevision = 0;                   // see asset_folder_revision()
+            core::event<const asset_folder_moves &> mAssetFoldersMoved = {};
             u64 mLastLogSeq = 0;
             usize mRequestsPerFrame = protocol_server::DEFAULT_REQUESTS_PER_FRAME;
             bool mSceneOpen = false;
@@ -955,6 +963,13 @@ namespace conjure::editor {
             /// </summary>
             void note_asset_folders_changed() noexcept {
                 ++mAssetFolderRevision;
+            }
+
+            /// <summary>
+            /// After a successful move, Undo, or Redo, before the Assets panel next lists folders.
+            /// </summary>
+            [[nodiscard]] core::event<const asset_folder_moves &> &on_asset_folders_moved() noexcept {
+                return mAssetFoldersMoved;
             }
 
             /// <summary>
