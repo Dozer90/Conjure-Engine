@@ -603,7 +603,7 @@ namespace conjure::editor::ui {
         if (!shell.begin_content()) {
             return;
         }
-        const bool awaitingList = mRows.empty() && mFilter.empty() && !mDiskFolders->listed();
+        const bool awaitingList = mRows.empty() && mFilter.empty() && mDiskFolders->awaiting_first_pass();
         const bool otherFiles = mRows.empty() && mFilter.empty() && mDiskFolders->has_files(mFolder, mFilesSince);
         if (mRows.empty() && mFilter.empty() && mFolders.size() == 1 && !otherFiles && !awaitingList) {
             const kit::empty_state_props props = {.text = "No assets yet: import a file to add one"};
@@ -763,13 +763,11 @@ namespace conjure::editor::ui {
         const std::span<const assets::asset_mount> mounts = database.mounts();
         const std::vector<assets::asset_record> records = database.records();
         std::vector<listed_asset> listed = {};
+        std::vector<std::string_view> pendingFolders = {};
         std::unordered_set<std::string_view> there = {};        // the paths of the assets whose files are there
         for (usize index = 0; index < records.size(); ++index) {
             const assets::asset_record &record = records[index];
-            const bool unknown = record.importerId.empty() &&
-              (record.status == assets::asset_record_status::NO_IMPORTER ||
-               record.status == assets::asset_record_status::MISSING_SOURCE);
-            if (record.is_sub_asset() || unknown) {
+            if (record.is_sub_asset()) {
                 continue;
             }
             // Only the project's own assets are listed: the engine's content (its read-only mount) is not the game
@@ -778,6 +776,17 @@ namespace conjure::editor::ui {
                 continue;
             }
             const bool missing = record.status == assets::asset_record_status::MISSING_SOURCE;
+            if (record.importerId.empty() && (missing || record.status == assets::asset_record_status::NO_IMPORTER)) {
+                // The database has already walked this root, even if it is a link. Show the folder while the
+                // first listing is on its way, without making the unknown file itself an asset or a missing row.
+                if (!missing && mDiskFolders->awaiting_first_pass()) {
+                    const std::string_view folder = parent_folder(record.relativePath);
+                    if (!folder.empty() && !folder.starts_with('.') && folder.find("/.") == std::string_view::npos) {
+                        pendingFolders.push_back(folder);
+                    }
+                }
+                continue;
+            }
             // The scripts of the game are the files that are there, and no reference names one by its record: a script
             // renamed outside the editor has its new row alone.
             if (missing && is_script_asset(record)) {
@@ -793,7 +802,7 @@ namespace conjure::editor::ui {
         std::erase_if(listed, [&there](const listed_asset &asset) {
             return asset.missing && there.contains(asset.path);
         });
-        collect_folders(listed);
+        collect_folders(listed, pendingFolders);
         mBuiltFolder = mFolder;
         // The rows, in the vector of the last build (its strings' memory reused where it suffices). The open folder's
         // own folders first; a filter lists assets alone, at every depth.
@@ -902,14 +911,25 @@ namespace conjure::editor::ui {
         return !mSelectedPath.empty() && row.key == mSelectedKey;
     }
 
-    void asset_browser_panel::collect_folders(std::span<const listed_asset> listed) {
+    void asset_browser_panel::collect_folders(
+      std::span<const listed_asset> listed,
+      std::span<const std::string_view> pending
+    ) {
         // Each folder, and whether an asset lies in it or below it. One whose file is gone lies nowhere: its folder is
         // listed for its row, as an empty one.
         std::map<std::string, bool, folder_order> paths = {};
-        for (const std::string &path : mDiskFolders->folders()) {
-            for (std::string_view folder = path; !folder.empty(); folder = parent_folder(folder)) {
-                paths.try_emplace(std::string(folder), false);
+        const auto include = [&paths](std::string_view folder) {
+            for (; !folder.empty(); folder = parent_folder(folder)) {
+                if (!paths.try_emplace(std::string(folder), false).second) {
+                    break;
+                }
             }
+        };
+        for (const std::string &path : mDiskFolders->folders()) {
+            include(path);
+        }
+        for (const std::string_view path : pending) {
+            include(path);
         }
         std::set<std::string, std::less<>> withMissing = {};
         mLinkedFiles.clear();

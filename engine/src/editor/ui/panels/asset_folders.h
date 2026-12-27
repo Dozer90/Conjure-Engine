@@ -61,8 +61,9 @@ namespace conjure::editor::ui {
             /// <summary>The last listing, excluding results from before the last asset in this folder went.</summary>
             [[nodiscard]] bool has_files(std::string_view path, u64 sinceRevision) const;
 
-            [[nodiscard]] bool listed() const noexcept {
-                return mListed;
+            /// <summary>No wait when there is no project to list.</summary>
+            [[nodiscard]] bool awaiting_first_pass() const noexcept {
+                return mStarted && !mListed;
             }
 
             /// <summary>

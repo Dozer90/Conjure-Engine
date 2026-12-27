@@ -493,7 +493,7 @@ namespace conjure::editor::ui {
             /// <summary>
             /// Builds mFolders from the folders the listed paths (relative to assets://) lie in and those on the disk.
             /// </summary>
-            void collect_folders(std::span<const listed_asset> listed);
+            void collect_folders(std::span<const listed_asset> listed, std::span<const std::string_view> pending);
 
             /// <summary>
             /// True when mFolders holds the disk's folders as they are now: each of them, and no empty one that went.

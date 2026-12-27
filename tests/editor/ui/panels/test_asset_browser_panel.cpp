@@ -1355,6 +1355,27 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         }
     }
 
+    TEST_CASE("asset_browser_panel - #495 a scanned folder shows even before the listing finds its unknown file") {
+        editor_test::headless_editor editor = {};
+        const auto note = editor.project_directory() / "assets" / "Notes" / "private";
+        REQUIRE(write_bytes(note, {std::byte{1}}));
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        CONJURE_REQUIRE_OK(database.add_file("assets://Notes/private"));
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        {
+            const held_workers held(editor);
+            for (int frame = 0; frame < 3; ++frame) {
+                draw_frame(scope, panel, editor);
+            }
+            CHECK(listed_row("Notes").has_value());
+            std::filesystem::rename(note.parent_path(), editor.project_directory() / "assets" / "Moved");
+        }
+        REQUIRE(tree_comes_to(editor, panel, scope, {"assets", "Moved", "prefabs", "scenes"}));
+        CHECK_FALSE(listed_row("Notes").has_value());
+    }
+
     TEST_CASE("asset_browser_panel - #495 an unrelated import keeps the last listing until the next one lands") {
         editor_test::headless_editor editor = {};
         const auto assetsPath = editor.project_directory() / "assets";

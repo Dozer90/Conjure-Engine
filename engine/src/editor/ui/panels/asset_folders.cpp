@@ -143,7 +143,7 @@ namespace conjure::editor::ui {
         {
             const std::scoped_lock lock(mPass->mutex);
             if (mPass->found.has_value()) {
-                changed = changed || *mPass->found != mFolders || mLinks != mPass->links;
+                changed = changed || !mListed || *mPass->found != mFolders || mLinks != mPass->links;
                 mFolders = std::move(*mPass->found);
                 mLinks = std::move(mPass->links);
                 mWithFiles = std::move(mPass->withFiles);
