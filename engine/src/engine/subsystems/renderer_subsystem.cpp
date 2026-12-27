@@ -16,6 +16,7 @@
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
     #include "conjure/physics/collision_mesh_asset.h"
+    #include "conjure/physics/physics_error.h"
 #endif
 
 #include "conjure/core/containers/flat_hash_map.h"
@@ -48,7 +49,9 @@
 #include "conjure/text/glyph_pool.h"
 
 #include <algorithm>
+#include <array>
 #include <format>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -64,21 +67,36 @@ namespace {
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
     // A hull uses every position, including any vertices left behind by discarded triangles.
     // Only carry vertices used by sound triangles into the shared triangle and hull payload.
-    [[nodiscard]] core::result<assets::imported_asset> cook_model_collision(renderer::cpu_geometry_view geometry) {
+    [[nodiscard]] core::result<assets::imported_asset> cook_model_collision(
+      renderer::cpu_geometry_view geometry,
+      u32 &retained
+    ) {
         using physics::collision_mesh_asset;
         CONJURE_TRY_ASSIGN(const auto mesh, collision_mesh_asset::from_geometry(geometry.positions, geometry.indices));
         std::vector<u32> remap(mesh.positions().size(), renderer::INVALID_INDEX);
+        std::map<std::array<f32, 3>, u32> welded = {};
         std::vector<math::vec3> points = {};
         std::vector<u32> triangles = {};
         triangles.reserve(mesh.indices().size());
         for (const u32 index : mesh.indices()) {
             if (remap[index] == renderer::INVALID_INDEX) {
-                remap[index] = static_cast<u32>(points.size());
-                points.push_back(mesh.positions()[index]);
+                // Render seams split vertices for UVs and normals. Physics needs the shared edge indices.
+                const auto &point = mesh.positions()[index];
+                const auto [it, added] = welded.try_emplace(
+                  std::array{point.x, point.y, point.z}, static_cast<u32>(points.size())
+                );
+                remap[index] = it->second;
+                if (added) {
+                    points.push_back(point);
+                }
             }
             triangles.push_back(remap[index]);
         }
         CONJURE_TRY_ASSIGN(const auto compact, collision_mesh_asset::from_geometry(points, triangles));
+        retained = compact.retained_triangle_count();
+        if (retained == 0) {
+            return core::make_error(physics::physics_error::GEOMETRY_INVALID, "no usable collision triangles remain");
+        }
         return assets::imported_asset{
             .type = assets::asset_type_traits<collision_mesh_asset>::id(),
             .payload = compact.to_payload()

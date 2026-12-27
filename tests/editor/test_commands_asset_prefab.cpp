@@ -54,6 +54,7 @@
 #include "conjure/engine/engine_context.h"
 #include "conjure/physics/collision_mesh_asset.h"
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #include "conjure/physics/components.h"
     #include "conjure/physics/physics_world.h"
 #endif
 #include "conjure/renderer/mesh_asset.h"
@@ -11844,6 +11845,117 @@ TEST_SUITE("editor/commands_asset_prefab") {
             CHECK_FALSE(probe(2.0f).has_value());
             CHECK(simulation.body_count() == 1);
         }
+    }
+
+    TEST_CASE("prefab.instantiate - a box slides straight across split tiles on an Exact floor") {
+        using testing::gltf_builder::gltf_test_builder;
+        gltf_test_builder builder = {};
+        testing::gltf_builder::mesh_input floorTiles = {};
+        for (const f32 left : {-4.0f, 0.0f}) {
+            const auto base = static_cast<u32>(floorTiles.positions.size());
+            floorTiles.positions.insert(floorTiles.positions.end(), {
+              {left, 0.0f, -2.0f}, {left, 0.0f, 2.0f}, {left + 4.0f, 0.0f, 2.0f}, {left + 4.0f, 0.0f, -2.0f}
+            });
+            floorTiles.indices.insert(floorTiles.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+        }
+        builder.add_node({.mesh = builder.add_mesh(floorTiles)});
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        write_file(editor.project_directory() / "tiles.gltf", builder.build_embedded());
+        (void) editor.ok("asset.import", core::json::object({
+          {"source", "tiles.gltf"}, {"options", core::json::object({{"collision", "exact"}})}
+        }));
+        auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        const auto shape = database.find_by_path("assets://tiles.gltf#collision/0");
+        REQUIRE(shape.has_value());
+        const auto blob = CONJURE_REQUIRE_NOT_NULL(database.cache()).read(*shape);
+        CONJURE_REQUIRE_OK(blob);
+        const auto cooked = physics::collision_mesh_asset::from_payload(blob->payload);
+        CONJURE_REQUIRE_OK(cooked);
+        CHECK(cooked->vertex_count() == 6);
+        CHECK(cooked->triangle_count() == 4);
+        (void) editor.ok("prefab.instantiate", core::json::object({{"prefab", "tiles.prefab.json"}}));
+        const auto box = editor.scene().find_guid(core::uuid::parse(editor.create_entity("Crate")).value());
+        auto &world = context.world();
+        CONJURE_REQUIRE_NOT_NULL(world.get<scene::local_transform>(box)).position = {-2.0f, 0.5f, 0.125f};
+        CONJURE_REQUIRE_OK(world.add<physics::box_collider>(box));
+        CONJURE_REQUIRE_OK(world.add<physics::rigid_body>(box, {.linearDamping = 0.0f}));
+        CONJURE_REQUIRE_OK(world.add<physics::physics_material>(box, {.friction = 0.0f}));
+        editor.pump(1);
+        CONJURE_REQUIRE_NOT_NULL(context.assets()).flush();
+        editor.pump(1);
+        auto &simulation = CONJURE_REQUIRE_NOT_NULL(context.physics());
+        constexpr f32 DT = 1.0f / 60.0f;
+        const auto step = [&] {
+            simulation.push_transforms(DT);
+            simulation.step(DT);
+            simulation.pull_transforms();
+            simulation.collect_contact_events();
+        };
+        for (usize frame = 0; frame < 45; ++frame) {
+            step();
+        }
+        const auto position = [&] {
+            return CONJURE_REQUIRE_NOT_NULL(world.get<const scene::local_transform>(box)).position;
+        };
+        const auto settled = position();
+        REQUIRE(std::abs(settled.y - 0.5f) < 0.02f);
+        CONJURE_REQUIRE_OK(simulation.set_linear_velocity(box, math::vec3(2.0f, 0.0f, 0.0f)));
+        for (usize frame = 0; frame < 120; ++frame) {
+            step();
+            const auto current = position();
+            CAPTURE(frame);
+            CHECK(std::abs(current.y - settled.y) < 0.01f);
+            CHECK(std::abs(current.z - settled.z) < 0.01f);
+            CHECK(std::abs(current.x - (settled.x + static_cast<f32>(frame + 1) * 2.0f * DT)) < 0.01f);
+        }
+    }
+
+    TEST_CASE("prefab.instantiate - small local triangles retain their world size and report remaining losses") {
+        using testing::gltf_builder::gltf_test_builder;
+        testing::gltf_builder::mesh_input tile = {};
+        tile.name = "Miniature";
+        tile.positions = {{0.0f, 0.0f, 0.00025f}, {0.0005f, 0.0f, 0.00025f}, {0.0f, 0.0005f, 0.00025f}};
+        tile.indices = {0, 1, 2};
+        bool mixed = false;
+        SUBCASE("only a tiny face") {}
+        SUBCASE("tiny and ordinary faces with one duplicate") {
+            mixed = true;
+            tile.positions.insert(tile.positions.end(), {
+              {0.01f, 0.0f, 0.0f}, {0.02f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.0f}
+            });
+            tile.indices.insert(tile.indices.end(), {3, 4, 5, 3, 4, 5});
+        }
+        gltf_test_builder builder = {};
+        builder.add_node({.mesh = builder.add_mesh(tile), .scale = math::vec3(100.0f)});
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        write_file(editor.project_directory() / "tile.gltf", builder.build_embedded());
+        (void) editor.ok("asset.import", core::json::object({
+          {"source", "tile.gltf"}, {"options", core::json::object({{"collision", "exact"}})}
+        }));
+        auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        const auto source = database.find_by_path("assets://tile.gltf");
+        REQUIRE(source.has_value());
+        const auto diagnostics = database.last_import(*source);
+        const bool warned = std::ranges::any_of(diagnostics.warnings, [](const auto &message) {
+            return message.find("Miniature") != std::string::npos && message.find("1 of 3") != std::string::npos;
+        });
+        CHECK(warned == mixed);
+        (void) editor.ok("prefab.instantiate", core::json::object({{"prefab", "tile.prefab.json"}}));
+        editor.pump(1);
+        CONJURE_REQUIRE_NOT_NULL(context.assets()).flush();
+        editor.pump(1);
+        auto &simulation = CONJURE_REQUIRE_NOT_NULL(context.physics());
+        simulation.push_transforms(1.0f / 60.0f);
+        const auto probe = [&](f32 x) {
+            return simulation.raycast({math::vec3(x, 0.01f, 1.0f), math::vec3(0.0f, 0.0f, -1.0f)}, 2.0f);
+        };
+        const auto hit = probe(0.01f);
+        REQUIRE(hit.has_value());
+        CHECK(std::abs(hit->point.z - 0.025f) < 0.0001f);
+        CHECK_FALSE(probe(0.055f).has_value());
+        CHECK(probe(1.2f).has_value() == mixed);
     }
 
     TEST_CASE("asset.import - a collapsed mesh warns by name and leaves valid collision on its siblings") {

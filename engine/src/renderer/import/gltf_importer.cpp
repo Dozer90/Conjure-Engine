@@ -1800,12 +1800,21 @@ core::result<assets::import_output> gltf_asset_importer::import(assets::import_c
         if (!collision && !context.has_sub_asset(path)) {
             continue;
         }
-        auto shape = mCookCollision(result.meshes[index].cpu_geometry());
+        const auto geometry = result.meshes[index].cpu_geometry();
+        u32 retained = 0;
+        auto shape = mCookCollision(geometry, retained);
         if (!shape.has_value()) {
             context.add_warning(std::format(
               "No collision for mesh {} '{}': {}", index, result.meshes[index].name(), shape.get_error().message()
             ));
             continue;
+        }
+        const usize total = geometry.indices.size() / 3;
+        if (retained < total) {
+            context.add_warning(std::format(
+              "Exact collision for mesh {} '{}' omits {} of {} triangles",
+              index, result.meshes[index].name(), total - retained, total
+            ));
         }
         shape->subPath = path;
         shape->displayName = std::format("Collision {}", index);

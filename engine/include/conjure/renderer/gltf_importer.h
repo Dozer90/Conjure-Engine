@@ -65,8 +65,11 @@ namespace conjure::renderer {
         SIMPLIFIED
     };
 
-    /// <summary>Cook one original mesh in local space, independently of its material parts and instances.</summary>
-    using gltf_collision_cooker = core::result<assets::imported_asset> (*)(cpu_geometry_view geometry);
+    /// <summary>
+    /// Cook one original mesh in local space, independently of its material parts and instances.
+    /// Report how many triangles remain usable so the importer can name a mesh with missing faces.
+    /// </summary>
+    using gltf_collision_cooker = core::result<assets::imported_asset> (*)(cpu_geometry_view geometry, u32 &retained);
 
     /// <summary>
     /// 'generateTangents' decides how a primitive gets its tangents when the file does not give them

@@ -13,6 +13,7 @@
 #include <Jolt/Math/Float3.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 
 #include <algorithm>
 #include <bit>
@@ -71,6 +72,62 @@ namespace {
 
     [[nodiscard]] core::error jolt_failure(const char *what, const JPH::String &message) {
         return core::make_error(physics_error::SHAPE_CREATE_FAILED, "{}: {}", what, message.c_str());
+    }
+
+    void fill_mesh_settings(const collision_mesh_asset &mesh, f32 scale, JPH::MeshShapeSettings &settings) {
+        auto &vertices = settings.mTriangleVertices;
+        vertices.reserve(mesh.vertex_count());
+        for (const auto &position : mesh.positions()) {
+            const auto point = position * scale;
+            vertices.emplace_back(point.x, point.y, point.z);
+        }
+        const auto indices = mesh.indices();
+        auto &triangles = settings.mIndexedTriangles;
+        triangles.reserve(mesh.triangle_count());
+        for (usize at = 0; at + 2 < indices.size(); at += 3) {
+            triangles.emplace_back(indices[at], indices[at + 1], indices[at + 2], 0u);
+        }
+        settings.Sanitize();
+    }
+
+    // Jolt tests area in mesh space, before any node scale. Retry only after an actual loss and keep the
+    // original settings unless more faces survive. Power-of-two units keep the rescale exact in both directions.
+    [[nodiscard]] f32 prepare_triangles(const collision_mesh_asset &mesh, JPH::MeshShapeSettings &settings) {
+        fill_mesh_settings(mesh, 1.0f, settings);
+        if (settings.mIndexedTriangles.size() == mesh.triangle_count()) {
+            return 1.0f;
+        }
+        const auto positions = mesh.positions();
+        const auto indices = mesh.indices();
+        f32 smallest = 1.0f;
+        for (usize at = 0; at + 2 < indices.size(); at += 3) {
+            const auto &origin = positions[indices[at]];
+            const auto cross = glm::cross(positions[indices[at + 1]] - origin, positions[indices[at + 2]] - origin);
+            smallest = std::min(smallest, glm::dot(cross, cross));
+        }
+        // The squared cross product grows with the fourth power. Jolt rejects <= 1e-12 and scales
+        // below 1e-6. Leave headroom for its area test and keep the reciprocal above the scale limit.
+        if (smallest > 1.0e-12f) {
+            return 1.0f;
+        }
+        f32 scale = 1.0f;
+        while (smallest <= 1.0e-10f && scale < 524288.0f) {
+            scale *= 2.0f;
+            smallest *= 16.0f;
+        }
+        for (const auto &point : positions) {
+            if (!is_finite(point * scale)) {
+                return 1.0f;
+            }
+        }
+        JPH::MeshShapeSettings enlarged = {};
+        fill_mesh_settings(mesh, scale, enlarged);
+        if (enlarged.mIndexedTriangles.size() <= settings.mIndexedTriangles.size()) {
+            return 1.0f;
+        }
+        settings.mTriangleVertices = std::move(enlarged.mTriangleVertices);
+        settings.mIndexedTriangles = std::move(enlarged.mIndexedTriangles);
+        return 1.0f / scale;
     }
 }
 
@@ -189,6 +246,16 @@ std::vector<std::byte> collision_mesh_asset::to_payload() const {
     return payload;
 }
 
+u32 collision_mesh_asset::retained_triangle_count() const {
+    if (mIndices.empty()) {
+        return 0;
+    }
+    const jolt_runtime::guard runtime = {};
+    JPH::MeshShapeSettings settings = {};
+    static_cast<void>(prepare_triangles(*this, settings));
+    return static_cast<u32>(settings.mIndexedTriangles.size());
+}
+
 void collision_mesh_asset::set_shapes(std::shared_ptr<const detail::collision_mesh_shapes> shapes) noexcept {
     mShapes = std::move(shapes);
 }
@@ -199,22 +266,20 @@ void collision_mesh_asset::set_shapes(std::shared_ptr<const detail::collision_me
 // Jolt shape construction (collision_mesh_internal.h)
 
 core::result<JPH::RefConst<JPH::Shape>> detail::build_mesh_shape(const collision_mesh_asset &mesh) {
-    JPH::VertexList vertices = {};
-    vertices.reserve(mesh.vertex_count());
-    for (const math::vec3 &position : mesh.positions()) {
-        vertices.push_back(JPH::Float3(position.x, position.y, position.z));
-    }
-    JPH::IndexedTriangleList triangles = {};
-    triangles.reserve(mesh.triangle_count());
-    const std::span<const u32> indices = mesh.indices();
-    for (usize triangle = 0; triangle + 2 < indices.size(); triangle += 3) {
-        triangles.push_back(JPH::IndexedTriangle(indices[triangle], indices[triangle + 1], indices[triangle + 2], 0));
-    }
-
-    JPH::MeshShapeSettings settings(std::move(vertices), std::move(triangles));
+    JPH::MeshShapeSettings settings = {};
+    const f32 inverse = prepare_triangles(mesh, settings);
     const JPH::Shape::ShapeResult created = settings.Create();
     if (created.HasError()) {
         return jolt_failure("mesh shape", created.GetError());
+    }
+    if (inverse != 1.0f) {
+        JPH::ScaledShapeSettings restore(created.Get(), JPH::Vec3::sReplicate(inverse));
+        restore.mUserData = MESH_UNIT_CONVERSION;
+        const auto scaled = restore.Create();
+        if (scaled.HasError()) {
+            return jolt_failure("mesh units", scaled.GetError());
+        }
+        return JPH::RefConst<JPH::Shape>(scaled.Get());
     }
     return JPH::RefConst<JPH::Shape>(created.Get());
 }

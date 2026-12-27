@@ -15,6 +15,9 @@
 
 namespace conjure::physics::detail {
 
+    // Shape user data. An internal unit conversion must not move a joint's local anchor.
+    inline constexpr u64 MESH_UNIT_CONVERSION = 1;
+
     struct collision_mesh_shapes {
         JPH::RefConst<JPH::Shape> meshShape = {};
     };

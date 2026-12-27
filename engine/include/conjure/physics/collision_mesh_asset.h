@@ -88,6 +88,12 @@ namespace conjure::physics {
             /// </summary>
             [[nodiscard]] std::vector<std::byte> to_payload() const;
 
+            /// <summary>
+            /// Number of triangles that survive the loader's scale correction, quantisation and duplicate removal.
+            /// Use during import to report holes before a mesh goes into a scene.
+            /// </summary>
+            [[nodiscard]] u32 retained_triangle_count() const;
+
             [[nodiscard]] std::span<const math::vec3> positions() const noexcept {
                 return mPositions;
             }

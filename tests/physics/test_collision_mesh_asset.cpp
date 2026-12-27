@@ -1041,6 +1041,33 @@ TEST_SUITE("physics/collision_mesh_asset") {
         );
     }
 
+    TEST_CASE("collision_mesh_asset - tiny faces survive loading without scaling a joint anchor") {
+        const std::array<math::vec3, 3> points = {
+            math::vec3(0.0f), math::vec3(0.0005f, 0.0f, 0.0f), math::vec3(0.0f, 0.0005f, 0.0f)
+        };
+        constexpr std::array<u32, 3> indices = {0, 1, 2};
+        const auto geometry = physics::collision_mesh_asset::from_geometry(points, indices);
+        CONJURE_REQUIRE_OK(geometry);
+        CHECK(geometry->retained_triangle_count() == 1);
+        const loaded_mesh loaded(geometry.value());
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        const auto ceiling = fixture.create_at(math::vec3(0.0f));
+        physics::mesh_collider mesh = {};
+        mesh.mesh = loaded.ref();
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::mesh_collider>(ceiling, mesh));
+        const auto weight = fixture.spawn_box(math::vec3(2.0f, -1.0f, 0.0f));
+        physics::joint cable = {};
+        cable.kind = physics::joint_kind::DISTANCE;
+        cable.toWorld = false;
+        cable.other = ceiling;
+        cable.otherAnchor = math::vec3(2.0f, 0.0f, 0.0f);
+        cable.maximumLength = 1.0f;
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::joint>(weight, cable));
+        fixture.run_steps(60);
+        CHECK(glm::distance(fixture.transform_position(weight), math::vec3(2.0f, -1.0f, 0.0f)) < 0.01f);
+    }
+
     TEST_CASE("collision_mesh_asset - the loader builds the Jolt shape on load") {
         const loaded_mesh loaded(box_mesh(math::vec3(0.5f)));
         const physics::collision_mesh_asset *mesh = loaded.ref().get();

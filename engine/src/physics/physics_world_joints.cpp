@@ -1,5 +1,6 @@
 #include "physics/physics_world_internal.h"
 
+#include "physics/collision_mesh_internal.h"
 #include "physics/jolt_conversions.h"
 
 #include "conjure/physics/log_category.h"
@@ -51,7 +52,7 @@ namespace {
 
     // The shape in use knows whether a requested scale succeeded or fell back to unscaled.
     [[nodiscard]] math::vec3 joint_scale(const JPH::Shape *shape) {
-        if (shape->GetSubType() == JPH::EShapeSubType::Scaled) {
+        if (shape->GetSubType() == JPH::EShapeSubType::Scaled && shape->GetUserData() != detail::MESH_UNIT_CONVERSION) {
             return jolt::from_jolt(static_cast<const JPH::ScaledShape *>(shape)->GetScale());
         }
         return math::vec3(1.0f);
