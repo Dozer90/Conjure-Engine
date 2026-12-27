@@ -208,6 +208,26 @@ TEST_SUITE("editor/play_edit_log") {
         (void) editor.ok("play.stop");
     }
 
+    TEST_CASE("play_edit_log - a component switched off by a command leaves the entity's other places alone") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Cell");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "sprite"}}));
+        (void) editor.ok("play.start");
+        const persist_entry position =
+          pin(editor, core::json::object({{"entity", guid}, {"path", "transform.position"}}));
+        const persist_entry sprite = pin(editor, core::json::object({{"entity", guid}, {"component", "sprite"}}));
+        {
+            const edit_origin_scope scope(editor.context().play(), edit_origin::INSPECTOR);
+            ui_command(editor, "component.set", set_position(guid, 1.0f));
+        }
+        (void) editor.ok("component.set_enabled", core::json::object({
+          {"entity", guid}, {"type", "sprite"}, {"enabled", false},
+        }));
+        CHECK(changed_by(editor, sprite) == edit_origin::CLIENT);
+        CHECK(changed_by(editor, position) == edit_origin::INSPECTOR);
+        (void) editor.ok("play.stop");
+    }
+
     TEST_CASE("play_edit_log - a batch's edits are logged once it succeeds, a rolled-back one changes nothing") {
         editor_test::headless_editor editor = {};
         const std::string guid = editor.create_entity("Cell");
