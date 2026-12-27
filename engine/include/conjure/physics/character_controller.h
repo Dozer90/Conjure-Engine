@@ -29,7 +29,9 @@
 // and leaves the carrying alone. The character is moved, never turned, by ground that rotates.
 //
 // Slide on Moving Ground limits changes in that horizontal carry to the acceleration the two surfaces'
-// friction allows. Walking stays independent, and a jump keeps only the carry acquired so far.
+// friction allows. Walking stays independent, and a jump keeps only the carry acquired so far. Counter Slide
+// lets walking wear the slide off: 0 leaves it to friction, 1 ends it at once, and anything between keeps the
+// share (1 - counterSlide) of it every quarter of a second. Whatever already goes the way it walks stays.
 //
 // Only the horizontal part is carried and taken out again. With APPLY_GRAVITY the vertical part of a grounded
 // character is set to the ground's unless it is a jump (at least 0.1 m/s faster upwards than the ground), and
@@ -82,7 +84,7 @@ namespace conjure::physics {
 
     /// <summary>
     /// "conjure.physics.character_controller": a capsule of the given radius and total height whose
-    /// feet sit at the entity origin. 68 bytes (entity fields are 4-aligned, 01_ecs.md reflection rule).
+    /// feet sit at the entity origin. 72 bytes (entity fields are 4-aligned, 01_ecs.md reflection rule).
     /// </summary>
     struct character_controller {
         f32 radius = 0.3f;
@@ -106,11 +108,12 @@ namespace conjure::physics {
         bool slideOnMovingGround = false;                // in the padding after ground to keep the other offsets
         math::vec3 groundNormal = math::vec3(0.0f, 1.0f, 0.0f);   // [runtime]
         ecs::entity groundEntity = ecs::NULL_ENTITY;      // [runtime]
+        f32 counterSlide = 0.5f;                          // how much walking works against a slide, 0 to 1
 
         [[nodiscard]] bool operator==(const character_controller &) const = default;
     };
 
-    static_assert(sizeof(character_controller) == 68, "character_controller layout drives the C# mirror (R48)");
+    static_assert(sizeof(character_controller) == 72, "character_controller layout drives the C# mirror (R48)");
     static_assert(
       std::is_trivially_copyable_v<character_controller>,
       "character_controller must be trivially copyable"
@@ -169,6 +172,7 @@ CONJURE_REFLECT_STRUCT(conjure::physics::character_controller, "conjure.physics.
     CONJURE_FIELD(ground, .readOnly = true),
     CONJURE_FIELD(slideOnMovingGround),
     CONJURE_FIELD(groundNormal, .readOnly = true),
-    CONJURE_FIELD(groundEntity, .readOnly = true));
+    CONJURE_FIELD(groundEntity, .readOnly = true),
+    CONJURE_FIELD(counterSlide, .min = 0.0, .max = 1.0));
 
 CONJURE_COMPONENT(conjure::physics::character_controller, "conjure.physics.character_controller");

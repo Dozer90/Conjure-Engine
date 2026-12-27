@@ -757,13 +757,17 @@ TEST_SUITE("physics/character_controller") {
     }
 
     TEST_CASE("character_controller - layout and defaults") {
-        static_assert(sizeof(physics::character_controller) == 68);
+        static_assert(sizeof(physics::character_controller) == 72);
         static_assert(std::is_trivially_copyable_v<physics::character_controller>);
         static_assert(offsetof(physics::character_controller, velocity) == 32);
+        static_assert(offsetof(physics::character_controller, slideOnMovingGround) == 45);
         static_assert(offsetof(physics::character_controller, groundEntity) == 60);
+        static_assert(offsetof(physics::character_controller, counterSlide) == 68);
         const physics::character_controller controller = {};
         CHECK(controller.radius == 0.3f);
         CHECK(controller.height == 1.8f);
+        CHECK_FALSE(controller.slideOnMovingGround);
+        CHECK(controller.counterSlide == 0.5f);
         CHECK(controller.ground == physics::ground_state::IN_AIR);
         CHECK(has_flag(controller.flags, physics::character_flags::APPLY_GRAVITY));
         CHECK(has_flag(controller.flags, physics::character_flags::WALK_STAIRS));

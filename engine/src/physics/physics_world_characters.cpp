@@ -120,9 +120,18 @@ namespace {
         return ground_state::IN_AIR;
     }
 
+    constexpr f32 COUNTER_SLIDE_SECONDS = 0.25f;
+    constexpr f32 MIN_WALKING_SPEED = 0.01f;      // metres per second
+
     // Before the body step the owner thread can read the support directly. Use the full id: a
     // platform removed since the last sweep can no longer change the speed the character acquired.
-    void slide_on_ground(body_record &row, const JPH::PhysicsSystem &system, f32 gravityStep) {
+    void slide_on_ground(
+      body_record &row,
+      const JPH::PhysicsSystem &system,
+      f32 gravityStep,
+      JPH::Vec3Arg walking,
+      f32 kept
+    ) {
         const JPH::CharacterVirtual &character = *row.character;
         const JPH::Body *ground = system.GetBodyLockInterfaceNoLock().TryGetBody(character.GetGroundBodyID());
         if (ground == nullptr || !ground->IsInBroadPhase()) {
@@ -138,7 +147,27 @@ namespace {
         const f32 friction = std::sqrt(std::max(0.0f, row.surface.friction * ground->GetFriction()));
         const f32 limit = friction * gravityStep;
         const f32 distance = change.Length();
-        row.carriedVelocity = jolt::from_jolt(distance > limit ? previous + change * (limit / distance) : target);
+        JPH::Vec3 carried = distance > limit ? previous + change * (limit / distance) : target;
+        // Feet can work against a slide where a box cannot. Leave the part that already goes the way it walks.
+        const f32 pace = walking.Length();
+        if (kept < 1.0f && pace > MIN_WALKING_SPEED) {
+            const JPH::Vec3 slide = carried - target;
+            const JPH::Vec3 way = walking / pace;
+            const JPH::Vec3 along = std::max(slide.Dot(way), 0.0f) * way;
+            carried = target + along + (slide - along) * kept;
+        }
+        row.carriedVelocity = jolt::from_jolt(carried);
+    }
+
+    /// <summary>
+    /// The share of a slide that is left after one step of walking. Independent of the step's length: what
+    /// 'counter' takes is measured over a quarter of a second.
+    /// </summary>
+    [[nodiscard]] f32 slide_kept(f32 counter, f32 fixedDeltaTime) noexcept {
+        if (!(counter > 0.0f)) {
+            return 1.0f;
+        }
+        return counter >= 1.0f ? 0.0f : std::pow(1.0f - counter, fixedDeltaTime / COUNTER_SLIDE_SECONDS);
     }
 
     /// <summary>
@@ -354,7 +383,13 @@ void physics_world::state::step_characters(f32 fixedDeltaTime) {
             // the horizontal part (code sweep F421).
             character.UpdateGroundVelocity();
             if (controller->slideOnMovingGround) {
-                slide_on_ground(row, *physicsSystem, joltGravity.Length() * fixedDeltaTime);
+                slide_on_ground(
+                  row,
+                  *physicsSystem,
+                  joltGravity.Length() * fixedDeltaTime,
+                  velocity - velocity.Dot(up) * up,
+                  slide_kept(controller->counterSlide, fixedDeltaTime)
+                );
             } else {
                 const JPH::Vec3 groundVelocity = character.GetGroundVelocity();
                 row.carriedVelocity = jolt::from_jolt(groundVelocity - groundVelocity.Dot(up) * up);

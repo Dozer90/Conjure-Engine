@@ -650,7 +650,7 @@ public enum PlatformLeave : byte
     DropSpeed,
 }
 
-// 68 bytes.
+// 72 bytes.
 /// <summary>
 /// A character controller: the capsule a character moves as, with its slope and step limits, and the ground report of
 /// the last physics step. The CharacterController facade moves it.
@@ -684,6 +684,10 @@ public struct CharacterControllerData : IComponent
     public byte Pad4;
     public Vector3 GroundNormal;
     public EntityHandle GroundEntity;
+    /// <summary>
+    /// How much walking works against a slide: 0 leaves the slide alone, 1 stops it at once.
+    /// </summary>
+    public float CounterSlide;
 
     public static CharacterControllerData Default => new CharacterControllerData
     {
@@ -700,6 +704,7 @@ public struct CharacterControllerData : IComponent
         WhenLeavingAPlatform = PlatformLeave.KeepSidewaysSpeed,
         Ground = GroundState.InAir,
         GroundNormal = Vector3.UnitY,
+        CounterSlide = 0.5f,
     };
 }
 

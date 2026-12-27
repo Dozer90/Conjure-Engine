@@ -3026,6 +3026,8 @@ namespace conjure::editor::ui {
                     context.label = "Ride Moving Ground";
                 } else if (field.name == "slideOnMovingGround") {
                     context.label = "Slide on Moving Ground";
+                } else if (field.name == "counterSlide") {
+                    context.label = "Counter Slide";
                 } else if (field.name == "whenLeavingAPlatform") {
                     context.label = "When Leaving a Platform";
                 }
@@ -3114,15 +3116,19 @@ namespace conjure::editor::ui {
                 changed = true;
             }
         };
-        // The C# mirror fixes the reflected order. Put Slide beside Ride here, using this frame's choice.
+        // The C# mirror fixes the reflected order. Put Slide beside Ride here, using this frame's choices.
         const auto *slide = character ? type.find_field("slideOnMovingGround") : nullptr;
+        const auto *counter = character ? type.find_field("counterSlide") : nullptr;
         for (const core::reflect::field_info &field : type.fields) {
-            if (&field == slide) {
+            if (&field == slide || &field == counter) {
                 continue;
             }
             drawField(field);
             if (slide != nullptr && field.name == "rideMovingGround" && object.root()[field.name].as_bool(true)) {
                 drawField(*slide);
+                if (counter != nullptr && object.root()[slide->name].as_bool()) {
+                    drawField(*counter);
+                }
             }
         }
         return changed;
