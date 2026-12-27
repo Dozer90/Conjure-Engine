@@ -34,11 +34,7 @@ F:Conjure.Components.AttenuationModel.Exponential
 F:Conjure.Components.AttenuationModel.Inverse
 F:Conjure.Components.AttenuationModel.Linear
 F:Conjure.Components.AttenuationModel.None
-F:Conjure.Components.AudioListenerData.Active
 F:Conjure.Components.AudioListenerData.Gain
-F:Conjure.Components.AudioListenerData.Pad0
-F:Conjure.Components.AudioListenerData.Pad1
-F:Conjure.Components.AudioListenerData.Pad2
 F:Conjure.Components.AudioPlaybackRequest.None
 F:Conjure.Components.AudioPlaybackRequest.Pause
 F:Conjure.Components.AudioPlaybackRequest.Play
@@ -97,8 +93,6 @@ F:Conjure.Components.CharacterControllerData.Height
 F:Conjure.Components.CharacterControllerData.Layer
 F:Conjure.Components.CharacterControllerData.Mass
 F:Conjure.Components.CharacterControllerData.MaxStrength
-F:Conjure.Components.CharacterControllerData.Pad0
-F:Conjure.Components.CharacterControllerData.Pad1
 F:Conjure.Components.CharacterControllerData.Pad2
 F:Conjure.Components.CharacterControllerData.Pad3
 F:Conjure.Components.CharacterControllerData.Pad4

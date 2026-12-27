@@ -77,6 +77,13 @@ struct scene_snapshot;
 
 <p>True when the pin keeps a place of its own entity, by the list&#x27;s rules: <code>component</code> is the registered name (&quot;&quot; = the entity as a whole) and <code>pointer</code> the place inside it (&quot;&quot; = all of it). An <code>ENTITY</code> pin keeps every place of its entity; a <code>COMPONENT</code> pin every place of its component; a <code>FIELD</code> pin the places within its pointer, so a whole component is kept only by a <code>COMPONENT</code> or an <code>ENTITY</code> pin and the entity as a whole only by an <code>ENTITY</code> pin. A place of another entity is <code>false</code>: what a children pin keeps below its entity depends on the tree, which the caller walks.</p>
 
+#### `pinned_script` {#function-pinned-script}
+
+<div class="function-declaration" id="function-pinned-script-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::optional&lt;<a href="../../engine/core/types.html#symbol-u32">u32</a>&gt; pinned_script(
+    <span class="k">const</span> <a href="persist-list/persist-entry.html">persist_entry</a> &amp;entry) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The script whose section the pin keeps, or nothing for an individual field or another component.</p>
+
 #### `to_json` {#function-to-json}
 
 <div class="function-declaration" id="function-to-json-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../engine/core/json/document/json-document.html">core::json::document</a> to_json(

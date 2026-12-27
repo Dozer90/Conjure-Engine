@@ -40,6 +40,7 @@ public readonly struct QueryExclude
 <tbody>
 <tr id="property-count"><td><code class="signature"><span class="k">int</span> Count { <span class="k">get</span>; }</code></td><td><p>The number of component ids in the list (a repeated component counts each time it was added).</p></td></tr>
 <tr id="property-inactive"><td><code class="signature"><span class="k">static</span> <a href="QueryExclude.html">QueryExclude</a> Inactive { <span class="k">get</span>; }</code></td><td><p>Skips the entities holding <code><a href="../Conjure.Components/Disabled.html">Disabled</a></code> or <code><a href="../Conjure.Components/Inactive.html">Inactive</a></code>: a disabled entity and every descendant of one, the same "not active" meaning the script callbacks use.</p></td></tr>
+<tr id="property-nothingswitchedoff"><td><code class="signature"><span class="k">static</span> <a href="QueryExclude.html">QueryExclude</a> NothingSwitchedOff { <span class="k">get</span>; }</code></td><td><p>Visits every entity holding the requested components, even when one of them is switched off. This option uses none of the eight exclusions.</p></td></tr>
 <tr id="property-this"><td><code class="signature"><span class="k">uint</span> <span class="k">this</span>[
     <span class="k">int</span> index] { <span class="k">get</span>; }</code></td><td><p>The component id at <code>index</code> (0..Count-1); <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentoutofrangeexception">ArgumentOutOfRangeException</a></code> otherwise.</p></td></tr>
 </tbody>
@@ -56,9 +57,15 @@ public readonly struct QueryExclude
 
 <p>This list with T added; <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code> when it already holds <code><a href="QueryExclude.html#field-maxcount">MaxCount</a></code> ids.</p>
 
+#### `AndKeepSwitchedOff` {#function-andkeepswitchedoff}
+
+<div class="function-declaration" id="function-andkeepswitchedoff-1"><pre><code><span class="k">public</span> <a href="QueryExclude.html">QueryExclude</a> AndKeepSwitchedOff()</code></pre></div>
+
+<p>Keeps the exclusions in this list and includes rows where a requested component is switched off. Combine this with <code><a href="../Conjure.Components/Inactive.html">Inactive</a></code> to skip disabled objects and their descendants.</p>
+
 #### `Of` {#function-of}
 
 <div class="function-declaration" id="function-of-1"><pre><code><span class="k">public</span> <span class="k">static</span> <a href="QueryExclude.html">QueryExclude</a> Of&lt;T&gt;()
     <span class="k">where</span> T : <span class="k">unmanaged</span></code></pre></div>
 
-<p>A list that skips the entities holding T.</p>
+<p>Skips every entity holding T, even when T is switched off.</p>

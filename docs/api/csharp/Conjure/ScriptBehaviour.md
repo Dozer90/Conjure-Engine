@@ -39,9 +39,10 @@ public abstract class ScriptBehaviour
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
 <tr id="property-disabledcallbacks"><td><code class="signature"><span class="k">ushort</span> DisabledCallbacks { <span class="k">get</span>; }</code></td><td><p>Callbacks disabled after three consecutive faults (bits of ScriptCallback).</p></td></tr>
+<tr id="property-enabled"><td><code class="signature"><span class="k">bool</span> Enabled { <span class="k">get</span>; <span class="k">set</span>; }</code></td><td><p>This script's own switch. Reads back immediately, even in <code><a href="ScriptBehaviour.html#function-oncreate">OnCreate</a></code>. Activity changes at the next callback boundary described by <code><a href="ScriptBehaviour.html#property-isactive">IsActive</a></code>. A destroyed script returns <code>false</code> and rejects writes with <code><a href="https://learn.microsoft.com/dotnet/api/system.invalidoperationexception">InvalidOperationException</a></code>.</p></td></tr>
 <tr id="property-entity"><td><code class="signature"><a href="Entity.html">Entity</a> Entity { <span class="k">get</span>; }</code></td><td><p>The entity this script is attached to.</p></td></tr>
 <tr id="property-hasstarted"><td><code class="signature"><span class="k">bool</span> HasStarted { <span class="k">get</span>; }</code></td><td><p>True once <code><a href="ScriptBehaviour.html#function-onstart">OnStart</a></code> ran (or the instance was created as already started after a reload).</p></td></tr>
-<tr id="property-isactive"><td><code class="signature"><span class="k">bool</span> IsActive { <span class="k">get</span>; }</code></td><td><p>True while the script runs: its entity is alive and neither it nor an ancestor is disabled, as of the last point where activity changes take effect (every flush of the pending creates and destroys, which runs at the end of each phase and at the frame's begin and end, the start of each phase and collision dispatch, and before a hot reload or an edit of the entity's scripts), so it stays <code>true</code> for the rest of the phase in which the entity was disabled. It reads <code>false</code> inside <code><a href="ScriptBehaviour.html#function-ondisable">OnDisable</a></code> and <code><a href="ScriptBehaviour.html#function-ondestroy">OnDestroy</a></code> and after the instance was destroyed. While it is <code>false</code> the script gets no update or collision callbacks.</p></td></tr>
+<tr id="property-isactive"><td><code class="signature"><span class="k">bool</span> IsActive { <span class="k">get</span>; }</code></td><td><p>True while the script runs. It must be switched on, its entity alive, and neither the entity nor an ancestor disabled as of the last point where activity changes take effect (every flush of the pending creates and destroys, which runs at the end of each phase and at the frame's begin and end, the start of each phase and collision dispatch, and before a hot reload or an edit of the entity's scripts), so it stays <code>true</code> for the rest of the phase in which the entity was disabled. It reads <code>false</code> inside <code><a href="ScriptBehaviour.html#function-ondisable">OnDisable</a></code> and <code><a href="ScriptBehaviour.html#function-ondestroy">OnDestroy</a></code> and after the instance was destroyed. While it is <code>false</code> the script gets no update or collision callbacks.</p></td></tr>
 <tr id="property-transform"><td><code class="signature"><a href="Transform.html">Transform</a> Transform { <span class="k">get</span>; }</code></td><td><p>The entity's transform facade.</p></td></tr>
 </tbody>
 </table>
@@ -85,6 +86,13 @@ public abstract class ScriptBehaviour
 
 <p><code><a href="Entity.html#function-hascomponent">Entity.HasComponent</a></code>: <code>true</code> when the entity carries a T, <code>false</code> for a dead entity.</p>
 
+#### `IsComponentEnabled` {#function-iscomponentenabled}
+
+<div class="function-declaration" id="function-iscomponentenabled-1"><pre><code><span class="k">public</span> <span class="k">bool</span> IsComponentEnabled&lt;T&gt;()
+    <span class="k">where</span> T : <span class="k">unmanaged</span></code></pre></div>
+
+<p>True when this entity has a switchable T that is on. Reads the old state until an open query closes.</p>
+
 #### `RemoveComponent` {#function-removecomponent}
 
 <div class="function-declaration" id="function-removecomponent-1"><pre><code><span class="k">public</span> <span class="k">bool</span> RemoveComponent&lt;T&gt;()
@@ -99,6 +107,14 @@ public abstract class ScriptBehaviour
     <span class="k">where</span> T : <span class="k">unmanaged</span></code></pre></div>
 
 <p><code><a href="Entity.html#function-setcomponent">Entity.SetComponent</a></code>: <code><a href="../Conjure.Interop/EntityNotAliveException.html">EntityNotAliveException</a></code> for a dead entity, <code><a href="https://learn.microsoft.com/dotnet/api/system.invalidoperationexception">InvalidOperationException</a></code> when the entity lacks it.</p>
+
+#### `SetComponentEnabled` {#function-setcomponentenabled}
+
+<div class="function-declaration" id="function-setcomponentenabled-1"><pre><code><span class="k">public</span> <span class="k">void</span> SetComponentEnabled&lt;T&gt;(
+    <span class="k">bool</span> enabled)
+    <span class="k">where</span> T : <span class="k">unmanaged</span></code></pre></div>
+
+<p>Switches T on this entity, keeping its data. Inside a query the switch waits for the outermost scope to close. Throws <code><a href="../Conjure.Interop/EntityNotAliveException.html">EntityNotAliveException</a></code> for a dead entity or <code><a href="https://learn.microsoft.com/dotnet/api/system.invalidoperationexception">InvalidOperationException</a></code> for a missing component or one with no switch.</p>
 
 ### Protected
 

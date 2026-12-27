@@ -363,12 +363,12 @@ The commands that change the project's files (flag `on_disk`):
 <!-- END GENERATED on-disk -->
 
 <!-- BEGIN GENERATED catalogue (python tools/generate_agent_skills.py) -->
-## 5. Catalogue (135 commands)
+## 5. Catalogue (136 commands)
 
 | Group | Commands |
 |---|---|
 | asset | `create_folder`, `create_material`, `delete`, `delete_folder`, `import`, `importers`, `info`, `list`, `reimport`, `restore`, `set`, `unload_unused` |
-| component | `add`, `get`, `list`, `remove`, `set`, `set_many` |
+| component | `add`, `get`, `list`, `remove`, `set`, `set_enabled`, `set_many` |
 | console | `clear`, `read` |
 | editor | `batch`, `begin_transaction`, `end_transaction`, `exec_file`, `layout.reset`, `preferences.get`, `preferences.set`, `quit`, `schema`, `state`, `theme.delete`, `theme.get`, `theme.list`, `theme.save`, `theme.set`, `wait_frames` |
 | entity | `bounds`, `create`, `create_many`, `destroy`, `destroy_many`, `duplicate`, `find`, `get`, `rename`, `restore`, `set_enabled`, `set_parent`, `set_transform` |

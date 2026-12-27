@@ -63,7 +63,8 @@ class CONJURE_API script_runtime
 <tr><td>private</td><td><code class="signature">mClasses</code></td><td><code class="signature"><a href="../script-class-registry/script-class-registry.html">script_class_registry</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Collision<wbr>Records</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../native-api/conjure-collision-record.html">conjure_<wbr>collision_<wbr>record</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Collision<wbr>Source</code></td><td><code class="signature">std::<wbr>function&lt;<wbr>std::<wbr>span&lt;<wbr><span class="k">const</span> <a href="collision-event.html">collision_<wbr>event</a>&gt;()&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">m<wbr>Creating<wbr>Instances</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Creating<wbr>Entries</code></td><td><code class="signature">std::<wbr>span&lt;<wbr><span class="k">const</span> <a href="../script-component/script-entry-id.html">script_<wbr>entry_<wbr>id</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Creating<wbr>Requests</code></td><td><code class="signature">std::<wbr>span&lt;<wbr><span class="k">const</span> <a href="../native-api/conjure-create-request.html">conjure_<wbr>create_<wbr>request</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Current<wbr>Phase</code></td><td><code class="signature"><a href="../native-api.html#symbol-script-phase">script_phase</a></code></td><td><code class="signature">script_<wbr>phase::<wbr>COUNT</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Deferred<wbr>Commands</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../../ecs/command-buffer/command-buffer.html">ecs::<wbr>command_<wbr>buffer</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Deferred<wbr>Reserved</code></td><td><code class="signature"><a href="../../core/containers/flat-hash-map/flat-hash-map.html">core::<wbr>flat_<wbr>hash_<wbr>map</a>&lt;<wbr>ecs::<wbr>entity,<wbr> <a href="script-runtime-deferred-reservation.html">deferred_<wbr>reservation</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -78,6 +79,7 @@ class CONJURE_API script_runtime
 <tr><td>private</td><td><code class="signature">mHost</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../script-host/script-host.html">script_<wbr>host</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mInFlush</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLoadCheck</code></td><td><code class="signature">std::<wbr>function&lt;<wbr><a href="../../core/result/result.html">core::<wbr>result</a>&lt;<wbr><span class="k">void</span>&gt;(<span class="k">const</span> std::<wbr>filesystem::<wbr>path &amp;)&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLockedAdds</code></td><td><code class="signature"><a href="../../core/containers/flat-hash-map/flat-hash-map.html">core::<wbr>flat_<wbr>hash_<wbr>map</a>&lt;<wbr>ecs::<wbr>entity,<wbr> <a href="../../ecs/component/component-mask.html">ecs::<wbr>component_<wbr>mask</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Managed<wbr>Memory<wbr>Baseline</code></td><td><code class="signature"><a href="../native-api/conjure-managed-memory.html">conjure_managed_memory</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMode</code></td><td><code class="signature"><a href="../script-runtime.html#symbol-script-mode">script_mode</a></code></td><td><code class="signature">script_<wbr>mode::<wbr>EDIT</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mNameSource</code></td><td><code class="signature"><a href="entity-name-source.html">entity_name_source</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
@@ -183,9 +185,10 @@ class CONJURE_API script_runtime
     std::span&lt;<span class="k">const</span> <a href="../../core/types.html#symbol-u32">u32</a>&gt; typeIds,
     std::span&lt;<span class="k">const</span> <a href="../../core/types.html#symbol-u32">u32</a>&gt; withoutIds,
     <a href="../../core/types.html#symbol-u32">u32</a> writeMask,
-    <a href="../native-api/conjure-query-scope.html">conjure_query_scope</a> &amp;out);</code></pre></div>
+    <a href="../native-api/conjure-query-scope.html">conjure_query_scope</a> &amp;out,
+    <span class="k">bool</span> includeSwitchedOff = false);</code></pre></div>
 
-<p>Opens a scope over the archetypes holding every type of <code>typeIds</code> (1..8) and none of <code>withoutIds</code> (0..8): locks the world, fills the chunk views (columns in <code>typeIds</code> order, <code>null</code> for an absent id) and bumps the change versions of the written columns. Bit i of <code>writeMask</code> marks <code>typeIds</code>[i] as written; a column whose id no set bit names is only read and keeps its change version, so change filters downstream (transform propagation) skip it. An id repeated with and without its bit counts as written. <code>WRONG_THREAD</code>, <code>NOT_IN_PHASE</code>, <code>NOT_INITIALISED</code>, <code>INVALID_ARGUMENT</code> (no world, a bad or unregistered id in either list, a without id that is also in <code>typeIds</code>, a mask bit at or past the size of <code>typeIds</code>; id 0 is never valid). Allocation-free once warm: the <code><a href="../../ecs/query/query.html">ecs::query</a></code> behind a (with, without, writes) set triple is cached for the life of the attached world (<code><a href="#function-cached-query-count-1">cached_query_count</a>()</code>) and finished scope states are reused, so the <code>scripting.update_10k_dod</code> gate of holds.</p>
+<p>Opens a scope over the archetypes holding every type of <code>typeIds</code> (1..8) and none of <code>withoutIds</code> (0..8): locks the world, fills the chunk views (columns in <code>typeIds</code> order, <code>null</code> for an absent id) and bumps the change versions of the written columns. Required components must be on unless <code>includeSwitchedOff</code> is <code>true</code>. Exclusions test presence. Bit i of <code>writeMask</code> marks <code>typeIds</code>[i] as written; a column whose id no set bit names is only read and keeps its change version, so change filters downstream (transform propagation) skip it. An id repeated with and without its bit counts as written. <code>WRONG_THREAD</code>, <code>NOT_IN_PHASE</code>, <code>NOT_INITIALISED</code>, <code>INVALID_ARGUMENT</code> (no world, a bad or unregistered id in either list, a without id that is also in <code>typeIds</code>, a mask bit at or past the size of <code>typeIds</code>; id 0 is never valid). Allocation-free once warm: the <code><a href="../../ecs/query/query.html">ecs::query</a></code> is cached by required, excluded, and written ids and the <code>includeSwitchedOff</code> option (<code><a href="#function-cached-query-count-1">cached_query_count</a>()</code>) and finished scope states are reused, so the <code>scripting.update_10k_dod</code> gate of holds.</p>
 
 <div class="function-declaration" id="function-begin-query-scope-2"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../../core/types.html#symbol-u32">u32</a>&gt; begin_query_scope(
     std::span&lt;<span class="k">const</span> <a href="../../core/types.html#symbol-u32">u32</a>&gt; typeIds,
@@ -204,7 +207,7 @@ class CONJURE_API script_runtime
 
 <div class="function-declaration" id="function-cached-query-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> cached_query_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Distinct (with, without, writes) component set triples <code>begin_query_scope</code> has cached a query for since the world was attached.</p>
+<p>Distinct queries <code>begin_query_scope</code> has cached, including the switch filter, since the world was attached.</p>
 
 #### `classes` {#function-classes}
 
@@ -399,6 +402,13 @@ class CONJURE_API script_runtime
 
 <p>True when the entity is alive in the attached world and carries none of the activity tags; <code>false</code> without a world and for a dead entity.</p>
 
+#### `is_slot_enabled` {#function-is-slot-enabled}
+
+<div class="function-declaration" id="function-is-slot-enabled-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_slot_enabled(
+    <a href="../../core/types.html#symbol-i32">i32</a> slot) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Reads the script&#x27;s own switch immediately, even during creation. False for an unknown slot.</p>
+
 #### `load_game_assembly` {#function-load-game-assembly}
 
 <div class="function-declaration" id="function-load-game-assembly-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; load_game_assembly(
@@ -483,6 +493,15 @@ class CONJURE_API script_runtime
     <span class="k">const</span> <a href="../../core/json/value/json-value.html">core::json::value</a> &amp;in);</code></pre></div>
 
 <p><code>serializer.readJson</code>: replaces the entries of a set from the {&quot;scripts&quot;:[...]} object (&quot;started&quot; and &quot;created&quot; restore their flags, &quot;<code>entityFields</code>&quot; the marked fields, and live instances stay or go as in <code>deserialize_entity_scripts</code>); creates the set when <code>handle</code> is <code>INVALID_SET_HANDLE</code> and returns the handle to store. <code>INVALID_ARGUMENT</code>, the set untouched, for malformed JSON, among it an &quot;<code>entityFields</code>&quot; that is present but not an array of non-empty strings (<code>null</code> included; an empty array marks nothing).</p>
+
+#### `record_locked_add` {#function-record-locked-add}
+
+<div class="function-declaration" id="function-record-locked-add-1"><pre><code><span class="k">void</span> record_locked_add(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> entity,
+    <a href="../../ecs/component/component-id.html">ecs::component_id</a> id,
+    std::span&lt;<span class="k">const</span> std::byte&gt; payload);</code></pre></div>
+
+<p>Records an add on a live entity in a locked world. A switch in this scope can target that addition.</p>
 
 #### `record_reserved_add` {#function-record-reserved-add}
 
@@ -610,6 +629,15 @@ class CONJURE_API script_runtime
 
 <p>The source <code>scripting.collision_dispatch</code> reads (the engine binds <code>physics_world::contact_events</code>).</p>
 
+#### `set_component_enabled` {#function-set-component-enabled}
+
+<div class="function-declaration" id="function-set-component-enabled-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> set_component_enabled(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> entity,
+    <a href="../../ecs/component/component-id.html">ecs::component_id</a> id,
+    <span class="k">bool</span> enabled);</code></pre></div>
+
+<p>Sets a held component&#x27;s own switch, recording the change during a query. False for a dead entity, an unknown or unswitchable type, or a missing component. A reserved prefab&#x27;s contents resolve at flush.</p>
+
 #### `set_entity_name` {#function-set-entity-name}
 
 <div class="function-declaration" id="function-set-entity-name-1"><pre><code><span class="k">void</span> set_entity_name(
@@ -624,6 +652,15 @@ class CONJURE_API script_runtime
     <a href="entity-name-source.html">entity_name_source</a> *source) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The source the name calls below go to while its <code>keeps_names_of</code> answers <code>true</code> for the attached world (non-owning; <code>nullptr</code>, the default, uninstalls it). The caller keeps it alive while it is installed.</p>
+
+#### `set_entry_enabled` {#function-set-entry-enabled}
+
+<div class="function-declaration" id="function-set-entry-enabled-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; set_entry_enabled(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> entity,
+    <a href="../../core/types.html#symbol-u32">u32</a> index,
+    <span class="k">bool</span> enabled);</code></pre></div>
+
+<p>Sets one script&#x27;s own saved switch. Updates and callbacks observe it at the next activity point.</p>
 
 #### `set_field` {#function-set-field}
 
@@ -647,6 +684,14 @@ class CONJURE_API script_runtime
     <a href="../script-runtime.html#symbol-script-mode">script_mode</a> mode);</code></pre></div>
 
 <p><code>EDIT</code> -&gt; <code>PLAY</code> creates every instance of the attached world&#x27;s entities (and flushes), the instances of an inactive entity with <code>CREATE_FLAG_INACTIVE</code>; <code>PLAY</code> -&gt; <code>EDIT</code> destroys them (OnDisable for an active one, then OnDestroy) and clears their <code>CREATED</code>, <code>STARTED</code>, <code>FAULTED</code> and <code>INACTIVE</code> flags, so the next <code>PLAY</code> runs OnCreate and OnStart again (the created and started flags are for hot reload only). Both forget the recorded activity changes.</p>
+
+#### `set_slot_enabled` {#function-set-slot-enabled}
+
+<div class="function-declaration" id="function-set-slot-enabled-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; set_slot_enabled(
+    <a href="../../core/types.html#symbol-i32">i32</a> slot,
+    <span class="k">bool</span> enabled);</code></pre></div>
+
+<p>Changes a script&#x27;s own switch from its managed instance, including inside OnCreate and OnReload.</p>
 
 #### `set_time_scale_source` {#function-set-time-scale-source}
 
@@ -874,6 +919,11 @@ class CONJURE_API script_runtime
 <div class="function-declaration" id="function-swap-to-staged-classes-1"><pre><code><span class="k">void</span> swap_to_staged_classes();</code></pre></div>
 
 <p>The staged classes replace the active ones: the instances leave with their fields kept, the assembly loaded before is unloaded, and what the new classes describe is created again.</p>
+
+#### `switch_target` {#function-switch-target}
+
+<div class="function-declaration" id="function-switch-target-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../script-component/script-entry-id.html">script_entry_id</a> switch_target(
+    <a href="../../core/types.html#symbol-i32">i32</a> slot) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 #### `take_scope_state` {#function-take-scope-state}
 

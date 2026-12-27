@@ -539,6 +539,10 @@
                     "type": {
                         "type": "string"
                     },
+                    "enabled": {
+                        "type": "boolean",
+                        "description": "Own switch, on by default for switchable types"
+                    },
                     "value": {
                         "type": [
                             "object",
@@ -582,6 +586,9 @@
                     },
                     "type": {
                         "type": "string"
+                    },
+                    "enabled": {
+                        "type": "boolean"
                     },
                     "value": {
                         "type": "object",
@@ -627,6 +634,9 @@
                     "path": {
                         "type": "string"
                     },
+                    "enabled": {
+                        "type": "boolean"
+                    },
                     "kind": {
                         "type": "string"
                     }
@@ -661,6 +671,9 @@
                     },
                     "count": {
                         "type": "integer"
+                    },
+                    "switchedOff": {
+                        "type": "array"
                     }
                 }
             }
@@ -773,6 +786,56 @@
                                 "null"
                             ]
                         }
+                    },
+                    "revision": {
+                        "type": "integer"
+                    }
+                }
+            }
+        },
+        {
+            "name": "component.set_enabled",
+            "summary": "Changes one component's own switch. For scripts, supply the zero-based entry index in script.",
+            "flags": [
+                "mutates",
+                "requires_scene"
+            ],
+            "owner": "editor",
+            "args": {
+                "type": "object",
+                "properties": {
+                    "entity": {
+                        "type": "string",
+                        "description": "guid or hierarchy path"
+                    },
+                    "type": {
+                        "type": "string"
+                    },
+                    "script": {
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "enabled": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "entity",
+                    "type",
+                    "enabled"
+                ]
+            },
+            "result": {
+                "type": "object",
+                "properties": {
+                    "guid": {
+                        "type": "string"
+                    },
+                    "type": {
+                        "type": "string"
+                    },
+                    "enabled": {
+                        "type": "boolean"
                     },
                     "revision": {
                         "type": "integer"
@@ -1599,6 +1662,10 @@
                         "minItems": 3,
                         "maxItems": 3
                     },
+                    "switchedOff": {
+                        "type": "array",
+                        "description": "Component names and zero-based script indices"
+                    },
                     "index": {
                         "type": "integer",
                         "minimum": 0
@@ -1844,7 +1911,7 @@
         },
         {
             "name": "entity.get",
-            "summary": "Everything about an entity: identity, parent, children, enabled state and components as JSON.",
+            "summary": "Returns identity, parent, children, enabled state, components, and switchedOff names and script indices.",
             "flags": [
                 "requires_scene",
                 "read_only"
@@ -2812,7 +2879,7 @@
         },
         {
             "name": "play.persisted",
-            "summary": "The pins of the play session (PLAYING or PAUSED) with the entity's name, whether it is alive and existed before play, who changed what it keeps last in play (changedBy), and for field and component pins the value now (current) and when play started (before).",
+            "summary": "The pins of the play session (PLAYING or PAUSED) with the entity's name, whether it is alive and existed before play, who changed what it keeps last in play (changedBy), and for field and component pins the value now (current) and when play started (before). Switchable component and script section pins also report enabled and beforeEnabled.",
             "flags": [
                 "requires_scene",
                 "playing_only"
@@ -2876,6 +2943,12 @@
                                         "game"
                                     ],
                                     "description": "who changed what the pin keeps last in play: the origin of the latest command (the editor's UI, its Inspector or a gizmo drag, a protocol client) while the value still holds what it left, else the running game; none while nothing changed it"
+                                },
+                                "enabled": {
+                                    "type": "boolean"
+                                },
+                                "beforeEnabled": {
+                                    "type": "boolean"
                                 },
                                 "current": {
                                     "description": "the pinned value now; null for entity pins"
@@ -5804,5 +5877,5 @@
         "UNDO_TOO_LARGE",
         "INTERNAL"
     ],
-    "schemaHash": "6737fb8a53bb6a88"
+    "schemaHash": "9074bf73efe11a19"
 }

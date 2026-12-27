@@ -40,7 +40,8 @@ enum class script_entry_flags : u8 {
     FAULTED = 1 << 1,           // a callback was disabled (three consecutive faults, or OnCreate/OnReload threw)
     CLASS_MISSING = 1 << 2,     // no class for the hash in the active registry; JSON preserved
     CREATED = 1 << 3,           // OnCreate returned this session (not threw); a reload then runs OnReload instead
-    INACTIVE = 1 << 4           // the live instance was told its entity is inactive; runtime only, never saved
+    INACTIVE = 1 << 4,          // the instance sleeps at the last activity point (runtime only)
+    SWITCHED_OFF = 1 << 5       // this entry's own saved switch, independent of entity activity
 };
 ```
 

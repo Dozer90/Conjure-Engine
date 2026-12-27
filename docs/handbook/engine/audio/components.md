@@ -17,7 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`audio_listener`](components/audio-listener.md) | The listener component. The first active one in iteration order drives <code>audio_engine::set_listener</code>. |
+| [`audio_listener`](components/audio-listener.md) | The listener component. The first enabled one in iteration order drives <code>audio_engine::set_listener</code>. |
 | [`audio_source`](components/audio-source.md) | The emitter component (88 bytes). Authored fields come first; the three hidden fields at the end are runtime state: <code>playbackRequest</code> is written by scripts and consumed by <code>engine.audio_sync</code>, <code>isPlaying</code> is written back by the engine, handle links the component to its voice and is <code>TRANSIENT</code> at ECS registration. Hidden fields still take part in the reflection JSON (core serialises every described field); the ECS serializer drops the whole component when it is <code>TRANSIENT</code>, and the engine resets these three on load. |
 | [`source_handle`](components/source-handle.md) | Link between a component and its voice. Hidden from the inspector, never serialised. |
 

@@ -39,15 +39,15 @@ public struct CharacterControllerData : IComponent
 <tr id="field-mass"><td><code class="signature"><span class="k">float</span> Mass</code></td><td></td></tr>
 <tr id="field-maxslopeangleradians"><td><code class="signature"><span class="k">float</span> MaxSlopeAngleRadians</code></td><td><p>The steepest walkable ground, in radians (the editor shows it in degrees).</p></td></tr>
 <tr id="field-maxstrength"><td><code class="signature"><span class="k">float</span> MaxStrength</code></td><td></td></tr>
-<tr id="field-pad0"><td><code class="signature"><span class="k">byte</span> Pad0</code></td><td></td></tr>
-<tr id="field-pad1"><td><code class="signature"><span class="k">byte</span> Pad1</code></td><td></td></tr>
 <tr id="field-pad2"><td><code class="signature"><span class="k">byte</span> Pad2</code></td><td></td></tr>
 <tr id="field-pad3"><td><code class="signature"><span class="k">byte</span> Pad3</code></td><td></td></tr>
 <tr id="field-pad4"><td><code class="signature"><span class="k">byte</span> Pad4</code></td><td></td></tr>
 <tr id="field-padding"><td><code class="signature"><span class="k">float</span> Padding</code></td><td></td></tr>
 <tr id="field-radius"><td><code class="signature"><span class="k">float</span> Radius</code></td><td></td></tr>
+<tr id="field-ridemovingground"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> RideMovingGround</code></td><td><p>Follow the ground under the character. On by default.</p></td></tr>
 <tr id="field-stepheight"><td><code class="signature"><span class="k">float</span> StepHeight</code></td><td></td></tr>
 <tr id="field-velocity"><td><code class="signature"><a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> Velocity</code></td><td></td></tr>
+<tr id="field-whenleavingaplatform"><td><code class="signature"><a href="PlatformLeave.html">PlatformLeave</a> WhenLeavingAPlatform</code></td><td><p>Choose how much of the platform's speed to keep when leaving it.</p></td></tr>
 </tbody>
 </table>
 
@@ -59,3 +59,8 @@ public struct CharacterControllerData : IComponent
 <tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="CharacterControllerData.html">CharacterControllerData</a> Default { <span class="k">get</span>; }</code></td><td></td></tr>
 </tbody>
 </table>
+
+<!-- doc-legacy-anchors:start -->
+<a id="field-pad0"></a>
+<a id="field-pad1"></a>
+<!-- doc-legacy-anchors:end -->

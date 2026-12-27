@@ -19,7 +19,7 @@ The engine's components as C# structs with the engine's own layout, so a script 
 
 | Struct | Description |
 |---|---|
-| [`AudioListenerData`](AudioListenerData.md) | An audio listener: the game's sound is heard from its entity. |
+| [`AudioListenerData`](AudioListenerData.md) | You hear the game from the first enabled listener. |
 | [`AudioSourceData`](AudioSourceData.md) | An audio source: the Clip it plays and how (volume, pitch, looping, spatial sound and its distance attenuation). |
 | [`BoxColliderData`](BoxColliderData.md) | A box collider: HalfExtents are its half-sizes in metres, placed at Offset and turned by Rotation in the entity's space. |
 | [`CameraData`](CameraData.md) | A camera's projection. |
@@ -38,6 +38,7 @@ The engine's components as C# structs with the engine's own layout, so a script 
 | [`LightData`](LightData.md) | A light's settings. |
 | [`LocalTransform`](LocalTransform.md) | An entity's transform relative to its parent: position, rotation (x, y, z, w) and scale. |
 | [`MeshColliderData`](MeshColliderData.md) | A mesh collider: the triangles of Mesh, a collision mesh asset. |
+| [`MovingPlatformData`](MovingPlatformData.md) | Helps loose objects ride this body when it starts, turns, or stops. |
 | [`Name`](Name.md) | The entity's display name as a <code><a href="StringId.html">StringId</a></code>; <code><a href="../Conjure/Entity.html#property-name">Entity.Name</a></code> reads and sets its text. |
 | [`NativeBool`](NativeBool.md) | A one-byte bool for component mirrors: the BOOL reflection kind with the exact size and alignment of a C++ bool, so a mirror's Marshal.SizeOf agrees with its managed size whatever the interop defaults do to System.Boolean. |
 | [`Parent`](Parent.md) | The entity's parent and its place among the parent's children (SiblingIndex). |
@@ -75,6 +76,7 @@ The engine's components as C# structs with the engine's own layout, so a script 
 | [`LightAttenuation`](LightAttenuation.md) | How a point light fades from its inner range to the edge of its reach. |
 | [`LightType`](LightType.md) | The kind of a light: Directional (parallel rays from far away, like the sun), Point (every direction from one point) or Spot (a cone from one point). |
 | [`MotionType`](MotionType.md) | How a rigid body moves: Static never moves, Kinematic follows its transform or velocity and pushes dynamic bodies aside, Dynamic is simulated (forces, gravity and collisions move it). |
+| [`PlatformLeave`](PlatformLeave.md) | How much of the ground's speed a character keeps on a jump or a step off the edge. |
 | [`ProjectionType`](ProjectionType.md) | How a camera projects the scene: Perspective, where things shrink with distance, or Orthographic, where they keep their size. |
 | [`RigidBodyFlags`](RigidBodyFlags.md) | Switches of a rigid body: continuous collision for fast bodies, a kinematic body that follows its transform instead of its velocity, sleeping, starting asleep, rotation and translation locks, and gyroscopic force. |
 | [`ShadowFilter`](ShadowFilter.md) | The per-light shadow filter. |

@@ -189,6 +189,14 @@ class CONJURE_API play_controller
 
 <p>Pins a field, a component or an entity (<code>persist_list::pin</code>) and emits <code>persist.changed</code> when the list changed. <code>WRONG_PLAY_STATE</code> while <code>EDITING</code>.</p>
 
+#### `pin_enabled` {#function-pin-enabled}
+
+<div class="function-declaration" id="function-pin-enabled-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<span class="k">bool</span>&gt; pin_enabled(
+    <span class="k">const</span> <a href="../persist-list/persist-entry.html">persist_entry</a> &amp;entry,
+    <span class="k">bool</span> before);</code></pre></div>
+
+<p>The current or original switch of a pinned component or script section, if it has one.</p>
+
 #### `pins_added` {#function-pins-added}
 
 <div class="function-declaration" id="function-pins-added-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u64">u64</a> pins_added() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -231,6 +239,14 @@ class CONJURE_API play_controller
 <div class="function-declaration" id="function-snapshot-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../../../engine/scene/scene-snapshot/scene-snapshot.html">scene::scene_snapshot</a> *snapshot() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The snapshot of the running play session; <code>nullptr</code> while <code>EDITING</code>.</p>
+
+#### `snapshot_component_enabled` {#function-snapshot-component-enabled}
+
+<div class="function-declaration" id="function-snapshot-component-enabled-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<span class="k">bool</span>&gt; snapshot_component_enabled(
+    <span class="k">const</span> <a href="../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;guid,
+    std::string_view component) <span class="k">const</span>;</code></pre></div>
+
+<p>The switch of a component when Play started. Empty for missing or unswitchable components.</p>
 
 #### `snapshot_component_json` {#function-snapshot-component-json}
 

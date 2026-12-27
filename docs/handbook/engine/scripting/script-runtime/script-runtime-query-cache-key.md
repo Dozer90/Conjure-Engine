@@ -31,6 +31,7 @@ struct query_cache_key
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">include<wbr>Switched<wbr>Off</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">with</code></td><td><code class="signature">std::<wbr>array&lt;<wbr>u16,<wbr> static_<wbr>cast&lt;<wbr><a href="../../core/types.html#symbol-usize">usize</a>&gt;(QUERY_<wbr>MAX_<wbr>COMPONENTS)&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">without</code></td><td><code class="signature">std::<wbr>array&lt;<wbr>u16,<wbr> static_<wbr>cast&lt;<wbr><a href="../../core/types.html#symbol-usize">usize</a>&gt;(QUERY_<wbr>MAX_<wbr>COMPONENTS)&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">writes</code></td><td><code class="signature">std::<wbr>array&lt;<wbr>u16,<wbr> static_<wbr>cast&lt;<wbr><a href="../../core/types.html#symbol-usize">usize</a>&gt;(QUERY_<wbr>MAX_<wbr>COMPONENTS)&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>

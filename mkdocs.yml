@@ -221,10 +221,12 @@ nav:
               - "LocalTransform": api/csharp/Conjure.Components/LocalTransform.md
               - "MeshColliderData": api/csharp/Conjure.Components/MeshColliderData.md
               - "MotionType": api/csharp/Conjure.Components/MotionType.md
+              - "MovingPlatformData": api/csharp/Conjure.Components/MovingPlatformData.md
               - "Name": api/csharp/Conjure.Components/Name.md
               - "NativeBool": api/csharp/Conjure.Components/NativeBool.md
               - "Parent": api/csharp/Conjure.Components/Parent.md
               - "PhysicsMaterialData": api/csharp/Conjure.Components/PhysicsMaterialData.md
+              - "PlatformLeave": api/csharp/Conjure.Components/PlatformLeave.md
               - "PostProcessData": api/csharp/Conjure.Components/PostProcessData.md
               - "PostProcessSettings": api/csharp/Conjure.Components/PostProcessSettings.md
               - "PrefabInstance": api/csharp/Conjure.Components/PrefabInstance.md

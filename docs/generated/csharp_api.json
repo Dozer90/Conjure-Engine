@@ -1079,6 +1079,18 @@
           }
         },
         {
+          "id": "P:Conjure.AudioSource.Enabled",
+          "kind": "property",
+          "name": "Enabled",
+          "access": "public",
+          "declaration": [
+            "public bool Enabled { get; set; }"
+          ],
+          "doc": {
+            "summary": "The audio source's own switch. Returns false if absent. Writes during a query take effect when\nits outermost scope closes. Setting it throws EntityNotAliveException for a dead entity or\nInvalidOperationException if the component is missing."
+          }
+        },
+        {
           "id": "P:Conjure.AudioSource.IsPlaying",
           "kind": "property",
           "name": "IsPlaying",
@@ -1494,6 +1506,18 @@
           }
         },
         {
+          "id": "P:Conjure.Camera.Enabled",
+          "kind": "property",
+          "name": "Enabled",
+          "access": "public",
+          "declaration": [
+            "public bool Enabled { get; set; }"
+          ],
+          "doc": {
+            "summary": "The camera's own switch. Returns false if absent. Writes during a query take effect when\nits outermost scope closes. Setting it throws EntityNotAliveException for a dead entity or\nInvalidOperationException if the component is missing."
+          }
+        },
+        {
           "id": "P:Conjure.Camera.Settings",
           "kind": "property",
           "name": "Settings",
@@ -1579,6 +1603,18 @@
           ],
           "doc": {
             "summary": "True when the entity carries a character controller; false in a world without the physics components (a\nbuild without physics), where Entity.HasComponent&lt;CharacterControllerData&gt; throws."
+          }
+        },
+        {
+          "id": "P:Conjure.CharacterController.Enabled",
+          "kind": "property",
+          "name": "Enabled",
+          "access": "public",
+          "declaration": [
+            "public bool Enabled { get; set; }"
+          ],
+          "doc": {
+            "summary": "The character controller's own switch. Returns false if absent. Writes during a query take effect when\nits outermost scope closes. Setting it throws EntityNotAliveException for a dead entity or\nInvalidOperationException if the component is missing."
           }
         },
         {
@@ -2079,7 +2115,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "An audio listener: the game's sound is heard from its entity. Gain is 0..2. When several listeners are Active, the\nfirst one the engine finds is used."
+        "summary": "You hear the game from the first enabled listener. Gain ranges from 0 (silent) to 2 (double volume)."
       },
       "members": [
         {
@@ -2092,8 +2128,8 @@
           ]
         },
         {
-          "id": "F:Conjure.Components.AudioListenerData.Active",
-          "kind": "field",
+          "id": "P:Conjure.Components.AudioListenerData.Active",
+          "kind": "property",
           "name": "Active",
           "access": "public",
           "declaration": [
@@ -2102,35 +2138,12 @@
               "ref": "T:Conjure.Components.NativeBool",
               "text": "NativeBool"
             },
-            " Active"
-          ]
-        },
-        {
-          "id": "F:Conjure.Components.AudioListenerData.Pad0",
-          "kind": "field",
-          "name": "Pad0",
-          "access": "public",
-          "declaration": [
-            "public byte Pad0"
-          ]
-        },
-        {
-          "id": "F:Conjure.Components.AudioListenerData.Pad1",
-          "kind": "field",
-          "name": "Pad1",
-          "access": "public",
-          "declaration": [
-            "public byte Pad1"
-          ]
-        },
-        {
-          "id": "F:Conjure.Components.AudioListenerData.Pad2",
-          "kind": "field",
-          "name": "Pad2",
-          "access": "public",
-          "declaration": [
-            "public byte Pad2"
-          ]
+            " Active { readonly get; set; }"
+          ],
+          "obsolete": "Use Entity.SetComponentEnabled<AudioListenerData>.",
+          "doc": {
+            "summary": "Use the listener's component switch to turn it on or off."
+          }
         },
         {
           "id": "P:Conjure.Components.AudioListenerData.Default",
@@ -3019,22 +3032,38 @@
           ]
         },
         {
-          "id": "F:Conjure.Components.CharacterControllerData.Pad0",
+          "id": "F:Conjure.Components.CharacterControllerData.RideMovingGround",
           "kind": "field",
-          "name": "Pad0",
+          "name": "RideMovingGround",
           "access": "public",
           "declaration": [
-            "public byte Pad0"
-          ]
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " RideMovingGround"
+          ],
+          "doc": {
+            "summary": "Follow the ground under the character. On by default."
+          }
         },
         {
-          "id": "F:Conjure.Components.CharacterControllerData.Pad1",
+          "id": "F:Conjure.Components.CharacterControllerData.WhenLeavingAPlatform",
           "kind": "field",
-          "name": "Pad1",
+          "name": "WhenLeavingAPlatform",
           "access": "public",
           "declaration": [
-            "public byte Pad1"
-          ]
+            "public ",
+            {
+              "ref": "T:Conjure.Components.PlatformLeave",
+              "text": "PlatformLeave"
+            },
+            " WhenLeavingAPlatform"
+          ],
+          "doc": {
+            "summary": "Choose how much of the platform's speed to keep when leaving it."
+          }
         },
         {
           "id": "F:Conjure.Components.CharacterControllerData.Velocity",
@@ -4500,23 +4529,6 @@
           ]
         },
         {
-          "id": "F:Conjure.Components.LightData.Attenuation",
-          "kind": "field",
-          "name": "Attenuation",
-          "access": "public",
-          "declaration": [
-            "public ",
-            {
-              "ref": "T:Conjure.Components.LightAttenuation",
-              "text": "LightAttenuation"
-            },
-            " Attenuation"
-          ],
-          "doc": {
-            "summary": "How a point light fades with distance. Defaults to Natural."
-          }
-        },
-        {
           "id": "F:Conjure.Components.LightData.Position",
           "kind": "field",
           "name": "Position",
@@ -4575,6 +4587,47 @@
           "declaration": [
             "public float Range"
           ]
+        },
+        {
+          "id": "F:Conjure.Components.LightData.InnerRange",
+          "kind": "field",
+          "name": "InnerRange",
+          "access": "public",
+          "declaration": [
+            "public float InnerRange"
+          ],
+          "doc": {
+            "summary": "Distance in metres over which a point light keeps its brightness. Defaults to zero.\nThe light uses at most Range."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.LightData.Attenuation",
+          "kind": "field",
+          "name": "Attenuation",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.LightAttenuation",
+              "text": "LightAttenuation"
+            },
+            " Attenuation"
+          ],
+          "doc": {
+            "summary": "How a point light fades with distance. Defaults to Natural."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.LightData.Falloff",
+          "kind": "field",
+          "name": "Falloff",
+          "access": "public",
+          "declaration": [
+            "public float Falloff"
+          ],
+          "doc": {
+            "summary": "How quickly a point light fades with Smooth attenuation, from 0.1 to 8. Higher values fade faster."
+          }
         },
         {
           "id": "F:Conjure.Components.LightData.InnerConeRadians",
@@ -4648,30 +4701,6 @@
           "declaration": [
             "public uint Pad0"
           ]
-        },
-        {
-          "id": "F:Conjure.Components.LightData.InnerRange",
-          "kind": "field",
-          "name": "InnerRange",
-          "access": "public",
-          "declaration": [
-            "public float InnerRange"
-          ],
-          "doc": {
-            "summary": "Distance in metres over which a point light keeps its brightness. Defaults to zero.\nThe light uses at most Range."
-          }
-        },
-        {
-          "id": "F:Conjure.Components.LightData.Falloff",
-          "kind": "field",
-          "name": "Falloff",
-          "access": "public",
-          "declaration": [
-            "public float Falloff"
-          ],
-          "doc": {
-            "summary": "How quickly a point light fades with Smooth attenuation, from 0.1 to 8. Higher values fade faster."
-          }
         },
         {
           "id": "P:Conjure.Components.LightData.Default",
@@ -4946,6 +4975,36 @@
             "Dynamic = 2"
           ],
           "value": "2"
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.Components.MovingPlatformData",
+      "namespace": "Conjure.Components",
+      "name": "MovingPlatformData",
+      "kind": "struct",
+      "declaration": [
+        "public struct MovingPlatformData : ",
+        {
+          "ref": "T:Conjure.IComponent",
+          "text": "IComponent"
+        }
+      ],
+      "interfaces": [
+        "T:Conjure.IComponent"
+      ],
+      "doc": {
+        "summary": "Helps loose objects ride this body when it starts, turns, or stops."
+      },
+      "members": [
+        {
+          "id": "F:Conjure.Components.MovingPlatformData.Reserved",
+          "kind": "field",
+          "name": "Reserved",
+          "access": "public",
+          "declaration": [
+            "public byte Reserved"
+          ]
         }
       ]
     },
@@ -5280,6 +5339,60 @@
             },
             " Default { get; }"
           ]
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.Components.PlatformLeave",
+      "namespace": "Conjure.Components",
+      "name": "PlatformLeave",
+      "kind": "enum",
+      "declaration": [
+        "public enum PlatformLeave : byte"
+      ],
+      "doc": {
+        "summary": "How much of the ground's speed a character keeps on a jump or a step off the edge."
+      },
+      "members": [
+        {
+          "id": "F:Conjure.Components.PlatformLeave.KeepSidewaysSpeed",
+          "kind": "enum_member",
+          "name": "KeepSidewaysSpeed",
+          "access": "public",
+          "declaration": [
+            "KeepSidewaysSpeed = 0"
+          ],
+          "value": "0"
+        },
+        {
+          "id": "F:Conjure.Components.PlatformLeave.KeepAllSpeed",
+          "kind": "enum_member",
+          "name": "KeepAllSpeed",
+          "access": "public",
+          "declaration": [
+            "KeepAllSpeed = 1"
+          ],
+          "value": "1"
+        },
+        {
+          "id": "F:Conjure.Components.PlatformLeave.KeepAllButDownwardSpeed",
+          "kind": "enum_member",
+          "name": "KeepAllButDownwardSpeed",
+          "access": "public",
+          "declaration": [
+            "KeepAllButDownwardSpeed = 2"
+          ],
+          "value": "2"
+        },
+        {
+          "id": "F:Conjure.Components.PlatformLeave.DropSpeed",
+          "kind": "enum_member",
+          "name": "DropSpeed",
+          "access": "public",
+          "declaration": [
+            "DropSpeed = 3"
+          ],
+          "value": "3"
         }
       ]
     },
@@ -7517,7 +7630,7 @@
         "public ref struct ComponentQuery"
       ],
       "doc": {
-        "summary": "A structural-locked scope over every chunk holding the requested components and none of the excluded ones (the Begin\noverloads taking a QueryExclude or excluded ids). Use with 'using': the world stays locked until Dispose; structural\nrequests made inside are deferred to the end of the scope, and a scope still open at the end of the phase is\nforce-closed with a warning. Entity.Create inside the scope returns a reserved entity that is not alive until the\nscope closes (IsAlive, HasComponent and GetComponent answer as for a dead entity); its AddComponent, SetComponent,\nRemoveComponent, AddScript and Destroy calls and its Name, Tag, Layer and Enabled setters are recorded behind the\ncreate and applied when the scope closes (the component requests in call order), so the entity is created with its\ncomponents and scripts then. The writes of the component facades (Transform, Rigidbody, CharacterController,\nAudioSource) on it are kept in call order and made once the scope closes, right after the flush that created it, so\nafter every component request of the scope; their reads throw as for a dead entity. The query is a mutable ref\nstruct: a copy keeps the scope's chunk pointers after the original's Dispose, and the spans of its chunks point into\nnative memory. Neither a copy nor a span may be used after Dispose (undefined; outside Distribution the native side\noverwrites the chunk views at the end of the scope, which catches some of these uses, never all).\nEvery column is writable and counts as changed for the systems that run after the scope, unless the Begin call\nnames it in a QueryReadOnly: a read-only column keeps its change version, and ChunkView.Get on it throws\n(ChunkView.GetReadOnly reads it)."
+        "summary": "A structural-locked scope over every chunk holding the requested components and none of the excluded ones (the Begin\noverloads taking a QueryExclude or excluded ids). A requested component must be switched on by default.\nPass QueryExclude.NothingSwitchedOff to include switched-off components. An excluded component always\ndisqualifies the entity, even when switched off. Use with 'using': the world stays locked until Dispose. Structural\nrequests made inside are deferred to the end of the scope, and a scope still open at the end of the phase is\nforce-closed with a warning. Entity.Create inside the scope returns a reserved entity that is not alive until the\nscope closes (IsAlive, HasComponent and GetComponent answer as for a dead entity); its AddComponent, SetComponent,\nRemoveComponent, AddScript and Destroy calls and its Name, Tag, Layer and Enabled setters are recorded behind the\ncreate and applied when the scope closes (the component requests in call order), so the entity is created with its\ncomponents and scripts then. The writes of the component facades (Transform, Rigidbody, CharacterController,\nAudioSource) on it are kept in call order and made once the scope closes, right after the flush that created it, so\nafter every component request of the scope; their reads throw as for a dead entity. The query is a mutable ref\nstruct: a copy keeps the scope's chunk pointers after the original's Dispose, and the spans of its chunks point into\nnative memory. Neither a copy nor a span may be used after Dispose (undefined; outside Distribution the native side\noverwrites the chunk views at the end of the scope, which catches some of these uses, never all).\nEvery column is writable and counts as changed for the systems that run after the scope, unless the Begin call\nnames it in a QueryReadOnly: a read-only column keeps its change version, and ChunkView.Get on it throws\n(ChunkView.GetReadOnly reads it)."
       },
       "members": [
         {
@@ -8049,6 +8162,23 @@
           }
         },
         {
+          "id": "M:Conjure.Dod.QueryExclude.AndKeepSwitchedOff",
+          "kind": "method",
+          "name": "AndKeepSwitchedOff",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Dod.QueryExclude",
+              "text": "QueryExclude"
+            },
+            " AndKeepSwitchedOff()"
+          ],
+          "doc": {
+            "summary": "Keeps the exclusions in this list and includes rows where a requested component is switched off.\nCombine this with Inactive to skip disabled objects and their descendants."
+          }
+        },
+        {
           "id": "M:Conjure.Dod.QueryExclude.Of``1",
           "kind": "method",
           "name": "Of",
@@ -8063,7 +8193,7 @@
             " Of<T>()\n    where T : unmanaged"
           ],
           "doc": {
-            "summary": "A list that skips the entities holding T."
+            "summary": "Skips every entity holding T, even when T is switched off."
           }
         },
         {
@@ -8123,6 +8253,24 @@
           ],
           "doc": {
             "summary": "Skips the entities holding Disabled or Inactive: a disabled entity and every descendant of\none, the same \"not active\" meaning the script callbacks use."
+          }
+        },
+        {
+          "id": "P:Conjure.Dod.QueryExclude.NothingSwitchedOff",
+          "kind": "property",
+          "name": "NothingSwitchedOff",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static ",
+            {
+              "ref": "T:Conjure.Dod.QueryExclude",
+              "text": "QueryExclude"
+            },
+            " NothingSwitchedOff { get; }"
+          ],
+          "doc": {
+            "summary": "Visits every entity holding the requested components, even when one of them is switched off.\nThis option uses none of the eight exclusions."
           }
         }
       ]
@@ -8658,7 +8806,7 @@
         "T:System.IEquatable`1"
       ],
       "doc": {
-        "summary": "An entity handle: the packed 64-bit id (index | generation &lt;&lt; 32) and nothing else. Every member calls native\non the main thread. One failure convention: predicates, finders and getters of identity (IsAlive, HasComponent,\nTryGetComponent, Name, Tag, GetScript) answer false / \"\" / null for a dead entity; GetComponent, AddComponent,\nSetComponent, AddScript and every setter throw, EntityNotAliveException for a dead entity and\nInvalidOperationException when the component is missing or already present (or the world refuses the change);\nRemoveComponent and Destroy return false when there was nothing to do (the List.Remove idiom). An entity Create (or\nCreateMany, or Prefab.Instantiate) reserved inside a ComponentQuery scope is not alive until the scope closes:\nIsAlive, HasComponent, TryGetComponent, Name, Tag and the other getters answer as for a dead entity and GetComponent\nthrows EntityNotAliveException, while AddComponent, SetComponent, RemoveComponent, AddScript, Destroy and the Name,\nTag, Layer and Enabled setters on it are recorded and applied when the scope closes (the component requests in call\norder, Enabled once the entity exists), so the entity exists with its components then; Destroy on a\nPrefab.Instantiate root cancels the instantiation. The writes of the component facades (Transform, Rigidbody,\nCharacterController, AudioSource) on a reserved entity are kept and made in call order right after the scope closed,\nand their reads throw EntityNotAliveException until then."
+        "summary": "An entity handle: the packed 64-bit id (index | generation &lt;&lt; 32) and nothing else. Every member calls native\non the main thread. One failure convention: predicates, finders and getters of identity (IsAlive, HasComponent,\nTryGetComponent, Name, Tag, GetScript) answer false / \"\" / null for a dead entity; GetComponent, AddComponent,\nSetComponent, AddScript and every setter throw, EntityNotAliveException for a dead entity and\nInvalidOperationException when the component is missing or already present (or the world refuses the change);\nRemoveComponent and Destroy return false when there was nothing to do (the List.Remove idiom). An entity Create (or\nCreateMany, or Prefab.Instantiate) reserved inside a ComponentQuery scope is not alive until the scope closes:\nIsAlive, HasComponent, TryGetComponent, Name, Tag and the other getters answer as for a dead entity and GetComponent\nthrows EntityNotAliveException. AddComponent, SetComponent, SetComponentEnabled, RemoveComponent, AddScript,\nDestroy, and the Name, Tag, Layer, and Enabled setters apply at scope close (the component requests in call\norder, Enabled once the entity exists), so the entity exists with its components then; Destroy on a\nPrefab.Instantiate root cancels the instantiation. The writes of the component facades (Transform, Rigidbody,\nCharacterController, AudioSource) on a reserved entity are kept and made in call order right after the scope closed,\nand their reads throw EntityNotAliveException until then."
       },
       "members": [
         {
@@ -8798,6 +8946,30 @@
           ],
           "doc": {
             "summary": "True when the entity carries a T; false for a dead entity (a predicate never throws for that), and for one\nCreate reserved inside the current ComponentQuery scope even after an AddComponent of T: the component exists\nonce the scope closes. Throws InvalidOperationException when T does not resolve to a registered component."
+          }
+        },
+        {
+          "id": "M:Conjure.Entity.IsComponentEnabled``1",
+          "kind": "method",
+          "name": "IsComponentEnabled",
+          "access": "public",
+          "declaration": [
+            "public bool IsComponentEnabled<T>()\n    where T : unmanaged"
+          ],
+          "doc": {
+            "summary": "True when this entity has a switchable T and its own switch is on, even under a disabled parent.\nReturns false for a dead entity, a missing component, or a type without a switch. Inside a query,\nreads the state from before the query opened."
+          }
+        },
+        {
+          "id": "M:Conjure.Entity.SetComponentEnabled``1(System.Boolean)",
+          "kind": "method",
+          "name": "SetComponentEnabled",
+          "access": "public",
+          "declaration": [
+            "public void SetComponentEnabled<T>(\n    bool enabled)\n    where T : unmanaged"
+          ],
+          "doc": {
+            "summary": "Turns T on or off without removing its data. HasComponent, GetComponent, and SetComponent still work\nwhen T is off. Inside a query this takes effect when the outermost scope closes, in call order with\nAddComponent, including on a newly created entity. Throws EntityNotAliveException for a dead entity,\nor InvalidOperationException if T is missing or has no switch."
           }
         },
         {
@@ -11404,14 +11576,66 @@
           }
         },
         {
+          "id": "F:Conjure.Interop.NativeFunction.ComponentSetEnabled",
+          "kind": "enum_member",
+          "name": "ComponentSetEnabled",
+          "access": "public",
+          "declaration": [
+            "ComponentSetEnabled = 18"
+          ],
+          "value": "18",
+          "doc": {
+            "summary": "The set enabled function of the component group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.ComponentIsEnabled",
+          "kind": "enum_member",
+          "name": "ComponentIsEnabled",
+          "access": "public",
+          "declaration": [
+            "ComponentIsEnabled = 19"
+          ],
+          "value": "19",
+          "doc": {
+            "summary": "The is enabled function of the component group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.ScriptSetEnabled",
+          "kind": "enum_member",
+          "name": "ScriptSetEnabled",
+          "access": "public",
+          "declaration": [
+            "ScriptSetEnabled = 20"
+          ],
+          "value": "20",
+          "doc": {
+            "summary": "The set enabled function of the script group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.ScriptIsEnabled",
+          "kind": "enum_member",
+          "name": "ScriptIsEnabled",
+          "access": "public",
+          "declaration": [
+            "ScriptIsEnabled = 21"
+          ],
+          "value": "21",
+          "doc": {
+            "summary": "The is enabled function of the script group."
+          }
+        },
+        {
           "id": "F:Conjure.Interop.NativeFunction.QueryBegin",
           "kind": "enum_member",
           "name": "QueryBegin",
           "access": "public",
           "declaration": [
-            "QueryBegin = 18"
+            "QueryBegin = 22"
           ],
-          "value": "18",
+          "value": "22",
           "doc": {
             "summary": "The begin function of the query group."
           }
@@ -11422,9 +11646,9 @@
           "name": "QueryBeginAccess",
           "access": "public",
           "declaration": [
-            "QueryBeginAccess = 19"
+            "QueryBeginAccess = 23"
           ],
-          "value": "19",
+          "value": "23",
           "doc": {
             "summary": "The begin access function of the query group."
           }
@@ -11435,9 +11659,9 @@
           "name": "QueryEnd",
           "access": "public",
           "declaration": [
-            "QueryEnd = 20"
+            "QueryEnd = 24"
           ],
-          "value": "20",
+          "value": "24",
           "doc": {
             "summary": "The end function of the query group."
           }
@@ -11448,9 +11672,9 @@
           "name": "TransformGetLocal",
           "access": "public",
           "declaration": [
-            "TransformGetLocal = 21"
+            "TransformGetLocal = 25"
           ],
-          "value": "21",
+          "value": "25",
           "doc": {
             "summary": "The get local function of the transform group."
           }
@@ -11461,9 +11685,9 @@
           "name": "TransformSetLocal",
           "access": "public",
           "declaration": [
-            "TransformSetLocal = 22"
+            "TransformSetLocal = 26"
           ],
-          "value": "22",
+          "value": "26",
           "doc": {
             "summary": "The set local function of the transform group."
           }
@@ -11474,9 +11698,9 @@
           "name": "TransformGetWorldMatrix",
           "access": "public",
           "declaration": [
-            "TransformGetWorldMatrix = 23"
+            "TransformGetWorldMatrix = 27"
           ],
-          "value": "23",
+          "value": "27",
           "doc": {
             "summary": "The get world matrix function of the transform group."
           }
@@ -11487,9 +11711,9 @@
           "name": "TransformGetWorld",
           "access": "public",
           "declaration": [
-            "TransformGetWorld = 24"
+            "TransformGetWorld = 28"
           ],
-          "value": "24",
+          "value": "28",
           "doc": {
             "summary": "The get world function of the transform group."
           }
@@ -11500,9 +11724,9 @@
           "name": "TransformSetWorld",
           "access": "public",
           "declaration": [
-            "TransformSetWorld = 25"
+            "TransformSetWorld = 29"
           ],
-          "value": "25",
+          "value": "29",
           "doc": {
             "summary": "The set world function of the transform group."
           }
@@ -11513,9 +11737,9 @@
           "name": "TransformSetParentEx",
           "access": "public",
           "declaration": [
-            "TransformSetParentEx = 26"
+            "TransformSetParentEx = 30"
           ],
-          "value": "26",
+          "value": "30",
           "doc": {
             "summary": "The set parent ex function of the transform group."
           }
@@ -11526,9 +11750,9 @@
           "name": "TransformGetInterpolated",
           "access": "public",
           "declaration": [
-            "TransformGetInterpolated = 27"
+            "TransformGetInterpolated = 31"
           ],
-          "value": "27",
+          "value": "31",
           "doc": {
             "summary": "The get interpolated function of the transform group."
           }
@@ -11539,9 +11763,9 @@
           "name": "EntitySetName",
           "access": "public",
           "declaration": [
-            "EntitySetName = 28"
+            "EntitySetName = 32"
           ],
-          "value": "28",
+          "value": "32",
           "doc": {
             "summary": "The set name function of the entity group."
           }
@@ -11552,9 +11776,9 @@
           "name": "EntityGetParent",
           "access": "public",
           "declaration": [
-            "EntityGetParent = 29"
+            "EntityGetParent = 33"
           ],
-          "value": "29",
+          "value": "33",
           "doc": {
             "summary": "The get parent function of the entity group."
           }
@@ -11565,9 +11789,9 @@
           "name": "EntityGetRoot",
           "access": "public",
           "declaration": [
-            "EntityGetRoot = 30"
+            "EntityGetRoot = 34"
           ],
-          "value": "30",
+          "value": "34",
           "doc": {
             "summary": "The get root function of the entity group."
           }
@@ -11578,9 +11802,9 @@
           "name": "EntityGetChildren",
           "access": "public",
           "declaration": [
-            "EntityGetChildren = 31"
+            "EntityGetChildren = 35"
           ],
-          "value": "31",
+          "value": "35",
           "doc": {
             "summary": "The get children function of the entity group."
           }
@@ -11591,9 +11815,9 @@
           "name": "EntitySetEnabled",
           "access": "public",
           "declaration": [
-            "EntitySetEnabled = 32"
+            "EntitySetEnabled = 36"
           ],
-          "value": "32",
+          "value": "36",
           "doc": {
             "summary": "The set enabled function of the entity group."
           }
@@ -11604,9 +11828,9 @@
           "name": "EntityIsEnabled",
           "access": "public",
           "declaration": [
-            "EntityIsEnabled = 33"
+            "EntityIsEnabled = 37"
           ],
-          "value": "33",
+          "value": "37",
           "doc": {
             "summary": "The is enabled function of the entity group."
           }
@@ -11617,9 +11841,9 @@
           "name": "EntityGetTag",
           "access": "public",
           "declaration": [
-            "EntityGetTag = 34"
+            "EntityGetTag = 38"
           ],
-          "value": "34",
+          "value": "38",
           "doc": {
             "summary": "The get tag function of the entity group."
           }
@@ -11630,9 +11854,9 @@
           "name": "EntitySetTag",
           "access": "public",
           "declaration": [
-            "EntitySetTag = 35"
+            "EntitySetTag = 39"
           ],
-          "value": "35",
+          "value": "39",
           "doc": {
             "summary": "The set tag function of the entity group."
           }
@@ -11643,9 +11867,9 @@
           "name": "EntityGetLayer",
           "access": "public",
           "declaration": [
-            "EntityGetLayer = 36"
+            "EntityGetLayer = 40"
           ],
-          "value": "36",
+          "value": "40",
           "doc": {
             "summary": "The get layer function of the entity group."
           }
@@ -11656,9 +11880,9 @@
           "name": "EntitySetLayer",
           "access": "public",
           "declaration": [
-            "EntitySetLayer = 37"
+            "EntitySetLayer = 41"
           ],
-          "value": "37",
+          "value": "41",
           "doc": {
             "summary": "The set layer function of the entity group."
           }
@@ -11669,9 +11893,9 @@
           "name": "EntityGetGuid",
           "access": "public",
           "declaration": [
-            "EntityGetGuid = 38"
+            "EntityGetGuid = 42"
           ],
-          "value": "38",
+          "value": "42",
           "doc": {
             "summary": "The get guid function of the entity group."
           }
@@ -11682,9 +11906,9 @@
           "name": "EntityFindByGuid",
           "access": "public",
           "declaration": [
-            "EntityFindByGuid = 39"
+            "EntityFindByGuid = 43"
           ],
-          "value": "39",
+          "value": "43",
           "doc": {
             "summary": "The find by guid function of the entity group."
           }
@@ -11695,9 +11919,9 @@
           "name": "EntityFindByTag",
           "access": "public",
           "declaration": [
-            "EntityFindByTag = 40"
+            "EntityFindByTag = 44"
           ],
-          "value": "40",
+          "value": "44",
           "doc": {
             "summary": "The find by tag function of the entity group."
           }
@@ -11708,9 +11932,9 @@
           "name": "EntityFindByLayer",
           "access": "public",
           "declaration": [
-            "EntityFindByLayer = 41"
+            "EntityFindByLayer = 45"
           ],
-          "value": "41",
+          "value": "45",
           "doc": {
             "summary": "The find by layer function of the entity group."
           }
@@ -11721,9 +11945,9 @@
           "name": "EntityDuplicate",
           "access": "public",
           "declaration": [
-            "EntityDuplicate = 42"
+            "EntityDuplicate = 46"
           ],
-          "value": "42",
+          "value": "46",
           "doc": {
             "summary": "The duplicate function of the entity group."
           }
@@ -11734,9 +11958,9 @@
           "name": "EntityCreateMany",
           "access": "public",
           "declaration": [
-            "EntityCreateMany = 43"
+            "EntityCreateMany = 47"
           ],
-          "value": "43",
+          "value": "47",
           "doc": {
             "summary": "The create many function of the entity group."
           }
@@ -11747,9 +11971,9 @@
           "name": "SceneRequestLoad",
           "access": "public",
           "declaration": [
-            "SceneRequestLoad = 44"
+            "SceneRequestLoad = 48"
           ],
-          "value": "44",
+          "value": "48",
           "doc": {
             "summary": "The request load function of the scene group."
           }
@@ -11760,9 +11984,9 @@
           "name": "SceneRequestLoadAsset",
           "access": "public",
           "declaration": [
-            "SceneRequestLoadAsset = 45"
+            "SceneRequestLoadAsset = 49"
           ],
-          "value": "45",
+          "value": "49",
           "doc": {
             "summary": "The request load asset function of the scene group."
           }
@@ -11773,9 +11997,9 @@
           "name": "SceneRequestUnload",
           "access": "public",
           "declaration": [
-            "SceneRequestUnload = 46"
+            "SceneRequestUnload = 50"
           ],
-          "value": "46",
+          "value": "50",
           "doc": {
             "summary": "The request unload function of the scene group."
           }
@@ -11786,9 +12010,9 @@
           "name": "SceneIsLoaded",
           "access": "public",
           "declaration": [
-            "SceneIsLoaded = 47"
+            "SceneIsLoaded = 51"
           ],
-          "value": "47",
+          "value": "51",
           "doc": {
             "summary": "The is loaded function of the scene group."
           }
@@ -11799,9 +12023,9 @@
           "name": "SceneIsLoadPending",
           "access": "public",
           "declaration": [
-            "SceneIsLoadPending = 48"
+            "SceneIsLoadPending = 52"
           ],
-          "value": "48",
+          "value": "52",
           "doc": {
             "summary": "The is load pending function of the scene group."
           }
@@ -11812,9 +12036,9 @@
           "name": "SceneActivePath",
           "access": "public",
           "declaration": [
-            "SceneActivePath = 49"
+            "SceneActivePath = 53"
           ],
-          "value": "49",
+          "value": "53",
           "doc": {
             "summary": "The active path function of the scene group."
           }
@@ -11825,9 +12049,9 @@
           "name": "SceneLoadedCount",
           "access": "public",
           "declaration": [
-            "SceneLoadedCount = 50"
+            "SceneLoadedCount = 54"
           ],
-          "value": "50",
+          "value": "54",
           "doc": {
             "summary": "The loaded count function of the scene group."
           }
@@ -11838,9 +12062,9 @@
           "name": "SceneLoadedPath",
           "access": "public",
           "declaration": [
-            "SceneLoadedPath = 51"
+            "SceneLoadedPath = 55"
           ],
-          "value": "51",
+          "value": "55",
           "doc": {
             "summary": "The loaded path function of the scene group."
           }
@@ -11851,9 +12075,9 @@
           "name": "SceneEntityCount",
           "access": "public",
           "declaration": [
-            "SceneEntityCount = 52"
+            "SceneEntityCount = 56"
           ],
-          "value": "52",
+          "value": "56",
           "doc": {
             "summary": "The entity count function of the scene group."
           }
@@ -11864,9 +12088,9 @@
           "name": "SceneStructureVersion",
           "access": "public",
           "declaration": [
-            "SceneStructureVersion = 53"
+            "SceneStructureVersion = 57"
           ],
-          "value": "53",
+          "value": "57",
           "doc": {
             "summary": "The structure version function of the scene group."
           }
@@ -11877,9 +12101,9 @@
           "name": "SceneRoots",
           "access": "public",
           "declaration": [
-            "SceneRoots = 54"
+            "SceneRoots = 58"
           ],
-          "value": "54",
+          "value": "58",
           "doc": {
             "summary": "The roots function of the scene group."
           }
@@ -11890,9 +12114,9 @@
           "name": "PrefabInstantiate",
           "access": "public",
           "declaration": [
-            "PrefabInstantiate = 55"
+            "PrefabInstantiate = 59"
           ],
-          "value": "55",
+          "value": "59",
           "doc": {
             "summary": "The instantiate function of the prefab group."
           }
@@ -11903,9 +12127,9 @@
           "name": "PrefabInstantiateMany",
           "access": "public",
           "declaration": [
-            "PrefabInstantiateMany = 56"
+            "PrefabInstantiateMany = 60"
           ],
-          "value": "56",
+          "value": "60",
           "doc": {
             "summary": "The instantiate many function of the prefab group."
           }
@@ -11916,9 +12140,9 @@
           "name": "PrefabSourceOf",
           "access": "public",
           "declaration": [
-            "PrefabSourceOf = 57"
+            "PrefabSourceOf = 61"
           ],
-          "value": "57",
+          "value": "61",
           "doc": {
             "summary": "The source of function of the prefab group."
           }
@@ -11929,9 +12153,9 @@
           "name": "PrefabIsInstanceRoot",
           "access": "public",
           "declaration": [
-            "PrefabIsInstanceRoot = 58"
+            "PrefabIsInstanceRoot = 62"
           ],
-          "value": "58",
+          "value": "62",
           "doc": {
             "summary": "The is instance root function of the prefab group."
           }
@@ -11942,9 +12166,9 @@
           "name": "PhysicsRaycast",
           "access": "public",
           "declaration": [
-            "PhysicsRaycast = 59"
+            "PhysicsRaycast = 63"
           ],
-          "value": "59",
+          "value": "63",
           "doc": {
             "summary": "The raycast function of the physics group."
           }
@@ -11955,9 +12179,9 @@
           "name": "PhysicsRaycastAll",
           "access": "public",
           "declaration": [
-            "PhysicsRaycastAll = 60"
+            "PhysicsRaycastAll = 64"
           ],
-          "value": "60",
+          "value": "64",
           "doc": {
             "summary": "The raycast all function of the physics group."
           }
@@ -11968,9 +12192,9 @@
           "name": "PhysicsShapeCast",
           "access": "public",
           "declaration": [
-            "PhysicsShapeCast = 61"
+            "PhysicsShapeCast = 65"
           ],
-          "value": "61",
+          "value": "65",
           "doc": {
             "summary": "The shape cast function of the physics group."
           }
@@ -11981,9 +12205,9 @@
           "name": "PhysicsOverlapSphere",
           "access": "public",
           "declaration": [
-            "PhysicsOverlapSphere = 62"
+            "PhysicsOverlapSphere = 66"
           ],
-          "value": "62",
+          "value": "66",
           "doc": {
             "summary": "The overlap sphere function of the physics group."
           }
@@ -11994,9 +12218,9 @@
           "name": "PhysicsOverlapBox",
           "access": "public",
           "declaration": [
-            "PhysicsOverlapBox = 63"
+            "PhysicsOverlapBox = 67"
           ],
-          "value": "63",
+          "value": "67",
           "doc": {
             "summary": "The overlap box function of the physics group."
           }
@@ -12007,9 +12231,9 @@
           "name": "PhysicsGetLinearVelocity",
           "access": "public",
           "declaration": [
-            "PhysicsGetLinearVelocity = 64"
+            "PhysicsGetLinearVelocity = 68"
           ],
-          "value": "64",
+          "value": "68",
           "doc": {
             "summary": "The get linear velocity function of the physics group."
           }
@@ -12020,9 +12244,9 @@
           "name": "PhysicsSetLinearVelocity",
           "access": "public",
           "declaration": [
-            "PhysicsSetLinearVelocity = 65"
+            "PhysicsSetLinearVelocity = 69"
           ],
-          "value": "65",
+          "value": "69",
           "doc": {
             "summary": "The set linear velocity function of the physics group."
           }
@@ -12033,9 +12257,9 @@
           "name": "PhysicsGetAngularVelocity",
           "access": "public",
           "declaration": [
-            "PhysicsGetAngularVelocity = 66"
+            "PhysicsGetAngularVelocity = 70"
           ],
-          "value": "66",
+          "value": "70",
           "doc": {
             "summary": "The get angular velocity function of the physics group."
           }
@@ -12046,9 +12270,9 @@
           "name": "PhysicsSetAngularVelocity",
           "access": "public",
           "declaration": [
-            "PhysicsSetAngularVelocity = 67"
+            "PhysicsSetAngularVelocity = 71"
           ],
-          "value": "67",
+          "value": "71",
           "doc": {
             "summary": "The set angular velocity function of the physics group."
           }
@@ -12059,9 +12283,9 @@
           "name": "PhysicsAddForce",
           "access": "public",
           "declaration": [
-            "PhysicsAddForce = 68"
+            "PhysicsAddForce = 72"
           ],
-          "value": "68",
+          "value": "72",
           "doc": {
             "summary": "The add force function of the physics group."
           }
@@ -12072,9 +12296,9 @@
           "name": "PhysicsAddForceAt",
           "access": "public",
           "declaration": [
-            "PhysicsAddForceAt = 69"
+            "PhysicsAddForceAt = 73"
           ],
-          "value": "69",
+          "value": "73",
           "doc": {
             "summary": "The add force at function of the physics group."
           }
@@ -12085,9 +12309,9 @@
           "name": "PhysicsAddTorque",
           "access": "public",
           "declaration": [
-            "PhysicsAddTorque = 70"
+            "PhysicsAddTorque = 74"
           ],
-          "value": "70",
+          "value": "74",
           "doc": {
             "summary": "The add torque function of the physics group."
           }
@@ -12098,9 +12322,9 @@
           "name": "PhysicsMoveKinematic",
           "access": "public",
           "declaration": [
-            "PhysicsMoveKinematic = 71"
+            "PhysicsMoveKinematic = 75"
           ],
-          "value": "71",
+          "value": "75",
           "doc": {
             "summary": "The move kinematic function of the physics group."
           }
@@ -12111,9 +12335,9 @@
           "name": "PhysicsTeleport",
           "access": "public",
           "declaration": [
-            "PhysicsTeleport = 72"
+            "PhysicsTeleport = 76"
           ],
-          "value": "72",
+          "value": "76",
           "doc": {
             "summary": "The teleport function of the physics group."
           }
@@ -12124,9 +12348,9 @@
           "name": "PhysicsIsSleeping",
           "access": "public",
           "declaration": [
-            "PhysicsIsSleeping = 73"
+            "PhysicsIsSleeping = 77"
           ],
-          "value": "73",
+          "value": "77",
           "doc": {
             "summary": "The is sleeping function of the physics group."
           }
@@ -12137,9 +12361,9 @@
           "name": "PhysicsWake",
           "access": "public",
           "declaration": [
-            "PhysicsWake = 74"
+            "PhysicsWake = 78"
           ],
-          "value": "74",
+          "value": "78",
           "doc": {
             "summary": "The wake function of the physics group."
           }
@@ -12150,9 +12374,9 @@
           "name": "PhysicsGetGravity",
           "access": "public",
           "declaration": [
-            "PhysicsGetGravity = 75"
+            "PhysicsGetGravity = 79"
           ],
-          "value": "75",
+          "value": "79",
           "doc": {
             "summary": "The get gravity function of the physics group."
           }
@@ -12163,9 +12387,9 @@
           "name": "PhysicsSetGravity",
           "access": "public",
           "declaration": [
-            "PhysicsSetGravity = 76"
+            "PhysicsSetGravity = 80"
           ],
-          "value": "76",
+          "value": "80",
           "doc": {
             "summary": "The set gravity function of the physics group."
           }
@@ -12176,9 +12400,9 @@
           "name": "PhysicsLayerIndex",
           "access": "public",
           "declaration": [
-            "PhysicsLayerIndex = 77"
+            "PhysicsLayerIndex = 81"
           ],
-          "value": "77",
+          "value": "81",
           "doc": {
             "summary": "The layer index function of the physics group."
           }
@@ -12189,9 +12413,9 @@
           "name": "PhysicsLayerName",
           "access": "public",
           "declaration": [
-            "PhysicsLayerName = 78"
+            "PhysicsLayerName = 82"
           ],
-          "value": "78",
+          "value": "82",
           "doc": {
             "summary": "The layer name function of the physics group."
           }
@@ -12202,9 +12426,9 @@
           "name": "PhysicsLayersCollide",
           "access": "public",
           "declaration": [
-            "PhysicsLayersCollide = 79"
+            "PhysicsLayersCollide = 83"
           ],
-          "value": "79",
+          "value": "83",
           "doc": {
             "summary": "The layers collide function of the physics group."
           }
@@ -12215,9 +12439,9 @@
           "name": "PhysicsCharacterMove",
           "access": "public",
           "declaration": [
-            "PhysicsCharacterMove = 80"
+            "PhysicsCharacterMove = 84"
           ],
-          "value": "80",
+          "value": "84",
           "doc": {
             "summary": "The character move function of the physics group."
           }
@@ -12228,9 +12452,9 @@
           "name": "PhysicsCharacterIsGrounded",
           "access": "public",
           "declaration": [
-            "PhysicsCharacterIsGrounded = 81"
+            "PhysicsCharacterIsGrounded = 85"
           ],
-          "value": "81",
+          "value": "85",
           "doc": {
             "summary": "The character is grounded function of the physics group."
           }
@@ -12241,9 +12465,9 @@
           "name": "PhysicsCharacterVelocity",
           "access": "public",
           "declaration": [
-            "PhysicsCharacterVelocity = 82"
+            "PhysicsCharacterVelocity = 86"
           ],
-          "value": "82",
+          "value": "86",
           "doc": {
             "summary": "The character velocity function of the physics group."
           }
@@ -12254,9 +12478,9 @@
           "name": "AudioPlay",
           "access": "public",
           "declaration": [
-            "AudioPlay = 83"
+            "AudioPlay = 87"
           ],
-          "value": "83",
+          "value": "87",
           "doc": {
             "summary": "The play function of the audio group."
           }
@@ -12267,9 +12491,9 @@
           "name": "AudioStop",
           "access": "public",
           "declaration": [
-            "AudioStop = 84"
+            "AudioStop = 88"
           ],
-          "value": "84",
+          "value": "88",
           "doc": {
             "summary": "The stop function of the audio group."
           }
@@ -12280,9 +12504,9 @@
           "name": "AudioPause",
           "access": "public",
           "declaration": [
-            "AudioPause = 85"
+            "AudioPause = 89"
           ],
-          "value": "85",
+          "value": "89",
           "doc": {
             "summary": "The pause function of the audio group."
           }
@@ -12293,9 +12517,9 @@
           "name": "AudioResume",
           "access": "public",
           "declaration": [
-            "AudioResume = 86"
+            "AudioResume = 90"
           ],
-          "value": "86",
+          "value": "90",
           "doc": {
             "summary": "The resume function of the audio group."
           }
@@ -12306,9 +12530,9 @@
           "name": "AudioIsPlaying",
           "access": "public",
           "declaration": [
-            "AudioIsPlaying = 87"
+            "AudioIsPlaying = 91"
           ],
-          "value": "87",
+          "value": "91",
           "doc": {
             "summary": "The is playing function of the audio group."
           }
@@ -12319,9 +12543,9 @@
           "name": "AudioPlayOneShot",
           "access": "public",
           "declaration": [
-            "AudioPlayOneShot = 88"
+            "AudioPlayOneShot = 92"
           ],
-          "value": "88",
+          "value": "92",
           "doc": {
             "summary": "The play one shot function of the audio group."
           }
@@ -12332,9 +12556,9 @@
           "name": "AudioSetGroupGain",
           "access": "public",
           "declaration": [
-            "AudioSetGroupGain = 89"
+            "AudioSetGroupGain = 93"
           ],
-          "value": "89",
+          "value": "93",
           "doc": {
             "summary": "The set group gain function of the audio group."
           }
@@ -12345,9 +12569,9 @@
           "name": "AudioGetGroupGain",
           "access": "public",
           "declaration": [
-            "AudioGetGroupGain = 90"
+            "AudioGetGroupGain = 94"
           ],
-          "value": "90",
+          "value": "94",
           "doc": {
             "summary": "The get group gain function of the audio group."
           }
@@ -12358,9 +12582,9 @@
           "name": "AudioSetMasterGain",
           "access": "public",
           "declaration": [
-            "AudioSetMasterGain = 91"
+            "AudioSetMasterGain = 95"
           ],
-          "value": "91",
+          "value": "95",
           "doc": {
             "summary": "The set master gain function of the audio group."
           }
@@ -12371,9 +12595,9 @@
           "name": "AudioGetMasterGain",
           "access": "public",
           "declaration": [
-            "AudioGetMasterGain = 92"
+            "AudioGetMasterGain = 96"
           ],
-          "value": "92",
+          "value": "96",
           "doc": {
             "summary": "The get master gain function of the audio group."
           }
@@ -12384,9 +12608,9 @@
           "name": "AudioClipDuration",
           "access": "public",
           "declaration": [
-            "AudioClipDuration = 93"
+            "AudioClipDuration = 97"
           ],
-          "value": "93",
+          "value": "97",
           "doc": {
             "summary": "The clip duration function of the audio group."
           }
@@ -12397,9 +12621,9 @@
           "name": "InputSetCursorMode",
           "access": "public",
           "declaration": [
-            "InputSetCursorMode = 94"
+            "InputSetCursorMode = 98"
           ],
-          "value": "94",
+          "value": "98",
           "doc": {
             "summary": "The set cursor mode function of the input group."
           }
@@ -12410,9 +12634,9 @@
           "name": "InputGetCursorMode",
           "access": "public",
           "declaration": [
-            "InputGetCursorMode = 95"
+            "InputGetCursorMode = 99"
           ],
-          "value": "95",
+          "value": "99",
           "doc": {
             "summary": "The get cursor mode function of the input group."
           }
@@ -12423,9 +12647,9 @@
           "name": "InputGamepadName",
           "access": "public",
           "declaration": [
-            "InputGamepadName = 96"
+            "InputGamepadName = 100"
           ],
-          "value": "96",
+          "value": "100",
           "doc": {
             "summary": "The gamepad name function of the input group."
           }
@@ -12436,9 +12660,9 @@
           "name": "InputInjectKey",
           "access": "public",
           "declaration": [
-            "InputInjectKey = 97"
+            "InputInjectKey = 101"
           ],
-          "value": "97",
+          "value": "101",
           "doc": {
             "summary": "The inject key function of the input group."
           }
@@ -12449,9 +12673,9 @@
           "name": "InputInjectMouseButton",
           "access": "public",
           "declaration": [
-            "InputInjectMouseButton = 98"
+            "InputInjectMouseButton = 102"
           ],
-          "value": "98",
+          "value": "102",
           "doc": {
             "summary": "The inject mouse button function of the input group."
           }
@@ -12462,9 +12686,9 @@
           "name": "InputInjectMouseMove",
           "access": "public",
           "declaration": [
-            "InputInjectMouseMove = 99"
+            "InputInjectMouseMove = 103"
           ],
-          "value": "99",
+          "value": "103",
           "doc": {
             "summary": "The inject mouse move function of the input group."
           }
@@ -12475,9 +12699,9 @@
           "name": "InputInjectGamepadButton",
           "access": "public",
           "declaration": [
-            "InputInjectGamepadButton = 100"
+            "InputInjectGamepadButton = 104"
           ],
-          "value": "100",
+          "value": "104",
           "doc": {
             "summary": "The inject gamepad button function of the input group."
           }
@@ -12488,9 +12712,9 @@
           "name": "InputInjectGamepadAxis",
           "access": "public",
           "declaration": [
-            "InputInjectGamepadAxis = 101"
+            "InputInjectGamepadAxis = 105"
           ],
-          "value": "101",
+          "value": "105",
           "doc": {
             "summary": "The inject gamepad axis function of the input group."
           }
@@ -12501,9 +12725,9 @@
           "name": "InputClipboardGet",
           "access": "public",
           "declaration": [
-            "InputClipboardGet = 102"
+            "InputClipboardGet = 106"
           ],
-          "value": "102",
+          "value": "106",
           "doc": {
             "summary": "The clipboard get function of the input group."
           }
@@ -12514,9 +12738,9 @@
           "name": "InputClipboardSet",
           "access": "public",
           "declaration": [
-            "InputClipboardSet = 103"
+            "InputClipboardSet = 107"
           ],
-          "value": "103",
+          "value": "107",
           "doc": {
             "summary": "The clipboard set function of the input group."
           }
@@ -12527,9 +12751,9 @@
           "name": "AssetRefGet",
           "access": "public",
           "declaration": [
-            "AssetRefGet = 104"
+            "AssetRefGet = 108"
           ],
-          "value": "104",
+          "value": "108",
           "doc": {
             "summary": "The ref get function of the asset group."
           }
@@ -12540,9 +12764,9 @@
           "name": "AssetRefBind",
           "access": "public",
           "declaration": [
-            "AssetRefBind = 105"
+            "AssetRefBind = 109"
           ],
-          "value": "105",
+          "value": "109",
           "doc": {
             "summary": "The ref bind function of the asset group."
           }
@@ -12553,9 +12777,9 @@
           "name": "AssetFind",
           "access": "public",
           "declaration": [
-            "AssetFind = 106"
+            "AssetFind = 110"
           ],
-          "value": "106",
+          "value": "110",
           "doc": {
             "summary": "The find function of the asset group."
           }
@@ -12566,9 +12790,9 @@
           "name": "AssetPathOf",
           "access": "public",
           "declaration": [
-            "AssetPathOf = 107"
+            "AssetPathOf = 111"
           ],
-          "value": "107",
+          "value": "111",
           "doc": {
             "summary": "The path of function of the asset group."
           }
@@ -12579,9 +12803,9 @@
           "name": "AssetLoad",
           "access": "public",
           "declaration": [
-            "AssetLoad = 108"
+            "AssetLoad = 112"
           ],
-          "value": "108",
+          "value": "112",
           "doc": {
             "summary": "The load function of the asset group."
           }
@@ -12592,9 +12816,9 @@
           "name": "AssetLoadBlocking",
           "access": "public",
           "declaration": [
-            "AssetLoadBlocking = 109"
+            "AssetLoadBlocking = 113"
           ],
-          "value": "109",
+          "value": "113",
           "doc": {
             "summary": "The load blocking function of the asset group."
           }
@@ -12605,9 +12829,9 @@
           "name": "AssetRelease",
           "access": "public",
           "declaration": [
-            "AssetRelease = 110"
+            "AssetRelease = 114"
           ],
-          "value": "110",
+          "value": "114",
           "doc": {
             "summary": "The release function of the asset group."
           }
@@ -12618,9 +12842,9 @@
           "name": "AssetTypeId",
           "access": "public",
           "declaration": [
-            "AssetTypeId = 111"
+            "AssetTypeId = 115"
           ],
-          "value": "111",
+          "value": "115",
           "doc": {
             "summary": "The type id function of the asset group."
           }
@@ -12631,9 +12855,9 @@
           "name": "DiagnosticsCheck",
           "access": "public",
           "declaration": [
-            "DiagnosticsCheck = 112"
+            "DiagnosticsCheck = 116"
           ],
-          "value": "112",
+          "value": "116",
           "doc": {
             "summary": "The check function of the diagnostics group."
           }
@@ -12644,9 +12868,9 @@
           "name": "DiagnosticsLastError",
           "access": "public",
           "declaration": [
-            "DiagnosticsLastError = 113"
+            "DiagnosticsLastError = 117"
           ],
-          "value": "113",
+          "value": "117",
           "doc": {
             "summary": "The last error function of the diagnostics group."
           }
@@ -12657,9 +12881,9 @@
           "name": "DiagnosticsDrawLine",
           "access": "public",
           "declaration": [
-            "DiagnosticsDrawLine = 114"
+            "DiagnosticsDrawLine = 118"
           ],
-          "value": "114",
+          "value": "118",
           "doc": {
             "summary": "The draw line function of the diagnostics group."
           }
@@ -12670,9 +12894,9 @@
           "name": "DiagnosticsDrawBox",
           "access": "public",
           "declaration": [
-            "DiagnosticsDrawBox = 115"
+            "DiagnosticsDrawBox = 119"
           ],
-          "value": "115",
+          "value": "119",
           "doc": {
             "summary": "The draw box function of the diagnostics group."
           }
@@ -12683,9 +12907,9 @@
           "name": "DiagnosticsDrawSphere",
           "access": "public",
           "declaration": [
-            "DiagnosticsDrawSphere = 116"
+            "DiagnosticsDrawSphere = 120"
           ],
-          "value": "116",
+          "value": "120",
           "doc": {
             "summary": "The draw sphere function of the diagnostics group."
           }
@@ -12696,9 +12920,9 @@
           "name": "DiagnosticsDrawText",
           "access": "public",
           "declaration": [
-            "DiagnosticsDrawText = 117"
+            "DiagnosticsDrawText = 121"
           ],
-          "value": "117",
+          "value": "121",
           "doc": {
             "summary": "The draw text function of the diagnostics group."
           }
@@ -12709,9 +12933,9 @@
           "name": "DiagnosticsFrameStats",
           "access": "public",
           "declaration": [
-            "DiagnosticsFrameStats = 118"
+            "DiagnosticsFrameStats = 122"
           ],
-          "value": "118",
+          "value": "122",
           "doc": {
             "summary": "The frame stats function of the diagnostics group."
           }
@@ -12722,9 +12946,9 @@
           "name": "DiagnosticsCallCount",
           "access": "public",
           "declaration": [
-            "DiagnosticsCallCount = 119"
+            "DiagnosticsCallCount = 123"
           ],
-          "value": "119",
+          "value": "123",
           "doc": {
             "summary": "The call count function of the diagnostics group."
           }
@@ -12735,9 +12959,9 @@
           "name": "ModulesCount",
           "access": "public",
           "declaration": [
-            "ModulesCount = 120"
+            "ModulesCount = 124"
           ],
-          "value": "120",
+          "value": "124",
           "doc": {
             "summary": "The count function of the modules group."
           }
@@ -12748,9 +12972,9 @@
           "name": "ModulesFind",
           "access": "public",
           "declaration": [
-            "ModulesFind = 121"
+            "ModulesFind = 125"
           ],
-          "value": "121",
+          "value": "125",
           "doc": {
             "summary": "The find function of the modules group."
           }
@@ -12761,9 +12985,9 @@
           "name": "ModulesInfo",
           "access": "public",
           "declaration": [
-            "ModulesInfo = 122"
+            "ModulesInfo = 126"
           ],
-          "value": "122",
+          "value": "126",
           "doc": {
             "summary": "The info function of the modules group."
           }
@@ -12774,9 +12998,9 @@
           "name": "ModulesName",
           "access": "public",
           "declaration": [
-            "ModulesName = 123"
+            "ModulesName = 127"
           ],
-          "value": "123",
+          "value": "127",
           "doc": {
             "summary": "The name function of the modules group."
           }
@@ -12787,9 +13011,9 @@
           "name": "EntityGetTagText",
           "access": "public",
           "declaration": [
-            "EntityGetTagText = 124"
+            "EntityGetTagText = 128"
           ],
-          "value": "124",
+          "value": "128",
           "doc": {
             "summary": "The get tag text function of the entity group."
           }
@@ -12800,9 +13024,9 @@
           "name": "EntitySpawn",
           "access": "public",
           "declaration": [
-            "EntitySpawn = 125"
+            "EntitySpawn = 129"
           ],
-          "value": "125",
+          "value": "129",
           "doc": {
             "summary": "The spawn function of the entity group."
           }
@@ -12813,9 +13037,9 @@
           "name": "CameraMain",
           "access": "public",
           "declaration": [
-            "CameraMain = 126"
+            "CameraMain = 130"
           ],
-          "value": "126",
+          "value": "130",
           "doc": {
             "summary": "The main function of the camera group."
           }
@@ -12826,9 +13050,9 @@
           "name": "CameraScreenRay",
           "access": "public",
           "declaration": [
-            "CameraScreenRay = 127"
+            "CameraScreenRay = 131"
           ],
-          "value": "127",
+          "value": "131",
           "doc": {
             "summary": "The screen ray function of the camera group."
           }
@@ -12839,9 +13063,9 @@
           "name": "CameraScreenToWorld",
           "access": "public",
           "declaration": [
-            "CameraScreenToWorld = 128"
+            "CameraScreenToWorld = 132"
           ],
-          "value": "128",
+          "value": "132",
           "doc": {
             "summary": "The screen to world function of the camera group."
           }
@@ -12852,9 +13076,9 @@
           "name": "CameraWorldToScreen",
           "access": "public",
           "declaration": [
-            "CameraWorldToScreen = 129"
+            "CameraWorldToScreen = 133"
           ],
-          "value": "129",
+          "value": "133",
           "doc": {
             "summary": "The world to screen function of the camera group."
           }
@@ -12865,9 +13089,9 @@
           "name": "RenderResolveSettings",
           "access": "public",
           "declaration": [
-            "RenderResolveSettings = 130"
+            "RenderResolveSettings = 134"
           ],
-          "value": "130",
+          "value": "134",
           "doc": {
             "summary": "The resolve settings function of the render group."
           }
@@ -12878,9 +13102,9 @@
           "name": "RenderingGetAntiAliasing",
           "access": "public",
           "declaration": [
-            "RenderingGetAntiAliasing = 131"
+            "RenderingGetAntiAliasing = 135"
           ],
-          "value": "131",
+          "value": "135",
           "doc": {
             "summary": "The get anti aliasing function of the rendering group."
           }
@@ -12891,9 +13115,9 @@
           "name": "RenderingSetAntiAliasing",
           "access": "public",
           "declaration": [
-            "RenderingSetAntiAliasing = 132"
+            "RenderingSetAntiAliasing = 136"
           ],
-          "value": "132",
+          "value": "136",
           "doc": {
             "summary": "The set anti aliasing function of the rendering group."
           }
@@ -12904,9 +13128,9 @@
           "name": "RenderingSupportedMsaaSampleCounts",
           "access": "public",
           "declaration": [
-            "RenderingSupportedMsaaSampleCounts = 133"
+            "RenderingSupportedMsaaSampleCounts = 137"
           ],
-          "value": "133",
+          "value": "137",
           "doc": {
             "summary": "The supported msaa sample counts function of the rendering group."
           }
@@ -12917,9 +13141,9 @@
           "name": "TimeSetScale",
           "access": "public",
           "declaration": [
-            "TimeSetScale = 134"
+            "TimeSetScale = 138"
           ],
-          "value": "134",
+          "value": "138",
           "doc": {
             "summary": "The set scale function of the time group."
           }
@@ -12930,9 +13154,9 @@
           "name": "UiIsAlive",
           "access": "public",
           "declaration": [
-            "UiIsAlive = 135"
+            "UiIsAlive = 139"
           ],
-          "value": "135",
+          "value": "139",
           "doc": {
             "summary": "The is alive function of the ui group."
           }
@@ -12943,9 +13167,9 @@
           "name": "UiMatches",
           "access": "public",
           "declaration": [
-            "UiMatches = 136"
+            "UiMatches = 140"
           ],
-          "value": "136",
+          "value": "140",
           "doc": {
             "summary": "The matches function of the ui group."
           }
@@ -12956,9 +13180,9 @@
           "name": "UiFindRegistered",
           "access": "public",
           "declaration": [
-            "UiFindRegistered = 137"
+            "UiFindRegistered = 141"
           ],
-          "value": "137",
+          "value": "141",
           "doc": {
             "summary": "The find registered function of the ui group."
           }
@@ -12969,9 +13193,9 @@
           "name": "UiGetBool",
           "access": "public",
           "declaration": [
-            "UiGetBool = 138"
+            "UiGetBool = 142"
           ],
-          "value": "138",
+          "value": "142",
           "doc": {
             "summary": "The get bool function of the ui group."
           }
@@ -12982,9 +13206,9 @@
           "name": "UiSetBool",
           "access": "public",
           "declaration": [
-            "UiSetBool = 139"
+            "UiSetBool = 143"
           ],
-          "value": "139",
+          "value": "143",
           "doc": {
             "summary": "The set bool function of the ui group."
           }
@@ -12995,9 +13219,9 @@
           "name": "UiGetI32",
           "access": "public",
           "declaration": [
-            "UiGetI32 = 140"
+            "UiGetI32 = 144"
           ],
-          "value": "140",
+          "value": "144",
           "doc": {
             "summary": "The get i32 function of the ui group."
           }
@@ -13008,9 +13232,9 @@
           "name": "UiSetI32",
           "access": "public",
           "declaration": [
-            "UiSetI32 = 141"
+            "UiSetI32 = 145"
           ],
-          "value": "141",
+          "value": "145",
           "doc": {
             "summary": "The set i32 function of the ui group."
           }
@@ -13021,9 +13245,9 @@
           "name": "UiGetF32",
           "access": "public",
           "declaration": [
-            "UiGetF32 = 142"
+            "UiGetF32 = 146"
           ],
-          "value": "142",
+          "value": "146",
           "doc": {
             "summary": "The get f32 function of the ui group."
           }
@@ -13034,9 +13258,9 @@
           "name": "UiSetF32",
           "access": "public",
           "declaration": [
-            "UiSetF32 = 143"
+            "UiSetF32 = 147"
           ],
-          "value": "143",
+          "value": "147",
           "doc": {
             "summary": "The set f32 function of the ui group."
           }
@@ -13047,9 +13271,9 @@
           "name": "UiGetColour",
           "access": "public",
           "declaration": [
-            "UiGetColour = 144"
+            "UiGetColour = 148"
           ],
-          "value": "144",
+          "value": "148",
           "doc": {
             "summary": "The get colour function of the ui group."
           }
@@ -13060,9 +13284,9 @@
           "name": "UiSetColour",
           "access": "public",
           "declaration": [
-            "UiSetColour = 145"
+            "UiSetColour = 149"
           ],
-          "value": "145",
+          "value": "149",
           "doc": {
             "summary": "The set colour function of the ui group."
           }
@@ -13073,9 +13297,9 @@
           "name": "UiGetString",
           "access": "public",
           "declaration": [
-            "UiGetString = 146"
+            "UiGetString = 150"
           ],
-          "value": "146",
+          "value": "150",
           "doc": {
             "summary": "The get string function of the ui group."
           }
@@ -13086,9 +13310,9 @@
           "name": "UiSetString",
           "access": "public",
           "declaration": [
-            "UiSetString = 147"
+            "UiSetString = 151"
           ],
-          "value": "147",
+          "value": "151",
           "doc": {
             "summary": "The set string function of the ui group."
           }
@@ -13099,9 +13323,9 @@
           "name": "UiGetAsset",
           "access": "public",
           "declaration": [
-            "UiGetAsset = 148"
+            "UiGetAsset = 152"
           ],
-          "value": "148",
+          "value": "152",
           "doc": {
             "summary": "The get asset function of the ui group."
           }
@@ -13112,9 +13336,9 @@
           "name": "UiSetAsset",
           "access": "public",
           "declaration": [
-            "UiSetAsset = 149"
+            "UiSetAsset = 153"
           ],
-          "value": "149",
+          "value": "153",
           "doc": {
             "summary": "The set asset function of the ui group."
           }
@@ -13125,9 +13349,9 @@
           "name": "UiSubscribe",
           "access": "public",
           "declaration": [
-            "UiSubscribe = 150"
+            "UiSubscribe = 154"
           ],
-          "value": "150",
+          "value": "154",
           "doc": {
             "summary": "The subscribe function of the ui group."
           }
@@ -13138,9 +13362,9 @@
           "name": "UiUnsubscribe",
           "access": "public",
           "declaration": [
-            "UiUnsubscribe = 151"
+            "UiUnsubscribe = 155"
           ],
-          "value": "151",
+          "value": "155",
           "doc": {
             "summary": "The unsubscribe function of the ui group."
           }
@@ -13151,9 +13375,9 @@
           "name": "UiShowScreen",
           "access": "public",
           "declaration": [
-            "UiShowScreen = 152"
+            "UiShowScreen = 156"
           ],
-          "value": "152",
+          "value": "156",
           "doc": {
             "summary": "The show screen function of the ui group."
           }
@@ -13164,9 +13388,9 @@
           "name": "SaveGetDirectory",
           "access": "public",
           "declaration": [
-            "SaveGetDirectory = 153"
+            "SaveGetDirectory = 157"
           ],
-          "value": "153",
+          "value": "157",
           "doc": {
             "summary": "The get directory function of the save group."
           }
@@ -13177,9 +13401,9 @@
           "name": "ApplicationQuit",
           "access": "public",
           "declaration": [
-            "ApplicationQuit = 154"
+            "ApplicationQuit = 158"
           ],
-          "value": "154",
+          "value": "158",
           "doc": {
             "summary": "The quit function of the application group."
           }
@@ -13190,9 +13414,9 @@
           "name": "WindowGetState",
           "access": "public",
           "declaration": [
-            "WindowGetState = 155"
+            "WindowGetState = 159"
           ],
-          "value": "155",
+          "value": "159",
           "doc": {
             "summary": "The get state function of the window group."
           }
@@ -13203,9 +13427,9 @@
           "name": "WindowGetTitle",
           "access": "public",
           "declaration": [
-            "WindowGetTitle = 156"
+            "WindowGetTitle = 160"
           ],
-          "value": "156",
+          "value": "160",
           "doc": {
             "summary": "The get title function of the window group."
           }
@@ -13216,9 +13440,9 @@
           "name": "WindowSetTitle",
           "access": "public",
           "declaration": [
-            "WindowSetTitle = 157"
+            "WindowSetTitle = 161"
           ],
-          "value": "157",
+          "value": "161",
           "doc": {
             "summary": "The set title function of the window group."
           }
@@ -13229,9 +13453,9 @@
           "name": "WindowSetSize",
           "access": "public",
           "declaration": [
-            "WindowSetSize = 158"
+            "WindowSetSize = 162"
           ],
-          "value": "158",
+          "value": "162",
           "doc": {
             "summary": "The set size function of the window group."
           }
@@ -13242,9 +13466,9 @@
           "name": "WindowSetFullscreen",
           "access": "public",
           "declaration": [
-            "WindowSetFullscreen = 159"
+            "WindowSetFullscreen = 163"
           ],
-          "value": "159",
+          "value": "163",
           "doc": {
             "summary": "The set fullscreen function of the window group."
           }
@@ -13255,9 +13479,9 @@
           "name": "RenderMeshExists",
           "access": "public",
           "declaration": [
-            "RenderMeshExists = 160"
+            "RenderMeshExists = 164"
           ],
-          "value": "160",
+          "value": "164",
           "doc": {
             "summary": "The mesh exists function of the render group."
           }
@@ -13268,9 +13492,9 @@
           "name": "RenderMeshGetAsset",
           "access": "public",
           "declaration": [
-            "RenderMeshGetAsset = 161"
+            "RenderMeshGetAsset = 165"
           ],
-          "value": "161",
+          "value": "165",
           "doc": {
             "summary": "The mesh get asset function of the render group."
           }
@@ -13281,9 +13505,9 @@
           "name": "RenderMeshSetAsset",
           "access": "public",
           "declaration": [
-            "RenderMeshSetAsset = 162"
+            "RenderMeshSetAsset = 166"
           ],
-          "value": "162",
+          "value": "166",
           "doc": {
             "summary": "The mesh set asset function of the render group."
           }
@@ -13294,9 +13518,9 @@
           "name": "RenderMeshGetShadow",
           "access": "public",
           "declaration": [
-            "RenderMeshGetShadow = 163"
+            "RenderMeshGetShadow = 167"
           ],
-          "value": "163",
+          "value": "167",
           "doc": {
             "summary": "The mesh get shadow function of the render group."
           }
@@ -13307,9 +13531,9 @@
           "name": "RenderMeshSetShadow",
           "access": "public",
           "declaration": [
-            "RenderMeshSetShadow = 164"
+            "RenderMeshSetShadow = 168"
           ],
-          "value": "164",
+          "value": "168",
           "doc": {
             "summary": "The mesh set shadow function of the render group."
           }
@@ -13320,9 +13544,9 @@
           "name": "RenderMeshGetColour",
           "access": "public",
           "declaration": [
-            "RenderMeshGetColour = 165"
+            "RenderMeshGetColour = 169"
           ],
-          "value": "165",
+          "value": "169",
           "doc": {
             "summary": "The mesh get colour function of the render group."
           }
@@ -13333,9 +13557,9 @@
           "name": "RenderMeshSetColour",
           "access": "public",
           "declaration": [
-            "RenderMeshSetColour = 166"
+            "RenderMeshSetColour = 170"
           ],
-          "value": "166",
+          "value": "170",
           "doc": {
             "summary": "The mesh set colour function of the render group."
           }
@@ -17860,6 +18084,18 @@
           }
         },
         {
+          "id": "P:Conjure.Rigidbody.Enabled",
+          "kind": "property",
+          "name": "Enabled",
+          "access": "public",
+          "declaration": [
+            "public bool Enabled { get; set; }"
+          ],
+          "doc": {
+            "summary": "The rigid body's own switch. Returns false if absent. Writes during a query take effect when\nits outermost scope closes. Setting it throws EntityNotAliveException for a dead entity or\nInvalidOperationException if the component is missing."
+          }
+        },
+        {
           "id": "P:Conjure.Rigidbody.LinearVelocity",
           "kind": "property",
           "name": "LinearVelocity",
@@ -18718,6 +18954,30 @@
           }
         },
         {
+          "id": "M:Conjure.ScriptBehaviour.IsComponentEnabled``1",
+          "kind": "method",
+          "name": "IsComponentEnabled",
+          "access": "public",
+          "declaration": [
+            "public bool IsComponentEnabled<T>()\n    where T : unmanaged"
+          ],
+          "doc": {
+            "summary": "True when this entity has a switchable T that is on. Reads the old state until an open query closes."
+          }
+        },
+        {
+          "id": "M:Conjure.ScriptBehaviour.SetComponentEnabled``1(System.Boolean)",
+          "kind": "method",
+          "name": "SetComponentEnabled",
+          "access": "public",
+          "declaration": [
+            "public void SetComponentEnabled<T>(\n    bool enabled)\n    where T : unmanaged"
+          ],
+          "doc": {
+            "summary": "Switches T on this entity, keeping its data. Inside a query the switch waits for the outermost scope\nto close. Throws EntityNotAliveException for a dead entity or InvalidOperationException for a missing\ncomponent or one with no switch."
+          }
+        },
+        {
           "id": "M:Conjure.ScriptBehaviour.AddComponent``1(``0@)",
           "kind": "method",
           "name": "AddComponent",
@@ -19012,6 +19272,18 @@
           }
         },
         {
+          "id": "P:Conjure.ScriptBehaviour.Enabled",
+          "kind": "property",
+          "name": "Enabled",
+          "access": "public",
+          "declaration": [
+            "public bool Enabled { get; set; }"
+          ],
+          "doc": {
+            "summary": "This script's own switch. Reads back immediately, even in OnCreate. Activity changes at the next\ncallback boundary described by IsActive. A destroyed script returns false and rejects writes with\nInvalidOperationException."
+          }
+        },
+        {
           "id": "P:Conjure.ScriptBehaviour.IsActive",
           "kind": "property",
           "name": "IsActive",
@@ -19020,7 +19292,7 @@
             "public bool IsActive { get; }"
           ],
           "doc": {
-            "summary": "True while the script runs: its entity is alive and neither it nor an ancestor is disabled, as of the last\npoint where activity changes take effect (every flush of the pending creates and destroys, which runs at the\nend of each phase and at the frame's begin and end, the start of each phase and collision dispatch, and\nbefore a hot reload or an edit of the entity's scripts), so it stays true for the rest of the phase\nin which the entity was disabled. It reads false inside OnDisable and OnDestroy and after the instance was\ndestroyed. While it is false the script gets no update or collision callbacks."
+            "summary": "True while the script runs. It must be switched on, its entity alive, and neither the entity nor\nan ancestor disabled as of the last point where activity changes take effect (every flush of\nthe pending creates and destroys, which runs at the\nend of each phase and at the frame's begin and end, the start of each phase and collision dispatch, and\nbefore a hot reload or an edit of the entity's scripts), so it stays true for the rest of the phase\nin which the entity was disabled. It reads false inside OnDisable and OnDestroy and after the instance was\ndestroyed. While it is false the script gets no update or collision callbacks."
           }
         },
         {

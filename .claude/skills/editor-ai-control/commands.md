@@ -13,8 +13,8 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `6737fb8a53bb6a88`
-- commands: 135
+- schemaHash: `9074bf73efe11a19`
+- commands: 136
 
 ## `asset.create_folder`
 
@@ -328,6 +328,7 @@ Arguments:
 |---|---|---|---|
 | `entity` | `string` | yes | guid or hierarchy path |
 | `type` | `string` | yes | |
+| `enabled` | `boolean` | no | Own switch, on by default for switchable types |
 | `value` | `map<string,any> \| null` | no | |
 | `entityRefs` | `array<object>` | no | entity references of a form the component's serializer owns (the script component's packed ids): each pointer of value, relative to it, becomes the packed id of the entity carrying the guid when the command runs (null: the null entity), its redo included |
 | `entityRefs[].pointer` | `string` | yes | |
@@ -337,6 +338,7 @@ Result:
 
 - `guid`: `string`
 - `type`: `string`
+- `enabled`: `boolean`
 - `value`: `map<string,any>`
 - `revision`: `integer`
 
@@ -358,6 +360,7 @@ Result:
 - `value`: `any`
 - `type`: `string`
 - `path`: `string`
+- `enabled`: `boolean`
 - `kind`: `string`
 
 ## `component.list`
@@ -376,6 +379,7 @@ Result:
 
 - `types`: `array<any>`
 - `count`: `integer`
+- `switchedOff`: `array<any>`
 
 ## `component.remove`
 
@@ -420,6 +424,28 @@ Result:
 - `previous`: `any`
 - `value`: `any`
 - `rotation`: `array<number | string | null>`
+- `revision`: `integer`
+
+## `component.set_enabled`
+
+Flags: `mutates`, `requires_scene`
+
+Changes one component's own switch. For scripts, supply the zero-based entry index in script.
+
+Arguments:
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `entity` | `string` | yes | guid or hierarchy path |
+| `type` | `string` | yes | |
+| `script` | `integer` | no | minimum 0 |
+| `enabled` | `boolean` | yes | |
+
+Result:
+
+- `guid`: `string`
+- `type`: `string`
+- `enabled`: `boolean`
 - `revision`: `integer`
 
 ## `component.set_many`
@@ -841,6 +867,7 @@ Arguments:
 | `guid` | `string` | no | |
 | `kind` | `"cube" \| "sphere" \| "plane" \| "cylinder" \| "capsule" \| "directional" \| "point" \| "spot" \| "camera" \| "sprite" \| "sound"` | no | |
 | `position` | `array<number>` | no | exactly 3 items |
+| `switchedOff` | `array<any>` | no | Component names and zero-based script indices |
 | `index` | `integer` | no | minimum 0 |
 | `components` | `map<string,any>` | no | |
 
@@ -953,7 +980,7 @@ Result:
 
 Flags: `requires_scene`, `read_only`
 
-Everything about an entity: identity, parent, children, enabled state and components as JSON.
+Returns identity, parent, children, enabled state, components, and switchedOff names and script indices.
 
 Arguments:
 
@@ -1419,7 +1446,7 @@ Flags: `requires_scene`, `playing_only`
 
 The pins of the play session (PLAYING or PAUSED) with the entity's name, whether it is alive and existed before
 play, who changed what it keeps last in play (changedBy), and for field and component pins the value now (current)
-and when play started (before).
+and when play started (before). Switchable component and script section pins also report enabled and beforeEnabled.
 
 Arguments:
 
@@ -1441,6 +1468,8 @@ Result:
 - `entries[].changedBy`: `"none" | "editor" | "inspector" | "gizmo" | "client" | "game"`; who changed what the pin
   keeps last in play: the origin of the latest command (the editor's UI, its Inspector or a gizmo drag, a protocol
   client) while the value still holds what it left, else the running game; none while nothing changed it
+- `entries[].enabled`: `boolean`
+- `entries[].beforeEnabled`: `boolean`
 - `entries[].current`: `any`; the pinned value now; null for entity pins
 - `entries[].before`: `any`; the pinned value when play started; null for entity pins and entities created during
   play
