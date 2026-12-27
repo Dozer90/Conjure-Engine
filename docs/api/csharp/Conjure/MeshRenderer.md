@@ -30,7 +30,7 @@ public readonly struct MeshRenderer
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
 <tr id="constructor-meshrenderer-1"><td><code class="signature">MeshRenderer(
-    <a href="Entity.html">Entity</a> entity)</code></td><td></td></tr>
+    <a href="Entity.html">Entity</a> entity)</code></td><td><p>The <code><a href="MeshRenderer.html#property-mesh">Mesh</a></code> Renderer of an entity. Check <code><a href="MeshRenderer.html#property-exists">Exists</a></code> where the entity may have none.</p></td></tr>
 </tbody>
 </table>
 
@@ -39,8 +39,8 @@ public readonly struct MeshRenderer
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="field-entity"><td><code class="signature"><span class="k">readonly</span> <a href="Entity.html">Entity</a> Entity</code></td><td></td></tr>
-<tr id="field-materialslotcount"><td><code class="signature"><span class="k">const</span> <span class="k">int</span> MaterialSlotCount = <span class="mi">8</span></code></td><td></td></tr>
+<tr id="field-entity"><td><code class="signature"><span class="k">readonly</span> <a href="Entity.html">Entity</a> Entity</code></td><td><p>The entity whose <code><a href="MeshRenderer.html#property-mesh">Mesh</a></code> Renderer this is.</p></td></tr>
+<tr id="field-materialslotcount"><td><code class="signature"><span class="k">const</span> <span class="k">int</span> MaterialSlotCount = <span class="mi">8</span></code></td><td><p>How many material slots an object has.</p></td></tr>
 </tbody>
 </table>
 

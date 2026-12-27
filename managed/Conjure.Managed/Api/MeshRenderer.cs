@@ -14,13 +14,16 @@ namespace Conjure;
 /// </summary>
 public readonly unsafe struct MeshRenderer
 {
+    /// <summary>How many material slots an object has.</summary>
     public const int MaterialSlotCount = 8;
     private const int MeshSlot = -1;
     private const int Cast = 0;
     private const int Receive = 1;
 
+    /// <summary>The entity whose Mesh Renderer this is.</summary>
     public readonly Entity Entity;
 
+    /// <summary>The Mesh Renderer of an entity. Check Exists where the entity may have none.</summary>
     public MeshRenderer(Entity entity)
     {
         Entity = entity;

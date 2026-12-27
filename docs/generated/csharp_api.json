@@ -15189,7 +15189,10 @@
           "declaration": [
             "public const int MaterialSlotCount = 8"
           ],
-          "value": "8"
+          "value": "8",
+          "doc": {
+            "summary": "How many material slots an object has."
+          }
         },
         {
           "id": "F:Conjure.MeshRenderer.Entity",
@@ -15203,7 +15206,10 @@
               "text": "Entity"
             },
             " Entity"
-          ]
+          ],
+          "doc": {
+            "summary": "The entity whose Mesh Renderer this is."
+          }
         },
         {
           "id": "M:Conjure.MeshRenderer.#ctor(Conjure.Entity)",
@@ -15217,7 +15223,10 @@
               "text": "Entity"
             },
             " entity)"
-          ]
+          ],
+          "doc": {
+            "summary": "The Mesh Renderer of an entity. Check Exists where the entity may have none."
+          }
         },
         {
           "id": "M:Conjure.MeshRenderer.GetMaterial(System.Int32)",
