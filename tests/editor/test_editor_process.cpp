@@ -841,7 +841,7 @@ TEST_SUITE("editor/editor_process") {
         std::vector<std::string> named = opened;
         named.insert(
           named.end(),
-          {"--export", path_argument(namedDirectory), "--distribution", path_argument(complete)}
+          {"--export", path_argument(namedDirectory), "--distribution", path_argument(complete), "--no-check-startup"}
         );
         const core::process_result fromNamed = run_editor_at(installedEditor, named);
         CHECK_FALSE(fromNamed.timedOut);

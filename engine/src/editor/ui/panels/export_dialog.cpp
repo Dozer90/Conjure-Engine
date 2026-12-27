@@ -315,6 +315,8 @@ namespace conjure::editor::ui {
         request.id = make_id("export");
         request.command = "project.export";
         request.args = core::json::object({{"directory", directory}});
+        // #315 adds the interactive choice to run the staged player.
+        request.args.set("checkStartup", false);
         if (replaces) {
             request.args.set("overwrite", true);
         }

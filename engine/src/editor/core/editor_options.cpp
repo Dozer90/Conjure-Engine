@@ -46,6 +46,7 @@ namespace conjure::editor {
           "                           editor copies its player/ folder\n"
           "  --overwrite              with --export: replace the exported game <dir> holds; without it such a\n"
           "                           folder is refused\n"
+          "  --no-check-startup       with --export: skip the 60-frame headless run of the copied game\n"
           "  --trust-project          trust the project of --project for this run: opening a project runs its\n"
           "                           scripts and native modules with your rights, so one nobody answered for\n"
           "                           is not opened (the window asks; a run without one exits with 2). The\n"
@@ -169,6 +170,8 @@ namespace conjure::editor {
                 options.exportDistribution = std::filesystem::path(value);
             } else if (token == "--overwrite") {
                 options.exportOverwrite = true;
+            } else if (token == "--no-check-startup") {
+                options.checkStartup = false;
             } else if (token == "--trust-project") {
                 options.trustProject = true;
             } else if (token == "--trust-store") {
@@ -222,6 +225,9 @@ namespace conjure::editor {
         }
         if (options.exportOverwrite && options.exportDirectory.empty()) {
             return bad_argument("--overwrite needs --export");
+        }
+        if (!options.checkStartup && options.exportDirectory.empty()) {
+            return bad_argument("--no-check-startup needs --export");
         }
         return options;
     }

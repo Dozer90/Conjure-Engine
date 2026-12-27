@@ -203,6 +203,21 @@ TEST_SUITE("editor/editor_options") {
         CHECK(text.find("--software-adapter") != std::string::npos);
     }
 
+    TEST_CASE("editor_options - exports check startup unless --no-check-startup is given with --export") {
+        const std::array<std::string_view, 4> ordinary = {"--project", "p", "--export", "out"};
+        const auto checked = parse(ordinary);
+        CONJURE_REQUIRE_OK(checked);
+        CHECK(checked->checkStartup);
+        const std::array<std::string_view, 5> skip = {"--project", "p", "--export", "out", "--no-check-startup"};
+        const auto disabled = parse(skip);
+        CONJURE_REQUIRE_OK(disabled);
+        CHECK_FALSE(disabled->checkStartup);
+        CHECK(disabled->engineArguments.empty());
+        const std::array<std::string_view, 3> noExport = {"--project", "p", "--no-check-startup"};
+        CONJURE_CHECK_ERROR(parse(noExport), protocol_error_code::INVALID_ARGS);
+        CHECK(editor_options_help().find("--no-check-startup") != std::string::npos);
+    }
+
     TEST_CASE("editor_options - --overwrite is parsed, is off without it and needs --export") {
         const std::array<std::string_view, 5> args = {"--project", "p", "--export", "out", "--overwrite"};
         const core::result<editor_options> parsed = parse(args);

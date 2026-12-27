@@ -823,6 +823,7 @@ namespace conjure::editor {
         if (mOptions.exportOverwrite) {
             request.args.set("overwrite", true);
         }
+        request.args.set("checkStartup", mOptions.checkStartup);
         std::optional<protocol_response> captured = std::nullopt;
         const u32 clientId = mContext->events().register_client({});
         mContext->register_response_sink(clientId, [&captured](const protocol_response &response) {

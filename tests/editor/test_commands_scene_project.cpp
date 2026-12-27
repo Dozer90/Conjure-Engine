@@ -1488,6 +1488,7 @@ TEST_SUITE("editor/commands_scene_project") {
           core::json::object({
             {"directory", output.generic_string()},
             {"distributionDirectory", distribution.generic_string()},
+            {"checkStartup", false},
             {"publishManaged", false},
           })
         );
@@ -1499,6 +1500,79 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(runtime.stem().generic_string() == "editor_test");
         CHECK(std::filesystem::is_regular_file(runtime));
     }
+
+    TEST_CASE("project.export - a player that cannot start leaves the previous game untouched by default") {
+        testing::log_capture logs = {};
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("First");
+        (void) editor.ok("scene.save");
+        const auto root = editor.project_directory();
+        const auto output = root / "game";
+        const auto original = editor.ok("project.export", plain_export_args(output));
+        CHECK(original.root()["startupCheck"]["status"].as_string() == "noPlayer");
+        const auto projectText = editor_test::read_text_file(output / "project.json");
+        const auto pack = editor_test::read_text_file(output / "cooked" / "content.cpak");
+        REQUIRE_FALSE(pack.empty());
+        (void) editor.create_entity("Second");
+        (void) editor.ok("scene.save");
+        const auto distribution = root / "fake";
+        std::error_code error = {};
+        std::filesystem::create_directories(distribution / "shaders", error);
+        REQUIRE_FALSE(error);
+        const std::array<std::string, 3> files = {
+          engine::export_pipeline::runtime_executable_name(),
+          core::dynamic_library::decorate_name("conjure_shared"),
+          "shaders/index.json"
+        };
+        for (const auto &name : files) {
+            std::ofstream stream(distribution / name, std::ios::binary);
+            REQUIRE(stream.is_open());
+            stream << "stand-in";
+        }
+        const auto refused = editor.send("project.export", core::json::object({
+          {"directory", output.generic_string()},
+          {"distributionDirectory", distribution.generic_string()},
+          {"overwrite", true},
+          {"publishManaged", false}
+        }));
+        REQUIRE_FALSE(refused.ok);
+        CAPTURE(refused.errorMessage);
+        const auto check = refused.errorDetails.root()["startupCheck"];
+        CHECK(check["status"].as_string() == "failed");
+        CHECK_FALSE(check["cause"].as_string().empty());
+        CHECK(check["frames"].as_i64(-1) == 0);
+        CHECK(check["durationMs"].is_number());
+        CHECK(editor_test::read_text_file(output / "project.json") == projectText);
+        CHECK(editor_test::read_text_file(output / "cooked" / "content.cpak") == pack);
+        CHECK_FALSE(std::filesystem::exists(output / ".conjure_export"));
+        CHECK_FALSE(std::filesystem::exists(root / ".conjure" / "export.json"));
+    }
+
+#if defined(CONJURE_EDITOR_TEST_RUNTIME_EXECUTABLE)
+    TEST_CASE("project.export - startup evidence comes from the copied player unless the client opts out") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("scripting": {"enabled": false})";
+        editor_test::headless_editor editor(options);
+        (void) editor.create_entity("Game");
+        (void) editor.ok("scene.save");
+        const std::filesystem::path runtime(CONJURE_EDITOR_TEST_RUNTIME_EXECUTABLE);
+        auto args = core::json::object({
+          {"directory", "checked"}, {"distributionDirectory", runtime.parent_path().generic_string()}
+        });
+        const auto result = editor.ok("project.export", args);
+        const auto check = result.root()["startupCheck"];
+        REQUIRE(check["status"].as_string() == "passed");
+        CHECK(check["frames"].as_i64() == 60);
+        CHECK(check["exitCode"].as_i64(-1) == 0);
+        CHECK(check["scripts"].as_string() == "disabled");
+        CHECK(check["cause"].as_string().empty());
+        args.set("directory", "unchecked");
+        args.set("checkStartup", false);
+        const auto skipped = editor.ok("project.export", args);
+        CHECK(skipped.root()["startupCheck"]["status"].as_string() == "disabled");
+        CHECK(skipped.root()["runtimePath"].is_string());
+    }
+#endif
 
     TEST_CASE("project.export - clearing the live default font refuses the HUD and undo exports it again") {
         // The export read the settings the project opened with, so a cleared default font still shipped the engine
@@ -2515,6 +2589,7 @@ TEST_SUITE("editor/commands_scene_project") {
               core::json::object({
                 {"directory", (root / folder).generic_string()},
                 {"distributionDirectory", distribution.generic_string()},
+                {"checkStartup", false},
                 {"publishManaged", false},
               })
             );
@@ -2616,6 +2691,7 @@ TEST_SUITE("editor/commands_scene_project") {
             options.trustProject = true;
             options.exportDirectory = output;
             options.exportDistribution = from;
+            options.checkStartup = from.empty();
             editor_application application = {};
             CONJURE_REQUIRE_OK(application.initialise(options, {}));
             const int code = application.run();

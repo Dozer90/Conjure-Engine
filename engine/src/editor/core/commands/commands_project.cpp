@@ -1475,12 +1475,40 @@ namespace conjure::editor::support {
                 }
         };
 
+        [[nodiscard]] core::json::document startup_result(const engine::export_startup_check &check) {
+            auto result = core::json::object({
+              {"status", check.status},
+              {"durationMs", check.durationMs},
+              {"frames", check.frames},
+              {"scene", check.scene},
+              {"scripts", check.scripts},
+              {"cause", check.cause}
+            });
+            result.set_null("exitCode");
+            if (check.exitCode.has_value()) {
+                result.set("exitCode", *check.exitCode);
+            }
+            return result;
+        }
+
         /// <summary>
         /// Answers a project.export that was refused or failed. The refusal to replace an exported game names it, for
         /// the question a person is asked.
         /// </summary>
-        void fail_export(const async_reply &reply, const core::error &failure, const std::filesystem::path &folder) {
+        void fail_export(
+          const async_reply &reply,
+          const core::error &failure,
+          const std::filesystem::path &folder,
+          const engine::export_startup_check *check = nullptr
+        ) {
             const bool isRefused = failure.generic_code() == core::error_code::ALREADY_EXISTS;
+            auto details = core::json::document::object();
+            if (isRefused) {
+                details.set("exportedGame", display_path(folder));
+            }
+            if (check != nullptr && check->status != "disabled") {
+                details.set("startupCheck", startup_result(*check));
+            }
             reply.fail(
               classify_error(failure),
               isRefused
@@ -1489,8 +1517,7 @@ namespace conjure::editor::support {
                     display_path(folder)
                   )
                 : failure.message(),
-              isRefused ? core::json::object({{"exportedGame", display_path(folder)}})
-                        : core::json::document::object()
+              std::move(details)
             );
         }
 
@@ -1562,6 +1589,7 @@ namespace conjure::editor::support {
                         mProgress->tell_waiting(mRun->waiting_for());
                         return false;
                     }
+                    const auto check = mRun->startup_check();
                     const core::result<engine::export_report> report = mRun->take_result();
                     mRun.reset();
                     mRequest.note.reset();
@@ -1579,7 +1607,7 @@ namespace conjure::editor::support {
                               report.get_error().message()
                             );
                         }
-                        fail_export(mRequest.reply, report.get_error(), mRequest.folder);
+                        fail_export(mRequest.reply, report.get_error(), mRequest.folder, &check);
                     }
                     return true;
                 }
@@ -1635,10 +1663,15 @@ namespace conjure::editor::support {
                     if (mRun == nullptr) {
                         return;
                     }
+                    mRun->cancel();
+                    auto details = core::json::document::object();
+                    if (mRun->startup_check().status == "cancelled") {
+                        details.set("startupCheck", startup_result(mRun->startup_check()));
+                    }
                     mRun.reset();
                     mRequest.note.reset();
                     log_stopped();
-                    mRequest.reply.fail(protocol_error_code::CANCELLED, std::string(reason));
+                    mRequest.reply.fail(protocol_error_code::CANCELLED, std::string(reason), std::move(details));
                 }
 
                 void succeed(const engine::export_report &report) const {
@@ -1665,6 +1698,7 @@ namespace conjure::editor::support {
                       {"bytes", report.packBytes},
                       {"durationMs", mRequest.watch.elapsed_seconds() * 1000.0},
                       {"assetCount", report.assetCount},
+                      {"startupCheck", startup_result(report.startupCheck)},
                       {"steps", steps},
                       {"warnings", warnings},
                     });
@@ -1722,6 +1756,7 @@ namespace conjure::editor::support {
                 );
             }
             settings.copyRuntime = bool_or(invocation.args, "copyRuntime", !settings.distributionDirectory.empty());
+            settings.checkStartup = bool_or(invocation.args, "checkStartup", true);
             settings.copyShaders = settings.copyRuntime;
             if (settings.copyRuntime && !distribution.empty()) {
                 // The folder the runtime is copied from must be there before anything is cooked: checked here, a
@@ -2040,7 +2075,10 @@ namespace conjure::editor::support {
             "one that still runs refuses the export (IO_ERROR naming the file in use), and one started meanwhile is "
             "waited for: the progress event's waitingFor then says what the person has to close (with --exec or "
             "--export, which nobody watches, it fails after a moment). "
-            "The export runs over many frames and answers when it ends, without a time limit; a second one meanwhile "
+            "Before replacing any files, checkStartup (default true) runs the copied game without a window for 60 "
+            "frames. This runs trusted project code. Failure or 30 seconds without progress leaves the previous game "
+            "in place. Read startupCheck in the result or error details. Set checkStartup false to skip this run. "
+            "The export runs over many frames and answers when it ends, without an overall limit; a second one "
             "answers BUSY. project.cancel_export stops it: CANCELLED, with the directory as it was before. An "
             "editor.quit or project.open sent meanwhile waits until it has ended. It goes on when its client leaves, "
             "and the log then has the result. "
@@ -2056,9 +2094,13 @@ namespace conjure::editor::support {
             R"({"type":"object","properties":{"directory":{"type":"string"},)"
             R"("distributionDirectory":{"type":"string"},"copyRuntime":{"type":"boolean"},)"
             R"("buildNativeModule":{"type":"boolean"},"publishManaged":{"type":"boolean"},)"
-            R"("overwrite":{"type":"boolean"}},"required":["directory"]})",
+            R"("checkStartup":{"type":"boolean"},"overwrite":{"type":"boolean"}},"required":["directory"]})",
             R"({"type":"object","properties":{"directory":{"type":"string"},"runtimePath":{"type":["string","null"]},)"
             R"("bytes":{"type":"integer"},"durationMs":{"type":"number"},"assetCount":{"type":"integer"},)"
+            R"("startupCheck":{"type":"object","properties":{"status":{"type":"string"},)"
+            R"("durationMs":{"type":"number"},"frames":{"type":"integer"},"scene":{"type":"string"},)"
+            R"("scripts":{"type":"string"},)"
+            R"("exitCode":{"type":["integer","null"]},"cause":{"type":"string"}}},)"
             R"("steps":{"type":"array"},"warnings":{"type":"array"}},"additionalProperties":true})",
             command_flags::ASYNC | command_flags::REQUIRES_PROJECT,
             &project_export
