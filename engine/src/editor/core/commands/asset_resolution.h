@@ -57,12 +57,16 @@ namespace conjure::editor::resolving {
         u64 uses = 0;
         u64 bytes = 0;
         bool dirty = false;
+        bool closeScene = false;
+        std::vector<std::pair<std::string, std::string>> transfers = {};
+        std::set<std::string> absent = {};
 
         [[nodiscard]] usize memory() const noexcept;
     };
 
     [[nodiscard]] core::result<void> collect_edits(editor_context &context, plan &work, history &saved);
     [[nodiscard]] core::result<void> apply_live(editor_context &context, const history &saved, bool undo);
+    [[nodiscard]] core::result<void> prepare_files(editor_context &context, plan &work, history &saved);
     [[nodiscard]] core::result<void> exchange(
       command_invocation &invocation, const history &saved, bool undo, bool first
     );

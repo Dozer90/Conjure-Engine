@@ -188,6 +188,9 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/commands/asset_move.h
     core/commands/asset_resolution.h
     core/commands/asset_resolution_plan.cpp
+    core/commands/asset_resolution_edits.cpp
+    core/commands/asset_resolution_files.cpp
+    core/commands/asset_resolution.cpp
     core/commands/asset_usage.cpp
     core/commands/asset_usage.h
     core/commands/asset_move_paths.cpp

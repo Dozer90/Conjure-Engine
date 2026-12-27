@@ -84,6 +84,11 @@ namespace conjure::editor::resolving {
         ) {
             const auto relative = moving::native(name.substr(9));
             const auto file = root.assets / relative;
+            if (!moving::valid_name(name.substr(9))) {
+                return invalid_args("Choose a file under Assets.");
+            }
+            CONJURE_TRY(core::vfs::move_native_entry_below(root.assets, relative,
+              relative.parent_path() / core::uuid::generate().to_string(), core::vfs::native_move::CHECK));
             const auto type = core::vfs::native_kind_of(file);
             if (!type.has_value() && !required && type.get_error().generic_code() == core::error_code::NOT_FOUND) {
                 facts.emplace_back(std::format("missing {}", name));
@@ -205,6 +210,9 @@ namespace conjure::editor::resolving {
         }
         if (!moved.empty()) {
             CONJURE_TRY(moving::prepare_resolution(context, work.moves, moves.root()));
+            for (const auto &doc : work.moves.documents) {
+                signature = core::hash::fnv1a64(doc.before, signature);
+            }
             for (const auto &file : work.moves.entries) {
                 signature = core::hash::fnv1a64(file.identity, signature);
             }

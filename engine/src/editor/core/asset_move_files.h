@@ -51,6 +51,7 @@ namespace conjure::editor {
         struct copy_batch {
             std::string_view slot = {};
             std::function<core::result<void>()> updateIndex = {};
+            bool resolution = false;  // Also journal asset-to-asset moves and edits to surviving users.
         };
 
         [[nodiscard]] core::result<void> apply(

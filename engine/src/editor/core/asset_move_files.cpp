@@ -180,21 +180,24 @@ namespace conjure::editor::moving {
           const core::json::value &row,
           restore_side side,
           std::string &reason,
-          const std::filesystem::path &slot
+          const std::filesystem::path &slot,
+          bool resolution
         ) {
             const auto from = std::string(row["from"].as_string());
             const auto to = std::string(row["to"].as_string());
             const auto temporary = std::string(row["temp"].as_string());
             const bool exact = !temporary.empty();
             if (!slot.empty()) {
-                // Never trust a note to move arbitrary files into the private store. One end
-                // must be a direct child of this session's slot, the other a normal asset.
+                // Each private endpoint must be a direct child of this session's slot. Resolution
+                // also moves selected files between two validated names inside the assets folder.
                 const auto privateEnd = [&](const std::string &name) {
                     const auto path = native(name);
                     return path.parent_path() == slot && paths::is_portable_name(text(path.filename()));
                 };
                 const auto &live = privateEnd(from) ? to : from;
-                if (exact || privateEnd(from) == privateEnd(to) || !valid_name(live)) {
+                const bool relocating = resolution && !privateEnd(from) && !privateEnd(to);
+                if (exact || (!relocating && privateEnd(from) == privateEnd(to)) || !valid_name(live) ||
+                    (relocating && !valid_name(to))) {
                     return changed(from);
                 }
             } else if (!valid_name(from) || !valid_name(to) || (exact && !valid_name(temporary))) {
@@ -386,12 +389,13 @@ namespace conjure::editor::moving {
             return changed(text(session));
         }
         const auto copy = note.root()["copySlot"].as_string();
+        const bool resolution = !copy.empty() && note.root()["resolution"].as_bool();
         auto transferRoot = root;
         std::filesystem::path slot = {};
         if (!copy.empty()) {
             if (copy.size() != 20 || !copy.ends_with(".tmp") ||
                 copy.substr(0, 16).find_first_not_of("0123456789abcdef") != std::string_view::npos ||
-                documents.size() != 0) {
+                (!resolution && documents.size() != 0)) {
                 return changed(text(session));
             }
             transferRoot.assets = root.project;
@@ -416,7 +420,7 @@ namespace conjure::editor::moving {
                     return changed(text(session));
                 }
             }
-            CONJURE_TRY_ASSIGN(side, reverse_one(transferRoot, row, wanted, reason, slot));
+            CONJURE_TRY_ASSIGN(side, reverse_one(transferRoot, row, wanted, reason, slot, resolution));
             if (!reason.empty()) {
                 disputes[std::string(from)] = std::format("move to '{}': {}", row["to"].as_string(), reason);
             }
@@ -425,12 +429,15 @@ namespace conjure::editor::moving {
         for (usize index = 0; index < documents.size(); ++index) {
             const auto item = documents[index];
             const auto name = item["name"].as_string();
-            const bool known = name.empty() || editable(name) || core::str::iends_with(name, ".cs");
+            const bool known = name.empty() || editable(name) || core::str::iends_with(name, ".cs") ||
+              (resolution && (core::str::iends_with(name, ".cmat") || core::str::iends_with(name, ".scene.json") ||
+                core::str::iends_with(name, ".prefab.json")));
             if (!item["name"].is_string() || !known) {
                 return changed(text(session));
             }
             const auto original = session / backup(index);
-            const auto found = disputes.find(std::string(name));
+            const auto prefix = resolution ? text(root.assets.lexically_relative(root.project)) + "/" : "";
+            const auto found = disputes.find(prefix + std::string(name));
             if (found != disputes.end()) {
                 // The old name may now belong to another file, even if its contents happen to match.
                 found->second += std::format(". Backup: '{}'", text(original));
@@ -501,6 +508,9 @@ namespace conjure::editor::moving {
             });
             if (copy) {
                 note.set("copySlot", copy->slot);
+                if (copy->resolution) {
+                    note.set("resolution", true);
+                }
             }
             return vfs::write_native_file_atomic(session / NOTE, bytes(note.to_string()));
         };
@@ -517,9 +527,10 @@ namespace conjure::editor::moving {
                 auto item = core::json::object({
                     {"from", entry.from}, {"to", entry.to}, {"temp", entry.temporary}, {"dir", entry.folder}
                 });
-                const auto edit = std::ranges::find(documents, entry.from, &replacement::name);
-                if (edit != documents.end()) {
-                    CONJURE_TRY_ASSIGN(entry.identity, identity(root.assets / native(entry.from), false));
+                const auto source = copy ? root.project / native(entry.from) : root.assets / native(entry.from);
+                const auto name = text(source.lexically_relative(root.assets));
+                if (std::ranges::find(documents, name, &replacement::name) != documents.end()) {
+                    CONJURE_TRY_ASSIGN(entry.identity, identity(source, false));
                 }
                 item.set("id", entry.identity);
                 names.push_back(item);

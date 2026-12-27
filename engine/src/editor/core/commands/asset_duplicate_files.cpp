@@ -251,6 +251,12 @@ namespace conjure::editor::duplicating {
         return total;
     }
 
+    core::result<void> inspect_contents(
+      inventory &contents, const std::filesystem::path &path, const std::string &key
+    ) {
+        return inspect(contents, path, key);
+    }
+
     void clean_stage(const std::filesystem::path &project, const std::filesystem::path &stage, bool unfinished) {
         if (stage.empty() || moving::pending(stage.parent_path())) {
             return;

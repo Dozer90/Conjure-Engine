@@ -53,6 +53,9 @@ namespace conjure::editor::duplicating {
         std::filesystem::path stage = {};
     };
 
+    [[nodiscard]] core::result<void> inspect_contents(
+      inventory &contents, const std::filesystem::path &path, const std::string &key
+    );
     void clean_stage(const std::filesystem::path &project, const std::filesystem::path &stage, bool unfinished);
     [[nodiscard]] core::error changed(std::string_view path);
     [[nodiscard]] core::result<void> prepare(plan &work, editor_context &context, const core::json::value &paths);

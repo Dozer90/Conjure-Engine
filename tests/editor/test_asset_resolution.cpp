@@ -2,7 +2,10 @@
 
 #include "editor_test_support.h"
 
+#include "conjure/editor/command_dispatcher.h"
+#include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
+#include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/undo_stack.h"
 
 #include "conjure/assets/asset_database.h"
@@ -34,6 +37,13 @@ namespace {
             (void) editor_test::write_tiny_png(assets / name);
             const auto result = editor.ok("asset.import", core::json::object({{"source", name}}));
             return std::string(result.root()["uuid"].as_string());
+        }
+
+        [[nodiscard]] std::string current() {
+            const auto value = editor.ok("component.get", core::json::object({
+              {"entity", sprite}, {"path", "sprite.texture"}
+            }));
+            return std::string(value.root()["value"].as_string());
         }
 
         [[nodiscard]] core::json::document ask(
@@ -94,5 +104,103 @@ TEST_SUITE("editor/asset_resolution") {
         CHECK(move.root()["ready"].as_bool());
         CHECK_FALSE(test.editor.send("asset.delete_folder", test.ask("move", "assets://box", true)).ok);
         CHECK(std::filesystem::is_regular_file(test.assets / "box/sky.png"));
+    }
+
+    TEST_CASE("asset.delete - replacement patches live and prefab slots with exact repeatable Undo") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        const auto stone = test.texture("stone.png");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", test.sprite}, {"path", "sky"}}));
+        const auto file = test.assets / "sky.prefab.json";
+        const auto original = editor_test::read_text_file(file);
+        REQUIRE(original.find(test.sky) != std::string::npos);
+        const auto before = editor.context().undo().cursor();
+        (void) editor.ok("asset.delete", test.confirm(test.ask("replace", stone)));
+        CHECK(editor.context().undo().cursor() == before + 1);
+        for (int pass = 0; pass < 2; ++pass) {
+            CHECK(test.current() == stone);
+            CHECK(editor_test::read_text_file(file).find(stone) != std::string::npos);
+            CHECK_FALSE(std::filesystem::exists(test.assets / "box/sky.png"));
+            (void) editor.ok("history.undo");
+            CHECK(test.current() == test.sky);
+            CHECK(editor_test::read_text_file(file) == original);
+            CHECK(std::filesystem::exists(test.assets / "box/sky.png.meta"));
+            (void) editor.ok("history.redo");
+        }
+        CHECK(test.current() == stone);
+        editor_test::write_file_with_folders(file, original + " ");
+        CHECK_FALSE(editor.send("history.undo").ok);
+        CHECK(editor_test::read_text_file(file) == original + " ");
+        CHECK(test.current() == stone);
+    }
+
+    TEST_CASE("asset.delete - a late user or changed source invalidates the preview") {
+        resolution_fixture test;
+        const auto earlier = test.confirm(test.ask("clear"));
+        const auto other = test.editor.create_entity("Late");
+        (void) test.editor.ok("component.add", core::json::object({
+          {"entity", other}, {"type", "sprite"}, {"value", core::json::object({{"texture", test.sky}})}
+        }));
+        CHECK_FALSE(test.editor.send("asset.delete", earlier).ok);
+        const auto next = test.confirm(test.ask("clear"));
+        editor_test::write_file_with_folders(test.assets / "box/sky.png", "changed");
+        CHECK_FALSE(test.editor.send("asset.delete", next).ok);
+        CHECK(test.current() == test.sky);
+        CHECK(editor_test::read_text_file(test.assets / "box/sky.png") == "changed");
+    }
+
+    TEST_CASE("asset.delete - permanent consent covers clearing references when Undo cannot fit") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        editor.context().undo().set_size_limit(8);
+        const auto args = test.confirm(test.ask("clear"));
+        CHECK(editor.fail("asset.delete", args) == protocol_error_code::UNDO_TOO_LARGE);
+        CHECK(test.current() == test.sky);
+        CHECK(std::filesystem::exists(test.assets / "box/sky.png"));
+
+        protocol_request request = {};
+        request.id = make_id(1);
+        request.command = "asset.delete";
+        request.args = args;
+        request.clientId = editor.client_id();
+        request.allowUnrecorded = true;
+        const auto response = editor.context().dispatcher().dispatch(request);
+        REQUIRE(response.has_value());
+        REQUIRE(response->ok);
+        CHECK(test.current().empty());
+        CHECK_FALSE(std::filesystem::exists(test.assets / "box/sky.png"));
+        CHECK(editor.context().undo().size() == 0);
+    }
+
+    TEST_CASE("asset.delete_folder - move one file out while removing the rest in one step") {
+        resolution_fixture test;
+        const auto plain = test.assets / "box/extra.txt";
+        editor_test::write_file_with_folders(plain, "inside");
+        const auto request = test.confirm(test.ask("move", "assets://", true));
+        (void) test.editor.ok("asset.delete_folder", request);
+        CHECK_FALSE(std::filesystem::exists(test.assets / "box"));
+        CHECK(std::filesystem::exists(test.assets / "sky.png.meta"));
+        CHECK(test.current() == test.sky);
+        (void) test.editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(plain) == "inside");
+        CHECK(std::filesystem::exists(test.assets / "box/sky.png"));
+        editor_test::write_file_with_folders(plain, "outside");
+        CHECK_FALSE(test.editor.send("history.redo").ok);
+        CHECK(editor_test::read_text_file(plain) == "outside");
+        editor_test::write_file_with_folders(plain, "inside");
+        (void) test.editor.ok("history.redo");
+        CHECK(std::filesystem::exists(test.assets / "sky.png"));
+        CHECK_FALSE(std::filesystem::exists(test.assets / "box"));
+    }
+
+    TEST_CASE("asset.delete - clearing a missing record never recreates the missing source") {
+        resolution_fixture test;
+        const auto path = test.assets / "box/sky.png";
+        REQUIRE(std::filesystem::remove(path));
+        (void) test.editor.ok("asset.delete", test.confirm(test.ask("clear")));
+        CHECK(test.current().empty());
+        (void) test.editor.ok("history.undo");
+        CHECK(test.current() == test.sky);
+        CHECK_FALSE(std::filesystem::exists(path));
     }
 }

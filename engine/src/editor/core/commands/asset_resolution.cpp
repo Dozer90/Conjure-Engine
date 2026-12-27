@@ -1,0 +1,136 @@
+#include "editor/core/commands/asset_resolution.h"
+
+#include "editor/core/commands/command_support.h"
+#include "editor/core/undo_payload_store.h"
+#include "conjure/editor/background_imports.h"
+#include "conjure/editor/command_dispatcher.h"
+#include "conjure/editor/editor_context.h"
+#include "conjure/editor/play_controller.h"
+#include "conjure/editor/undo_stack.h"
+
+#include "conjure/core/vfs/native_file_system.h"
+#include "conjure/engine/project.h"
+
+#include <format>
+#include <utility>
+
+namespace conjure::editor::resolving {
+
+    namespace {
+
+        [[nodiscard]] core::result<void> check_editor(editor_context &context) {
+            auto *database = context.asset_database();
+            if (!context.play().is_editing()) {
+                return support::invalid_args("Stop Play before resolving references.");
+            }
+            if (!context.project() || !database || database->vfs().is_read_only() ||
+                !dynamic_cast<const core::vfs::native_file_system *>(&database->vfs())) {
+                return support::invalid_args("Open a writable project first.");
+            }
+            if (context.imports().running() || database->has_open_batch() ||
+                database->deferred_imports().remaining != 0) {
+                return core::make_error(protocol_error_code::BUSY, "Wait for imports to finish.");
+            }
+            if (context.dispatcher().in_batch() || context.undo().has_open_transaction()) {
+                return support::invalid_args("Resolve references outside a batch or a transaction.");
+            }
+            return core::status::success();
+        }
+
+        void release_removed(editor_context &context, const history &saved) {
+            if (context.assets() != nullptr) {
+                for (const auto &id : saved.ids) {
+                    if (!context.asset_database()->find(id)) {
+                        context.assets_of_scene().give_up(id);
+                        context.assets()->cancel_load(id);
+                    }
+                }
+            }
+        }
+
+    }   // namespace
+
+    usize history::memory() const noexcept {
+        usize total = sizeof(history) + scene.capacity() + folder.capacity();
+        total += ids.capacity() * sizeof(assets::asset_id);
+        total += documents.capacity() * sizeof(moving::replacement) + live.capacity() * sizeof(component_change);
+        total += (relocations.capacity() + transfers.capacity()) * sizeof(std::pair<std::string, std::string>);
+        total += parked.capacity() * sizeof(parking);
+        for (const auto &record : records) {
+            total += record.memory();
+        }
+        for (const auto &doc : documents) {
+            total += doc.name.capacity() + doc.before.capacity() + doc.after.capacity();
+        }
+        for (const auto &change : live) {
+            total += change.type.capacity() + change.before.capacity() + change.after.capacity();
+        }
+        for (const auto *paths : {&relocations, &transfers}) {
+            for (const auto &[from, to] : *paths) {
+                total += from.capacity() + to.capacity();
+            }
+        }
+        for (const auto &path : parked) {
+            total += path.name.capacity();
+        }
+        for (const auto *paths : {&names, &absent}) {
+            for (const auto &path : *paths) {
+                total += sizeof(std::string) + 4 * sizeof(void *) + path.capacity();
+            }
+        }
+        for (const auto &[name, stamp] : contents) {
+            total += sizeof(decltype(contents)::value_type) + 4 * sizeof(void *) + name.capacity() + stamp.capacity();
+        }
+        return total;
+    }
+
+    core::result<command_outcome> execute(command_invocation &invocation, command_outcome outcome, plan &work) {
+        auto &context = invocation.context;
+        CONJURE_TRY(check_editor(context));
+        if (!work.ready || !invocation.args.contains("expected")) {
+            return support::invalid_args("Check the files and choose what to do with each reference first.");
+        }
+        auto saved = std::make_shared<history>();
+        saved->root = work.moves.root;
+        CONJURE_TRY(collect_edits(context, work, *saved));
+        CONJURE_TRY(prepare_files(context, work, *saved));
+        const auto path = saved->folder.empty() ? *saved->names.begin() : saved->folder;
+        const auto *command = saved->folder.empty() ? "asset.delete" : "asset.delete_folder";
+        auto args = core::json::object({{saved->folder.empty() ? "asset" : "path", path}});
+        saved->slot = context.undo_payloads().reserve(undo_payload_use::UNDO, path);
+        outcome.label = std::format("Resolve references in '{}'", path);
+        outcome.skipRecording = false;
+        outcome.inverse = command_inverse{command, args};
+        outcome.replay = command_request{command, args};
+        outcome.inverse->payloads.push_back(saved->slot);
+        keep_resolution(*outcome.inverse, saved);
+        auto size = undo_stack::size_of(outcome.label, *outcome.replay, *outcome.inverse);
+        size.disk = saved->bytes;
+        CONJURE_TRY_ASSIGN(const auto keeping, context.dispatcher().reserve_undo(invocation, outcome.label, size));
+        CONJURE_TRY(exchange(invocation, *saved, false, true));
+        release_removed(context, *saved);
+        outcome.result.set("closedScene", saved->closeScene);
+        outcome.result.set("permanent", keeping == undo_keeping::UNRECORDED);
+        if (keeping == undo_keeping::UNRECORDED) {
+            saved->slot->expire();
+            outcome.inverse.reset();
+            outcome.replay.reset();
+            outcome.unrecorded = true;
+            outcome.unrecordedReason = invocation.unrecordedReason;
+        }
+        return outcome;
+    }
+
+    core::result<command_outcome> replay(command_invocation &invocation, const history &saved) {
+        support::tell_history(invocation, true);
+        CONJURE_TRY(check_editor(invocation.context));
+        CONJURE_TRY(exchange(invocation, saved, invocation.files.undo, false));
+        if (!invocation.files.undo) {
+            release_removed(invocation.context, saved);
+        }
+        command_outcome outcome = {};
+        outcome.skipRecording = true;
+        return outcome;
+    }
+
+}   // namespace conjure::editor::resolving

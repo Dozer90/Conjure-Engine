@@ -135,6 +135,7 @@ namespace conjure::editor {
         std::unique_ptr<kept_folder> tree = {};
         std::shared_ptr<moving::history> relocation = {};
         std::shared_ptr<duplicating::history> duplication = {};
+        std::shared_ptr<resolving::history> resolution = {};
         bool sourceOnly = false;
         bool generated = false;
         bool settingsOnly = false;
@@ -151,6 +152,11 @@ namespace conjure::editor {
     void duplicating::keep_copy(command_inverse &inverse, std::shared_ptr<duplicating::history> saved) {
         inverse.fileEdit = std::make_shared<asset_edit>();
         inverse.fileEdit->duplication = std::move(saved);
+    }
+
+    void resolving::keep_resolution(command_inverse &inverse, std::shared_ptr<resolving::history> saved) {
+        inverse.fileEdit = std::make_shared<asset_edit>();
+        inverse.fileEdit->resolution = std::move(saved);
     }
 
     void moving::keep_move(command_inverse &inverse, std::shared_ptr<moving::history> saved) {
@@ -3196,6 +3202,9 @@ namespace conjure::editor::support {
         }
 
         core::result<command_outcome> asset_delete(command_invocation &invocation) {
+            if (const auto *edit = invocation.files.edit; edit && edit->resolution) {
+                return resolving::replay(invocation, *edit->resolution);
+            }
             editor_context &context = invocation.context;
             CONJURE_TRY_ASSIGN(assets::asset_database *database, require_database(context));
             if (!invocation.takingBack && invocation.args.contains("previous")) {
@@ -3210,6 +3219,9 @@ namespace conjure::editor::support {
                 CONJURE_TRY(keeper.expect_named(context, invocation.args["keepFiles"]));
             }
             const bool group = invocation.args.contains("assets");
+            if (invocation.args["dryRun"].as_bool() && invocation.args.contains("previous")) {
+                return invalid_args("History cannot preview a deletion.");
+            }
             std::vector<std::string_view> references = {};
             if (group) {
                 const auto listed = invocation.args["assets"];
@@ -3240,6 +3252,9 @@ namespace conjure::editor::support {
                 if (!resolved.has_value()) {
                     if (group) {
                         return core::error(resolved.get_error());
+                    }
+                    if (invocation.args["dryRun"].as_bool() || invocation.args.contains("resolutions")) {
+                        return resolved.get_error();
                     }
                     return delete_folder(context, reference, resolved.get_error());
                 }
@@ -3294,13 +3309,13 @@ namespace conjure::editor::support {
             if (!invocation.takingBack &&
                 (invocation.args.contains("resolutions") || invocation.args["dryRun"].as_bool())) {
                 command_outcome result = {};
-                CONJURE_TRY(resolving::preview(
+                CONJURE_TRY_ASSIGN(auto work, resolving::preview(
                   invocation, result, resolving::inspect(context, removedIds), {}, {}
                 ));
                 if (invocation.args["dryRun"].as_bool()) {
                     return result;
                 }
-                return invalid_args("Choose what to do with the references first.");
+                return resolving::execute(invocation, std::move(result), work);
             }
             if (!invocation.takingBack && !missing.empty() && !invocation.args.contains("previous")) {
                 CONJURE_TRY(check_missing_references(
@@ -3796,6 +3811,9 @@ namespace conjure::editor::support {
         }
 
         [[nodiscard]] core::result<command_outcome> asset_delete_folder(command_invocation &invocation) {
+            if (const auto *edit = invocation.files.edit; edit && edit->resolution) {
+                return resolving::replay(invocation, *edit->resolution);
+            }
             auto &context = invocation.context;
             // Every refusal precedes the single rename. A failure to purge after that is a warning.
             tell_history(invocation, true);
@@ -3923,11 +3941,11 @@ namespace conjure::editor::support {
             });
             if (previous == nullptr && invocation.args.contains("resolutions")) {
                 const std::set<std::string> names(listing.files.begin(), listing.files.end());
-                CONJURE_TRY(resolving::preview(
+                CONJURE_TRY_ASSIGN(auto work, resolving::preview(
                   invocation, outcome, resolving::inspect(context, uses.removed, names), path, token
                 ));
                 if (!dry) {
-                    return invalid_args("Choose what to do with the references first.");
+                    return resolving::execute(invocation, std::move(outcome), work);
                 }
             }
             const bool link = listing.linkNames.contains(path);
@@ -5316,6 +5334,9 @@ namespace conjure::editor::support {
     }
 
     usize folder_memory(const std::shared_ptr<asset_edit> &edit) noexcept {
+        if (edit && edit->resolution) {
+            return sizeof(asset_edit) + edit->resolution->memory();
+        }
         if (edit && edit->duplication) {
             return sizeof(asset_edit) + edit->duplication->memory();
         }
@@ -5533,7 +5554,7 @@ namespace conjure::editor::support {
                     CONJURE_TRY_ASSIGN(step.projectLock, lock_project_settings(context.project()->root_directory()));
                 }
             }
-            if (!edit || edit->relocation || edit->duplication) {
+            if (!edit || edit->relocation || edit->duplication || edit->resolution) {
                 // asset.move checks the whole selection before touching a single name.
                 return true;
             }
@@ -5807,6 +5828,8 @@ namespace conjure::editor::support {
             "asset.delete_folder",
             "Delete Folder",
             "Move one folder below assets:// into Undo, including loose files, sidecars and empty folders. "
+            "Provide resolutions: [] with dryRun to list referenceRows. Preview choices (asset and action: "
+            "keep, move to a folder, replace with a UUID via to, or clear) and send expected to apply them. "
             "Links move without their targets. dryRun lists assets, counts with and without .meta, uses, "
             "Missing Scripts, bytes and whether removal would be permanent. Send expected from that preview "
             "to refuse a changed listing or uses. Used files require force. Permanent deletion also requires "
@@ -5932,6 +5955,8 @@ namespace conjure::editor::support {
             "scene (unsaved changes are dropped and the undo history cleared; undoing the delete restores the file "
             "without reopening it). When that file is missing, the open scene is the only copy: scene.save writes it "
             "back, and undoing the delete restores the record alone. "
+            "dryRun previews references. To resolve them, preview resolutions (asset and action: clear or "
+            "replace with a same-type UUID in to), then repeat with expected. Legacy calls list brokenReferences. "
             "Deleting the project's startup scene succeeds and emits warning "
             "{code: \"STARTUP_SCENE_DELETED\"}. previous is what an import's undo passes: the .meta (metaBase64) and "
             "the record (registered) that were there before the file came, which are left as they were. keepFiles is "

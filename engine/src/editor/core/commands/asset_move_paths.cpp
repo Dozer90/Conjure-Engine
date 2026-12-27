@@ -245,19 +245,8 @@ namespace conjure::editor::moving {
             if (!changed) {
                 return core::status::success();
             }
-            splicer rewrite = {.input = json};
-            rewrite.output.append(source, 0, source.size() - json.size());
-            if (!rewrite.visit(root, next.root())) {
-                return support::invalid_args(std::format("Cannot safely edit '{}'", name));
-            }
-            rewrite.output += json.substr(rewrite.copied);
-            const auto check = core::json::document::parse(
-              std::string_view(rewrite.output).substr(source.size() - json.size())
-            );
-            if (!check.has_value() || check.value() != next) {
-                return support::invalid_args(std::format("Cannot safely edit '{}'", name));
-            }
-            plan.documents.push_back({name, std::move(source), std::move(rewrite.output)});
+            CONJURE_TRY_ASSIGN(auto result, splice_document(source, next, name));
+            plan.documents.push_back({name, std::move(source), std::move(result)});
             return core::status::success();
         }
 
@@ -525,6 +514,29 @@ namespace conjure::editor::moving {
         }
 
     }   // namespace
+
+    core::result<std::string> splice_document(
+      const std::string &source, const core::json::document &next, std::string_view name
+    ) {
+        std::string_view json = source;
+        if (json.starts_with("\xEF\xBB\xBF")) {
+            json.remove_prefix(3);
+        }
+        CONJURE_TRY_ASSIGN(const auto parsed, core::json::document::parse(json));
+        splicer rewrite = {.input = json};
+        rewrite.output.append(source, 0, source.size() - json.size());
+        if (!rewrite.visit(parsed.root(), next.root())) {
+            return support::invalid_args(std::format("Cannot safely edit '{}'", name));
+        }
+        rewrite.output += json.substr(rewrite.copied);
+        const auto check = core::json::document::parse(
+          std::string_view(rewrite.output).substr(source.size() - json.size())
+        );
+        if (!check.has_value() || check.value() != next) {
+            return support::invalid_args(std::format("Cannot safely edit '{}'", name));
+        }
+        return std::move(rewrite.output);
+    }
 
     std::string destination(const changes &plan, std::string_view relative) {
         const auto found = plan.names.find(std::string(relative));
