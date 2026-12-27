@@ -2146,7 +2146,42 @@ TEST_SUITE("editor/kit/containers") {
         frame.kit().set_metrics(nullptr);
     }
 
-    TEST_CASE("property_section - the trailing checkbox, tag and change dot, each only when given, report presses") {
+    TEST_CASE("property_section - a leading switch leaves a long title's tag and pin clear, with muted ink off") {
+        kit_test::kit_test_frame frame(math::vec2(240.0f, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        bool enabled = false;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section_props props = {};
+            props.title = "Moving Platform with a Very Long Name";
+            props.icon = "component.sprite";
+            props.tag = "Game.Platforms.LongNamespace";
+            props.keepTitle = true;
+            props.checked = enabled;
+            props.checkLabel = "Enabled";
+            props.marks.pinnable = true;
+            property_section section(grid, "moving", props);
+            if (section.check_pressed()) {
+                enabled = !enabled;
+            }
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        const auto check = recorded(frame, "enabled").bounds;
+        const auto *tag = first_of(frame, widget_kind::LABEL);
+        REQUIRE(tag != nullptr);
+        CHECK(check.max.x < tag->bounds.min.x);
+        CHECK(recorded(frame, "moving").text == colour_token::MUTED);
+        click(frame, check.centre(), body);
+        (void) frame.frame(body);
+        CHECK(enabled);
+        CHECK(recorded(frame, "moving").text == colour_token::STRONG);
+        CHECK(recorded(frame, "enabled").bounds.min.x == check.min.x);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("property_section - the leading checkbox, tag, and change dot, each only when given, report presses") {
         kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
         const fixed_text_metrics metrics;
         frame.kit().set_metrics(&metrics);
@@ -2173,7 +2208,7 @@ TEST_SUITE("editor/kit/containers") {
         (void) frame.frame(body);
         const ImGuiWindow *window = frame.frame(body);
         const ImDrawList &drawList = kit_test::window_draw_list(window);
-        // From the trailing edge in: the pin, the change dot, the checkbox, the tag, GAP_HEADER apart.
+        // The switch follows the icon. The pin, dot, and tag stay on the right, GAP_HEADER apart.
         const record_item *check = first_of(frame, widget_kind::CHECKBOX);
         const record_item *pinItem = first_of(frame, widget_kind::PIN_TOGGLE);
         const record_item *dotItem = first_of(frame, widget_kind::DOT);
@@ -2182,12 +2217,12 @@ TEST_SUITE("editor/kit/containers") {
         REQUIRE(dotItem != nullptr);
         CHECK(pinItem->bounds.max.x == 330.0f);
         CHECK(dotItem->bounds.max.x == 310.0f - 8.0f);
-        CHECK(check->bounds.max.x == dotItem->bounds.min.x - 8.0f);
+        CHECK(check->bounds.min.x == 50.0f);
         const record_item *tag = with_text(frame, "Game");
         REQUIRE(tag != nullptr);
         CHECK(tag->text == colour_token::ACCENT);
         CHECK(tag->role == type_role::MONO);
-        CHECK(tag->bounds.max.x == check->bounds.min.x - 8.0f);
+        CHECK(tag->bounds.max.x == dotItem->bounds.min.x - 8.0f);
         CHECK(vertices_in(drawList, colour_of(frame, colour_token::PLAY), dotItem->bounds) > 0);
         const math::vec2 checkAt = check->bounds.centre();
         const math::vec2 pinAt = pinItem->bounds.centre();

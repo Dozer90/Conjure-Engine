@@ -1389,9 +1389,9 @@ namespace conjure::editor::kit {
     inline constexpr usize MAX_DIVIDER_PIECES = 16;
 
     /// <summary>
-    /// A property section's header: the title and icon, and what its trailing edge shows from the outside in, each only
-    /// when given: the pin (marks.pinnable, in a grid where pins exist), the change dot (marks.changedByPlay), a
-    /// checkbox (the component's enabled state) and a MONO tag in accent ("Game"). The header repeats what its rows
+    /// A property section's icon, optional checkbox, and title. Off mutes the icon and title only. From the right:
+    /// the pin (marks.pinnable, in a grid where pins exist), the change dot (marks.changedByPlay), and a MONO
+    /// tag in accent ("Game"), each only when given. The header repeats what its rows
     /// show only while they are hidden (3.16.12): the change dot shows on a collapsed section, and on an open one only
     /// when none of its rows or groups drew a change dot of their own (a section of no rows, a change of a value no row
     /// shows), drawn as the section ends; its place is kept either way (a row's dot counts only where the row drew it,
@@ -1405,7 +1405,8 @@ namespace conjure::editor::kit {
         std::string_view icon = {};             // ICON (14) before the title in strong (an icon's own tokens kept)
         std::string_view tag = {};
         std::optional<bool> checked = std::nullopt;
-        std::string_view checkLabel = {};       // the checkbox's accessible name and tooltip
+        std::string_view checkLabel = {};       // the checkbox's accessible name
+        std::string_view checkHint = {};        // tooltip, or checkLabel when empty
         row_marks marks = {};                   // the change dot and the pin; 'persisted' is unused
         std::string_view pinLabel = {};         // the pin's accessible name and tooltip
         std::string_view changeLabel = {};      // the change dot's tooltip
@@ -1421,7 +1422,7 @@ namespace conjure::editor::kit {
     /// <summary>
     /// One section of a grid (a component): a 1 px line2 line above, the header (HEADER 28, head, PAD_CONTROL in, gap
     /// GAP_HEADER: the chevron (ICON_TINY, chevron.down, a quarter turn while collapsed) at 10, the icon at 28, the
-    /// title in HEADING strong at 50, the trailing marks at the trailing edge), then, while open, the body: padding 8
+    /// switch if given, then the HEADING title, and marks at the trailing edge), then, while open, the body: padding 8
     /// at the top, PAD_CONTROL at the sides, 10 at the bottom, and its lines (rows, groups, notes, placed widgets)
     /// GAP_SECTION_ROW apart. In a resizable grid an open section of rows or groups draws its divider: one 1 px line2
     /// line down its label gap from just below the header to its bottom, in pieces around the full-width notes and

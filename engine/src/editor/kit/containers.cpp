@@ -2658,8 +2658,7 @@ namespace conjure::editor::kit {
             }
         }
 
-        // Where the trailing parts go, from the outside in: the pin (at the header's right edge), the change dot, the
-        // checkbox and the tag, each the header's height; the title ends before them.
+        // The pin, change dot, and tag sit at the right. The switch stays beside the title even during Play.
         f32 trailing = right - padding;
         const auto take_trailing = [this, &trailing, gap](f32 width) {
             const f32 start = trailing - width;
@@ -2683,17 +2682,18 @@ namespace conjure::editor::kit {
             mChange = change;
             mChangeLabelLength = cut_copy(props.changeLabel, mChangeLabel);
         }
+        const f32 iconSpace = props.icon.empty() ? 0.0f : tokens.px(metric::ICON) + gap;
+        f32 titleStart = left + padding + tokens.px(metric::ICON_TINY) + gap + iconSpace;
         if (props.checked.has_value()) {
-            check = take_trailing(tokens.px(metric::CHECKBOX));
+            const f32 width = tokens.px(metric::CHECKBOX);
+            check = rect{math::vec2(titleStart, mHeader.min.y), math::vec2(titleStart + width, mHeader.max.y)};
+            titleStart = check.max.x + gap;
         }
         if (!props.tag.empty()) {
             f32 width = metrics.measure(type_role::MONO, props.tag).x;
-            if (props.keepTitle) {
-                // A fully qualified class name can be wider than the whole panel. Keep a short title whole,
-                // sharing the space equally when both are long. The label and the title each draw one line.
-                const f32 icon = props.icon.empty() ? 0.0f : tokens.px(metric::ICON) + gap;
-                const f32 start = left + padding + tokens.px(metric::ICON_TINY) + gap + icon;
-                const f32 room = std::max(0.0f, trailing - gap - start);
+            if (props.keepTitle || props.checked.has_value()) {
+                // Share the remaining space with a long namespace, keeping a short title whole.
+                const f32 room = std::max(0.0f, trailing - gap - titleStart);
                 const f32 title = std::min(metrics.measure(type_role::HEADING, props.title).x, room * 0.5f);
                 width = std::min(width, room - title);
             }
@@ -2719,7 +2719,9 @@ namespace conjure::editor::kit {
             widget_options options = detail::options_of(widget_kind::SECTION);
             options.allowOverlap = true;
             widget_scope scope(key, mHeader, options);
-            const bool pressed = scope.pressed();
+            const auto mouse = ImGui::GetIO().MousePos;
+            const bool onSwitch = props.checked.has_value() && check.contains(math::vec2(mouse.x, mouse.y));
+            const bool pressed = scope.pressed() && !(onSwitch && ImGui::IsMouseReleased(ImGuiMouseButton_Left));
             if (pressed || (!scope.disabled() && arrow_toggles(scope.id(), mOpen))) {
                 mOpen = !mOpen;
                 store_open(mId, mOpen);
@@ -2734,7 +2736,8 @@ namespace conjure::editor::kit {
             }
             const bool disabled = scope.disabled();
             const colour_token fill = disabled ? colour_token::HEAD : header_fill(colour_token::HEAD, scope.look());
-            const colour_token ink = disabled ? colour_token::DISABLED_TEXT : colour_token::STRONG;
+            const colour_token ink = disabled ? colour_token::DISABLED_TEXT :
+              props.checked.value_or(true) ? colour_token::STRONG : colour_token::MUTED;
             const colour_token chevron = disabled ? colour_token::DISABLED_TEXT : colour_token::MUTED;
             scope.describe(fill, colour_token::CLEAR, ink, type_role::HEADING);
             if (scope.visible()) {
@@ -2755,9 +2758,10 @@ namespace conjure::editor::kit {
                 if (!props.icon.empty()) {
                     const f32 icon = tokens.px(metric::ICON);
                     paint.icon(props.icon, math::vec2(x, centre_in(mHeader.min.y, mHeader.height(), icon)), icon, ink);
-                    x += icon + gap;
                 }
-                const rect title{math::vec2(x, mHeader.min.y), math::vec2(std::max(x, trailing), mHeader.max.y)};
+                const rect title{
+                  math::vec2(titleStart, mHeader.min.y), math::vec2(std::max(titleStart, trailing), mHeader.max.y)
+                };
                 paint.text_in(type_role::HEADING, title, ink, props.title);
             }
         }
@@ -2783,8 +2787,12 @@ namespace conjure::editor::kit {
                 enabled.name = props.checkLabel;
                 enabled.checked = *props.checked;
                 mCheckPressed = checkbox("enabled", enabled, centred_square(check, check.width()));
-                if (!props.checkLabel.empty()) {
-                    (void) tooltip(props.checkLabel);
+                if (mCheckPressed) {
+                    ImGui::GetStateStorage()->SetInt(grid.mClickedKey, 0);
+                }
+                const auto hint = props.checkHint.empty() ? props.checkLabel : props.checkHint;
+                if (!hint.empty()) {
+                    (void) tooltip(hint);
                 }
             }
             mPinPressed = submit_marks(
