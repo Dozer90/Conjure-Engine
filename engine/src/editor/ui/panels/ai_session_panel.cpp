@@ -88,8 +88,9 @@ namespace conjure::editor::ui {
         if (!mConnected) {
             return;
         }
-        for (std::string &received : mClient.receive_all()) {
-            auto line = classify_received(std::move(received));
+        // One line at a time: a list of them would be made in every frame, waiting lines or not.
+        while (std::optional<std::string> received = mClient.receive()) {
+            auto line = classify_received(std::move(*received));
             // The rows are what was asked and what came of it. An event that only reports the editor's own progress
             // (a client connected, the scene changed) stays in the transcript; a warning or an error gets its row.
             if (line.kind != EVENT_KIND || line.level >= core::log_level::WARN) {
