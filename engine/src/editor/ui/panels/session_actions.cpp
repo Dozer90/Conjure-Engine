@@ -133,7 +133,7 @@ namespace conjure::editor::ui {
             const auto type = args["type"].as_string(args["component"].as_string());
             const auto asset = args["asset"].as_string(args["prefab"].as_string());
             if (cmd.starts_with("component.") && !path.empty()) {
-                const auto resolved = support::resolve_path(context, path);
+                const auto resolved = editor::support::resolve_path(context, path);
                 const auto component = resolved.has_value() ? resolved.value().path.component() :
                   path.substr(0, path.find('.'));
                 append_part(subject, display::component_title(component));
