@@ -373,7 +373,8 @@ namespace conjure::editor::moving {
         for (usize index = 0; index < documents.size(); ++index) {
             const auto item = documents[index];
             const auto name = item["name"].as_string();
-            if (!item["name"].is_string() || (!name.empty() && !editable(name) && !core::str::iends_with(name, ".cs"))) {
+            const bool known = name.empty() || editable(name) || core::str::iends_with(name, ".cs");
+            if (!item["name"].is_string() || !known) {
                 return changed(text(session));
             }
             const auto original = session / backup(index);

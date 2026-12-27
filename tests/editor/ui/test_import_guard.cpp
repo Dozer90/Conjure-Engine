@@ -66,8 +66,8 @@ namespace {
 
         project_settings_panel &stage_layer() {
             scope.set_display_size(math::vec2(1600.0f, 1200.0f));
-            // Properties comes up first, as when a person opens one panel after the other: of two that begin in the same
-            // frame, the later one takes the front.
+            // Properties comes up first, as when a person opens one panel after the other: of two that begin in the
+            // same frame, the later one takes the front.
             frame();
             frame();
             REQUIRE(workspace.show_panel("project_settings"));
