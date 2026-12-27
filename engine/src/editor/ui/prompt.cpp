@@ -28,6 +28,7 @@ namespace conjure::editor::ui {
         constexpr f32 REFERENCE_GAP = 5.0f;
         constexpr f32 LIST_GAP = 5.0f;
         constexpr f32 SUBTITLE_GAP = 10.0f;
+        constexpr f32 BELOW_ROW_GAP = 1.0f;
         constexpr f32 BOX_COLUMN_GAP = 16.0f;
         constexpr f32 FORM_LABEL = 90.0f;
         constexpr f32 FORM_GAP = 14.0f;
@@ -252,7 +253,13 @@ namespace conjure::editor::ui {
         while (path.size() > 1 && path.ends_with('/')) {
             path.remove_suffix(1);
         }
-        const auto name = path.substr(path.find_last_of("/\\") + 1);
+        auto name = path.substr(path.find_last_of("/\\") + 1);
+        // The icon says which kind of file it is, and the tooltip its whole path.
+        for (const std::string_view suffix : {".scene.json", ".prefab.json"}) {
+            if (name.size() > suffix.size() && name.ends_with(suffix)) {
+                name.remove_suffix(suffix.size());
+            }
+        }
         mPieces.push_back({
           .text = std::string(name),
           .path = std::string(path),
@@ -292,6 +299,18 @@ namespace conjure::editor::ui {
             return item.kind != line_kind::BOX && item.kind != line_kind::WIDGETS &&
               item.kind != line_kind::PROGRESS && item.kind != line_kind::SUBTITLE &&
               (item.kind != line_kind::WORDS || item.labelled || starts_with_reference(item.text));
+        }
+
+        // Words under a row with a control belong to that row, so they stand closer to it than the next row does.
+        [[nodiscard]] static f32 gap_between(const line &above, const line &item) {
+            const bool words = item.kind == line_kind::WORDS && !item.labelled;
+            const bool control = is_row(above) && above.kind != line_kind::WORDS;
+            if (words && control) {
+                return BELOW_ROW_GAP;
+            }
+            const bool wordsAbove = above.kind == line_kind::WORDS && !is_row(above);
+            const bool begins = is_row(item) && item.kind != line_kind::WORDS && wordsAbove;
+            return item.kind == line_kind::SUBTITLE || begins ? SUBTITLE_GAP : LIST_GAP;
         }
 
         [[nodiscard]] static bool full_width(const line &item) {
@@ -354,7 +373,10 @@ namespace conjure::editor::ui {
             std::vector<kit::list_row> rows = {};
             rows.reserve(item.options.size());
             for (const auto &option : item.options) {
-                rows.push_back({.text = option.text, .icon = option.icon.name, .enabled = option.enabled});
+                rows.push_back({
+                  .text = option.text, .icon = option.icon.name, .enabled = option.enabled,
+                  .emphasis = option.destructive ? kit::tone::ERR : kit::tone::NONE
+                });
             }
             const auto picked = kit::popup_list("options", rows, {.anchor = area, .selected = item.selected});
             if (picked) {
@@ -458,7 +480,7 @@ namespace conjure::editor::ui {
             f32 y = 0.0f;
             for (usize i = 0; i < lines.size();) {
                 if (i != 0) {
-                    y += px(lines[i].kind == line_kind::SUBTITLE ? SUBTITLE_GAP : LIST_GAP);
+                    y += px(gap_between(lines[i - 1], lines[i]));
                 }
                 if (full_width(lines[i])) {
                     const f32 height = height_of(lines[i], room, 0.0f);
@@ -504,23 +526,25 @@ namespace conjure::editor::ui {
             bool afterRow = false;
             for (usize i = 0; i < lines.size();) {
                 auto &item = lines[i];
+                if (item.kind == line_kind::WIDGETS) {
+                    // The caller's own widgets keep the keys they were given, and form one block with rows after them.
+                    item.widgets();
+                    afterRow = true;
+                    ++i;
+                    continue;
+                }
                 const kit::id_scope scope(static_cast<u64>(i));
                 const bool row = is_row(item);
                 if (row && afterRow) {
                     kit::detail::set_line_gap(px(LIST_GAP));
                 }
-                // The caller's own fields form one block with the rows after them.
-                afterRow = row || item.kind == line_kind::WIDGETS;
+                afterRow = row;
                 if (item.kind == line_kind::BOX) {
                     draw_box(std::span(lines).subspan(i + 1, item.count), item.box);
                     i += item.count + 1;
                     continue;
                 }
                 ++i;
-                if (item.kind == line_kind::WIDGETS) {
-                    item.widgets();
-                    continue;
-                }
                 const f32 width = std::max(1.0f, kit::available_width());
                 const math::vec2 size(width, height_of(item, width, label));
                 const auto area = kit::rect::at(kit::layout_cursor(), size);

@@ -573,6 +573,7 @@ namespace conjure::editor::kit {
         colour_token detailColour = colour_token::MUTED;
         bool enabled = true;                            // false: drawn disabled (DISABLED_TEXT, its detail too), no
                                                         // hover, never chosen by a click, Enter or ImGui's activation
+        tone emphasis = tone::NONE;                     // ERR: a choice that removes something
     };
 
     /// <summary>

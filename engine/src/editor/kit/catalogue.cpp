@@ -389,13 +389,14 @@ namespace conjure::editor::kit {
             {"overItems", BOOL, "false", {}, FIXED, "A window's menu opens over its items as well."},
         }};
 
-        constexpr std::array<prop_desc, 6> LIST_ROW_PROPS = {{
+        constexpr std::array<prop_desc, 7> LIST_ROW_PROPS = {{
             {"text", STRING, "", {}, BOUND, "The row's text."},
             {"detail", STRING, "", {}, BOUND, "Text after it (a pin's value)."},
             {"icon", ICON, "", {}, BOUND, "A leading icon; none when empty."},
             {"detailRole", TYPE_ROLE, "mono", {}, FIXED, "The detail's role."},
             {"detailColour", COLOUR_TOKEN, "muted", {}, FIXED, "The detail's colour."},
             {"enabled", BOOL, "true", {}, BOUND, "False: drawn disabled and never chosen."},
+            {"emphasis", TONE, "none", {}, FIXED, "Error: a choice that removes something."},
         }};
 
         constexpr std::array<item_desc, 1> POPUP_LIST_ITEMS = {{

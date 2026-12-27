@@ -1730,7 +1730,7 @@ namespace conjure::editor::kit {
             const bool focused = item.id() != 0 && context.NavId == item.id() && !item.disabled();
             const bool chosen = item.pressed() || (enterUnclaimed && focused);
 
-            row_colours colours = colours_of_row(tone::NONE, item.look(), item.disabled(), false);
+            row_colours colours = colours_of_row(row.emphasis, item.look(), item.disabled(), false);
             if (selected && !item.disabled()) {
                 // The selected family, as a view's selected row: everything on it in its one readable ink.
                 const bool held = has(item.look(), item_state_flags::HELD);
