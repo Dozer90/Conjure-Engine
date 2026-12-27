@@ -221,23 +221,35 @@ namespace conjure::editor::ui {
                 paint.icon("chevron.down", point, icon, colour_token::MUTED, turn);
             }
             x += icon + gap;
+            bool clipped = false;
             const auto write = [&](std::string_view text, type_role role, colour_token colour, f32 space) {
-                if (text.empty() || x >= right) {
+                if (text.empty()) {
+                    return;
+                }
+                if (x >= right) {
+                    clipped = true;
                     return;
                 }
                 const auto line = text.substr(0, text.find_first_of("\r\n"));
-                const f32 end = std::min(right, x + metrics.measure(role, line).x);
+                const f32 width = metrics.measure(role, line).x;
+                clipped = clipped || line.size() != text.size() || kit::cuts_text(width, right - x);
+                const f32 end = std::min(right, x + width);
                 paint.text_in(role, rect{{x, top}, {end, bottom}}, colour, line);
                 x = end + space;
             };
             write(row.title, type_role::CONTROL, colour_token::STRONG, gap);
             const auto subjectInk = row.level == core::log_level::WARN ? colour_token::WARNING : colour_token::MUTED;
             write(row.subject, type_role::BODY, subjectInk, gap);
-            write(row.pending ? std::string_view("Running") : std::string_view(row.status),
-              type_role::BODY, colour_token::MUTED, px(tokens, 3.0f));
-            write(row.failure, type_role::BODY, colour_token::ERR, gap);
-            if (item.hovered() && !row.failure.empty()) {
-                (void) kit::tooltip(row.failure);
+            write(row.outcome(), type_role::BODY, colour_token::MUTED, px(tokens, 3.0f));
+            const std::string_view failure = row.failure;
+            const auto first = failure.substr(0, failure.find_first_of("\r\n"));
+            write(first, type_role::BODY, colour_token::ERR, gap);
+            if (item.hovered()) {
+                if (clipped) {
+                    (void) kit::tooltip(row.details);
+                } else if (failure.find_first_not_of("\r\n", first.size()) != std::string_view::npos) {
+                    (void) kit::tooltip(failure);
+                }
             }
             return item.pressed();
         }

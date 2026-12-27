@@ -157,6 +157,23 @@ namespace conjure::editor::ui {
             return id.is_string() || id.is_integer() ? document::from_value(id).to_string() : "null";
         }
 
+        // Compose the hover text once when an action arrives or settles, including its batch children.
+        void update_details(session_action &row) {
+            row.details = row.title;
+            const auto append = [&](std::string_view text) {
+                if (!text.empty()) {
+                    row.details += ' ';
+                    row.details += text;
+                }
+            };
+            append(row.subject);
+            append(row.outcome());
+            append(row.failure);
+            for (auto &child : row.children) {
+                update_details(child);
+            }
+        }
+
         void finish_action(session_action &row, const value &reply, std::string_view text) {
             row.pending = false;
             row.received = payload(text);
@@ -244,18 +261,18 @@ namespace conjure::editor::ui {
         const auto request = parse_request(text);
         row.requestId = request.has_value() ? request_key(request.value().id.root()) : "null";
         const auto commands = root["args"]["commands"];
-        if (root["cmd"].as_string() != "editor.batch" || !commands.is_array()) {
-            return;
+        if (root["cmd"].as_string() == "editor.batch" && commands.is_array()) {
+            row.children.reserve(commands.size());
+            for (const auto command : commands) {
+                session_action &child = row.children.emplace_back();
+                describe(context, child, command);
+                child.sent = payload(document::from_value(command).to_string());
+            }
+            const auto label = root["args"]["label"].as_string();
+            row.title = label.empty() ? std::format("{} Command{} in One Step", commands.size(),
+              commands.size() == 1 ? "" : "s") : std::string(label);
         }
-        row.children.reserve(commands.size());
-        for (const auto command : commands) {
-            session_action &child = row.children.emplace_back();
-            describe(context, child, command);
-            child.sent = payload(document::from_value(command).to_string());
-        }
-        const auto label = root["args"]["label"].as_string();
-        row.title = label.empty() ? std::format("{} Command{} in One Step", commands.size(),
-          commands.size() == 1 ? "" : "s") : std::string(label);
+        update_details(row);
     }
 
     void session_actions::receive(std::string_view text, core::log_level level) {
@@ -279,6 +296,7 @@ namespace conjure::editor::ui {
                             row.failure = std::format("{} failed", result["failed"].as_u64());
                         }
                     }
+                    update_details(row);
                     ++revision;
                     return;
                 }
@@ -291,6 +309,7 @@ namespace conjure::editor::ui {
         row.subject = event.as_string();
         append_part(row.subject, root["data"]["message"].as_string());
         finish_action(row, root, text);
+        update_details(row);
     }
 
     void session_actions::warn(std::string_view message) {
@@ -299,6 +318,7 @@ namespace conjure::editor::ui {
         row.title = "Connection";
         row.failure = message;
         row.level = core::log_level::WARN;
+        update_details(row);
     }
 
     void session_actions::disconnect() {
@@ -310,6 +330,7 @@ namespace conjure::editor::ui {
                     child.pending = false;
                     child.status = "No reply";
                 }
+                update_details(row);
             }
         }
         ++revision;

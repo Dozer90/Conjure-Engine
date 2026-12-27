@@ -580,6 +580,51 @@ TEST_SUITE("editor/ui/panels/ai_session_panel") {
         CHECK(action.find("\"ok\"") == std::string_view::npos);
     }
 
+    TEST_CASE("ai_session_panel - hovering a cut subject shows the whole action and follows its reply") {
+        editor_test::headless_editor editor = {};
+        ai_session_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        panel.send(editor.context(), R"(entity.get {"entity":"South Entrance Ceiling Lantern"})");
+        const auto narrow = [&] {
+            draw(editor, panel, scope, 240.0f);
+        };
+        narrow();
+        narrow();
+        const auto rows = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE_FALSE(rows.empty());
+        // The painter records the entire subject even when it ellipsises it. Nothing fits after it.
+        REQUIRE(record().text_of(rows.back()).ends_with("Get Entity South Entrance Ceiling Lantern"));
+        scope.set_mouse(rows.back().bounds.centre(), false);
+        for (int frame = 0; frame < 40; ++frame) {
+            narrow();
+        }
+        CHECK(label_holds("Get Entity South Entrance Ceiling Lantern Running"));
+        editor.pump(2);
+        narrow();
+        narrow();
+        CHECK_FALSE(label_holds("Lantern Running"));
+        CHECK(label_holds("Get Entity South Entrance Ceiling Lantern no entity 'South Entrance Ceiling Lantern'"));
+    }
+
+    TEST_CASE("ai_session_panel - hovering a fully visible single-line error does not repeat it") {
+        editor_test::headless_editor editor = {};
+        ai_session_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        panel.send(editor.context(), R"(entity.get {"entity":"Nobody"})");
+        editor.pump(2);
+        frames(editor, panel, scope, 3);
+        const auto rows = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE_FALSE(rows.empty());
+        REQUIRE(record().text_of(rows.back()).find("no entity 'Nobody'") != std::string_view::npos);
+        scope.set_mouse(rows.back().bounds.centre(), false);
+        frames(editor, panel, scope, 40);
+        CHECK_FALSE(label_holds("no entity 'Nobody'"));
+    }
+
     TEST_CASE("ai_session_panel - Enter in the request field sends it, clears it and keeps the keyboard there") {
         editor_test::headless_editor editor = {};
         ai_session_panel panel = {};

@@ -29,6 +29,7 @@ namespace conjure::editor::ui {
         std::string subject = {};
         std::string status = {};
         std::string failure = {};
+        std::string details = {};
         session_payload sent = {};
         session_payload received = {};
         std::vector<session_action> children = {};
@@ -36,6 +37,10 @@ namespace conjure::editor::ui {
         bool pending = false;
         bool mutates = false;
         bool open = false;
+
+        [[nodiscard]] std::string_view outcome() const noexcept {
+            return pending ? std::string_view("Running") : std::string_view(status);
+        }
     };
 
     // Keep completed actions with their original names. Replies settle pending rows in place, in send order for
