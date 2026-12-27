@@ -1161,6 +1161,137 @@ TEST_SUITE("renderer/gpu") {
         CHECK(linear_luminance(pixel_at(cut, clip, below)) > 1.5f * linear_luminance(pixel_at(solid, clip, below)));
     }
 
+    TEST_CASE("gpu - a point light is even inside its inner range and fades to its range by its attenuation [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        const mesh_asset floorMesh = floor_mesh();
+        const gpu_mesh_id floor = fixture->upload_mesh(test_asset_id(1), floorMesh);
+        const gpu_material_id material = fixture->upload_material(test_asset_id(2), white_rough());
+        render_scene scene = {};
+        render_view view = look_at_view(math::vec3(0.0f, 6.0f, 6.0f), math::vec3(0.0f), target, 0.8f);
+        view.flags = view_flags::NO_POST_PROCESS;
+        scene.views.push_back(view);
+        scene.ssao.enabled = false;
+        scene.environment = black_environment(*fixture, 3);
+        scene.meshes.push_back(instance_at(floor, material, math::vec3(0.0f), floorMesh.bounds()));
+        light lamp = {};
+        lamp.position = math::vec3(0.0f, 2.0f, 0.0f);
+        lamp.range = 6.0f;
+        const math::mat4 clip = clip_from_world_of(view);
+        // The lamp is 2, 2.5 and 3.124 m away from these points of the floor.
+        constexpr std::array<f32, 3> ASIDE = {0.0f, 1.5f, 2.4f};
+        std::array<f32, 3> distances = {};
+        for (usize index = 0; index < ASIDE.size(); ++index) {
+            distances[index] = std::hypot(lamp.position.y, ASIDE[index]);
+        }
+        const auto image_of = [&](light value, f32 brightest) {
+            // About 0.7 on the floor where the lamp is 'brightest'.
+            value.intensity = 0.7f * math::PI / brightest;
+            scene.lights.assign(1, value);
+            return render_and_read(*fixture, scene, target);
+        };
+        const auto floor_of = [&](const light &value, f32 brightest) {
+            const core::image image = image_of(value, brightest);
+            std::array<f32, 3> result = {};
+            for (usize index = 0; index < ASIDE.size(); ++index) {
+                result[index] = linear_luminance(pixel_at(image, clip, math::vec3(ASIDE[index], 0.0f, 0.0f)));
+            }
+            return result;
+        };
+        const auto natural = [&](f32 distance, f32 inner, f32 range) {
+            const f32 share = std::max(distance - inner, 0.0f) / (range - inner);
+            const f32 window = 1.0f - share * share * share * share;
+            const f32 radius = std::max(distance, inner);
+            return window * window / (radius * radius);
+        };
+        const f32 plainBrightest = natural(distances[0], 0.0f, 6.0f);
+        const std::array<f32, 3> plain = floor_of(lamp, plainBrightest);
+        REQUIRE(plain[2] > 0.1f);
+        // The floor turns away from the lamp alike in every image, so a share of the plain one is the fade alone.
+        const auto fades = [&](const light &value, f32 brightest, const std::array<f32, 3> &expected) {
+            const std::array<f32, 3> lit = floor_of(value, brightest);
+            for (usize index = 0; index < ASIDE.size(); ++index) {
+                CAPTURE(index);
+                const f32 measured = lit[index] * brightest / plain[index] *
+                  natural(distances[index], 0.0f, 6.0f) / plainBrightest;
+                CHECK(measured == doctest::Approx(expected[index]).epsilon(0.03));
+            }
+        };
+
+        SUBCASE("Natural keeps its brightness inside the inner range and fades by the distance past it") {
+            lamp.innerRange = 2.5f;
+            fades(lamp, 0.16f, {
+              natural(distances[0], 2.5f, 6.0f), natural(distances[1], 2.5f, 6.0f), natural(distances[2], 2.5f, 6.0f),
+            });
+        }
+        SUBCASE("Smooth is whole inside the inner range and fades by its falloff past it") {
+            lamp.innerRange = 2.2f;
+            lamp.attenuation = light_attenuation::SMOOTH;
+            for (const f32 falloff : {0.5f, 1.0f, 4.0f}) {
+                CAPTURE(falloff);
+                lamp.falloff = falloff;
+                const auto smooth = [&](f32 distance) {
+                    const f32 share = std::max(distance - 2.2f, 0.0f) / (6.0f - 2.2f);
+                    return std::pow(1.0f - share * share * (3.0f - 2.0f * share), falloff);
+                };
+                fades(lamp, 1.0f, {smooth(distances[0]), smooth(distances[1]), smooth(distances[2])});
+            }
+        }
+        SUBCASE("an inner range as wide as the range, or wider, ends at the range") {
+            lamp.range = 2.8f;
+            for (const light_attenuation attenuation : {light_attenuation::NATURAL, light_attenuation::SMOOTH}) {
+                CAPTURE(static_cast<u32>(attenuation));
+                lamp.attenuation = attenuation;
+                const f32 inside = attenuation == light_attenuation::SMOOTH ? 1.0f : 1.0f / (2.8f * 2.8f);
+                for (const f32 inner : {2.8f, 9.0f}) {
+                    CAPTURE(inner);
+                    lamp.innerRange = inner;
+                    fades(lamp, inside, {inside, inside, 0.0f});
+                }
+            }
+        }
+        SUBCASE("a value past its limits counts as the limit, one that is no number as none") {
+            const auto same = [&](const light &first, const light &second) {
+                const core::image a = image_of(first, 1.0f);
+                const core::image b = image_of(second, 1.0f);
+                return std::ranges::equal(a.pixels(), b.pixels());
+            };
+            light limit = lamp;
+            limit.attenuation = light_attenuation::SMOOTH;
+            light past = limit;
+            limit.falloff = 8.0f;
+            past.falloff = 100.0f;
+            CHECK(same(limit, past));
+            limit.falloff = 0.1f;
+            past.falloff = -1.0f;
+            CHECK(same(limit, past));
+            limit.falloff = 1.0f;
+            past.falloff = std::numeric_limits<f32>::quiet_NaN();
+            CHECK(same(limit, past));
+            past = lamp;
+            past.innerRange = std::numeric_limits<f32>::quiet_NaN();
+            CHECK(same(lamp, past));
+            past.innerRange = -3.0f;
+            CHECK(same(lamp, past));
+        }
+        SUBCASE("a spot light and a directional light take no notice of them") {
+            for (const light_type type : {light_type::SPOT, light_type::DIRECTIONAL}) {
+                CAPTURE(static_cast<u32>(type));
+                light other = lamp;
+                other.type = type;
+                other.outerConeRadians = 0.9f;
+                const core::image before = image_of(other, type == light_type::SPOT ? plainBrightest : 1.0f);
+                REQUIRE(linear_luminance(pixel_at(before, clip, math::vec3(0.0f))) > 0.3f);
+                other.innerRange = 2.5f;
+                other.attenuation = light_attenuation::SMOOTH;
+                other.falloff = 3.0f;
+                const core::image after = image_of(other, type == light_type::SPOT ? plainBrightest : 1.0f);
+                CHECK(std::ranges::equal(before.pixels(), after.pixels()));
+            }
+        }
+    }
+
     TEST_CASE("gpu - a floor pixel under a cube is darker than one in the open under a shadowing sun [gpu]") {
         CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
         log_capture logs = {};

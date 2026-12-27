@@ -109,7 +109,11 @@ TEST_SUITE("editor/commands_entity") {
                 CHECK(components.contains("conjure.renderer.sprite"));
             } else {
                 const std::string_view type = key == "point" ? "POINT" : (key == "spot" ? "SPOT" : "DIRECTIONAL");
-                CHECK(components["conjure.renderer.light"]["lightData"]["type"].as_string() == type);
+                const auto data = components["conjure.renderer.light"]["lightData"];
+                CHECK(data["type"].as_string() == type);
+                // Only a new point light starts with an even core (#479): the others have no use for one.
+                CHECK(data["innerRange"].as_f32(-1.0f) == (key == "point" ? 1.0f : 0.0f));
+                CHECK(data["attenuation"].as_string() == "NATURAL");
             }
         }
         (void) editor.ok("editor.end_transaction");

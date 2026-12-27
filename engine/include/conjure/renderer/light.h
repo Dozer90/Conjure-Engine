@@ -18,6 +18,14 @@ namespace conjure::renderer {
     };
 
     /// <summary>
+    /// How a point light fades between its inner range and its outer limit.
+    /// </summary>
+    enum class light_attenuation : u8 {
+        NATURAL = 0,   // windowed inverse square
+        SMOOTH         // a smooth transition shaped by falloff
+    };
+
+    /// <summary>
     /// Per-light shadow filter. DEFAULT resolves to shadow_settings::defaultFilter at render time
     /// so the editor can flip every light at once.
     /// </summary>
@@ -30,6 +38,7 @@ namespace conjure::renderer {
 
     struct light {
         light_type type = light_type::POINT;
+        light_attenuation attenuation = light_attenuation::NATURAL;   // point lights only
         math::vec3 position = math::vec3(0.0f);
         math::vec3 direction = math::vec3(0.0f, -1.0f, 0.0f);
         math::vec3 colour = math::vec3(1.0f);           // linear
@@ -45,6 +54,9 @@ namespace conjure::renderer {
         // extraction writes the entity id; 0 = derive the identity from the light's attributes).
         // Runtime only: not reflected, never serialised.
         u32 entityId = 0;
+
+        f32 innerRange = 0.0f;   // metres of constant brightness on a point light
+        f32 falloff = 1.0f;      // exponent for SMOOTH, clamped to [0.1, 8]
 
         [[nodiscard]] bool operator==(const light &other) const noexcept = default;
     };

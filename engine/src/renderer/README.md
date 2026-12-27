@@ -421,6 +421,9 @@ holding the id follows the resize.
   `(dReceiver - dBlocker) * sourceRadius / dBlocker`. Search and filter radii are clamped to 8 texels.
 - The shadow raster bias is `-2` / `-2.0` (the design's magnitudes, negated for reverse-Z: a positive
   bias would move stored occluders toward the light).
+- A point light stores its inner range and Smooth exponent in the otherwise unused direction slot.
+  Zero exponent means Natural. At zero inner range this uses the original punctual attenuation.
+  Both modes cut off at the outer range even when the two radii coincide.
 - `light::entityId` (not in the design's struct, never reflected) gives a local light a stable shadow
   atlas tile across frames; without it the tile identity is a hash of the light's attributes.
 - The AO upsample is a 4-tap bilateral filter over the half-resolution AO and a half-resolution view

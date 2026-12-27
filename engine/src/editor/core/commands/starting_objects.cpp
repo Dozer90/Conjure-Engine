@@ -97,7 +97,11 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(components, shape_components(context, kind));
         } else if (object->group == "Light") {
             const char *type = kind == "point" ? "POINT" : (kind == "spot" ? "SPOT" : "DIRECTIONAL");
-            components.set("light", core::json::object({{"lightData", core::json::object({{"type", type}})}}));
+            auto light = core::json::object({{"type", type}});
+            if (kind == "point") {
+                light.set("innerRange", 1.0f);
+            }
+            components.set("light", core::json::object({{"lightData", light}}));
         } else if (kind == "camera") {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
             const ecs::world &world = context.world();

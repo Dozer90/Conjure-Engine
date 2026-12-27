@@ -38,6 +38,7 @@ core/commands/starting_objects  entity.create expands a kind once, including the
                        Entity and the scene row put roots on the ground. Scene keeps the snapped point in
                        2D and over empty sky. On a 3D surface or the ground, solids and sprites stand on
                        it and point and spot lights hang two metres above it. Children start at local zero.
+                       A new Point light starts with one metre of Inner Range. The component default stays zero.
 core/component_access  component JSON in protocol form (entity refs as guid strings, aliases, suffix lookup); refuses
                        raw changes the scene would not see (parent, children, prefab marker writes, removing the
                        guid) and routes guid, name, layer and disabled through the scene (code sweep F087).

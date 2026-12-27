@@ -63,7 +63,7 @@ namespace conjure::editor::help {
     }};
 
     // Component fields and the fields of the structs inside them, by registered type name.
-    inline constexpr std::array<help_entry, 172> FIELD_TEXTS = {{
+    inline constexpr std::array<help_entry, 175> FIELD_TEXTS = {{
         // Scene
         {"conjure.scene.local_transform", "position",
           "Where the entity is, in metres, measured from its parent, or from the centre of the world without one."},
@@ -366,6 +366,13 @@ namespace conjure::editor::help {
           "How bright the light is, in lux for a directional light and in candela for the others."},
         {"conjure.renderer.light_data", "range",
           "How far the light reaches, in metres. It fades to nothing by then. Point and spot lights only."},
+        {"conjure.renderer.light_data", "innerRange",
+          "How far a point light keeps its brightness, in metres. The light uses at most its Range."},
+        {"conjure.renderer.light_data", "attenuation",
+          "How a point light fades beyond its Inner Range. Natural follows the inverse square of distance. "
+          "Smooth uses the Falloff you choose."},
+        {"conjure.renderer.light_data", "falloff",
+          "How quickly a point light fades with Smooth attenuation. Higher values fade faster."},
         {"conjure.renderer.light_data", "innerConeRadians",
           "How far from its middle a spot light keeps its full brightness, in degrees. At most the outer cone."},
         {"conjure.renderer.light_data", "outerConeRadians",

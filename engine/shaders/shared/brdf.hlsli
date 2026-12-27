@@ -98,6 +98,25 @@ float punctual_attenuation(float distance, float range) {
     return window * window / max(distance * distance, 1e-4);
 }
 
+// The default point light takes the original punctual path, including its rounding.
+float point_attenuation(float distance, float range, float inner, float exponent) {
+    if (inner == 0.0 && exponent == 0.0) {
+        return punctual_attenuation(distance, range);
+    }
+    if (distance >= range) {
+        return 0.0;
+    }
+    // Coincident radii give a hard edge. Below it the numerator is non-positive, so t stays zero.
+    float span = range - inner;
+    float t = saturate((distance - inner) / (span > 0.0 ? span : 1.0));
+    if (exponent > 0.0) {
+        return pow(saturate(1.0 - smoothstep(0.0, 1.0, t)), exponent);
+    }
+    float window = saturate(1.0 - t * t * t * t);
+    float radius = max(distance, inner);
+    return window * window / max(radius * radius, 1e-4);
+}
+
 float spot_attenuation(float3 lightToSurface, float3 spotDirection, float cosOuter, float cosInner) {
     float cosAngle = dot(lightToSurface, spotDirection);
     return smoothstep(cosOuter, max(cosInner, cosOuter + 1e-4), cosAngle);

@@ -49,6 +49,22 @@ public enum LightType : byte
     Spot,
 }
 
+/// <summary>
+/// How a point light fades from its inner range to the edge of its reach.
+/// </summary>
+public enum LightAttenuation : byte
+{
+    /// <summary>
+    /// Brightness falls with the square of the distance and fades to zero at the edge.
+    /// </summary>
+    Natural,
+
+    /// <summary>
+    /// Brightness fades smoothly at a rate set by Falloff.
+    /// </summary>
+    Smooth,
+}
+
 // Mirrors renderer::shadow_filter: the one definition of the enum in Conjure.Managed, which every mirror holding
 // a filter uses.
 /// <summary>
@@ -150,7 +166,7 @@ public struct CameraSettings : IComponent
     };
 }
 
-// Mirrors the renderer::light nested in renderer.light; 68 bytes. Pad0 is the runtime entityId, set only in the
+// Mirrors the 76-byte renderer::light nested in renderer.light. Pad0 is the runtime entityId, set only in the
 // extraction's copy.
 /// <summary>
 /// A light's settings. Position is ignored: the engine places the light at its entity's world position. Direction is in
@@ -164,6 +180,12 @@ public struct CameraSettings : IComponent
 public struct LightData
 {
     public LightType Type;
+
+    /// <summary>
+    /// How a point light fades with distance. Defaults to Natural.
+    /// </summary>
+    public LightAttenuation Attenuation;
+
     public Vector3 Position;
     public Vector3 Direction;
     public Vector3 Colour;
@@ -178,12 +200,25 @@ public struct LightData
     public uint Pad0;
 
     /// <summary>
+    /// Distance in metres over which a point light keeps its brightness. Defaults to zero.
+    /// The light uses at most Range.
+    /// </summary>
+    public float InnerRange;
+
+    /// <summary>
+    /// How quickly a point light fades with Smooth attenuation, from 0.1 to 8. Higher values fade faster.
+    /// </summary>
+    public float Falloff;
+
+    /// <summary>
     /// The engine's defaults: a white 10 cd point light pointing down, range 10 m, cones 0.4 / 0.6 rad, source
-    /// 0.05 m, no shadows, the default filter, a 512 tile.
+    /// 0.05 m, no shadows, the default filter, and a 512 tile. Attenuation is Natural, InnerRange is zero,
+    /// and Falloff is 1.
     /// </summary>
     public static LightData Default => new LightData
     {
         Type = LightType.Point,
+        Attenuation = LightAttenuation.Natural,
         Direction = new Vector3(0.0f, -1.0f, 0.0f),
         Colour = Vector3.One,
         Intensity = 10.0f,
@@ -194,10 +229,12 @@ public struct LightData
         CastsShadows = false,
         Filter = ShadowFilter.Default,
         ShadowResolution = 512,
+        InnerRange = 0.0f,
+        Falloff = 1.0f,
     };
 }
 
-// 68 bytes.
+// 76 bytes.
 /// <summary>
 /// A light, shining from its entity; its settings are in LightData.
 /// </summary>

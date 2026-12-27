@@ -253,6 +253,7 @@ namespace conjure::renderer {
 
 CONJURE_REFLECT_ENUM(conjure::renderer::projection_type, "conjure.renderer.projection_type", PERSPECTIVE, ORTHOGRAPHIC);
 CONJURE_REFLECT_ENUM(conjure::renderer::light_type, "conjure.renderer.light_type", DIRECTIONAL, POINT, SPOT);
+CONJURE_REFLECT_ENUM(conjure::renderer::light_attenuation, "conjure.renderer.light_attenuation", NATURAL, SMOOTH);
 CONJURE_REFLECT_ENUM(conjure::renderer::sprite_space, "conjure.renderer.sprite_space", WORLD, SCREEN);
 CONJURE_REFLECT_STRUCT(conjure::renderer::camera, "conjure.renderer.camera_data",
     CONJURE_FIELD(projection),
@@ -261,7 +262,8 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::camera, "conjure.renderer.camera_data"
     CONJURE_FIELD(farPlane, .min = 0.001));
 CONJURE_REFLECT_STRUCT(conjure::renderer::light, "conjure.renderer.light_data",
     CONJURE_FIELD(type), CONJURE_FIELD(position), CONJURE_FIELD(direction), CONJURE_FIELD(colour),
-    CONJURE_FIELD(intensity, .min = 0.0), CONJURE_FIELD(range, .min = 0.0),
+    CONJURE_FIELD(intensity, .min = 0.0), CONJURE_FIELD(range, .min = 0.0), CONJURE_FIELD(innerRange, .min = 0.0),
+    CONJURE_FIELD(attenuation), CONJURE_FIELD(falloff, .min = 0.1, .max = 8.0),
     CONJURE_FIELD(innerConeRadians, .min = 0.0, .max = 1.5708, .unit = conjure::core::reflect::field_unit::RADIANS),
     CONJURE_FIELD(outerConeRadians, .min = 0.0, .max = 1.5708, .unit = conjure::core::reflect::field_unit::RADIANS),
     CONJURE_FIELD(sourceRadius, .min = 0.0), CONJURE_FIELD(castsShadows), CONJURE_FIELD(filter),

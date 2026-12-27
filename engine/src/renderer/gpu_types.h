@@ -110,6 +110,8 @@ namespace conjure::renderer::gpu {
 
     struct light {
         math::vec4 positionRange = math::vec4(0.0f);
+        // Point lights need no direction or cone. Store inner range in x and the Smooth exponent
+        // in y (zero for Natural), leaving z and w unused.
         math::vec4 directionCosOuter = math::vec4(0.0f);
         math::vec4 colourIntensity = math::vec4(0.0f);
         math::vec4 params = math::vec4(0.0f);

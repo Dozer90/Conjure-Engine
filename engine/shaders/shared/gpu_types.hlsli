@@ -132,7 +132,8 @@ struct gpu_instance {
 
 struct gpu_light {
     float4 positionRange;               // xyz position, w range
-    float4 directionCosOuter;           // xyz direction (pointing from the light), w cos(outer cone)
+    // Point lights need no direction or cone. Their xy hold inner range and Smooth exponent (zero for Natural).
+    float4 directionCosOuter;           // otherwise xyz direction (pointing from the light), w cos(outer cone)
     float4 colourIntensity;             // rgb linear colour, w intensity
     float4 params;                      // x cos(inner cone), y type bits, z shadow tile bits (INVALID = none), w filter bits
 };

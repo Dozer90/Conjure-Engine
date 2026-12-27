@@ -182,13 +182,23 @@ namespace {
     [[nodiscard]] gpu::light make_gpu_light(const light &value, u32 tileIndex, shadow_filter defaultFilter) noexcept {
         gpu::light record = {};
         record.positionRange = math::vec4(value.position, std::max(value.range, 1.0e-3f));
-        const math::vec3 direction = math::safe_normalize(value.direction, math::vec3(0.0f, -1.0f, 0.0f));
-        const f32 outer = spot_outer_cone(value);
-        const f32 inner = math::clamp(value.innerConeRadians, 0.0f, outer);
-        record.directionCosOuter = math::vec4(direction, std::cos(outer));
+        f32 cosInner = 0.0f;
+        if (value.type == light_type::POINT) {
+            const f32 inner = std::isfinite(value.innerRange) ? value.innerRange : 0.0f;
+            record.directionCosOuter.x = math::clamp(inner, 0.0f, record.positionRange.w);
+            if (value.attenuation == light_attenuation::SMOOTH) {
+                const f32 exponent = std::isfinite(value.falloff) ? value.falloff : 1.0f;
+                record.directionCosOuter.y = math::clamp(exponent, 0.1f, 8.0f);
+            }
+        } else {
+            const math::vec3 direction = math::safe_normalize(value.direction, math::vec3(0.0f, -1.0f, 0.0f));
+            const f32 outer = spot_outer_cone(value);
+            cosInner = std::cos(math::clamp(value.innerConeRadians, 0.0f, outer));
+            record.directionCosOuter = math::vec4(direction, std::cos(outer));
+        }
         record.colourIntensity = math::vec4(value.colour, std::max(value.intensity, 0.0f));
         record.params = math::vec4(
-          std::cos(inner),
+          cosInner,
           gpu::bits_as_float(static_cast<u32>(value.type)),
           gpu::bits_as_float(tileIndex),
           gpu::bits_as_float(shadow_filter_bits(value.filter, defaultFilter))

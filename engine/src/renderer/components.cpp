@@ -248,6 +248,7 @@ render_view conjure::renderer::make_camera_view(
 core::result<void> conjure::renderer::register_components(core::reflect::type_registry &registry) {
     CONJURE_TRY(register_enum<projection_type>(registry));
     CONJURE_TRY(register_enum<light_type>(registry));
+    CONJURE_TRY(register_enum<light_attenuation>(registry));
     CONJURE_TRY(register_enum<shadow_filter>(registry));
     CONJURE_TRY(register_enum<sprite_space>(registry));
     CONJURE_TRY(register_enum<exposure_mode>(registry));

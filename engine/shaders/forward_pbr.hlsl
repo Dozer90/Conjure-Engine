@@ -194,9 +194,15 @@ float3 shade_light(surface_params surface, float3 worldPosition, float3 normal, 
         float3 toLight = light.positionRange.xyz - worldPosition;
         float distance = length(toLight);
         lightDirection = toLight / max(distance, 1e-4);
-        radiance *= punctual_attenuation(distance, light.positionRange.w);
-        if (type == CONJURE_LIGHT_SPOT) {
-            radiance *= spot_attenuation(-lightDirection, light.directionCosOuter.xyz, light.directionCosOuter.w, light.params.x);
+        if (type == CONJURE_LIGHT_POINT) {
+            radiance *= point_attenuation(
+              distance, light.positionRange.w, light.directionCosOuter.x, light.directionCosOuter.y
+            );
+        } else {
+            radiance *= punctual_attenuation(distance, light.positionRange.w);
+            radiance *= spot_attenuation(
+              -lightDirection, light.directionCosOuter.xyz, light.directionCosOuter.w, light.params.x
+            );
         }
     }
     if ((gMaterial.flags.y & CONJURE_MATERIAL_DIFFUSE_ONLY) != 0) {

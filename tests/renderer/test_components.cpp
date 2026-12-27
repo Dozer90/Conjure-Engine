@@ -25,6 +25,7 @@
 
 #include <array>
 #include <cstddef>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -225,16 +226,17 @@ TEST_SUITE("renderer/components") {
         CHECK(registry.find("conjure.renderer.light_data") != nullptr);
         CHECK(registry.find_enum("conjure.renderer.projection_type") != nullptr);
         CHECK(registry.find_enum("conjure.renderer.light_type") != nullptr);
+        CHECK(registry.find_enum("conjure.renderer.light_attenuation") != nullptr);
         CHECK(registry.find_enum("conjure.renderer.shadow_filter") != nullptr);
         CHECK(registry.find_enum("conjure.renderer.sprite_space") != nullptr);
         CHECK(registry.find(RENDER_SETTINGS_COMPONENT_TYPE_NAME) != nullptr);
         CHECK(registry.find(POST_PROCESS_COMPONENT_TYPE_NAME) != nullptr);
         // Two nested camera and light structs, five settings structs (the four groups and render_settings) and seven
-        // components; eight enums.
+        // components; nine enums.
         const usize types = registry.type_count();
         const usize enums = registry.enum_count();
         CHECK(types == 14);
-        CHECK(enums == 8);
+        CHECK(enums == 9);
         // Registering again is harmless and adds nothing.
         CONJURE_REQUIRE_OK(register_components(registry));
         CHECK(registry.type_count() == types);
@@ -252,7 +254,13 @@ TEST_SUITE("renderer/components") {
         CHECK(meshRenderer->fields[5].name == "colour");
         const core::reflect::type_info *lightData = registry.find("conjure.renderer.light_data");
         REQUIRE(lightData != nullptr);
-        CHECK(lightData->fields.size() == 12);
+        CHECK(lightData->fields.size() == 15);
+        const core::reflect::field_info &innerRange = CONJURE_REQUIRE_NOT_NULL(lightData->find_field("innerRange"));
+        CHECK(innerRange.attributes.min == std::optional(0.0));
+        CHECK_FALSE(innerRange.attributes.max.has_value());
+        const core::reflect::field_info &falloff = CONJURE_REQUIRE_NOT_NULL(lightData->find_field("falloff"));
+        CHECK(falloff.attributes.min == std::optional(0.1));
+        CHECK(falloff.attributes.max == std::optional(8.0));
         bool foundResolution = false;
         for (const core::reflect::field_info &field : lightData->fields) {
             if (field.name == "shadowResolution") {
@@ -268,6 +276,21 @@ TEST_SUITE("renderer/components") {
         REQUIRE(cameraComponent != nullptr);
         CHECK(cameraComponent->fields.size() == 5);
         CHECK(cameraComponent->fields[0].name == "cameraData");
+    }
+
+    TEST_CASE("light_component - a light saved before #479 keeps its natural fade from its centre") {
+        const light_component old = from_json_text<light_component>(
+          R"({"lightData": {"type": "POINT", "intensity": 25.0, "range": 7.0}})"
+        );
+        CHECK(old.lightData.range == 7.0f);
+        CHECK(old.lightData.innerRange == 0.0f);
+        CHECK(old.lightData.attenuation == light_attenuation::NATURAL);
+        CHECK(old.lightData.falloff == 1.0f);
+        light_component changed = old;
+        changed.lightData.innerRange = 2.5f;
+        changed.lightData.attenuation = light_attenuation::SMOOTH;
+        changed.lightData.falloff = 3.0f;
+        CHECK(from_json_text<light_component>(to_json_text(changed)).lightData == changed.lightData);
     }
 
     TEST_CASE("register_components - the angle fields are stored in radians and say so, the others have no unit") {

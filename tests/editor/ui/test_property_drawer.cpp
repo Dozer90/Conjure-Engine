@@ -2294,6 +2294,43 @@ TEST_SUITE("editor/ui/property_drawer") {
         CHECK(data.root()["frequency"].as_f32() == 2.0f);
     }
 
+    TEST_CASE("property_drawer_registry - a light shows only the settings its type uses") {
+        core::reflect::type_info type = {};
+        type.name = "conjure.renderer.light_data";
+        constexpr std::array<const char *, 9> NAMES = {
+            "position", "direction", "intensity", "range", "innerRange", "falloff", "innerConeRadians",
+            "outerConeRadians", "shadowResolution",
+        };
+        auto data = core::json::object({{"attenuation", "NATURAL"}});
+        for (usize index = 0; index < NAMES.size(); ++index) {
+            type.fields.push_back(float_field(NAMES[index], field_kind::F32));
+            data.set(NAMES[index], static_cast<f32>(index + 1));
+        }
+        property_drawer_registry registry = {};
+        kit_test::kit_test_frame frame;
+        const section_body draw = [&](kit::property_section &section) {
+            CHECK_FALSE(registry.draw_object(type, data, false, section));
+        };
+        const auto shown = [&](std::string_view kind) {
+            data.set("type", kind);
+            (void) frame_of(frame, draw);
+            return number_texts(frame);
+        };
+        using texts = std::vector<std::string>;
+        // Never the position, which is its entity's.
+        CHECK(shown("DIRECTIONAL") == texts{"2", "3"});
+        CHECK(shown("SPOT") == texts{"2", "3", "4", "7", "8", "9"});
+        CHECK(shown("POINT") == texts{"3", "4", "5", "9"});
+        CHECK(record(frame).text_of(row_of(frame, "/innerRange")) == "Inner Range");
+        data.set("attenuation", "SMOOTH");
+        CHECK(shown("POINT") == texts{"3", "4", "5", "6", "9"});
+        // The falloff is a point light's, whatever another type still holds.
+        CHECK(shown("SPOT") == texts{"2", "3", "4", "7", "8", "9"});
+        // The hidden settings keep their values.
+        CHECK(data.root()["position"].as_f32() == 1.0f);
+        CHECK(data.root()["falloff"].as_f32() == 6.0f);
+    }
+
     TEST_CASE("regression - F759 an f32 angle shows the same degrees for both JSON spellings") {
         core::reflect::type_info type = {};
         type.name = "test.angles";

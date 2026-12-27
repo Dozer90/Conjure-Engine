@@ -1761,6 +1761,27 @@ namespace conjure::editor::ui {
             }
             return name != "maxForce" || drive != "OFF";
         }
+
+        // A light shows the settings its type uses. Its place is its entity's, so it has no position row.
+        [[nodiscard]] bool light_row(std::string_view name, const core::json::value &value) {
+            const auto type = value["type"].as_string("POINT");
+            if (name == "position") {
+                return false;
+            }
+            if (name == "direction") {
+                return type != "POINT";
+            }
+            if (name == "range" || name == "shadowResolution") {
+                return type != "DIRECTIONAL";
+            }
+            if (name == "innerRange" || name == "attenuation") {
+                return type == "POINT";
+            }
+            if (name == "falloff") {
+                return type == "POINT" && value["attenuation"].as_string("NATURAL") == "SMOOTH";
+            }
+            return type == "SPOT" || (name != "innerConeRadians" && name != "outerConeRadians");
+        }
     }
 
     bool property_drawer_registry::draw_fields(
@@ -1771,13 +1792,18 @@ namespace conjure::editor::ui {
     ) const {
         bool changed = false;
         const bool joint = type.name == "conjure.physics.joint";
+        const bool light = type.name == "conjure.renderer.light_data";
         for (const core::reflect::field_info &field : type.fields) {
-            if (field.attributes.hidden || (joint && !joint_row(field.name, object.root()))) {
+            if (field.attributes.hidden || (joint && !joint_row(field.name, object.root())) ||
+                (light && !light_row(field.name, object.root()))) {
                 continue;
             }
             property_draw_context context = {};
             context.field = &field;
             context.label = display::field_title(field.name);
+            if (light && field.name == "innerRange") {
+                context.label = "Inner Range";
+            }
             if (joint) {
                 // Each multiword joint label has two words, such as Max Force and World Offset.
                 const auto space = context.label.find(' ');
