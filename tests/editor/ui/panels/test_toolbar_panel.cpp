@@ -1034,7 +1034,7 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         editor.context().set_ui_host(&host);
         draw_strip(editor, toolbar, &gizmo, scope);
         draw_strip(editor, toolbar, &gizmo, scope);
-        CHECK(record().text_of(recorded(toolbar_panel::LAYOUT_KEY)) == "Layout Default");
+        CHECK(record().text_of(recorded(toolbar_panel::LAYOUT_KEY)) == "Layout: Default");
         CHECK(recorded(toolbar_panel::LAYOUT_KEY).kind == kit::widget_kind::DROPDOWN);
         CHECK(record().find(toolbar_panel::LAYOUT_RESET_ITEM) == nullptr);
         // Open while the last frame drew its rows (the strip's only popup).
@@ -1056,14 +1056,13 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         CHECK_FALSE(editor.log().contains("editor.layout.reset"));
         REQUIRE(menu_open());
         CHECK(recorded(toolbar_panel::LAYOUT_KEY).line == kit::colour_token::FOCUS_RING);
-        // Reset layout alone (the review, kit-2: a checked "Default" row did nothing when chosen and repeated the
-        // dropdown's value): no other row, no separator.
-        CHECK(record().count(kit::widget_kind::MENU_ITEM) == 1);
-        CHECK(record().count(kit::widget_kind::SEPARATOR) == 0);
+        // Default, then Save Current Layout and Reset Layout. The current name is on the button.
+        CHECK(record().count(kit::widget_kind::MENU_ITEM) == 3);
+        CHECK(record().count(kit::widget_kind::SEPARATOR) == 1);
         CHECK(record().find("layout.current") == nullptr);
         const kit::record_item &reset = recorded(toolbar_panel::LAYOUT_RESET_ITEM);
         CHECK(reset.kind == kit::widget_kind::MENU_ITEM);
-        CHECK(record().text_of(reset) == "Reset layout");
+        CHECK(record().text_of(reset) == "Reset Layout");
         CHECK_FALSE(reset.has(kit::item_state_flags::DISABLED));
         // Under the dropdown.
         CHECK(reset.bounds.min.y >= recorded(toolbar_panel::LAYOUT_KEY).bounds.max.y);

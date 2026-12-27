@@ -1,5 +1,7 @@
 #include "conjure/editor/ui/editor_workspace.h"
 
+#include "editor/ui/own_layouts.h"
+
 #include "conjure/editor/kit/containers.h"
 #include "conjure/editor/kit/input.h"
 #include "conjure/editor/kit/kit_context.h"
@@ -8,6 +10,7 @@
 #include "conjure/editor/log_category.h"
 
 #include "conjure/core/error.h"
+#include "conjure/core/uuid.h"
 #include "conjure/core/vfs/file_system.h"
 
 #include <imgui.h>
@@ -17,6 +20,9 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <limits>
+#include <map>
+#include <set>
 #include <span>
 #include <string>
 #include <utility>
@@ -163,6 +169,18 @@ namespace conjure::editor::ui {
                 dockNode->SelectedTabId = ImHashStr("#TAB", 0, panel_window_id(names.front()));
             }
         }
+
+        // The viewport after reserving the bars, before this frame has submitted them.
+        [[nodiscard]] std::pair<ImVec2, ImVec2> layout_area() {
+            const ImGuiViewport *viewport = ImGui::GetMainViewport();
+            const kit::kit_context *kit = kit::current();
+            const f32 menuBar = kit != nullptr ? kit::menu_bar_height(kit->tokens()) : 0.0f;
+            const f32 above = menuBar + toolbar_panel::height();
+            const f32 below = status_bar::height();
+            const ImVec2 workPos(viewport->Pos.x, viewport->Pos.y + above);
+            const ImVec2 workSize(viewport->Size.x, viewport->Size.y - above - below);
+            return {workPos, workSize};
+        }
     }
 
     /*===========================================================================*/
@@ -176,11 +194,16 @@ namespace conjure::editor::ui {
     struct workspace_settings_bridge {
         static void clear(ImGuiContext *context, ImGuiSettingsHandler *handler) {
             (void) context;
-            static_cast<editor_workspace *>(handler->UserData)->mSavedOpenStates.clear();
+            auto *workspace = static_cast<editor_workspace *>(handler->UserData);
+            workspace->mSavedOpenStates.clear();
+            workspace->mLayouts->active.clear();
         }
 
         static void *read_open(ImGuiContext *context, ImGuiSettingsHandler *handler, const char *name) {
             (void) context;
+            if (std::strcmp(name, "Preset") == 0) {
+                return &static_cast<editor_workspace *>(handler->UserData)->mLayouts->active;
+            }
             if (std::strcmp(name, SETTINGS_ENTRY) != 0) {
                 return nullptr;
             }
@@ -189,9 +212,18 @@ namespace conjure::editor::ui {
 
         static void read_line(ImGuiContext *context, ImGuiSettingsHandler *handler, void *entry, const char *line) {
             (void) context;
-            (void) handler;
-            editor_workspace *workspace = static_cast<editor_workspace *>(entry);
+            auto *workspace = static_cast<editor_workspace *>(handler->UserData);
             const std::string_view text = line;
+            auto &active = workspace->mLayouts->active;
+            if (entry == &active) {
+                if (text.starts_with("Id=")) {
+                    const auto id = text.substr(3);
+                    if (id == "custom" || core::uuid::parse(id)) {
+                        active = id;
+                    }
+                }
+                return;
+            }
             // The last '=': a module panel's title may hold one.
             const usize equals = text.rfind('=');
             if (equals == std::string_view::npos || equals == 0) {
@@ -230,6 +262,9 @@ namespace conjure::editor::ui {
                 }
             }
             buffer->append("\n");
+            if (!workspace->mLayouts->active.empty()) {
+                buffer->appendf("[%s][Preset]\nId=%s\n\n", SETTINGS_TYPE, workspace->mLayouts->active.c_str());
+            }
         }
 
         static void context_shutdown(ImGuiContext *context, ImGuiContextHook *hook) {
@@ -263,6 +298,13 @@ namespace conjure::editor::ui {
         }
         ensure_settings_handler();
         mLayoutLoaded = true;
+        mLayouts->active.clear();
+        if (!context.user_config_directory().empty()) {
+            const auto loaded = mLayouts->library.load(context.user_config_directory());
+            if (!loaded) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "Cannot load layouts.json: {}", loaded.get_error().message());
+            }
+        }
         mSavedLayout.clear();
         if (!mLayoutFile.empty() && context.has_project()) {
             core::result<std::string> text = context.filesystem().read_text_file(mLayoutFile);
@@ -280,6 +322,9 @@ namespace conjure::editor::ui {
         }
         // No file, or a file without the dockspace's node (another editor's, an older one): the default layout.
         mDefaultLayoutPending = ImGui::DockBuilderGetNode(static_cast<ImGuiID>(dockspace_id())) == nullptr;
+        if (mDefaultLayoutPending) {
+            mLayouts->active.clear();
+        }
         return core::result<void>::success();
     }
 
@@ -339,17 +384,175 @@ namespace conjure::editor::ui {
         mLayoutSaveFailed = true;
     }
 
+    layout_snapshot editor_workspace::capture_layout() {
+        const auto [origin, extent] = layout_area();
+        const f32 width = std::max(extent.x, MIN_WORK_EXTENT);
+        const f32 height = std::max(extent.y, MIN_WORK_EXTENT);
+        layout_snapshot data = {};
+        std::map<ImGuiID, layout_node> leaves = {};
+        std::set<ImGuiID> floating = {};
+        const auto add_float = [&](ImVec2 pos, ImVec2 size, layout_node tree) {
+            data.floating.push_back({
+              (pos.x - origin.x) / width, (pos.y - origin.y) / height,
+              size.x / width, size.y / height, std::move(tree)
+            });
+        };
+        // Only registered panel names travel between projects. Do not copy the host's ini, window ids or tool data.
+        for (const auto &descriptor : mPanels.descriptors()) {
+            const editor_panel *panel = find_panel(descriptor.name);
+            const bool open = panel != nullptr && panel->is_open();
+            const ImGuiID id = panel_window_id(descriptor.name);
+            const auto *window = ImGui::FindWindowByID(id);
+            const auto *saved = ImGui::FindWindowSettingsByID(id);
+            const ImGuiID dock = window != nullptr ? window->DockId : saved != nullptr ? saved->DockId : 0;
+            ImGuiDockNode *node = dock != 0 ? ImGui::DockBuilderGetNode(dock) : nullptr;
+            if (node != nullptr && node->IsLeafNode()) {
+                auto &leaf = leaves[dock];
+                leaf.tabs.push_back({descriptor.name, open});
+                if (open && node->SelectedTabId == ImHashStr("#TAB", 0, id)) {
+                    leaf.front = descriptor.name;
+                }
+                const auto *root = ImGui::DockNodeGetRootNode(node);
+                if (root->IsFloatingNode()) {
+                    floating.insert(root->ID);
+                }
+            } else if (window != nullptr && open) {
+                add_float(window->Pos, window->Size, {.tabs = {{descriptor.name, true}}});
+            }
+        }
+        const auto capture = [&](auto &&self, const ImGuiDockNode *node) -> layout_node {
+            if (node == nullptr) {
+                return {};
+            }
+            if (node->IsLeafNode()) {
+                auto &leaf = leaves[node->ID];
+                const auto order = [&](const layout_tab &tab) {
+                    const ImGuiID id = panel_window_id(tab.name);
+                    if (node->TabBar != nullptr) {
+                        const auto &tabs = node->TabBar->Tabs;
+                        for (int i = 0; i < tabs.Size; ++i) {
+                            if (tabs[i].ID == ImHashStr("#TAB", 0, id)) {
+                                return i;
+                            }
+                        }
+                    }
+                    const auto *window = ImGui::FindWindowByID(id);
+                    const auto *saved = ImGui::FindWindowSettingsByID(id);
+                    const int index = window != nullptr ? window->DockOrder : saved != nullptr ? saved->DockOrder : -1;
+                    return index >= 0 ? index : std::numeric_limits<int>::max();
+                };
+                std::ranges::stable_sort(leaf.tabs, {}, order);
+                return std::move(leaf);
+            }
+            layout_node split = {};
+            split.vertical = node->SplitAxis == ImGuiAxis_Y;
+            const auto span = [&](const ImGuiDockNode *child) {
+                return split.vertical ? child->Size.y : child->Size.x;
+            };
+            const f32 first = span(node->ChildNodes[0]);
+            const f32 total = first + span(node->ChildNodes[1]);
+            split.share = total > 0.0f ? std::clamp(first / total, MIN_REGION_SHARE, 1.0f - MIN_REGION_SHARE) : 0.5f;
+            split.children.push_back(self(self, node->ChildNodes[0]));
+            split.children.push_back(self(self, node->ChildNodes[1]));
+            return split;
+        };
+        data.dock = capture(capture, ImGui::DockBuilderGetNode(dockspace_id()));
+        for (const ImGuiID id : floating) {
+            const auto *node = ImGui::DockBuilderGetNode(id);
+            add_float(node->Pos, node->Size, capture(capture, node));
+        }
+        return data;
+    }
+
+    bool editor_workspace::use_layout() {
+        const auto [origin, extent] = layout_area();
+        if (extent.x < MIN_WORK_EXTENT || extent.y < MIN_WORK_EXTENT) {
+            return false;
+        }
+        auto &state = *mLayouts;
+        state.action = layout_action::NONE;
+        state.fronts.clear();
+        mPanelToShow.clear();
+        mFrontFrames = 0;
+        const auto known = [&](const layout_tab &tab) {
+            return mPanels.find(tab.name) != nullptr;
+        };
+        const auto usable = [&](auto &&self, const layout_node &node) -> bool {
+            return std::ranges::any_of(node.tabs, known) || std::ranges::any_of(node.children, [&](const auto &child) {
+                return self(self, child);
+            });
+        };
+        const auto *entry = state.library.find(state.target);
+        if (entry == nullptr || (!usable(usable, entry->data.dock) &&
+              std::ranges::none_of(entry->data.floating, [&](const auto &box) { return usable(usable, box.tree); }))) {
+            state.active.clear();
+            reset_open_states();
+            mDefaultLayoutPending = true;
+            return false;
+        }
+        mDefaultLayoutPending = false;
+        state.active = entry->id;
+        mSavedOpenStates.clear();
+        for (auto &instance : mInstances) {
+            instance.panel->set_open(false);
+        }
+        const auto place = [&](auto &&self, const layout_node &node, ImGuiID dock) -> void {
+            if (!node.children.empty()) {
+                const auto &first = node.children.front();
+                const auto &second = node.children.back();
+                if (!usable(usable, first) || !usable(usable, second)) {
+                    // A missing module must not leave a blank column beside the remaining panels.
+                    self(self, usable(usable, first) ? first : second, dock);
+                    return;
+                }
+                ImGuiID a = 0;
+                ImGuiID b = 0;
+                const ImGuiDir direction = node.vertical ? ImGuiDir_Up : ImGuiDir_Left;
+                ImGui::DockBuilderSplitNode(dock, direction, node.share, &a, &b);
+                self(self, first, a);
+                self(self, second, b);
+                return;
+            }
+            std::vector<const char *> names = {};
+            for (const auto &tab : node.tabs) {
+                if (!known(tab)) {
+                    continue;
+                }
+                names.push_back(tab.name.c_str());
+                if (tab.open && open_panel(tab.name) && tab.name == node.front) {
+                    state.fronts.push_back(tab.name);
+                }
+            }
+            dock_panels(names, dock);
+        };
+        const ImGuiID dockspace = dockspace_id();
+        ImGui::DockBuilderRemoveNode(dockspace);
+        ImGui::DockBuilderAddNode(dockspace, ImGuiDockNodeFlags_DockSpace);
+        ImGui::DockBuilderSetNodePos(dockspace, origin);
+        ImGui::DockBuilderSetNodeSize(dockspace, extent);
+        place(place, entry->data.dock, dockspace);
+        ImGui::DockBuilderFinish(dockspace);
+        for (const auto &box : entry->data.floating) {
+            if (!usable(usable, box.tree)) {
+                continue;
+            }
+            const ImGuiID dock = ImGui::DockBuilderAddNode();
+            const f32 w = std::clamp(box.w * extent.x, MIN_WORK_EXTENT, extent.x);
+            const f32 h = std::clamp(box.h * extent.y, MIN_WORK_EXTENT, extent.y);
+            const f32 x = origin.x + std::clamp(box.x * extent.x, 0.0f, extent.x - w);
+            const f32 y = origin.y + std::clamp(box.y * extent.y, 0.0f, extent.y - h);
+            ImGui::DockBuilderSetNodeSize(dock, ImVec2(w, h));
+            ImGui::DockBuilderSetNodePos(dock, ImVec2(x, y));
+            place(place, box.tree, dock);
+            ImGui::DockBuilderFinish(dock);
+        }
+        mDefaultTabsFrames = DEFAULT_TABS_FRAMES;
+        return true;
+    }
+
     bool editor_workspace::build_default_layout() {
-        // The work area the dockspace gets once the bars are in place: the menu bar and the toolbar above it, the
-        // status bar below. The bars of this frame are not submitted yet, so it is computed, not read. The bars are
-        // the kit's, as tall as its tokens make them (none without a kit context).
-        const ImGuiViewport *viewport = ImGui::GetMainViewport();
+        const auto [workPos, workSize] = layout_area();
         const kit::kit_context *kit = kit::current();
-        const f32 menuBar = kit != nullptr ? kit::menu_bar_height(kit->tokens()) : 0.0f;
-        const f32 above = menuBar + toolbar_panel::height();
-        const f32 below = status_bar::height();
-        const ImVec2 workPos(viewport->Pos.x, viewport->Pos.y + above);
-        const ImVec2 workSize(viewport->Size.x, viewport->Size.y - above - below);
         if (workSize.x < MIN_WORK_EXTENT || workSize.y < MIN_WORK_EXTENT) {
             // No window yet (the engine's 1x1 display): built once the display has a size.
             return false;
@@ -418,7 +621,10 @@ namespace conjure::editor::ui {
         --mDefaultTabsFrames;
         const ImGuiContext &context = *ImGui::GetCurrentContext();
         bool settled = true;
-        for (const char *name : FRONT_PANELS) {
+        const bool defaults = mLayouts->active.empty();
+        const usize count = defaults ? FRONT_PANELS.size() : mLayouts->fronts.size();
+        for (usize i = 0; i < count; ++i) {
+            const char *name = defaults ? FRONT_PANELS[i] : mLayouts->fronts[i].c_str();
             const editor_panel *panel = find_panel(name);
             if (panel == nullptr || !panel->is_open()) {
                 // Closed (or not made): its region shows whatever is open there.

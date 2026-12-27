@@ -1,5 +1,6 @@
 #include "conjure/editor/ui/panels/toolbar_panel.h"
 
+#include "editor/ui/own_layouts.h"
 #include "editor/ui/ui_common.h"
 
 #include "conjure/editor/kit/kit.h"
@@ -7,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <format>
 #include <string_view>
 
 // The toolbar, drawn with the widget kit alone (docs/design/04b_editor_widget_kit.md 3.16.3 E3 to E9). The pins of a
@@ -290,24 +292,66 @@ namespace conjure::editor::ui {
     void toolbar_panel::draw_layout(editor_context &context) {
         // The layouts menu, never an action of its own (3.16.12, the v12 images: one click reset the arrangement, with
         // no menu, no confirmation and no undo, so a misclick discarded it). A reset takes two deliberate clicks.
+        const auto *current = mLayouts != nullptr ? mLayouts->library.find(mLayouts->active) : nullptr;
+        const bool custom = mLayouts != nullptr && !mLayouts->active.empty() && current == nullptr;
         const kit::dropdown_props props = {
-          .label = "Layout",
-          .value = CURRENT_LAYOUT,
+          .label = "Layout:",
+          .value = current != nullptr ? std::string_view(current->name) : custom ? "Custom" : CURRENT_LAYOUT,
           .open = kit::is_popup_open(LAYOUT_MENU_KEY),
         };
         if (kit::dropdown(LAYOUT_KEY, props)) {
             // In the strip's window, at the dropdown's id level, where the menu below is drawn.
             kit::open_popup(LAYOUT_MENU_KEY);
         }
-        (void) kit::tooltip("Opens the layout menu: Reset layout");
+        (void) kit::tooltip("Choose or save a panel layout.");
         // Under the dropdown (the item submitted last; the tooltip's window gives it back).
         const kit::popup_menu menu(LAYOUT_MENU_KEY);
         if (!menu.open()) {
             return;
         }
-        // Reset layout alone until named layouts exist: the dropdown names the one layout there is, and a row for it
-        // would do nothing (no control without a use, 3.16.12).
-        if (kit::menu_item(LAYOUT_RESET_ITEM, {.label = "Reset layout"})) {
+        if (kit::menu_item("layout.default", {.label = CURRENT_LAYOUT})) {
+            support::fire_command(context, "editor.layout.reset", core::json::document::object());
+        }
+        const bool writable = mLayouts != nullptr && mLayouts->library.error().empty();
+        if (mLayouts != nullptr) {
+            usize index = 0;
+            for (const auto &entry : mLayouts->library.entries()) {
+                const auto choose = [&](layout_action action) {
+                    mLayouts->action = action;
+                    mLayouts->target = entry.id;
+                    mLayouts->field = entry.name;
+                    mLayouts->error.clear();
+                };
+                const kit::menu row(std::format("layout.{}", index++), {.label = entry.name, .split = true});
+                if (row.chosen()) {
+                    choose(layout_action::USE);
+                }
+                if (row.open()) {
+                    if (kit::menu_item("layout.update", {.label = "Update to Current", .enabled = writable})) {
+                        choose(layout_action::UPDATE);
+                    }
+                    if (kit::menu_item("layout.rename", {.label = "Rename...", .enabled = writable})) {
+                        choose(layout_action::RENAME);
+                    }
+                    kit::menu_separator();
+                    if (kit::menu_item("layout.remove", {
+                      .label = "Remove", .emphasis = kit::tone::ERR, .enabled = writable
+                    })) {
+                        choose(layout_action::REMOVE);
+                    }
+                }
+            }
+        }
+        kit::menu_separator();
+        if (kit::menu_item("layout.save", {.label = "Save Current Layout...", .enabled = writable})) {
+            mLayouts->action = layout_action::SAVE;
+            mLayouts->field.clear();
+            mLayouts->error.clear();
+        }
+        if (!writable && mLayouts != nullptr) {
+            (void) kit::tooltip(mLayouts->library.error());
+        }
+        if (kit::menu_item(LAYOUT_RESET_ITEM, {.label = "Reset Layout"})) {
             support::fire_command(context, "editor.layout.reset", core::json::document::object());
         }
     }

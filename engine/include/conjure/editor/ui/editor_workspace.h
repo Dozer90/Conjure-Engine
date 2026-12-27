@@ -85,6 +85,8 @@
 // was cancelled (unless the engine cancelled the request as it went away).
 
 namespace conjure::editor::ui {
+    struct layout_menu_state;
+    struct layout_snapshot;
 
     namespace support {
         class folder_picker;
@@ -221,6 +223,7 @@ namespace conjure::editor::ui {
 
             panel_registry mPanels = {};
             property_drawer_registry mDrawers = {};
+            std::unique_ptr<layout_menu_state> mLayouts{};
             std::unique_ptr<asset_picker> mAssetPicker{};
             std::vector<panel_instance> mInstances = {};
             std::shared_ptr<editor_context::pending_import_query> mPendingImportQuery = {};
@@ -813,6 +816,9 @@ namespace conjure::editor::ui {
             void settle_front_panel();
             [[nodiscard]] bool can_reveal_game();
             void reset_open_states();
+            [[nodiscard]] layout_snapshot capture_layout();
+            [[nodiscard]] bool use_layout();
+            void draw_layout_dialog();
             void apply_saved_open_states();
             void ensure_settings_handler();
             void release_settings_handler() noexcept;

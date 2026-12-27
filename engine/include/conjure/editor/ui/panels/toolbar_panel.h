@@ -13,7 +13,7 @@
 // under the main menu bar, not a dock node and not a panel, so it cannot be closed, undocked or lost. It is the
 // mockup's toolbar strip (40 px, the theme's toolbar fill, a line2 edge below), left to right:
 //
-//   [Select Move Rotate Scale] [space] [Snap|step]  <spacer>  [Play/Pause Stop Step]  <spacer>  [Layout Default]
+//   [Select Move Rotate Scale] [space] [Snap|step]  <spacer>  [Play/Pause Stop Step]  <spacer>  [Layout: Default]
 //
 // The two spacers are equal, so the play group, the only centred cluster, sits midway between Snap and Layout (the
 // kit's one previous-frame cache: it lands one frame after a width change, and is hidden in the strip's first frame).
@@ -31,13 +31,10 @@
 //   the game; while paused it is lit and resumes it. Stop ends play. Step, enabled in Play mode, advances the game by
 //   one fixed update: a paused game at once, a running one after pausing it (play.pause, then play.step without a
 //   count; agents and tests still send play.step {fixedSteps} for more).
-// - Layout opens the layouts menu under it (a kit popup menu) with Reset layout (editor.layout.reset), which puts the
-//   panels back in the default arrangement. A reset takes two deliberate clicks: one never discards the user's
-//   arrangement. Until named layouts exist the menu lists no layout: the dropdown names the one there is (Default),
-//   and a row for it would do nothing.
+// - Layout shows the current preset. The workspace keeps a person's named arrangements across projects.
+//   The name uses a layout, the arrow opens its actions. Default and Reset Layout go through editor.layout.reset.
 //
-// Every button and menu row sends a command from the UI client (play.*, editor.layout.reset), so it is validated and
-// announced like a protocol request, and a protocol client does what a button does by sending the same command. The
+// Play and reset send commands from the UI client, validated and announced like a protocol request. The
 // keyboard shortcuts belong to the workspace, so they work whatever the toolbar shows. Every control has a tooltip and
 // is recorded in the kit's frame record under its key (below), where tests find it; no protocol command reads the
 // frame record yet (the AI protocol's inspection of it comes later). The toolbar draws with the kit alone (the
@@ -49,6 +46,7 @@ namespace conjure::editor::kit {
 }
 
 namespace conjure::editor::ui {
+    struct layout_menu_state;
 
     class CONJURE_API toolbar_panel final {
         public:
@@ -75,18 +73,19 @@ namespace conjure::editor::ui {
             static constexpr std::string_view LAYOUT_KEY = "layout";
 
             /// <summary>
-            /// The layouts menu Layout opens (a kit::popup_menu in the strip's window under the dropdown) and its row,
-            /// Reset layout.
+            /// The layouts menu under the dropdown and its Reset Layout item.
             /// </summary>
             static constexpr std::string_view LAYOUT_MENU_KEY = "layouts";
             static constexpr std::string_view LAYOUT_RESET_ITEM = "layout.reset";
 
             /// <summary>
-            /// The name of the current layout, which Layout shows: the one layout there is until named layouts exist.
+            /// The initial layout, restored by Reset Layout.
             /// </summary>
             static constexpr std::string_view CURRENT_LAYOUT = "Default";
 
         private:
+            friend class editor_workspace;
+            layout_menu_state *mLayouts = nullptr;
             gizmo_controller mDefaults = {};    // what the gizmo's controls show, disabled, without the Scene panel
 
         public:

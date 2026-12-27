@@ -2,6 +2,7 @@
 
 #include "conjure/testing/assert_capture.h"
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/temp_directory.h"
 
 #include "editor_test_support.h"
 
@@ -9,6 +10,7 @@
 #include "editor/kit/item_probe.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/folder_picker.h"
+#include "editor/ui/own_layouts.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 #include "kit/golden/kit_golden.h"
@@ -31,6 +33,7 @@
 #include "conjure/editor/command_registry.h"
 #include "conjure/editor/editor_command.h"
 #include "conjure/editor/editor_context.h"
+#include "conjure/editor/editor_ui_host.h"
 #include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/kit/fields.h"
 #include "conjure/editor/kit/kit_context.h"
@@ -2182,6 +2185,172 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(assets != nullptr);
         REQUIRE(assets->DockNode != nullptr);
         check_near(assets->DockNode->Size.y, 0.6f * work, 1.0f);
+    }
+
+    TEST_CASE("editor_workspace - save update rename and remove layouts keep the live panels and track the name") {
+        editor_test::headless_editor editor = {};
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        class layout_host final : public editor_ui_host {
+            public:
+                editor_workspace *target = nullptr;
+
+                void request_layout_reset() override {
+                    target->request_layout_reset();
+                }
+
+                void request_theme_refresh() override {}
+        };
+        layout_host host = {};
+        host.target = &workspace;
+        editor.context().set_ui_host(&host);
+        auto frames = [&] {
+            for (int i = 0; i < 5; ++i) {
+                draw_frame(editor, workspace, scope);
+            }
+        };
+        frames();
+        const auto &record = uiKit.kit().record();
+        const auto click = [&](std::string_view key) {
+            const auto *item = record.find(key);
+            REQUIRE(item != nullptr);
+            click_dialog_item(editor, workspace, scope, item->id);
+            frames();
+        };
+        const auto label = [&]() {
+            const auto &button = CONJURE_REQUIRE_NOT_NULL(record.find("layout"));
+            return std::string(record.text_of(button));
+        };
+        const auto act = [&](std::string_view key) {
+            click("layout");
+            const auto &item = CONJURE_REQUIRE_NOT_NULL(record.find("layout.0"));
+            scope.set_mouse(math::vec2(item.bounds.max.x - 8.0f, item.bounds.centre().y), false);
+            frames();
+            click(key);
+        };
+        REQUIRE(workspace.open_panel("history"));
+        frames();
+        click("layout");
+        click("layout.save");
+        type_into_dialog(editor, workspace, scope, "own_layout", "name", "Coding", true);
+        frames();
+        REQUIRE(label() == "Layout: Coding");
+        const auto *view = CONJURE_REQUIRE_NOT_NULL(panel_window("viewport")).DockNode;
+        REQUIRE(view != nullptr);
+        const f32 originalWidth = view->Size.x;
+        REQUIRE(view->ParentNode != nullptr);
+        REQUIRE(workspace.close_panel("history"));
+        frames();
+        CHECK(label() == "Layout: Coding");
+        click("layout");
+        click("layout.0");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(workspace.find_panel("history")).is_open());
+        const auto *restored = CONJURE_REQUIRE_NOT_NULL(panel_window("viewport")).DockNode;
+        REQUIRE(restored != nullptr);
+        CHECK(restored->Size.x == doctest::Approx(originalWidth).epsilon(0.01));
+        REQUIRE(workspace.close_panel("history"));
+        frames();
+        act("layout.update");
+        REQUIRE(workspace.open_panel("history"));
+        frames();
+        click("layout");
+        click("layout.0");
+        CHECK_FALSE(CONJURE_REQUIRE_NOT_NULL(workspace.find_panel("history")).is_open());
+        act("layout.rename");
+        type_into_dialog(editor, workspace, scope, "own_layout", "name", "Animation", true);
+        frames();
+        CHECK(label() == "Layout: Animation");
+        act("layout.remove");
+        click_dialog_button(editor, workspace, scope, "own_layout", "cancel");
+        frames();
+        CHECK(label() == "Layout: Animation");
+        act("layout.remove");
+        click_dialog_button(editor, workspace, scope, "own_layout", "confirm");
+        frames();
+        CHECK(label() == "Layout: Custom");
+        CHECK_FALSE(CONJURE_REQUIRE_NOT_NULL(workspace.find_panel("history")).is_open());
+        click("layout");
+        CHECK(record.find("layout.0") == nullptr);
+        click("layout.default");
+        CHECK(label() == "Layout: Default");
+        editor.context().set_ui_host(nullptr);
+    }
+
+    TEST_CASE("editor_workspace - another project fits a large layout and ignores a missing module") {
+        const testing::temp_directory shared = {};
+        {
+            editor_test::headless_editor first = {};
+            first.context().set_user_config_directory(shared.path());
+            imgui_frame_scope scope(math::vec2(1800.0f, 1000.0f));
+            editor_test::ui_kit uiKit;
+            editor_workspace workspace = {};
+            set_up(first, workspace);
+            for (int frame = 0; frame < 6; ++frame) {
+                draw_frame(first, workspace, scope);
+            }
+            own_layouts library = {};
+            CONJURE_REQUIRE_OK(library.load(first.context().user_config_directory()));
+            layout_snapshot data = {};
+            data.dock.children = {
+              {.tabs = {{"module.unavailable", true}}},
+              {.tabs = {{"viewport", true}, {"game", true}}, .front = "game"},
+            };
+            data.floating.push_back({
+              .x = 1.2f, .y = 1.3f, .w = 2.0f, .h = 1.5f, .tree = {.tabs = {{"history", true}}}
+            });
+            CONJURE_REQUIRE_OK(library.save("Coding", data));
+        }
+        editor_test::headless_editor second = {};
+        second.context().set_user_config_directory(shared.path());
+        imgui_frame_scope scope(math::vec2(860.0f, 620.0f));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(second, workspace);
+        const auto &record = uiKit.kit().record();
+        for (int frame = 0; frame < 5; ++frame) {
+            draw_frame(second, workspace, scope);
+        }
+        click_dialog_item(second, workspace, scope, CONJURE_REQUIRE_NOT_NULL(record.find("layout")).id);
+        click_dialog_item(second, workspace, scope, CONJURE_REQUIRE_NOT_NULL(record.find("layout.0")).id);
+        for (int frame = 0; frame < 10; ++frame) {
+            draw_frame(second, workspace, scope);
+        }
+        CHECK(workspace.find_panel("module.unavailable") == nullptr);
+        CHECK(shown_in_node("game"));
+        const auto &history = CONJURE_REQUIRE_NOT_NULL(panel_window("history"));
+        REQUIRE(history.Active);
+        CHECK(history.Pos.x >= 0.0f);
+        CHECK(history.Pos.y >= 0.0f);
+        CHECK(history.Pos.x + history.Size.x <= 861.0f);
+        CHECK(history.Pos.y + history.Size.y <= 621.0f);
+        CONJURE_REQUIRE_OK(workspace.save_layout(second.context()));
+        const auto saved = second.context().filesystem().read_text_file(LAYOUT_FILE);
+        CONJURE_REQUIRE_OK(saved);
+        own_layouts library = {};
+        CONJURE_REQUIRE_OK(library.load(shared.path()));
+        REQUIRE(library.entries().size() == 1);
+        CHECK(saved.value().find(library.entries().front().id) != std::string::npos);
+    }
+
+    TEST_CASE("editor_workspace - a damaged layout library is reported and survives project layout saves") {
+        const testing::temp_directory shared = {};
+        CONJURE_REQUIRE_OK(shared.write_text("layouts.json", "{broken"));
+        editor_test::headless_editor editor = {};
+        editor.context().set_user_config_directory(shared.path());
+        {
+            imgui_frame_scope scope{};
+            editor_test::ui_kit uiKit;
+            editor_workspace workspace = {};
+            set_up(editor, workspace);
+            draw_frame(editor, workspace, scope);
+            CHECK(editor.log().contains("layouts.json"));
+            workspace.request_layout_reset();
+            draw_frame(editor, workspace, scope);
+            CONJURE_REQUIRE_OK(workspace.save_layout(editor.context()));
+        }
+        CHECK(editor_test::read_text_file(shared.path() / "layouts.json") == "{broken");
     }
 
     TEST_CASE("regression - a layout saved while the default layout waits for a display writes nothing") {

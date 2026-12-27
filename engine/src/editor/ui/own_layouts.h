@@ -81,4 +81,24 @@ namespace conjure::editor::ui {
             [[nodiscard]] core::status commit(std::vector<named_layout> next);
     };
 
+    // The toolbar chooses an action. The workspace takes it after drawing or before the next dockspace.
+    enum class layout_action : u8 {
+        NONE,
+        USE,
+        SAVE,
+        UPDATE,
+        RENAME,
+        REMOVE
+    };
+
+    struct layout_menu_state {
+        own_layouts library = {};
+        std::string active = "";
+        std::string target = "";
+        std::string field = "";
+        std::string error = "";
+        layout_action action = layout_action::NONE;
+        std::vector<std::string> fronts = {};
+    };
+
 }

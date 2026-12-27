@@ -5,6 +5,7 @@
 #include "editor/core/script_build.h"
 #include "editor/ui/asset_picker.h"
 #include "editor/ui/folder_picker.h"
+#include "editor/ui/own_layouts.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 
@@ -12,6 +13,7 @@
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_module_consumer.h"
 #include "conjure/editor/kit/controls.h"
+#include "conjure/editor/kit/fields.h"
 #include "conjure/editor/kit/input.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/popups.h"
@@ -119,10 +121,13 @@ namespace conjure::editor::ui {
     }
 
     editor_workspace::editor_workspace() :
+        mLayouts(std::make_unique<layout_menu_state>()),
         mAssetPicker(std::make_unique<asset_picker>()),
         mLocation(std::make_unique<support::folder_picker>()),
         mSaveLocation(std::make_unique<support::folder_picker>()),
-        mLocateTree(std::make_unique<support::prompt_tree>()) {}
+        mLocateTree(std::make_unique<support::prompt_tree>()) {
+        mToolbar.mLayouts = mLayouts.get();
+    }
 
     editor_workspace::~editor_workspace() {
         release_settings_handler();
@@ -310,10 +315,13 @@ namespace conjure::editor::ui {
         }
         if (mLayoutResetRequested) {
             mLayoutResetRequested = false;
+            mLayouts->active.clear();
+            mLayouts->fronts.clear();
+            mLayouts->action = layout_action::NONE;
             reset_open_states();
             mDefaultLayoutPending = true;
         }
-        bool built = false;
+        bool built = mLayouts->action == layout_action::USE && use_layout();
         if (mDefaultLayoutPending && build_default_layout()) {
             mDefaultLayoutPending = false;
             ++mDefaultLayoutsBuilt;
@@ -416,6 +424,7 @@ namespace conjure::editor::ui {
         draw_trust_prompt(context);
         draw_script_move_prompt(context);
         draw_unrecorded_prompt(context);
+        draw_layout_dialog();
         draw_import_wait(context);
         draw_script_wait(context);
         draw_recovery(context);
@@ -774,6 +783,71 @@ namespace conjure::editor::ui {
         if (!context.trust_prompt().has_value()) {
             dialog.close();
         }
+    }
+
+    void editor_workspace::draw_layout_dialog() {
+        auto &state = *mLayouts;
+        if (state.action == layout_action::NONE || state.action == layout_action::USE) {
+            return;
+        }
+        if (state.action == layout_action::UPDATE) {
+            state.action = layout_action::NONE;
+            const auto updated = state.library.update(state.target, capture_layout());
+            if (!updated) {
+                show_message(updated.get_error().message());
+                return;
+            }
+            state.active = state.target;
+            mark_layout_changed();
+            return;
+        }
+        constexpr std::string_view KEY = "own_layout";
+        const kit::stock_canary_scope canary;
+        if (!kit::any_popup_open()) {
+            kit::open_popup(KEY);
+        }
+        if (!kit::is_popup_open(KEY)) {
+            return;
+        }
+        kit::modal_dialog dialog(KEY);
+        if (!dialog.open()) {
+            return;
+        }
+        const bool saving = state.action == layout_action::SAVE;
+        const bool removing = state.action == layout_action::REMOVE;
+        if (removing) {
+            dialog.headline(
+              std::format("Remove {}?", state.field), "The current arrangement will stay in place.",
+              kit::prompt_sign::WARNING
+            );
+        } else {
+            dialog.headline(saving ? "Save This Layout" : "Rename Layout");
+            dialog.form_row("Name");
+            (void) kit::text_field("name", state.field, {
+              .role = kit::type_role::BODY, .height = kit::field_height::REGULAR, .takeFocus = dialog.appearing()
+            });
+        }
+        support::problem_line(state.error);
+        const auto choice = dialog.buttons({
+          .confirm = saving ? "Save" : removing ? "Remove" : "Rename", .cancel = "Cancel", .destructive = removing
+        });
+        if (choice == kit::dialog_choice::CONFIRM) {
+            const auto result = saving ? state.library.save(state.field, capture_layout()) :
+              removing ? state.library.remove(state.target) : state.library.rename(state.target, state.field);
+            if (!support::succeeded(result, state.error)) {
+                return;
+            }
+            if (saving) {
+                state.active = state.library.entries().back().id;
+            } else if (removing && state.active == state.target) {
+                state.active = "custom";
+            }
+            mark_layout_changed();
+        } else if (choice != kit::dialog_choice::CANCEL) {
+            return;
+        }
+        state.action = layout_action::NONE;
+        dialog.close();
     }
 
     bool editor_workspace::asks_person(const editor_context &context) noexcept {
