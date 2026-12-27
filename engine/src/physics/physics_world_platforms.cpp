@@ -2,6 +2,7 @@
 #include "physics/physics_world_internal.h"
 
 #include <Jolt/Physics/Body/Body.h>
+#include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Body/MotionProperties.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
@@ -36,6 +37,43 @@ namespace {
 
             void AddHit(const JPH::CollideShapeResult &hit) override {
                 mVisit(hit);
+            }
+    };
+
+    /// <summary>
+    /// Leaves out, before the exact shape test, what can never be a new load of 'base': the platform, loads
+    /// reached in fewer hops (the base is one or the other), and whatever is not a dynamic solid. The base
+    /// overlaps itself completely, which is the most expensive test of all.
+    /// </summary>
+    class platform_load_filter final : public JPH::BodyFilter {
+        private:
+            const JPH::Body &mBase;
+            JPH::BodyID mPlatform;
+            const std::vector<usize> &mSlots;   // The query may grow it.
+            usize mFrontier;
+
+        public:
+            platform_load_filter(
+              const JPH::Body &base,
+              const JPH::BodyID &platform,
+              const std::vector<usize> &slots,
+              usize frontier
+            ) :
+                mBase(base),
+                mPlatform(platform),
+                mSlots(slots),
+                mFrontier(frontier) {
+            }
+
+        public:
+            [[nodiscard]] bool ShouldCollide(const JPH::BodyID &id) const override {
+                const usize slot = id.GetIndex() < mSlots.size() ? mSlots[id.GetIndex()] : 0;
+                return id != mPlatform && (slot == 0 || slot > mFrontier);
+            }
+
+            [[nodiscard]] bool ShouldCollideLocked(const JPH::Body &body) const override {
+                return body.IsDynamic() && !body.IsSensor()
+                  && mBase.GetCollisionGroup().CanCollide(body.GetCollisionGroup());
             }
     };
 
@@ -244,12 +282,8 @@ void physics_world::state::gather_riders() {
       const JPH::Vec3 &inherited
     ) {
         const auto visit = [&](const JPH::CollideShapeResult &hit) {
-            if (hit.mBodyID2 == base.GetID() || hit.mBodyID2 == platforms[platform].id) {
-                return;
-            }
             const JPH::Body *load = locks.TryGetBody(hit.mBodyID2);
-            if (load == nullptr || !load->IsDynamic() || load->IsSensor()
-              || !base.GetCollisionGroup().CanCollide(load->GetCollisionGroup())) {
+            if (load == nullptr) {
                 return;
             }
             const auto &motion = *load->GetMotionProperties();
@@ -263,9 +297,6 @@ void physics_world::state::gather_riders() {
                 riderSlots.resize(index + 1);
             }
             usize &slot = riderSlots[index];
-            if (slot != 0 && slot <= frontier) {
-                return;   // Already reached in fewer hops.
-            }
             platform_rider candidate = {};
             candidate.id = hit.mBodyID2;
             candidate.platform = platform;
@@ -291,7 +322,8 @@ void physics_world::state::gather_riders() {
         physicsSystem->GetNarrowPhaseQuery().CollideShape(
           base.GetShape(), JPH::Vec3::sOne(), base.GetCenterOfMassTransform(), query,
           base.GetCenterOfMassPosition(), collector,
-          physicsSystem->GetDefaultBroadPhaseLayerFilter(layer), physicsSystem->GetDefaultLayerFilter(layer)
+          physicsSystem->GetDefaultBroadPhaseLayerFilter(layer), physicsSystem->GetDefaultLayerFilter(layer),
+          platform_load_filter(base, platforms[platform].id, riderSlots, frontier)
         );
     };
     for (usize i = 0; i < platforms.size(); ++i) {

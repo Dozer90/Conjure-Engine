@@ -414,6 +414,104 @@ TEST_SUITE("physics/moving_platform") {
         CHECK(std::abs(speed_of(f, load).z) < 0.001f);
     }
 
+    TEST_CASE("moving_platform - a trigger and a body jointed to the deck are no loads") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto platform = deck(f);
+        CONJURE_REQUIRE_OK(f.world.add<physics::moving_platform>(platform));
+        const auto box = slippery_box(f, math::vec3(0.0f, 0.497f, 0.0f));
+        SUBCASE("a trigger with a body of its own") {
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::box_collider>(box)).isTrigger = true;
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(box)).gravityFactor = 0.0f;
+            move_deck(f, platform, math::vec3(0.0f, 0.0f, 3.0f));
+            CHECK(std::abs(speed_of(f, box).z) < 0.001f);
+        }
+        SUBCASE("a hinge that keeps the two from colliding") {
+            physics::joint hinge = {};
+            hinge.other = platform;
+            hinge.toWorld = false;
+            hinge.anchor = math::vec3(1.0f, 0.0f, 0.0f);
+            REQUIRE_FALSE(hinge.collideConnected);
+            CONJURE_REQUIRE_OK(f.world.add<physics::joint>(box, hinge));
+            f.run_step();
+            move_deck(f, platform, math::vec3(0.0f, 0.0f, 3.0f));
+            // The pin drags the box along by one side. A carried box would come without turning.
+            const auto &body = CONJURE_REQUIRE_NOT_NULL(f.world.get<const physics::rigid_body>(box));
+            CHECK(std::abs(body.angularVelocity.y) > 0.5f);
+        }
+    }
+
+    TEST_CASE("moving_platform - a fixed or a scripted block that touches a cart's top is no load") {
+        for (const auto motion : {physics::motion_type::STATIC, physics::motion_type::KINEMATIC}) {
+            CAPTURE(static_cast<int>(motion));
+            core::jobs::job_system jobs = {};
+            physics_fixture f(jobs);
+            const auto cart = slippery_box(f, math::vec3(0.0f, -0.5f, 0.0f), math::vec3(3.0f, 0.5f, 3.0f));
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(cart)).flags |=
+              physics::rigid_body_flags::LOCK_ROTATION | physics::rigid_body_flags::LOCK_TRANSLATION_Y;
+            CONJURE_REQUIRE_OK(f.world.add<physics::moving_platform>(cart));
+            const auto block = f.spawn_box(math::vec3(-2.0f, 0.497f, 0.0f), motion);
+            const auto crate = slippery_box(f, math::vec3(1.0f, 0.497f, 0.0f));
+            f.run_step();
+            CONJURE_REQUIRE_OK(f.physics.add_impulse(cart, math::vec3(4.0f, 0.0f, 0.0f)));
+            f.run_step();
+            // Cart and crate share the push. The block takes none of it.
+            CHECK(std::abs(speed_of(f, cart).x - 2.0f) < 0.001f);
+            CHECK(std::abs(speed_of(f, crate).x - 2.0f) < 0.001f);
+            CHECK(f.position_of(block).x == doctest::Approx(-2.0f));
+        }
+    }
+
+    TEST_CASE("moving_platform - a cart that gravity lifts is not its own load") {
+        for (const f32 gravity : {1.0f, -1.0f}) {
+            CAPTURE(gravity);
+            core::jobs::job_system jobs = {};
+            physics_fixture f(jobs);
+            const auto cart = slippery_box(f, math::vec3(0.0f, -0.5f, 0.0f), math::vec3(3.0f, 0.5f, 3.0f));
+            auto &body = CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(cart));
+            body.flags |= physics::rigid_body_flags::LOCK_ROTATION | physics::rigid_body_flags::LOCK_TRANSLATION_Y;
+            body.gravityFactor = gravity;
+            CONJURE_REQUIRE_OK(f.world.add<physics::moving_platform>(cart));
+            const auto crate = slippery_box(f, math::vec3(1.0f, 0.497f, 0.0f));
+            f.run_step();
+            CONJURE_REQUIRE_OK(f.physics.add_impulse(cart, math::vec3(4.0f, 0.0f, 0.0f)));
+            f.run_step();
+            CHECK(std::abs(speed_of(f, cart).x - 2.0f) < 0.001f);
+            CHECK(std::abs(speed_of(f, crate).x - 2.0f) < 0.001f);
+        }
+    }
+
+    TEST_CASE("moving_platform - a load between two platforms goes with the one it stands on more squarely") {
+        for (const bool rampFirst : {true, false}) {
+            CAPTURE(rampFirst);
+            core::jobs::job_system jobs = {};
+            physics_fixture f(jobs);
+            ecs::entity floor = rampFirst ? ecs::NULL_ENTITY : deck(f);
+            // Its top leans 40 degrees and touches the ball from the right, still within reach of a load.
+            const f32 angle = 0.698f;
+            const math::vec3 normal(-std::sin(angle), std::cos(angle), 0.0f);
+            const math::vec3 ball(0.0f, 0.499f, 0.0f);
+            const auto ramp = f.spawn_box(
+              ball - normal * 0.998f, physics::motion_type::KINEMATIC, math::vec3(0.4f, 0.5f, 0.4f)
+            );
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::local_transform>(ramp)).rotation =
+              glm::angleAxis(angle, math::vec3(0.0f, 0.0f, 1.0f));
+            if (rampFirst) {
+                floor = deck(f);
+            }
+            REQUIRE((ramp.to_u64() < floor.to_u64()) == rampFirst);
+            CONJURE_REQUIRE_OK(f.world.add<physics::moving_platform>(ramp));
+            CONJURE_REQUIRE_OK(f.world.add<physics::moving_platform>(floor));
+            const auto load = f.spawn_sphere(ball);
+            physics::physics_material ice = {};
+            ice.friction = 0.0f;
+            CONJURE_REQUIRE_OK(f.world.add<physics::physics_material>(load, ice));
+            CONJURE_REQUIRE_OK(f.physics.set_linear_velocity(ramp, math::vec3(0.0f, 0.0f, -3.0f)));
+            move_deck(f, floor, math::vec3(0.0f, 0.0f, 2.0f));
+            CHECK(std::abs(speed_of(f, load).z - 2.0f) < 0.05f);
+        }
+    }
+
     TEST_CASE("moving_platform - re-enabling assistance starts from the deck's current speed") {
         core::jobs::job_system jobs = {};
         physics_fixture f(jobs);
