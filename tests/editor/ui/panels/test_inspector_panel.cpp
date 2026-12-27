@@ -2835,6 +2835,64 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         }
     }
 
+    TEST_CASE("inspector_panel - #488 a failed compile keeps the fields and opens the source below the title") {
+        const testing::temp_directory tools;
+        editor_test::headless_editor_options options = {};
+        options.compileScripts = true;
+        options.beforeStart = [](const std::filesystem::path &root) {
+            editor_test::write_file_with_folders(
+              root / "assets" / "scripts" / "Swing.cs",
+              "namespace Game; public class Swing : Conjure.ScriptBehaviour {}"
+            );
+            editor_test::write_script_build(
+              root, R"({"classes":[{"name":"Game.Swing","fields":[{"name":"Speed","kind":"INT32","default":2}]}]})"
+            );
+        };
+        editor_test::headless_editor editor(options);
+        const auto guid = editor.create_entity("Pendulum");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Swing"}}));
+        select(editor, guid);
+        editor_test::use_fake_dotnet(
+          editor, tools, "when build echo-exit 1 Swing.cs(3,1): error CS1002: ; expected [Game.csproj]\necho 10.0.100\n"
+        );
+        editor.log().allow_errors();
+        editor_test::parked_client agent(editor);
+        REQUIRE_FALSE(agent.dispatch("script.compile").has_value());
+        REQUIRE(agent.wait().errorCode == protocol_error_code::COMPILE_FAILED);
+        editor.pump(2);
+        std::filesystem::path opened = {};
+        editor.context().set_file_opener([&opened](const std::filesystem::path &file, bool reveal) {
+            CHECK_FALSE(reveal);
+            opened = file;
+            return core::result<void>::success();
+        });
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto *header = section_of(SCRIPT_SECTION);
+        REQUIRE(header != nullptr);
+        CHECK(text_of(*header) == "Swing");
+        CHECK(script_row_names(SCRIPT_SECTION) == std::vector<std::string>{"Speed"});
+        CHECK_FALSE(label_shown("Swing.cs has an error"));
+        const auto *button = record().find("open_failed_script");
+        REQUIRE(button != nullptr);
+        CHECK(text_of(*button) == "Open Script");
+        CHECK(button->bounds.min.y >= header->bounds.max.y);
+        const auto at = centre_of(*button);
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMousePosEvent(at.x, at.y);
+        draw(editor, panel, scope);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        draw(editor, panel, scope);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        draw(editor, panel, scope);
+        editor.pump(2);
+        CHECK(opened.filename() == "Swing.cs");
+    }
+
     TEST_CASE("inspector_panel - #424 a script moved out while closed shows its lost class and disabled values") {
         const testing::temp_directory project("lost_script");
         const std::filesystem::path file = project.path() / "assets" / "enemies" / "Swing.cs";

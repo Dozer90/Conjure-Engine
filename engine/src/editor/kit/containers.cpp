@@ -2168,10 +2168,10 @@ namespace conjure::editor::kit {
         }
 
         /// <summary>
-        /// A property's label in its slot: one line, cut after a whole word where the slot is too narrow (3.16.12).
+        /// A property's label in its slot: one line, ellipsis after the last complete character that fits.
         /// </summary>
         void paint_property_label(const painter &paint, const rect &slot, colour_token ink, std::string_view text) {
-            paint.text_in(type_role::BODY, slot, ink, text, text_align::LEFT, text_cut::WORDS);
+            paint.text_in(type_role::BODY, slot, ink, text);
         }
 
         /// <summary>
@@ -2689,11 +2689,12 @@ namespace conjure::editor::kit {
             check = rect{math::vec2(titleStart, mHeader.min.y), math::vec2(titleStart + width, mHeader.max.y)};
             titleStart = check.max.x + gap;
         }
+        const f32 warning = props.problem ? tokens.px(metric::ICON) + tokens.px(metric::GAP_ROW) : 0.0f;
         if (!props.tag.empty()) {
             f32 width = metrics.measure(type_role::MONO, props.tag).x;
             if (props.keepTitle || props.checked.has_value()) {
                 // Share the remaining space with a long namespace, keeping a short title whole.
-                const f32 room = std::max(0.0f, trailing - gap - titleStart);
+                const f32 room = std::max(0.0f, trailing - gap - titleStart - warning);
                 const f32 title = std::min(metrics.measure(type_role::HEADING, props.title).x, room * 0.5f);
                 width = std::min(width, room - title);
             }
@@ -2743,6 +2744,11 @@ namespace conjure::editor::kit {
             if (scope.visible()) {
                 const painter paint = scope.paint();
                 paint.fill(mHeader, fill);
+                if (props.problem) {
+                    theme_colour tint = tokens.colour(colour_token::ERR);
+                    tint.a = 31;    // 12% over the theme's header, preserving its hover feedback
+                    paint.fill_colour(mHeader, tint);
+                }
                 grid.paint_highlight(mHeader, mId);
                 f32 x = mHeader.min.x + padding;
                 const f32 tiny = tokens.px(metric::ICON_TINY);
@@ -2760,9 +2766,17 @@ namespace conjure::editor::kit {
                     paint.icon(props.icon, math::vec2(x, centre_in(mHeader.min.y, mHeader.height(), icon)), icon, ink);
                 }
                 const rect title{
-                  math::vec2(titleStart, mHeader.min.y), math::vec2(std::max(titleStart, trailing), mHeader.max.y)
+                  math::vec2(titleStart, mHeader.min.y),
+                  math::vec2(std::max(titleStart, trailing - warning), mHeader.max.y)
                 };
                 paint.text_in(type_role::HEADING, title, ink, props.title);
+                if (props.problem && trailing - titleStart >= tokens.px(metric::ICON)) {
+                    const f32 size = tokens.px(metric::ICON);
+                    const f32 end = titleStart + metrics.measure(type_role::HEADING, props.title).x;
+                    const f32 at = std::min(trailing - size, end + tokens.px(metric::GAP_ROW));
+                    const math::vec2 position(at, centre_in(mHeader.min.y, mHeader.height(), size));
+                    paint.icon("asset.problem", position, size, colour_token::ERR);
+                }
             }
         }
         if (!props.hint.empty()) {

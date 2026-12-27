@@ -1335,7 +1335,7 @@ namespace conjure::editor::kit {
 
             /// <summary>
             /// The rows' label slot in pixels at the kit's scale of a section not dragged (a section's own is its
-            /// label_width()). A label wider than this is cut after a whole word (property_row).
+            /// label_width()). A label wider than this is cut at a character (property_row).
             /// </summary>
             [[nodiscard]] f32 label_width() const noexcept;
 
@@ -1417,6 +1417,7 @@ namespace conjure::editor::kit {
                                                 // its class whichever entity shows it
         std::string_view hint = {};             // the header's tooltip, including over the tag
         bool keepTitle = false;                 // cut the tag first so the title can use at least half of their space
+        bool problem = false;                   // tint the header and put an error sign beside the title
     };
 
     /// <summary>
@@ -1561,7 +1562,7 @@ namespace conjure::editor::kit {
             /// <summary>
             /// The rows' label slot in pixels at the kit's scale: in a resizable grid this section's own (its width
             /// key's) as dragged, the grid's label_width() until it is; the grid's otherwise. A label wider than this
-            /// is cut after a whole word (property_row).
+            /// is cut at a character (property_row).
             /// </summary>
             [[nodiscard]] f32 label_width() const noexcept {
                 return mLabelWidth;
@@ -1628,7 +1629,7 @@ namespace conjure::editor::kit {
     /// otherwise the play change dot (DOT, centred) when marks.changedByPlay; otherwise nothing. The label starts at
     /// the same x whatever the column shows, and keeps its ink while the pin is only offered.
     ///
-    /// A label its slot cuts (cuts_text) ends in an ellipsis after its last whole word that fits (text_cut::WORDS),
+    /// A label its slot cuts (cuts_text) ends in an ellipsis after the last full character that fits,
     /// and shows whole while the pointer rests on the slot: in place, on the same line from the same x, over the
     /// values, on a popup's surface with its edge and shadow, past the panel's edge where it needs to but never past
     /// the display's. It shows at once and is gone once the pointer leaves the slot, never takes the pointer, and does

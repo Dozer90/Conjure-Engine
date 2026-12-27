@@ -2344,6 +2344,13 @@ namespace conjure::editor::ui {
             props.icon = missing ? "asset.problem" : icon_of(typeName);
             props.tag = missing ? (className.empty() ? "unknown class" : className) : nameSpace;
             props.keepTitle = true;
+            props.problem = status != nullptr && (status->state == engine::script_section_state::FILE_ERROR ||
+              status->state == engine::script_section_state::BUILD_ERROR);
+            std::string reason = {};
+            if (props.problem) {
+                reason = std::format("Script failed to compile. {}", status->tooltip);
+                props.hint = reason;
+            }
             std::string hint = {};
             if (missing) {
                 props.hint = status->tooltip;
@@ -2398,11 +2405,12 @@ namespace conjure::editor::ui {
                     remove_inspected_entry(context, guid, typeName, &live, index);
                     return;
                 }
+            } else if (props.problem) {
+                if (kit::button("open_failed_script", {.label = "Open Script", .fill = true})) {
+                    support::fire_command(context, "script.open", open_script_args(entry, false));
+                }
             } else if (status != nullptr && !status->lines[0].empty()) {
-                const bool error = status->state == engine::script_section_state::FILE_ERROR ||
-                  status->state == engine::script_section_state::BUILD_ERROR;
-                const kit::colour_token ink = error ? kit::colour_token::ERR : kit::colour_token::FAINT;
-                note_lines(section, {status->lines[0], status->lines[1]}, status->tooltip, ink);
+                note_lines(section, {status->lines[0], status->lines[1]}, status->tooltip, kit::colour_token::FAINT);
             } else if (status == nullptr && !context.can_run_scripts()) {
                 note_lines(section, SCRIPTING_UNAVAILABLE_NOTE, SCRIPTING_UNAVAILABLE_HINT);
             } else if (status == nullptr && type == nullptr) {

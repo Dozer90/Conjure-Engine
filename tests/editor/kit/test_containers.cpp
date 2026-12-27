@@ -2117,6 +2117,33 @@ TEST_SUITE("editor/kit/containers") {
         CHECK(lastAsked == 1);
     }
 
+    TEST_CASE("property_section - #488 the error beside the title explains itself in every theme") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        constexpr std::string_view WHY = "Script failed to compile: CS1002";
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section section(grid, "script", {
+              .title = "Swing", .tag = "Game", .hint = WHY, .problem = true,
+            });
+        };
+        for (const auto name : kit_test::builtin_theme_names()) {
+            CAPTURE(name);
+            frame.kit().apply_theme(kit_test::builtin(name));
+            (void) frame.frame(body);
+            const ImGuiWindow *window = frame.frame(body);
+            const rect header = recorded(frame, "script").bounds;
+            const theme_colour error = colour_of(frame, colour_token::ERR);
+            const rect warning = bounds_in(kit_test::window_draw_list(window), error, header);
+            CHECK(warning.min.x >= header.min.x + frame.kit().metrics().measure(type_role::HEADING, "Swing").x);
+            CHECK(warning.max.x < CONJURE_REQUIRE_NOT_NULL(with_text(frame, "Game")).bounds.min.x);
+            frame.set_mouse(warning.centre(), false);
+            for (i32 index = 0; index < 40; ++index) {
+                (void) frame.frame(body);
+            }
+            CHECK(with_text(frame, WHY) != nullptr);
+        }
+    }
+
     TEST_CASE("property_section - #424 a long tag leaves the title legible and both explain the problem") {
         kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
         const fixed_text_metrics metrics;
@@ -4805,7 +4832,7 @@ namespace {
 }
 
 /*---------------------------------------------------------------------------*/
-// A property's label is one line (#399, 2026-12-25): cut after a whole word, and whole in place under the pointer
+// A property's label is one line (#399, 2026-12-25): cut at a character, whole on hover
 
 namespace {
     constexpr std::string_view LABEL_ELLIPSIS = "\xE2\x80\xA6";
@@ -4941,18 +4968,11 @@ namespace {
         }
 
         /// <summary>
-        /// The start of 'text' of as many whole words as fit 'width' with the ellipsis after them; "" when not even
-        /// the first does.
+        /// The longest prefix fitting before the ellipsis, in whole UTF-8 characters.
         /// </summary>
-        [[nodiscard]] std::string words_that_fit(std::string_view text, f32 width) {
-            std::string kept = {};
-            for (usize end = text.find(' '); end != std::string_view::npos; end = text.find(' ', end + 1)) {
-                if (cut_width(text.substr(0, end)) > width) {
-                    break;
-                }
-                kept = std::string(text.substr(0, end));
-            }
-            return kept;
+        [[nodiscard]] std::string characters_that_fit(std::string_view text, f32 width) {
+            const usize length = type().fitting_length(type_role::BODY, text, width - cut_width(""));
+            return std::string(text.substr(0, length));
         }
     };
 
@@ -4995,17 +5015,17 @@ namespace {
 }
 
 TEST_SUITE("editor/kit/containers") {
-    TEST_CASE("property_row - a label its slot cuts ends after its last whole word that fits, on one line") {
+    TEST_CASE("property_row - a label its slot cuts ends after its last character that fits, on one line") {
         for (const f32 uiScale : {1.0f, 1.25f, 1.5f}) {
             CAPTURE(uiScale);
             label_bench bench(uiScale);
             const theme_colour muted = colour_of(bench.frame, colour_token::MUTED);
             const f32 slot = bench.labelSlot.width();
-            const std::string kept = bench.words_that_fit(bench.label, slot);
+            const std::string kept = bench.characters_that_fit(bench.label, slot);
             REQUIRE_FALSE(kept.empty());
-            // A cut between characters would show some of the next word.
-            const f32 room = slot - bench.cut_width("");
-            REQUIRE(bench.type().fitting_length(type_role::BODY, bench.label, room) > kept.size() + 1);
+            REQUIRE(kept.find(' ') != std::string::npos);
+            CHECK(kept.back() != ' ');
+            CHECK(bench.label[kept.size()] != ' ');
             const ImDrawList &list = kit_test::window_draw_list(bench.window);
             CHECK(glyphs_in(list, muted, bench.labelSlot) == inked_characters(kept) + 1);
             const f32 end = bench.labelSlot.min.x + bench.cut_width(kept);
@@ -5017,6 +5037,25 @@ TEST_SUITE("editor/kit/containers") {
             CHECK(row.bounds.height() == bench.frame.kit().tokens().px(metric::ROW));
             CHECK(bench.frame.kit().record().text_of(row) == bench.label);
         }
+    }
+
+    TEST_CASE("property_row - a cut inside a run of two-byte characters keeps complete glyphs and the full hover") {
+        label_bench bench;
+        bench.label = "Un ";
+        for (usize i = 0; i < 24; ++i) {
+            bench.label += "\xc3\xa9";
+        }
+        bench.draw(2);
+        const std::string kept = bench.characters_that_fit(bench.label, bench.labelSlot.width());
+        REQUIRE(kept.size() > 3);
+        REQUIRE(kept.size() < bench.label.size());
+        CHECK((kept.size() - 3) % 2 == 0);
+        const theme_colour muted = colour_of(bench.frame, colour_token::MUTED);
+        const ImDrawList &list = kit_test::window_draw_list(bench.window);
+        CHECK(glyphs_in(list, muted, bench.labelSlot) == inked_characters(kept) + 1);
+        bench.rest(bench.on_label());
+        REQUIRE(bench.revealed() != nullptr);
+        CHECK(bench.frame.kit().record().text_of(*bench.revealed()) == bench.label);
     }
 
     TEST_CASE("property_row - a label whose first word does not fit is cut inside it") {
@@ -5333,7 +5372,7 @@ TEST_SUITE("editor/kit/containers") {
         const f32 start = bench.labelSlot.min.x + tokens.px(metric::ICON_TINY) + tokens.px(metric::GAP_ICON_TEXT);
         const rect row = recorded(bench.frame, "group").bounds;
         const rect slot{math::vec2(start, row.min.y), math::vec2(bench.labelSlot.max.x, row.max.y)};
-        const std::string kept = bench.words_that_fit(bench.group, slot.width());
+        const std::string kept = bench.characters_that_fit(bench.group, slot.width());
         REQUIRE_FALSE(kept.empty());
         const theme_colour muted = colour_of(bench.frame, colour_token::MUTED);
         CHECK(glyphs_in(kit_test::window_draw_list(bench.window), muted, slot) == inked_characters(kept) + 1);
