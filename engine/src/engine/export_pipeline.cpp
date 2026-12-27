@@ -75,6 +75,7 @@ using namespace conjure::engine;
 namespace {
 
     constexpr std::string_view COOKED_DIRECTORY = "cooked";
+    constexpr std::string_view PROGRAM_RECEIPT = "cooked/program.json";
     constexpr std::string_view MANAGED_DIRECTORY = "managed";
     constexpr std::string_view MODULES_DIRECTORY = "modules";
     constexpr std::string_view SHADERS_DIRECTORY = "shaders";
@@ -233,6 +234,15 @@ namespace {
         return core::result<void>::success();
     }
 
+    /// <summary>
+    /// The path with '/' separators as UTF-8, for the log and error messages: generic_string() would give the ANSI
+    /// code page on Windows.
+    /// </summary>
+    [[nodiscard]] std::string display_utf8(const std::filesystem::path &path) {
+        const std::u8string text = path.generic_u8string();
+        return std::string(text.begin(), text.end());
+    }
+
     [[nodiscard]] core::result<void> copy_into(
       std::string_view step,
       const std::filesystem::path &source,
@@ -256,7 +266,7 @@ namespace {
               std::format("copying '{}': {}", source.generic_string(), core::system_error_message(error))
             );
         }
-        copied.push_back(destination.lexically_relative(outputDirectory).generic_string());
+        copied.push_back(display_utf8(destination.lexically_relative(outputDirectory)));
         return core::result<void>::success();
     }
 
@@ -526,13 +536,20 @@ namespace {
         }
     }
 
-    /// <summary>
-    /// The path with '/' separators as UTF-8, for the log and error messages: generic_string() would give the ANSI
-    /// code page on Windows.
-    /// </summary>
-    [[nodiscard]] std::string display_utf8(const std::filesystem::path &path) {
-        const std::u8string text = path.generic_u8string();
-        return std::string(text.begin(), text.end());
+    // Only the staged copy takes the name of the project.
+    [[nodiscard]] std::filesystem::path program_name(const project &game) {
+        std::string leaf = game_file_stem(game.game_name());
+        if (CONJURE_PLATFORM_WINDOWS != 0) {
+            leaf += ".exe";
+        }
+        return std::filesystem::path(std::u8string(leaf.begin(), leaf.end()));
+    }
+
+    [[nodiscard]] core::result<void> record_program(const std::filesystem::path &output, const std::string &file) {
+        const std::filesystem::path leaf = std::u8string(file.begin(), file.end());
+        CONJURE_TRY_ASSIGN(const auto identity, core::runtime_loading::file_identity(output / leaf));
+        const auto receipt = core::json::object({{"file", file}, {"identity", identity}});
+        return receipt.write_file(output / PROGRAM_RECEIPT, true);
     }
 
     /// <summary>
@@ -643,6 +660,106 @@ namespace {
         return core::result<void>::success();
     }
 
+    using entry_kind = core::vfs::native_entry_kind;
+
+    [[nodiscard]] core::result<std::optional<entry_kind>> entry_at(const std::filesystem::path &path) {
+        const auto kind = core::vfs::native_kind_of(path);
+        if (kind.has_value()) {
+            return std::optional(kind.value());
+        }
+        if (kind.get_error().generic_code() == core::error_code::NOT_FOUND) {
+            return std::optional<entry_kind>();
+        }
+        return kind.get_error();
+    }
+
+    struct previous_program {
+        std::filesystem::path verified = {};
+        bool legacy = true;
+    };
+
+    [[nodiscard]] core::error program_conflict(const std::filesystem::path &file) {
+        return core::error(
+          core::error_code::ALREADY_EXISTS,
+          std::format(
+            "Cannot verify '{}' as part of the previous export. Move it aside, or choose another export folder.",
+            display_utf8(file)
+          )
+        );
+    }
+
+    // Only a known, plain file directly in the export can be replaced. A receipt never supplies a path to follow.
+    [[nodiscard]] core::result<previous_program> read_previous_program(const std::filesystem::path &folder) {
+        const auto receipt = folder / PROGRAM_RECEIPT;
+        CONJURE_TRY_ASSIGN(const auto cooked, entry_at(folder / COOKED_DIRECTORY));
+        if (cooked.has_value() && cooked != entry_kind::DIRECTORY) {
+            return program_conflict(folder / COOKED_DIRECTORY);
+        }
+        CONJURE_TRY_ASSIGN(const auto kind, entry_at(receipt));
+        CONJURE_TRY_ASSIGN(const auto projectKind, entry_at(folder / PROJECT_FILE_NAME));
+        if (projectKind != entry_kind::REGULAR_FILE) {
+            return program_conflict(folder / PROJECT_FILE_NAME);
+        }
+        const auto earlier = project::load(folder);
+        if (!kind.has_value()) {
+            // Old exports use the fixed player name. A named program without its receipt is ambiguous.
+            if (earlier.has_value()) {
+                const auto expected = folder / program_name(earlier.value());
+                CONJURE_TRY_ASSIGN(const auto present, entry_at(expected));
+                if (present.has_value()) {
+                    return program_conflict(expected);
+                }
+            }
+            return previous_program{};
+        }
+        if (kind != entry_kind::REGULAR_FILE || !earlier.has_value() || !earlier.value().description().cooked) {
+            return program_conflict(receipt);
+        }
+        const auto leaf = program_name(earlier.value());
+        CONJURE_TRY_ASSIGN(const auto saved, core::json::document::parse_file(receipt));
+        const auto data = saved.root();
+        if (data["file"].as_string() != display_utf8(leaf) || data["identity"].as_string().empty()) {
+            return program_conflict(receipt);
+        }
+        const auto file = folder / leaf;
+        CONJURE_TRY_ASSIGN(const auto present, entry_at(file));
+        if (!present.has_value()) {
+            return previous_program{.legacy = false};     // Deleted, or moved elsewhere by its owner.
+        }
+        if (present != entry_kind::REGULAR_FILE) {
+            return program_conflict(file);
+        }
+        CONJURE_TRY_ASSIGN(const auto identity, core::runtime_loading::file_identity(file));
+        if (data["identity"].as_string() != identity) {
+            return program_conflict(file);
+        }
+        return previous_program{.verified = leaf, .legacy = false};
+    }
+
+    // A case-only rename may address the same entry. A different directory entry, even a hard link, is not ours.
+    [[nodiscard]] core::result<std::filesystem::path> check_program_target(
+      const std::filesystem::path &folder,
+      const std::filesystem::path &leaf,
+      const std::filesystem::path &previous
+    ) {
+        if (leaf.empty() || leaf == previous) {
+            return std::filesystem::path();
+        }
+        const auto target = folder / leaf;
+        CONJURE_TRY_ASSIGN(const auto present, entry_at(target));
+        if (!present.has_value()) {
+            return std::filesystem::path();
+        }
+        std::error_code error = {};
+        if (!previous.empty() && present == entry_kind::REGULAR_FILE
+            && std::filesystem::hard_link_count(core::native_path(target), error) == 1 && !error
+            && std::filesystem::equivalent(core::native_path(target), core::native_path(folder / previous), error)
+            && !error) {
+            return previous;
+        }
+        return program_conflict(target);
+    }
+
     /// <summary>
     /// The names in 'output' that belong to an export (code sweep F461), in the folder's listing order: the folders
     /// EXPORT_OWNED_FOLDERS, the content notices and the files step 5 copies (the runtime executable, the shared
@@ -652,7 +769,8 @@ namespace {
     /// is everything else. A folder that does not exist owns nothing; IO_FAILURE for one that cannot be listed.
     /// </summary>
     [[nodiscard]] core::result<std::vector<std::filesystem::path>> export_owned_entries(
-      const std::filesystem::path &output
+      const std::filesystem::path &output,
+      bool legacy
     ) {
         std::vector<std::filesystem::path> owned = {};
         std::error_code error = {};
@@ -665,12 +783,14 @@ namespace {
         );
         // Names compare as the file system spells them (path::operator==, no conversion of the native characters).
         std::vector<std::filesystem::path> ownedFiles = {
-            std::filesystem::path(export_pipeline::runtime_executable_name()),
             std::filesystem::path(core::dynamic_library::decorate_name("conjure_shared")),
             std::filesystem::path(NETHOST_FILE_NAME),
             std::filesystem::path(export_pipeline::NOTICES_FILE_NAME),
             std::filesystem::path(export_pipeline::CONTENT_NOTICES_FILE_NAME),
         };
+        if (legacy) {
+            ownedFiles.emplace_back(export_pipeline::runtime_executable_name());
+        }
         for (const detail::runtime_component_row &row : detail::RUNTIME_COMPONENT_TABLE) {
             ownedFiles.emplace_back(core::dynamic_library::decorate_name(row.library));
         }
@@ -716,6 +836,7 @@ namespace {
     /// </summary>
     struct earlier_export {
         std::vector<std::filesystem::path> entries = {};
+        std::filesystem::path programAlias = {};  // Earlier spelling when two names address one program.
         std::string warning = {};
     };
 
@@ -726,17 +847,33 @@ namespace {
     /// such names but is no exported game by 'use', and for one that is or holds a folder the export reads from
     /// ('sources': the distribution directory, the prebuilt SDK, the project, the running executable's folder), whose
     /// runtime or SDK would go with the earlier export. When the runtime of the earlier export goes (step 5's files or
-    /// shaders/) and 'copiesRuntime' is false, the warning says that the folder no longer holds one.
+    /// shaders/) and 'program' is empty, the warning says that the folder no longer holds one.
     /// </summary>
     [[nodiscard]] core::result<earlier_export> find_earlier_export(
       const std::filesystem::path &folder,
       std::span<const std::filesystem::path> sources,
       folder_use use,
-      bool copiesRuntime
+      const std::filesystem::path &program
     ) {
         earlier_export found = {};
-        CONJURE_TRY_ASSIGN(std::vector<std::filesystem::path> owned, export_owned_entries(folder));
-        if (owned.empty()) {
+        previous_program previous = {};
+        if (use == folder_use::EXPORTED_GAME) {
+            CONJURE_TRY_ASSIGN(previous, read_previous_program(folder));
+        } else {
+            // Neither overwrite somebody else's receipt nor orphan an earlier player if project.json went away.
+            CONJURE_TRY_ASSIGN(const auto cooked, entry_at(folder / COOKED_DIRECTORY));
+            if (cooked == entry_kind::DIRECTORY) {
+                CONJURE_TRY_ASSIGN(const auto receipt, entry_at(folder / PROGRAM_RECEIPT));
+                if (receipt.has_value()) {
+                    return program_conflict(folder / PROGRAM_RECEIPT);
+                }
+            } else if (cooked == entry_kind::LINK) {
+                return program_conflict(folder / COOKED_DIRECTORY);
+            }
+        }
+        CONJURE_TRY_ASSIGN(found.programAlias, check_program_target(folder, program, previous.verified));
+        CONJURE_TRY_ASSIGN(auto owned, export_owned_entries(folder, previous.legacy));
+        if (owned.empty() && previous.verified.empty()) {
             return found;
         }
         if (use != folder_use::EXPORTED_GAME) {
@@ -755,14 +892,21 @@ namespace {
         };
         const auto source = std::find_if(sources.begin(), sources.end(), inside);
         if (source != sources.end()) {
+            // The distribution's fixed name is protected. The verified game program is never a source binary.
+            if (!previous.verified.empty()) {
+                found.entries.push_back(previous.verified);
+            }
             found.warning = std::format(
               "the output folder '{}' holds an earlier export, but this export reads from '{}', which lies in it, so "
-              "nothing in it was removed ({} stay); files this export does not write again ship with it",
+              "its source files were kept ({} stay); files this export does not write again ship with it",
               display_utf8(folder),
               display_utf8(*source),
               joined_names(owned)
             );
             return found;
+        }
+        if (!previous.verified.empty()) {
+            owned.push_back(previous.verified);
         }
         std::vector<std::filesystem::path> runtime = {};
         for (const std::filesystem::path &name : owned) {
@@ -772,7 +916,7 @@ namespace {
                 runtime.push_back(name);
             }
         }
-        if (!runtime.empty() && !copiesRuntime) {
+        if (!runtime.empty() && program.empty()) {
             found.warning = std::format(
               "the runtime of the earlier export was removed and is not copied again ({}): the exported game in '{}' "
               "does not start until an export copies the runtime",
@@ -915,8 +1059,7 @@ namespace {
     /// program's path is longer than LONGEST_PROGRAM_PATH. Empty for a shorter folder and on Linux and macOS, which
     /// have no such limit. The files are complete, so the folder can be moved or zipped.
     /// </summary>
-    [[nodiscard]] std::string deep_game_warning(const std::filesystem::path &folder) {
-        const std::filesystem::path program = folder / export_pipeline::runtime_executable_name();
+    [[nodiscard]] std::string deep_game_warning(const std::filesystem::path &program) {
         if (CONJURE_PLATFORM_WINDOWS == 0 || program.native().size() <= LONGEST_PROGRAM_PATH) {
             return {};
         }
@@ -2659,11 +2802,12 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
             written.push_back(SHADERS_DIRECTORY);
         }
         CONJURE_TRY(check_no_links(output, written));
+        const auto program = copiesRuntime ? program_name(*loaded) : std::filesystem::path();
+        auto found = find_earlier_export(output, sources, use, program);
+        if (!found.has_value()) {
+            return export_error("prepare", found.get_error());
+        }
         if (use == folder_use::EXPORTED_GAME) {
-            core::result<earlier_export> found = find_earlier_export(output, sources, use, copiesRuntime);
-            if (!found.has_value()) {
-                return export_error("prepare", found.get_error());
-            }
             std::vector<std::filesystem::path> entries = std::move(found).value().entries;
             u64 earlierBytes = 0;
             for (const std::filesystem::path &entry : entries) {
@@ -3308,7 +3452,14 @@ core::result<void> export_run::state::copy_runtime() {
             const std::string sharedName = core::dynamic_library::decorate_name("conjure_shared");
             const std::string_view step = export_pipeline::STEP_NAMES[4];
             std::vector<std::string> &copied = report.copiedFiles;
-            CONJURE_TRY(copy_into(step, source / runtimeName, output / runtimeName, copied, output));
+            const auto leaf = program_name(loaded);
+            CONJURE_TRY(copy_into(step, source / runtimeName, output / leaf, copied, output));
+            report.runtimeFile = display_utf8(leaf);
+            const auto recorded = record_program(output, report.runtimeFile);
+            if (!recorded.has_value()) {
+                return export_error(step, recorded.get_error());
+            }
+            copied.emplace_back(PROGRAM_RECEIPT);
             CONJURE_TRY(copy_into(step, source / sharedName, output / sharedName, copied, output));
             const std::string nethostName(NETHOST_FILE_NAME);
             if (std::filesystem::is_regular_file(core::native_path(source / nethostName), fsError)) {
@@ -3481,18 +3632,20 @@ core::result<void> export_run::state::move_into_place(export_wait wait) {
     }
     export_move move = {};
     std::vector<std::string> warnings = {};
-    if (!fileInUse.has_value()) {
-        // The lock keeps other exports out; this is for a game that a person put there.
+    bool mayWait = wait == export_wait::BLOCK;
+    while (!fileInUse.has_value()) {
+        // Check ownership again after a blocking wait, just as on a later poll.
+        warnings.clear();
         CONJURE_TRY_ASSIGN(const folder_use use, check_folder_use(step, folder, settings.replaceEarlierExport));
-        const bool copiesRuntime = settings.copyRuntime && !settings.distributionDirectory.empty();
-        core::result<earlier_export> earlier = find_earlier_export(folder, sources, use, copiesRuntime);
+        const auto program = report.runtimeFile.empty() ? std::filesystem::path() : program_name(loaded);
+        auto earlier = find_earlier_export(folder, sources, use, program);
         if (!earlier.has_value()) {
             return export_error(step, earlier.get_error());
         }
         if (!earlier.value().warning.empty()) {
             warnings.push_back(std::move(earlier.value().warning));
         }
-        core::result<export_move> planned = work->plan_move(earlier.value().entries);
+        auto planned = work->plan_move(earlier.value().entries, earlier.value().programAlias, program);
         if (!planned.has_value()) {
             return export_error(step, planned.get_error());
         }
@@ -3501,9 +3654,11 @@ core::result<void> export_run::state::move_into_place(export_wait wait) {
             warnings.push_back(replaced_files_warning(folder, move.aside));
         }
         fileInUse = find_file_in_use(folder, move.aside);
-        if (fileInUse.has_value() && wait == export_wait::BLOCK) {
-            fileInUse = wait_for_release(folder, move.aside, *fileInUse);
+        if (!fileInUse.has_value() || !mayWait) {
+            break;
         }
+        mayWait = false;
+        fileInUse = wait_for_release(folder, move.aside, *fileInUse);
     }
     if (fileInUse.has_value()) {
         if (wait == export_wait::BLOCK) {
@@ -3526,7 +3681,7 @@ core::result<void> export_run::state::move_into_place(export_wait wait) {
     }
     work.reset();
     if (settings.copyRuntime && !settings.distributionDirectory.empty()) {
-        std::string deep = deep_game_warning(folder);
+        std::string deep = deep_game_warning(folder / program_name(loaded));
         if (!deep.empty()) {
             warnings.push_back(std::move(deep));
         }

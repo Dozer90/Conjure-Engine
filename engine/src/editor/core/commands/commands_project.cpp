@@ -1639,12 +1639,10 @@ namespace conjure::editor::support {
                     // The runtime executable the pipeline actually copied (its name carries the platform suffix), or
                     // null when the runtime was not copied: a path that does not exist would mislead a client.
                     result.set_null("runtimePath");
-                    for (const std::string &copied : report.copiedFiles) {
-                        const bool topLevel = copied.find('/') == std::string::npos;
-                        if (topLevel && core::vfs::path_utils::stem(copied) == "conjure_runtime") {
-                            result.set("runtimePath", (mRequest.folder / copied).generic_string());
-                            break;
-                        }
+                    if (!report.runtimeFile.empty()) {
+                        const std::u8string file(report.runtimeFile.begin(), report.runtimeFile.end());
+                        const auto path = (mRequest.folder / file).generic_u8string();
+                        result.set("runtimePath", std::string(path.begin(), path.end()));
                     }
                     mRequest.reply.succeed(std::move(result));
                 }

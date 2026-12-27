@@ -218,7 +218,7 @@ TEST_SUITE("downloaded/export_roundtrip") {
             CHECK(std::find(cooked.begin(), cooked.end(), asset) != cooked.end());
         }
         const std::filesystem::path exportedRuntime =
-          outputDirectory / integration_test::runtime_executable().filename();
+          outputDirectory / ("feature_test" + integration_test::runtime_executable().extension().string());
         REQUIRE(std::filesystem::is_regular_file(exportedRuntime));
         // The licence notices the build wrote next to the runtime travel with it (06_engine_loop.md D15): the
         // same bytes, named in the report, and no warning that they are missing.

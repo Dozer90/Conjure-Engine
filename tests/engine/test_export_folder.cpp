@@ -438,6 +438,25 @@ TEST_SUITE("engine/export_folder") {
         CHECK(contents_of(out).at("mods/mine.txt") == "the player's");
     }
 
+    TEST_CASE("repair_interrupted_export - a renamed game and its receipt come back together") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_renamed_game");
+        const auto out = directory.path() / "out";
+        CONJURE_REQUIRE_OK(directory.write_text("out/.conjure_export/previous/First", "previous program"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/.conjure_export/previous/cooked/program.json", "previous name"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/Next", "new program"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/cooked/program.json", "new name"));
+        export_move move = {};
+        move.aside = {"First", "cooked/program.json"};
+        move.files = {marked_file(out, "Next"), marked_file(out, "cooked/program.json")};
+        write_moving_state(out, move);
+        CONJURE_REQUIRE_OK(repair_interrupted_export(out));
+        const auto contents = contents_of(out);
+        CHECK(contents.at("First") == "previous program");
+        CHECK(contents.at("cooked/program.json") == "previous name");
+        CHECK_FALSE(contents.contains("Next"));
+    }
+
     TEST_CASE("repair_interrupted_export - a move killed after any of its steps gives the earlier files back") {
         // Every point at which the process can die: the renames done so far are made here by hand, in the move's order.
         log_capture logs = {};

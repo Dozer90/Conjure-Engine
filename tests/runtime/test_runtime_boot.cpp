@@ -54,6 +54,10 @@ using namespace runtime_test;
 
 namespace {
 
+    [[nodiscard]] std::string game_program(std::string_view name) {
+        return std::string(name) + (CONJURE_PLATFORM_WINDOWS ? ".exe" : "");
+    }
+
     /// <summary>
     /// Writes the tiny project with a DYNAMIC font family (assets://fonts/title.font.json over the engine font's
     /// regular face, with the engine font's licence) and exports it into 'outputDir' with the family cooked and the
@@ -163,7 +167,7 @@ TEST_SUITE("runtime/runtime_boot") {
         const std::filesystem::path outputDir = directory.path() / "out";
         write_tiny_project(projectDir);
         export_tiny_project(projectDir, outputDir, true);
-        const std::filesystem::path copiedRuntime = outputDir / runtime_executable().filename();
+        const std::filesystem::path copiedRuntime = outputDir / game_program("runtime_tiny");
         REQUIRE(std::filesystem::is_regular_file(copiedRuntime));
 
         const core::process_result result =
@@ -200,7 +204,7 @@ TEST_SUITE("runtime/runtime_boot") {
         const std::filesystem::path outputDir = directory.path() / "out";
         write_tiny_project(projectDir);
         export_tiny_project(projectDir, outputDir, true);
-        const std::filesystem::path copiedRuntime = outputDir / runtime_executable().filename();
+        const std::filesystem::path copiedRuntime = outputDir / game_program("runtime_tiny");
         REQUIRE(std::filesystem::is_regular_file(copiedRuntime));
 
         // The way a player starts an exported folder: no arguments but the ones a launcher would add.
@@ -258,7 +262,7 @@ TEST_SUITE("runtime/runtime_boot") {
         }
 
         // And the exported runtime starts with the copies next to it, which the loader prefers to installed ones.
-        const std::filesystem::path copiedRuntime = outputDir / runtime_executable().filename();
+        const std::filesystem::path copiedRuntime = outputDir / game_program("runtime_tiny");
         REQUIRE(std::filesystem::is_regular_file(copiedRuntime));
         const core::process_result result = run_runtime({"--headless", "--frames", "5"}, copiedRuntime);
         const std::string output = all_output(result);
@@ -328,7 +332,7 @@ TEST_SUITE("runtime/runtime_boot") {
 
         // A copy of the runtime made by an export of a game without DYNAMIC text has not, and runs all the same.
         export_tiny_project(projectDir, outputDir, true);
-        const std::filesystem::path copiedRuntime = outputDir / runtime_executable().filename();
+        const std::filesystem::path copiedRuntime = outputDir / game_program("runtime_tiny");
         REQUIRE(std::filesystem::is_regular_file(copiedRuntime));
         REQUIRE_FALSE(std::filesystem::exists(outputDir / library));
         const core::process_result copied =
@@ -366,7 +370,7 @@ TEST_SUITE("runtime/runtime_boot") {
         CHECK(contains(shipped, "The FreeType Project"));
 
         const core::process_result result =
-          run_runtime({"--headless", "--frames", "5"}, outputDir / runtime_executable().filename());
+          run_runtime({"--headless", "--frames", "5"}, outputDir / game_program("runtime_tiny"));
         const std::string output = all_output(result);
         INFO(output);
         CHECK(result.exitCode == static_cast<i32>(exit_code::OK));
@@ -385,7 +389,7 @@ TEST_SUITE("runtime/runtime_boot") {
         REQUIRE(std::filesystem::is_regular_file(outputDir / library));
 
         const core::process_result result =
-          run_runtime({"--headless", "--frames", "60"}, outputDir / runtime_executable().filename());
+          run_runtime({"--headless", "--frames", "60"}, outputDir / game_program("ui_hud"));
         const std::string output = all_output(result);
         INFO(output);
         CHECK(result.exitCode == static_cast<i32>(exit_code::OK));

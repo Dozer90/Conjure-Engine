@@ -119,6 +119,10 @@ namespace {
         return CONJURE_PLATFORM_WINDOWS ? "conjure_runtime.exe" : "conjure_runtime";
     }
 
+    [[nodiscard]] std::string game_program(std::string_view name) {
+        return std::string(name) + (CONJURE_PLATFORM_WINDOWS ? ".exe" : "");
+    }
+
     /// <summary>
     /// The stand-in distribution folder "dist" of a temp directory, as a Distribution build lays it out: the
     /// runtime executable and the shared library, both empty.
@@ -881,7 +885,7 @@ TEST_SUITE("engine/export") {
             CAPTURE(file);
             CHECK(std::filesystem::is_regular_file(extended_length_path(outputDir / std::filesystem::path(file))));
         }
-        CHECK(std::filesystem::is_regular_file(extended_length_path(outputDir / runtime_name())));
+        CHECK(std::filesystem::is_regular_file(extended_length_path(outputDir / game_program("deep"))));
         CHECK(count_warnings(ran.value(), CANNOT_START_WARNING) == (CONJURE_PLATFORM_WINDOWS ? usize{1} : usize{0}));
         // No path a person reads carries the prefix of the extended-length form.
         CHECK(count_warnings(ran.value(), "?") == 0);
@@ -911,10 +915,10 @@ TEST_SUITE("engine/export") {
         write_distribution(directory);
         const std::filesystem::path base = long_directory(directory, 160);
         const auto warnings = [&](usize programLength) {
-            const usize folderLength = programLength - runtime_name().size() - 1;
+            const usize folderLength = programLength - game_program("long").size() - 1;
             REQUIRE(base.native().size() + 2 < folderLength);
             const std::filesystem::path outputDir = base / std::string(folderLength - base.native().size() - 1, 'o');
-            REQUIRE((outputDir / runtime_name()).native().size() == programLength);
+            REQUIRE((outputDir / game_program("long")).native().size() == programLength);
             const core::result<export_report> ran = export_with_runtime(loaded, directory, outputDir, false);
             CONJURE_REQUIRE_OK(ran);
             return count_warnings(ran.value(), CANNOT_START_WARNING);
@@ -1561,7 +1565,7 @@ TEST_SUITE("engine/export") {
         CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
 
         // A distribution folder as the Distribution build lays it out, with a module's shader set in a subfolder.
-        const std::string runtimeName = runtime_name();
+        const std::string runtimeName = game_program("shaded");
         write_distribution(directory);
         const std::array<std::string_view, 7> shaderFiles = {
             "index.json",
@@ -1687,14 +1691,14 @@ TEST_SUITE("engine/export") {
 
         // The report names the runtime executable first and the five libraries as one run, in name order.
         const std::vector<std::string> &copied = report.copiedFiles;
-        const auto runtime = std::find(copied.begin(), copied.end(), runtime_name());
+        const auto runtime = std::find(copied.begin(), copied.end(), game_program("runtime_libraries"));
         REQUIRE(runtime != copied.end());
         const auto firstLibrary = std::find(copied.begin(), copied.end(), shipped.front());
         REQUIRE(firstLibrary != copied.end());
         CHECK(runtime < firstLibrary);
         REQUIRE(static_cast<usize>(copied.end() - firstLibrary) >= shipped.size());
         CHECK(std::equal(shipped.begin(), shipped.end(), firstLibrary));
-        CHECK(std::filesystem::is_regular_file(outputDir / runtime_name()));
+        CHECK(std::filesystem::is_regular_file(outputDir / game_program("runtime_libraries")));
         CHECK(std::filesystem::is_regular_file(outputDir / core::dynamic_library::decorate_name("conjure_shared")));
         // With the libraries next to the runtime no platform is told to install the redistributable, and none
         // of them is taken for the debug runtime ("vcruntime140_threads.dll" ends in an 's', not in a 'd').
@@ -1813,7 +1817,7 @@ TEST_SUITE("engine/export") {
         // The report names the notices once, after the runtime executable they belong to.
         const std::vector<std::string> &copied = report.copiedFiles;
         CHECK(std::count(copied.begin(), copied.end(), noticesName) == 1);
-        const auto runtime = std::find(copied.begin(), copied.end(), runtime_name());
+        const auto runtime = std::find(copied.begin(), copied.end(), game_program("notices"));
         const auto shipped = std::find(copied.begin(), copied.end(), noticesName);
         REQUIRE(runtime != copied.end());
         REQUIRE(shipped != copied.end());
@@ -1842,7 +1846,7 @@ TEST_SUITE("engine/export") {
         CONJURE_REQUIRE_OK(ran);
         CHECK(count_warnings(ran.value(), NOTICES_WARNING) == 1);
         CHECK(count_warnings(ran.value(), noticesName) == 1);
-        CHECK(std::filesystem::is_regular_file(outputDir / runtime_name()));
+        CHECK(std::filesystem::is_regular_file(outputDir / game_program("no_notices")));
         CHECK_FALSE(std::filesystem::exists(outputDir / noticesName));
         const std::vector<std::string> &copied = ran.value().copiedFiles;
         CHECK(std::find(copied.begin(), copied.end(), noticesName) == copied.end());
@@ -1866,7 +1870,7 @@ TEST_SUITE("engine/export") {
             CONJURE_REQUIRE_OK(ran);
             CHECK(count_warnings(ran.value(), REDISTRIBUTABLE_WARNING) == expectedWarnings);
             CHECK(count_warnings(ran.value(), "vcruntime140*.dll") == expectedWarnings);
-            CHECK(std::filesystem::is_regular_file(outputDir / runtime_name()));
+            CHECK(std::filesystem::is_regular_file(outputDir / game_program("no_runtime_libraries")));
             CHECK_FALSE(std::filesystem::exists(outputDir / "concrt140.dll"));
         }
 
@@ -1891,6 +1895,7 @@ TEST_SUITE("engine/export") {
             // No engine binary went into the folder, so there is nothing whose notices would be missing.
             CHECK(count_warnings(ran.value(), NOTICES_WARNING) == 0);
             CHECK_FALSE(std::filesystem::exists(outputDir / runtime_name()));
+            CHECK_FALSE(std::filesystem::exists(outputDir / game_program("no_runtime_libraries")));
             CHECK_FALSE(std::filesystem::exists(outputDir / export_pipeline::NOTICES_FILE_NAME));
             app.shutdown();
         }
@@ -3910,6 +3915,153 @@ TEST_SUITE("engine/export") {
     }
 #endif
 
+    TEST_CASE("export_pipeline - Unicode program names survive export, case changes, and a second rename") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_game_name");
+        project game = engine_test::write_project(directory.path() / "project", "First");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        write_distribution(directory);
+        CONJURE_REQUIRE_OK(directory.write_text("dist/" + runtime_name(), "program"));
+        const auto output = directory.path() / "out";
+        const auto distribution = directory.path() / "dist";
+        std::filesystem::path previous = {};
+        for (const std::string_view name : {"Café?Run", "Café*Run", "Café*run", "Last"}) {
+            CAPTURE(name);
+            game.description().name = name;
+            const std::string_view safe = name == "Last" ? "Last" : (name == "Café*run" ? "Café run" : "Café Run");
+            const std::string leaf = game_program(safe);
+            const std::filesystem::path program = std::u8string(leaf.begin(), leaf.end());
+            const auto exported = export_from_distribution(game, output, distribution, true);
+            CONJURE_REQUIRE_OK(exported);
+            const auto &copied = exported.value().copiedFiles;
+            CHECK(std::find(copied.begin(), copied.end(), leaf) != copied.end());
+            CHECK(exported.value().runtimeFile == leaf);
+            CHECK(file_text(output / program) == "program");
+            CHECK_FALSE(std::filesystem::exists(output / runtime_name()));
+            usize found = 0;
+            for (const auto &entry : std::filesystem::directory_iterator(output)) {
+                const auto file = entry.path().filename();
+                if (file == program) {
+                    ++found;
+                } else if (!previous.empty()) {
+                    CHECK(file != previous);
+                }
+            }
+            CHECK(found == 1);
+            previous = program;
+        }
+        CONJURE_REQUIRE_OK(export_content(game, output));
+        CHECK_FALSE(std::filesystem::exists(output / previous));
+    }
+
+    TEST_CASE("export_pipeline - a program name never proves ownership on re-export") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_game_receipt");
+        project game = engine_test::write_project(directory.path() / "project", "A?B");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        write_distribution(directory);
+        CONJURE_REQUIRE_OK(directory.write_text("dist/" + runtime_name(), "program"));
+        const auto output = directory.path() / "out";
+        const auto distribution = directory.path() / "dist";
+        const std::string old = game_program("A B");
+        const std::string next = game_program("Next");
+        CONJURE_REQUIRE_OK(export_from_distribution(game, output, distribution, true));
+        const std::string before = file_text(output / "project.json");
+        game.description().name = "Next";
+        SUBCASE("a different display name with the same leaf cannot overwrite another file") {
+            game.description().name = "A*B";
+            CONJURE_REQUIRE_OK(directory.write_text("out/" + old, "mine"));
+            CHECK_FALSE(export_from_distribution(game, output, distribution, true).has_value());
+            CHECK(file_text(output / old) == "mine");
+        }
+        SUBCASE("even content alone cannot remove a changed program") {
+            CONJURE_REQUIRE_OK(directory.write_text("out/" + old, "changed"));
+            CHECK_FALSE(export_content(game, output).has_value());
+            CHECK(file_text(output / old) == "changed");
+        }
+        SUBCASE("an occupied new name") {
+            CONJURE_REQUIRE_OK(directory.write_text("out/" + next, "mine"));
+            CHECK_FALSE(export_from_distribution(game, output, distribution, true).has_value());
+            CHECK(file_text(output / next) == "mine");
+            CHECK(file_text(output / old) == "program");
+        }
+        SUBCASE("losing the receipt is not permission to leave the old program behind") {
+            REQUIRE(std::filesystem::remove(output / "cooked/program.json"));
+            CHECK_FALSE(export_from_distribution(game, output, distribution, true).has_value());
+            CHECK(file_text(output / old) == "program");
+        }
+        SUBCASE("an orphan receipt protects the folder even when the project file was moved") {
+            std::filesystem::rename(output / "project.json", output / "moved");
+            CHECK_FALSE(export_from_distribution(game, output, distribution, true).has_value());
+            CHECK_FALSE(std::filesystem::exists(output / "project.json"));
+            CHECK(file_text(output / old) == "program");
+            return;
+        }
+        SUBCASE("a receipt cannot redirect removal") {
+            CONJURE_REQUIRE_OK(directory.write_text("out/keep", "program"));
+            auto receipt = core::json::document::parse_file(output / "cooked/program.json");
+            CONJURE_REQUIRE_OK(receipt);
+            receipt.value().set("file", "keep");
+            CONJURE_REQUIRE_OK(receipt.value().write_file(output / "cooked/program.json", true));
+            CHECK_FALSE(export_from_distribution(game, output, distribution, true).has_value());
+            CHECK(file_text(output / "keep") == "program");
+            CHECK(file_text(output / old) == "program");
+        }
+        SUBCASE("a moved program belongs to the person who moved it") {
+            std::filesystem::rename(output / old, output / "moved");
+            CONJURE_REQUIRE_OK(export_from_distribution(game, output, distribution, true));
+            CHECK(file_text(output / "moved") == "program");
+            CHECK(file_text(output / next) == "program");
+            return;
+        }
+        SUBCASE("a missing program may be exported again") {
+            REQUIRE(std::filesystem::remove(output / old));
+            CONJURE_REQUIRE_OK(export_from_distribution(game, output, distribution, true));
+            CHECK(file_text(output / next) == "program");
+            return;
+        }
+        SUBCASE("a link under the earlier name is never followed") {
+            REQUIRE(std::filesystem::remove(output / old));
+            CONJURE_REQUIRE_OK(directory.write_text("linked/keep", "mine"));
+            const auto error = link_folder(directory.file("linked"), output / old);
+            REQUIRE_MESSAGE(error.empty(), error);
+            CHECK_FALSE(export_from_distribution(game, output, distribution, true).has_value());
+            CHECK(file_text(directory.file("linked/keep")) == "mine");
+        }
+        CHECK(file_text(output / "project.json") == before);
+    }
+
+    TEST_CASE("export_pipeline - the fixed player name belongs only to a legacy export") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_legacy_player");
+        project game = engine_test::write_project(directory.path() / "project", "Next");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        write_distribution(directory);
+        const auto output = directory.path() / "out";
+        CONJURE_REQUIRE_OK(directory.write_text("out/project.json", R"({"name":"First","cooked":true})"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/" + runtime_name(), "legacy"));
+        CONJURE_REQUIRE_OK(export_from_distribution(game, output, directory.path() / "dist", true));
+        CHECK_FALSE(std::filesystem::exists(output / runtime_name()));
+        CONJURE_REQUIRE_OK(directory.write_text("out/" + runtime_name(), "mine"));
+        CONJURE_REQUIRE_OK(export_content(game, output));
+        CHECK(file_text(output / runtime_name()) == "mine");
+        CHECK_FALSE(std::filesystem::exists(output / game_program("Next")));
+    }
+
+    TEST_CASE("export_pipeline - a first export refuses a program already in the folder") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_occupied_program");
+        const project game = engine_test::write_project(directory.path() / "project", "A/B");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        write_distribution(directory);
+        const auto output = directory.path() / "out";
+        const std::string leaf = game_program("A B");
+        CONJURE_REQUIRE_OK(directory.write_text("out/" + leaf, "mine"));
+        CHECK_FALSE(export_with_runtime(game, directory, output, false).has_value());
+        CHECK(file_text(output / leaf) == "mine");
+        CHECK_FALSE(std::filesystem::exists(output / "project.json"));
+    }
+
     TEST_CASE("regression - code sweep F461 a second export removes the files of the first and nothing else") {
         // Nothing removed cooked/, managed/, modules/<old> or shaders/ an earlier export left, and the exported runtime
         // loads them. Step 2 now removes everything an export writes in a folder whose project.json says "cooked":
@@ -3928,7 +4080,7 @@ TEST_SUITE("engine/export") {
         CONJURE_REQUIRE_OK(export_with_runtime(loaded, directory, outputDir, false));
         const std::string sharedName = core::dynamic_library::decorate_name("conjure_shared");
         const std::vector<std::string> runtimeFiles = {
-            runtime_name(),
+            game_program("second"),
             sharedName,
             "vcruntime140.dll",
             "nethost.dll",
@@ -4259,6 +4411,7 @@ TEST_SUITE("engine/export") {
         CHECK(file_text(outputDir / "modules" / "old" / "module.json") == "{}");
         CHECK(std::filesystem::is_regular_file(outputDir / "cooked" / "content.cpak"));
         CHECK_FALSE(std::filesystem::exists(outputDir / runtime_name()));
+        CHECK_FALSE(std::filesystem::exists(outputDir / game_program("failed_after_clear")));
         CHECK_FALSE(std::filesystem::exists(outputDir / ".conjure_export"));
         CHECK(holds_cooked_project(outputDir));
 
@@ -6384,7 +6537,7 @@ TEST_SUITE("engine/export") {
         CHECK(walked.value().notes == ran.value().notes);
         const std::vector<std::string> files = stepwise_listing(whole);
         CHECK(std::find(files.begin(), files.end(), "cooked/content.cpak") != files.end());
-        CHECK(std::find(files.begin(), files.end(), runtime_name()) != files.end());
+        CHECK(std::find(files.begin(), files.end(), game_program("same")) != files.end());
         CHECK(stepwise_listing(stepped) == files);
         CHECK(file_text(stepped / "project.json") == file_text(whole / "project.json"));
     }
@@ -6434,6 +6587,50 @@ TEST_SUITE("engine/export") {
         CONJURE_REQUIRE_OK(again);
         CHECK(count_warnings(again.value(), "no project.json of an earlier export") == 0);
         CHECK(std::filesystem::is_regular_file(outputDir / "project.json"));
+    }
+
+    TEST_CASE("export_pipeline - a rename cancelled or overtaken before the move preserves the game") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_name_while_cooking");
+        project game = engine_test::write_project(directory.path() / "project", "Before");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        write_distribution(directory);
+        const auto output = directory.path() / "out";
+        CONJURE_REQUIRE_OK(export_with_runtime(game, directory, output, false));
+        const auto before = file_text(output / "project.json");
+        const auto receipt = file_text(output / "cooked/program.json");
+        game.description().name = "After";
+        application app(project_desc(game, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        export_settings settings = stepwise_settings(output);
+        settings.copyRuntime = true;
+        settings.copyShaders = false;
+        settings.replaceEarlierExport = true;
+        settings.distributionDirectory = directory.path() / "dist";
+        auto begun = pipeline.begin(settings);
+        CONJURE_REQUIRE_OK(begun);
+        export_run &run = *begun.value();
+        while (run.current_step() != "write_project") {
+            run.advance(export_wait::POLL);
+            REQUIRE_FALSE(run.finished());
+        }
+        SUBCASE("cancel") {
+            run.cancel();
+            CONJURE_CHECK_ERROR(run.take_result(), core::error_code::CANCELLED);
+        }
+        SUBCASE("an outside save takes the new name") {
+            CONJURE_REQUIRE_OK(directory.write_text("out/" + game_program("After"), "mine"));
+            run.advance(export_wait::BLOCK);
+            REQUIRE(run.finished());
+            CHECK_FALSE(run.take_result().has_value());
+            CHECK(file_text(output / game_program("After")) == "mine");
+        }
+        begun.value().reset();
+        app.shutdown();
+        CHECK(std::filesystem::is_regular_file(output / game_program("Before")));
+        CHECK(file_text(output / "project.json") == before);
+        CHECK(file_text(output / "cooked/program.json") == receipt);
     }
 
     TEST_CASE("export_pipeline - an exported game is replaced only when the export is told to") {

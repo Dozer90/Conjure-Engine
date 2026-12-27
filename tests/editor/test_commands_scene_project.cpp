@@ -1496,7 +1496,7 @@ TEST_SUITE("editor/commands_scene_project") {
           std::string(copied.root()["runtimePath"].as_string())
         );
         CHECK(runtime.parent_path() == output);
-        CHECK(runtime.stem().generic_string() == "conjure_runtime");
+        CHECK(runtime.stem().generic_string() == "editor_test");
         CHECK(std::filesystem::is_regular_file(runtime));
     }
 
@@ -2567,6 +2567,7 @@ TEST_SUITE("editor/commands_scene_project") {
         CAPTURE(result.to_string());
         CHECK(result.root()["runtimePath"].is_null());
         CHECK_FALSE(std::filesystem::exists(output / engine::export_pipeline::runtime_executable_name()));
+        CHECK_FALSE(std::filesystem::exists(output / (CONJURE_PLATFORM_WINDOWS ? "editor_test.exe" : "editor_test")));
         // The folder as the warning writes paths: '/' separators, UTF-8.
         const std::u8string folder = player.generic_u8string();
         const std::string expected = std::format("no player in '{}'", std::string(folder.begin(), folder.end()));
@@ -2624,7 +2625,7 @@ TEST_SUITE("editor/commands_scene_project") {
         const auto hasRuntime = [](const std::filesystem::path &output) {
             std::error_code error = {};
             for (const std::filesystem::directory_entry &entry : std::filesystem::directory_iterator(output, error)) {
-                if (entry.is_regular_file() && entry.path().stem().generic_string() == "conjure_runtime") {
+                if (entry.is_regular_file() && entry.path().stem().generic_string() == "cli_export") {
                     return true;
                 }
             }

@@ -9,6 +9,7 @@
 
 #include "conjure/core/dynamic_library.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
@@ -832,6 +833,8 @@ TEST_SUITE("editor/editor_process") {
         );
         CHECK_FALSE(std::filesystem::exists(refusedDirectory / "project.json"));
         CHECK_FALSE(std::filesystem::exists(refusedDirectory / runtimeName));
+        const std::string program = CONJURE_PLATFORM_WINDOWS ? "process_test.exe" : "process_test";
+        CHECK_FALSE(std::filesystem::exists(refusedDirectory / program));
 
         // A named distribution directory is taken instead of player/, and the game gets its runtime.
         const std::filesystem::path namedDirectory = directory.path() / "named";
@@ -844,7 +847,7 @@ TEST_SUITE("editor/editor_process") {
         CHECK_FALSE(fromNamed.timedOut);
         CHECK_MESSAGE(fromNamed.exitCode == 0, fromNamed.standardOutput << fromNamed.standardError);
         CHECK(std::filesystem::is_regular_file(namedDirectory / "project.json"));
-        CHECK(std::filesystem::is_regular_file(namedDirectory / runtimeName));
+        CHECK(std::filesystem::is_regular_file(namedDirectory / program));
 
         // copyRuntime false never looks at player/: the game is exported without a runtime.
         const std::filesystem::path bareDirectory = directory.path() / "bare";
@@ -863,5 +866,6 @@ TEST_SUITE("editor/editor_process") {
         CHECK_MESSAGE(withoutRuntime.exitCode == 0, withoutRuntime.standardOutput << withoutRuntime.standardError);
         CHECK(std::filesystem::is_regular_file(bareDirectory / "project.json"));
         CHECK_FALSE(std::filesystem::exists(bareDirectory / runtimeName));
+        CHECK_FALSE(std::filesystem::exists(bareDirectory / program));
     }
 }

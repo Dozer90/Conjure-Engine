@@ -54,6 +54,10 @@ namespace conjure::engine {
                                                             // parent; removed deepest first, and one that is held stays
         std::vector<std::filesystem::path> folders = {};    // created, each after its parent
         std::vector<export_file> files = {};                // renamed out of new/
+        // A case-only program rename uses the old spelling in the journal so an undo restores it exactly.
+        // The forward move alone uses the new spelling. Both names address the same entry on this volume.
+        std::filesystem::path programAlias = {};
+        std::filesystem::path programName = {};
     };
 
     /// <summary>
@@ -94,7 +98,11 @@ namespace conjure::engine {
             /// where one side has a file and the other a folder; IO_FAILURE when a folder cannot be listed or an entry
             /// not looked at.
             /// </summary>
-            [[nodiscard]] core::result<export_move> plan_move(std::span<const std::filesystem::path> earlier) const;
+            [[nodiscard]] core::result<export_move> plan_move(
+              std::span<const std::filesystem::path> earlier,
+              const std::filesystem::path &programAlias = {},
+              const std::filesystem::path &programName = {}
+            ) const;
 
             /// <summary>
             /// Has the storage device take the new files, does 'move' and removes .conjure_export. When any part fails,

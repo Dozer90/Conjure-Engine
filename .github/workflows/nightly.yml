@@ -507,7 +507,7 @@ jobs:
           }
           # The Distribution runtime is a Windows GUI program, which PowerShell starts without waiting for it: the
           # pipe makes it wait, so the exit code and the log are the finished run's.
-          build/export_out/conjure_runtime.exe --project build/export_out --headless --scripting --frames 300 `
+          build/export_out/scripted.exe --project build/export_out --headless --scripting --frames 300 `
             --log-level info --log-file build/export_runtime.log | Write-Output
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Select-String -LiteralPath build/export_runtime.log -SimpleMatch -Quiet `
@@ -516,7 +516,7 @@ jobs:
             Write-Output "::error::the exported runtime did not run the project's ExportProbe script"
             exit 1
           }
-          python tools/check_distribution_symbols.py --binary build/export_out/conjure_runtime.exe
+          python tools/check_distribution_symbols.py --binary build/export_out/scripted.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # The managed assemblies of the export (follow-up FU-PDB): neither the checkout nor the exported project, which
       # lies outside git below RUNNER_TEMP, may appear in Conjure.Managed.dll, Conjure.Bootstrap.dll, the game's
@@ -670,14 +670,14 @@ jobs:
               exit 1
             fi
           done
-          build/export_out/conjure_runtime --project build/export_out --headless --scripting --frames 300 \
+          build/export_out/scripted --project build/export_out --headless --scripting --frames 300 \
             --log-level info --log-file build/export_runtime.log
           if ! grep -Fq 'ExportProbe ran in the exported game' build/export_runtime.log; then
             cat build/export_runtime.log
             echo "::error::the exported runtime did not run the project's ExportProbe script"
             exit 1
           fi
-          python tools/check_distribution_symbols.py --binary build/export_out/conjure_runtime
+          python tools/check_distribution_symbols.py --binary build/export_out/scripted
       - name: Managed path check
         if: ${{ !cancelled() && steps.export.outcome == 'success' }}
         run: |

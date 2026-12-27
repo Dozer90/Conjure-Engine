@@ -467,7 +467,8 @@ namespace {
             CONJURE_TRY(files.create_directories(to_utf8(entry)));
         }
         for (const export_file &file : move.files) {
-            CONJURE_TRY(core::vfs::move_native_entry(folder / NEW_FOLDER / file.path, folder / file.path));
+            const auto &target = file.path == move.programAlias ? move.programName : file.path;
+            CONJURE_TRY(core::vfs::move_native_entry(folder / NEW_FOLDER / file.path, folder / target));
         }
         return end_moving_state(folder, PHASE_MOVED);
     }
@@ -784,7 +785,11 @@ std::filesystem::path export_folder::output() const {
     return mFolder / NEW_FOLDER;
 }
 
-core::result<export_move> export_folder::plan_move(std::span<const std::filesystem::path> earlier) const {
+core::result<export_move> export_folder::plan_move(
+  std::span<const std::filesystem::path> earlier,
+  const std::filesystem::path &programAlias,
+  const std::filesystem::path &programName
+) const {
     export_move move = {};
     // What the earlier entries hold, by its name without the case of ASCII letters.
     std::map<std::string, std::filesystem::path> earlierNames = {};
@@ -834,7 +839,13 @@ core::result<export_move> export_folder::plan_move(std::span<const std::filesyst
           core::vfs::list_native_directory(parent.empty() ? written : written / parent)
         );
         for (const core::vfs::native_entry &entry : entries) {
-            const std::filesystem::path relative = spelled(parent / entry.path.filename());
+            const std::filesystem::path staged = parent / entry.path.filename();
+            const bool renameProgram = !programAlias.empty() && staged == programName;
+            const std::filesystem::path relative = renameProgram ? programAlias : spelled(staged);
+            if (renameProgram) {
+                move.programAlias = programAlias;
+                move.programName = staged;
+            }
             const std::filesystem::path target = mFolder / relative;
             const bool isFolder = entry.kind == core::vfs::native_entry_kind::DIRECTORY;
             export_file file = {.path = relative};

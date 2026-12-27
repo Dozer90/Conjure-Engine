@@ -845,7 +845,8 @@ def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path], scratch_folder:
         exported = work / "exported"
         run([str(editor), *common, "--project", str(game), "--trust-project", "--export", str(exported)],
             timeout=PROCESS_TIMEOUT_SECONDS)
-        runtime = exported / f"conjure_runtime{executable}"
+        program = f"SmokeGame{executable}"
+        runtime = exported / program
         if not runtime.is_file():
             raise PackagingError("the unpacked editor exported the game without the runtime of its player/ folder")
         # A new project enables scripting, so the export copies the prebuilt SDK of managed/ into the game.
@@ -873,7 +874,7 @@ def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path], scratch_folder:
         if problems:
             raise PackagingError("the export of a game with DYNAMIC text lacks the freetype component: "
                                  + "; ".join(problems))
-        run([str(exported_text / f"conjure_runtime{executable}"), "--headless", "--frames", SMOKE_FRAMES],
+        run([str(exported_text / program), "--headless", "--frames", SMOKE_FRAMES],
             cwd=exported_text, timeout=PROCESS_TIMEOUT_SECONDS)
         print("smoke test: only the game with DYNAMIC text got the freetype component and its notices, and it ran",
               flush=True)
@@ -896,7 +897,7 @@ def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path], scratch_folder:
         if refused.returncode == 0 or f"has no {runtime_name}" not in refused.stderr:
             raise PackagingError(f"the export from a player/ folder without {runtime_name} exited with "
                                  f"{refused.returncode} and did not name the missing file: {refused.stderr.strip()}")
-        if (partial / runtime_name).exists() or (partial / "project.json").exists():
+        if (partial / program).exists() or (partial / runtime_name).exists() or (partial / "project.json").exists():
             raise PackagingError(f"the refused export from a player/ folder without {runtime_name} wrote {partial}")
         print(f"smoke test: an export from a player/ folder without {runtime_name} fails and names it", flush=True)
 
@@ -907,9 +908,9 @@ def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path], scratch_folder:
         named = work / "exported_with_named_player"
         run([str(editor), *common, "--project", str(game), "--trust-project", "--export", str(named),
              "--distribution", str(complete_player)], timeout=PROCESS_TIMEOUT_SECONDS)
-        if not (named / runtime_name).is_file():
+        if not (named / program).is_file():
             raise PackagingError(f"the export with a distribution directory past an incomplete player/ has no "
-                                 f"{runtime_name}")
+                                 f"{program}")
         bare = work / "exported_without_copy"
         requests = work / "export_without_runtime.json"
         requests.write_text(json.dumps([
@@ -919,9 +920,9 @@ def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path], scratch_folder:
         run([str(editor), *common, "--project", str(game), "--trust-project", "--exec", str(requests), "--out",
              str(answers)], timeout=PROCESS_TIMEOUT_SECONDS)
         response_result(answers.read_text(encoding="utf-8"), 1)
-        if not (bare / "project.json").is_file() or (bare / runtime_name).exists():
+        if not (bare / "project.json").is_file() or (bare / runtime_name).exists() or (bare / program).exists():
             raise PackagingError("the export with copyRuntime false past an incomplete player/ did not export the "
-                                 f"game without {runtime_name}")
+                                 f"game without {program}")
         print("smoke test: a named distribution directory and copyRuntime false export past an incomplete player/",
               flush=True)
 

@@ -289,6 +289,7 @@ namespace conjure::engine {
         std::vector<std::string> steps = {};
         std::vector<std::string> skippedSteps = {};
         std::vector<std::string> copiedFiles = {};              // paths relative to the output directory
+        std::string runtimeFile = {};                           // UTF-8 leaf, empty if no runtime was copied
         std::vector<std::string> warnings = {};
         // Why an optional piece ships: a default font family a text node uses, an engine font, a runtime component a
         // cooked asset needs. Each is logged at INFO as it is added.
