@@ -508,7 +508,7 @@ Game panel, have the next frame's events.
 
 ## The kit context and the stock style
 
-`conjure/editor/kit/kit_context.h`. A `kit_context` owns the tokens, the typography of the ten type roles, the icon
+`conjure/editor/kit/kit_context.h`. A `kit_context` owns the tokens, the typography of the twelve type roles, the icon
 registry, the edit session text fields share, and the frame record. `begin_frame()` and `end_frame()` bracket a kit
 frame. `current()`, `set_current()`, and `current_kit_scope` choose the context the free functions use.
 

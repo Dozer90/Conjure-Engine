@@ -116,7 +116,7 @@ namespace editor_test {
     /// <summary>
     /// Writes the narrow "Inter" (in its three weights) and the wide "Fira Code" test fonts into 'folder' and bakes
     /// them into the current ImGui context's atlas through the kit's typography (outside a frame): the editor's UI and
-    /// monospace fonts at 13 px first, so the monospace font has the MONO_FONT_TAG, then the ten type roles.
+    /// monospace fonts at 13 px first, so the monospace font has the MONO_FONT_TAG, then the type roles.
     /// </summary>
     void load_test_fonts(const std::filesystem::path &folder);
 
@@ -148,7 +148,7 @@ namespace editor_test {
 
             /// <summary>
             /// Writes the test fonts into 'folder' (load_test_fonts' narrow "Inter" and wide "Fira Code"), bakes the
-            /// kit's ten type roles from them into the current ImGui context's atlas and measures with them from now
+            /// kit's type roles from them into the current ImGui context's atlas and measures with them from now
             /// on. Outside a frame.
             /// </summary>
             void load_fonts(const std::filesystem::path &folder);

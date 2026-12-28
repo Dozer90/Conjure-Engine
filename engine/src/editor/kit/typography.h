@@ -81,8 +81,12 @@
 //    kit's text never parts from the sizes measured around it) and draws coarser;
 // 4. if nothing fits even then, ImGui's built-in font serves every role (report().fellBack), as when the atlas does not
 //    build.
-// Kit scale 6 needs 2048 x 4096 at density 1 with every alternate and 4096 x 32768 at density 4 (4096 x 16384
-// without them), so a 16384 GPU only ever takes step 1, and steps 3 and 4 need a GPU below the 4096 Vulkan guarantees.
+// Kit scale 6, the largest, needs 2048 x 4096 at density 1 and 4096 x 32768 at density 4, with the alternates and
+// without (3070 and 2313 rows; 23002 and 17034). So a 16384 GPU takes step 1 at most, except on a display of density 4
+// at a kit scale above 5.8, where it lands on density 3; one that takes 4096, the least Vulkan guarantees, lands on
+// density 1 at kit scale 6, and steps 3 and 4 need a smaller one. PAGE_TITLE and GROUP_CAPTION, the titles and group
+// names of the settings windows (#492), are a fifth of those rows: the ten roles before them fitted 4096 x 16384 at
+// density 4 and kit scale 6 without the alternates (13297 rows).
 // The built atlas is checked as well (a builder other than ImGui's stb_truetype one is not foreseen), and a texture
 // past the limit takes the next step from there.
 //
@@ -234,7 +238,7 @@ namespace conjure::editor::kit {
 
         public:
             /// <summary>
-            /// Bakes the ten roles for a theme's families and size at a UI scale from the font folders into the
+            /// Bakes the roles for a theme's families and size at a UI scale from the font folders into the
             /// current ImGui context's atlas. Runs outside an ImGui frame (the atlas is locked inside one); outside its
             /// preconditions it does nothing (try_rebuild() says why). 'rasterizerDensity' is the display's framebuffer
             /// scale (ImGui's coordinates are window coordinates): glyphs are rasterised that much finer.

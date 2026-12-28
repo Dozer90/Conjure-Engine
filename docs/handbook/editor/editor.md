@@ -432,7 +432,7 @@ headless. How the UI applies a theme is described in [Themes in the UI](user-int
 ### The widget kit
 
 Every editor surface and every module panel draws with `conjure_editor_kit`, which wraps Dear ImGui for the rest of
-the editor: tokens resolved from the theme, ten type roles baked into ImGui's font atlas with Fira Code's ligatures,
+the editor: tokens resolved from the theme, twelve type roles baked into ImGui's font atlas with Fira Code's ligatures,
 vector icons, the painter, `widget_scope`, and the controls, fields, containers, popups and data views. It depends on
 `editor_core` for the theme and never on `editor_context`. `editor_layer` owns its `kit_context` and makes it current
 while the workspace draws. ImGui is built with `IMGUI_ENABLE_TEST_ENGINE`, so the kit's four test-engine hooks live in

@@ -33,7 +33,7 @@
 #include <string_view>
 #include <vector>
 
-// typography.h (private): the ten type roles baked from the bundled fonts and from hand-built ones, their weights,
+// typography.h (private): the twelve type roles baked from the bundled fonts and from hand-built ones, their weights,
 // sizes, scale and rebakes, the GPU's texture limit (the code ligatures, the raster density and the raster scale giving
 // way in turn, the built-in font last), the code ligatures of the mono roles (shaping, the cache, the advance check,
 // the user setting, the ellipsis) and the log text (docs/design/04b_editor_widget_kit.md 3.16.2, 3.16.10).
@@ -46,6 +46,10 @@ using conjure::editor::ui::imgui_frame_scope;
 namespace {
     constexpr std::array<type_role, 3> MONO_ROLES = {type_role::MONO, type_role::MONO_SMALL, type_role::LOG};
     constexpr ImU32 INK = IM_COL32(10, 200, 30, 255);
+
+    // At 300 %, the font size whose roles just fit a texture that those of MAX_FONT_SIZE do not since PAGE_TITLE and
+    // GROUP_CAPTION (#492) are baked too: the texture limit's steps show one by one, as they did there with ten roles.
+    constexpr f32 STEPWISE_FONT_SIZE = 23.0f;
 
     [[nodiscard]] theme midnight() {
         const theme *builtIn = find_builtin_theme("Midnight");
@@ -170,6 +174,13 @@ namespace {
             unplaced += rectangle.IsPacked() ? 0u : 1u;
         }
         return unplaced;
+    }
+
+    /// <summary>
+    /// The rows of the font texture the last build filled, before ImGui rounds them up to a power of two.
+    /// </summary>
+    [[nodiscard]] i32 used_rows() {
+        return kit::text::predict_packing(*ImGui::GetIO().Fonts, {}).height;
     }
 
     /// <summary>
@@ -862,9 +873,51 @@ TEST_SUITE("editor/kit/typography") {
     /*-------------------------------------------------------------------*/
     // The GPU's texture limit
 
-    TEST_CASE("typography - at kit scale 6 and density 4 the alternates past a 16384 texture give way, one warning") {
-        // Every alternate at density 4 needs 4096 x 32768, which D3D12 and many Vulkan GPUs refuse (the editor would
-        // then show no text). MONO's are reserved first and fit; MONO_SMALL's and LOG's beside them do not.
+    TEST_CASE("typography - the twelve roles fill no more rows of the font texture than were measured") {
+        // Measured on 2026-12-29 with the bundled fonts and every alternate, PAGE_TITLE and GROUP_CAPTION included,
+        // the titles and group names of the approved settings windows (#492); the ten roles before them are beside it.
+        // The texture's height is a power of two and would hide a growth for long. So the rows may grow by 3.9 %, what
+        // the ten roles had left where they were tightest: 3943 of 4096 rows at density 2 with MONO's alternates. The
+        // smallest role takes more than that. A change that needs more rows says here what they are for.
+        constexpr f32 GROWTH = 4096.0f / 3943.0f;
+        struct setting {
+            f32 fontSize = 0.0f;
+            f32 uiScale = 0.0f;
+            f32 density = 0.0f;
+            math::uvec2 texture = {};
+            i32 rows = 0;
+        };
+        const std::filesystem::path folder = editor_test::bundled_font_folder();
+        const std::array<std::filesystem::path, 1> folders = {folder};
+        testing::log_capture log = {};
+        imgui_frame_scope scope{};
+        for (const setting &entry : {
+          setting{13.0f, 1.0f, 1.0f, math::uvec2(512, 1024), 830},                          // ten roles: 684
+          setting{13.0f, 1.5f, 1.0f, math::uvec2(1024, 1024), 757},                         // 617
+          setting{13.0f, 2.0f, 1.0f, math::uvec2(1024, 2048), 1148},                        // 989, in 1024 x 1024
+          setting{13.0f, 3.0f, 1.0f, math::uvec2(1024, 2048), 1641},                        // 1391
+          setting{MAX_FONT_SIZE, 3.0f, 1.0f, math::uvec2(2048, 4096), 3070},                // 2599
+          setting{MAX_FONT_SIZE, 3.0f, 2.0f, math::uvec2(4096, 8192), 5771},                // 4832
+          setting{MAX_FONT_SIZE, 3.0f, MAX_RASTERIZER_DENSITY, math::uvec2(4096, 32768), 23002},    // 19301
+        }) {
+            CAPTURE(entry.fontSize);
+            CAPTURE(entry.uiScale);
+            CAPTURE(entry.density);
+            typography type = {};
+            theme value = midnight();
+            value.fonts.size = entry.fontSize;
+            CONJURE_REQUIRE_OK(type.try_rebuild(value, entry.uiScale, folders, entry.density, 32768));
+            CHECK(type.report().rasterizerDensity == entry.density);
+            CHECK(type.shapes(type_role::LOG));
+            CHECK(type.report().textureSize == entry.texture);
+            CHECK(static_cast<f32>(used_rows()) <= static_cast<f32>(entry.rows) * GROWTH);
+        }
+        CHECK(log.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("typography - at density 4 the largest type passes a 16384 texture and lands on density 3") {
+        // Kit scale 6: without any alternate the roles fill 17034 rows, 650 more than the GPU takes, so the density
+        // gives way after the alternates. At 3 they fill 9613; the alternates are not tried again.
         const std::filesystem::path folder = editor_test::bundled_font_folder();
         const std::array<std::filesystem::path, 1> folders = {folder};
         testing::log_capture log = {};
@@ -872,6 +925,39 @@ TEST_SUITE("editor/kit/typography") {
         typography type = {};
         theme value = midnight();
         value.fonts.size = MAX_FONT_SIZE;
+        CONJURE_REQUIRE_OK(type.try_rebuild(value, 3.0f, folders, MAX_RASTERIZER_DENSITY));
+        const typography_report &report = type.report();
+        CHECK(report.scale == MAX_KIT_SCALE);
+        CHECK(report.maxTextureSize == DEFAULT_MAX_TEXTURE_SIZE);
+        CHECK(report.requestedDensity == MAX_RASTERIZER_DENSITY);
+        CHECK(report.rasterizerDensity == 3.0f);
+        CHECK_FALSE(report.fellBack);
+        CHECK(report.textureSize == math::uvec2(4096, 16384));
+        for (const type_role role : MONO_ROLES) {
+            CAPTURE(to_string(role));
+            CHECK_FALSE(type.shapes(role));
+        }
+        CHECK(lost_glyphs(*ImGui::GetIO().Fonts) == 0);
+        CHECK(log.count(core::log_level::WARN) == 2);
+        CHECK(log.contains(core::log_level::WARN, "no code ligatures in the mono, mono_small and log text"));
+        CHECK(log.contains(
+          core::log_level::WARN,
+          "the type roles need a font texture of 4096 x 32768 at rasterizer density 4, past the GPU's limit of 16384 a "
+          "side; they are rasterised at density 3 instead"
+        ));
+    }
+
+    TEST_CASE("typography - at kit scale 5.3 and density 4 the alternates past a 16384 texture give way, one warning") {
+        // Every alternate at density 4 needs 4096 x 32768 (17955 rows), which D3D12 and many Vulkan GPUs refuse (the
+        // editor would then show no text). MONO's are reserved first and fit (15003 rows); MONO_SMALL's and LOG's
+        // beside them do not.
+        const std::filesystem::path folder = editor_test::bundled_font_folder();
+        const std::array<std::filesystem::path, 1> folders = {folder};
+        testing::log_capture log = {};
+        imgui_frame_scope scope{};
+        typography type = {};
+        theme value = midnight();
+        value.fonts.size = STEPWISE_FONT_SIZE;
         CONJURE_REQUIRE_OK(type.try_rebuild(value, 3.0f, folders, MAX_RASTERIZER_DENSITY));
         const typography_report &report = type.report();
         CHECK(report.maxTextureSize == DEFAULT_MAX_TEXTURE_SIZE);
@@ -911,15 +997,16 @@ TEST_SUITE("editor/kit/typography") {
     }
 
     TEST_CASE("typography - a 4096 texture lowers the rasterizer density a whole step at a time until the atlas fits") {
-        // Kit scale 6 on a GPU that takes 4096 (the least Vulkan allows): without the alternates the roles need 4096 x
-        // 16384 at density 4 and 4096 x 8192 at 3; at 2 they fit 4096 x 4096. The text keeps its layout.
+        // Kit scale 5.3 on a GPU that takes 4096 (the least Vulkan allows): without the alternates the roles need
+        // 4096 x 16384 at density 4 (13350 rows) and 4096 x 8192 at 3 (7571); at 2 they fit 4096 x 4096 (3378). The
+        // text keeps its layout.
         const std::filesystem::path folder = editor_test::bundled_font_folder();
         const std::array<std::filesystem::path, 1> folders = {folder};
         testing::log_capture log = {};
         imgui_frame_scope scope{};
         typography type = {};
         theme value = midnight();
-        value.fonts.size = MAX_FONT_SIZE;
+        value.fonts.size = STEPWISE_FONT_SIZE;
         constexpr u32 LIMIT = 4096;
         // Density 1 fits with every alternate (2048 x 4096), and is the layout every density keeps.
         CONJURE_REQUIRE_OK(type.try_rebuild(value, 3.0f, folders, 1.0f, LIMIT));
@@ -986,12 +1073,21 @@ TEST_SUITE("editor/kit/typography") {
           "a font texture of 4096 x 8192 at rasterizer density 3, past the GPU's limit of 4096 a side; they are "
           "rasterised at density 2 instead"
         ));
+
+        // The largest type, kit scale 6, does not fit at 2 either (4361 rows): it lands on 1.
+        theme largest = midnight();
+        largest.fonts.size = MAX_FONT_SIZE;
+        CONJURE_REQUIRE_OK(type.try_rebuild(largest, 3.0f, folders, 2.0f, LIMIT));
+        CHECK(type.report().scale == MAX_KIT_SCALE);
+        CHECK(type.report().rasterizerDensity == 1.0f);
+        CHECK(type.report().textureSize == math::uvec2(2048, 4096));
     }
 
     TEST_CASE("typography - a texture too small even at density 1 rasterises the type below its size, same layout") {
         // The steps below density 1 halve the raster: the default theme on a 512 texture needs 512 x 1024 at density
-        // 1 and fits at 1/2; kit scale 6 on a 1024 texture needs 2048 x 2048 at 1, more than 1024 at 1/2, and fits at
-        // 1/4. ImGui rasterises the glyphs smaller and draws them at their size: the text keeps its size and place.
+        // 1 and fits at 1/2; kit scale 6 on a 1024 texture needs 2048 x 4096 at 1 (2313 rows), more than 1024 at 1/2
+        // (1434), and fits at 1/4 (824). ImGui rasterises the glyphs smaller and draws them at their size: the text
+        // keeps its size and place.
         const std::filesystem::path folder = editor_test::bundled_font_folder();
         const std::array<std::filesystem::path, 1> folders = {folder};
         imgui_frame_scope scope{};
@@ -1004,7 +1100,7 @@ TEST_SUITE("editor/kit/typography") {
         };
         for (const setting &entry : {
           setting{13.0f, 1.0f, 512, 0.5f, "512 x 1024"},
-          setting{MAX_FONT_SIZE, 3.0f, 1024, MIN_RASTERIZER_DENSITY, "2048 x 2048"},
+          setting{MAX_FONT_SIZE, 3.0f, 1024, MIN_RASTERIZER_DENSITY, "2048 x 4096"},
         }) {
             CAPTURE(entry.limit);
             testing::log_capture log = {};
@@ -1101,7 +1197,7 @@ TEST_SUITE("editor/kit/typography") {
 
     TEST_CASE("typography - an atlas another builder builds is checked once built, and gives way from there") {
         // predict_packing does not know another builder, so nothing is foreseen: each attempt is built, and a texture
-        // past the limit (2048 x 2048 at density 1, more than 1024 at 1/2) takes the next step, as when foreseen.
+        // past the limit (2048 x 4096 at density 1, more than 1024 at 1/2) takes the next step, as when foreseen.
         const std::filesystem::path folder = editor_test::bundled_font_folder();
         const std::array<std::filesystem::path, 1> folders = {folder};
         testing::log_capture log = {};
@@ -1125,7 +1221,7 @@ TEST_SUITE("editor/kit/typography") {
         // is said.
         CHECK_FALSE(type.shapes(type_role::LOG));
         CHECK(log.count(core::log_level::WARN) == 1);
-        CHECK(log.contains(core::log_level::WARN, "a font texture of 2048 x 2048 even at rasterizer density 1"));
+        CHECK(log.contains(core::log_level::WARN, "a font texture of 2048 x 4096 even at rasterizer density 1"));
     }
 
     TEST_CASE("typography - the advance check turns the ligatures off with one warning") {
@@ -1204,8 +1300,8 @@ TEST_SUITE("editor/kit/typography") {
         write_inter(fonts);
         // 6400 alternates, each a box 400 x 600 units, in a texture 256 wide (TexDesiredWidth, which the rebuild
         // keeps) on a GPU that takes one as tall as ImGui packs into, so ImGui's own height decides: at kit scale 4.5
-        // MONO's fit and no other role's beside them; at 6 MONO's do not, MONO_SMALL's (11 px) do, and LOG's not
-        // beside them. The refused roles change; the font, and its one warning, do not.
+        // MONO's fit and no other role's beside them; at 5.75 MONO's do not, MONO_SMALL's (11 px) do, in 32313 of the
+        // 32768 rows, and LOG's not beside them. The refused roles change; the font, and its one warning, do not.
         testing::ligature_font_options options = {};
         options.gsub = testing::build_chained_generations_gsub(800);
         options.extraGlyphs = 6400;
@@ -1226,7 +1322,7 @@ TEST_SUITE("editor/kit/typography") {
         CHECK(log.contains(core::log_level::WARN, "no code ligatures in the mono_small and log text"));
         CHECK(log.contains(core::log_level::WARN, "6400 alternate glyphs would not fit the font texture"));
 
-        CONJURE_REQUIRE_OK(type.try_rebuild(midnight(), 6.0f, folders, 1.0f, TALLEST));
+        CONJURE_REQUIRE_OK(type.try_rebuild(midnight(), 5.75f, folders, 1.0f, TALLEST));
         CHECK_FALSE(type.shapes(type_role::MONO));
         CHECK(type.shapes(type_role::MONO_SMALL));
         CHECK_FALSE(type.shapes(type_role::LOG));

@@ -16,7 +16,7 @@ kind: component
 
 <!-- doc-content:purpose:start -->
 The widget kit is the library every editor surface and every module panel draws with: the tokens a theme resolves
-to, the ten type roles and their code ligatures, the vector icons, the painter, `widget_scope`, the pure layout core,
+to, the twelve type roles and their code ligatures, the vector icons, the painter, `widget_scope`, the pure layout core,
 the frame record, the stock style that keeps ImGui's own look out, and the controls, fields, containers, popups,
 data views and colour editors built on them. Its headers live in `engine/include/conjure/editor/kit/`, its sources
 in `engine/src/editor/kit/`, and modules include the umbrella header `conjure/editor/kit/kit.h`.
@@ -310,7 +310,7 @@ and warns once per name.
 
 ### Typography
 
-The typography bakes the ten type roles into ImGui's font atlas, measures and draws text in them, and replays Fira
+The typography bakes the twelve type roles into ImGui's font atlas, measures and draws text in them, and replays Fira
 Code's contextual alternates for the code roles. Its files are private to the kit; the public face is `type_role`,
 `type_spec` and `spec_of()` in `conjure/editor/kit/tokens.h`, and the font scheduling of
 `conjure/editor/ui/theme_applier.h`.
@@ -331,7 +331,7 @@ Code's contextual alternates for the code roles. Its files are private to the ki
 | `text/ligature_atlas.{h,cpp}` | the alternates as custom glyphs of the atlas, and `predict_packing` |
 | `text/shaped_run_cache.{h,cpp}` | the least-recently-used cache of shaped runs |
 
-**The ten roles.** Each `type_role` has a face, a weight, a size, and a line height at 100 % with `fonts.size` 13
+**The twelve roles.** Each `type_role` has a face, a weight, a size, and a line height at 100 % with `fonts.size` 13
 (`spec_of`); a role without a line height of its own takes its font's:
 
 | Role | Face and weight | Size | Line height | Used for |
@@ -346,6 +346,8 @@ Code's contextual alternates for the code roles. Its files are private to the ki
 | `MONO` | code 400 | 12 px | the font's | values, paths |
 | `MONO_SMALL` | code 400 | 11 px | 16 px | the guid, stats and cursor chips, Persist paths |
 | `LOG` | code 400 | 11.5 px | 19 px | console lines |
+| `PAGE_TITLE` | UI 600 | 15 px | 20 px | the title of a settings window's page |
+| `GROUP_CAPTION` | UI 600 | 11 px | 16 px | the caption over a group of pages |
 
 **Baking.** `try_rebuild(theme, uiScale, fontFolders, rasterizerDensity, maxTextureSize)` needs a current ImGui
 context and no open frame or locked atlas (`INVALID_STATE` otherwise; `rebuild` is the same without the result). It
@@ -765,7 +767,7 @@ says what each part of the kit is held to.
   `bundled_font_support` reads the bundled fonts next to the test executable. `test_typography.cpp` checks every
   role's face, weight, size, and line height, shaped runs against plain ones, and each step the texture limit takes;
   `test_ligature_atlas.cpp` checks `predict_packing` against ImGui's own build. `test_added_glyphs.cpp` draws every
-  everyday Latin character in all ten roles, compares added glyphs with baked ones texel by texel, and fills a texture
+  everyday Latin character in every role, compares added glyphs with baked ones texel by texel, and fills a texture
   to its limit; `test_accents.cpp` checks how letters and accents compose.
 - **Conformance.** The cases tagged `[kit_conformance]` sweep every widget family, panel, menu, dialog, and the dock
   chrome for canary ink and stock items in all 15 built-in themes at 100 and 150 %, and include the stock colour

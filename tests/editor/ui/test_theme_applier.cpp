@@ -518,8 +518,9 @@ TEST_SUITE("editor/ui/theme_applier") {
 
     TEST_CASE("theme_applier - a GPU at Vulkan's 4096 minimum gets a font atlas that fits it") {
         // The null device stands in for that GPU (device_desc::nullMaxTextureDimension2d): its limit, not the RHI's
-        // 16384 default, must reach the typography. Kit scale 6 at density 2 from the bundled fonts needs a texture
-        // taller than 4096 with every code ligature, so the limit shows in the atlas as well as in the report.
+        // 16384 default, must reach the typography. Kit scale 5.3 at density 2 from the bundled fonts needs a texture
+        // taller than 4096 with every code ligature (4543 rows), so the limit shows in the atlas as well as in the
+        // report. The largest type, kit scale 6, needs it without them too (test_typography.cpp).
         const std::filesystem::path bundled = editor_test::bundled_font_folder();
         rhi::device_desc desc = {};
         desc.backend = rhi::graphics_backend::NULL_DEVICE;
@@ -543,14 +544,14 @@ TEST_SUITE("editor/ui/theme_applier") {
         REQUIRE(editor_rasterizer_density(editor.context()) == doctest::Approx(2.0f));
         applier.set_font_folders({bundled});
         theme large = builtin("Midnight");
-        large.fonts.size = MAX_FONT_SIZE;
+        large.fonts.size = 23.0f;
         applier.set_preview(large);
         editor.context().user_settings().uiScale = 300;
         {
             imgui_frame_scope scope{};
             CHECK(applier.load_fonts(editor.context()));
             const kit::typography &type = applier.typography();
-            CHECK(type.scale() == kit::MAX_KIT_SCALE);
+            CHECK(type.scale() == kit::kit_scale(large.fonts.size, 3.0f));
             CHECK(type.report().maxTextureSize == 4096);
             CHECK(type.report().rasterizerDensity == doctest::Approx(2.0f));
             CHECK_FALSE(type.report().fellBack);
@@ -655,14 +656,15 @@ TEST_SUITE("editor/ui/theme_applier") {
     }
 
     TEST_CASE("theme_applier - the fonts fit the texture limit, and a new limit or cap loads them again") {
-        // Kit scale 6 from the bundled fonts: 2048 x 4096 with every code ligature, 2048 x 2048 without them. The
+        // Kit scale 5.3 from the bundled fonts: 2048 x 4096 with every code ligature (2394 rows), 2048 x 2048 without
+        // them (1808), which the largest type, kit scale 6, passes with its twelve roles (test_typography.cpp). The
         // bundled folder is found through an editor of its own, before this one exists (one window per process).
         const std::filesystem::path bundled = editor_test::bundled_font_folder();
         editor_test::headless_editor editor = {};
         theme_applier applier = {};
         applier.set_font_folders({bundled});
         theme large = builtin("Midnight");
-        large.fonts.size = MAX_FONT_SIZE;
+        large.fonts.size = 23.0f;
         applier.set_preview(large);
         editor.context().user_settings().uiScale = 300;
         imgui_frame_scope scope{};
@@ -672,7 +674,7 @@ TEST_SUITE("editor/ui/theme_applier") {
         CHECK(applier.font_texture_limit(editor.context()) == deviceLimit);
         CHECK(applier.load_fonts(editor.context()));
         kit::typography &type = applier.typography();
-        CHECK(type.scale() == kit::MAX_KIT_SCALE);
+        CHECK(type.scale() == kit::kit_scale(large.fonts.size, 3.0f));
         CHECK(type.report().maxTextureSize == deviceLimit);
         CHECK(type.report().textureSize == math::uvec2(2048, 4096));
         CHECK(type.shapes(kit::type_role::LOG));

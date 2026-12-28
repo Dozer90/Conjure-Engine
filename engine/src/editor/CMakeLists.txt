@@ -486,7 +486,7 @@ set(CONJURE_EDITOR_KIT_SOURCES
     kit/wordmark.h
 )
 
-# The typography of the ten type roles and the code ligatures (3.16.2); typography.h is its contract with the core.
+# The typography of the type roles and the code ligatures (3.16.2); typography.h is its contract with the core.
 # The OpenType reader and the font check they use are conjure_text's (docs/design/19_ui_system.md 3.1).
 set(CONJURE_EDITOR_KIT_TEXT_SOURCES
     kit/text/accents.cpp
