@@ -681,7 +681,7 @@ TEST_SUITE("editor/asset_resolution") {
         });
         SUBCASE("nothing uses it") {}
         SUBCASE("an entity uses it") {
-            test.show(test.sprite, id);
+            test.show(editor.create_entity("Linked"), id);
             request.set("resolutions", core::json::array({
               core::json::object({{"asset", id}, {"action", "clear"}})
             }));
