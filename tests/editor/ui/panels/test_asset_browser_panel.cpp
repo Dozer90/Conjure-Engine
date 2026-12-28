@@ -7038,9 +7038,10 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             test.press("clear_file");
             REQUIRE(std::filesystem::remove(test_scene_file(editor), failure));
             test.press("confirm");
-            // The answer was for a file that was there: the question stays and says that something changed.
-            CHECK(asked() == "Delete File");
-            CHECK(says("The files or references changed. Check again."));
+            // The answer was for a file that was there. Now the scene is the only copy, and the question says so.
+            CHECK(asked() == "Remove Open Scene");
+            CHECK(panel.has_pending_delete());
+            CHECK(shows_only_copy());
             CHECK(editor.context().has_scene());
             // The scene can still be saved.
             test.press("cancel");

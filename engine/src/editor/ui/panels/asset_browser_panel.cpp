@@ -2921,6 +2921,13 @@ namespace conjure::editor::ui {
         if (!result.has_value()) {
             // Not when the window asks about the missing undo: that question sends the same request again.
             if (resolve && !context.unrecorded_prompt().has_value()) {
+                const std::string asset(choices.request.root()["asset"].as_string());
+                if (question->closesScene &&
+                    file_presence(context, asset) != editor::support::source_presence::THERE) {
+                    // The open scene is the only copy now, which this question does not say. Another one does.
+                    request_delete(context, asset, question->file);
+                    return;
+                }
                 choices.refuse(context, result.get_error().message());
                 mPendingFolder = std::move(question);
             }
