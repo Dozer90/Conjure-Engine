@@ -141,6 +141,21 @@ namespace conjure::physics {
             [[nodiscard]] bool is_attached() const noexcept;
 
             /// <summary>
+            /// Builds an independent, read-only query world from the attached scene's current components and
+            /// available shapes. Does not step, register observers, or write interpolation data. Call on the
+            /// owner thread between steps. Discard the snapshot after edits or asset changes, before jobs stop.
+            /// </summary>
+            [[nodiscard]] core::result<std::unique_ptr<const physics_world>> query_snapshot() const;
+
+            /// <summary>
+            /// Builds the same read-only snapshot using the supplied layers for both body creation and queries.
+            /// The simulation keeps its own layers and pending commands. Rejects an invalid table.
+            /// </summary>
+            [[nodiscard]] core::result<std::unique_ptr<const physics_world>> query_snapshot(
+              const physics_layer_table &queryLayers
+            ) const;
+
+            /// <summary>
             /// Between sessions on the owner thread, rebuild an attached world's filters and bodies before
             /// gameplay starts. Drops queued commands and old contacts. An unchanged table does nothing.
             /// </summary>

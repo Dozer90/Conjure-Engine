@@ -285,6 +285,35 @@ the others off. `gizmos` covers the transform gizmo and the game camera's frame,
 cursor chip. The Scene panel alone draws these overlays: no Game view, screenshot, or exported game shows them. The
 flags are kept in memory only, never on disk. Headless without `--offscreen` the command is `NOT_AVAILABLE`.
 
+### Check Colliders Before Play
+
+With a scene open and physics enabled, add a box collider at the origin. After `session.hello`,
+send one request per line. These reads work in Edit, even before the first simulation step.
+
+```text
+{"id":1,"cmd":"physics.raycast","args":{"origin":[0,0,5],"direction":[0,0,-1],"all":true}}
+{"id":2,"cmd":"physics.overlap_sphere","args":{"center":[0,0,0],"radius":1}}
+{"id":3,"cmd":"view.pick","args":{"mode":"physics","origin":[0,0,5],"direction":[0,0,-1]}}
+```
+
+On a table with a rigid body and a collider on a child leg, the ray names the table in `guid` and
+the leg in `part.guid`. The physics pick names the leg in `guid`. The sphere lists each overlapping
+owner once in `entities`, with its contributing `part`. Rays and overlaps include static bodies and
+skip triggers by default. Use `includeStatic`, `includeTriggers`, `layers`, and `ignore` to filter
+them. Physics picking uses the defaults. With physics unavailable these reads return `NOT_AVAILABLE`.
+
+- A ray normally returns the closest hit. With `all` it also returns up to 64 hits in `hits`,
+  nearest first. A miss has `"hit": false`.
+- The sphere accepts `maxResults` from 1 to 4,096 (default 256). `truncated` means the buffer
+  filled. There may be exactly that many matches.
+
+In Edit the first of these reads builds a
+[snapshot](../../../engine/physics/guides/physics-world-and-queries.md#query-snapshots)
+of current colliders. Move the box, undo the move, or redo it, and the next read builds a fresh
+world. Unchanged reads share it. A collision mesh that finishes loading also invalidates the snapshot.
+In Play and Pause the same requests see bodies already in the simulation. A query never steps it
+to finish creating a pending body.
+
 ### Themes, preferences and the layout
 
 These commands change per-user UI state, like the selection: nothing is recorded for undo and the revision

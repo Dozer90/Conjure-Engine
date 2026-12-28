@@ -179,11 +179,13 @@ namespace conjure::editor::support {
             scene::scene &scene = context.scene();
             pick_context pickContext = {};
             pickContext.scene = &scene;
-            pickContext.physics = context.physics();
             pickContext.jobs = context.engine_context().jobs;
             pickContext.maxDistance = maxDistance;
-            if (mode == pick_mode::PHYSICS && pickContext.physics == nullptr) {
-                return not_available("mode \"physics\" needs the physics world");
+            if (mode == pick_mode::PHYSICS) {
+                CONJURE_TRY_ASSIGN(pickContext.physics, context.query_physics());
+                if (pickContext.physics == nullptr) {
+                    return not_available("mode \"physics\" needs the physics world");
+                }
             }
             const std::vector<pick_candidate> candidates = gather_pick_candidates(scene);
             const pick_result picked = pick(ray, candidates, mode, pickContext);

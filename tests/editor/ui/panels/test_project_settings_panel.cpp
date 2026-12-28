@@ -19,7 +19,9 @@
 #include "conjure/assets/asset_pack.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/math.h"
+#include "conjure/core/string_id.h"
 #include "conjure/core/vfs/native_file_system.h"
+#include "conjure/editor/editor_context.h"
 #include "conjure/editor/kit/containers.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/popups.h"
@@ -32,6 +34,10 @@
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/project.h"
+
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #include "conjure/physics/physics_world.h"
+#endif
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "gltf_test_builder.h"
@@ -1180,6 +1186,30 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(view.editor.context().undo().cursor() == before);
         CHECK(view.bytes() == original);
     }
+
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("project_settings_panel - Edit queries see a collision layer only after Apply") {
+        layers_view view;
+        auto &context = view.editor.context();
+        const auto check_layer = [&](bool present) {
+            const auto snapshot = context.query_physics();
+            CONJURE_REQUIRE_OK(snapshot);
+            CHECK(snapshot.value()->layers().find(core::string_id::intern("Player")).has_value() == present);
+        };
+        check_layer(false);
+        view.press(section_index("collision_layers"), "Add");
+        view.rename("collision_1", "Player");
+        check_layer(false);
+        view.change("Apply");
+        check_layer(true);
+        (void) view.editor.ok("play.start");
+        (void) view.editor.ok("play.stop");
+        (void) view.editor.ok("history.undo");
+        check_layer(false);
+        (void) view.editor.ok("history.redo");
+        check_layer(true);
+    }
+#endif
 
     TEST_CASE("project_settings_panel - Apply saves three lists and a collision pair as one undoable edit") {
         layers_view view;

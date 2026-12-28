@@ -119,7 +119,7 @@ namespace {
     [[nodiscard]] JPH::RefConst<JPH::Shape> cached_leaf(
       shape_cache &cache,
       u64 key,
-      ecs::entity entity,
+      const shape_build_input &input,
       const char *what,
       Factory &&factory
     ) {
@@ -129,13 +129,15 @@ namespace {
         }
         const JPH::Shape::ShapeResult created = factory();
         if (created.HasError()) {
-            CONJURE_LOG_WARN(
-              LOG_PHYSICS,
-              "entity {}: {} shape failed (SHAPE_CREATE_FAILED): {}",
-              entity,
-              what,
-              created.GetError().c_str()
-            );
+            if (!input.queryOnly) {
+                CONJURE_LOG_WARN(
+                  LOG_PHYSICS,
+                  "entity {}: {} shape failed (SHAPE_CREATE_FAILED): {}",
+                  input.entity,
+                  what,
+                  created.GetError().c_str()
+                );
+            }
             return nullptr;
         }
         JPH::RefConst<JPH::Shape> shape(created.Get());
@@ -157,7 +159,7 @@ namespace {
         key.add(halfExtents);
         key.add(convexRadius);
         leaf &entry = leaves[count];
-        entry.shape = cached_leaf(cache, key.value(), input.entity, "box", [&]() {
+        entry.shape = cached_leaf(cache, key.value(), input, "box", [&]() {
             return JPH::BoxShapeSettings(jolt::to_jolt(halfExtents), convexRadius).Create();
         });
         if (entry.shape == nullptr) {
@@ -181,7 +183,7 @@ namespace {
         key.add(static_cast<u8>(leaf_kind::SPHERE));
         key.add(radius);
         leaf &entry = leaves[count];
-        entry.shape = cached_leaf(cache, key.value(), input.entity, "sphere", [&]() {
+        entry.shape = cached_leaf(cache, key.value(), input, "sphere", [&]() {
             return JPH::SphereShapeSettings(radius).Create();
         });
         if (entry.shape == nullptr) {
@@ -206,7 +208,7 @@ namespace {
         key.add(radius);
         key.add(halfHeight);
         leaf &entry = leaves[count];
-        entry.shape = cached_leaf(cache, key.value(), input.entity, "capsule", [&]() {
+        entry.shape = cached_leaf(cache, key.value(), input, "capsule", [&]() {
             return JPH::CapsuleShapeSettings(halfHeight, radius).Create();
         });
         if (entry.shape == nullptr) {
@@ -246,10 +248,12 @@ namespace {
         if (found == nullptr) {
             core::result<JPH::RefConst<JPH::Shape>> built = detail::build_convex_shape(*mesh, convexRadius);
             if (!built.has_value()) {
-                CONJURE_LOG_WARN(
-                  LOG_PHYSICS, "entity {}, mesh {}: {}. For a thin piece try a Box Collider.",
-                  input.entity, convex.mesh.id().to_string(), built.get_error().to_string()
-                );
+                if (!input.queryOnly) {
+                    CONJURE_LOG_WARN(
+                      LOG_PHYSICS, "entity {}, mesh {}: {}. For a thin piece try a Box Collider.",
+                      input.entity, convex.mesh.id().to_string(), built.get_error().to_string()
+                    );
+                }
                 return;
             }
             found = std::move(built).value();
@@ -273,13 +277,15 @@ namespace {
             return;
         }
         if (input.motion == motion_type::DYNAMIC) {
-            CONJURE_LOG_WARN(
-              LOG_PHYSICS,
-              "entity {}: mesh_collider on a DYNAMIC body is ignored (UNSUPPORTED_SHAPE_FOR_MOTION). "
-              "Add a Convex Collider or a box, sphere, or capsule to this object, or set Collision to Simplified, "
-              "click Apply, and place the model again.",
-              input.entity
-            );
+            if (!input.queryOnly) {
+                CONJURE_LOG_WARN(
+                  LOG_PHYSICS,
+                  "entity {}: mesh_collider on a DYNAMIC body is ignored (UNSUPPORTED_SHAPE_FOR_MOTION). "
+                  "Add a Convex Collider or a box, sphere, or capsule to this object, or set Collision to Simplified, "
+                  "click Apply, and place the model again.",
+                  input.entity
+                );
+            }
             return;
         }
         const collision_mesh_asset *mesh = meshCollider.mesh.get();
@@ -529,7 +535,7 @@ shape_build_result build_shape(const shape_build_input &input, shape_cache &cach
     }
     if (triggers == colliders) {
         out.isTrigger = true;
-    } else if (triggers > 0) {
+    } else if (!input.queryOnly && triggers > 0) {
         CONJURE_LOG_WARN(
           LOG_PHYSICS,
           "entity {}: colliders disagree on isTrigger (MIXED_TRIGGER_FLAGS); the body is not a trigger",
@@ -567,7 +573,9 @@ shape_build_result build_shape(const shape_build_input &input, shape_cache &cach
         }
     }
     if (kept != leafCount) {
-        CONJURE_LOG_WARN(LOG_PHYSICS, "entity {}: collider placement ignored (INVALID_ROTATION)", input.entity);
+        if (!input.queryOnly) {
+            CONJURE_LOG_WARN(LOG_PHYSICS, "entity {}: collider placement ignored (INVALID_ROTATION)", input.entity);
+        }
         leafCount = kept;
     }
     out.refused = leafCount < buildable_count(input);
@@ -590,12 +598,14 @@ shape_build_result build_shape(const shape_build_input &input, shape_cache &cach
         }
         const JPH::Shape::ShapeResult created = compound.Create();
         if (created.HasError()) {
-            CONJURE_LOG_WARN(
-              LOG_PHYSICS,
-              "entity {}: compound shape failed (SHAPE_CREATE_FAILED): {}",
-              input.entity,
-              created.GetError().c_str()
-            );
+            if (!input.queryOnly) {
+                CONJURE_LOG_WARN(
+                  LOG_PHYSICS,
+                  "entity {}: compound shape failed (SHAPE_CREATE_FAILED): {}",
+                  input.entity,
+                  created.GetError().c_str()
+                );
+            }
             out.refused = true;
             return out;
         }
@@ -605,21 +615,25 @@ shape_build_result build_shape(const shape_build_input &input, shape_cache &cach
     if (!is_unit_scale(input.scale)) {
         const JPH::Vec3 scale = jolt::to_jolt(input.scale);
         if (!shape->IsValidScale(scale)) {
-            CONJURE_LOG_WARN(
-              LOG_PHYSICS,
-              "entity {}: scale {} cannot be applied to its shape (INVALID_SHAPE_SCALE); built unscaled",
-              input.entity,
-              input.scale
-            );
+            if (!input.queryOnly) {
+                CONJURE_LOG_WARN(
+                  LOG_PHYSICS,
+                  "entity {}: scale {} cannot be applied to its shape (INVALID_SHAPE_SCALE); built unscaled",
+                  input.entity,
+                  input.scale
+                );
+            }
         } else {
             const JPH::Shape::ShapeResult scaled = JPH::ScaledShapeSettings(shape, scale).Create();
             if (scaled.HasError()) {
-                CONJURE_LOG_WARN(
-                  LOG_PHYSICS,
-                  "entity {}: scaled shape failed (INVALID_SHAPE_SCALE): {}; built unscaled",
-                  input.entity,
-                  scaled.GetError().c_str()
-                );
+                if (!input.queryOnly) {
+                    CONJURE_LOG_WARN(
+                      LOG_PHYSICS,
+                      "entity {}: scaled shape failed (INVALID_SHAPE_SCALE): {}; built unscaled",
+                      input.entity,
+                      scaled.GetError().c_str()
+                    );
+                }
             } else {
                 shape = scaled.Get();
                 out.leafKey = 0;

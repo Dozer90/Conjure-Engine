@@ -173,6 +173,7 @@ namespace conjure::editor {
         if (auto *autosave = scene_autosave::get(*mContext)) {
             autosave->tick(*mContext, true);
         }
+        mContext->discard_edit_queries();
         core::result<scene::scene_snapshot> snapshot = scene::capture(mContext->scene());
         if (!snapshot.has_value()) {
             return core::make_error(

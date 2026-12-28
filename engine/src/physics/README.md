@@ -611,6 +611,17 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
 - **Query identity.** Casts report the body and the object that supplied the hit shape (`part`). Overlap
   calls can fill a parallel span of parts. Each owner appears once, preferring its own overlapping geometry,
   then the first overlapping child by full handle. A standalone object is its own part.
+- **Edit Query Snapshots (F098, F644).** `physics_world::query_snapshot()` borrows the attached ECS on
+  the owner thread between steps. A second world queues the current entities, resolves child parts,
+  and creates bodies with the available shapes. It skips joint and platform tracking, installs no
+  simulation observers, and discards the interpolation writes. It drops the folder query and ECS
+  pointer before returning. Collider creation warnings belong to the simulation. The snapshot sizes
+  its unused job pool for one collision step and restores the caller's setting for reads.
+  Supply a layer table to resolve slots against the current project before creating bodies, without
+  changing the simulation. With no argument the snapshot uses the simulation's table.
+  The editor caches this extra world until an edit, structure change, layer change, or collision mesh event.
+  The next Edit query pays the full construction cost. Play and Pause use the simulation.
+  Release the snapshot before stopping the jobs it shares with the simulation.
 - **Queries.** `raycast`, `raycast_all` (the nearest hits that fit the span, sorted by distance: once the
   span is full a nearer hit replaces the farthest kept and the collector's early-out fraction follows the
   farthest kept), `overlap_sphere`, `overlap_box`, `shape_cast` (sphere / box / capsule) through the

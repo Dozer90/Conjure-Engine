@@ -145,7 +145,7 @@ bool physics_world::state::create_character(
 ) {
     if (characterCount >= settings.maxCharacters) {
         ++stats.bodiesWithoutShape;
-        if (!bodyLimitLoggedThisStep) {
+        if (!queryOnly && !bodyLimitLoggedThisStep) {
             bodyLimitLoggedThisStep = true;
             CONJURE_LOG_ERROR(
               LOG_PHYSICS,
@@ -172,7 +172,7 @@ bool physics_world::state::create_character(
     const JPH::BodyID inner = character->GetInnerBodyID();
     if (inner.IsInvalid()) {
         ++stats.bodiesWithoutShape;
-        if (!bodyLimitLoggedThisStep) {
+        if (!queryOnly && !bodyLimitLoggedThisStep) {
             bodyLimitLoggedThisStep = true;
             CONJURE_LOG_ERROR(
               LOG_PHYSICS,

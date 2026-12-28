@@ -5,6 +5,7 @@
 #include "editor/core/project_lists.h"
 #include "conjure/core/file_lock.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/string_id.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/engine/engine_context.h"
@@ -22,6 +23,8 @@
 #include <format>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <system_error>
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -280,6 +283,96 @@ TEST_SUITE("editor/project_lists") {
 #endif
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("project lists - Edit rays see changed collision layers after Play and through history") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("extensions":{"physics_layers":{"names":["Floor","Player"]}})";
+        editor_test::headless_editor editor(options);
+        (void)editor.ok("play.start");
+        (void)editor.ok("play.stop");
+        auto &simulation = CONJURE_REQUIRE_NOT_NULL(editor.context().physics());
+        const auto box = editor.create_entity("Box");
+        (void)editor.ok("component.add", core::json::object({
+          {"entity", box}, {"type", "rigid_body"}, {"value", core::json::object({{"layer", 1}})}
+        }));
+        (void)editor.ok("component.add", core::json::object({{"entity", box}, {"type", "box_collider"}}));
+        const auto check_ray = [&](std::string_view name) {
+            const auto hit = editor.ok("physics.raycast", core::json::object({
+              {"origin", core::json::array({0.0f, 0.0f, 5.0f})}, {"direction", core::json::array({0.0f, 0.0f, -1.0f})},
+              {"layers", core::json::array({name})}
+            }));
+            CHECK(hit.root()["guid"].as_string() == box);
+            CHECK(hit.root()["layer"].as_string() == name);
+            CHECK(simulation.layers().name(1).view() == "Player");
+            CHECK(simulation.body_count() == 0);
+        };
+        check_ray("Player");
+        (void)editor.ok("project.set_settings", list_change(R"({
+          "extensions":{"physics_layers":{"names":["Floor","Hero","Props"],"ignore":[["Hero","Props"]]}}
+        })"));
+        check_ray("Hero");
+        const auto edited = editor.context().query_physics();
+        CONJURE_REQUIRE_OK(edited);
+        CHECK(edited.value()->layers().name(2).view() == "Props");
+        CHECK_FALSE(edited.value()->layers().collides(1, 2));
+        (void)editor.ok("history.undo");
+        check_ray("Player");
+        (void)editor.ok("history.redo");
+        check_ray("Hero");
+    }
+
+    TEST_CASE("project lists - Edit rereads an outside rename with the same size and write time") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("extensions":{"physics_layers":{"names":["Floor","Player"]}})";
+        editor_test::headless_editor editor(options);
+        const auto file = editor.context().project()->file_path();
+        auto outside = editor_test::read_text_file(file);
+        constexpr std::string_view PREVIOUS = "\"Player\"";
+        const auto from = outside.find(PREVIOUS);
+        REQUIRE(from != std::string::npos);
+        std::error_code error = {};
+        const auto written = std::filesystem::last_write_time(file, error);
+        REQUIRE_FALSE(error);
+        const auto before = editor.context().query_physics();
+        CONJURE_REQUIRE_OK(before);
+        REQUIRE(before.value()->layers().name(1).view() == "Player");
+        const auto revision = editor.context().revision();
+        const auto cursor = editor.context().undo().cursor();
+        outside.replace(from, PREVIOUS.size(), "\"Bullet\"");
+        editor_test::write_file_with_folders(file, outside);
+        std::filesystem::last_write_time(file, written, error);
+        REQUIRE_FALSE(error);
+        const auto after = editor.context().query_physics();
+        CONJURE_REQUIRE_OK(after);
+        CHECK(after.value()->layers().name(1).view() == "Bullet");
+        CHECK(editor.context().revision() == revision);
+        CHECK(editor.context().undo().cursor() == cursor);
+        CHECK(editor_test::read_text_file(file) == outside);
+        CHECK(editor.context().project()->description().extensions.root()["physics_layers"]["names"][1].as_string()
+          == "Player");
+    }
+
+    TEST_CASE("project lists - a failed layer read never returns a stale Edit result and can be retried") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor.context().project()->file_path();
+        const auto original = editor_test::read_text_file(file);
+        (void)editor.ok("play.start");
+        (void)editor.ok("play.pause");
+        editor_test::write_file_with_folders(file, "{");
+        const auto paused = editor.context().query_physics();
+        CONJURE_REQUIRE_OK(paused);
+        CHECK(paused.value() == editor.context().physics());
+        (void)editor.ok("play.stop");
+        CHECK_FALSE(editor.context().query_physics().has_value());
+        editor_test::write_file_with_folders(file, original);
+        CONJURE_REQUIRE_OK(editor.context().query_physics());
+        auto broken = editor.context().project()->to_json();
+        REQUIRE(broken.set_pointer("/extensions/physics_layers", core::json::object({{"names", 1}})));
+        CONJURE_REQUIRE_OK(broken.write_file(file, true));
+        CHECK_FALSE(editor.context().query_physics().has_value());
+        editor_test::write_file_with_folders(file, original);
+        CONJURE_REQUIRE_OK(editor.context().query_physics());
+    }
+
     TEST_CASE("project lists - the same physics service takes new collision rules at Play and Restore") {
         editor_test::headless_editor editor = {};
         auto *world = editor.context().physics();

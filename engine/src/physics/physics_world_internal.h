@@ -470,6 +470,8 @@ namespace conjure::physics {
         static constexpr usize COLLIDER_KIND_COUNT = 5;
 
         physics_settings settings = {};
+        // A snapshot builds the same shapes, but leaves diagnostics and simulation work to the live world.
+        bool queryOnly = false;
         core::jobs::job_system *jobs = nullptr;
         std::thread::id ownerThread = {};
 
@@ -649,6 +651,9 @@ namespace conjure::physics {
         // Threads and rows (physics_world.cpp)
 
         [[nodiscard]] bool is_owner_thread() const noexcept;
+
+        /// Queue the existing bodies on first attachment, including the parts under a grouping node.
+        void queue_existing();
 
         /// <summary>
         /// Reads a component without stamping its chunk (the const world overload).

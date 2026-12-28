@@ -414,6 +414,9 @@ physics_world::physics_world(const physics_settings &settings, core::jobs::job_s
 physics_world::~physics_world() {
     if (mState->world != nullptr) {
         detach();
+    } else if (mState->liveRows != 0) {
+        // A query snapshot has bodies, but no scene to detach from.
+        mState->destroy_all_bodies();
     }
 }
 
@@ -495,18 +498,65 @@ core::result<void> physics_world::attach(ecs::world &target) {
     }
     mState->install_observers();
 
-    // Entities that already carry body components (a scene loaded before the attach) are created at
-    // the next push like everything else.
-    for (ecs::archetype *archetype : target.archetypes()) {
+    mState->queue_existing();
+    return core::result<void>::success();
+}
+
+core::result<std::unique_ptr<const physics_world>> physics_world::query_snapshot() const {
+    return query_snapshot(layers());
+}
+
+core::result<std::unique_ptr<const physics_world>> physics_world::query_snapshot(
+  const physics_layer_table &queryLayers
+) const {
+    if (!mState->is_owner_thread()) {
+        return core::make_error(physics_error::WRONG_THREAD, "query_snapshot is owner-thread only");
+    }
+    if (mState->world == nullptr) {
+        return core::make_error(physics_error::NOT_ATTACHED, "attach before taking a query snapshot");
+    }
+    if (mState->busy.load(std::memory_order_acquire) || mState->world->is_locked()) {
+        return core::make_error(physics_error::STEP_IN_PROGRESS, "cannot take a query snapshot during a step");
+    }
+
+    CONJURE_TRY(queryLayers.validate());
+
+    // Borrow the scene only for the creation part of the first push. Keep the same handles and shape
+    // policy, but never flush the interpolation writes or run commands queued for the real simulation.
+    // Snapshots never step. Size the unused job pool for one substep so construction cannot repeat the
+    // simulation's job-limit warning. Apply the query layers before resolving any body slots.
+    auto settings = mState->settings;
+    settings.layers = queryLayers;
+    settings.collisionSteps = 1;
+    auto snapshot = std::make_unique<physics_world>(settings, *mState->jobs);
+    state &copy = *snapshot->mState;
+    copy.settings.collisionSteps = mState->settings.collisionSteps;
+    copy.queryOnly = true;
+    copy.world = mState->world;
+    copy.ids = mState->ids;
+    ecs::command_buffer discarded(*copy.world);
+    copy.queue_existing();
+    if (!copy.changedChildren.empty()) {
+        copy.resolve_children(discarded, copy.world->version());
+    }
+    copy.flush_pending_creates(discarded);
+    discarded.clear();
+    copy.folderLinks.reset();
+    copy.world = nullptr;
+    return std::unique_ptr<const physics_world>(std::move(snapshot));
+}
+
+void physics_world::state::queue_existing() {
+    for (ecs::archetype *archetype : world->archetypes()) {
         const ecs::component_mask &mask = archetype->active_mask();
-        if (mask.test(ids.jointId) || mask.test(ids.platformId)) {
+        if (!queryOnly && (mask.test(ids.jointId) || mask.test(ids.platformId))) {
             for (u32 chunk = 0; chunk < archetype->chunk_count(); ++chunk) {
                 for (const auto holder : archetype->chunk_entities(chunk)) {
                     if (mask.test(ids.jointId)) {
-                        mState->track_joint(holder);
+                        track_joint(holder);
                     }
                     if (mask.test(ids.platformId)) {
-                        mState->track_platform(holder, true);
+                        track_platform(holder, true);
                     }
                 }
             }
@@ -519,15 +569,14 @@ core::result<void> physics_world::attach(ecs::world &target) {
         for (u32 chunk = 0; chunk < archetype->chunk_count(); ++chunk) {
             for (const ecs::entity entity : archetype->chunk_entities(chunk)) {
                 if (mask.test(ids.parent)) {
-                    mState->track_child(entity, ids.parent);
+                    track_child(entity, ids.parent);
                 }
                 if (!mask.test(ids.disabled) && !mask.test(ids.inactive)) {
-                    mState->mark_pending_create(entity);
+                    mark_pending_create(entity);
                 }
             }
         }
     }
-    return core::result<void>::success();
 }
 
 void physics_world::detach() {

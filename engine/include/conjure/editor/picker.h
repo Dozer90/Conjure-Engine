@@ -70,7 +70,7 @@ namespace conjure::editor {
     /// </summary>
     struct pick_context {
         const scene::scene *scene = nullptr;
-        physics::physics_world *physics = nullptr;
+        const physics::physics_world *physics = nullptr;
         core::jobs::job_system *jobs = nullptr;
         f32 maxDistance = 1.0e6f;       // bounds both the bounds entry and the narrow-phase (triangle) hit
     };

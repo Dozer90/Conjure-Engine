@@ -14,6 +14,7 @@
 #endif
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 // picker.h: broad phase ordering, ties, misses and the narrow phase over scene geometry.
@@ -306,6 +307,113 @@ TEST_SUITE("editor/picker") {
     }
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("physics.raycast - Edit queries follow moves and removals without stepping Play") {
+        editor_test::headless_editor editor = {};
+        auto &simulation = CONJURE_REQUIRE_NOT_NULL(editor.context().physics());
+        const auto box = editor.create_entity("Crate");
+        (void) editor.ok("component.add", core::json::object({{"entity", box}, {"type", "box_collider"}}));
+        const auto ray = [](f32 x) {
+            return core::json::object({
+              {"origin", core::json::array({x, 0.0f, 5.0f})}, {"direction", core::json::array({0.0f, 0.0f, -1.0f})},
+            });
+        };
+        const auto revision = editor.context().revision();
+        CHECK(editor.ok("physics.raycast", ray(0.0f)).root()["guid"].as_string() == box);
+        CHECK(editor.context().revision() == revision);
+        CHECK(simulation.body_count() == 0);
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", box}, {"position", core::json::array({3.0f, 0.0f, 0.0f})},
+        }));
+        CHECK_FALSE(editor.ok("physics.raycast", ray(0.0f)).root()["hit"].as_bool());
+        auto all = ray(3.0f);
+        all.set("all", true);
+        CHECK(editor.ok("physics.raycast", all).root()["hits"][0]["guid"].as_string() == box);
+        (void) editor.ok("history.undo");
+        CHECK(editor.ok("physics.raycast", ray(0.0f)).root()["guid"].as_string() == box);
+        (void) editor.ok("history.redo");
+        CHECK(editor.ok("physics.raycast", ray(3.0f)).root()["guid"].as_string() == box);
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", box}}));
+        CHECK_FALSE(editor.ok("physics.raycast", ray(3.0f)).root()["hit"].as_bool());
+        CHECK(simulation.body_count() == 0);
+    }
+
+    TEST_CASE("physics.raycast - Edit reports active colliders in distance order") {
+        editor_test::headless_editor editor = {};
+        const auto farBox = editor.create_entity("Far");
+        const auto nearBox = editor.create_entity("Near");
+        (void) editor.ok("component.add", core::json::object({{"entity", farBox}, {"type", "box_collider"}}));
+        (void) editor.ok("component.add", core::json::object({{"entity", nearBox}, {"type", "box_collider"}}));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", nearBox}, {"position", core::json::array({0.0f, 0.0f, 2.0f})},
+        }));
+        const auto args = core::json::object({
+          {"origin", core::json::array({0.0f, 0.0f, 5.0f})}, {"direction", core::json::array({0.0f, 0.0f, -1.0f})},
+          {"all", true},
+        });
+        const auto both = editor.ok("physics.raycast", args);
+        REQUIRE(both.root()["hits"].size() == 2);
+        CHECK(both.root()["hits"][0]["guid"].as_string() == nearBox);
+        CHECK(both.root()["hits"][1]["guid"].as_string() == farBox);
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", nearBox}, {"enabled", false}}));
+        const auto one = editor.ok("physics.raycast", args);
+        REQUIRE(one.root()["hits"].size() == 1);
+        CHECK(one.root()["guid"].as_string() == farBox);
+    }
+
+    TEST_CASE("physics.overlap_sphere - Edit trigger and ignore filters apply before Play") {
+        editor_test::headless_editor editor = {};
+        const auto trigger = editor.create_entity("Volume");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", trigger}, {"type", "box_collider"}, {"value", core::json::object({{"isTrigger", true}})},
+        }));
+        auto args = core::json::object({{"center", core::json::array({0.0f, 0.0f, 0.0f})}, {"radius", 1.0f}});
+        CHECK(editor.ok("physics.overlap_sphere", args).root()["count"].as_u64() == 0);
+        args.set("includeTriggers", true);
+        const auto found = editor.ok("physics.overlap_sphere", args);
+        REQUIRE(found.root()["count"].as_u64() == 1);
+        CHECK(found.root()["entities"][0]["guid"].as_string() == trigger);
+        args.set("ignore", std::string_view(trigger));
+        CHECK(editor.ok("physics.overlap_sphere", args).root()["count"].as_u64() == 0);
+    }
+
+    TEST_CASE("view.pick - physics uses the joined part in Edit and the simulation from Play onwards") {
+        editor_test::headless_editor editor = {};
+        const auto owner = editor.create_entity("Table");
+        const auto child = editor.create_entity("Leg", owner);
+        (void) editor.ok("component.add", core::json::object({{"entity", owner}, {"type", "rigid_body"}}));
+        (void) editor.ok("component.add", core::json::object({{"entity", child}, {"type", "box_collider"}}));
+        const auto args = core::json::object({
+          {"mode", "physics"}, {"origin", core::json::array({0.0f, 0.0f, 5.0f})},
+          {"direction", core::json::array({0.0f, 0.0f, -1.0f})},
+        });
+        auto &simulation = CONJURE_REQUIRE_NOT_NULL(editor.context().physics());
+        CHECK(editor.ok("view.pick", args).root()["guid"].as_string() == child);
+        const auto before = editor.context().query_physics();
+        CONJURE_REQUIRE_OK(before);
+        CHECK(before.value() != &simulation);
+        const auto ownerHit = editor.ok("physics.raycast", core::json::object({
+          {"origin", core::json::array({0.0f, 0.0f, 5.0f})}, {"direction", core::json::array({0.0f, 0.0f, -1.0f})},
+        }));
+        CHECK(ownerHit.root()["guid"].as_string() == owner);
+        CHECK(ownerHit.root()["part"]["guid"].as_string() == child);
+        const auto repeated = editor.context().query_physics();
+        CONJURE_REQUIRE_OK(repeated);
+        CHECK(repeated.value() == before.value());
+        CHECK(simulation.body_count() == 0);
+        (void) editor.ok("play.start");
+        (void) editor.ok("play.pause");
+        const auto during = editor.context().query_physics();
+        CONJURE_REQUIRE_OK(during);
+        CHECK(during.value() == &simulation);
+        (void) editor.ok("play.step", core::json::object({{"fixedSteps", 1}}));
+        CHECK(simulation.body_count() == 1);
+        CHECK(editor.ok("view.pick", args).root()["guid"].as_string() == child);
+        (void) editor.ok("play.stop");
+        CHECK(editor.ok("view.pick", args).root()["guid"].as_string() == child);
+        (void) editor.ok("scene.new", core::json::object({{"name", "fresh"}, {"discard", true}}));
+        CHECK_FALSE(editor.ok("view.pick", args).root()["hit"].as_bool());
+    }
+
     TEST_CASE("pick - physics selects the joined child under the ray") {
         editor_test::headless_editor editor = {};
         const auto owner = editor.create_entity("Table");
@@ -317,7 +425,7 @@ TEST_SUITE("editor/picker") {
         context.scene = &editor.scene();
         context.physics = editor.context().physics();
         REQUIRE(context.physics != nullptr);
-        context.physics->push_transforms(1.0f / 60.0f);
+        editor.context().physics()->push_transforms(1.0f / 60.0f);
         const auto picked = pick(forward_ray(), {}, pick_mode::PHYSICS, context);
         REQUIRE(picked.hit);
         CHECK(picked.guid.to_string() == leg);

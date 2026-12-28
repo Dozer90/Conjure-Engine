@@ -6,12 +6,15 @@
 #include "physics_test_fixture.h"
 
 #include "conjure/core/jobs/dedicated_thread.h"
+#include "conjure/core/math/ray.h"
 #include "conjure/core/math/transform.h"
 #include "conjure/core/random.h"
 #include "conjure/core/result.h"
+#include "conjure/core/string_id.h"
 #include "conjure/physics/components.h"
 #include "conjure/physics/physics_error.h"
 #include "conjure/physics/physics_world.h"
+#include "conjure/physics/queries.h"
 
 #include <array>
 #include <atomic>
@@ -267,6 +270,90 @@ TEST_SUITE("physics/physics_world") {
             CHECK(allocations == 0);
             CHECK(fixture.physics.contact_events().empty());
         });
+    }
+
+    TEST_CASE("physics_world - a query snapshot sees pending bodies without a push or a scene write") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        // Like a loaded scene: attaching after the add leaves interpolation for the first real push.
+        fixture.physics.detach();
+        const auto box = fixture.spawn_box(math::vec3(0.0f));
+        CONJURE_REQUIRE_OK(fixture.physics.attach(fixture.world));
+        REQUIRE_FALSE(fixture.world.has<scene::interpolated_transform>(box));
+        const u64 version = fixture.world.version();
+        {
+            testing::log_capture logs = {};
+            auto snapshot = fixture.physics.query_snapshot();
+            CONJURE_REQUIRE_OK(snapshot);
+            const auto &queries = *snapshot.value();
+            CHECK(warnings_with(logs, "pending command") == 0);
+            CHECK(queries.has_body(box));
+            CHECK_FALSE(queries.is_attached());
+            CHECK_FALSE(fixture.physics.has_body(box));
+            CHECK_FALSE(fixture.world.has<scene::interpolated_transform>(box));
+            CHECK(fixture.world.version() == version);
+            fixture.physics.push_transforms(STEP);
+            CHECK(fixture.physics.has_body(box));
+        }
+        CHECK(fixture.world.has<scene::interpolated_transform>(box));
+        CHECK(fixture.physics.contact_events().empty());
+        fixture.physics.detach();
+        CONJURE_CHECK_ERROR(fixture.physics.query_snapshot(), physics::physics_error::NOT_ATTACHED);
+    }
+
+    TEST_CASE("physics_world - a query snapshot can resolve a layer missing from the simulation") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        const auto box = fixture.spawn_box(math::vec3(0.0f), physics::motion_type::DYNAMIC, math::vec3(0.5f), 1);
+        auto layers = fixture.physics.layers();
+        CONJURE_REQUIRE_OK(layers.add_layer(core::string_id::intern("Crates")));
+        auto snapshot = fixture.physics.query_snapshot(layers);
+        CONJURE_REQUIRE_OK(snapshot);
+        math::ray ray = {};
+        ray.origin.z = 5.0f;
+        physics::query_filter filter = {};
+        filter.layers = physics::physics_layer_mask::only(1);
+        const auto hit = snapshot.value()->raycast(ray, 10.0f, filter);
+        REQUIRE(hit.has_value());
+        CHECK(hit->entity == box);
+        CHECK(hit->layer == 1);
+        CHECK(snapshot.value()->layers() == layers);
+        CHECK(fixture.physics.layers().count() == 1);
+        CHECK_FALSE(fixture.physics.has_body(box));
+    }
+
+    TEST_CASE("physics_world - two query snapshots stay silent and the first push warns once") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        const auto box = fixture.spawn_box(math::vec3(0.0f));
+        const char *warning = "";
+        SUBCASE("a broken collider beside a usable one") {
+            auto &leaf = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::box_collider>(box));
+            leaf.rotation = math::quat(0.0f, 0.0f, 0.0f, 0.0f);
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::sphere_collider>(box));
+            warning = "INVALID_ROTATION";
+        }
+        SUBCASE("a solid child under a trigger") {
+            CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::box_collider>(box)).isTrigger = true;
+            const auto child = fixture.create_at(math::vec3(3.0f, 0.0f, 0.0f));
+            CONJURE_REQUIRE_OK(fixture.world.add<scene::parent>(child, scene::parent{box}));
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(child));
+            warning = "TRIGGER_PARENT";
+        }
+        SUBCASE("body and character on the same object") {
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::character_controller>(box));
+            warning = "CONFLICTING_BODY_COMPONENTS";
+        }
+        testing::log_capture logs = {};
+        for (u32 index = 0; index < 2; ++index) {
+            auto snapshot = fixture.physics.query_snapshot();
+            CONJURE_REQUIRE_OK(snapshot);
+            CHECK(snapshot.value()->has_body(box));
+        }
+        CHECK(logs.count() == 0);
+        fixture.physics.push_transforms(STEP);
+        CHECK(logs.contains(core::log_level::WARN, warning));
+        CHECK(logs.count(core::log_level::WARN) == 1);
     }
 
     TEST_CASE("physics_world - attach twice is ALREADY_ATTACHED and detach restores the world") {

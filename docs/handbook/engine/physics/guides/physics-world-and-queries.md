@@ -51,6 +51,7 @@ void report_hits(const physics::physics_world &physics, ecs::entity player) {
 | You want to... | Use |
 |---|---|
 | Create the world | `physics_world(settings, jobs)` then `attach(world)`; `detach()` or destruction removes every body and the `scene::interpolated_transform` physics added |
+| Inspect colliders before stepping | [`query_snapshot()`](#query-snapshots) on the attached world |
 | Step by hand (tools, tests) | `push_transforms(dt)`, `step(dt)`, `pull_transforms()`, `collect_contact_events()` |
 | Push a body | `add_force`, `add_force_at`, `add_impulse`, `add_impulse_at`, `add_torque`, `add_angular_impulse` |
 | Change a body's motion whatever its mass | `add_velocity_change`, `add_acceleration`, each with an optional world point |
@@ -103,6 +104,29 @@ Each fixed step is four calls, which the four systems `register_systems` adds ma
 > and `FIXED_END` phases. Structural ECS changes on the owner thread (adding or removing body components or
 > `scene::parent`, destroying a body entity) run the physics observers, which edit the same tables, so queries
 > from other threads must not overlap them either.
+
+### Query Snapshots
+
+Use `physics_world::query_snapshot()` when a tool needs current colliders before the first simulation
+push. Call it on the owner thread between steps. A call from another thread returns `WRONG_THREAD`.
+A detached world returns `NOT_ATTACHED`. A busy simulation or locked ECS returns `STEP_IN_PROGRESS`.
+
+The result owns a separate, read-only physics world. It gathers active bodies and their joined
+parts with the same creation code as the first push, using collision meshes available now.
+A body waiting for a collision mesh to load is left out.
+It installs no simulation observers, runs no queued simulation commands, and discards interpolation
+writes. `is_attached()` is false on this world. A query can hit a pending crate while the simulation
+still has no body for it. Invalid collider warnings wait for simulation body creation, so repeated
+snapshots do not repeat those warnings.
+
+Construction allocates a second world and visits the scene's physics entities, even for a single
+ray. Reuse it for several reads. Discard it after an edit or a change to collision assets and
+before shutting down the job system. It never tracks subsequent changes on its own.
+
+The editor caches one snapshot in Edit. It rebuilds on demand after a scene edit, structure change,
+or collision mesh event. In Play and Pause the editor queries the simulation, including any delay
+until the next push. See
+[the protocol examples](../../../editor/editor/guides/ai-protocol.md#check-colliders-before-play).
 
 ## Commands
 
@@ -336,6 +360,7 @@ drawn while a step is in progress. The renderer's `debug_draw_buffer` is the nat
 |---|---|
 | `physics_world(const physics_settings &, core::jobs::job_system &)` | construction (never fails) |
 | `result<void> attach(ecs::world &)`, `void detach()`, `bool is_attached() const` | ECS binding; `detach` also removes the `interpolated_transform` physics added |
+| `result<unique_ptr<const physics_world>> query_snapshot() const` | read colliders without stepping |
 | `void push_transforms(f32 dt, ecs::command_buffer *deferred = nullptr)`, `void step(f32 dt)`, `void pull_transforms(ecs::system_context * = nullptr)`, `void collect_contact_events()` | the fixed step |
 | `span<const contact_event> contact_events() const` | last step's contacts |
 | `bool has_body(entity) const` | the body exists (false while it is pending) |

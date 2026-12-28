@@ -17,8 +17,8 @@
 #include <utility>
 #include <vector>
 
-// physics.* (docs/design/04_editor.md 4.4, R13): read-only queries against the physics world. The fixed loop
-// does not run while EDITING, so the bodies are exactly what the scene describes.
+// physics.* (docs/design/04_editor.md 4.4, R13): the fixed loop stops in Edit. Query a snapshot of the
+// scene then, and use the simulation's bodies while playing or paused.
 
 namespace conjure::editor::support {
 
@@ -26,8 +26,8 @@ namespace conjure::editor::support {
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
         constexpr u32 MAX_OVERLAP_RESULTS = 4096;
 
-        core::result<physics::physics_world *> require_physics(editor_context &context) {
-            physics::physics_world *world = context.physics();
+        core::result<const physics::physics_world *> require_physics(editor_context &context) {
+            CONJURE_TRY_ASSIGN(const physics::physics_world *world, context.query_physics());
             if (world == nullptr) {
                 return not_available("the physics world is not running (physics.enabled is false)");
             }
@@ -107,7 +107,7 @@ namespace conjure::editor::support {
 
         core::result<command_outcome> physics_raycast(command_invocation &invocation) {
             editor_context &context = invocation.context;
-            CONJURE_TRY_ASSIGN(physics::physics_world *world, require_physics(context));
+            CONJURE_TRY_ASSIGN(const physics::physics_world *world, require_physics(context));
             math::ray ray = {};
             CONJURE_TRY_ASSIGN(ray.origin, read_vec3(invocation.args["origin"], "args.origin"));
             CONJURE_TRY_ASSIGN(ray.direction, read_vec3(invocation.args["direction"], "args.direction"));
@@ -152,7 +152,7 @@ namespace conjure::editor::support {
 
         core::result<command_outcome> physics_overlap_sphere(command_invocation &invocation) {
             editor_context &context = invocation.context;
-            CONJURE_TRY_ASSIGN(physics::physics_world *world, require_physics(context));
+            CONJURE_TRY_ASSIGN(const physics::physics_world *world, require_physics(context));
             CONJURE_TRY_ASSIGN(const math::vec3 center, read_vec3(invocation.args["center"], "args.center"));
             CONJURE_TRY_ASSIGN(const f32 radius, f32_or(invocation.args, "radius", 1.0f));
             if (radius <= 0.0f) {

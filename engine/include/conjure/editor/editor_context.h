@@ -366,6 +366,11 @@ namespace conjure::editor {
             u64 mNotifiedThemeRevision = 0;                         // the library revision theme.changed last named
             u32 mTicksSinceThemeScan = 0;
             command_registry mRegistry = {};
+            friend class play_controller;
+            struct edit_queries;
+            std::unique_ptr<edit_queries> mEditQueries{};
+            void discard_edit_queries() noexcept;
+
             friend class scene_autosave;
             std::unique_ptr<scene_autosave> mAutosave{};
             // The files undo keeps on disk, for the open project. Above the stack, whose steps hold them.
@@ -482,6 +487,13 @@ namespace conjure::editor {
             [[nodiscard]] platform::input *input() noexcept;
             [[nodiscard]] renderer::renderer *renderer() noexcept;
             [[nodiscard]] physics::physics_world *physics() noexcept;
+
+            /// <summary>
+            /// Current collider queries, built lazily in Edit. Play and Pause use the simulation. Null when
+            /// physics is unavailable. Edit queries read the selected project's current collision layers and
+            /// propagate read errors. Finish querying before the next request, edit, or frame.
+            /// </summary>
+            [[nodiscard]] core::result<const physics::physics_world *> query_physics();
             [[nodiscard]] scripting::script_runtime *scripting() noexcept;
 
             /// <summary>
@@ -1118,6 +1130,7 @@ namespace conjure::editor {
 
             void set_scene_dirty(bool dirty) noexcept {
                 mSceneDirty = dirty;
+                discard_edit_queries();
                 if (dirty) {
                     ++mSceneEdits;
                 }

@@ -169,7 +169,8 @@ namespace {
     // Its index stays with the entry if the acceleration structure changes the traversal order.
     [[nodiscard]] JPH::RefConst<JPH::Shape> assemble(
       ecs::entity owner,
-      std::span<const compound_piece> pieces
+      std::span<const compound_piece> pieces,
+      bool queryOnly
     ) {
         if (pieces.empty()) {
             return {};
@@ -179,7 +180,9 @@ namespace {
         for (usize i = 0; i < pieces.size(); ++i) {
             const auto &piece = pieces[i];
             if (bits >= 31 || piece.shape->GetSubShapeIDBitsRecursive() + bits > JPH::SubShapeID::MaxBits) {
-                CONJURE_LOG_WARN(LOG_PHYSICS, "entity {}: too many subshapes for child {}", owner, piece.entity);
+                if (!queryOnly) {
+                    CONJURE_LOG_WARN(LOG_PHYSICS, "entity {}: too many subshapes for child {}", owner, piece.entity);
+                }
                 return {};
             }
             compound.AddShape(
@@ -191,7 +194,9 @@ namespace {
         }
         const auto result = compound.Create();
         if (result.HasError()) {
-            CONJURE_LOG_WARN(LOG_PHYSICS, "entity {}: child compound failed: {}", owner, result.GetError().c_str());
+            if (!queryOnly) {
+                CONJURE_LOG_WARN(LOG_PHYSICS, "entity {}: child compound failed: {}", owner, result.GetError().c_str());
+            }
             return {};
         }
         return result.Get();
@@ -487,11 +492,11 @@ void physics_world::state::resolve_children(ecs::command_buffer &deferred, u64 s
             const auto *surface = read_counting<physics_material>(target);
             const auto *owner = read_counting<physics_material>(plan.owner);
             const bool conflict = surface != nullptr && *surface != (owner != nullptr ? *owner : physics_material());
-            if (conflict && !child.surfaceWarning) {
+            if (!queryOnly && conflict && !child.surfaceWarning) {
                 CONJURE_LOG_WARN(LOG_PHYSICS, "child {} uses the physics material of body {}", target, plan.owner);
             }
             child.surfaceWarning = conflict;
-        } else if (!plan.owner.is_null() && solids.any() && previous != plan) {
+        } else if (!queryOnly && !plan.owner.is_null() && solids.any() && previous != plan) {
             CONJURE_LOG_WARN(
               LOG_PHYSICS,
               "child {} stays separate from trigger body {} (TRIGGER_PARENT)",
@@ -583,7 +588,7 @@ shape_build_result physics_world::state::body_shape(const shape_build_input &inp
     if (creating && waiting) {
         return {.hasCollider = true, .pendingAsset = true};
     }
-    if (group.load.failed != 0 && group.failedWarning != group.load.failed) {
+    if (!queryOnly && group.load.failed != 0 && group.failedWarning != group.load.failed) {
         CONJURE_LOG_WARN(LOG_PHYSICS, "body {}: skipped unavailable collision asset", input.entity);
     }
     group.failedWarning = group.load.failed;
@@ -621,7 +626,7 @@ shape_build_result physics_world::state::body_shape(const shape_build_input &inp
         const auto entity = ecs::entity::from_u64(childKey);
         auto &part = childColliders.find(childKey)->second;
         const auto &plan = part.plan;
-        if ((plan.unscaled && !part.shearWarning) || (plan.invalid && !part.invalidWarning)) {
+        if (!queryOnly && ((plan.unscaled && !part.shearWarning) || (plan.invalid && !part.invalidWarning))) {
             CONJURE_LOG_WARN(
               LOG_PHYSICS,
               "entity {}: child {} {} (INVALID_SHAPE_SCALE)",
@@ -632,7 +637,7 @@ shape_build_result physics_world::state::body_shape(const shape_build_input &inp
         }
         part.shearWarning = plan.unscaled;
         part.invalidWarning = plan.invalid;
-        if (part.load.failed != 0 && part.failedWarning != part.load.failed) {
+        if (!queryOnly && part.load.failed != 0 && part.failedWarning != part.load.failed) {
             CONJURE_LOG_WARN(LOG_PHYSICS, "body {}: child {} skipped unavailable collision asset", plan.owner, entity);
         }
         part.failedWarning = part.load.failed;
@@ -640,7 +645,9 @@ shape_build_result physics_world::state::body_shape(const shape_build_input &inp
             continue;
         }
         const auto solids = enabled_colliders(*world, entity).matching(false);
-        const auto leaf = with_set({entity, input.motion, plan.scale}, solids);
+        auto leaf = with_set(input, solids);
+        leaf.entity = entity;
+        leaf.scale = plan.scale;
         const auto &built = build_piece(available(leaf, part.load), part.geometry, shapes);
         if (built.shape != nullptr) {
             group.pieces.push_back({entity, plan.position, plan.rotation, built.shape});
@@ -651,7 +658,7 @@ shape_build_result physics_world::state::body_shape(const shape_build_input &inp
     result.pendingAsset = waiting && group.pieces.empty();
     result.refused = false;
     result.leafKey = 0;
-    result.shape = assemble(input.entity, group.pieces);
+    result.shape = assemble(input.entity, group.pieces, queryOnly);
     if (result.shape == nullptr) {
         group.pieces.clear();
     }
@@ -745,7 +752,7 @@ void physics_world::state::flush_retired() {
         auto &group = entry->second;
         std::erase_if(group.pieces, [](const auto &piece) { return piece.retired; });
         group.retired = 0;
-        const auto shape = assemble(row->entity, group.pieces);
+        const auto shape = assemble(row->entity, group.pieces, queryOnly);
         if (shape == nullptr) {
             destroy_for_piece_change(*row, nullptr);
             mark_pending_create(ecs::entity::from_u64(key));

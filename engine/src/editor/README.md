@@ -475,6 +475,28 @@ component and script section pins keep their own switches, including an explicit
 has no enabled key. Field pins keep just their value. Picking ignores off geometry but keeps the light and
 camera boxes.
 
+## Collider Queries In Edit
+
+Use `editor_context::query_physics()` for `view.pick` in physics mode, `physics.raycast` (closest
+or all hits), and `physics.overlap_sphere`. Check the result before using the borrowed pointer.
+A null pointer means physics is unavailable. Finish reading before another query, edit, or frame.
+Mesh and bounds picks do not request a physics world.
+
+In Edit the first request builds a read-only world from the scene's current colliders and available
+shapes. That request pays for scanning the scene, resolving child colliders, and creating bodies
+in a second world. Later requests reuse it. No query advances time or consumes pending simulation
+commands. Play and Pause use the simulation directly, so a new body can still be pending until a push.
+
+- `set_scene_dirty` drops the cache even when restoring a clean state. This covers moves, Undo, and Redo.
+  Code that writes component values directly must report the edit too.
+- Each Edit request reads the selected project file so a saved layer change is visible even after
+  an outside edit with the same size and timestamp. A different table rebuilds the snapshot, leaving
+  the simulation and the open project alone. A failed read returns an error. Retry after repair.
+- Each request checks the scene structure version. A collision mesh asset event clears the snapshot
+  even when only the mesh changed. The next request rebuilds the whole view.
+- Changing scene state, starting Play, releasing engine work, and rebinding drop the cache and its
+  asset subscription. After Stop, the first Edit query reads the restored scene.
+
 ## Frame integration
 
 `editor_application` pushes a core layer (`editor-core`) whose `on_update` calls `editor_context::tick`: poll

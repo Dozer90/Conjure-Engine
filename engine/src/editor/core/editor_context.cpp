@@ -20,6 +20,7 @@
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/core/vfs/path_utils.h"
+#include "conjure/engine/project.h"
 #include "conjure/engine/project_scripts.h"
 #include "engine/scene_gravity.h"
 #include "conjure/modules/module_manager.h"
@@ -30,6 +31,8 @@
     #include "conjure/renderer/renderer.h"
 #endif
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #include "conjure/physics/collision_mesh_asset.h"
+    #include "conjure/physics/physics_layers.h"
     #include "conjure/physics/physics_world.h"
 #endif
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
@@ -49,11 +52,50 @@
 
 namespace conjure::editor {
 
+    struct editor_context::edit_queries {
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+        std::unique_ptr<const physics::physics_world> snapshot{};
+        u64 structure = 0;
+        assets::asset_manager *manager = nullptr;
+        assets::asset_subscription changes = {};
+
+        ~edit_queries() {
+            if (manager != nullptr) {
+                manager->unsubscribe(changes);
+            }
+        }
+#endif
+    };
+
     namespace {
         [[nodiscard]] std::string project_text(const std::filesystem::path &path) {
             const auto text = path.generic_u8string();
             return std::string(text.begin(), text.end());
         }
+
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+        // Only explicit Edit queries pay for this read. Another editor can change the selected file
+        // without changing its size or timestamp. Leave the open project and its Undo baseline alone.
+        [[nodiscard]] core::result<physics::physics_layer_table> edit_query_layers(const engine::project &project) {
+            CONJURE_TRY_ASSIGN(const auto kind, core::vfs::native_kind_of(project.file_path()));
+            if (kind != core::vfs::native_entry_kind::REGULAR_FILE) {
+                return core::make_error(
+                  core::error_code::IO_FAILURE, "'{}' is not a regular file", project.file_name()
+                );
+            }
+            core::vfs::native_file_system files(project.root_directory(), true);
+            CONJURE_TRY_ASSIGN(const auto bytes, files.read_file(project.file_name()));
+            const std::string_view text(
+              bytes.empty() ? "" : reinterpret_cast<const char *>(bytes.data()), bytes.size()
+            );
+            CONJURE_TRY_ASSIGN(const auto disk, project.reparse(text));
+            const auto section = disk.description().extensions.root()["physics_layers"];
+            if (!section.is_valid() || section.is_null()) {
+                return physics::physics_layer_table{};
+            }
+            return physics::physics_layer_table::from_json(section);
+        }
+#endif
 
         constexpr usize LOG_EVENTS_PER_FRAME = 256;
 
@@ -271,6 +313,44 @@ namespace conjure::editor {
         return mEngine->context().physics;
     }
 
+    void editor_context::discard_edit_queries() noexcept {
+        mEditQueries.reset();
+    }
+
+    core::result<const physics::physics_world *> editor_context::query_physics() {
+        const physics::physics_world *simulation = physics();
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+        if (simulation != nullptr && mPlay->is_editing()) {
+            std::optional<physics::physics_layer_table> fromDisk = {};
+            if (project() != nullptr) {
+                CONJURE_TRY_ASSIGN(fromDisk, edit_query_layers(*project()));
+            }
+            const auto &layers = fromDisk ? *fromDisk : simulation->layers();
+            if (!mEditQueries) {
+                mEditQueries = std::make_unique<edit_queries>();
+                mEditQueries->manager = assets();
+                if (assets() != nullptr) {
+                    // A mesh can arrive, change, or disappear without an edit to the collider.
+                    mEditQueries->changes = assets()->subscribe([this](const assets::asset_event &event) {
+                        if (event.type == assets::asset_type_traits<physics::collision_mesh_asset>::id()) {
+                            mEditQueries->snapshot.reset();
+                        }
+                    });
+                }
+            }
+            auto &queries = *mEditQueries;
+            if (!queries.snapshot || queries.structure != scene().structure_version()
+              || queries.snapshot->layers() != layers) {
+                queries.snapshot.reset();
+                CONJURE_TRY_ASSIGN(queries.snapshot, simulation->query_snapshot(layers));
+                queries.structure = scene().structure_version();
+            }
+            return queries.snapshot.get();
+        }
+#endif
+        return simulation;
+    }
+
     scripting::script_runtime *editor_context::scripting() noexcept {
         return mEngine->context().scripting;
     }
@@ -378,6 +458,7 @@ namespace conjure::editor {
     }
 
     void editor_context::rebind(engine::application &engine) {
+        discard_edit_queries();
         mEngine = &engine;
         mPlay->drop_file_edits();
         mUndo.clear();
@@ -649,6 +730,7 @@ namespace conjure::editor {
     }
 
     void editor_context::set_scene_state(bool open, std::string path) {
+        discard_edit_queries();
         mSceneOpen = open;
         mScenePath = std::move(path);
         mSceneDirty = false;
@@ -1168,6 +1250,7 @@ namespace conjure::editor {
             runtime->on_component_values_dropped = {};
         }
 #endif
+        discard_edit_queries();
         mSceneAssetsSubscription.release();
         mGravitySubscription.release();
         mSceneAssets.attach(nullptr, nullptr);
