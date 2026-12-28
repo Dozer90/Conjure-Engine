@@ -46,7 +46,7 @@
 // reflected field, whether the file has its key or not, showing the live value. A row's tooltip is the setting's help,
 // then the engine's default while the file has no key. Each edit is one apply_render_default (one snake_case leaf
 // through project.set_settings, which updates the live defaults); a row whose key is in the file offers "Use engine
-// default" in its menu as well, which removes the key. The MSAA sample count is a choice of Off, 2x, 4x and 8x, the
+// default" in its menu as well, which removes the key. MSAA (its sample count) is a choice of Off, 2x, 4x and 8x, the
 // counts this machine cannot render greyed (all but Off in an editor without a renderer); while any count is greyed the
 // row's tooltip adds MSAA_LIMIT_HINT after the help. FXAA subpixel shows only while the post filter is FXAA or the file
 // holds its key. The problems the editor's lenient load found in the file's defaults (renderer::read_render_settings)
@@ -83,7 +83,7 @@ namespace conjure::editor::ui {
             static constexpr std::string_view ENGINE_DEFAULT_ITEM = "Use engine default";
 
             /// <summary>
-            /// The line the MSAA sample count row's tooltip adds, after its help, while this machine cannot
+            /// The line the MSAA row's tooltip adds, after its help, while this machine cannot
             /// render every count (its list greys the others).
             /// </summary>
             static constexpr std::string_view MSAA_LIMIT_HINT =
@@ -234,8 +234,22 @@ namespace conjure::editor::ui {
             /// </summary>
             [[nodiscard]] bool finds(std::string_view section, std::string_view key) const;
             [[nodiscard]] bool shows(std::string_view section, std::string_view key) const;
-            [[nodiscard]] bool finds_render_default(usize group) const;
+
+            /// <summary>
+            /// Whether the search finds a row the rendering group 'group' has now, 'stored' being the file's defaults;
+            /// one of the text limits' heading, name, and help, which shows both; and the sound groups or one of them.
+            /// </summary>
+            [[nodiscard]] bool finds_render_default(
+              const editor_context &context,
+              usize group,
+              const core::json::value &stored
+            ) const;
+            [[nodiscard]] bool finds_text_limits() const;
             [[nodiscard]] bool finds_sound_groups(const editor_context &context) const;
+
+            /// <summary>
+            /// Whether a page has something to draw that the search finds; the list leaves out every other page.
+            /// </summary>
             [[nodiscard]] bool page_matches(
               const editor_context &context,
               std::string_view page,

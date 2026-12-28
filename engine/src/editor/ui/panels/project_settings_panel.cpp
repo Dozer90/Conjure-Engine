@@ -66,6 +66,7 @@ namespace conjure::editor::ui {
         constexpr std::string_view PHYSICS_LAYERS_KEY = "physics_layers";
         constexpr std::string_view RUNTIME_SECTION = "runtime_components";
         constexpr std::string_view TEXT_SECTION = "ui/text";
+        constexpr std::string_view TEXT_LIMITS_TITLE = "Advanced";
 
         // The pages in the order of the list. A page of the Modules group is the settings object of the file with its
         // key; Layers and Sound Groups are drawn by project_list_sections.
@@ -270,6 +271,22 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
+        /// Whether a page draws a member of its settings object where it stands in the file. Not one that is_hidden, a
+        /// list with a section of its own (project_list_sections), or, with 'renderDefaults', the rendering defaults,
+        /// which are drawn a group each. The search looks at the same members, so it lists no page for one of these.
+        /// </summary>
+        [[nodiscard]] bool has_own_row(
+          std::string_view section,
+          std::string_view key,
+          bool renderDefaults
+        ) noexcept {
+            const bool listed = (section == "audio" && key == "groups") ||
+              (section == EXTENSIONS_SECTION && key == PHYSICS_LAYERS_KEY);
+            const bool grouped = renderDefaults && key == project_settings_panel::DEFAULTS_KEY;
+            return !is_hidden(section, key) && !listed && !grouped;
+        }
+
+        /// <summary>
         /// A member's label: its name in sentence words, except where people know it by another one.
         /// </summary>
         [[nodiscard]] std::string label_of(std::string_view section, std::string_view key) {
@@ -466,6 +483,63 @@ namespace conjure::editor::ui {
                 return std::string(key);
             }
             return {};
+        }
+
+        /// <summary>
+        /// A Defaults row's label: its field's name in sentence words, and MSAA by its letters, as people know it.
+        /// </summary>
+        [[nodiscard]] std::string default_label_of(renderer::render_settings_group group, std::string_view field) {
+            return is_msaa_row(group, field) ? "MSAA" : display::field_title(field);
+        }
+
+        /// <summary>
+        /// A Defaults group in project.json: "rendering.defaults.ssao".
+        /// </summary>
+        [[nodiscard]] std::string defaults_group_name(renderer::render_settings_group group) {
+            return file_key(
+              file_key(RENDERING_SECTION, project_settings_panel::DEFAULTS_KEY), renderer::to_string(group)
+            );
+        }
+
+        /// <summary>
+        /// Whether the search finds a Defaults group by its title or its name in the file: all its rows show then.
+        /// </summary>
+        [[nodiscard]] bool finds_default_group(const settings_window &window, renderer::render_settings_group group) {
+            return window.finds({GROUP_TITLES[static_cast<usize>(group)], defaults_group_name(group)});
+        }
+
+        /// <summary>
+        /// Whether the search finds a Defaults row by its label, its field's name in words ("MSAA sample count"), its
+        /// help, or its name in the file ("rendering.defaults.ssao.radius").
+        /// </summary>
+        [[nodiscard]] bool finds_default_field(
+          const settings_window &window,
+          renderer::render_settings_group group,
+          const core::reflect::type_info &type,
+          const core::reflect::field_info &field
+        ) {
+            return window.finds({
+              default_label_of(group, field.name),
+              display::field_title(field.name),
+              help::field_text(type, field),
+              file_key(defaults_group_name(group), file_key_of(group, field.name)),
+            });
+        }
+
+        /// <summary>
+        /// Whether a Defaults field has a row now. The FXAA subpixel does nothing without FXAA: it shows only for it,
+        /// or while the file's group, 'stored', holds the key, so a stray key can still be reset or its problem fixed.
+        /// </summary>
+        [[nodiscard]] bool has_default_row(
+          const renderer::render_settings &live,
+          const core::json::value &stored,
+          renderer::render_settings_group group,
+          const core::reflect::field_info &field
+        ) {
+            const bool subpixel =
+              group == renderer::render_settings_group::ANTI_ALIASING && field.name == FXAA_SUBPIXEL_FIELD;
+            return !subpixel || live.antiAliasing.post == renderer::post_anti_aliasing::FXAA ||
+              stored.contains(file_key_of(group, field.name));
         }
 
         /// <summary>
@@ -798,24 +872,35 @@ namespace conjure::editor::ui {
         return mWindow->narrowed() ? std::format("found/{}", key) : std::string(key);
     }
 
-    bool project_settings_panel::finds_render_default(usize group) const {
+    bool project_settings_panel::finds_render_default(
+      const editor_context &context,
+      usize group,
+      const core::json::value &stored
+    ) const {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-        const renderer::render_settings settings = {};
         const auto settingsGroup = static_cast<renderer::render_settings_group>(group);
-        const std::string_view key = renderer::to_string(settingsGroup);
-        if (mWindow->finds({GROUP_TITLES[group], key})) {
+        if (finds_default_group(*mWindow, settingsGroup)) {
             return true;
         }
-        const group_view view = group_of(settings, settingsGroup);
+        const renderer::render_settings &live = context.engine_context().renderDefaults->get();
+        const core::json::value storedGroup = stored[renderer::to_string(settingsGroup)];
+        const group_view view = group_of(live, settingsGroup);
         return view.type != nullptr && std::any_of(
           view.type->fields.begin(), view.type->fields.end(), [&](const core::reflect::field_info &field) {
-              return mWindow->finds({display::field_title(field.name), help::field_text(*view.type, field)});
+              return finds_default_field(*mWindow, settingsGroup, *view.type, field) &&
+                has_default_row(live, storedGroup, settingsGroup, field);
           }
         );
 #else
+        (void) context;
         (void) group;
+        (void) stored;
         return false;
 #endif
+    }
+
+    bool project_settings_panel::finds_text_limits() const {
+        return mWindow->finds({TEXT_LIMITS_TITLE}) || finds("ui", "text");
     }
 
     bool project_settings_panel::page_matches(
@@ -833,21 +918,38 @@ namespace conjure::editor::ui {
         }
         const engine::project_description &description = context.project()->description();
         if (page == LAYERS_PAGE) {
-            return mWindow->finds({"Object Layers", "Collision Layers", "Collides With"}) ||
-              std::any_of(description.layers.begin(), description.layers.end(), [this](const std::string &name) {
-                  return mWindow->finds({name});
-              });
+            const auto named = [this](const std::string &name) {
+                return mWindow->finds({name});
+            };
+            if (mWindow->finds({"Object Layers", "Collision Layers", "Collides With"}) || finds({}, "layers") ||
+                finds(EXTENSIONS_SECTION, PHYSICS_LAYERS_KEY) ||
+                std::any_of(description.layers.begin(), description.layers.end(), named)) {
+                return true;
+            }
+            const core::result<project_lists> lists = project_lists::read(description);
+            return lists.has_value() &&
+              std::any_of(lists.value().collisions.begin(), lists.value().collisions.end(), named);
         }
-        for (const auto [key, item] : file.root()[page].members()) {
-            if (is_hidden(page, key)) {
+        if (page == "window" && finds(page, "title")) {
+            // Its row is there without the key in the file, showing the project's name.
+            return true;
+        }
+        const core::json::value members = file.root()[page];
+        const bool renderDefaults = draws_render_defaults(context, page);
+        for (const auto [key, item] : members.members()) {
+            if (!has_own_row(page, key, renderDefaults)) {
                 continue;
             }
             if (finds(page, key)) {
                 return true;
             }
             if (page == "ui" && key == "text") {
-                for (const engine::ui_text_field &field : engine::ui_text_fields()) {
-                    if (finds(TEXT_SECTION, field.key)) {
+                if (finds_text_limits()) {
+                    return true;
+                }
+                for (const auto [limit, value] : item.members()) {
+                    (void) value;
+                    if (finds(TEXT_SECTION, limit)) {
                         return true;
                     }
                 }
@@ -857,9 +959,9 @@ namespace conjure::editor::ui {
             return finds_sound_groups(context);
         }
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-        if (draws_render_defaults(context, page)) {
+        if (renderDefaults) {
             for (usize group = 0; group < renderer::SETTINGS_GROUP_COUNT; ++group) {
-                if (finds_render_default(group)) {
+                if (finds_render_default(context, group, members[DEFAULTS_KEY])) {
                     return true;
                 }
             }
@@ -870,9 +972,10 @@ namespace conjure::editor::ui {
 
     bool project_settings_panel::finds_sound_groups(const editor_context &context) const {
         const auto &groups = context.project()->description().audio.groups;
-        return mWindow->finds({"Sound Groups"}) || std::any_of(groups.begin(), groups.end(), [this](const auto &group) {
-            return mWindow->finds({group.name});
-        });
+        return mWindow->finds({"Sound Groups"}) || finds("audio", "groups") ||
+          std::any_of(groups.begin(), groups.end(), [this](const auto &group) {
+              return mWindow->finds({group.name});
+          });
     }
 
     void project_settings_panel::draw_page(
@@ -1072,11 +1175,7 @@ namespace conjure::editor::ui {
         // a group per settings group, a row per reflected field.
         const bool renderDefaults = draws_render_defaults(context, section);
         for (const auto [key, item] : members.members()) {
-            if (is_hidden(section, key) || (renderDefaults && key == DEFAULTS_KEY)) {
-                continue;
-            }
-            if ((section == "audio" && key == "groups") ||
-                (section == EXTENSIONS_SECTION && key == PHYSICS_LAYERS_KEY)) {
+            if (!has_own_row(section, key, renderDefaults)) {
                 continue;
             }
             ++entries;
@@ -1107,13 +1206,14 @@ namespace conjure::editor::ui {
       kit::property_section &section,
       const core::json::value &stored
     ) {
+        const bool both = finds_text_limits();
         bool titled = false;
         for (const auto [key, item] : stored.members()) {
-            if (!shows(TEXT_SECTION, key)) {
+            if (!both && !shows(TEXT_SECTION, key)) {
                 continue;
             }
             if (!titled) {
-                section.subheading("Advanced");
+                section.subheading(TEXT_LIMITS_TITLE);
                 titled = true;
             }
             draw_row(context, section, TEXT_SECTION, key, item, true);
@@ -1509,7 +1609,7 @@ namespace conjure::editor::ui {
         for (usize index = 0; index < renderer::SETTINGS_GROUP_COUNT; ++index) {
             const renderer::render_settings_group group = static_cast<renderer::render_settings_group>(index);
             const std::string_view groupKey = renderer::to_string(group);
-            if (mWindow->narrowed() && !finds_render_default(index)) {
+            if (mWindow->narrowed() && !finds_render_default(context, index, stored)) {
                 continue;
             }
             const kit::property_group_props bodyProps = {
@@ -1518,7 +1618,7 @@ namespace conjure::editor::ui {
               .defaultOpen = mWindow->narrowed() || group == renderer::render_settings_group::ANTI_ALIASING,
             };
             const kit::property_group body(section, group_key(groupKey), bodyProps);
-            const bool wholeGroup = !mWindow->narrowed() || mWindow->finds({GROUP_TITLES[index], groupKey});
+            const bool wholeGroup = !mWindow->narrowed() || finds_default_group(*mWindow, group);
             draw_copy_name_menu(body.menu_requested(), COPY_SETTING_NAME_ITEM, file_key(defaultsName, groupKey));
             draw_defaults_notes(section, defaults_pointer(groupKey), false);
             const group_view view = group_of(live, group);
@@ -1530,29 +1630,23 @@ namespace conjure::editor::ui {
             const core::json::document defaultValues = reflected_group(engineDefaults, group);
             const core::json::value storedGroup = stored[groupKey];
             for (const core::reflect::field_info &field : view.type->fields) {
+                if (!has_default_row(live, storedGroup, group, field) ||
+                    (!wholeGroup && !finds_default_field(*mWindow, group, *view.type, field))) {
+                    continue;
+                }
                 default_row row = {};
                 row.group = group;
                 row.field = &field;
                 row.help = help::field_text(*view.type, field);
-                if (!wholeGroup && !mWindow->finds({display::field_title(field.name), row.help})) {
-                    continue;
-                }
                 row.groupKey = groupKey;
                 row.fileKey = file_key_of(group, field.name);
                 row.pointer = defaults_pointer(groupKey, row.fileKey);
-                row.label = display::field_title(field.name);
+                row.label = default_label_of(group, field.name);
                 row.live = values.root()[field.name];
                 row.inFile = storedGroup.contains(row.fileKey);
                 const core::json::document engineLeaf =
                   renderer::render_setting_leaf_to_json(group, field.name, defaultValues.root()[field.name]);
                 row.engineDefault = shown_value_text(group, field, engineLeaf.root()[groupKey][row.fileKey]);
-                // The FXAA subpixel does nothing without FXAA: shown only for it, or while the file holds the key, so a
-                // stray key can still be reset or its problem fixed.
-                const bool fxaaSubpixel =
-                  group == renderer::render_settings_group::ANTI_ALIASING && field.name == FXAA_SUBPIXEL_FIELD;
-                if (fxaaSubpixel && live.antiAliasing.post != renderer::post_anti_aliasing::FXAA && !row.inFile) {
-                    continue;
-                }
                 draw_default_row(context, section, row);
             }
         }

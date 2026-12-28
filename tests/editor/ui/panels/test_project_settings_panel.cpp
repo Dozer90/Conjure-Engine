@@ -903,11 +903,99 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(has_page("rendering"));
         CHECK(has_row("/rendering/defaults/post_process/bloom_intensity"));
         CHECK_FALSE(has_row("/rendering/defaults/anti_aliasing/msaa_sample_count"));
+        // By its key in the file too, alone and in full, as the row's menu copies it.
+        for (const char *name : {"bloom_intensity", "rendering.defaults.post_process.bloom_intensity"}) {
+            CAPTURE(name);
+            search(name);
+            CHECK(has_page("rendering"));
+            CHECK(has_row("/rendering/defaults/post_process/bloom_intensity"));
+            CHECK(default_rows_drawn() == 1);
+        }
+        // MSAA by the longer words as well.
+        search("msaa sample count");
+        CHECK(has_row("/rendering/defaults/anti_aliasing/msaa_sample_count"));
+        CHECK(default_rows_drawn() == 1);
+        // The FXAA subpixel has a row only while FXAA is on, so only then is it found.
+        search("subpixel");
+        CHECK_FALSE(has_page("rendering"));
+        const core::json::document fxaa = core::json::init_value("FXAA").to_document();
+        REQUIRE(panel.apply_render_default(editor.context(), "anti_aliasing", "post", fxaa));
+        frames(editor, panel, scope, 2);
+        CHECK(has_page("rendering"));
+        CHECK(has_row("/rendering/defaults/anti_aliasing/fxaa_subpixel"));
+        CHECK(default_rows_drawn() == 1);
 #endif
         // What no page shows is not found either.
+        const u32 sent = panel.edits_sent();
         search("schema_version");
         CHECK(record().find("no_match") != nullptr);
-        CHECK(panel.edits_sent() == 0);
+        CHECK(panel.edits_sent() == sent);
+    }
+
+    TEST_CASE("project_settings_panel - a page a search lists shows what was found, and no page is listed for what "
+      "none shows") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("layers": ["Pickup"], "audio": {"groups": [{"name": "Hits"}]}, "extensions":
+          {"physics_layers": {"names": ["default", "projectile"], "ignore": []}},
+          "rendering": {"defaults": {"ssao": {"radius": 0.75}}})";
+        layers_view view(options);
+        const auto listed = [] {
+            std::vector<std::string> pages = {};
+            for (const kit::record_item &item : record().items()) {
+                if (item.kind == kit::widget_kind::NAV_ROW) {
+                    pages.emplace_back(record().key_of(item));
+                }
+            }
+            return pages;
+        };
+        const auto search = [&](const char *text) {
+            type_into(view.editor, view.panel, view.scope, CONJURE_REQUIRE_NOT_NULL(record().find("search")).id, text);
+            return listed();
+        };
+        // The rows of the page 'key', which the search listed.
+        const auto rows_of = [&](std::string_view key) {
+            const std::span<const kit::record_item> items = record().items();
+            const auto page = std::ranges::find_if(items, [key](const kit::record_item &item) {
+                return item.kind == kit::widget_kind::NAV_ROW && record().key_of(item) == key;
+            });
+            REQUIRE(page != items.end());
+            view.click(*page);
+            std::vector<std::string> rows = {};
+            for (const kit::record_item &item : record().items()) {
+                if (item.kind == kit::widget_kind::PROPERTY_ROW) {
+                    rows.emplace_back(record().key_of(item));
+                }
+            }
+            return rows;
+        };
+        using names = std::vector<std::string>;
+        // The project's own name stands in for a title the file doesn't have, and its row is found as any other is.
+        REQUIRE_FALSE(view.editor.context().project()->to_json().root()["window"].contains("title"));
+        CHECK(std::ranges::count(search("window.title"), "window") == 1);
+        CHECK(rows_of("window") == names{"/window/title"});
+        // Lists with a section of their own are on its page alone, by their name in the file, their help, or an entry.
+        CHECK(search("projectile") == names{std::string(project_settings_panel::LAYERS_PAGE)});
+        CHECK(std::ranges::count(rows_of(project_settings_panel::LAYERS_PAGE), "collision_1") == 1);
+        CHECK(search("physics_layers") == names{std::string(project_settings_panel::LAYERS_PAGE)});
+        CHECK(std::ranges::count(search("layers"), "extensions") == 0);
+        CHECK(search("mix groups") == names{"audio"});
+        CHECK(std::ranges::count(rows_of("audio"), "audio.groups[0]") == 1);
+        // The two text limits are one member of the file.
+        CHECK(search("two limits") == names{"ui"});
+        CHECK(rows_of("ui") == names{"/ui/text/dynamic_pool_pages", "/ui/text/rasterise_per_frame"});
+        // Whatever is searched for, no page is listed for nothing.
+        for (const char *text : {"default", "defaults", "layers", "limits", "groups", "sound", "name", "text"}) {
+            CAPTURE(text);
+            const names pages = search(text);
+            REQUIRE_FALSE(pages.empty());
+            for (const std::string &page : pages) {
+                CAPTURE(page);
+                CHECK(std::ranges::any_of(rows_of(page), [](const std::string &row) {
+                    return !row.ends_with("#none");
+                }));
+            }
+        }
+        CHECK(view.panel.edits_sent() == 0);
     }
 
     TEST_CASE("project_settings_panel - a list draft survives another page and a closed window") {
@@ -2447,7 +2535,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
             return std::string(record().text_of(record().items()[row_index(pointer)]));
         };
         CHECK(label_of(default_row("post_process", "manual_ev100")) == "Manual EV100");
-        CHECK(label_of(default_row("anti_aliasing", "msaa_sample_count")) == "MSAA sample count");
+        CHECK(label_of(default_row("anti_aliasing", "msaa_sample_count")) == "MSAA");
         CHECK(label_of(default_row("anti_aliasing", "post")) == "Post");
         CHECK(label_of(default_row("shadows", "pcf_radius_texels")) == "PCF radius texels");
         CHECK(label_of(default_row("ssao", "radius")) == "Radius");
