@@ -148,7 +148,7 @@ namespace conjure::editor::ui {
             ++item.start;
             if (item.size() == 0) {
                 set_rows(seq, 0);
-                byMessage.erase(byMessage.find(*item.key));
+                byMessage.erase(*item.key);
                 return;
             }
             if (item.expanded) {
