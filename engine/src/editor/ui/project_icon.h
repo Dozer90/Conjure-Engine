@@ -99,8 +99,14 @@ namespace conjure::editor::ui {
 
         public:
             /// <summary>
+            /// Begins a frame of icons, before the first is shown: takes what a job has read since the last one. Only
+            /// here does a picture go, so one that a row shows stays the frame's.
+            /// </summary>
+            void begin(editor_context &context);
+
+            /// <summary>
             /// The ImGui texture of the icon of the project whose file is 'projectFile' (UTF-8), a square to be drawn
-            /// whole, 'side' pixels wide. For each frame that draws it. 0 while a job has not read it yet, for an empty
+            /// whole, 'side' pixels wide. After the frame's begin(). 0 while a job has not read it yet, for an empty
             /// path, for a project without a picture of its own, and for one whose picture is missing, broken, or
             /// outside the project's folder: Conjure's icon stands in for all of them.
             /// </summary>

@@ -636,6 +636,7 @@ namespace conjure::editor::ui {
         usize asked = 0;
         std::optional<usize> pointed = std::nullopt;
         std::optional<usize> focused = std::nullopt;
+        mIcons->begin(context);
         f32 top = area.min.y;
         for (usize index = 0; index < mEntries.size(); ++index) {
             const kit::id_scope scope(static_cast<u64>(index));

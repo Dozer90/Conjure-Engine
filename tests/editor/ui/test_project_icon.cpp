@@ -11,6 +11,7 @@
 #include "editor/ui/project_icon.h"
 
 #include "conjure/core/image.h"
+#include "conjure/core/jobs/dedicated_thread.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/math.h"
 #include "conjure/core/types.h"
@@ -31,6 +32,7 @@
 #include <cmath>
 #include <filesystem>
 #include <format>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -85,6 +87,14 @@ namespace {
     }
 
     /// <summary>
+    /// What a frame that draws 'file' alone shows for it.
+    /// </summary>
+    [[nodiscard]] u64 show_alone(editor_test::picture_editor &editor, recent_icons &icons, std::string_view file) {
+        icons.begin(editor.context());
+        return icons.show(editor.context(), file, SIDE);
+    }
+
+    /// <summary>
     /// Frames that show 'files' in this order until the last one has its picture; what each shows then. One project is
     /// read after the other, so all of them were read by then.
     /// </summary>
@@ -96,6 +106,7 @@ namespace {
         std::vector<u64> shown = {};
         REQUIRE(editor_test::step_until([&] {
             shown.clear();
+            icons.begin(editor.context());
             for (const std::string &file : files) {
                 shown.push_back(icons.show(editor.context(), file, SIDE));
             }
@@ -119,6 +130,7 @@ TEST_SUITE("editor/ui/project_icon") {
         for (const char *path : {"", "/games/one/one.cnjr", "/games/two/two.cnjr"}) {
             CAPTURE(path);
             const ImGuiWindow *window = frame.frame([&] {
+                icons.begin(editor.context());
                 draw_project_icon(kit::painter::window(), tile, icons.show(editor.context(), path, 68));
             });
             const ImDrawList &drawList = kit_test::window_draw_list(window);
@@ -202,16 +214,16 @@ TEST_SUITE("editor/ui/project_icon") {
         const u32 before = editor.window_renderer().imgui()->texture_count();
         recent_icons icons = {};
         // No frame waits for the disk.
-        CHECK(icons.show(editor.context(), file, SIDE) == 0);
+        CHECK(show_alone(editor, icons, file) == 0);
         const u64 picture = wait_for_last(editor, icons, {file})[0];
-        CHECK(icons.show(editor.context(), file, SIDE) == picture);
+        CHECK(show_alone(editor, icons, file) == picture);
         CHECK(editor.window_renderer().imgui()->texture_count() == before + 1);
         // The project was only read: nothing was imported or written into its folder.
         CHECK_FALSE(std::filesystem::exists(folders.file("one/.conjure")));
         CHECK_FALSE(std::filesystem::exists(folders.file("one/assets/art/logo.png.meta")));
         // The engine's own renderer has no ImGui renderer to draw with.
         editor.use_window_renderer(false);
-        CHECK(icons.show(editor.context(), file, SIDE) == 0);
+        CHECK(show_alone(editor, icons, file) == 0);
     }
 
     TEST_CASE("recent_icons - #492 a picture that is missing, broken, or not the project's own leaves Conjure's icon") {
@@ -262,17 +274,44 @@ TEST_SUITE("editor/ui/project_icon") {
         const u64 picture = wait_for_last(editor, icons, {file})[0];
         CHECK(write_project(folders, "one", "") == file);
         // The disk is read when it is asked for again, never by itself. The picture stays until the answer is there.
-        CHECK(icons.show(editor.context(), file, SIDE) == picture);
+        CHECK(show_alone(editor, icons, file) == picture);
         icons.ask_again();
-        CHECK(icons.show(editor.context(), file, SIDE) == picture);
+        CHECK(show_alone(editor, icons, file) == picture);
         u64 shown = picture;
         REQUIRE(editor_test::step_until([&] {
-            shown = icons.show(editor.context(), file, SIDE);
+            shown = show_alone(editor, icons, file);
             editor.end_frame();
         }, [&] {
             return shown == 0;
         }));
         CHECK(editor.window_renderer().imgui()->texture_count() == before);
+    }
+
+    TEST_CASE("recent_icons - #492 a picture a row has drawn stays for that frame, though a job finds it gone") {
+        testing::temp_directory folders = {};
+        write_picture(folders, "one/assets/logo.png", core::rgba8{10, 200, 30, 255});
+        const std::string file = write_project(folders, "one", "assets://logo.png");
+        const std::string next = write_project(folders, "two", "");
+        editor_test::picture_editor editor = {};
+        editor.use_window_renderer(true);
+        recent_icons icons = {};
+        const u64 picture = wait_for_last(editor, icons, {next, file})[1];
+        const u32 registered = editor.window_renderer().imgui()->texture_count();
+        CHECK(write_project(folders, "one", "") == file);
+        icons.ask_again();
+        CHECK(show_alone(editor, icons, file) == picture);
+        // The job ends between two rows of one frame. Not waited for on this thread: the main one reads no disk.
+        core::jobs::dedicated_thread waiting("icon-read", [&editor](std::stop_token) {
+            editor.context().engine_context().jobs->wait_idle();
+        });
+        waiting.join();
+        // The first row's id is in the draw list by now, and the renderer draws the font atlas for one it lacks.
+        CHECK(icons.show(editor.context(), next, SIDE) == 0);
+        CHECK(editor.window_renderer().imgui()->texture_count() == registered);
+        CHECK(icons.show(editor.context(), file, SIDE) == picture);
+        editor.end_frame();
+        CHECK(show_alone(editor, icons, file) == 0);
+        CHECK(editor.window_renderer().imgui()->texture_count() == registered - 1);
     }
 
     TEST_CASE("recent_icons - #492 a read the full queue runs in a frame leaves the disk alone, and a worker does it") {
@@ -286,7 +325,7 @@ TEST_SUITE("editor/ui/project_icon") {
         core::jobs::job_system inlineJobs = {};
         auto *workers = std::exchange(editor.context().engine_context().jobs, &inlineJobs);
         for (int frame = 0; frame < 3; ++frame) {
-            CHECK(icons.show(editor.context(), file, SIDE) == 0);
+            CHECK(show_alone(editor, icons, file) == 0);
         }
         editor.context().engine_context().jobs = workers;
         CHECK(wait_for_last(editor, icons, {file})[0] != 0);

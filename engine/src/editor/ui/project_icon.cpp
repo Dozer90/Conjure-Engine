@@ -205,7 +205,7 @@ namespace conjure::editor::ui {
     // The textures stay with the renderer, which may be gone by now: the start screen goes with its layer.
     recent_icons::~recent_icons() = default;
 
-    u64 recent_icons::show(editor_context &context, std::string_view projectFile, u32 side) {
+    void recent_icons::begin(editor_context &context) {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         renderer::renderer *instance = context.renderer();
         const void *backend = instance != nullptr ? instance->imgui() : nullptr;
@@ -216,8 +216,18 @@ namespace conjure::editor::ui {
             mReading = false;
             mBackend = backend;
         }
+        if (mBackend != nullptr) {
+            take_finished(context);
+        }
+#else
+        (void) context;
+#endif
+    }
+
+    u64 recent_icons::show(editor_context &context, std::string_view projectFile, u32 side) {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         core::jobs::job_system *jobs = context.engine_context().jobs;
-        if (backend == nullptr || jobs == nullptr || projectFile.empty()) {
+        if (mBackend == nullptr || jobs == nullptr || projectFile.empty()) {
             return 0;
         }
         const u32 wantedSide = std::clamp(side, 1u, asset_pictures::MAX_SIDE);
@@ -225,7 +235,6 @@ namespace conjure::editor::ui {
             ask_again();
             mSide = wantedSide;
         }
-        take_finished(context);
         auto found = mPictures.find(projectFile);
         if (found == mPictures.end()) {
             // No picture leaves the map but all together, so the count is a number no other one has.
@@ -234,6 +243,7 @@ namespace conjure::editor::ui {
             found = mPictures.emplace(std::string(projectFile), added).first;
         }
         shown_picture &entry = found->second;
+        const renderer::renderer *instance = context.renderer();
         if (entry.imguiTexture != 0 && instance->find_texture(recent_icon_id(entry.number)) != entry.texture) {
             // A new renderer at the old one's address: it never had this picture.
             entry.texture = {};
