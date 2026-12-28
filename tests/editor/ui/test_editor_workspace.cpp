@@ -2501,6 +2501,35 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(window.DockId == 0);
     }
 
+    TEST_CASE("editor_workspace - File > Export... brings an open Export window in front of the one that covers it") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        for (int frame = 0; frame < 3; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        click_menu(editor, workspace, scope, "File", "Export...");
+        click_menu(editor, workspace, scope, "Window", "project_settings");
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        ImGuiWindow *exporting = panel_window("export");
+        ImGuiWindow *settings = panel_window("project_settings");
+        REQUIRE(exporting != nullptr);
+        REQUIRE(settings != nullptr);
+        REQUIRE(exporting->Active);
+        REQUIRE(settings->Active);
+        REQUIRE(ImGui::IsWindowAbove(settings, exporting));
+
+        click_menu(editor, workspace, scope, "File", "Export...");
+        draw_frame(editor, workspace, scope);
+        CHECK(ImGui::IsWindowAbove(exporting, settings));
+        const ImGuiWindow *focused = ImGui::GetCurrentContext()->NavWindow;
+        REQUIRE(focused != nullptr);
+        CHECK(focused->RootWindow == exporting);
+    }
+
     TEST_CASE("editor_workspace - an old layout with the Project settings tab keeps every other panel's place") {
         editor_test::headless_editor editor = {};
         std::map<std::string, ImGuiID> docks = {};

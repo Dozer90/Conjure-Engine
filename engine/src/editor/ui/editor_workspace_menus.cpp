@@ -1111,7 +1111,7 @@ namespace conjure::editor::ui {
         }
         kit::menu_separator();
         if (item("Export...", {}, hasProject && !context.safe_mode())) {
-            (void) open_panel("export");
+            (void) show_panel("export");
         }
         kit::menu_separator();
         if (item("Quit")) {
