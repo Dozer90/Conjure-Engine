@@ -138,10 +138,15 @@ namespace conjure::editor {
         if (!made.has_value() && !made.get_error().is(core::error_code::ALREADY_EXISTS)) {
             return made;
         }
-        CONJURE_TRY_ASSIGN(
-          mLock,
-          core::file_lock::try_acquire(folder / EXPORT_LOG_LOCK, core::file_lock_open::CREATE)
-        );
+        auto lock = core::file_lock::try_acquire(folder / EXPORT_LOG_LOCK, core::file_lock_open::CREATE);
+        if (!lock.has_value()) {
+            // A volume without file locks still gets its log file, as the add-ons are built there too.
+            if (lock.get_error().generic_code() == core::error_code::UNSUPPORTED) {
+                return core::result<void>::success();
+            }
+            return lock.get_error();
+        }
+        mLock = std::move(lock).value();
         if (!mLock.held()) {
             return core::error(core::error_code::ALREADY_EXISTS, "Another export of this project uses it.");
         }

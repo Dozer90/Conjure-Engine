@@ -10030,6 +10030,35 @@ TEST_SUITE("engine/export") {
         fixture.check_earlier_export();
     }
 
+    TEST_CASE("export_run - a last build that cannot go after a good one is a warning that names it") {
+        // The next export would take it for the good build of an editor that died, and ship the old add-on.
+        const addon_fixture fixture({"alpha"}, "dist");
+        fixture.write_sources("alpha");
+        fixture.place("alpha", "last build");
+        fixture.script(fixture.build_line("alpha", "new build"));
+        core::result<std::unique_ptr<export_run>> begun = fixture.begin(fixture.settings());
+        CONJURE_REQUIRE_OK(begun);
+        begun.value()->advance(export_wait::POLL);
+        REQUIRE(begun.value()->current_step() == export_pipeline::STEP_NAMES[0]);
+        // A folder with a file in it has the name now, which no removal of a file takes away.
+        const std::filesystem::path last = fixture.last("alpha");
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(last, error));
+        write_file(last / "held", "x");
+
+        while (!begun.value()->finished()) {
+            begun.value()->advance(export_wait::BLOCK);
+        }
+
+        const core::result<export_report> ended = begun.value()->take_result();
+        CONJURE_REQUIRE_OK(ended);
+        CHECK(file_text(fixture.binary("alpha")) == "new build");
+        const std::string name = utf8(last.filename());
+        CHECK(std::ranges::count_if(ended.value().warnings, [&name](const std::string &warning) {
+            return warning.find(name) != std::string::npos;
+        }) == 1);
+    }
+
     TEST_CASE("export_run - an export that is stopped while cmake works puts the last build back") {
         const addon_fixture fixture({"alpha"}, "dist");
         fixture.write_sources("alpha");

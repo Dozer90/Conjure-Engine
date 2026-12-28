@@ -407,6 +407,24 @@ TEST_SUITE("editor/export_log") {
         CHECK_FALSE(std::filesystem::exists(lock_file(root)));
     }
 
+    TEST_CASE("project.export - its log file names no step that this export leaves out") {
+        editor_test::headless_editor editor;
+        (void) editor.ok("scene.save");
+        const std::filesystem::path root = editor.project_directory();
+        core::json::document args = export_args(root / "exported");
+        args.set("publishManaged", false);
+        args.set("checkStartup", true);
+        (void) editor.ok("project.export", args);
+        const std::string text = editor_test::read_text_file(log_file(root));
+        CAPTURE(text);
+        // The scripts stay out, and without a player there is nothing to start.
+        CHECK(text.find("\nBuild Scripts: no") != std::string::npos);
+        CHECK(text.find("\nCheck Game Startup: no\n") != std::string::npos);
+        const std::vector<std::string> lines = own_lines(log_file(root));
+        CHECK(std::ranges::find(lines, title("cook_assets")) != lines.end());
+        CHECK(std::ranges::find(lines, title("publish_managed")) == lines.end());
+    }
+
     TEST_CASE("project.export - the log file of one that failed names the step and ends with the cause") {
         editor_test::headless_editor editor(game_with_a_warning());
         (void) editor.ok("scene.save");

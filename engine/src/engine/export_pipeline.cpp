@@ -3712,7 +3712,16 @@ void export_run::state::settle_last_builds(bool built) {
         }
         const std::filesystem::path last = last_build_of(addon.binary);
         if (built) {
-            (void) remove_binary(last);
+            // The next export would take one that stays for the good build of an editor that died.
+            if (const core::result<void> removed = remove_binary(last); !removed.has_value()) {
+                report.warnings.push_back(std::format(
+                  "The last build of the C++ add-on '{}' could not be removed. Delete '{}' before the next export, or "
+                  "that one takes it back: {}",
+                  addon.name,
+                  display_utf8(last),
+                  removed.get_error().message()
+                ));
+            }
             continue;
         }
         core::result<void> back = remove_binary(addon.binary);

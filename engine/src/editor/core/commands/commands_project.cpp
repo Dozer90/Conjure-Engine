@@ -2069,7 +2069,7 @@ namespace conjure::editor::support {
               engine::to_string(description.scripting.exportMode),
               answer(description.scripting.exportDebugSymbols),
               settings.copyRuntime ? display_path(settings.distributionDirectory) : "not copied",
-              answer(settings.checkStartup),
+              answer(settings.checkStartup && settings.copyRuntime),
               answer(settings.requireNewDirectory),
               answer(settings.replaceEarlierExport)
             );
@@ -2197,6 +2197,9 @@ namespace conjure::editor::support {
               std::make_unique<export_note>(context.project()->root_directory(), settings.outputDirectory);
             auto steps = engine::export_pipeline::steps_with_work(game, context.modules(), settings.buildNativeModule);
             const bool buildsAddons = steps.front() == engine::export_pipeline::STEP_NAMES[0];
+            if (!settings.publishManaged) {
+                std::erase(steps, engine::export_pipeline::STEP_NAMES[2]);
+            }
             const std::shared_ptr<export_progress> progress = std::make_shared<export_progress>(
               context,
               invocation.clientId,
