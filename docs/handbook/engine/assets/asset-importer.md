@@ -40,6 +40,14 @@ using asset_path_resolver = std::function<std::optional<asset_id>(std::string_vi
 
 Resolves a mount-relative source path to the uuid of its primary asset.
 
+### `asset_source_reader` {#symbol-asset-source-reader}
+
+```cpp
+using asset_source_reader = std::function<core::result<std::vector<std::byte>>(std::string_view assetPath)>;
+```
+
+Reads a source file by asset path (&quot;engine://ui/library/inputs/button.ui.json&quot;) from its mount.
+
 ### `cooked_fact_reader` {#symbol-cooked-fact-reader}
 
 ```cpp

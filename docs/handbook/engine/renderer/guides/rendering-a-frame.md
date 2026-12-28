@@ -6,7 +6,7 @@
 |---|---|
 | Name | Rendering a frame |
 | Module | Renderer |
-| `#include` | `conjure/renderer/camera.h`, `conjure/renderer/components.h`, `conjure/renderer/debug_draw.h`, `conjure/renderer/gpu_ids.h`, `conjure/renderer/imgui_renderer.h`, `conjure/renderer/light.h`, `conjure/renderer/limits.h`, `conjure/renderer/render_scene.h`, `conjure/renderer/render_settings.h`, `conjure/renderer/render_target.h`, `conjure/renderer/renderer.h`, `conjure/renderer/sprite_batch.h`, `conjure/renderer/ui_draw_list.h` |
+| `#include` | `conjure/renderer/camera.h`, `conjure/renderer/components.h`, `conjure/renderer/debug_draw.h`, `conjure/renderer/gpu_ids.h`, `conjure/renderer/imgui_renderer.h`, `conjure/renderer/light.h`, `conjure/renderer/limits.h`, `conjure/renderer/particles.h`, `conjure/renderer/render_scene.h`, `conjure/renderer/render_settings.h`, `conjure/renderer/render_target.h`, `conjure/renderer/renderer.h`, `conjure/renderer/sprite_batch.h`, `conjure/renderer/ui_draw_list.h` |
 | Overview | [Renderer](../../renderer.md) |
 
 <!-- doc-content:purpose:start -->

@@ -11,13 +11,14 @@ kind: header
 | File Path | `engine/include/conjure/editor/protocol/audit_log.h` |
 | C++ guides | [Access tokens and the audit log](../guides/access-and-audit.md), [The AI control protocol](../guides/ai-protocol.md), [The editor](../guides/index.md) |
 
-<p>The audit log of the AI control protocol: one line of JSON per command a transport client had dispatched, appended to &lt;project&gt;/.conjure/ai_audit.log. The protocol server owns the log and decides what is recorded; this class formats a record, keeps tokens out of it and keeps the files bounded. Main thread only.</p>
+<p>The audit log of the AI control protocol: one JSON line per dispatched command, plus a linked outcome for one accepted asynchronously. The protocol server owns the log at &lt;project&gt;/.conjure/ai_audit.log. This class formats a record, keeps tokens out of it and keeps the files bounded. Main thread only.</p>
 
 ## Structs
 
 | File | Description |
 |---|---|
 | [`audit_entry`](audit-log/audit-entry.md) | One dispatched command as the audit log records it. The views must outlive the <code>record()</code> call only. |
+| [`audit_log::accepted_command`](audit-log/audit-log-accepted-command.md) |  |
 
 ## Classes
 

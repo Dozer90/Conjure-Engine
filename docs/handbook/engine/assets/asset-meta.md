@@ -29,7 +29,7 @@ kind: header
 <div class="function-declaration" id="function-canonical-settings-hash-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/types.html#symbol-u64">u64</a> canonical_settings_hash(
     <span class="k">const</span> <a href="../core/json/value/json-value.html">core::json::value</a> &amp;settings);</code></pre></div>
 
-<p>Hash of the canonical form of a settings value (sorted keys, minified): independent of key order and whitespace. An invalid value hashes like an empty object.</p>
+<p>Hash of the canonical form of a settings value (sorted keys, minified): independent of key order and whitespace. An invalid value hashes like an empty object. A spriteSheet object also includes the cut texture payload version, so older editors recook it too.</p>
 
 #### `is_meta_path` {#function-is-meta-path}
 

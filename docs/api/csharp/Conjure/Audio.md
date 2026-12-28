@@ -101,3 +101,11 @@ Resuming a group leaves any other group or individual pauses in place.
     <span class="k">float</span> gain)</code></pre></div>
 
 <p>Sets the gain of a named mix group (<code><a href="https://learn.microsoft.com/dotnet/api/system.collections.generic.keynotfoundexception">KeyNotFoundException</a></code> for an unknown one).</p>
+
+#### `SetGroupPaused` {#function-setgrouppaused}
+
+<div class="function-declaration" id="function-setgrouppaused-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">void</span> SetGroupPaused(
+    <span class="k">string</span> group,
+    <span class="k">bool</span> paused)</code></pre></div>
+
+<p>Pauses or resumes this group and its children with a short fade, including sounds started during the pause. Resuming leaves other group and individual pauses in effect. An unknown name throws <code><a href="https://learn.microsoft.com/dotnet/api/system.collections.generic.keynotfoundexception">KeyNotFoundException</a></code>.</p>

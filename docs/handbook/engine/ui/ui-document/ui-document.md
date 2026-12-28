@@ -50,6 +50,7 @@ class CONJURE_API ui_document
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>private</td><td><code class="signature">mContract</code></td><td><code class="signature"><a href="../contract/contract.html">ui::contract</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mDefaults</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><span class="k">const</span> std::<wbr>vector&lt;<wbr>std::<wbr>string&gt;&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mId</code></td><td><code class="signature"><a href="../../assets/asset-types.html#symbol-asset-id">assets::asset_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMembers</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../store/member-layout.html">member_<wbr>layout</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mProgram</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><span class="k">const</span> <a href="../ui-document.html">detail::<wbr>ui_<wbr>program</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
@@ -91,7 +92,7 @@ class CONJURE_API ui_document
 
 <div class="function-declaration" id="function-members-1"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;<span class="k">const</span> <a href="../store/member-layout.html">member_layout</a>&gt; members() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The store layout of the properties, by member index.</p>
+<p>The store layout by member index: the properties, then the members the exposed elements list.</p>
 
 #### `program` {#function-program}
 

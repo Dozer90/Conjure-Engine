@@ -50,18 +50,25 @@ class CONJURE_API scene_manager
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>private</td><td><code class="signature">mAssets</code></td><td><code class="signature"><a href="../../assets/asset-manager/asset-manager.html">assets::asset_manager</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mClearing</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mKept</code></td><td><code class="signature">std::unordered_set&lt;<a href="../../core/types.html#symbol-u64">u64</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLayers</code></td><td><code class="signature"><a href="layer-table.html">layer_table</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLoadOrder</code></td><td><code class="signature">std::vector&lt;<a href="../../core/types.html#symbol-u32">u32</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Next<wbr>Generation</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">2</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mNextRequest</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">1</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>On<wbr>Before<wbr>Unload</code></td><td><code class="signature"><a href="../../core/event/event.html">core::<wbr>event</a>&lt;<wbr>scene_<wbr>id,<wbr> std::<wbr>span&lt;<wbr><span class="k">const</span> <a href="../../ecs/entity/entity.html">ecs::<wbr>entity</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mOnDestroyed</code></td><td><code class="signature"><a href="../../ecs/observer/observer-id.html">ecs::observer_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOnLoaded</code></td><td><code class="signature"><a href="../../core/event/event.html">core::event</a>&lt;<a href="../scene/scene-id.html">scene_id</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>On<wbr>Load<wbr>Failed</code></td><td><code class="signature"><a href="../../core/event/event.html">core::<wbr>event</a>&lt;<wbr>load_<wbr>request_<wbr>id,<wbr> <span class="k">const</span> <a href="../../core/error/error.html">core::<wbr>error</a> &amp;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mOnParented</code></td><td><code class="signature"><a href="../../ecs/observer/observer-id.html">ecs::observer_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPending</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="scene-manager-pending-load.html">pending_<wbr>load</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Unloads</code></td><td><code class="signature">std::vector&lt;<a href="../scene/scene-id.html">scene_id</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRecords</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="scene-manager-loaded-record.html">loaded_<wbr>record</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mScene</code></td><td><code class="signature"><a href="../scene/scene.html">scene</a></code></td><td>—</td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Survivor<wbr>Assets</code></td><td><code class="signature">std::<wbr>unordered_<wbr>map&lt;<wbr>u64,<wbr> <a href="../../assets/asset-manager/asset-load-batch.html">assets::<wbr>asset_<wbr>load_<wbr>batch</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTransforms</code></td><td><code class="signature"><a href="../transform-system/transform-system.html">transform_system</a></code></td><td>—</td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Unloading<wbr>All</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Unmark<wbr>After<wbr>Change</code></td><td><code class="signature">std::unordered_set&lt;<a href="../../core/types.html#symbol-u64">u64</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWorld</code></td><td><code class="signature"><a href="../../ecs/world/world.html">ecs::world</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 </tbody>
 </table>
@@ -123,6 +130,14 @@ class CONJURE_API scene_manager
     <a href="../scene/scene-id.html">scene_id</a> id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True while the id names a loaded scene (unload and <code>REPLACE</code> loads retire ids for good).</p>
+
+#### `keep` {#function-keep}
+
+<div class="function-declaration" id="function-keep-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> keep(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> root,
+    <span class="k">bool</span> enabled = true);</code></pre></div>
+
+<p>Keeps a live root and its subtree through scene replacement and individual unloads. False for a dead entity, or when marking a non-root or marking during a scene change. Removing a mark works on any live entity. Parenting clears the mark. Reloading may produce a second copy.</p>
 
 #### `layers` {#function-layers}
 
@@ -212,13 +227,13 @@ class CONJURE_API scene_manager
 <div class="function-declaration" id="function-unload-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; unload(
     <a href="../scene/scene-id.html">scene_id</a> id);</code></pre></div>
 
-<p>Emits <code>on_before_unload</code>, destroys the scene&#x27;s roots (reverse order), drops the asset handles and runs <code>asset_manager::collect</code>. <code>SCENE_NOT_LOADED</code> for an unknown id.</p>
+<p>Emits <code>on_before_unload</code>, destroys unkept roots in reverse order, drops the scene&#x27;s asset handles and runs <code>asset_manager::collect</code>. <code>SCENE_NOT_LOADED</code> for an unknown id.</p>
 
 #### `unload_all` {#function-unload-all}
 
 <div class="function-declaration" id="function-unload-all-1"><pre><code><span class="k">void</span> unload_all();</code></pre></div>
 
-<p>Unloads every scene in reverse load order, then clears the remaining authored entities; <code>unload_all</code> fires <code>on_before_unload</code> once more with <code>SCENE_ID_AUTHORED</code> and the remaining roots when any entity is left. A scene an <code>on_before_unload</code> handler loads meanwhile is cleared and retired with the rest, so no scene is loaded afterwards.</p>
+<p>Forgets kept roots, unloads every scene in reverse order, then clears authored entities. <code>unload_all</code> fires <code>on_before_unload</code> once more with <code>SCENE_ID_AUTHORED</code> and the remaining roots when any entity is left. A scene an <code>on_before_unload</code> handler loads meanwhile is cleared and retired with the rest, so no scene is loaded afterwards.</p>
 
 #### `unload_leaves_nothing_alive` {#function-unload-leaves-nothing-alive}
 
@@ -227,7 +242,13 @@ class CONJURE_API scene_manager
     std::span&lt;<span class="k">const</span> <a href="../../ecs/entity/entity.html">ecs::entity</a>&gt; roots,
     std::vector&lt;<a href="../../ecs/entity/entity.html">ecs::entity</a>&gt; &amp;unloading) <span class="k">const</span>;</code></pre></div>
 
-<p>For an <code>on_before_unload</code> handler: whether the unload it is told about leaves no entity alive. True for <code>SCENE_ID_AUTHORED</code> (<code>unload_all</code>&#x27;s final pass, whose <code>clear()</code> follows) and when the subtrees of <code>roots</code> are every entity of the world. The whole world is counted, not the loaded scene records, so entities that belong to no record keep it <code>false</code>: an unsaved editor scene&#x27;s authored entities, the roots scripts spawn at run time. <code>unloading</code> is cleared, then receives the subtrees of <code>roots</code> depth first (left empty for <code>SCENE_ID_AUTHORED</code>, where every entity goes). Scripting decides with it which script instances an unload destroys and when the script asset holds end, so both follow one rule.</p>
+<p>For an <code>on_before_unload</code> handler: whether the unload it is told about leaves no entity alive. True for <code>SCENE_ID_AUTHORED</code> with no kept roots and otherwise when the subtrees of <code>roots</code> are every entity of the world. The whole world is counted, not the loaded scene records, so entities that belong to no record keep it <code>false</code>: an unsaved editor scene&#x27;s authored entities, the roots scripts spawn at run time. <code>unloading</code> is cleared, then receives the subtrees of <code>roots</code> depth first (empty for a full clear, including raw entities in a selective final pass). This decides which script instances an unload destroys and when the script asset holds end, so both follow one rule.</p>
+
+#### `unloading_all` {#function-unloading-all}
+
+<div class="function-declaration" id="function-unloading-all-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> unloading_all() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True during <code>unload_all</code>, including the unloads before a replacement. A listener can keep shared assets across the change even when spawned entities outlive the outgoing scene roots.</p>
 
 ### Private
 
@@ -250,6 +271,11 @@ class CONJURE_API scene_manager
     <a href="../scene/scene-id.html">scene_id</a> id,
     std::vector&lt;<a href="../../ecs/entity/entity.html">ecs::entity</a>&gt; &amp;out) <span class="k">const</span>;</code></pre></div>
 
+#### `collect_remaining_roots` {#function-collect-remaining-roots}
+
+<div class="function-declaration" id="function-collect-remaining-roots-1"><pre><code><span class="k">void</span> collect_remaining_roots(
+    std::vector&lt;<a href="../../ecs/entity/entity.html">ecs::entity</a>&gt; &amp;roots) <span class="k">const</span>;</code></pre></div>
+
 #### `find_record` {#function-find-record}
 
 <div class="function-declaration" id="function-find-record-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="scene-manager-loaded-record.html">loaded_record</a> *find_record(
@@ -257,6 +283,24 @@ class CONJURE_API scene_manager
 
 <div class="function-declaration" id="function-find-record-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="scene-manager-loaded-record.html">loaded_record</a> *find_record(
     <a href="../scene/scene-id.html">scene_id</a> id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `finish_change` {#function-finish-change}
+
+<div class="function-declaration" id="function-finish-change-1"><pre><code><span class="k">void</span> finish_change(
+    <span class="k">bool</span> nested);</code></pre></div>
+
+#### `hold_kept_assets` {#function-hold-kept-assets}
+
+<div class="function-declaration" id="function-hold-kept-assets-1"><pre><code><span class="k">void</span> hold_kept_assets();</code></pre></div>
+
+#### `retire_record` {#function-retire-record}
+
+<div class="function-declaration" id="function-retire-record-1"><pre><code><span class="k">void</span> retire_record(
+    <a href="../scene/scene-id.html">scene_id</a> id);</code></pre></div>
+
+#### `retire_scenes` {#function-retire-scenes}
+
+<div class="function-declaration" id="function-retire-scenes-1"><pre><code><span class="k">void</span> retire_scenes();</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

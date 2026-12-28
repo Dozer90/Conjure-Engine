@@ -35,6 +35,7 @@ struct query_scope_state
 <tr><td>public</td><td><code class="signature">id</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">lock</code></td><td><code class="signature"><a href="../../ecs/world/iteration-scope.html">ecs::iteration_scope</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">types</code></td><td><code class="signature"><a href="../../core/containers/small-vector/small-vector.html">core::<wbr>small_<wbr>vector</a>&lt;<wbr>ecs::<wbr>component_<wbr>id,<wbr> static_<wbr>cast&lt;<wbr><a href="../../core/types.html#symbol-usize">usize</a>&gt;(QUERY_<wbr>MAX_<wbr>COMPONENTS)&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">written<wbr>Assets</code></td><td><code class="signature"><a href="../../ecs/component/component-mask.html">ecs::component_mask</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 

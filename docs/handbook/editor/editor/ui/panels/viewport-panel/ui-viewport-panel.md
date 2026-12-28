@@ -73,6 +73,7 @@ class CONJURE_API viewport_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mCursorPoint</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../../../../../engine/core/math/glm-types.html#symbol-vec3">math::<wbr>vec3</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Drawn<wbr>Since<wbr>Update</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Exposure<wbr>Save<wbr>Warned</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mGameKeys</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mGizmo</code></td><td><code class="signature"><a href="../../gizmo-controller/ui-gizmo-controller.html">gizmo_controller</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mGridLines</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mHulls</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../viewport-panel.html">convex_<wbr>hull_<wbr>cache</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -90,6 +91,7 @@ class CONJURE_API viewport_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">m<wbr>Object<wbr>Shapes<wbr>Partial</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOutlines</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Outline<wbr>Visits</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mParticles</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../viewport-panel.html">viewport_<wbr>particles</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPicks</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPicture</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../viewport-panel.html">scene_<wbr>picture</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pictures<wbr>Drawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -134,7 +136,7 @@ class CONJURE_API viewport_panel final : public editor_panel
 
 <div class="function-declaration" id="function-box-gathers-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u64">u64</a> box_gathers() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>How often a box has walked the scene for the entities it can take: once when it begins to be drawn and once when it is let go, and while it is drawn again after a change of the scene, which a running game makes every frame.</p>
+<p>Counts candidate gathers at the start of a drag, on preview refreshes, and on release. An ordinary preview reuses its candidates when only the pointer moves. A precise preview queries them again.</p>
 
 #### `camera_frame_drawn` {#function-camera-frame-drawn}
 

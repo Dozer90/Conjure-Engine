@@ -57,8 +57,9 @@ class CONJURE_API undo_stack
 <tr><td>private</td><td><code class="signature">mCursor</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDiskBytes</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEdited</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mEntries</code></td><td><code class="signature">std::deque&lt;<a href="undo-entry.html">undo_entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mEntries</code></td><td><code class="signature">std::<wbr>deque&lt;<wbr>std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="undo-entry.html">undo_<wbr>entry</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrozen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mInterrupted</code></td><td><code class="signature">std::vector&lt;<a href="../../../engine/core/types.html#symbol-u32">u32</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Limit<wbr>Lowered</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLinks</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../undo-stack.html">link_<wbr>history</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Links<wbr>Trimmed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -75,6 +76,13 @@ class CONJURE_API undo_stack
 ## Functions
 
 ### Public
+
+#### `begin_replay` {#function-begin-replay}
+
+<div class="function-declaration" id="function-begin-replay-1"><pre><code>[[<span class="na">nodiscard</span>]] std::shared_ptr&lt;<span class="k">const</span> <a href="undo-entry.html">undo_entry</a>&gt; begin_replay(
+    <span class="k">bool</span> undo);</code></pre></div>
+
+<p>Moves the cursor for Undo or Redo and holds the command data through dispatch, even if the row leaves the history. Null if there is no such step. File ownership stays with the stack.</p>
 
 #### `begin_transaction` {#function-begin-transaction}
 
@@ -98,9 +106,21 @@ class CONJURE_API undo_stack
 
 <div class="function-declaration" id="function-can-redo-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> can_redo() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `can_redo_locally` {#function-can-redo-locally}
+
+<div class="function-declaration" id="function-can-redo-locally-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> can_redo_locally() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>A client&#x27;s pending edits will replace the redo steps when the group is interrupted.</p>
+
 #### `can_undo` {#function-can-undo}
 
 <div class="function-declaration" id="function-can-undo-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> can_undo() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `can_undo_locally` {#function-can-undo-locally}
+
+<div class="function-declaration" id="function-can-undo-locally-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> can_undo_locally() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Local Undo also takes back a client&#x27;s edits before that client ends its group.</p>
 
 #### `clear` {#function-clear}
 
@@ -167,7 +187,7 @@ class CONJURE_API undo_stack
 
 <div class="function-declaration" id="function-has-open-transaction-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> has_open_transaction() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True while any client has an open transaction (<code>history.undo</code>, redo and clear are refused then: ending the transaction would push past the cursor and drop the redo tail).</p>
+<p>True while a client has a transaction that has not yet been interrupted.</p>
 
 #### `has_transaction` {#function-has-transaction}
 
@@ -204,13 +224,19 @@ class CONJURE_API undo_stack
 
 <div class="function-declaration" id="function-pop-for-redo-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="undo-entry.html">undo_entry</a>&gt; pop_for_redo();</code></pre></div>
 
-<p>The entry to redo next (the cursor moves up); nullopt when nothing can be redone.</p>
+<p>A value snapshot of the entry to redo next (the cursor moves up); nullopt when nothing can be redone.</p>
 
 #### `pop_for_undo` {#function-pop-for-undo}
 
 <div class="function-declaration" id="function-pop-for-undo-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="undo-entry.html">undo_entry</a>&gt; pop_for_undo();</code></pre></div>
 
-<p>The entry to undo next (the cursor moves down); nullopt when nothing can be undone.</p>
+<p>A value snapshot of the entry to undo next (the cursor moves down); nullopt when nothing can be undone.</p>
+
+#### `prepare_local_change` {#function-prepare-local-change}
+
+<div class="function-declaration" id="function-prepare-local-change-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> prepare_local_change();</code></pre></div>
+
+<p>Before a person replaces the scene or project, split client groups unless a local edit is still open. Returns <code>false</code> when that local edit must finish first.</p>
 
 #### `push` {#function-push}
 
@@ -315,6 +341,12 @@ class CONJURE_API undo_stack
 
 <p><code><a href="#function-size-of-1">size_of</a>()</code> an entry of this one command.</p>
 
+#### `split_client_groups` {#function-split-client-groups}
+
+<div class="function-declaration" id="function-split-client-groups-1"><pre><code><span class="k">void</span> split_client_groups();</code></pre></div>
+
+<p>Interrupts groups before a local history or scene command. Their labels survive until their clients end them, and their next edits start fresh steps.</p>
+
 #### `start_new` {#function-start-new}
 
 <div class="function-declaration" id="function-start-new-1"><pre><code><span class="k">void</span> start_new();</code></pre></div>
@@ -367,9 +399,18 @@ class CONJURE_API undo_stack
 <div class="function-declaration" id="function-find-transaction-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="undo-entry.html">undo_entry</a> *find_transaction(
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId) <span class="k">noexcept</span>;</code></pre></div>
 
+#### `has_client_edits` {#function-has-client-edits}
+
+<div class="function-declaration" id="function-has-client-edits-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> has_client_edits() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
 #### `is_over_size` {#function-is-over-size}
 
 <div class="function-declaration" id="function-is-over-size-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_over_size() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `order_edits` {#function-order-edits}
+
+<div class="function-declaration" id="function-order-edits-1"><pre><code><span class="k">void</span> order_edits(
+    <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId);</code></pre></div>
 
 #### `push_entry` {#function-push-entry}
 

@@ -58,6 +58,7 @@ class CONJURE_API application
 <tr><td>private</td><td><code class="signature">m<wbr>Framed<wbr>Screen</code></td><td><code class="signature"><a href="../game-screen/game-screen.html">game_screen</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrameLoop</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../application.html">frame_<wbr>loop</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Game<wbr>Aspect<wbr>Ratio</code></td><td><code class="signature"><a href="../aspect-ratio/aspect-ratio.html">aspect_ratio</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Game<wbr>Disabled<wbr>Cursor</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mGamePicture</code></td><td><code class="signature"><a href="../game-screen/game-picture.html">game_picture</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Game<wbr>Ui<wbr>Surface</code></td><td><code class="signature"><a href="../ui-event-router/game-ui-surface.html">game_ui_surface</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mInFrame</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -69,6 +70,7 @@ class CONJURE_API application
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Time<wbr>Scale</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">1.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Quit<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Refused<wbr>Subsystems</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="application-refused-subsystem.html">refused_<wbr>subsystem</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Released<wbr>Cursor</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../../platform/window.html#symbol-cursor-mode">platform::<wbr>cursor_<wbr>mode</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Runtime<wbr>Components</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../../core/runtime-loading.html#symbol-runtime-component">core::<wbr>runtime_<wbr>component</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mServices</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../application.html">engine_<wbr>services</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Simulation<wbr>Mode</code></td><td><code class="signature"><a href="../application.html#symbol-simulation-mode">simulation_mode</a></code></td><td><code class="signature">simulation_<wbr>mode::<wbr>RUNNING</code></td><td></td></tr>
@@ -150,6 +152,21 @@ class CONJURE_API application
 
 <p>The descriptor the <code><a href="application.html">application</a></code> was built from (the project lives in it).</p>
 
+#### `emit_particles` {#function-emit-particles}
+
+<div class="function-declaration" id="function-emit-particles-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; emit_particles(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> owner,
+    <a href="../../core/types.html#symbol-u32">u32</a> count);</code></pre></div>
+
+<p>Queue 1 to 4096 births at the current pose for the next fixed step. A disabled emitter or a time scale of zero ignores the request. A dead entity or a missing component is an error. Main thread only.</p>
+
+#### `end_game_cursor` {#function-end-game-cursor}
+
+<div class="function-declaration" id="function-end-game-cursor-1"><pre><code><span class="k">void</span> end_game_cursor(
+    <span class="k">bool</span> hostHoldsPointer = false);</code></pre></div>
+
+<p>The game ended while its host goes on (the editor&#x27;s Stop): a mode kept for it is dropped, and the window returns to <code>NORMAL</code> unless the host owns the current mode for an interaction. Main thread only.</p>
+
 #### `engine_directory` {#function-engine-directory}
 
 <div class="function-declaration" id="function-engine-directory-1"><pre><code>[[<span class="na">nodiscard</span>]] std::filesystem::path engine_directory() <span class="k">const</span>;</code></pre></div>
@@ -161,6 +178,18 @@ class CONJURE_API application
 <div class="function-declaration" id="function-fixed-steps-pending-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> fixed_steps_pending() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True from <code><a href="#function-step-fixed-1">step_fixed</a>()</code> until the frame that runs it has taken the request (its step 1), or until <code><a href="#function-cancel-fixed-steps-1">cancel_fixed_steps</a>()</code>. Once it is <code>false</code> after a <code><a href="#function-step-fixed-1">step_fixed</a>()</code>, the forced frame has run or is running. The editor&#x27;s <code>play.step</code> answers on it: under the scaled rule the frame may run no fixed step at all.</p>
+
+#### `game_cursor_mode` {#function-game-cursor-mode}
+
+<div class="function-declaration" id="function-game-cursor-mode-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../platform/window.html#symbol-cursor-mode">platform::cursor_mode</a> game_cursor_mode() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The mode the game has: the one it last asked for while its cursor is released, else the window&#x27;s.</p>
+
+#### `game_cursor_released` {#function-game-cursor-released}
+
+<div class="function-declaration" id="function-game-cursor-released-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> game_cursor_released() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True from <code><a href="#function-release-game-cursor-1">release_game_cursor</a>()</code> to <code><a href="#function-return-game-cursor-1">return_game_cursor</a>()</code>, <code><a href="#function-end-game-cursor-1">end_game_cursor</a>()</code> or <code><a href="#function-shutdown-1">shutdown</a>()</code>.</p>
 
 #### `game_ui_has_list` {#function-game-ui-has-list}
 
@@ -221,6 +250,12 @@ class CONJURE_API application
 
 <p>Reads the off-screen target of a headless runtime back as an RGBA8 image of <code>rendering.offscreenWidth</code> x offscreenHeight: what the latest frame that drew a camera view or the game UI with no camera left in it, with <code>rendering.offscreenDebugView</code> applied to camera views. With no camera the game UI draws on the picture cleared to opaque black; a frame with neither a camera nor game UI leaves the target as it was, so the image is the older picture. Waits for the GPU. Main thread only (asserted on every call). Fails with core <code>UNSUPPORTED</code> in a build without the renderer (<code>CONJURE_WITH_RENDERER</code> off); <code>engine_error::NOT_AVAILABLE</code> when there is no target (not <code>RUNNING</code>, rendering off, the <code>null</code> device, a 0 x 0 size, the editor); core <code>INVALID_STATE</code> while no frame has drawn into the target (before the first <code>step_frame</code>, or neither a camera nor game UI so far); otherwise with what <code>renderer::read_back</code> fails with (<code>DEVICE_LOST</code> among others).</p>
 
+#### `release_game_cursor` {#function-release-game-cursor}
+
+<div class="function-declaration" id="function-release-game-cursor-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; release_game_cursor();</code></pre></div>
+
+<p>Takes the cursor from a game that shares its window with a host, and shows it (<code>cursor_mode::NORMAL</code>). The game goes on and reads the mode it asked for; however often it asks again, the cursor stays the host&#x27;s until <code><a href="#function-return-game-cursor-1">return_game_cursor</a>()</code>. The editor&#x27;s Shift+<code>F1</code>. Does nothing while it is released.</p>
+
 #### `request_quit` {#function-request-quit}
 
 <div class="function-declaration" id="function-request-quit-1"><pre><code><span class="k">void</span> request_quit(
@@ -241,6 +276,12 @@ class CONJURE_API application
 
 <p>Requests the configured scale (<code>engine_config::time.timeScale</code>) for the frames from the next one on, replacing any pending request: the editor&#x27;s Play and Stop call it, so a game&#x27;s last time scale never outlives its play session. Main thread only.</p>
 
+#### `return_game_cursor` {#function-return-game-cursor}
+
+<div class="function-declaration" id="function-return-game-cursor-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; return_game_cursor();</code></pre></div>
+
+<p>Gives the cursor back to the game in the mode it asked for last. The next mouse move has no delta, and in a mode whose pointer shows the UI router and the input state learn where it is now, since the host may have kept the moves. It is the game&#x27;s again even where the window refuses the mode. Does nothing while it is not released.</p>
+
 #### `run` {#function-run}
 
 <div class="function-declaration" id="function-run-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">int</span> run();</code></pre></div>
@@ -253,6 +294,13 @@ class CONJURE_API application
     <span class="k">const</span> <a href="../aspect-ratio/aspect-ratio.html">aspect_ratio</a> &amp;ratio) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Sets the ratio <code><a href="#function-current-game-screen-1">current_game_screen</a>()</code> frames an editor&#x27;s window to while no host shows the game&#x27;s picture. A headless editor, which has no Game panel, sets its project&#x27;s every frame, so scripts, picking and the game UI measure in the picture an exported game has in a window of that size. A runtime frames to <code>window.aspectRatio</code> and never calls this; <code><a href="#function-shutdown-1">shutdown</a>()</code> clears it. Main thread only.</p>
+
+#### `set_game_cursor_mode` {#function-set-game-cursor-mode}
+
+<div class="function-declaration" id="function-set-game-cursor-mode-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; set_game_cursor_mode(
+    <a href="../../platform/window.html#symbol-cursor-mode">platform::cursor_mode</a> mode);</code></pre></div>
+
+<p>The cursor mode the game asks for (<code>Input.CursorMode</code>). It is the window&#x27;s at once, unless <code><a href="#function-release-game-cursor-1">release_game_cursor</a>()</code> took the cursor from the game: then it is kept for <code><a href="#function-return-game-cursor-1">return_game_cursor</a>()</code> and the call succeeds. Repeating <code>NORMAL</code> leaves a host&#x27;s pointer lock alone. Fails as <code>window::set_cursor_mode</code> does, and with <code>NOT_AVAILABLE</code> before <code><a href="#function-initialise-1">initialise</a>()</code>. Main thread only.</p>
 
 #### `set_game_picture` {#function-set-game-picture}
 
@@ -355,6 +403,11 @@ class CONJURE_API application
 <p>The capture flags the router settled after this frame&#x27;s last pumped event (frame step 3); <code>NONE</code> without a router, before the first frame and after <code><a href="#function-shutdown-1">shutdown</a>()</code>. Gameplay reads them to skip input the game UI holds.</p>
 
 ### Private
+
+#### `apply_game_cursor` {#function-apply-game-cursor}
+
+<div class="function-declaration" id="function-apply-game-cursor-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; apply_game_cursor(
+    <a href="../../platform/window.html#symbol-cursor-mode">platform::cursor_mode</a> mode);</code></pre></div>
 
 #### `drop_refused_subsystems` {#function-drop-refused-subsystems}
 

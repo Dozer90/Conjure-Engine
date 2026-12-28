@@ -82,6 +82,12 @@ class CONJURE_API asset_manager
 
 <p>Untyped bind for the scene bind pass. Null for the <code>null</code> uuid.</p>
 
+#### `blocking_deadline` {#function-blocking-deadline}
+
+<div class="function-declaration" id="function-blocking-deadline-1"><pre><code>[[<span class="na">nodiscard</span>]] std::chrono::steady_clock::time_point blocking_deadline() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>A deadline shared across a batch of related requests, using this manager&#x27;s <code>blockingTimeoutSeconds</code>.</p>
+
 #### `cancel_load` {#function-cancel-load}
 
 <div class="function-declaration" id="function-cancel-load-1"><pre><code><span class="k">bool</span> cancel_load(
@@ -89,11 +95,23 @@ class CONJURE_API asset_manager
 
 <p>Main thread. Gives up a first load that nothing waits for any more, for a caller about to discard the asset (the editor removing a prefab file it just wrote), so the load neither publishes the asset nor reports the source losing it. A <code>QUEUED</code> slot, or one in <code>FINALISING</code> waiting for its dependencies, returns to <code>UNLOADED</code> at once. A <code>LOADING</code> slot stays <code>LOADING</code> until the manager next drains its running job (<code><a href="#function-update-1">update</a>()</code>, <code><a href="#function-flush-1">flush</a>()</code>, <code><a href="#function-shutdown-1">shutdown</a>()</code>, or a <code><a href="#function-load-blocking-1">load_blocking</a>()</code> that waits for a job); the job&#x27;s result is then dropped unread and the slot returns to <code>UNLOADED</code>, unless <code><a href="#function-load-1">load</a>()</code>, <code><a href="#function-load-batch-1">load_batch</a>()</code> or <code><a href="#function-load-blocking-1">load_blocking</a>()</code> asked for the asset again in between, which keeps the result. Dependencies the stage already queued are not cancelled: they load on, and <code><a href="#function-collect-1">collect</a>()</code> unloads them once nothing holds them. No event is fired for the given-up load. Returns <code>true</code> when the load was given up; <code>false</code>, changing nothing, while any <code><a href="../asset-ref/asset-handle.html">asset_handle</a></code> on the slot exists (a caller&#x27;s or a dependent&#x27;s), for a pinned slot (<code><a href="#function-pin-1">pin</a>()</code> asked for it to stay resident), for a slot that is not in a first load (<code>UNLOADED</code>, <code>LOADED</code>, <code>RELOADING</code>, <code>FAILED</code>), for an unknown or <code>null</code> uuid and after <code><a href="#function-shutdown-1">shutdown</a>()</code>.</p>
 
+#### `cancel_unused_loads` {#function-cancel-unused-loads}
+
+<div class="function-declaration" id="function-cancel-unused-loads-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> cancel_unused_loads();</code></pre></div>
+
+<p>Main thread. Applies <code>cancel_load</code> to outstanding first loads before detaching module loaders. Returns <code>true</code> if any were cancelled. Call flush to drain any job still using a loader.</p>
+
 #### `collect` {#function-collect}
 
 <div class="function-declaration" id="function-collect-1"><pre><code><a href="../../core/types.html#symbol-u32">u32</a> collect();</code></pre></div>
 
 <p>Unloads every <code>LOADED</code> slot with zero strong references that is not pinned, releasing its dependency handles, until nothing changes. Returns how many were unloaded.</p>
+
+#### `dispatch_queued` {#function-dispatch-queued}
+
+<div class="function-declaration" id="function-dispatch-queued-1"><pre><code><span class="k">void</span> dispatch_queued();</code></pre></div>
+
+<p>Start queued reads up to the worker limit, without draining, publishing or sending events. Main thread. Lets a batch of startup requests run in parallel before a bounded wait.</p>
 
 #### `end_frame` {#function-end-frame}
 
@@ -125,6 +143,14 @@ class CONJURE_API asset_manager
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The slot of a uuid without creating one: <code>nullptr</code> until something binds it. Read-only callers (the scripting bindings&#x27; state queries) use it so a uuid a script merely asks about never costs a permanent slot.</p>
+
+#### `finish_load_before` {#function-finish-load-before}
+
+<div class="function-declaration" id="function-finish-load-before-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; finish_load_before(
+    <span class="k">const</span> <a href="../asset-ref/asset-handle.html">asset_handle</a> &amp;request,
+    std::chrono::steady_clock::time_point deadline);</code></pre></div>
+
+<p>Finishes a request of this manager before the deadline, subject to <code>load_blocking</code>&#x27;s inline work rule. A timeout leaves it on the async pipeline. Main thread, for work needed before a scene starts.</p>
 
 #### `flush` {#function-flush}
 
@@ -225,6 +251,13 @@ class CONJURE_API asset_manager
 
 <p>Main thread. Runs on the main thread when a source read fails with <code>CACHE_CORRUPT</code>. The hook must not call the manager. A failure is included in the load warning. An empty hook or <code><a href="#function-shutdown-1">shutdown</a>()</code> removes it. What it captures must outlive it.</p>
 
+#### `set_load_context` {#function-set-load-context}
+
+<div class="function-declaration" id="function-set-load-context-1"><pre><code><span class="k">void</span> set_load_context(
+    std::function&lt;std::string(<span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;)&gt; context);</code></pre></div>
+
+<p>Supplies a field name for a failed load&#x27;s existing log entry, empty when no field owns the request. Main thread. The hook may not call the manager. An empty hook or shutdown removes it.</p>
+
 #### `set_load_hook` {#function-set-load-hook}
 
 <div class="function-declaration" id="function-set-load-hook-1"><pre><code><span class="k">void</span> set_load_hook(
@@ -237,6 +270,13 @@ class CONJURE_API asset_manager
 <div class="function-declaration" id="function-shutdown-1"><pre><code><span class="k">void</span> shutdown();</code></pre></div>
 
 <p>Refuses new work, waits for in-flight jobs, discards their completions and returns queued slots to <code>UNLOADED</code>.</p>
+
+#### `source_type_of` {#function-source-type-of}
+
+<div class="function-declaration" id="function-source-type-of-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../asset-types.html#symbol-asset-type-id">asset_type_id</a>&gt; source_type_of(
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id) <span class="k">const</span>;</code></pre></div>
+
+<p>Ask the current sources only. A cancelled slot may remember a type for a deleted file.</p>
 
 #### `state_of` {#function-state-of}
 

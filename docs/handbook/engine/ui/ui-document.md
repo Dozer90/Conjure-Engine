@@ -32,11 +32,22 @@ kind: header
 ```cpp
 enum class text_family_source : u8 {
     NONE,
-    LITERAL
+    LITERAL,
+    BOUND
 };
 ```
 
-Where a text-drawing node&#x27;s font family comes from (12.8): none of its own (the context&#x27;s default family), or a family it names.
+Where a text-drawing node&#x27;s font family comes from (12.8): none of its own (the context&#x27;s default family), a family it names, or a binding, whose value may name none, which draws in the default family.
+
+## Type Aliases
+
+### `ui_source_reader` {#symbol-ui-source-reader}
+
+```cpp
+using ui_source_reader = std::function<core::result<std::string>(std::string_view path)>;
+```
+
+Reads the source text of the document at an asset path, for a widget that extends it.
 
 ## Forward Declarations
 
@@ -70,9 +81,12 @@ CONJURE_DECLARE_ASSET_TYPE(conjure::ui::ui_document, "conjure.ui.document")
 
 <div class="function-declaration" id="function-document-asset-pointers-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;std::vector&lt;std::string&gt;&gt; document_asset_pointers(
     std::string_view text,
-    std::string_view file);</code></pre></div>
+    std::string_view file,
+    <span class="k">const</span> <a href="ui-document.html#symbol-ui-source-reader">ui_source_reader</a> &amp;bases = {},
+    <span class="k">const</span> std::function&lt;<span class="k">void</span>(std::string_view path, std::string_view source)&gt; &amp;inherited = {},
+    <span class="k">const</span> std::function&lt;<span class="k">void</span>(std::string_view pointer)&gt; &amp;required = {});</code></pre></div>
 
-<p>JSON pointers to asset literals, including bindings and defaults. An editor moving a source can update just these references without changing captions that look like paths.</p>
+<p>JSON pointers to asset literals in this file, including bindings, defaults, and its direct base widget. The reader resolves inheritance so moves leave captions and other files alone. If supplied, inherited receives each inherited path and the source file that stores it. required receives the local pointers to widget paths that can be replaced but cannot be cleared.</p>
 
 #### `parse_ui_contract` {#function-parse-ui-contract}
 
@@ -80,9 +94,10 @@ CONJURE_DECLARE_ASSET_TYPE(conjure::ui::ui_document, "conjure.ui.document")
     std::string_view text,
     std::string_view file,
     std::vector&lt;<a href="ui-registry/ui-diagnostic.html">ui_diagnostic</a>&gt; &amp;diagnostics,
-    <span class="k">const</span> <a href="../assets/asset-importer.html#symbol-asset-path-resolver">assets::asset_path_resolver</a> &amp;resolver = {});</code></pre></div>
+    <span class="k">const</span> <a href="../assets/asset-importer.html#symbol-asset-path-resolver">assets::asset_path_resolver</a> &amp;resolver = {},
+    <span class="k">const</span> <a href="ui-document.html#symbol-ui-source-reader">ui_source_reader</a> &amp;bases = {});</code></pre></div>
 
-<p>Reads only a document&#x27;s contract from its source text, for the C# facade generator. <code>diagnostics</code> is cleared, then gets every problem of the document, each naming <code>file</code>; any problem fails with <code>DOCUMENT_INVALID</code>, one line per problem. Supplying the project&#x27;s resolver also checks every asset path as at import. Without a resolver a standalone generator can read the contract without access to the project&#x27;s files.</p>
+<p>Reads only a document&#x27;s contract from its source text, for the C# facade generator. <code>diagnostics</code> is cleared, then gets every problem of the document, each naming <code>file</code>; any problem fails with <code>DOCUMENT_INVALID</code>, one line per problem. Supplying the project&#x27;s resolver also checks every asset path as at import. A widget that extends another has the whole contract, including inherited members. Its bases are read through <code>bases</code>, without which it is refused.</p>
 
 #### `read_text_nodes` {#function-read-text-nodes}
 

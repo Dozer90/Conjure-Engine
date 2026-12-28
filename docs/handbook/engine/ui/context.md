@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/ui/context.h` |
 | C++ guides | [UI](guides/index.md), [Store and values](guides/store-and-values.md) |
 
-<p>A UI context: a surface, the instances shown on it and the names they are registered under. The runtime holds one <code>GAME</code> context; previews and in-world panels are later kinds. A context is owned by the thread that created it (the main thread): a value write or read from any other thread fails with <code>WRONG_THREAD</code> (4.3), so nothing is ever applied inline from a worker.</p>
+<p>A UI context: a surface, the instances shown on it and the names they are registered under. The runtime holds the game&#x27;s own context and those a split screen or a preview adds (<code>ui_runtime::create_context</code>); in-world panels are a later kind. A context is owned by the thread that created it (the main thread): a value write or read from any other thread fails with <code>WRONG_THREAD</code> (4.3), so nothing is ever applied inline from a worker.</p>
 
 ## Structs
 
@@ -46,17 +46,18 @@ What a context serves.
 ```cpp
 enum class scale_policy : u8 {
     MATCH_MIN,      // the smaller of the two axis ratios, so a HUD fits at any aspect
-    MATCH_HEIGHT,   // the vertical ratio
-    PHYSICAL        // the operating system's content scale
+    MATCH_HEIGHT,   // the vertical ratio: from 16:9 to 32:9 everything keeps its height, and the width grows
+    PHYSICAL        // the operating system's scale (contentScale): a unit has one size on any window
 };
 ```
 
-How reference units become surface pixels. This build lays out <code>MATCH_MIN</code> only: the runtime refuses a context of another policy with <code>NOT_YET_SUPPORTED</code>, and <code>ui_context::scale()</code> reads <code>MATCH_MIN</code> whatever it holds.
+How reference units become surface pixels.
 
 ## Constants
 
 | Name | Type | Value | Description |
 |---|---|---|---|
+| <a id="variable-MAX_PLAYERS"></a><code>MAX_PLAYERS</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u8">u8</a></code> | <code class="signature"><span class="mi">4</span></code> | The players a context can belong to: 0 to 3. |
 | <a id="variable-PLAYER_ANY"></a><code>PLAYER_ANY</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u8">u8</a></code> | <code class="signature"><span class="mi">0</span>xFF</code> | The owning player of a context every player&#x27;s input reaches. |
 
 <!-- doc-content:notes:start -->

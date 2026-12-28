@@ -148,6 +148,12 @@ class scene_manager;
 class script_runtime;
 ```
 
+### `sprite_playbacks` {#symbol-sprite-playbacks}
+
+```cpp
+struct sprite_playbacks;
+```
+
 ### `stubs::stub_thunk` {#symbol-stubs-stub-thunk}
 
 ```cpp
@@ -177,7 +183,7 @@ class world;
 | Name | Type | Value | Description |
 |---|---|---|---|
 | <a id="variable-BINDINGS_ENTRY_COUNT"></a><code>BINDINGS_ENTRY_COUNT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="na">CONJURE_<wbr>NATIVE_<wbr>API_<wbr>ENTRY_<wbr>COUNT</span> - <span class="na">CONJURE_<wbr>NATIVE_<wbr>API_<wbr>CORE_<wbr>ENTRY_<wbr>COUNT</span></code> | Number of bindings-owned entries (everything after the marker of <code>native_api.inl</code>). |
-| <a id="variable-BINDINGS_GROUP_COUNT"></a><code>BINDINGS_GROUP_COUNT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">18</span></code> | Number of groups the bindings own. |
+| <a id="variable-BINDINGS_GROUP_COUNT"></a><code>BINDINGS_GROUP_COUNT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">19</span></code> | Number of groups the bindings own. |
 
 ## Macros
 
@@ -231,7 +237,7 @@ CONJURE_BINDINGS_FOR_EACH_ENTRY(CONJURE_BINDINGS_DECLARE_ENTRY)
     <a href="../scripting/native-api/conjure-native-api.html">conjure_native_api</a> &amp;api,
     <span class="k">const</span> <a href="native-api-entries/binding-context.html">binding_context</a> &amp;context);</code></pre></div>
 
-<p>Fills every bindings-owned slot of <code>api</code>: the real implementation when the group is compiled in and available, the stub otherwise. A slot already holding a foreign pointer (a plugin&#x27;s <code>native_binding_desc</code>) is overridden with a <code>WARN</code> when the group is compiled in and kept when it is compiled out. Core-owned slots are never touched. Installs <code>context</code> as the active context (one table per process). When <code>context</code> has a script runtime, the entity group&#x27;s scene name source is installed on it (<code>script_runtime::set_entity_name_source</code>) while the entity group is available, and none otherwise: the core <code>entity_create</code> name, <code>entity_get_name</code> and <code>entity_find_by_name</code> then read and write the active scene&#x27;s name component (<code><a href="../scene/components/name.html">scene::name</a></code>), and find answers the first entity <code>scene::find_by_name</code> lists, which is world order (archetype by archetype, then chunk rows), neither creation nor hierarchy order. Idempotent. Fails with <code>TABLE_INCOMPLETE</code> when an owned slot is still <code>null</code> afterwards (only reachable with a broken build).</p>
+<p>Fills every bindings-owned slot of <code>api</code>: the real implementation when the group is compiled in and available, the stub otherwise. <code>audio_fade_to</code> alone is also real without an audio engine: it then sets the target volume at once. A slot already holding a foreign pointer (a plugin&#x27;s <code>native_binding_desc</code>) is overridden with a <code>WARN</code> when the group is compiled in and kept when it is compiled out. Core-owned slots are never touched. Installs <code>context</code> as the active context (one table per process). When <code>context</code> has a script runtime, the entity group&#x27;s scene name source is installed on it (<code>script_runtime::set_entity_name_source</code>) while the entity group is available, and none otherwise: the core <code>entity_create</code> name, <code>entity_get_name</code> and <code>entity_find_by_name</code> then read and write the active scene&#x27;s name component (<code><a href="../scene/components/name.html">scene::name</a></code>), and find answers the first entity <code>scene::find_by_name</code> lists, which is world order (archetype by archetype, then chunk rows), neither creation nor hierarchy order. Idempotent. Fails with <code>TABLE_INCOMPLETE</code> when an owned slot is still <code>null</code> afterwards (only reachable with a broken build).</p>
 
 #### `group_available` {#function-group-available}
 

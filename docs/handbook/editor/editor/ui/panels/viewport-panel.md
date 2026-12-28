@@ -84,6 +84,12 @@ class scene_picture;
 class viewport_outlines;
 ```
 
+### `ui::viewport_particles` {#symbol-ui-viewport-particles}
+
+```cpp
+class viewport_particles;
+```
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->

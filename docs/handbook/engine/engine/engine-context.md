@@ -153,6 +153,12 @@ class scheduler;
 class script_runtime;
 ```
 
+### `sprite_playbacks` {#symbol-sprite-playbacks}
+
+```cpp
+struct sprite_playbacks;
+```
+
 ### `ui_runtime` {#symbol-ui-runtime}
 
 ```cpp

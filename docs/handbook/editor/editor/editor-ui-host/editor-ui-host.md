@@ -59,6 +59,12 @@ class CONJURE_API editor_ui_host
 
 ### Public
 
+#### `number_captured` {#function-number-captured}
+
+<div class="function-declaration" id="function-number-captured-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <span class="k">bool</span> number_captured() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True during a number drag whose hidden pointer the game must leave to the editor.</p>
+
 #### `request_layout_reset` {#function-request-layout-reset}
 
 <div class="function-declaration" id="function-request-layout-reset-1"><pre><code><span class="k">virtual</span> <span class="k">void</span> request_layout_reset() = <span class="mi">0</span>;</code></pre></div>

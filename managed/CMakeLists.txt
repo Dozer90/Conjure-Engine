@@ -111,6 +111,8 @@ set(CONJURE_MANAGED_SDK_SOURCES
     Conjure.Managed/Api/UI/UiInstances.cs
     Conjure.Managed/Api/UI/UiSubscription.cs
     Conjure.Managed/Api/SpriteAnimation.cs
+    Conjure.Managed/Api/Particles.cs
+    Conjure.Managed/Runtime/ScriptAssetSnapshot.cs
     Conjure.Managed/Interop/TypeForwards.cs
 )
 
@@ -378,6 +380,7 @@ set(CONJURE_TEST_SCRIPT_SOURCES
     Conjure.TestScripts/UiProbes.cs
     Conjure.TestScripts/UiPropertySetProbe.cs
     Conjure.TestScripts/GameFlow.cs
+    Conjure.TestScripts/GameplayCalls.cs
     Conjure.TestScripts/Generated/Menus/GameOverMenu.g.cs
     Conjure.TestScripts/Generated/Menus/GlobalUsings.g.cs
     Conjure.TestScripts/Generated/Menus/PauseMenu.g.cs

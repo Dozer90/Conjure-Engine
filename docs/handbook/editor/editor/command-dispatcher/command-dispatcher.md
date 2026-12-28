@@ -253,7 +253,7 @@ class CONJURE_API command_dispatcher
     <a href="../editor-error.html#symbol-protocol-error-code">protocol_error_code</a> code,
     std::string_view message);</code></pre></div>
 
-<p>Answers a request that was held and is not carried out any more; the next <code><a href="#function-resolve-completed-1">resolve_completed</a>()</code> delivers it. The audit log has it as refused, or the log, for one that was recorded when it began to wait.</p>
+<p>Answers a request that was held and is not carried out any more; the next <code><a href="#function-resolve-completed-1">resolve_completed</a>()</code> delivers it. If it was already accepted, the refusal completes its audit record.</p>
 
 #### `refuse_undo_files` {#function-refuse-undo-files}
 
@@ -377,7 +377,7 @@ class CONJURE_API command_dispatcher
 
 #### `audit` {#function-audit}
 
-<div class="function-declaration" id="function-audit-1"><pre><code><span class="k">void</span> audit(
+<div class="function-declaration" id="function-audit-1"><pre><code><a href="../../../engine/core/uuid/uuid.html">core::uuid</a> audit(
     <span class="k">const</span> <a href="../protocol/protocol-message/protocol-request.html">protocol_request</a> &amp;request,
     <span class="k">const</span> std::optional&lt;<a href="../protocol/protocol-message/protocol-response.html">protocol_response</a>&gt; &amp;response,
     <span class="k">bool</span> batchChild) <span class="k">const</span>;</code></pre></div>
@@ -399,7 +399,8 @@ class CONJURE_API command_dispatcher
 
 <div class="function-declaration" id="function-dispatch-internal-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../protocol/protocol-message/protocol-response.html">protocol_response</a>&gt; dispatch_internal(
     <span class="k">const</span> <a href="../protocol/protocol-message/protocol-request.html">protocol_request</a> &amp;request,
-    <a href="../editor-command/file-history-step.html">file_history_step</a> files = {});</code></pre></div>
+    <a href="../editor-command/file-history-step.html">file_history_step</a> files = {},
+    <a href="../../../engine/core/json/value/json-value.html">core::json::value</a> heldArgs = {});</code></pre></div>
 
 #### `dispatch_step` {#function-dispatch-step}
 
@@ -414,6 +415,12 @@ class CONJURE_API command_dispatcher
 
 <div class="function-declaration" id="function-excess-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../command-dispatcher.html">undo_excess</a> excess_of(
     <span class="k">const</span> <a href="../undo-stack/undo-size.html">undo_size</a> &amp;size) <span class="k">const</span>;</code></pre></div>
+
+#### `finish_audit` {#function-finish-audit}
+
+<div class="function-declaration" id="function-finish-audit-1"><pre><code><span class="k">void</span> finish_audit(
+    <a href="../../../engine/core/uuid/uuid.html">core::uuid</a> id,
+    <a href="../editor-error.html#symbol-protocol-error-code">protocol_error_code</a> error) <span class="k">const</span>;</code></pre></div>
 
 #### `keep_play_edits` {#function-keep-play-edits}
 
@@ -454,7 +461,7 @@ class CONJURE_API command_dispatcher
     <span class="k">const</span> <a href="../protocol/protocol-message/protocol-request.html">protocol_request</a> &amp;request,
     <span class="k">const</span> std::optional&lt;<a href="../protocol/protocol-message/protocol-response.html">protocol_response</a>&gt; &amp;response) <span class="k">const</span>;</code></pre></div>
 
-<p>The audit log&#x27;s line of an answered or parked request; the log&#x27;s, for one that was recorded when it began to wait and is refused now.</p>
+<p>Records a synchronous answer or finishes the link of a held request. A parked reply owns its link.</p>
 
 #### `record_outcome` {#function-record-outcome}
 

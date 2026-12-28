@@ -48,6 +48,10 @@ class CONJURE_API script_runtime
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">ask_again</code></td><td><code class="signature"><a href="../../core/delegate/delegate-return-args.html">core::delegate</a>&lt;<span class="k">void</span>()&gt;</code></td><td><code class="signature">{}</code></td><td>Reconsider script references once the module operation has settled.</td></tr>
+<tr><td>public</td><td><code class="signature">before_<wbr>create_<wbr>instances</code></td><td><code class="signature"><a href="../../core/delegate/delegate-return-args.html">core::<wbr>delegate</a>&lt;<wbr><span class="k">void</span>(std::<wbr>span&lt;<wbr><span class="k">const</span> <a href="../script-component/script-entry-id.html">script_<wbr>entry_<wbr>id</a>&gt;,<wbr> <span class="k">bool</span>)&gt;</code></td><td><code class="signature">{}</code></td><td>Prepare this batch of managed instances. Only the first batch of a flush starts a new wait period.</td></tr>
+<tr><td>public</td><td><code class="signature">give_up</code></td><td><code class="signature"><a href="../../core/delegate/delegate-return-args.html">core::<wbr>delegate</a>&lt;<wbr><span class="k">void</span>(assets::<wbr>asset_<wbr>id)&gt;</code></td><td><code class="signature">{}</code></td><td>Release a pending script request before the editor cancels a deleted asset.</td></tr>
+<tr><td>public</td><td><code class="signature">let_go_of</code></td><td><code class="signature"><a href="../../core/delegate/delegate-return-args.html">core::<wbr>delegate</a>&lt;<wbr><span class="k">void</span>(std::<wbr>span&lt;<wbr><span class="k">const</span> <a href="../../assets/asset-types.html#symbol-asset-type-id">assets::<wbr>asset_<wbr>type_<wbr>id</a>&gt;,<wbr> std::<wbr>vector&lt;<wbr><a href="../../assets/asset-types.html#symbol-asset-id">assets::<wbr>asset_<wbr>id</a>&gt; &amp;)&gt;</code></td><td><code class="signature">{}</code></td><td>Append released ids to the cancellation list and suspend those types during detach.</td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Activity<wbr>Changes</code></td><td><code class="signature">std::vector&lt;<a href="../../ecs/entity/entity.html">ecs::entity</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Activity<wbr>Observers</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../../ecs/observer/observer-id.html">ecs::<wbr>observer_<wbr>id</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Activity<wbr>Processing</code></td><td><code class="signature">std::vector&lt;<a href="../../ecs/entity/entity.html">ecs::entity</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -57,6 +61,7 @@ class CONJURE_API script_runtime
 <tr><td>private</td><td><code class="signature">m<wbr>Added<wbr>Observer</code></td><td><code class="signature"><a href="../../ecs/observer/observer-id.html">ecs::observer_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Assembly<wbr>Loaded</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Assembly<wbr>Path</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Asset<wbr>Revision</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">1</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">MAX_<wbr>FLUSH_<wbr>ITERATIONS</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">8</span></code></td><td>Loops <code>flush_pending()</code> runs for creates and destroys requested from inside OnCreate/OnDestroy.</td></tr>
 <tr><td>private</td><td><code class="signature">mBlobBuffer</code></td><td><code class="signature">std::vector&lt;<a href="../../core/types.html#symbol-u8">u8</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Class<wbr>Callbacks</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u16">u16</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -79,6 +84,7 @@ class CONJURE_API script_runtime
 <tr><td>private</td><td><code class="signature">m<wbr>Has<wbr>Managed<wbr>Memory<wbr>Baseline</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mHost</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../script-host/script-host.html">script_<wbr>host</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mInFlush</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLiveAssets</code></td><td><code class="signature">std::<wbr>unordered_<wbr>map&lt;<wbr>i32,<wbr> std::<wbr>vector&lt;<wbr><a href="script-runtime-live-asset.html">live_<wbr>asset</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLoadCheck</code></td><td><code class="signature">std::<wbr>function&lt;<wbr><a href="../../core/result/result.html">core::<wbr>result</a>&lt;<wbr><span class="k">void</span>&gt;(<span class="k">const</span> std::<wbr>filesystem::<wbr>path &amp;)&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLockedAdds</code></td><td><code class="signature"><a href="../../core/containers/flat-hash-map/flat-hash-map.html">core::<wbr>flat_<wbr>hash_<wbr>map</a>&lt;<wbr>ecs::<wbr>entity,<wbr> <a href="../../ecs/component/component-mask.html">ecs::<wbr>component_<wbr>mask</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Managed<wbr>Memory<wbr>Baseline</code></td><td><code class="signature"><a href="../native-api/conjure-managed-memory.html">conjure_managed_memory</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -107,8 +113,10 @@ class CONJURE_API script_runtime
 <tr><td>private</td><td><code class="signature">m<wbr>Warned<wbr>Missing<wbr>Classes</code></td><td><code class="signature">std::vector&lt;<a href="../../core/types.html#symbol-u64">u64</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWorld</code></td><td><code class="signature"><a href="../../ecs/world/world.html">ecs::world</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Zombie<wbr>Assemblies</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">on_<wbr>asset_<wbr>write</code></td><td><code class="signature"><a href="../../core/delegate/delegate-return-args.html">core::<wbr>delegate</a>&lt;<wbr><span class="k">void</span>(ecs::<wbr>entity,<wbr> ecs::<wbr>component_<wbr>id,<wbr> <span class="k">bool</span>)&gt;</code></td><td><code class="signature">{}</code></td><td>Notifies the engine of an asset-bearing component touched by a script.</td></tr>
 <tr><td>public</td><td><code class="signature">on_<wbr>component_<wbr>values_<wbr>dropped</code></td><td><code class="signature"><a href="../../core/delegate/delegate-return-args.html">core::delegate</a>&lt;<span class="k">void</span>()&gt;</code></td><td><code class="signature">{}</code></td><td>Fires during a load, before <code>on_reloaded</code>, when an [EcsComponent] struct lost a field that objects of the world had a value for. The fields it still has keep theirs.</td></tr>
 <tr><td>public</td><td><code class="signature">on_<wbr>core_<wbr>entries_<wbr>filled</code></td><td><code class="signature"><a href="../../core/delegate/delegate-return-args.html">core::<wbr>delegate</a>&lt;<wbr><span class="k">void</span>(<a href="../native-api/conjure-native-api.html">conjure_<wbr>native_<wbr>api</a> &amp;table)&gt;</code></td><td><code class="signature">{}</code></td><td>Runs inside every <code>initialise()</code> once the core entries are filled, with the whole table: the one point where a wrap over every slot (the bindings&#x27; counting thunks and <code>query_end</code> hook) is in place before the handshake and the game assembly load call the table. <code>initialise()</code> refills the core slots each time, so the hook runs again on a runtime initialised again after <code>shutdown()</code>; a load or a hot reload refills nothing and does not run it. One target: binding another replaces it. A core slot the hook leaves <code>null</code> fails the table validation that follows (the runtime stays <code>DISABLED</code>).</td></tr>
+<tr><td>public</td><td><code class="signature">on_<wbr>late_<wbr>writes</code></td><td><code class="signature"><a href="../../core/delegate/delegate-return-args.html">core::delegate</a>&lt;<span class="k">void</span>()&gt;</code></td><td><code class="signature">{}</code></td><td>Queue asynchronous loads of the final mirror values before audio and drawing.</td></tr>
 <tr><td>public</td><td><code class="signature">on_reloaded</code></td><td><code class="signature"><a href="../../core/delegate/delegate-return-args.html">core::delegate</a>&lt;<span class="k">void</span>()&gt;</code></td><td><code class="signature">{}</code></td><td>Fires after a successful load or reload and after <code>unload_game_assembly</code> (editor refreshes inspectors).</td></tr>
 <tr><td>public</td><td><code class="signature">QUERY_<wbr>SCOPE_<wbr>INLINE_<wbr>CHUNKS</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">16</span></code></td><td>Chunk views a query scope holds without touching the heap: 10,000 rows of a 12-byte component are 13 chunks of 819 rows. A larger scope spills its state once per size step; finished states are reused best-fit, so the spilled one keeps serving the large scope.</td></tr>
 <tr><td>public</td><td><code class="signature">QUERY_<wbr>SCOPE_<wbr>RESERVE</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">4</span></code></td><td>Scope states (open and reusable) reserved up front: the nesting depth scripts realistically reach.</td></tr>
@@ -159,6 +167,12 @@ class CONJURE_API script_runtime
 #### `assembly_path` {#function-assembly-path}
 
 <div class="function-declaration" id="function-assembly-path-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::filesystem::path &amp;assembly_path() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `asset_revision` {#function-asset-revision}
+
+<div class="function-declaration" id="function-asset-revision-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u64">u64</a> asset_revision() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>A change to the world sets, their authored fields or the available classes invalidates the engine&#x27;s list of asset owners. Reading or writing an archive alone does not adopt its scripts.</p>
 
 #### `attach_registry` {#function-attach-registry}
 
@@ -438,6 +452,14 @@ class CONJURE_API script_runtime
 #### `native_api` {#function-native-api}
 
 <div class="function-declaration" id="function-native-api-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../native-api/conjure-native-api.html">conjure_native_api</a> &amp;native_api() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `note_component_write` {#function-note-component-write}
+
+<div class="function-declaration" id="function-note-component-write-1"><pre><code><span class="k">void</span> note_component_write(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> owner,
+    <a href="../../ecs/component/component-id.html">ecs::component_id</a> id);</code></pre></div>
+
+<p>Track the written owner. Read back its final values only after the query flush.</p>
 
 #### `note_deferred_instance` {#function-note-deferred-instance}
 
@@ -734,6 +756,24 @@ class CONJURE_API script_runtime
 
 <p>Takes the game assembly away as a reload with an assembly without classes would: the instances are destroyed without OnDestroy, every entry keeps its fields, and no class is known until the next load. Nothing happens without an assembly.</p>
 
+#### `update_asset_fields` {#function-update-asset-fields}
+
+<div class="function-declaration" id="function-update-asset-fields-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> update_asset_fields(
+    <a href="../../core/types.html#symbol-i32">i32</a> slot,
+    std::span&lt;<span class="k">const</span> <a href="../../core/types.html#symbol-u64">u64</a>&gt; fields,
+    std::span&lt;<span class="k">const</span> <a href="../native-api/conjure-uuid.html">conjure_uuid</a>&gt; ids);</code></pre></div>
+
+<p>Publish a live slot&#x27;s typed asset ids without rewriting the saved scene fields.</p>
+
+#### `visit_asset_fields` {#function-visit-asset-fields}
+
+<div class="function-declaration" id="function-visit-asset-fields-1"><pre><code><span class="k">void</span> visit_asset_fields(
+    <a href="../../core/types.html#symbol-u32">u32</a> handle,
+    <span class="k">const</span> std::function&lt;<span class="k">void</span>(<span class="k">const</span> <a href="../script-class-registry/script-class-info.html">script_class_info</a> &amp;, <span class="k">const</span> <a href="../script-class-registry/script-field-info.html">script_field_info</a> &amp;, core::uuid)&gt; &amp;visit,
+    <span class="k">bool</span> creatingOnly = false) <span class="k">const</span>;</code></pre></div>
+
+<p>Visits the typed asset ids in a stored or loader-parsed set, including lists and code defaults. Main thread. No managed callbacks. The class and field belong to the current assembly.</p>
+
 #### `world` {#function-world}
 
 <div class="function-declaration" id="function-world-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../ecs/world/world.html">ecs::world</a> *world() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -853,7 +893,8 @@ class CONJURE_API script_runtime
 
 #### `process_pending_creates` {#function-process-pending-creates}
 
-<div class="function-declaration" id="function-process-pending-creates-1"><pre><code><span class="k">void</span> process_pending_creates();</code></pre></div>
+<div class="function-declaration" id="function-process-pending-creates-1"><pre><code><span class="k">void</span> process_pending_creates(
+    <span class="k">bool</span> &amp;firstBatch);</code></pre></div>
 
 #### `process_pending_destroys` {#function-process-pending-destroys}
 

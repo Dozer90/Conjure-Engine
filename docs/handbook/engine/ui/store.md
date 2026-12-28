@@ -11,16 +11,15 @@ kind: header
 | File Path | `engine/include/conjure/ui/store.h` |
 | C++ guides | [UI](guides/index.md), [Store and values](guides/store-and-values.md) |
 
-<p>The presentation store: every member of one instance, with the value the frontend sees (published), the value a writer staged this frame (pending) and the value published before the last change (previous). Backend, step-1, editor and protocol writes are staged and published together at step 3; step-4 frontend writes go straight to the published value. Sized once from the contract and never resized; a <code>STRING</code> member rotates three capacity-keeping buffers, so publishing copies nothing and a steady frame allocates nothing.</p>
+<p>The presentation store: every member of one instance, with the value the frontend sees (published), the value a writer staged this frame (pending) and the value published before the last change (previous). Backend, step-1, editor and protocol writes are staged and published together at step 3; step-4 frontend writes go straight to the published value. Sized once from the contract and never resized; a <code>STRING</code>, a <code>LOCALISED_TEXT</code>, a <code>RECORD</code> and a <code>LIST</code> member rotates three capacity-keeping buffers, so publishing copies nothing and a steady frame allocates nothing. A value is checked against its member&#x27;s type before it is kept (<code>check_value</code>), so what the store gives back always reads.</p>
 
 ## Structs
 
 | File | Description |
 |---|---|
-| [`member_layout`](store/member-layout.md) | What the store needs of one member, in member-index order: its kind, its direction, the bytes a <code>STRING</code> reserves and its default. A <code>STRING</code> default views bytes the caller owns only until the store is built. |
+| [`member_layout`](store/member-layout.md) | What the store needs of one member, in member-index order: its kind and type, its direction, the bytes a kind that views them reserves, and its default. A default&#x27;s bytes are the caller&#x27;s, only until the store is built. |
+| [`presentation_store::byte_buffers`](store/presentation-store-byte-buffers.md) | The three buffers of a member whose kind views bytes, and its rows&#x27; type; publication rotates which one is pending, published and previous, so it copies nothing. |
 | [`presentation_store::member_slot`](store/presentation-store-member-slot.md) |  |
-| [`presentation_store::text_buffers`](store/presentation-store-text-buffers.md) | The three buffers of a <code>STRING</code> member; publication rotates which one is pending, published and previous, so it copies nothing. |
-| [`presentation_store::value_cell`](store/presentation-store-value-cell.md) | 24 bytes holding an inline value, native <code><a href="../core/types.html#symbol-byte">byte</a></code> order; a <code>STRING</code> member&#x27;s cells are unused (its bytes live in its string buffers). |
 | [`published_change`](store/published-change.md) | One member whose published value changed at a publication: the instance, the member, the origin, cause and writer of the value that won. The previous and current values are read from the store. |
 | [`write_conflict`](store/write-conflict.md) | A step-1 user edit another writer replaced in the same frame (the entry naming both writers), seen at the publication that settles it, whether or not the final value changed the published one. |
 

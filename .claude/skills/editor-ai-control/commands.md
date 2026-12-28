@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `85216b54b6a74b76`
+- schemaHash: `a8e961b5fff21207`
 - commands: 139
 
 ## `asset.create_folder`
@@ -159,20 +159,23 @@ Flags: `mutates`, `requires_project`, `on_disk`
 Imports a source file (copied under assets:// when outside) and cooks it; options merge into the .meta settings. A
 null value removes a key, including an unknown key present in the .meta. For described settings, other unknown keys
 and invalid values are refused by name. expectedUuid and expectedImporter guard an in-place edit against a changed
-target. source is an asset path or a file on disk; a relative one that is no asset is looked up under the project
-root. A file that comes back for an asset whose source is missing is that asset again, with its uuid. importer names
-the importer to use instead of the one chosen by extension (a .glb as "conjure.physics.collision_mesh_importer");
-switching resets the settings to that importer's defaults. A copy onto a file that is already there is refused
-unless overwrite is true (result.replaced); a copy whose import fails leaves the destination as it was. With
-keepUnclaimed, a copied file no importer reads is kept as a record with no importer (status NO_IMPORTER) instead of
-being refused: the caller gets a file no importer reads (a glTF's .bin, a text file); in place, such a file is
-registered with no importer, and left so when its record already names none. A name with '#' is refused: it
-separates a sub-asset's name. Undo removes a copied file (a .meta that was there without its file is put back), or
-writes back the file it replaced. Assigning or changing an importer or its settings in place records undo only if
-the .meta changes. Undo and redo use the current source and sub-asset ids. The saved importer and settings overwrite
-changes made outside the editor. Refreshes the asset and changed sub-assets, retrying failed loads. Switching
-importers can change the slot's type. A copied glTF model also creates a sibling prefab when the name is free.
-Importing in place can renew an unchanged generated sibling. A skipped prefab leaves the model imported.
+target. For textures, options.spriteSheet takes mode grid (x and y count columns and rows) or cell (x and y are
+pixel dimensions, with optional margin and spacing in pixels), names (one string per frame), and clips (objects with
+name, first, last, and fps). Frame numbers start at 1 and include last. source is an asset path or a file on disk; a
+relative one that is no asset is looked up under the project root. A file that comes back for an asset whose source
+is missing is that asset again, with its uuid. importer names the importer to use instead of the one chosen by
+extension (a .glb as "conjure.physics.collision_mesh_importer"); switching resets the settings to that importer's
+defaults. A copy onto a file that is already there is refused unless overwrite is true (result.replaced); a copy
+whose import fails leaves the destination as it was. With keepUnclaimed, a copied file no importer reads is kept as
+a record with no importer (status NO_IMPORTER) instead of being refused: the caller gets a file no importer reads (a
+glTF's .bin, a text file); in place, such a file is registered with no importer, and left so when its record already
+names none. A name with '#' is refused: it separates a sub-asset's name. Undo removes a copied file (a .meta that
+was there without its file is put back), or writes back the file it replaced. Assigning or changing an importer or
+its settings in place records undo only if the .meta changes. Undo and redo use the current source and sub-asset
+ids. The saved importer and settings overwrite changes made outside the editor. Refreshes the asset and changed
+sub-assets, retrying failed loads. Switching importers can change the slot's type. A copied glTF model also creates
+a sibling prefab when the name is free. Importing in place can renew an unchanged generated sibling. A skipped
+prefab leaves the model imported.
 
 Arguments:
 
@@ -195,7 +198,10 @@ Result:
 
 Flags: `requires_project`, `read_only`
 
-Registered importers, their extensions, defaults and ordered settings with labels, help and limits.
+Registered importers, their extensions, defaults, and ordered settings with labels, help, and limits. The texture
+setting spriteSheet takes mode grid (x and y count columns and rows) or cell (x and y are pixel dimensions, with
+optional margin and spacing in pixels), names (one string per frame), and clips (objects with name, first, last, and
+fps). Frame numbers start at 1 and include last.
 
 Arguments:
 
@@ -618,7 +624,7 @@ Result:
 
 Flags: `not_in_batch`
 
-Opens an undo transaction for the client; mutating commands until end_transaction form one entry.
+Groups this client's edits until end_transaction. Another writer splits the group at their edit.
 
 Arguments:
 
@@ -701,6 +707,8 @@ Result:
 - `codeLigatures`: `boolean`; the code font's ligatures are drawn
 - `boxSelection`: `"intersect" | "origin" | "encompass"`; what a box drawn in the Scene view selects: what it
   touches, what has its origin in it, what lies in it whole
+- `preciseIntersect`: `boolean`; test triangles and visible pixels on the edge of the box in Intersect mode, off by
+  default
 - `rotationForm`: `"angles" | "quaternion"`
 - `colourForm`: `"rgba" | "rgba255" | "hsva" | "hex" | "integer"`
 - `undoSteps`: `integer`; the most steps the undo history keeps
@@ -718,15 +726,16 @@ Result:
 Flags: (none)
 
 Changes the preferences given, at least one, and saves them in the user settings: codeLigatures switches the code
-font's ligatures, boxSelection chooses what a box in the Scene view selects, matchGameExposure makes the lit Scene
-view as bright as the game camera's picture, undoSteps and undoSizeMib limit the undo history, and lowering one
-drops the oldest undo steps at once. graphicsBackend and gpuValidation choose what the editor window draws with from
-its next start, or the next project it opens, on: a backend this PC lacks falls back to another, --rhi and
---gpu-validation win, and exported games keep their project's own. rotationForm and colourForm set the default
-Inspector modes for rows without their own choice. warnUnrecorded switches the question the editor window asks
-before a change of its own that is too large to undo (off, such a change runs at once and clears the undo history,
-but one that deletes still asks). In memory only without a user configuration folder, or when the file cannot be
-written (one warning). Works headless too. Per-user UI state, not undoable.
+font's ligatures, boxSelection chooses what a box in the Scene view selects, and preciseIntersect tests triangles
+and visible pixels for Intersect. matchGameExposure makes the lit Scene view as bright as the game camera's picture,
+undoSteps and undoSizeMib limit the undo history, and lowering one drops the oldest undo steps at once.
+graphicsBackend and gpuValidation choose what the editor window draws with from its next start, or the next project
+it opens, on: a backend this PC lacks falls back to another, --rhi and --gpu-validation win, and exported games keep
+their project's own. rotationForm and colourForm set the default Inspector modes for rows without their own choice.
+warnUnrecorded switches the question the editor window asks before a change of its own that is too large to undo
+(off, such a change runs at once and clears the undo history, but one that deletes still asks). In memory only
+without a user configuration folder, or when the file cannot be written (one warning). Works headless too. Per-user
+UI state, not undoable.
 
 Arguments:
 
@@ -734,6 +743,7 @@ Arguments:
 |---|---|---|---|
 | `codeLigatures` | `boolean` | no | |
 | `boxSelection` | `"intersect" \| "origin" \| "encompass"` | no | |
+| `preciseIntersect` | `boolean` | no | |
 | `rotationForm` | `"angles" \| "quaternion"` | no | |
 | `colourForm` | `"rgba" \| "rgba255" \| "hsva" \| "hex" \| "integer"` | no | |
 | `undoSteps` | `integer` | no | minimum 16; maximum 10000 |
@@ -750,6 +760,8 @@ Result:
 - `codeLigatures`: `boolean`; the code font's ligatures are drawn
 - `boxSelection`: `"intersect" | "origin" | "encompass"`; what a box drawn in the Scene view selects: what it
   touches, what has its origin in it, what lies in it whole
+- `preciseIntersect`: `boolean`; test triangles and visible pixels on the edge of the box in Intersect mode, off by
+  default
 - `rotationForm`: `"angles" | "quaternion"`
 - `colourForm`: `"rgba" | "rgba255" | "hsva" | "hex" | "integer"`
 - `undoSteps`: `integer`; the most steps the undo history keeps
@@ -970,10 +982,11 @@ Result:
 
 Flags: `mutates`, `requires_scene`
 
-Creates an entity. Use kind for a ready-made object at an optional local position, or supply components. A new
-camera is main if no active main camera exists. A render_settings or post_process component given without a value
-(null or not an object) is seeded as component.add seeds it, from the settings in effect when it is added; redo puts
-back the value it was given.
+Creates an entity. Use kind for a ready-made object at an optional local position, or supply components. For a
+sprite, pass texture (path or uuid) to use the picture's size or one sheet cell. A new camera is main if no active
+main camera exists. A render_settings or post_process component given without a value (null or not an object) is
+seeded as component.add seeds it, from the settings in effect when it is added; redo puts back the value it was
+given.
 
 Arguments:
 
@@ -983,7 +996,8 @@ Arguments:
 | `parent` | `string \| null` | no | guid or hierarchy path; null = scene root |
 | `guid` | `string` | no | |
 | `kind` | `"cube" \| "sphere" \| "plane" \| "cylinder" \| "capsule" \| "directional" \| "point" \| "spot" \| "camera" \| "sprite" \| "sound"` | no | |
-| `position` | `array<number>` | no | exactly 3 items |
+| `texture` | `string` | no | For kind sprite, a picture path or uuid |
+| `position` | `array<number>` | no | A local position requires kind.; exactly 3 items |
 | `switchedOff` | `array<any>` | no | Component names and zero-based script indices |
 | `index` | `integer` | no | minimum 0 |
 | `components` | `map<string,any>` | no | |
@@ -2325,7 +2339,9 @@ Result:
 
 Flags: `requires_scene`, `read_only`
 
-Path, name, entity count, structure version, dirty flag and settings of the open scene.
+The path is the file open for editing. During Play, including a pause, playing gives the active game scene's path
+and name, both empty if no scene is loaded. Also reports the scene name, entity count, structure version, dirty
+flag, and settings.
 
 Arguments:
 
@@ -2333,7 +2349,12 @@ Arguments:
 
 Result:
 
-(none listed: type `map<string,any>`)
+Notes: other keys: `any`
+
+- `path`: `string`
+- `playing`: `object`
+- `playing.path`: `string`
+- `playing.name`: `string`
 
 ## `scene.new`
 
@@ -2694,7 +2715,10 @@ normalised viewport coordinates (0, 0 top left, 1, 1 bottom right; from is where
 editor camera at the panel's aspect unless aspect is given. style: intersect takes what the box touches but not what
 fills all of it, origin what has its origin in it, encompass what lies in it whole; the user's preference by
 default. mode replace, add (Shift) or toggle (Ctrl). Takes what a click can pick, things hidden behind others too,
-and in an orthographic view cameras and lights at any depth. picked lists what the box took.
+and in an orthographic view cameras and lights at any depth. All styles take shown icon centres. For intersect,
+precise overrides preciseIntersect. It tests triangles and visible pixels. viewportHeight is in pixels, defaulting
+to the last Scene height or 720 headless. Supply the screenshot height for corners read from a screenshot. A precise
+result reports the viewportHeight used. Width follows aspect. picked lists what the box took.
 
 Arguments:
 
@@ -2703,6 +2727,8 @@ Arguments:
 | `from` | `array<number>` | yes | exactly 2 items |
 | `to` | `array<number>` | yes | exactly 2 items |
 | `style` | `"intersect" \| "origin" \| "encompass"` | no | |
+| `precise` | `boolean` | no | |
+| `viewportHeight` | `integer` | no | minimum 1; maximum 16384 |
 | `mode` | `"replace" \| "add" \| "toggle"` | no | |
 | `aspect` | `number` | no | |
 
@@ -2714,6 +2740,8 @@ Result:
 - `primary`: `string | null`
 - `picked`: `array<any>`
 - `style`: `string`
+- `precise`: `boolean`
+- `viewportHeight`: `integer`
 - `candidates`: `integer`
 
 ## `selection.clear`

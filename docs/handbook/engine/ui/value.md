@@ -11,19 +11,20 @@ kind: header
 | File Path | `engine/include/conjure/ui/value.h` |
 | C++ guides | [UI](guides/index.md), [Store and values](guides/store-and-values.md) |
 
-<p>The values a UI document&#x27;s members hold and the record of how each change came about. A <code><a href="value/value-view.html">value_view</a></code> is a typed, non-owning view of one value: inline kinds are copied into it, a <code>STRING</code> views bytes someone else owns (the store&#x27;s arena, the caller&#x27;s buffer) for as long as they live.</p>
+<p>The values a UI document&#x27;s members hold and the record of how each change came about. A <code><a href="value/value-view.html">value_view</a></code> is a typed, non-owning view of one value: inline kinds are copied into it; a <code>STRING</code>, a <code>LOCALISED_TEXT</code>, a <code>RECORD</code> and a <code>LIST</code> view bytes someone else owns (the store&#x27;s buffers, the caller&#x27;s) for as long as they live. <code>value_data.h</code> writes and reads the bytes of the last three.</p>
 
 ## Structs
 
 | File | Description |
 |---|---|
+| [`anchor_value`](value/anchor-value.md) | An <code>ANCHOR</code> value: an entity of the game and an offset from it in world units. |
 | [`change_cause`](value/change-cause.md) | What started a change, and where. A caller with no place passes the default: <code>INDIRECT</code>, no instance, no node. 8 bytes. |
 
 ## Classes
 
 | File | Description |
 |---|---|
-| [`value_view`](value/value-view.md) | One value of one kind. Inline kinds are copied into the view; a <code>STRING</code> views its bytes, which must outlive the view (a view the store returns lives until the member&#x27;s next publication or write). A default view is <code>BOOL</code> <code>false</code>. Reading a view as another kind asserts and returns that kind&#x27;s zero value. |
+| [`value_view`](value/value-view.md) | One value of one kind. Inline kinds are copied into the view; the others view their bytes, which must outlive the view (a view the store returns lives until the member&#x27;s next publication or write). A default view is <code>BOOL</code> <code>false</code>. Reading a view as another kind asserts and returns that kind&#x27;s zero value. |
 
 ## Enumerations
 
@@ -90,7 +91,7 @@ enum class value_kind : u8 {
     BOOL,
     INT,                // i32
     FLOAT,              // f32
-    ENUM,               // u32, the names declared in the contract
+    ENUM,               // u32, the value's place among the names declared in the contract
     COLOUR,             // linear RGBA, 4 x f32
     STRING,             // UTF-8 bytes, at most MAX_STRING_BYTES
     LOCALISED_TEXT,     // a string-table key and up to four arguments
@@ -99,11 +100,22 @@ enum class value_kind : u8 {
     DATETIME,           // i64 milliseconds since 1970-01-01T00:00:00Z
     ANCHOR,             // an entity and an offset
     RECORD,
-    LIST
+    LIST,
+    DURATION            // i64 milliseconds, signed; appended, so the values above stay what they were
 };
 ```
 
-The kind of a member. The values are stable: the contract hash, the C# facades and the native API name kinds by them. The runtime stores <code>BOOL</code>, <code>INT</code>, <code>FLOAT</code>, <code>COLOUR</code>, <code>STRING</code> and <code>ASSET</code> (<code>is_stored_kind</code>); the other kinds are declared for the documents of and refused with <code>NOT_YET_SUPPORTED</code>.
+The kind of a member. The values are stable: the contract hash, the C# facades and the native API name kinds by them.
+
+## Type Aliases
+
+### `inline_value` {#symbol-inline-value}
+
+```cpp
+using inline_value = std::array<std::byte, 24>;
+```
+
+The storage of an inline value, native <code><a href="../core/types.html#symbol-byte">byte</a></code> order; what the kind does not use is 0.
 
 ## Constants
 
@@ -124,12 +136,12 @@ CONJURE_ENUM_FLAGS(change_cause_flags)
 
 ### Public
 
-#### `is_stored_kind` {#function-is-stored-kind}
+#### `inline_size` {#function-inline-size}
 
-<div class="function-declaration" id="function-is-stored-kind-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">constexpr</span> <span class="k">bool</span> is_stored_kind(
+<div class="function-declaration" id="function-inline-size-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/types.html#symbol-usize">usize</a> inline_size(
     <a href="value.html#symbol-value-kind">value_kind</a> kind) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True for the kinds the presentation store holds in this build: <code>BOOL</code>, <code>INT</code>, <code>FLOAT</code>, <code>COLOUR</code>, <code>STRING</code>, <code>ASSET</code>.</p>
+<p>The bytes a value of an inline kind takes, from 1 (<code>BOOL</code>) to 20 (<code>ANCHOR</code>); 0 for a kind that views bytes.</p>
 
 #### `method_of` {#function-method-of}
 
@@ -151,7 +163,14 @@ CONJURE_ENUM_FLAGS(change_cause_flags)
     <span class="k">const</span> <a href="value/value-view.html">value_view</a> &amp;left,
     <span class="k">const</span> <a href="value/value-view.html">value_view</a> &amp;right) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Equality under the kinds&#x27; rules: <code>BOOL</code>, <code>INT</code> and <code>ASSET</code> bitwise; <code>FLOAT</code> and <code>COLOUR</code> canonicalised bitwise (every NaN is one quiet NaN and -0 is +0 before comparing); <code>STRING</code> by bytes. Values of two kinds are never equal.</p>
+<p>Equality under the kinds&#x27; rules: <code>FLOAT</code>, <code>COLOUR</code> and an <code>ANCHOR</code>&#x27;s offset canonicalised bitwise (every NaN is one quiet NaN and -0 is +0 before comparing); <code>STRING</code> by bytes; <code>LOCALISED_TEXT</code> by its key and its arguments in their order, <code>RECORD</code> field by field and <code>LIST</code> row by row, each under its own kind&#x27;s rule; the others bitwise. Values of two kinds are never equal.</p>
+
+#### `views_bytes` {#function-views-bytes}
+
+<div class="function-declaration" id="function-views-bytes-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">constexpr</span> <span class="k">bool</span> views_bytes(
+    <a href="value.html#symbol-value-kind">value_kind</a> kind) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True for the kinds whose views name bytes someone else owns: <code>STRING</code>, <code>LOCALISED_TEXT</code>, <code>RECORD</code>, <code>LIST</code>.</p>
 
 <!-- doc-content:notes:start -->
 
@@ -168,3 +187,8 @@ CONJURE_ENUM_FLAGS(change_cause_flags)
 <!-- doc-content:tests:start -->
 
 <!-- doc-content:tests:end -->
+
+<!-- doc-legacy-anchors:start -->
+<a id="function-is-stored-kind"></a>
+<a id="function-is-stored-kind-1"></a>
+<!-- doc-legacy-anchors:end -->

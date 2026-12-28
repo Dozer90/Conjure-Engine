@@ -91,6 +91,13 @@ class CONJURE_API audio_engine
 
 <p>The backend that renders now (never <code>AUTO</code>): <code>null</code> while no device opens.</p>
 
+#### `cancel_source_fade` {#function-cancel-source-fade}
+
+<div class="function-declaration" id="function-cancel-source-fade-1"><pre><code><span class="k">void</span> cancel_source_fade(
+    <a href="../../core/types.html#symbol-u64">u64</a> entity);</code></pre></div>
+
+<p>Forget an emitter&#x27;s fade when the voice is stopped or replaced. Main thread.</p>
+
 #### `create_group` {#function-create-group}
 
 <div class="function-declaration" id="function-create-group-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../mix-groups/group-id.html">group_id</a>&gt; create_group(
@@ -109,6 +116,16 @@ class CONJURE_API audio_engine
 <div class="function-declaration" id="function-enumerate-devices-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;std::vector&lt;<a href="../audio-device/audio-device-info.html">audio_device_info</a>&gt;&gt; enumerate_devices() <span class="k">const</span>;</code></pre></div>
 
 <p>Playback devices of the requested backend, also while <code>null</code> stands in for it.</p>
+
+#### `fade_source` {#function-fade-source}
+
+<div class="function-declaration" id="function-fade-source-1"><pre><code><span class="k">void</span> fade_source(
+    <a href="../../core/types.html#symbol-u64">u64</a> entity,
+    <a href="../components/audio-source.html">audio_source</a> &amp;source,
+    <a href="../../core/types.html#symbol-f32">f32</a> volume,
+    <a href="../../core/types.html#symbol-f32">f32</a> seconds);</code></pre></div>
+
+<p>Fade the source identified by its full entity handle to a volume in [0, 2] over nonnegative seconds of playback. Zero seconds edits the source immediately. Main thread.</p>
 
 #### `find_group` {#function-find-group}
 
@@ -228,6 +245,13 @@ class CONJURE_API audio_engine
     std::vector&lt;<a href="../mix-groups/group-desc.html">group_desc</a>&gt; groups);</code></pre></div>
 
 <p>Between sessions, replace the groups declared in settings in parent order. Existing ids of those groups expire only on a change. Validate before disturbing any voices or mixer slots.</p>
+
+#### `reset_fade_cursor` {#function-reset-fade-cursor}
+
+<div class="function-declaration" id="function-reset-fade-cursor-1"><pre><code><span class="k">void</span> reset_fade_cursor(
+    <a href="../../core/types.html#symbol-u64">u64</a> entity);</code></pre></div>
+
+<p>Forget a copied voice&#x27;s playback position without cancelling this source&#x27;s requested fade. The next voice starts the fade from frame zero. Main thread.</p>
 
 #### `resume` {#function-resume}
 
@@ -394,6 +418,21 @@ class CONJURE_API audio_engine
     <a href="../../core/types.html#symbol-f32">f32</a> fadeSeconds = DEFAULT_RAMP_SECONDS);</code></pre></div>
 
 <p><code><a href="#function-stop-1">stop</a>()</code> for every live voice.</p>
+
+#### `sync_source_fade` {#function-sync-source-fade}
+
+<div class="function-declaration" id="function-sync-source-fade-1"><pre><code><span class="k">void</span> sync_source_fade(
+    <a href="../../core/types.html#symbol-u64">u64</a> entity,
+    <a href="../components/audio-source.html">audio_source</a> &amp;source);</code></pre></div>
+
+<p>Advance the source&#x27;s live fade before applying its parameters. Uses the actual mixed frame count so an underrun, a pause, or a loop boundary cannot jump the fade. Main thread.</p>
+
+<div class="function-declaration" id="function-sync-source-fade-2"><pre><code><span class="k">void</span> sync_source_fade(
+    <a href="../../core/types.html#symbol-u64">u64</a> entity,
+    <a href="../components/audio-source.html">audio_source</a> &amp;source,
+    <span class="k">bool</span> pendingPlay);</code></pre></div>
+
+<p>Keep a fade for a Play waiting for its clip or Resume. Even while waiting, a change of clip or volume cancels it. Main thread.</p>
 
 #### `update` {#function-update}
 

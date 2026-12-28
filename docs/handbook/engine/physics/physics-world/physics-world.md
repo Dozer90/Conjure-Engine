@@ -202,6 +202,14 @@ class CONJURE_API physics_world
 
 <p>Removes the observers, destroys every body and removes the <code><a href="../../scene/components/interpolated-transform.html">interpolated_transform</a></code> components physics added; pending synthesised exits are discarded. The ECS world must not be locked.</p>
 
+#### `drop_through` {#function-drop-through}
+
+<div class="function-declaration" id="function-drop-through-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> drop_through(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> actor,
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> platform);</code></pre></div>
+
+<p>Lets one supported character or dynamic body pass through this platform&#x27;s one-way pieces until clear. A joined child selects only its pieces. Owner thread, between steps. Returns <code>true</code> for an existing grant and <code>false</code> without a matching support. Gravity or the actor&#x27;s own movement supplies the descent. A lower shelf still catches the actor, even on the same mesh.</p>
+
 #### `first_dropped_request` {#function-first-dropped-request}
 
 <div class="function-declaration" id="function-first-dropped-request-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> first_dropped_request(
@@ -222,6 +230,15 @@ class CONJURE_API physics_world
     <a href="../../ecs/entity/entity.html">ecs::entity</a> target) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True when the entity has a body or a character now; <code>false</code> while it is still pending.</p>
+
+#### `ignore_collision` {#function-ignore-collision}
+
+<div class="function-declaration" id="function-ignore-collision-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> ignore_collision(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> a,
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> b,
+    <span class="k">bool</span> ignore = true);</code></pre></div>
+
+<p>Excludes a pair from simulation until restored, destroyed, or detached. A joined child names its pieces. A parent includes its descendants. Queries are unaffected. Returns <code>false</code> for invalid or equal handles, or during simulation.</p>
 
 #### `is_attached` {#function-is-attached}
 
@@ -299,6 +316,17 @@ class CONJURE_API physics_world
 
 <p>Clears the previous step&#x27;s events, creates pending bodies, applies rebuilds, pushes changed components and transforms into Jolt and applies the queued commands. <code>deferred</code> receives the <code><a href="../../scene/components/interpolated-transform.html">interpolated_transform</a></code> add/remove of bodies that are created, that go or whose motion type changed; <code>nullptr</code> uses an internal buffer flushed when the world is unlocked. An entity whose <code><a href="../components/rigid-body.html">rigid_body</a></code> finds no body here (no usable collider, an asset that is not loaded, the body limit) loses its <code><a href="../../scene/components/interpolated-transform.html">interpolated_transform</a></code>, and gets it back with the body. It ends by waking the <code>DYNAMIC</code> bodies that rest on, or inside, a solid body it changed: one that was teleported, reshaped (a collider or the scale), made a trigger or solid again, put on another layer or removed, and a <code>KINEMATIC</code> body that starts to move. Without that they would hang where they rested: a body that is asleep, or awake with a sleep timer that has run out, falls only when a contact with a moving body wakes it. The bodies within the bounding box of the body before or after the change that collide with its layer are woken, so what sleeps on a floor that is edited in place reports its contacts again: <code>ENTER</code> when it wakes, <code>EXIT</code> when it sleeps. A body or entity removed outside this call wakes them at once. A character&#x27;s own body is no such support. A <code>DYNAMIC</code> body is also woken when its own layer, gravityFactor or lock flags change.</p>
 
+#### `query_snapshot` {#function-query-snapshot}
+
+<div class="function-declaration" id="function-query-snapshot-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;std::unique_ptr&lt;<span class="k">const</span> <a href="physics-world.html">physics_world</a>&gt;&gt; query_snapshot() <span class="k">const</span>;</code></pre></div>
+
+<p>Builds an independent, read-only query world from the attached scene&#x27;s current components and available shapes. Does not step, register observers, or write interpolation data. Call on the owner thread between steps. Discard the snapshot after edits or asset changes, before jobs stop.</p>
+
+<div class="function-declaration" id="function-query-snapshot-2"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;std::unique_ptr&lt;<span class="k">const</span> <a href="physics-world.html">physics_world</a>&gt;&gt; query_snapshot(
+    <span class="k">const</span> <a href="../physics-layers/physics-layer-table.html">physics_layer_table</a> &amp;queryLayers) <span class="k">const</span>;</code></pre></div>
+
+<p>Builds the same read-only snapshot using the supplied layers for both body creation and queries. The simulation keeps its own layers and pending commands. Rejects an invalid table.</p>
+
 #### `raycast` {#function-raycast}
 
 <div class="function-declaration" id="function-raycast-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../queries/raycast-hit.html">raycast_hit</a>&gt; raycast(
@@ -316,7 +344,7 @@ class CONJURE_API physics_world
     std::span&lt;<a href="../queries/raycast-hit.html">raycast_hit</a>&gt; out,
     <span class="k">const</span> <a href="../queries/query-filter.html">query_filter</a> &amp;filter = {}) <span class="k">const</span>;</code></pre></div>
 
-<p>The <code>out.size()</code> nearest hits along the ray, sorted by distance. Returns the number written, at most <code>out.size()</code>; a result equal to <code>out.size()</code> may be truncated. <code>maxDistance</code> is clamped to 1e6 m (infinity means unlimited); a non-finite origin or direction hits nothing.</p>
+<p>The nearest hit per part, including triangle back faces, sorted by distance. Returns the number written. A result equal to <code>out.size()</code> may be truncated. <code>maxDistance</code> is clamped to 1e6 m (infinity means unlimited). A non-finite origin or direction hits nothing.</p>
 
 #### `replace_layers` {#function-replace-layers}
 
@@ -362,7 +390,19 @@ class CONJURE_API physics_world
     <a href="../../core/types.html#symbol-f32">f32</a> maxDistance,
     <span class="k">const</span> <a href="../queries/query-filter.html">query_filter</a> &amp;filter = {}) <span class="k">const</span>;</code></pre></div>
 
-<p>Sweeps the shape from start along direction for <code>maxDistance</code> metres, as raycast casts its ray; the closest hit, with <code>hit.distance</code> = <code>hit.fraction</code> * <code>maxDistance</code>. direction is normalised (its length does not matter; a nearly zero one sweeps along -z, <code><a href="../../core/math/ray/ray.html">math::ray</a></code>&#x27;s default direction) and <code>maxDistance</code> is clamped to 1e6 m (infinity means unlimited). A <code>maxDistance</code> that is not positive (zero, negative or NaN) and a non-finite start or direction hit nothing. A shape that starts overlapping a body is reported at fraction 0 for some directions only, and the normal and penetrationDepth of that hit are approximate (often a depth of 0): the deepest penetration is not computed, and a sweep that leads away from the body can skip it as a back face. Test a start position with <code>overlap_sphere</code> or <code>overlap_box</code> instead.</p>
+<p>Sweeps the shape from start along direction for <code>maxDistance</code> metres, as raycast casts its ray; the closest hit, with <code>hit.distance</code> = <code>hit.fraction</code> * <code>maxDistance</code>. direction is normalised (its length does not matter; a nearly zero one sweeps along -z, <code><a href="../../core/math/ray/ray.html">math::ray</a></code>&#x27;s default direction) and <code>maxDistance</code> is clamped to 1e6 m (infinity means unlimited). A <code>maxDistance</code> that is not positive (zero, negative, or NaN) and a non-finite start or direction hit nothing. Touching the surface at the start of a sweep into it counts as a hit at distance zero. For initial overlaps the normal and penetration depth are approximate. A sweep away from the surface may miss it. Use <code>overlap_sphere</code> or <code>overlap_box</code> to test a starting position.</p>
+
+#### `shape_cast_all` {#function-shape-cast-all}
+
+<div class="function-declaration" id="function-shape-cast-all-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> shape_cast_all(
+    <span class="k">const</span> <a href="../queries.html#symbol-cast-shape-desc">cast_shape_desc</a> &amp;shape,
+    <span class="k">const</span> <a href="../../core/math/transform/transform.html">math::transform</a> &amp;start,
+    <span class="k">const</span> <a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a> &amp;direction,
+    <a href="../../core/types.html#symbol-f32">f32</a> maxDistance,
+    std::span&lt;<a href="../queries/shape-cast-hit.html">shape_cast_hit</a>&gt; out,
+    <span class="k">const</span> <a href="../queries/query-filter.html">query_filter</a> &amp;filter = {}) <span class="k">const</span>;</code></pre></div>
+
+<p>Sweeps as <code>shape_cast</code> does. For hits at distance zero, asks for the penetration depth separately and keeps the original hit when no depth is available. One nearest hit per part, ordered by distance, then greater penetration, full handles, and contact geometry. Returns the number written.</p>
 
 #### `sleep` {#function-sleep}
 
@@ -389,6 +429,12 @@ class CONJURE_API physics_world
     <span class="k">const</span> <a href="../../core/math/transform/transform.html">math::transform</a> &amp;pose);</code></pre></div>
 
 <p>Moves the body instantly; scale is ignored, velocities and the interpolated pose are reset. The entity&#x27;s <code><a href="../../scene/components/local-transform.html">local_transform</a></code> follows: at the next pull for bodies the pull writes, at the push that applies the command for static and <code>KINEMATIC_MOVES_WITH_TRANSFORM</code> bodies. Every kind of body takes it, characters included. A character keeps its own velocity (its component&#x27;s) and loses what moving ground carried it with; the step after the teleport adds no horizontal ground velocity. The vertical part of that velocity is the ground&#x27;s while it stands (<code><a href="../character-controller/character-controller.html">character_controller</a>.h</code>), so a character teleported off ground that moves vertically takes that vertical velocity along.</p>
+
+#### `trigger_stays` {#function-trigger-stays}
+
+<div class="function-declaration" id="function-trigger-stays-1"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;<span class="k">const</span> std::pair&lt;ecs::entity, <a href="../../ecs/entity/entity.html">ecs::entity</a>&gt;&gt; trigger_stays();</code></pre></div>
+
+<p>After collection, continuing trigger pairs in body order, including sleeping overlaps. Enter and Exit steps are excluded. Has its own maxContactEventsPerStep limit. Read on the owner thread. The view expires at the next call or push.</p>
 
 #### `validate` {#function-validate}
 

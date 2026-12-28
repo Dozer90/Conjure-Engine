@@ -132,6 +132,12 @@ Opens a file of the project in the program the person&#x27;s system uses for its
 
 ## Forward Declarations
 
+### `editor_context::edit_queries` {#symbol-editor-context-edit-queries}
+
+```cpp
+struct edit_queries;
+```
+
 ### `export_review` {#symbol-export-review}
 
 ```cpp

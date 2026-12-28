@@ -70,6 +70,7 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">mFramesDrawn</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrontFocus</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrontFrames</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mGameOwnsF5</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mInPlay</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mInstances</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="ui-editor-workspace-panel-instance.html">panel_<wbr>instance</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLayoutFile</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
@@ -108,6 +109,7 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">m<wbr>Recovery<wbr>Error</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Recovery<wbr>Saving</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Recovery<wbr>Scene</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Replace<wbr>Import</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../editor-workspace.html">import_<wbr>replacement</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRevealGame</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSaveAsError</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Save<wbr>As<wbr>Open<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -142,10 +144,12 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">mToolbar</code></td><td><code class="signature"><a href="../panels/toolbar-panel/ui-toolbar-panel.html">toolbar_panel</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Trust<wbr>Prompt<wbr>Error</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Unrecorded<wbr>Duplicate</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Unrecorded<wbr>Import</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><span class="k">const</span> <a href="../editor-workspace.html">import_<wbr>replacement</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Unrecorded<wbr>Label</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Unrecorded<wbr>Message<wbr>Waiting</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Unrecorded<wbr>Request</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-workspace.html">support::<wbr>tracked_<wbr>command</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Unrecorded<wbr>Unasked</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mValueMoment</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../../protocol/protocol-message/scene-moment.html">scene_<wbr>moment</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -758,6 +762,10 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-front-persist-on-pin-1"><pre><code><span class="k">void</span> front_persist_on_pin(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
+#### `game_takes_keys` {#function-game-takes-keys}
+
+<div class="function-declaration" id="function-game-takes-keys-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> game_takes_keys() <span class="k">noexcept</span>;</code></pre></div>
+
 #### `guard_action` {#function-guard-action}
 
 <div class="function-declaration" id="function-guard-action-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; guard_action(
@@ -833,6 +841,12 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-prepare-entity-dialog-1"><pre><code><span class="k">void</span> prepare_entity_dialog(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <a href="../editor-workspace.html#symbol-ui-editor-workspace-dialog-kind">dialog_kind</a> kind);</code></pre></div>
+
+#### `recheck_import` {#function-recheck-import}
+
+<div class="function-declaration" id="function-recheck-import-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> recheck_import(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../protocol/protocol-message/protocol-request.html">protocol_request</a> &amp;request);</code></pre></div>
 
 #### `release_settings_handler` {#function-release-settings-handler}
 

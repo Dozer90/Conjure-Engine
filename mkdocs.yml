@@ -153,6 +153,7 @@ nav:
               - "MouseButton": api/csharp/Conjure/MouseButton.md
               - "NativeComponentAttribute": api/csharp/Conjure/NativeComponentAttribute.md
               - "NativeStructAttribute": api/csharp/Conjure/NativeStructAttribute.md
+              - "Particles": api/csharp/Conjure/Particles.md
               - "PhaseIndexSet": api/csharp/Conjure/PhaseIndexSet.md
               - "Physics": api/csharp/Conjure/Physics.md
               - "PostAntiAliasing": api/csharp/Conjure/PostAntiAliasing.md
@@ -175,6 +176,7 @@ nav:
               - "ScriptBehaviour": api/csharp/Conjure/ScriptBehaviour.md
               - "SerializeFieldAttribute": api/csharp/Conjure/SerializeFieldAttribute.md
               - "SpawnOptions": api/csharp/Conjure/SpawnOptions.md
+              - "SpriteAnimation": api/csharp/Conjure/SpriteAnimation.md
               - "TextureAsset": api/csharp/Conjure/TextureAsset.md
               - "Time": api/csharp/Conjure/Time.md
               - "Timer": api/csharp/Conjure/Timer.md
@@ -228,7 +230,9 @@ nav:
               - "MovingPlatformData": api/csharp/Conjure.Components/MovingPlatformData.md
               - "Name": api/csharp/Conjure.Components/Name.md
               - "NativeBool": api/csharp/Conjure.Components/NativeBool.md
+              - "OneWayFace": api/csharp/Conjure.Components/OneWayFace.md
               - "Parent": api/csharp/Conjure.Components/Parent.md
+              - "ParticleEmitter": api/csharp/Conjure.Components/ParticleEmitter.md
               - "PhysicsMaterialData": api/csharp/Conjure.Components/PhysicsMaterialData.md
               - "PlatformLeave": api/csharp/Conjure.Components/PlatformLeave.md
               - "PostProcessData": api/csharp/Conjure.Components/PostProcessData.md
@@ -244,6 +248,7 @@ nav:
               - "SourceHandle": api/csharp/Conjure.Components/SourceHandle.md
               - "SphereColliderData": api/csharp/Conjure.Components/SphereColliderData.md
               - "Sprite": api/csharp/Conjure.Components/Sprite.md
+              - "SpriteAnimationData": api/csharp/Conjure.Components/SpriteAnimationData.md
               - "SpriteSpace": api/csharp/Conjure.Components/SpriteSpace.md
               - "SsaoSettings": api/csharp/Conjure.Components/SsaoSettings.md
               - "StringId": api/csharp/Conjure.Components/StringId.md
@@ -1302,12 +1307,16 @@ nav:
                   - "environment_component": handbook/engine/renderer/components/environment-component.md
                   - "light_component": handbook/engine/renderer/components/light-component.md
                   - "mesh_renderer_component": handbook/engine/renderer/components/mesh-renderer-component.md
+                  - "particle_emitter_component": handbook/engine/renderer/components/particle-emitter-component.md
                   - "post_process_component": handbook/engine/renderer/components/post-process-component.md
                   - "render_settings_component": handbook/engine/renderer/components/render-settings-component.md
                   - "resolved_render_settings": handbook/engine/renderer/components/resolved-render-settings.md
                   - "scene_settings_candidate": handbook/engine/renderer/components/scene-settings-candidate.md
                   - "scene_settings_choice": handbook/engine/renderer/components/scene-settings-choice.md
+                  - "sprite_animation_component": handbook/engine/renderer/components/sprite-animation-component.md
                   - "sprite_component": handbook/engine/renderer/components/sprite-component.md
+                  - "sprite_playback": handbook/engine/renderer/components/sprite-playback.md
+                  - "sprite_playbacks": handbook/engine/renderer/components/sprite-playbacks.md
               - "debug_draw.h":
                   - handbook/engine/renderer/debug-draw.md
                   - "debug_draw": handbook/engine/renderer/debug-draw/debug-draw.md
@@ -1374,10 +1383,19 @@ nav:
                   - "model_asset": handbook/engine/renderer/model-asset/model-asset.md
                   - "model_loader": handbook/engine/renderer/model-asset/model-loader.md
                   - "model_node": handbook/engine/renderer/model-asset/model-node.md
+              - "particles.h":
+                  - handbook/engine/renderer/particles.md
+                  - "particle_history": handbook/engine/renderer/particles/particle-history.md
+                  - "particle_history::extra": handbook/engine/renderer/particles/particle-history-extra.md
+                  - "particle_request": handbook/engine/renderer/particles/particle-request.md
+                  - "particle_simulation": handbook/engine/renderer/particles/particle-simulation.md
+                  - "particle_simulation::mote": handbook/engine/renderer/particles/particle-simulation-mote.md
               - "render_scene.h":
                   - handbook/engine/renderer/render-scene.md
                   - "mesh_instance": handbook/engine/renderer/render-scene/mesh-instance.md
                   - "outline_member": handbook/engine/renderer/render-scene/outline-member.md
+                  - "particle": handbook/engine/renderer/render-scene/particle.md
+                  - "particle_group": handbook/engine/renderer/render-scene/particle-group.md
                   - "render_scene": handbook/engine/renderer/render-scene/render-scene.md
                   - "render_scene_pair": handbook/engine/renderer/render-scene/render-scene-pair.md
                   - "render_view": handbook/engine/renderer/render-scene/render-view.md
@@ -1418,9 +1436,16 @@ nav:
                   - "sprite_batcher": handbook/engine/renderer/sprite-batch/sprite-batcher.md
                   - "sprite_run": handbook/engine/renderer/sprite-batch/sprite-run.md
                   - "sprite_vertex": handbook/engine/renderer/sprite-batch/sprite-vertex.md
+              - "sprite_sheet.h":
+                  - handbook/engine/renderer/sprite-sheet.md
+                  - "sprite_clip": handbook/engine/renderer/sprite-sheet/sprite-clip.md
+                  - "sprite_grid": handbook/engine/renderer/sprite-sheet/sprite-grid.md
+                  - "sprite_sheet": handbook/engine/renderer/sprite-sheet/sprite-sheet.md
               - "texture_asset.h":
                   - handbook/engine/renderer/texture-asset.md
                   - "texture_asset": handbook/engine/renderer/texture-asset/texture-asset.md
+                  - "texture_asset::cut": handbook/engine/renderer/texture-asset/texture-asset-cut.md
+                  - "texture_asset::sheet_name": handbook/engine/renderer/texture-asset/texture-asset-sheet-name.md
                   - "texture_import_settings": handbook/engine/renderer/texture-asset/texture-import-settings.md
                   - "texture_importer": handbook/engine/renderer/texture-asset/texture-importer.md
                   - "texture_loader": handbook/engine/renderer/texture-asset/texture-loader.md
@@ -1657,6 +1682,7 @@ nav:
                   - "script_runtime::deferred_reservation": handbook/engine/scripting/script-runtime/script-runtime-deferred-reservation.md
                   - "script_runtime::faulted_slot": handbook/engine/scripting/script-runtime/script-runtime-faulted-slot.md
                   - "script_runtime::fixed_input_edges": handbook/engine/scripting/script-runtime/script-runtime-fixed-input-edges.md
+                  - "script_runtime::live_asset": handbook/engine/scripting/script-runtime/script-runtime-live-asset.md
                   - "script_runtime::pending_create": handbook/engine/scripting/script-runtime/script-runtime-pending-create.md
                   - "script_runtime::query_cache_key": handbook/engine/scripting/script-runtime/script-runtime-query-cache-key.md
                   - "script_runtime::query_scope_state": handbook/engine/scripting/script-runtime/script-runtime-query-scope-state.md
@@ -1753,6 +1779,8 @@ nav:
               - "contract.h":
                   - handbook/engine/ui/contract.md
                   - "contract": handbook/engine/ui/contract/contract.md
+                  - "contract_ancestor": handbook/engine/ui/contract/contract-ancestor.md
+                  - "contract_element": handbook/engine/ui/contract/contract-element.md
                   - "contract_event": handbook/engine/ui/contract/contract-event.md
                   - "contract_property": handbook/engine/ui/contract/contract-property.md
               - "draw_data.h":
@@ -1774,6 +1802,8 @@ nav:
                   - "ui_instance": handbook/engine/ui/instance/ui-instance.md
               - "layout_axis.h":
                   - handbook/engine/ui/layout-axis.md
+                  - "axis_item": handbook/engine/ui/layout-axis/axis-item.md
+                  - "axis_row": handbook/engine/ui/layout-axis/axis-row.md
                   - "axis_rule": handbook/engine/ui/layout-axis/axis-rule.md
                   - "axis_span": handbook/engine/ui/layout-axis/axis-span.md
               - "log_category.h": handbook/engine/ui/log-category.md
@@ -1791,9 +1821,8 @@ nav:
                   - "change_sink": handbook/engine/ui/store/change-sink.md
                   - "member_layout": handbook/engine/ui/store/member-layout.md
                   - "presentation_store": handbook/engine/ui/store/presentation-store.md
+                  - "presentation_store::byte_buffers": handbook/engine/ui/store/presentation-store-byte-buffers.md
                   - "presentation_store::member_slot": handbook/engine/ui/store/presentation-store-member-slot.md
-                  - "presentation_store::text_buffers": handbook/engine/ui/store/presentation-store-text-buffers.md
-                  - "presentation_store::value_cell": handbook/engine/ui/store/presentation-store-value-cell.md
                   - "published_change": handbook/engine/ui/store/published-change.md
                   - "write_conflict": handbook/engine/ui/store/write-conflict.md
               - "ui_document.h":
@@ -1807,15 +1836,25 @@ nav:
                   - "ui_diagnostic": handbook/engine/ui/ui-registry/ui-diagnostic.md
               - "ui_runtime.h":
                   - handbook/engine/ui/ui-runtime.md
+                  - "element_lookup": handbook/engine/ui/ui-runtime/element-lookup.md
                   - "event_delivery": handbook/engine/ui/ui-runtime/event-delivery.md
+                  - "param_lookup": handbook/engine/ui/ui-runtime/param-lookup.md
                   - "runtime_counters": handbook/engine/ui/ui-runtime/runtime-counters.md
                   - "runtime_desc": handbook/engine/ui/ui-runtime/runtime-desc.md
                   - "subscription_desc": handbook/engine/ui/ui-runtime/subscription-desc.md
                   - "ui_runtime": handbook/engine/ui/ui-runtime/ui-runtime.md
               - "value.h":
                   - handbook/engine/ui/value.md
+                  - "anchor_value": handbook/engine/ui/value/anchor-value.md
                   - "change_cause": handbook/engine/ui/value/change-cause.md
                   - "value_view": handbook/engine/ui/value/value-view.md
+              - "value_data.h":
+                  - handbook/engine/ui/value-data.md
+                  - "field_reader": handbook/engine/ui/value-data/field-reader.md
+                  - "field_type": handbook/engine/ui/value-data/field-type.md
+                  - "list_view": handbook/engine/ui/value-data/list-view.md
+                  - "list_writer": handbook/engine/ui/value-data/list-writer.md
+                  - "record_type": handbook/engine/ui/value-data/record-type.md
               # END GENERATED HEADER NAV
       - Editor:
           - handbook/editor.md
@@ -1955,6 +1994,7 @@ nav:
                   - handbook/editor/editor/protocol/audit-log.md
                   - "audit_entry": handbook/editor/editor/protocol/audit-log/audit-entry.md
                   - "audit_log": handbook/editor/editor/protocol/audit-log/audit-log.md
+                  - "audit_log::accepted_command": handbook/editor/editor/protocol/audit-log/audit-log-accepted-command.md
               - "event_broadcaster.h":
                   - handbook/editor/editor/event-broadcaster.md
                   - "event_broadcaster": handbook/editor/editor/event-broadcaster/event-broadcaster.md
@@ -2121,6 +2161,7 @@ nav:
                   - "ui::property_field": handbook/editor/editor/ui/property-drawer/ui-property-field.md
                   - "ui::property_field_marks": handbook/editor/editor/ui/property-drawer/ui-property-field-marks.md
                   - "ui::property_marks": handbook/editor/editor/ui/property-drawer/ui-property-marks.md
+                  - "ui::property_number_range": handbook/editor/editor/ui/property-drawer/ui-property-number-range.md
                   - "ui::property_row_reply": handbook/editor/editor/ui/property-drawer/ui-property-row-reply.md
                   - "ui::property_values": handbook/editor/editor/ui/property-drawer/ui-property-values.md
                   - "ui::property_walk": handbook/editor/editor/ui/property-drawer/ui-property-walk.md

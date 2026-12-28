@@ -102,7 +102,7 @@ class CONJURE_API dock_chrome final
 <div class="function-declaration" id="function-undock-1"><pre><code><span class="k">bool</span> undock(
     <span class="k">const</span> <a href="kit-panel-chrome.html">panel_chrome</a> &amp;chrome);</code></pre></div>
 
-<p>Takes the panel&#x27;s window out of its dock node into a floating node of its own (the tab context menu&#x27;s Undock): ImGui undocks it at the next NewFrame, as large as it was (at most 90 % of the work area, ImGui&#x27;s rule), and the chrome then moves its corner one bar height (<code>TAB_BAR</code>) right and down from where it was docked, as far as the main viewport&#x27;s work area holds the window, so the node it left shows behind it. False, doing nothing, when the window is gone or undocking would not take it out of a node (alone in a floating node, or loose: <code>panel_chrome::can_undock()</code> says so for the last begin). Inside a frame, on the context <code><a href="#function-begin-frame-1">begin_frame</a>()</code> installed the hooks on (elsewhere the window undocks in place).</p>
+<p>Takes the panel&#x27;s window out of its dock node into a floating node of its own (the tab context menu&#x27;s Undock). At the next NewFrame the chrome centres and focuses it, keeping its size up to the normal floating panel size at this scale, with room for the work area margins (<code>first_floating_place</code>). False, doing nothing, when the window is gone or undocking would not take it out of a node (alone in a floating node, or loose: <code>panel_chrome::can_undock()</code> says so for the last begin). Inside a frame, on the context <code><a href="#function-begin-frame-1">begin_frame</a>()</code> installed the hooks on (elsewhere the window undocks in place).</p>
 
 ### Private
 

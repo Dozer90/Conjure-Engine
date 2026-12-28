@@ -63,8 +63,11 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">mDispatcher</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../command-dispatcher/command-dispatcher.html">command_<wbr>dispatcher</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDisplayMode</code></td><td><code class="signature"><a href="../editor-context.html#symbol-editor-display-mode">editor_display_mode</a></code></td><td><code class="signature">editor_<wbr>display_<wbr>mode::<wbr>HEADLESS</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Dotnet<wbr>Executable</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">"dotnet"</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Dragged<wbr>Asset</code></td><td><code class="signature"><a href="../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mDraggedPath</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Earlier<wbr>Export<wbr>Status</code></td><td><code class="signature"><a href="export-status.html">export_status</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEditingWork</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mEditQueries</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-context.html">edit_<wbr>queries</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEngine</code></td><td><code class="signature"><a href="../../../engine/engine/application/application.html">engine::application</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEvents</code></td><td><code class="signature"><a href="../event-broadcaster/event-broadcaster.html">event_broadcaster</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Export<wbr>Cancel</code></td><td><code class="signature">std::weak_ptr&lt;<span class="k">bool</span>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -85,6 +88,7 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">m<wbr>Last<wbr>Script<wbr>Configuration</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">"Debug"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLeftClients</code></td><td><code class="signature">std::vector&lt;<a href="../../../engine/core/types.html#symbol-u32">u32</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Module<wbr>Consumer</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-module-consumer/editor-module-consumer.html">editor_<wbr>module_<wbr>consumer</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Multiple<wbr>Drag</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Notified<wbr>Theme<wbr>Revision</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Opened<wbr>Render<wbr>Defaults</code></td><td><code class="signature"><a href="../../../engine/core/json/document/json-document.html">core::json::document</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Import<wbr>Query</code></td><td><code class="signature">std::<wbr>weak_<wbr>ptr&lt;<wbr><a href="../editor-context.html#symbol-editor-context-pending-import-query">pending_<wbr>import_<wbr>query</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -130,8 +134,10 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">m<wbr>Unrecorded<wbr>Prompt<wbr>Enabled</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>User<wbr>Config<wbr>Directory</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>User<wbr>Settings</code></td><td><code class="signature"><a href="../user-settings/editor-user-settings.html">editor_user_settings</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mValueDrag</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mViewMode</code></td><td><code class="signature"><a href="../editor-context.html#symbol-editor-context-view-mode">view_mode</a></code></td><td><code class="signature">view_<wbr>mode::<wbr>THREE_<wbr>D</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Viewport<wbr>Aspect</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature">DEFAULT_<wbr>VIEWPORT_<wbr>ASPECT</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Viewport<wbr>Height</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">720</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">THEME_<wbr>WATCH_<wbr>INTERVAL_<wbr>TICKS</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">30</span></code></td><td>How often <code>tick()</code> looks at the user themes folder (<code>theme_library::rescan</code>): every this many ticks, about twice a second at 60 frames per second, so a theme saved from an external text editor is applied.</td></tr>
 </tbody>
 </table>
@@ -278,6 +284,19 @@ class CONJURE_API editor_context
 
 <p>The dotnet program <code>script.compile</code> spawns (&quot;dotnet&quot; by default; tests point it elsewhere).</p>
 
+#### `dragged_asset_path` {#function-dragged-asset-path}
+
+<div class="function-declaration" id="function-dragged-asset-path-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string_view dragged_asset_path(
+    <a href="../../../engine/core/uuid/uuid.html">core::uuid</a> id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The source path at pickup, for messages only. Placement must look up the id again at delivery.</p>
+
+#### `editor_holds_pointer` {#function-editor-holds-pointer}
+
+<div class="function-declaration" id="function-editor-holds-pointer-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> editor_holds_pointer() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Scene navigation and number drags can hide the pointer independently of the game&#x27;s cursor mode.</p>
+
 #### `emit_selection_changed` {#function-emit-selection-changed}
 
 <div class="function-declaration" id="function-emit-selection-changed-1"><pre><code><span class="k">void</span> emit_selection_changed();</code></pre></div>
@@ -379,11 +398,24 @@ class CONJURE_API editor_context
 
 <p>Installs the module consumer into the engine&#x27;s module manager. The engine loads its modules before the editor exists, so the consumer joins the loaded ones as they are (<code><a href="../../../engine/modules/module-manager/module-manager.html">module_manager</a></code>:: <code>add_late_consumer</code>): no module is unloaded or loaded for it. A module whose editor records it refuses stays loaded without them, with an ERROR that names it. Called by the constructor and <code><a href="#function-rebind-1">rebind</a>()</code>; public for tests that construct the context over a bare application.</p>
 
+#### `is_dragging` {#function-is-dragging}
+
+<div class="function-declaration" id="function-is-dragging-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_dragging() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Whether another writer must wait for the person&#x27;s gizmo, light handle, or value drag.</p>
+
 #### `is_headless` {#function-is-headless}
 
 <div class="function-declaration" id="function-is-headless-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_headless() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True for <code>HEADLESS</code> and <code>HEADLESS_OFFSCREEN</code>: the session has no window.</p>
+
+#### `is_multiple_asset_drag` {#function-is-multiple-asset-drag}
+
+<div class="function-declaration" id="function-is-multiple-asset-drag-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_multiple_asset_drag(
+    <a href="../../../engine/core/uuid/uuid.html">core::uuid</a> id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when the dragged asset is part of a multiple selection in Assets.</p>
 
 #### `is_open_scene` {#function-is-open-scene}
 
@@ -537,6 +569,12 @@ class CONJURE_API editor_context
     <a href="../undo-stack/undo-entry.html">undo_entry</a> entry);</code></pre></div>
 
 <p><code><a href="#function-undo-1">undo</a>()</code>.<code>push()</code>, and tells when the step was too large to be one: a <code>WARN</code> and warning {code: &quot;<code>UNDO_STEP_SPLIT</code>&quot;} saying how many of its commands can no longer be undone.</p>
+
+#### `query_physics` {#function-query-physics}
+
+<div class="function-declaration" id="function-query-physics-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">const</span> <a href="../../../engine/physics/physics-world/physics-world.html">physics::physics_world</a> *&gt; query_physics();</code></pre></div>
+
+<p>Current collider queries, built lazily in Edit. Play and Pause use the simulation. Null when physics is unavailable. Edit queries read the selected project&#x27;s current collision layers and propagate read errors. Finish querying before the next request, edit, or frame.</p>
 
 #### `raise_trust_prompt` {#function-raise-trust-prompt}
 
@@ -697,6 +735,14 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-server-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../protocol/protocol-server/protocol-server.html">protocol_server</a> *server() <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The protocol server the application runs, or <code>nullptr</code> (tests without one).</p>
+
+#### `set_asset_drag` {#function-set-asset-drag}
+
+<div class="function-declaration" id="function-set-asset-drag-1"><pre><code><span class="k">void</span> set_asset_drag(
+    <a href="../../../engine/core/uuid/uuid.html">core::uuid</a> id,
+    <span class="k">bool</span> multiple);</code></pre></div>
+
+<p>Remembers the Assets row for drop diagnostics even if the record disappears. A <code>null</code> id ends the drag.</p>
 
 #### `set_bootstrap_project` {#function-set-bootstrap-project}
 
@@ -902,6 +948,13 @@ class CONJURE_API editor_context
 
 <p>Replaces the settings and applies their activeTheme (<code><a href="#function-sync-themes-1">sync_themes</a>()</code>) and undo limits. Nothing is written.</p>
 
+#### `set_value_drag` {#function-set-value-drag}
+
+<div class="function-declaration" id="function-set-value-drag-1"><pre><code><span class="k">void</span> set_value_drag(
+    <span class="k">bool</span> held) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>A held value in the workspace, including frames without a change.</p>
+
 #### `set_view_mode` {#function-set-view-mode}
 
 <div class="function-declaration" id="function-set-view-mode-1"><pre><code><span class="k">void</span> set_view_mode(
@@ -913,6 +966,13 @@ class CONJURE_API editor_context
     <a href="../../../engine/core/types.html#symbol-f32">f32</a> aspect) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Records the viewport&#x27;s width / height; a value that is not finite or not positive is ignored.</p>
+
+#### `set_viewport_height` {#function-set-viewport-height}
+
+<div class="function-declaration" id="function-set-viewport-height-1"><pre><code><span class="k">void</span> set_viewport_height(
+    <a href="../../../engine/core/types.html#symbol-u32">u32</a> height) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Records the height for box sampling and screen-space pictures.</p>
 
 #### `start_new_history` {#function-start-new-history}
 
@@ -1029,6 +1089,12 @@ class CONJURE_API editor_context
 
 <p>The width / height of the viewport the UI draws (<code>DEFAULT_VIEWPORT_ASPECT</code> until a viewport panel reports one): <code>view.pick</code> builds its ray with it when the request names no aspect.</p>
 
+#### `viewport_height` {#function-viewport-height}
+
+<div class="function-declaration" id="function-viewport-height-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u32">u32</a> viewport_height() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Last Scene picture height in framebuffer pixels. A headless editor starts at 720.</p>
+
 #### `waits_for_export` {#function-waits-for-export}
 
 <div class="function-declaration" id="function-waits-for-export-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> waits_for_export(
@@ -1052,6 +1118,10 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-cancel-requests-of-the-old-project-1"><pre><code><span class="k">void</span> cancel_requests_of_the_old_project();</code></pre></div>
 
 <p><code><a href="#function-rebind-1">rebind</a>()</code> only: answers what waited for the imports of the project that is gone.</p>
+
+#### `discard_edit_queries` {#function-discard-edit-queries}
+
+<div class="function-declaration" id="function-discard-edit-queries-1"><pre><code><span class="k">void</span> discard_edit_queries() <span class="k">noexcept</span>;</code></pre></div>
 
 #### `follow_own_change` {#function-follow-own-change}
 

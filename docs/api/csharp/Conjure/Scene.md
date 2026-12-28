@@ -58,7 +58,7 @@ your scripts loaded once you no longer need them.
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="property-activepath"><td><code class="signature"><span class="k">static</span> <span class="k">string</span> ActivePath { <span class="k">get</span>; }</code></td><td><p>The path of the active scene, Unity's meaning: the first loaded scene. That is the scene of the last non-additive load (it unloads everything before it), or the oldest one when every load was additive. Additive loads never change it; when it is unloaded the oldest remaining scene takes over. "" when no scene is loaded; the uuid text for a scene no asset database names.</p></td></tr>
+<tr id="property-activepath"><td><code class="signature"><span class="k">static</span> <span class="k">string</span> ActivePath { <span class="k">get</span>; }</code></td><td><p>The path of the active scene, Unity's meaning: the first loaded scene. That is the scene of the last non-additive load (it retires earlier scene records), or the oldest one when every load was additive. Additive loads never change it; when it is unloaded the oldest remaining scene takes over. "" when no scene is loaded; the uuid text for a scene no asset database names.</p></td></tr>
 <tr id="property-entitycount"><td><code class="signature"><span class="k">static</span> <span class="k">int</span> EntityCount { <span class="k">get</span>; }</code></td><td><p>The number of live entities in the world every loaded scene shares (not only the active scene's).</p></td></tr>
 <tr id="property-loadedcount"><td><code class="signature"><span class="k">static</span> <span class="k">int</span> LoadedCount { <span class="k">get</span>; }</code></td><td><p>The number of loaded scenes.</p></td></tr>
 <tr id="property-structureversion"><td><code class="signature"><span class="k">static</span> <span class="k">ulong</span> StructureVersion { <span class="k">get</span>; }</code></td><td><p>A counter that changes with every hierarchy edit; equal values mean an unchanged structure.</p></td></tr>
@@ -89,6 +89,14 @@ your scripts loaded once you no longer need them.
     <span class="k">string</span> path)</code></pre></div>
 
 <p>True while a load of the scene at <code>path</code> is requested but not applied.</p>
+
+#### `Keep` {#function-keep}
+
+<div class="function-declaration" id="function-keep-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">void</span> Keep(
+    <a href="Entity.html">Entity</a> root,
+    <span class="k">bool</span> keep = <span class="k">true</span>)</code></pre></div>
+
+<p>Keeps a root and its children alive when their scene unloads or another level replaces it. Reloading a level can create a second copy of a kept object. Pass <code>false</code> to clear the mark. If the original scene has gone, the next replacement removes the object. Parenting the root also clears the mark. Mark a live root before a scene change. You can clear the mark on any live object, including during OnDestroy, when the change applies to the next unload. While an object survives, call Release for assets your scripts loaded and no longer use.</p>
 
 #### `Load` {#function-load}
 

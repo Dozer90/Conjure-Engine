@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Inheritance | [`Attribute`](https://learn.microsoft.com/dotnet/api/system.attribute) → `RangeAttribute` |
 
-<p>A range for a numeric field. The range is saved with the script's fields, but the Inspector does not use it yet: it shows no slider and does not limit the value.</p>
+<p>Limits Inspector edits to an int, long, float or double, including each entry in a list. Use two finite bounds with the smaller first. Script assignments and Reset can go outside them.</p>
 
 ## Syntax
 

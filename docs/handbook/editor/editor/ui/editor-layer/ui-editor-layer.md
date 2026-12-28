@@ -91,7 +91,7 @@ class CONJURE_API editor_layer final : public engine::layer, public editor_ui_ho
 
 #### `number_captured` {#function-number-captured}
 
-<div class="function-declaration" id="function-number-captured-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> number_captured() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+<div class="function-declaration" id="function-number-captured-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> number_captured() <span class="k">const</span> <span class="k">noexcept</span> <span class="k">override</span>;</code></pre></div>
 
 <p>A number field owns the hidden pointer, so the Game panel must leave it to the editor.</p>
 

@@ -78,7 +78,7 @@ enum class text_cut : u8 {
 };
 ```
 
-Where <code>text_in</code> ends a text it cuts, before the ellipsis: after the last character that fits, or after the last whole word that does (a property&#x27;s label: &quot;Max fixed steps...&quot;), inside a word only where not even the first one fits.
+Where <code>text_in</code> ends a text it cuts, before the ellipsis: after the last character that fits, or after the last whole word that does (&quot;Max fixed steps...&quot;), inside a word only where not even the first one fits.
 
 ## Forward Declarations
 

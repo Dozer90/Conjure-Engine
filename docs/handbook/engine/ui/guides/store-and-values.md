@@ -6,7 +6,7 @@
 |---|---|
 | Name | Store and values |
 | Module | UI |
-| `#include` | `conjure/ui/context.h`, `conjure/ui/draw_data.h`, `conjure/ui/handles.h`, `conjure/ui/instance.h`, `conjure/ui/store.h`, `conjure/ui/ui_registry.h`, `conjure/ui/value.h` |
+| `#include` | `conjure/ui/context.h`, `conjure/ui/draw_data.h`, `conjure/ui/handles.h`, `conjure/ui/instance.h`, `conjure/ui/store.h`, `conjure/ui/ui_registry.h`, `conjure/ui/value.h`, `conjure/ui/value_data.h` |
 | Overview | [UI](../../ui.md) |
 
 <!-- doc-content:purpose:start -->

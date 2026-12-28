@@ -6,7 +6,7 @@
 |---|---|
 | Name | Renderer assets |
 | Module | Renderer |
-| `#include` | `conjure/renderer/environment_asset.h`, `conjure/renderer/gltf_importer.h`, `conjure/renderer/material_asset.h`, `conjure/renderer/mesh_asset.h`, `conjure/renderer/model_asset.h`, `conjure/renderer/shader_asset.h`, `conjure/renderer/texture_asset.h` |
+| `#include` | `conjure/renderer/environment_asset.h`, `conjure/renderer/gltf_importer.h`, `conjure/renderer/material_asset.h`, `conjure/renderer/mesh_asset.h`, `conjure/renderer/model_asset.h`, `conjure/renderer/shader_asset.h`, `conjure/renderer/sprite_sheet.h`, `conjure/renderer/texture_asset.h` |
 | Overview | [Renderer](../../renderer.md) |
 
 <!-- doc-content:purpose:start -->

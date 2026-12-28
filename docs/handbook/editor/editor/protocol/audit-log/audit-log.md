@@ -49,6 +49,7 @@ class CONJURE_API audit_log
 <tbody>
 <tr><td>public</td><td><code class="signature">DEFAULT_<wbr>MAX_<wbr>FILE_<wbr>BYTES</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">4</span> * MIB</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">FILE_NAME</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"ai_audit.log"</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mAccepted</code></td><td><code class="signature">std::<wbr>unordered_<wbr>map&lt;<wbr>core::<wbr>uuid,<wbr> <a href="audit-log-accepted-command.html">accepted_<wbr>command</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">MAX_<wbr>ARGS_<wbr>BYTES</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">2</span> * KIB</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">MAX_<wbr>ARRAY_<wbr>ITEMS</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">16</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">MAX_<wbr>COMMAND_<wbr>BYTES</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">128</span></code></td><td></td></tr>
@@ -72,6 +73,12 @@ class CONJURE_API audit_log
 
 ### Public
 
+#### `cancel_pending` {#function-cancel-pending}
+
+<div class="function-declaration" id="function-cancel-pending-1"><pre><code><span class="k">void</span> cancel_pending();</code></pre></div>
+
+<p>Closes the remaining audit records as cancelled when the server stops.</p>
+
 #### `close` {#function-close}
 
 <div class="function-declaration" id="function-close-1"><pre><code><span class="k">void</span> close();</code></pre></div>
@@ -89,6 +96,14 @@ class CONJURE_API audit_log
 <div class="function-declaration" id="function-file-1"><pre><code>[[<span class="na">nodiscard</span>]] std::filesystem::path file() <span class="k">const</span>;</code></pre></div>
 
 <p>The file records are appended to, <code><a href="#function-directory-1">directory</a>()</code> / <code>FILE_NAME</code>; empty without a folder.</p>
+
+#### `finish` {#function-finish}
+
+<div class="function-declaration" id="function-finish-1"><pre><code><span class="k">void</span> finish(
+    <a href="../../../../engine/core/uuid/uuid.html">core::uuid</a> id,
+    <a href="../../editor-error.html#symbol-protocol-error-code">protocol_error_code</a> error);</code></pre></div>
+
+<p>Records the outcome once in the accepting project. <code>NONE</code> means success. Unrecorded ids do nothing.</p>
 
 #### `flush` {#function-flush}
 

@@ -6,7 +6,7 @@
 |---|---|
 | Name | Running the game UI |
 | Module | UI |
-| `#include` | `conjure/ui/providers.h`, `conjure/ui/ui_runtime.h` |
+| `#include` | `conjure/ui/ui_runtime.h` |
 | Overview | [UI](../../ui.md) |
 
 <!-- doc-content:purpose:start -->

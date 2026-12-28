@@ -20,7 +20,7 @@ kind: header
 | [`project_description`](project/project-description.md) |  |
 | [`project_module_entry`](project/project-module-entry.md) | A module manifest the <code><a href="project/project.html">project</a></code> refers to: the root <code>module.json</code> (the single game module, required) or one found under <code>modules.search_paths</code>. |
 | [`startup_problem`](project/startup-problem.md) | Why a start with a window would refuse a <code><a href="project/project.html">project</a></code>&#x27;s settings, or run the game without sound. |
-| [`ui_project_settings`](project/ui-project-settings.md) | The &quot;ui&quot; section of <code><a href="project/project.html">project</a>.json</code>: the registry the game&#x27;s UI starts from and the family that text with no font of its own uses. Both paths are asset paths (&quot;assets://ui/project.uiregistry.json&quot;); empty means none. <code>project::parse</code> refuses a path that names no document of its kind (a .<code>uiregistry.json</code> or a .<code>font.json</code> file inside its mount) without looking for the file. |
+| [`ui_project_settings`](project/ui-project-settings.md) | The &quot;ui&quot; section of <code><a href="project/project.html">project</a>.json</code>: the registry the game&#x27;s UI starts from and the family that text with no font of its own uses. Both paths are asset paths (&quot;assets://ui/project.uiregistry.json&quot;); empty means none. <code>project::parse</code> refuses a path that names no document of its kind (a .<code>uiregistry.json</code> or a .<code>font.json</code> file inside its mount) without looking for the file. The scale says how large a unit of a UI document is on the game&#x27;s picture. |
 | [`ui_text_field`](project/ui-text-field.md) | A numeric member of <code>ui.text</code>. Read the default through member on a default-constructed <code><a href="project/ui-text-settings.html">ui_text_settings</a></code>. |
 | [`ui_text_settings`](project/ui-text-settings.md) | The &quot;<code>ui.text</code>&quot; object of <code><a href="project/project.html">project</a>.json</code>: the text renderer&#x27;s budgets. The defaults are the text module&#x27;s (<code>text::DEFAULT_GLYPH_POOL_PAGES</code>, <code>text::DEFAULT_RASTERISE_PER_FRAME</code>). The engine reads them once, at startup, so a change made while it runs takes effect at its next start. |
 
@@ -86,12 +86,26 @@ The checks of a start that <code>project::startup_problems()</code> makes, in it
 
 <p>One portable filename stem for the game, in UTF-8. Two display names can give the same stem.</p>
 
+#### `parse_scale_policy` {#function-parse-scale-policy}
+
+<div class="function-declaration" id="function-parse-scale-policy-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<a href="../ui/context.html#symbol-scale-policy">ui::scale_policy</a>&gt; parse_scale_policy(
+    std::string_view text);</code></pre></div>
+
+<p>Parses the names above case-insensitively. Fails with <code>BAD_ARGUMENTS</code> for anything else.</p>
+
 #### `project_file_name` {#function-project-file-name}
 
 <div class="function-declaration" id="function-project-file-name-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string project_file_name(
     std::string_view name);</code></pre></div>
 
 <p>The proposed UTF-8 source filename for a new or legacy <code><a href="project/project.html">project</a></code>. A later title change never renames it.</p>
+
+#### `to_string` {#function-to-string}
+
+<div class="function-declaration" id="function-to-string-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string_view to_string(
+    <a href="../ui/context.html#symbol-scale-policy">ui::scale_policy</a> value) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The name <code><a href="project/project.html">project</a>.json</code> uses for a scale policy: &quot;<code>match_min</code>&quot;, &quot;<code>match_height</code>&quot; or &quot;physical&quot;.</p>
 
 #### `ui_text_fields` {#function-ui-text-fields}
 

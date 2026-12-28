@@ -28,7 +28,7 @@ class CONJURE_API ui_runtime
 <thead><tr><th>Access</th><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature"><span class="k">explicit</span> ui_runtime(
-    <span class="k">const</span> <a href="runtime-desc.html">runtime_desc</a> &amp;desc);</code></td><td>A runtime with its <code>GAME</code> context. A game context that is not of kind <code>GAME</code>, or whose scale policy is not <code>MATCH_MIN</code>, asserts and is created as the default.</td></tr>
+    <span class="k">const</span> <a href="runtime-desc.html">runtime_desc</a> &amp;desc);</code></td><td>A runtime with its <code>GAME</code> context. A game context that is not of kind <code>GAME</code>, or that <code>create_context</code> would refuse, asserts and is created as the default.</td></tr>
 </tbody>
 </table>
 
@@ -63,11 +63,17 @@ class CONJURE_API ui_runtime
 
 <p>The instance shown as its context&#x27;s base screen, or the <code>null</code> handle.</p>
 
+#### `captures_navigation` {#function-captures-navigation}
+
+<div class="function-declaration" id="function-captures-navigation-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> captures_navigation() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Whether the game has a menu which takes navigation. Stick levels still reach gameplay.</p>
+
 #### `captures_pointer` {#function-captures-pointer}
 
 <div class="function-declaration" id="function-captures-pointer-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> captures_pointer() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True when the pointer is over an interactive element of the <code>GAME</code> context (<code>UI.CapturesPointer</code>).</p>
+<p>True when the pointer is over an interactive element of a context <code>route_event</code> asks (<code>UI.CapturesPointer</code>).</p>
 
 #### `clear_subscriptions` {#function-clear-subscriptions}
 
@@ -75,11 +81,24 @@ class CONJURE_API ui_runtime
 
 <p>Drops every subscription of every context, appending no released deliveries and dropping the ones not yet taken (the Game assembly reloads, and managed has dropped every delegate and the slot table they name). Instances, stores and queued occurrences are untouched, so an occurrence queued before the reload reaches the subscriptions made after it at the next <code>take_events</code>, exactly once. Main thread.</p>
 
+#### `contexts` {#function-contexts}
+
+<div class="function-declaration" id="function-contexts-1"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;<span class="k">const</span> <a href="../handles.html#symbol-context-id">context_id</a>&gt; contexts() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The ids of the live contexts, the <code>GAME</code> context&#x27;s first, in the order they are drawn. Valid until a context is created or destroyed.</p>
+
 #### `counters` {#function-counters}
 
 <div class="function-declaration" id="function-counters-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="runtime-counters.html">runtime_counters</a> &amp;counters() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The work counters.</p>
+
+#### `create_context` {#function-create-context}
+
+<div class="function-declaration" id="function-create-context-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../handles.html#symbol-context-id">context_id</a>&gt; create_context(
+    <span class="k">const</span> <a href="../context/context-desc.html">context_desc</a> &amp;desc);</code></pre></div>
+
+<p>Adds a context: one of kind <code>GAME</code> for a player of a split screen, whose surface is that player&#x27;s part of the game picture, or a <code>PREVIEW</code> with a target of its own. Contexts are drawn, and asked for the pointer from the last one on, in the order of their ids. Fails with <code>WRONG_THREAD</code>, <code>NOT_YET_SUPPORTED</code> (a <code>PANEL</code>), <code>INVALID_ARGUMENT</code> (a player that is neither below <code>MAX_PLAYERS</code> nor <code>PLAYER_ANY</code>, a reference size that is not finite and above 0) and <code>LIMIT_REACHED</code> (<code>MAX_CONTEXTS</code>).</p>
 
 #### `create_instance` {#function-create-instance}
 
@@ -93,7 +112,14 @@ class CONJURE_API ui_runtime
 
 <div class="function-declaration" id="function-destroy-all-instances-1"><pre><code><span class="k">void</span> destroy_all_instances();</code></pre></div>
 
-<p>Destroys every instance, subscription and queued occurrence of every context (Play stopping), appending no released deliveries: the managed side is torn down with it.</p>
+<p>Destroys the instances of the <code>GAME</code> context, and every other context but the previews, with their subscriptions and queued occurrences (Play stopping). No released deliveries are appended: the managed side is torn down with it. The editor&#x27;s previews stay as they are.</p>
+
+#### `destroy_context` {#function-destroy-context}
+
+<div class="function-declaration" id="function-destroy-context-1"><pre><code><a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; destroy_context(
+    <a href="../handles.html#symbol-context-id">context_id</a> context);</code></pre></div>
+
+<p>Destroys a context and its instances, each as <code>destroy_instance</code> does. Its id may be given out again; handles from before stay dead. Fails with <code>WRONG_THREAD</code>, <code>CONTEXT_NOT_FOUND</code> and <code>INVALID_ARGUMENT</code> (the <code>GAME</code> context, which lives as long as the runtime).</p>
 
 #### `destroy_instance` {#function-destroy-instance}
 
@@ -116,6 +142,40 @@ class CONJURE_API ui_runtime
 
 <p>The context of that id, or <code>nullptr</code>.</p>
 
+#### `find_element` {#function-find-element}
+
+<div class="function-declaration" id="function-find-element-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="element-lookup.html">element_lookup</a> find_element(
+    <a href="../handles/instance-handle.html">instance_handle</a> instance,
+    std::string_view path) <span class="k">const</span>;</code></pre></div>
+
+<p>The exposed element at <code>path</code>: its name, or names with &#x27;/&#x27; between them where the earlier ones are scopes of their own, which no element of this version is. The statuses are <code>find_param</code>&#x27;s.</p>
+
+#### `find_elements` {#function-find-elements}
+
+<div class="function-declaration" id="function-find-elements-1"><pre><code><a href="../../core/types.html#symbol-u32">u32</a> find_elements(
+    <a href="../handles/instance-handle.html">instance_handle</a> instance,
+    std::string_view path,
+    std::span&lt;<a href="../handles/element-handle.html">element_handle</a>&gt; elements) <span class="k">const</span>;</code></pre></div>
+
+<p>Every exposed element at <code>path</code>, those of a repeat&#x27;s rows each, into <code>elements</code> as far as it reaches. Returns how many there are.</p>
+
+#### `find_instances` {#function-find-instances}
+
+<div class="function-declaration" id="function-find-instances-1"><pre><code><a href="../../core/types.html#symbol-u32">u32</a> find_instances(
+    <a href="../handles.html#symbol-context-id">context_id</a> context,
+    <a href="../../core/types.html#symbol-u64">u64</a> contractHash,
+    std::span&lt;<a href="../handles/instance-handle.html">instance_handle</a>&gt; instances) <span class="k">const</span>;</code></pre></div>
+
+<p>The instances of a context whose contract matches (matches), shown or not, into <code>instances</code> as far as it reaches. Returns how many there are.</p>
+
+#### `find_param` {#function-find-param}
+
+<div class="function-declaration" id="function-find-param-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="param-lookup.html">param_lookup</a> find_param(
+    <a href="../handles/instance-handle.html">instance_handle</a> instance,
+    std::string_view name) <span class="k">const</span>;</code></pre></div>
+
+<p>The exposed property of that name; <code>KIND_MISMATCH</code> for an exposed event or element, <code>NOT_EXPOSED</code> for a node the contract does not list. Main thread, as the finders below.</p>
+
 #### `find_registered` {#function-find-registered}
 
 <div class="function-declaration" id="function-find-registered-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../handles/instance-handle.html">instance_handle</a> find_registered(
@@ -130,6 +190,14 @@ class CONJURE_API ui_runtime
 
 <p>The <code>GAME</code> context.</p>
 
+#### `get_element` {#function-get-element}
+
+<div class="function-declaration" id="function-get-element-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../value/value-view.html">value_view</a>&gt; get_element(
+    <a href="../handles/element-handle.html">element_handle</a> element,
+    <a href="../ui-runtime.html#symbol-element-property">element_property</a> property) <span class="k">const</span>;</code></pre></div>
+
+<p>The value of an exposed element&#x27;s property: the one written this frame, if any, else the one it shows. A <code>STRING</code> views bytes that live until the property&#x27;s next write or the next frame step. Fails as <code>set_element</code> does for the handle and the property.</p>
+
 #### `get_value` {#function-get-value}
 
 <div class="function-declaration" id="function-get-value-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../value/value-view.html">value_view</a>&gt; get_value(
@@ -137,13 +205,20 @@ class CONJURE_API ui_runtime
     <a href="../../core/types.html#symbol-u64">u64</a> contractHash,
     <a href="../handles.html#symbol-member-index">member_index</a> member) <span class="k">const</span>;</code></pre></div>
 
-<p>The value Game code reads (read-your-writes). Fails with <code>CONTRACT_MISMATCH</code> as <code>set_value</code>, then as <code>ui_context::read</code>.</p>
+<p>The value Game code reads (read-your-writes); for a member of an exposed element that a binding writes, what the binding last gave it. Fails with <code>CONTRACT_MISMATCH</code> as <code>set_value</code>, then as <code>ui_context::read</code>.</p>
 
 #### `glyph_pool` {#function-glyph-pool}
 
 <div class="function-declaration" id="function-glyph-pool-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../../text/glyph-pool/glyph-pool.html">text::glyph_pool</a> &amp;glyph_pool() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The <code>DYNAMIC</code> glyph pool every context draws its text from: after step 4 the renderer uploads its <code>dirty_pages()</code>, and a draw command&#x27;s <code><a href="../draw-data/glyph-page-ref.html">glyph_page_ref</a></code> names one of its pages.</p>
+
+#### `hide` {#function-hide}
+
+<div class="function-declaration" id="function-hide-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; hide(
+    <a href="../handles/instance-handle.html">instance_handle</a> instance);</code></pre></div>
+
+<p>Hides an instance at publication. A hidden modal takes its descendants with it. Values are kept.</p>
 
 #### `invalidate_content` {#function-invalidate-content}
 
@@ -170,7 +245,14 @@ class CONJURE_API ui_runtime
     <a href="../handles/instance-handle.html">instance_handle</a> instance,
     <a href="../../core/types.html#symbol-u64">u64</a> contractHash) <span class="k">const</span>;</code></pre></div>
 
-<p>True when the live instance&#x27;s contract hash is <code>contractHash</code>. Fails with <code>INSTANCE_NOT_ALIVE</code>.</p>
+<p>True when <code>contractHash</code> is the live instance&#x27;s contract or one that it extends (18.9): a facade of a base works on every widget derived from it, its member indices with it. Fails with <code>INSTANCE_NOT_ALIVE</code>.</p>
+
+#### `pop_modal` {#function-pop-modal}
+
+<div class="function-declaration" id="function-pop-modal-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">bool</span>&gt; pop_modal(
+    <a href="../handles/instance-handle.html">instance_handle</a> expected = {});</code></pre></div>
+
+<p>Queues closing the top modal in the game&#x27;s context, or the named modal in its own context if it still tops the projected stack. Returns <code>false</code> when there is no matching modal.</p>
 
 #### `publish` {#function-publish}
 
@@ -178,6 +260,13 @@ class CONJURE_API ui_runtime
     <a href="../../core/types.html#symbol-u64">u64</a> frameIndex);</code></pre></div>
 
 <p>Step 3: applies queued manager operations, then publishes every staged value; Changed occurrences are queued for members with a live subscription. Returns the number of changes.</p>
+
+#### `push_modal` {#function-push-modal}
+
+<div class="function-declaration" id="function-push-modal-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; push_modal(
+    <a href="../handles/instance-handle.html">instance_handle</a> instance);</code></pre></div>
+
+<p>Queues a modal over this context&#x27;s screen. Duplicates and a seventeenth modal are refused.</p>
 
 #### `register_instance` {#function-register-instance}
 
@@ -193,7 +282,38 @@ class CONJURE_API ui_runtime
 <div class="function-declaration" id="function-route-event-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> route_event(
     <span class="k">const</span> <a href="../../platform/event.html#symbol-event">platform::event</a> &amp;event);</code></pre></div>
 
-<p>Step 1: routes one pumped event to the <code>GAME</code> context, pointer positions in its surface pixels. A left press on a button of the shown screen arms it and returns <code>true</code>; the release over the same button is its click, which runs the button&#x27;s routes (emit queues the event for step 2) and returns <code>false</code>, as releases and level events always do. While the context&#x27;s surface is empty, every event but focus and cursor enter or leave is ignored, and an armed press is forgotten.</p>
+<p>Step 1: routes one pumped event to the game&#x27;s contexts the mouse belongs to, those of player 0 and of any player; positions are pixels of the game picture, which their surfaces are parts of. A left press on a button of a shown screen arms it and returns <code>true</code>; where contexts lie over one another, the one drawn last is asked first and a press it takes goes no further. The release over the same button is its click, which runs the button&#x27;s routes (emit queues the event for step 2, with the context and acting player). Releases and level events always reach the game. Keyboard and mouse act as player 0. A pad navigates its player&#x27;s menu or a shared one, with its own focus and repeat. An empty surface takes no press and forgets an armed one. When shown it knows the last pointer.</p>
+
+#### `route_tick` {#function-route-tick}
+
+<div class="function-declaration" id="function-route-tick-1"><pre><code><span class="k">void</span> route_tick(
+    <a href="../../core/types.html#symbol-f32">f32</a> seconds);</code></pre></div>
+
+<p>Advances held directions after the pump, on the unscaled UI clock.</p>
+
+#### `set_content_scale` {#function-set-content-scale}
+
+<div class="function-declaration" id="function-set-content-scale-1"><pre><code><span class="k">void</span> set_content_scale(
+    <a href="../../core/types.html#symbol-f32">f32</a> contentScale) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Sets the OS scale of the window the contexts show in, by which one that scales <code>PHYSICAL</code> multiplies; the engine passes it each frame. Main thread.</p>
+
+#### `set_cursor_mode` {#function-set-cursor-mode}
+
+<div class="function-declaration" id="function-set-cursor-mode-1"><pre><code><span class="k">void</span> set_cursor_mode(
+    <a href="../../platform/window.html#symbol-cursor-mode">platform::cursor_mode</a> mode) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Sets the window cursor mode before routing its events. A change resets the movement baseline. A disabled cursor reports virtual positions which cannot target controls.</p>
+
+#### `set_element` {#function-set-element}
+
+<div class="function-declaration" id="function-set-element-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; set_element(
+    <a href="../handles/element-handle.html">element_handle</a> element,
+    <a href="../ui-runtime.html#symbol-element-property">element_property</a> property,
+    <span class="k">const</span> <a href="../value/value-view.html">value_view</a> &amp;value,
+    <a href="../../core/types.html#symbol-u32">u32</a> writerTag = <span class="mi">0</span>);</code></pre></div>
+
+<p>Writes a property of an exposed element. One the contract lists is that member: it is staged as <code>set_value</code> stages it. Another waits in the instance&#x27;s queue for the next step 4.1; the last write of a frame stands. Fails with <code>WRONG_THREAD</code>, <code>INSTANCE_NOT_ALIVE</code>, <code>ELEMENT_NOT_ALIVE</code>, <code>NOT_EXPOSED</code>, <code>UNKNOWN_MEMBER</code> (a property its type lacks), <code>KIND_MISMATCH</code>, <code>INVALID_ARGUMENT</code> (a <code>STRING</code> over <code>MAX_STRING_BYTES</code>), <code>BINDING_OWNED</code> and <code>QUEUE_FULL</code> (<code>MAX_ELEMENT_WRITES</code>).</p>
 
 #### `set_font_provider` {#function-set-font-provider}
 
@@ -216,6 +336,14 @@ class CONJURE_API ui_runtime
 
 <p>Installs the image metrics provider layout asks (<code>nullptr</code> removes it); every measure is taken again. Main thread.</p>
 
+#### `set_safe_area` {#function-set-safe-area}
+
+<div class="function-declaration" id="function-set-safe-area-1"><pre><code><span class="k">void</span> set_safe_area(
+    <a href="../handles.html#symbol-context-id">context_id</a> context,
+    <span class="k">const</span> <a href="../context/insets.html">insets</a> &amp;safeArea) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Sets what a context&#x27;s <code>safe_area</code> containers keep clear at each edge of its surface, in pixels. Main thread.</p>
+
 #### `set_surface` {#function-set-surface}
 
 <div class="function-declaration" id="function-set-surface-1"><pre><code><span class="k">void</span> set_surface(
@@ -233,7 +361,7 @@ class CONJURE_API ui_runtime
     <span class="k">const</span> <a href="../value/value-view.html">value_view</a> &amp;value,
     <a href="../../core/types.html#symbol-u32">u32</a> writerTag = <span class="mi">0</span>);</code></pre></div>
 
-<p>Stages a backend value with origin <code>BACKEND</code>. <code>contractHash</code> is the C# facade&#x27;s: one <code><a href="../../core/types.html#symbol-u64">u64</a></code> compare with the instance&#x27;s, before the member index is read, fails with <code>CONTRACT_MISMATCH</code> and writes nothing, so a facade older than a reloaded document never writes the wrong slot. Every hash is checked; no value skips the check. Other errors as <code>ui_context::stage</code>.</p>
+<p>Stages a backend value with origin <code>BACKEND</code>. <code>contractHash</code> is the C# facade&#x27;s, whose index <code>member</code> is: one that does not match (matches) fails with <code>CONTRACT_MISMATCH</code> and writes nothing, so a facade older than a reloaded document never writes the wrong slot. Every hash is checked; no value skips the check. A member of an exposed element that a binding writes fails with <code>BINDING_OWNED</code>. Other errors as <code>ui_context::stage</code>.</p>
 
 #### `show_screen` {#function-show-screen}
 
@@ -247,7 +375,7 @@ class CONJURE_API ui_runtime
 <div class="function-declaration" id="function-subscribe-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../handles/subscription-handle.html">subscription_handle</a>&gt; subscribe(
     <span class="k">const</span> <a href="subscription-desc.html">subscription_desc</a> &amp;desc);</code></pre></div>
 
-<p>Subscribes a managed handler to an instance&#x27;s event. Fails with <code>WRONG_THREAD</code>, <code>INSTANCE_NOT_ALIVE</code> and <code>UNKNOWN_MEMBER</code> (no event of that index).</p>
+<p>Subscribes a managed handler to an instance&#x27;s event, an event of the contract or the Changed event of a property. Fails with <code>WRONG_THREAD</code>, <code>INSTANCE_NOT_ALIVE</code> and <code>UNKNOWN_MEMBER</code> (no event of that index; an exposed element&#x27;s member has none).</p>
 
 #### `take_events` {#function-take-events}
 
@@ -256,6 +384,13 @@ class CONJURE_API ui_runtime
     std::vector&lt;std::byte&gt; &amp;payload);</code></pre></div>
 
 <p>Step 2a: the released deliveries of subscriptions whose instance was destroyed since the last call, then every queued occurrence fanned out to the subscriptions live now, in delivery order, into <code>records</code> and <code>payload</code> (both cleared first, capacity kept); empties both queues. Returns the number of records.</p>
+
+#### `top_modal` {#function-top-modal}
+
+<div class="function-declaration" id="function-top-modal-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../handles/instance-handle.html">instance_handle</a> top_modal(
+    <a href="../handles.html#symbol-context-id">context_id</a> context) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The highest published modal, or the <code>null</code> handle.</p>
 
 #### `unsubscribe` {#function-unsubscribe}
 
@@ -269,7 +404,7 @@ class CONJURE_API ui_runtime
 <div class="function-declaration" id="function-update-1"><pre><code><span class="k">void</span> update(
     <a href="../../core/types.html#symbol-f32">f32</a> deltaSeconds);</code></pre></div>
 
-<p>Step 4: 4.1 apply, 4.2 bind (only bindings whose sources changed), 4.7 layout and 4.8 paint of the contexts with work; a context with an empty surface keeps its layout, paints nothing and forgets an armed press.</p>
+<p>Step 4: 4.1 apply (what Game code wrote of exposed elements), 4.2 bind (only bindings whose sources changed), 4.7 layout and 4.8 paint of the contexts with work; a context with an empty surface keeps its layout, paints nothing and forgets an armed press.</p>
 
 <!-- doc-content:notes:start -->
 

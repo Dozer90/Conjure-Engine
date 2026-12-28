@@ -42,6 +42,7 @@ The engine's components as C# structs with the engine's own layout, so a script 
 | [`Name`](Name.md) | The entity's display name as a <code><a href="StringId.html">StringId</a></code>; <code><a href="../Conjure/Entity.html#property-name">Entity.Name</a></code> reads and sets its text. |
 | [`NativeBool`](NativeBool.md) | A one-byte bool for component mirrors: the BOOL reflection kind with the exact size and alignment of a C++ bool, so a mirror's Marshal.SizeOf agrees with its managed size whatever the interop defaults do to System.Boolean. |
 | [`Parent`](Parent.md) | The entity's parent and its place among the parent's children (SiblingIndex). |
+| [`ParticleEmitter`](ParticleEmitter.md) | Sprays particles around the object's local up axis. |
 | [`PhysicsMaterialData`](PhysicsMaterialData.md) | Surface properties for the entity's colliders: Friction and Restitution (bounciness). |
 | [`PostProcessData`](PostProcessData.md) | The camera layer of the rendering settings, read only on an entity that carries <code><a href="CameraSettings.html">CameraSettings</a></code>. |
 | [`PostProcessSettings`](PostProcessSettings.md) | Exposure, bloom and the tonemap operator. |
@@ -53,6 +54,7 @@ The engine's components as C# structs with the engine's own layout, so a script 
 | [`SourceHandle`](SourceHandle.md) | The link between an audio source and its voice, owned by the engine. |
 | [`SphereColliderData`](SphereColliderData.md) | A sphere collider of Radius metres, centred at Offset in the entity's space. |
 | [`Sprite`](Sprite.md) | A sprite: a textured quad of Size metres (World) or pixels (<code><a href="../Conjure/Screen.html">Screen</a></code>), tinted by Colour (linear RGBA) over the UvRect (min u, min v, max u, max v in texture space; the default 0, 0, 1, 1 is the whole texture). |
+| [`SpriteAnimationData`](SpriteAnimationData.md) | A pose or clip from the object's <code><a href="Sprite.html">Sprite</a></code> sheet. |
 | [`SsaoSettings`](SsaoSettings.md) | Ground-truth ambient occlusion. |
 | [`StringId`](StringId.md) | A 64-bit FNV-1a hash for comparing names. |
 | [`Tag`](Tag.md) | The entity's gameplay tag as a <code><a href="StringId.html">StringId</a></code>; <code><a href="../Conjure/Entity.html#property-tag">Entity.Tag</a></code> reads and sets its text, and <code><a href="../Conjure/Entity.html#property-tagid">Entity.TagId</a></code> compares it fast. |
@@ -76,6 +78,7 @@ The engine's components as C# structs with the engine's own layout, so a script 
 | [`LightAttenuation`](LightAttenuation.md) | How a point light fades from its inner range to the edge of its reach. |
 | [`LightType`](LightType.md) | The kind of a light: Directional (parallel rays from far away, like the sun), Point (every direction from one point) or Spot (a cone from one point). |
 | [`MotionType`](MotionType.md) | How a rigid body moves: Static never moves, Kinematic follows its transform or velocity and pushes dynamic bodies aside, Dynamic is simulated (forces, gravity and collisions move it). |
+| [`OneWayFace`](OneWayFace.md) | Choose which local face blocks movement. |
 | [`PlatformLeave`](PlatformLeave.md) | How much of the ground's speed a character keeps on a jump or a step off the edge. |
 | [`ProjectionType`](ProjectionType.md) | How a camera projects the scene: Perspective, where things shrink with distance, or Orthographic, where they keep their size. |
 | [`RigidBodyFlags`](RigidBodyFlags.md) | Switches of a rigid body: continuous collision for fast bodies, a kinematic body that follows its transform instead of its velocity, sleeping, starting asleep, rotation and translation locks, and gyroscopic force. |

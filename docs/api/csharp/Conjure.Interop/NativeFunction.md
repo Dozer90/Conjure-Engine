@@ -200,6 +200,19 @@ public enum NativeFunction
 <tr id="member-rendermeshsetshadow"><td><code>RenderMeshSetShadow</code></td><td><code>168</code></td><td><p>The mesh set shadow function of the render group.</p></td></tr>
 <tr id="member-rendermeshgetcolour"><td><code>RenderMeshGetColour</code></td><td><code>169</code></td><td><p>The mesh get colour function of the render group.</p></td></tr>
 <tr id="member-rendermeshsetcolour"><td><code>RenderMeshSetColour</code></td><td><code>170</code></td><td><p>The mesh set colour function of the render group.</p></td></tr>
+<tr id="member-uipresent"><td><code>UiPresent</code></td><td><code>171</code></td><td><p>The present function of the ui group.</p></td></tr>
+<tr id="member-assetupdatescriptrefs"><td><code>AssetUpdateScriptRefs</code></td><td><code>172</code></td><td><p>The update script refs function of the asset group.</p></td></tr>
+<tr id="member-physicsdropthrough"><td><code>PhysicsDropThrough</code></td><td><code>173</code></td><td><p>The drop through function of the physics group.</p></td></tr>
+<tr id="member-physicsignorecollision"><td><code>PhysicsIgnoreCollision</code></td><td><code>174</code></td><td><p>The ignore collision function of the physics group.</p></td></tr>
+<tr id="member-physicssleep"><td><code>PhysicsSleep</code></td><td><code>175</code></td><td><p>The sleep function of the physics group.</p></td></tr>
+<tr id="member-physicsshapecastall"><td><code>PhysicsShapeCastAll</code></td><td><code>176</code></td><td><p>The shape cast all function of the physics group.</p></td></tr>
+<tr id="member-audiofadeto"><td><code>AudioFadeTo</code></td><td><code>177</code></td><td><p>The fade to function of the audio group.</p></td></tr>
+<tr id="member-audiosetgrouppaused"><td><code>AudioSetGroupPaused</code></td><td><code>178</code></td><td><p>The set group paused function of the audio group.</p></td></tr>
+<tr id="member-scenekeep"><td><code>SceneKeep</code></td><td><code>179</code></td><td><p>The keep function of the scene group.</p></td></tr>
+<tr id="member-spriteanimationplay"><td><code>SpriteAnimationPlay</code></td><td><code>180</code></td><td><p>The play function of the <code>sprite_animation</code> group.</p></td></tr>
+<tr id="member-spriteanimationstop"><td><code>SpriteAnimationStop</code></td><td><code>181</code></td><td><p>The stop function of the <code>sprite_animation</code> group.</p></td></tr>
+<tr id="member-spriteanimationisplaying"><td><code>SpriteAnimationIsPlaying</code></td><td><code>182</code></td><td><p>The is playing function of the <code>sprite_animation</code> group.</p></td></tr>
+<tr id="member-renderparticlesemit"><td><code>RenderParticlesEmit</code></td><td><code>183</code></td><td><p>The particles emit function of the render group.</p></td></tr>
 </tbody>
 </table>
 

@@ -91,6 +91,14 @@ Fading to zero keeps the sound running silently. Call `Stop()` to end it.
 
 ### Public
 
+#### `FadeTo` {#function-fadeto}
+
+<div class="function-declaration" id="function-fadeto-1"><pre><code><span class="k">public</span> <span class="k">void</span> FadeTo(
+    <span class="k">float</span> volume,
+    <span class="k">float</span> seconds)</code></pre></div>
+
+<p>Fades a playing sound linearly to a volume clamped to 0–2 over seconds of playback. Call after <code><a href="AudioSource.html#function-play">Play</a></code> to fade a new voice. Play On Start waits for the clip to load. With sound disabled or zero seconds, the target volume is set immediately. Pausing holds the fade and zero volume keeps playback running. Another fade starts at the current level. Stopping, replacing the voice, or changing <code><a href="AudioSource.html#property-volume">Volume</a></code> ends the fade. Nonfinite values or negative seconds throw <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code>.</p>
+
 #### `Pause` {#function-pause}
 
 <div class="function-declaration" id="function-pause-1"><pre><code><span class="k">public</span> <span class="k">void</span> Pause()</code></pre></div>

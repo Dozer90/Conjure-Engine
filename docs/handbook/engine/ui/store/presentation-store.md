@@ -28,7 +28,7 @@ class CONJURE_API presentation_store
 <thead><tr><th>Access</th><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature"><span class="k">explicit</span> presentation_store(
-    std::span&lt;<span class="k">const</span> <a href="member-layout.html">member_layout</a>&gt; members);</code></td><td>A store of one member per layout entry, each published at its default with origin <code>DEFAULT</code>. A member of a kind the store does not hold (<code>is_stored_kind</code> <code>false</code>) asserts and holds a <code>BOOL</code>; contracts refuse those kinds before a store is built. A <code>STRING</code> default longer than <code>MAX_STRING_BYTES</code> is cut at it.</td></tr>
+    std::span&lt;<span class="k">const</span> <a href="member-layout.html">member_layout</a>&gt; members);</code></td><td>A store of one member per layout entry, each published at its default with origin <code>DEFAULT</code>. A <code>STRING</code> default longer than <code>MAX_STRING_BYTES</code> is cut at it; another default that does not fit its member&#x27;s type asserts and is the kind&#x27;s zero value.</td></tr>
 <tr><td>public</td><td><code class="signature">presentation_store(
     <a href="presentation-store.html">presentation_store</a> &amp;&amp;) <span class="k">noexcept</span> = <span class="k">default</span>;</code></td><td></td></tr>
 </tbody>
@@ -50,11 +50,11 @@ class CONJURE_API presentation_store
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>private</td><td><code class="signature">mBuffers</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="presentation-store-byte-buffers.html">byte_<wbr>buffers</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Changed<wbr>Members</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../handles.html#symbol-member-index">member_<wbr>index</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Members</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../handles.html#symbol-member-index">member_<wbr>index</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPublishing</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSlots</code></td><td><code class="signature">std::vector&lt;<a href="presentation-store-member-slot.html">member_slot</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mTexts</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="presentation-store-text-buffers.html">text_<wbr>buffers</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -162,7 +162,7 @@ class CONJURE_API presentation_store
     <span class="k">const</span> <a href="../value/change-cause.html">change_cause</a> &amp;cause,
     <a href="../../core/types.html#symbol-u32">u32</a> writerTag = <span class="mi">0</span>);</code></pre></div>
 
-<p>Stages a value for the next publication: <code>BACKEND</code>, <code>USER</code>, <code>EDITOR</code>, <code>AGENT</code>, <code>PREVIEW</code>, <code>APPLY_STATE</code>, <code>RELOAD</code> and <code>RESET</code> writes. A later stage of the same member replaces the earlier one. Fails with <code>UNKNOWN_MEMBER</code>, <code>KIND_MISMATCH</code>, <code>READ_ONLY</code> (a <code>BACKEND</code> write to an <code>OUTPUT</code> member, a <code>USER</code> write to an <code>INPUT</code> one), <code>INVALID_ARGUMENT</code> (a <code>STRING</code> over <code>MAX_STRING_BYTES</code>, naming the member; or a <code>FRONTEND</code> or <code>DEFAULT</code> origin, which never stages), <code>INVALID_STATE</code> (asserting: a sink staging inside publish) and writes nothing then. A <code>STRING</code> view the store returned for this member&#x27;s staged value is invalid after the next stage of it.</p>
+<p>Stages a value for the next publication: <code>BACKEND</code>, <code>USER</code>, <code>EDITOR</code>, <code>AGENT</code>, <code>PREVIEW</code>, <code>APPLY_STATE</code>, <code>RELOAD</code> and <code>RESET</code> writes. A later stage of the same member replaces the earlier one. Fails with <code>UNKNOWN_MEMBER</code>, <code>KIND_MISMATCH</code>, <code>READ_ONLY</code> (a <code>BACKEND</code> write to an <code>OUTPUT</code> member, a <code>USER</code> write to an <code>INPUT</code> one), <code>INVALID_ARGUMENT</code> (a value <code>check_value</code> refuses, naming the member; or a <code>FRONTEND</code> or <code>DEFAULT</code> origin, which never stages), <code>INVALID_STATE</code> (asserting: a sink staging inside publish) and writes nothing then. The bytes of a value the store returned for this member&#x27;s staged value are invalid after the next stage of it.</p>
 
 #### `write_frontend` {#function-write-frontend}
 
@@ -173,7 +173,7 @@ class CONJURE_API presentation_store
     <span class="k">const</span> <a href="../value/change-cause.html">change_cause</a> &amp;cause,
     <a href="../../core/types.html#symbol-u32">u32</a> writerTag = <span class="mi">0</span>);</code></pre></div>
 
-<p>Writes a step-4 value straight to the published value with origin <code>FRONTEND</code>: the previous value is kept, <code>CHANGED</code> set and the cause, writer and <code>frameIndex</code> (the frame being run) recorded when it differs. A value staged for the member still publishes at the next step 3 if it differs from this one. Fails with <code>UNKNOWN_MEMBER</code>, <code>KIND_MISMATCH</code>, <code>READ_ONLY</code> (an <code>INPUT</code> member) and <code>INVALID_ARGUMENT</code> (a <code>STRING</code> over <code>MAX_STRING_BYTES</code>).</p>
+<p>Writes a step-4 value straight to the published value with origin <code>FRONTEND</code>: the previous value is kept, <code>CHANGED</code> set and the cause, writer and <code>frameIndex</code> (the frame being run) recorded when it differs. A value staged for the member still publishes at the next step 3 if it differs from this one. Fails with <code>UNKNOWN_MEMBER</code>, <code>KIND_MISMATCH</code>, <code>READ_ONLY</code> (an <code>INPUT</code> member) and <code>INVALID_ARGUMENT</code> (a value <code>check_value</code> refuses).</p>
 
 ### Private
 
@@ -188,16 +188,16 @@ class CONJURE_API presentation_store
 
 <div class="function-declaration" id="function-store-value-1"><pre><code><span class="k">void</span> store_value(
     <a href="presentation-store-member-slot.html">member_slot</a> &amp;slot,
-    <a href="presentation-store-value-cell.html">value_cell</a> &amp;cell,
-    <a href="../../core/types.html#symbol-u8">u8</a> textBuffer,
+    <a href="../value.html#symbol-inline-value">inline_value</a> &amp;cell,
+    <a href="../../core/types.html#symbol-u8">u8</a> buffer,
     <span class="k">const</span> <a href="../value/value-view.html">value_view</a> &amp;value);</code></pre></div>
 
 #### `view_of` {#function-view-of}
 
 <div class="function-declaration" id="function-view-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../value/value-view.html">value_view</a> view_of(
     <span class="k">const</span> <a href="presentation-store-member-slot.html">member_slot</a> &amp;slot,
-    <span class="k">const</span> <a href="presentation-store-value-cell.html">value_cell</a> &amp;cell,
-    <a href="../../core/types.html#symbol-u8">u8</a> textBuffer) <span class="k">const</span>;</code></pre></div>
+    <span class="k">const</span> <a href="../value.html#symbol-inline-value">inline_value</a> &amp;cell,
+    <a href="../../core/types.html#symbol-u8">u8</a> buffer) <span class="k">const</span>;</code></pre></div>
 
 ## Operator Overloads
 

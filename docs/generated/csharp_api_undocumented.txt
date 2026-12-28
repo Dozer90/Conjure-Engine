@@ -63,7 +63,6 @@ F:Conjure.Components.AudioSourceData.Volume
 F:Conjure.Components.BoxColliderData.HalfExtents
 F:Conjure.Components.BoxColliderData.IsTrigger
 F:Conjure.Components.BoxColliderData.Offset
-F:Conjure.Components.BoxColliderData.Pad0
 F:Conjure.Components.BoxColliderData.Pad1
 F:Conjure.Components.BoxColliderData.Pad2
 F:Conjure.Components.BoxColliderData.Rotation
@@ -80,7 +79,6 @@ F:Conjure.Components.CameraSettings.Priority
 F:Conjure.Components.CapsuleColliderData.HalfHeight
 F:Conjure.Components.CapsuleColliderData.IsTrigger
 F:Conjure.Components.CapsuleColliderData.Offset
-F:Conjure.Components.CapsuleColliderData.Pad0
 F:Conjure.Components.CapsuleColliderData.Pad1
 F:Conjure.Components.CapsuleColliderData.Pad2
 F:Conjure.Components.CapsuleColliderData.Radius
@@ -108,7 +106,6 @@ F:Conjure.Components.ConvexColliderData.ConvexRadius
 F:Conjure.Components.ConvexColliderData.IsTrigger
 F:Conjure.Components.ConvexColliderData.Mesh
 F:Conjure.Components.ConvexColliderData.Offset
-F:Conjure.Components.ConvexColliderData.Pad0
 F:Conjure.Components.ConvexColliderData.Pad1
 F:Conjure.Components.ConvexColliderData.Pad2
 F:Conjure.Components.ConvexColliderData.Pad3
@@ -146,7 +143,6 @@ F:Conjure.Components.LocalTransform.Rotation
 F:Conjure.Components.LocalTransform.Scale
 F:Conjure.Components.MeshColliderData.IsTrigger
 F:Conjure.Components.MeshColliderData.Mesh
-F:Conjure.Components.MeshColliderData.Pad0
 F:Conjure.Components.MeshColliderData.Pad1
 F:Conjure.Components.MeshColliderData.Pad2
 F:Conjure.Components.MeshColliderData.Pad3
@@ -242,7 +238,6 @@ F:Conjure.Components.SourceHandle.Pad2
 F:Conjure.Components.SourceHandle.Voice
 F:Conjure.Components.SphereColliderData.IsTrigger
 F:Conjure.Components.SphereColliderData.Offset
-F:Conjure.Components.SphereColliderData.Pad0
 F:Conjure.Components.SphereColliderData.Pad1
 F:Conjure.Components.SphereColliderData.Pad2
 F:Conjure.Components.SphereColliderData.Radius

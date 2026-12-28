@@ -31,6 +31,7 @@ struct script_field_info
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">assetType</code></td><td><code class="signature"><a href="../../assets/asset-types.html#symbol-asset-type-id">assets::asset_type_id</a></code></td><td><code class="signature">assets::<wbr>asset_<wbr>type_<wbr>id::<wbr>INVALID</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">defaultValue</code></td><td><code class="signature"><a href="../../core/json/document/json-document.html">core::json::document</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">elementKind</code></td><td><code class="signature"><a href="../native-api.html#symbol-script-field-kind">script_field_kind</a></code></td><td><code class="signature">script_<wbr>field_<wbr>kind::<wbr>INT32</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">hash</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>

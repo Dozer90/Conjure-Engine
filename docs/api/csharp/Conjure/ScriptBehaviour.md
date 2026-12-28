@@ -176,14 +176,14 @@ contact load, a stay can be skipped. To time a visit from entry to exit, use `On
 <div class="function-declaration" id="function-oncollisionexit-1"><pre><code><span class="k">protected</span> <span class="k">virtual</span> <span class="k">void</span> OnCollisionExit(
     <span class="k">in</span> <a href="Collision.html">Collision</a> collision)</code></pre></div>
 
-<p>Runs when a contact <code><a href="ScriptBehaviour.html#function-oncollisionenter">OnCollisionEnter</a></code> reported ends, with the other entity; the point and normal are zero. It also runs when the pair's bodies fall asleep (and <code><a href="ScriptBehaviour.html#function-oncollisionenter">OnCollisionEnter</a></code> again when one wakes), when the other entity is destroyed (check Other.IsAlive before using it), and at the end of a contact whose collider was made a trigger while it touched. Under a short contact budget it can come late, and a pair that touches again before its late exit was reported counts as one contact, with no second <code><a href="ScriptBehaviour.html#function-oncollisionenter">OnCollisionEnter</a></code>. When a child's solid collider joins a parent's body, only scripts on the entity with the <code><a href="Rigidbody.html">Rigidbody</a></code> receive this for that side of the contact. Move the handler there to keep receiving it.</p>
+<p>Runs when a solid contact ends, with a zero point and normal. If you turn on Is Trigger while the bodies still touch, <code><a href="ScriptBehaviour.html#function-oncollisionexit">OnCollisionExit</a></code> runs before <code><a href="ScriptBehaviour.html#function-ontriggerenter">OnTriggerEnter</a></code>. Falling asleep also ends the contact, and waking starts it again. If the other entity was destroyed, check Other.IsAlive before using it. With many contacts the exit can arrive late. A pair that touches again before its exit arrives counts as one contact, with no second <code><a href="ScriptBehaviour.html#function-oncollisionenter">OnCollisionEnter</a></code>. When a child's solid collider joins a parent's body, only scripts on the entity with the <code><a href="Rigidbody.html">Rigidbody</a></code> receive this for that side of the contact. Move the handler there to keep receiving it.</p>
 
 #### `OnCollisionStay` {#function-oncollisionstay}
 
 <div class="function-declaration" id="function-oncollisionstay-1"><pre><code><span class="k">protected</span> <span class="k">virtual</span> <span class="k">void</span> OnCollisionStay(
     <span class="k">in</span> <a href="Collision.html">Collision</a> collision)</code></pre></div>
 
-<p>Runs every fixed step a solid contact persists after <code><a href="ScriptBehaviour.html#function-oncollisionenter">OnCollisionEnter</a></code>, with the contact's current point and normal and an impulse of 0. A pair whose bodies fall asleep reports <code><a href="ScriptBehaviour.html#function-oncollisionexit">OnCollisionExit</a></code> instead (and <code><a href="ScriptBehaviour.html#function-oncollisionenter">OnCollisionEnter</a></code> when one wakes); triggers have no stay. The engine converts these contacts only while some loaded script overrides this method. When a child's solid collider joins a parent's body, only scripts on the entity with the <code><a href="Rigidbody.html">Rigidbody</a></code> receive this for that side of the contact. Move the handler there to keep receiving it.</p>
+<p>Runs every fixed step a solid contact persists after <code><a href="ScriptBehaviour.html#function-oncollisionenter">OnCollisionEnter</a></code>, with the contact's current point and normal and an impulse of 0. A pair whose bodies fall asleep reports <code><a href="ScriptBehaviour.html#function-oncollisionexit">OnCollisionExit</a></code> instead (and <code><a href="ScriptBehaviour.html#function-oncollisionenter">OnCollisionEnter</a></code> when one wakes). The engine converts these contacts only while some loaded script overrides this method. When a child's solid collider joins a parent's body, only scripts on the entity with the <code><a href="Rigidbody.html">Rigidbody</a></code> receive this for that side of the contact. Move the handler there to keep receiving it.</p>
 
 #### `OnCreate` {#function-oncreate}
 
@@ -236,7 +236,7 @@ contact load, a stay can be skipped. To time a visit from entry to exit, use `On
 <div class="function-declaration" id="function-ontriggerenter-1"><pre><code><span class="k">protected</span> <span class="k">virtual</span> <span class="k">void</span> OnTriggerEnter(
     <a href="Entity.html">Entity</a> other)</code></pre></div>
 
-<p>Runs when this entity's body and another start to overlap and one of the two is a trigger, with the other entity. A contact that touched already when its collider was made a trigger calls no <code><a href="ScriptBehaviour.html#function-ontriggerenter">OnTriggerEnter</a></code>; it ends with <code><a href="ScriptBehaviour.html#function-oncollisionexit">OnCollisionExit</a></code>. Under a short contact budget it can come a step or more late.</p>
+<p>Runs when two bodies start to overlap and at least one is a trigger. If a solid contact becomes a trigger overlap, <code><a href="ScriptBehaviour.html#function-oncollisionexit">OnCollisionExit</a></code> runs first. With many contacts the enter can arrive a step or more late.</p>
 
 #### `OnTriggerExit` {#function-ontriggerexit}
 
@@ -244,6 +244,13 @@ contact load, a stay can be skipped. To time a visit from entry to exit, use `On
     <a href="Entity.html">Entity</a> other)</code></pre></div>
 
 <p>Runs when an overlap <code><a href="ScriptBehaviour.html#function-ontriggerenter">OnTriggerEnter</a></code> reported ends, with the other entity, also when the other entity is destroyed (check other.IsAlive before using it). A static trigger keeps a body that falls asleep inside it until the body leaves.</p>
+
+#### `OnTriggerStay` {#function-ontriggerstay}
+
+<div class="function-declaration" id="function-ontriggerstay-1"><pre><code><span class="k">protected</span> <span class="k">virtual</span> <span class="k">void</span> OnTriggerStay(
+    <a href="Entity.html">Entity</a> other)</code></pre></div>
+
+<p>Runs once per fixed step while an overlap continues after <code><a href="ScriptBehaviour.html#function-ontriggerenter">OnTriggerEnter</a></code>, including a sleeping body inside a static trigger. Skips the entry step and stops when the overlap ends or becomes solid, even if <code><a href="ScriptBehaviour.html#function-ontriggerexit">OnTriggerExit</a></code> arrives late. Trigger stays have their own limit per step, so some can be skipped.</p>
 
 #### `OnUpdate` {#function-onupdate}
 

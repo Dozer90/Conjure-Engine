@@ -32,9 +32,13 @@ public struct MeshColliderData : IComponent
 <tbody>
 <tr id="field-istrigger"><td><code class="signature"><a href="NativeBool.html">NativeBool</a> IsTrigger</code></td><td></td></tr>
 <tr id="field-mesh"><td><code class="signature"><a href="../Conjure/AssetRef-1.html">AssetRef</a>&lt;<a href="../Conjure/CollisionMeshAsset.html">CollisionMeshAsset</a>&gt; Mesh</code></td><td></td></tr>
-<tr id="field-pad0"><td><code class="signature"><span class="k">byte</span> Pad0</code></td><td></td></tr>
+<tr id="field-oneway"><td><code class="signature"><a href="OneWayFace.html">OneWayFace</a> OneWay</code></td><td><p>The side that stops bodies. Triggers detect both ways regardless of this choice.</p></td></tr>
 <tr id="field-pad1"><td><code class="signature"><span class="k">byte</span> Pad1</code></td><td></td></tr>
 <tr id="field-pad2"><td><code class="signature"><span class="k">byte</span> Pad2</code></td><td></td></tr>
 <tr id="field-pad3"><td><code class="signature"><span class="k">uint</span> Pad3</code></td><td></td></tr>
 </tbody>
 </table>
+
+<!-- doc-legacy-anchors:start -->
+<a id="field-pad0"></a>
+<!-- doc-legacy-anchors:end -->

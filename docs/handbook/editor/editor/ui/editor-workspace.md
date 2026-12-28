@@ -105,6 +105,12 @@ An answer to the unsaved-changes prompt.
 
 ## Forward Declarations
 
+### `ui::editor_workspace::import_replacement` {#symbol-ui-editor-workspace-import-replacement}
+
+```cpp
+struct import_replacement;
+```
+
 ### `ui::layout_menu_state` {#symbol-ui-layout-menu-state}
 
 ```cpp

@@ -18,6 +18,8 @@ kind: header
 | File | Description |
 |---|---|
 | [`contract`](contract/contract.md) | A document&#x27;s <code><a href="contract/contract.html">contract</a></code>: its name (the generated C# class), its members by member index, and its hash. |
+| [`contract_ancestor`](contract/contract-ancestor.md) | A <code><a href="contract/contract.html">contract</a></code> a widget&#x27;s extends: its hash and how many members of each sort it has. In the derived <code><a href="contract/contract.html">contract</a></code> they come first among the members of their sort. |
+| [`contract_element`](contract/contract-element.md) | One exposed element: a node of the document Game code reaches under this name (<code>ui_runtime::find_element</code>). |
 | [`contract_event`](contract/contract-event.md) | One exposed event the document emits (it carries no payload in this version of the engine). |
 | [`contract_property`](contract/contract-property.md) | One exposed property: its stable id, its name, the kind it stores and who may write it. |
 

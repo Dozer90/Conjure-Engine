@@ -34,6 +34,8 @@ struct CONJURE_API texture_import_settings
 <tr><td>public</td><td><code class="signature">colourSpace</code></td><td><code class="signature"><a href="../texture-asset.html#symbol-texture-colour-space">texture_colour_space</a></code></td><td><code class="signature">texture_<wbr>colour_<wbr>space::<wbr>SRGB</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">filter</code></td><td><code class="signature"><a href="../texture-asset.html#symbol-sampler-filter">sampler_filter</a></code></td><td><code class="signature">sampler_<wbr>filter::<wbr>LINEAR</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">generateMips</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">pixels<wbr>Per<wbr>Unit</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">100.0</span>f</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">spriteSheet</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../sprite-sheet/sprite-sheet.html">sprite_<wbr>sheet</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">wrap</code></td><td><code class="signature"><a href="../texture-asset.html#symbol-texture-wrap">texture_wrap</a></code></td><td><code class="signature">texture_<wbr>wrap::<wbr>REPEAT</code></td><td></td></tr>
 </tbody>
 </table>

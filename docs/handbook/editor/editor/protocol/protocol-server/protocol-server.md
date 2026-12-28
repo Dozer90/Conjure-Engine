@@ -207,10 +207,10 @@ class CONJURE_API protocol_server
 
 #### `record_command` {#function-record-command}
 
-<div class="function-declaration" id="function-record-command-1"><pre><code><span class="k">void</span> record_command(
+<div class="function-declaration" id="function-record-command-1"><pre><code><a href="../../../../engine/core/uuid/uuid.html">core::uuid</a> record_command(
     <a href="../audit-log/audit-entry.html">audit_entry</a> entry);</code></pre></div>
 
-<p>Records one dispatched command in the audit log (the dispatcher calls it; <code>entry</code> carries the command, its arguments and its outcome, the server adds the client&#x27;s transport and access). Only commands of transport clients are recorded: a client id no transport knows is the editor&#x27;s own code, and nothing is written for it. Nothing is written either while no project is open, because the log lives in the project.</p>
+<p>Records one dispatched command in the audit log (the dispatcher calls it; <code>entry</code> carries the command, its arguments and its outcome, the server adds the client&#x27;s transport and access). Only commands of transport clients are recorded: a client id no transport knows is the editor&#x27;s own code, and nothing is written for it. Nothing is written either while no project is open, because the log lives in the project. Returns the audit link for a pending command, otherwise a <code>null</code> id.</p>
 
 #### `requires_token` {#function-requires-token}
 

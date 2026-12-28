@@ -80,6 +80,22 @@ enum class motion_type : u8 {
 
 How a body moves. <code>STATIC</code> never moves, <code>KINEMATIC</code> follows its transform or velocity and pushes dynamic bodies, <code>DYNAMIC</code> is simulated.
 
+### `one_way_face` {#symbol-one-way-face}
+
+```cpp
+enum class one_way_face : u8 {
+    OFF,
+    UP,
+    DOWN,
+    RIGHT,
+    LEFT,
+    FORWARD,
+    BACK
+};
+```
+
+Local outward normal of the blocking side. Off blocks both ways.
+
 ### `rigid_body_flags` {#symbol-rigid-body-flags}
 
 ```cpp

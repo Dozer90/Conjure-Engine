@@ -76,7 +76,7 @@ class CONJURE_API ui_context
 
 <div class="function-declaration" id="function-desc-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="context-desc.html">context_desc</a> &amp;desc() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The settings the context was created with; the surface is the one last set.</p>
+<p>The settings the context was created with; the surface, the safe area and the content scale are the ones last set.</p>
 
 #### `destroy_all_instances` {#function-destroy-all-instances}
 
@@ -177,11 +177,47 @@ class CONJURE_API ui_context
 
 <p>Registers an instance under a name. Fails with <code>WRONG_THREAD</code>, <code>INVALID_ARGUMENT</code> (an empty name), <code>INSTANCE_NOT_ALIVE</code>, <code>ALREADY_REGISTERED</code> (the name is taken; the existing registration stays) and <code>INVALID_STATE</code> (inside publish). One instance may have several names.</p>
 
+#### `reset` {#function-reset}
+
+<div class="function-declaration" id="function-reset-1"><pre><code><span class="k">void</span> reset(
+    <span class="k">const</span> <a href="context-desc.html">context_desc</a> &amp;desc);</code></pre></div>
+
+<p>Starts over as a new context of the same id: every instance and registration is destroyed and no surface is known but the one <code>desc</code> names. A handle from before stays dead. Owner thread only, outside publish.</p>
+
 #### `scale` {#function-scale}
 
 <div class="function-declaration" id="function-scale-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-f32">f32</a> scale() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Surface pixels per reference unit under the context&#x27;s policy (<code>MATCH_MIN</code>): the smaller of the layout surface&#x27;s two axis ratios to the reference size; 0 before the first non-empty surface.</p>
+<p>Surface pixels per reference unit under the context&#x27;s policy on the layout surface; 0 before the first non-empty surface.</p>
+
+#### `scale_in` {#function-scale-in}
+
+<div class="function-declaration" id="function-scale-in-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-f32">f32</a> scale_in(
+    <span class="k">const</span> <a href="../../core/math/rect/rect.html">math::rect</a> &amp;frame) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p><code><a href="#function-scale-1">scale</a>()</code> for a document that is laid out in <code>frame</code>, a part of the layout surface (its root&#x27;s aspect frame): <code>MATCH_MIN</code> and <code>MATCH_HEIGHT</code> measure the frame instead of the surface.</p>
+
+#### `set_content_scale` {#function-set-content-scale}
+
+<div class="function-declaration" id="function-set-content-scale-1"><pre><code><span class="k">void</span> set_content_scale(
+    <a href="../../core/types.html#symbol-f32">f32</a> contentScale) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Sets the OS scale of the window the context shows in, which <code>PHYSICAL</code> multiplies by. One that is not a finite number above 0 changes nothing.</p>
+
+#### `set_safe_area` {#function-set-safe-area}
+
+<div class="function-declaration" id="function-set-safe-area-1"><pre><code><span class="k">void</span> set_safe_area(
+    <span class="k">const</span> <a href="insets.html">insets</a> &amp;safeArea) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Sets what a <code>safe_area</code> container keeps clear at each edge of the surface, in surface pixels: a television&#x27;s overscan, or a preview of it. A negative or unordered inset counts as 0.</p>
+
+#### `set_scaling` {#function-set-scaling}
+
+<div class="function-declaration" id="function-set-scaling-1"><pre><code><span class="k">void</span> set_scaling(
+    <a href="../context.html#symbol-scale-policy">scale_policy</a> policy,
+    <a href="../../core/math/glm-types.html#symbol-vec2">math::vec2</a> referenceSize) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Sets how a unit&#x27;s size follows from the surface. A reference size with a side that is not a finite number above 0 changes nothing.</p>
 
 #### `set_surface` {#function-set-surface}
 
@@ -213,6 +249,13 @@ class CONJURE_API ui_context
 <div class="function-declaration" id="function-surface-is-empty-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> surface_is_empty() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True when the surface last set has no area: layout, paint and pointer input skip the context.</p>
+
+### Private
+
+#### `apply_desc` {#function-apply-desc}
+
+<div class="function-declaration" id="function-apply-desc-1"><pre><code><span class="k">void</span> apply_desc(
+    <span class="k">const</span> <a href="context-desc.html">context_desc</a> &amp;desc) <span class="k">noexcept</span>;</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

@@ -4,7 +4,7 @@ kind: struct
 
 [Engine](../../../engine.md) → [Ui](../../ui.md) → [store.h](../store.md)
 
-# presentation_store::text_buffers
+# presentation_store::byte_buffers
 <!-- doc-template:type -->
 
 |---|---|
@@ -17,7 +17,7 @@ kind: struct
 ## Syntax
 
 ```cpp
-struct text_buffers
+struct byte_buffers
 ```
 
 
@@ -35,6 +35,7 @@ struct text_buffers
 <tr><td>public</td><td><code class="signature">pending</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u8">u8</a></code></td><td><code class="signature"><span class="mi">1</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">previous</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u8">u8</a></code></td><td><code class="signature"><span class="mi">2</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">published</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u8">u8</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">record</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><span class="k">const</span> <a href="../value-data/record-type.html">record_<wbr>type</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 

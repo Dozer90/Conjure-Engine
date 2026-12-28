@@ -25,6 +25,19 @@ kind: header
 |---|---|
 | [`input`](input/input.md) |  |
 
+## Functions
+
+### Public
+
+#### `change_cursor_mode` {#function-change-cursor-mode}
+
+<div class="function-declaration" id="function-change-cursor-mode-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; change_cursor_mode(
+    <a href="window/window.html">window</a> &amp;target,
+    <a href="input/input.html">input</a> *state,
+    <a href="window.html#symbol-cursor-mode">cursor_mode</a> mode);</code></pre></div>
+
+<p><code>window::set_cursor_mode</code> for a window whose events <code>state</code> accumulates (<code>null</code> for none): when the mode changed, the next mouse move sets the position without a delta, since the OS repositions the cursor. The mode in force asked for again loses no movement.</p>
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
@@ -48,7 +61,6 @@ kind: header
 <a id="dependencies"></a>
 <a id="direct-header-dependencies"></a>
 <a id="extension-points"></a>
-<a id="functions"></a>
 <a id="input"></a>
 <a id="input_stats"></a>
 <a id="input_statseventsapplied"></a>

@@ -33,7 +33,9 @@ struct ui_project_settings
 <tbody>
 <tr><td>public</td><td><code class="signature">defaultFont</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">engine<wbr>Font<wbr>Fallback</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">reference<wbr>Size</code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-vec2">math::vec2</a></code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-vec2">math::<wbr>vec2</a>(<span class="mi">1920.0</span>f,<wbr> <span class="mi">1080.0</span>f)</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">registry</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">scalePolicy</code></td><td><code class="signature"><a href="../../ui/context.html#symbol-scale-policy">ui::scale_policy</a></code></td><td><code class="signature">ui::<wbr>scale_<wbr>policy::<wbr>MATCH_<wbr>MIN</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">text</code></td><td><code class="signature"><a href="ui-text-settings.html">ui_text_settings</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>

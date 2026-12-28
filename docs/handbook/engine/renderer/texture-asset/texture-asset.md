@@ -52,6 +52,7 @@ class CONJURE_API texture_asset
 <tr><td>public</td><td><code class="signature">MAX_<wbr>DIMENSION</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">16384</span></code></td><td>Largest width or height accepted (the <code>D3D12</code> / Vulkan guaranteed limit).</td></tr>
 <tr><td>public</td><td><code class="signature">MAX_<wbr>PREVIEW_<wbr>READ_<wbr>BYTES</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">16</span> * MIB</code></td><td>The most bytes of one level <code>read_preview</code> reads, 16 MiB (2048 x 2048): only a texture cooked without mips comes near it.</td></tr>
 <tr><td>private</td><td><code class="signature">mColourSpace</code></td><td><code class="signature"><a href="../texture-asset.html#symbol-texture-colour-space">texture_colour_space</a></code></td><td><code class="signature">texture_<wbr>colour_<wbr>space::<wbr>SRGB</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mCut</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><span class="k">const</span> <a href="texture-asset-cut.html">cut</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFilter</code></td><td><code class="signature"><a href="../texture-asset.html#symbol-sampler-filter">sampler_filter</a></code></td><td><code class="signature">sampler_<wbr>filter::<wbr>LINEAR</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFormat</code></td><td><code class="signature"><a href="../../rhi/texture-format.html#symbol-texture-format">rhi::texture_format</a></code></td><td><code class="signature">rhi::<wbr>texture_<wbr>format::<wbr>RGBA8_<wbr>SRGB</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMips</code></td><td><code class="signature">std::vector&lt;<a href="texture-mip.html">texture_mip</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -123,6 +124,12 @@ class CONJURE_API texture_asset
 
 <p>Bytes of every mip together.</p>
 
+#### `grid` {#function-grid}
+
+<div class="function-declaration" id="function-grid-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../sprite-sheet/sprite-grid.html">sprite_grid</a> *grid() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The matching cell geometry, resolved once at load. Null when <code><a href="#function-sheet-1">sheet</a>()</code> is <code>null</code>.</p>
+
 #### `height` {#function-height}
 
 <div class="function-declaration" id="function-height-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> height() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -164,6 +171,15 @@ class CONJURE_API texture_asset
 
 <p>The pixel of mip 0 at (x, y) as RGBA8 (the 8-bit formats only; other formats read opaque black). Out of range asserts and reads black.</p>
 
+#### `read_dimensions` {#function-read-dimensions}
+
+<div class="function-declaration" id="function-read-dimensions-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;<a href="../../core/math/glm-types.html#symbol-uvec2">math::uvec2</a>&gt; read_dimensions(
+    <a href="../../core/vfs/file-system/vfs-file.html">core::vfs::file</a> &amp;file,
+    <a href="../../core/types.html#symbol-u64">u64</a> offset,
+    <a href="../../core/types.html#symbol-u64">u64</a> size);</code></pre></div>
+
+<p>The oriented width and height from a cooked texture. Checks level boundaries but skips pixel data.</p>
+
 #### `read_preview` {#function-read-preview}
 
 <div class="function-declaration" id="function-read-preview-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;<a href="texture-asset.html">texture_asset</a>&gt; read_preview(
@@ -188,6 +204,20 @@ class CONJURE_API texture_asset
 <div class="function-declaration" id="function-set-wrap-1"><pre><code><span class="k">void</span> set_wrap(
     <a href="../texture-asset.html#symbol-texture-wrap">texture_wrap</a> wrap) <span class="k">noexcept</span>;</code></pre></div>
 
+#### `sheet` {#function-sheet}
+
+<div class="function-declaration" id="function-sheet-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../sprite-sheet/sprite-sheet.html">sprite_sheet</a> *sheet() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The named frames and clips of a cut picture. Null on an ordinary texture.</p>
+
+#### `sheet_index` {#function-sheet-index}
+
+<div class="function-declaration" id="function-sheet-index-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> sheet_index(
+    <a href="../../core/types.html#symbol-u64">u64</a> key,
+    <span class="k">bool</span> clip) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>One-based position in the frame or clip table, or zero for an unknown name or uncut picture.</p>
+
 #### `solid_colour` {#function-solid-colour}
 
 <div class="function-declaration" id="function-solid-colour-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="texture-asset.html">texture_asset</a> solid_colour(
@@ -211,6 +241,13 @@ class CONJURE_API texture_asset
 <div class="function-declaration" id="function-write-blob-1"><pre><code>[[<span class="na">nodiscard</span>]] std::vector&lt;std::byte&gt; write_blob() <span class="k">const</span>;</code></pre></div>
 
 <p>Serialises the texture as a .ctex blob (little-endian, deterministic).</p>
+
+### Private
+
+#### `apply_sheet` {#function-apply-sheet}
+
+<div class="function-declaration" id="function-apply-sheet-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; apply_sheet(
+    <a href="../sprite-sheet/sprite-sheet.html">sprite_sheet</a> sheet);</code></pre></div>
 
 ## Operator Overloads
 

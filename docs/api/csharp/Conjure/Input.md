@@ -192,3 +192,19 @@ to one. Use a finite dead zone from 0 up to, but excluding, 1. `GamepadAxis` giv
     <a href="MouseButton.html">MouseButton</a> button)</code></pre></div>
 
 <p>True if the mouse button came up this frame, or since the previous fixed step in OnFixedUpdate. False for an invalid button.</p>
+
+#### `LeftStick` {#function-leftstick}
+
+<div class="function-declaration" id="function-leftstick-1"><pre><code><span class="k">public</span> <span class="k">static</span> <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector2">Vector2</a> LeftStick(
+    <span class="k">int</span> index,
+    <span class="k">float</span> deadZone = <span class="mi">0.15f</span>)</code></pre></div>
+
+<p>Reads the left stick on pad 0–3. Returns zero when disconnected or within the circular dead zone. Outside it, the length scales from zero to one without changing direction. A nonfinite dead zone or one outside [0, 1) throws <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentoutofrangeexception">ArgumentOutOfRangeException</a></code>. <code><a href="GamepadAxis.html">GamepadAxis</a></code> still returns raw values.</p>
+
+#### `RightStick` {#function-rightstick}
+
+<div class="function-declaration" id="function-rightstick-1"><pre><code><span class="k">public</span> <span class="k">static</span> <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector2">Vector2</a> RightStick(
+    <span class="k">int</span> index,
+    <span class="k">float</span> deadZone = <span class="mi">0.15f</span>)</code></pre></div>
+
+<p>Reads the right stick on pad 0–3. Returns zero when disconnected or within the circular dead zone. Outside it, the length scales from zero to one without changing direction. A nonfinite dead zone or one outside [0, 1) throws <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentoutofrangeexception">ArgumentOutOfRangeException</a></code>. <code><a href="GamepadAxis.html">GamepadAxis</a></code> still returns raw values.</p>

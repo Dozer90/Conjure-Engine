@@ -125,9 +125,8 @@ ring at a time.
 > Callback work must not allocate, acquire locks, or log. The real device callback runs independently of the
 > main thread, so main-thread-only operations must not be called from it.
 
-To pause or resume several groups together, call `set_group_paused` once on their common parent.
-The mixer applies every change from that call in the same block. A full command ring can delay the
-whole change until the last command arrives. A child paused separately stays paused when you resume its parent.
+Group pause changes are sent as individual commands. A subtree is therefore not paused atomically across
+different groups; voices requiring sample synchronisation should share a group or use the whole-mixer pause.
 <!-- doc-content:threading:end -->
 
 ## Extension Points

@@ -259,11 +259,11 @@ namespace conjure::ui {
             bool stateChanged = false;
             bool rebuildHits = true;
 
-            bool refresh_controls(const detail::pointer_state &pointer) {
+            bool refresh_controls(const detail::pointer_state &mouse) {
                 inputChanged = false;
                 detail::control_targets next = {};
                 if (takes_mouse()) {
-                    next.hovered = dragging_thumb() ? dragging : router.target_at(pointer);
+                    next.hovered = dragging_thumb() ? dragging : router.target_at(mouse);
                     next.pressed = router.pressed();
                 }
                 if (const auto *screen = owner()) {

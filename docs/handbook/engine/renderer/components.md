@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/renderer/components.h` |
 | C++ guides | [Rendering](guides/index.md), [Rendering a frame](guides/rendering-a-frame.md) |
 
-<p>Component data for the ECS. Plain reflected structs; this module never includes ecs. The engine&#x27;s <code>renderer_subsystem</code> registers the mesh renderer, sprite, camera, light, environment, <code><a href="render-settings/render-settings.html">render_settings</a></code> and <code>post_process</code> components. Its extraction system maps the first five 1:1 onto the <code><a href="render-scene/render-scene.html">render_scene</a></code> structs, resolving asset references through <code>renderer::find_</code>*, and resolves the two rendering-settings components through the pure functions below (<code>choose_scene_settings</code>, <code>resolve_scene_settings</code>, <code>make_camera_view</code>), which any other caller with ECS access can use; the editor and the bindings call <code>make_camera_view</code>.</p>
+<p>Component data for the ECS. Plain reflected structs; this module never includes ecs. The engine&#x27;s <code>renderer_subsystem</code> registers the mesh renderer, sprite, camera, light, environment, <code><a href="render-settings/render-settings.html">render_settings</a></code>, <code>post_process</code>, <code>sprite_animation</code>, and <code>particle_emitter</code>. It maps the first five onto the <code><a href="render-scene/render-scene.html">render_scene</a></code> structs, resolving asset references through <code>renderer::find_</code>*, and resolves the two rendering-settings components through the pure functions below (<code>choose_scene_settings</code>, <code>resolve_scene_settings</code>, <code>make_camera_view</code>), which any other caller with ECS access can use; the editor and the bindings call <code>make_camera_view</code>.</p>
 
 ## Structs
 
@@ -21,12 +21,16 @@ kind: header
 | [`environment_component`](components/environment-component.md) |  |
 | [`light_component`](components/light-component.md) |  |
 | [`mesh_renderer_component`](components/mesh-renderer-component.md) |  |
+| [`particle_emitter_component`](components/particle-emitter-component.md) | Settings for a spray of camera-facing particles. Only these settings travel with a scene or prefab. |
 | [`post_process_component`](components/post-process-component.md) | The camera layer of the rendering settings, for the entity of a <code><a href="components/camera-component.html">camera_component</a></code> (56 bytes): each override flag replaces that whole group for the camera&#x27;s view (<code>resolve_camera_settings</code>, <code>make_camera_view</code>). Shadows are shared by every view and are not overridable here. |
 | [`render_settings_component`](components/render-settings-component.md) | The scene layer of the rendering settings, for any entity (100 bytes). Each override flag makes this component a candidate for that whole group, all three anti-aliasing fields included under the one <code>overrideAntiAliasing</code>; per group, the highest priority among the candidates wins (<code>choose_scene_settings</code>). A component with no flag set takes part in no group. The anti-aliasing group&#x27;s winner renders every view (<code>render_scene::antiAliasing</code>) unless <code>renderer::set_anti_aliasing</code> holds an override (<code><a href="render-settings/render-settings.html">render_settings</a>.h</code>). |
 | [`resolved_render_settings`](components/resolved-render-settings.md) | Rendering settings with where each group came from, indexed by <code><a href="render-settings.html#symbol-render-settings-group">render_settings_group</a></code>. |
 | [`scene_settings_candidate`](components/scene-settings-candidate.md) | One entity carrying a <code><a href="components/render-settings-component.html">render_settings_component</a></code>, as the caller gathered it. The caller leaves out disabled and inactive entities. |
 | [`scene_settings_choice`](components/scene-settings-choice.md) | The winner of every group, indexed by <code><a href="render-settings.html#symbol-render-settings-group">render_settings_group</a></code>. |
+| [`sprite_animation_component`](components/sprite-animation-component.md) | A named pose or clip from the Sprite&#x27;s own sheet. Contains only the four authored fields. |
 | [`sprite_component`](components/sprite-component.md) |  |
+| [`sprite_playback`](components/sprite-playback.md) | Runtime clock owned by one world and entity. Never part of an authored value or entity archive. No pointer into the picture survives a publication. |
+| [`sprite_playbacks`](components/sprite-playbacks.md) | One entry per animated object, keyed by the complete entity handle. Main thread only. |
 
 ## Enumerations
 
@@ -51,9 +55,11 @@ The layer a resolved group came from.
 | <a id="variable-LIGHT_COMPONENT_TYPE_NAME"></a><code>LIGHT_COMPONENT_TYPE_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.renderer.light"</span></code> |  |
 | <a id="variable-MESH_RENDERER_COMPONENT_TYPE_NAME"></a><code>MESH_RENDERER_COMPONENT_TYPE_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.renderer.mesh_<wbr>renderer"</span></code> |  |
 | <a id="variable-NO_SETTINGS_CANDIDATE"></a><code>NO_SETTINGS_CANDIDATE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">0</span>xFFFFFFFFu</code> |  |
+| <a id="variable-PARTICLE_EMITTER_COMPONENT_TYPE_NAME"></a><code>PARTICLE_EMITTER_COMPONENT_TYPE_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.renderer.particle_<wbr>emitter"</span></code> |  |
 | <a id="variable-POST_PROCESS_COMPONENT_TYPE_NAME"></a><code>POST_PROCESS_COMPONENT_TYPE_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.renderer.post_<wbr>process"</span></code> |  |
 | <a id="variable-RENDER_SETTINGS_COMPONENT_TYPE_NAME"></a><code>RENDER_SETTINGS_COMPONENT_TYPE_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.renderer.render_<wbr>settings"</span></code> |  |
 | <a id="variable-SETTINGS_GROUP_COUNT"></a><code>SETTINGS_GROUP_COUNT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-usize">usize</a></code> | <code class="signature">static_<wbr>cast&lt;<wbr><a href="../core/types.html#symbol-usize">usize</a>&gt;(render_<wbr>settings_<wbr>group::<wbr>COUNT)</code> |  |
+| <a id="variable-SPRITE_ANIMATION_COMPONENT_TYPE_NAME"></a><code>SPRITE_ANIMATION_COMPONENT_TYPE_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.renderer.sprite_<wbr>animation"</span></code> |  |
 | <a id="variable-SPRITE_COMPONENT_TYPE_NAME"></a><code>SPRITE_COMPONENT_TYPE_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.renderer.sprite"</span></code> |  |
 
 ## Macros
@@ -96,7 +102,7 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::camera, "conjure.renderer.camera_data"
 <div class="function-declaration" id="function-register-components-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; register_components(
     <a href="../core/reflect/type-registry/reflect-type-registry.html">core::reflect::type_registry</a> &amp;registry);</code></pre></div>
 
-<p>Registers the enums, the nested camera, light and settings structs (the four groups, and <code><a href="render-settings/render-settings.html">render_settings</a></code> as <code>conjure.renderer.render_settings_data</code>) and the seven components with a reflection registry, nested types first. Registering twice is harmless (<code>ALREADY_EXISTS</code> is skipped); any other registry error is returned.</p>
+<p>Registers the enums, the nested camera, light and settings structs (the four groups, and <code><a href="render-settings/render-settings.html">render_settings</a></code> as <code>conjure.renderer.render_settings_data</code>) and the eight components with a reflection registry, nested types first. Registering twice is harmless (<code>ALREADY_EXISTS</code> is skipped); any other registry error is returned.</p>
 
 #### `resolve_camera_settings` {#function-resolve-camera-settings}
 

@@ -124,6 +124,12 @@ The creation flag is `RigidBodyFlags.StartAsleep` in `Conjure.Components`.
 
 <p>Moves a kinematic body to <code>target</code> over the next fixed step (velocity-driven, pushes dynamic bodies). The body stops at <code>target</code> after that step: the velocity the move gave it is zeroed, unless a velocity is set (or a new move made) after this call, or the body is made dynamic before the next step. <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code> for a static or dynamic body and for a kinematic body with KINEMATIC_MOVES_WITH_TRANSFORM, which is moved by writing its <code><a href="Transform.html">Transform</a></code>. Throws <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code> if any component is non-finite or the rotation length is at most 1e-6. Rotations outside the unit tolerance are normalised.</p>
 
+#### `Sleep` {#function-sleep}
+
+<div class="function-declaration" id="function-sleep-1"><pre><code><span class="k">public</span> <span class="k">void</span> Sleep()</code></pre></div>
+
+<p>Requests sleep at the next physics step. A later <code><a href="Rigidbody.html#function-wakeup">WakeUp</a></code>, a change of gravity, or movement of a support can wake the body again. Static bodies are already asleep.</p>
+
 #### `Teleport` {#function-teleport}
 
 <div class="function-declaration" id="function-teleport-1"><pre><code><span class="k">public</span> <span class="k">void</span> Teleport(

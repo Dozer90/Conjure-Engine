@@ -40,6 +40,34 @@ public static class UI
 
 ### Public
 
+#### `Hide` {#function-hide}
+
+<div class="function-declaration" id="function-hide-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">void</span> Hide&lt;T&gt;(
+    <span class="k">in</span> T document)
+    <span class="k">where</span> T : <span class="k">struct</span>, <a href="IUiContract-1.html">IUiContract</a>&lt;T&gt;</code></pre></div>
+
+<p>Hides a screen or a menu. Hiding a menu also closes the menus it opened. Their values are kept.</p>
+
+#### `PopModal` {#function-popmodal}
+
+<div class="function-declaration" id="function-popmodal-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> PopModal()</code></pre></div>
+
+<p>Closes the top menu. Returns <code>false</code> when there is no menu to close.</p>
+
+<div class="function-declaration" id="function-popmodal-2"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> PopModal&lt;T&gt;(
+    <span class="k">in</span> T expected)
+    <span class="k">where</span> T : <span class="k">struct</span>, <a href="IUiContract-1.html">IUiContract</a>&lt;T&gt;</code></pre></div>
+
+<p>Closes the expected menu only if it is still on top, including earlier requests this frame.</p>
+
+#### `PushModal` {#function-pushmodal}
+
+<div class="function-declaration" id="function-pushmodal-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">void</span> PushModal&lt;T&gt;(
+    <span class="k">in</span> T menu)
+    <span class="k">where</span> T : <span class="k">struct</span>, <a href="IUiContract-1.html">IUiContract</a>&lt;T&gt;</code></pre></div>
+
+<p>Opens a menu over the current screen at the next sync. The game decides whether to pause.</p>
+
 #### `ShowScreen` {#function-showscreen}
 
 <div class="function-declaration" id="function-showscreen-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">void</span> ShowScreen&lt;T&gt;(

@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::editor::ui` |
 | Include File Path | `engine/include/conjure/editor/ui/prompt.h` |
 | Source File Path | `engine/src/editor/ui/prompt.cpp` |
-| C++ guides | N/A |
+| C++ guides | [The editor](../../guides/index.md), [The widget kit](../../guides/widget-kit.md), [The workspace UI](../../guides/workspace-ui.md) |
 
 ## Syntax
 

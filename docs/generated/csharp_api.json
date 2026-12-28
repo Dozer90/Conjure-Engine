@@ -443,7 +443,7 @@
         "T:System.IEquatable`1"
       ],
       "doc": {
-        "summary": "A reference to an asset of type T by id: the ASSET field kind of scripts. It holds the id and a link to the loaded\nasset, which the engine fills in when a component carrying the reference lands. T is an IAssetType tag; any other T\nleaves the reference untyped. Residency goes through the asset_* entries: Load holds the asset for the scripts until\nRelease or the next scene unload."
+        "summary": "A reference to an asset of type T by id: the ASSET field kind of scripts. It holds the id and a link to the loaded\nasset, which the engine fills in when a component carrying the reference lands. T is an IAssetType tag; any other T\nleaves the reference untyped. Residency goes through the asset_* entries: Load holds the asset for the scripts until\nRelease or an unload that leaves no objects alive. If you keep an object across levels with Scene.Keep,\nrelease the assets your scripts no longer need when leaving each level."
       },
       "members": [
         {
@@ -910,6 +910,19 @@
           }
         },
         {
+          "id": "M:Conjure.Audio.SetGroupPaused(System.String,System.Boolean)",
+          "kind": "method",
+          "name": "SetGroupPaused",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static void SetGroupPaused(\n    string group,\n    bool paused)"
+          ],
+          "doc": {
+            "summary": "Pauses or resumes this group and its children with a short fade, including sounds started during\nthe pause. Resuming leaves other group and individual pauses in effect. An unknown name throws\nKeyNotFoundException."
+          }
+        },
+        {
           "id": "M:Conjure.Audio.SetGroupGain(System.String,System.Single)",
           "kind": "method",
           "name": "SetGroupGain",
@@ -1065,6 +1078,18 @@
           "declaration": [
             "public void Resume()"
           ]
+        },
+        {
+          "id": "M:Conjure.AudioSource.FadeTo(System.Single,System.Single)",
+          "kind": "method",
+          "name": "FadeTo",
+          "access": "public",
+          "declaration": [
+            "public void FadeTo(\n    float volume,\n    float seconds)"
+          ],
+          "doc": {
+            "summary": "Fades a playing sound linearly to a volume clamped to 0–2 over seconds of playback. Call after Play\nto fade a new voice. Play On Start waits for the clip to load. With sound disabled or zero\nseconds, the target volume is set immediately. Pausing holds the fade and zero volume\nkeeps playback running. Another fade starts at the current level. Stopping, replacing the voice,\nor changing Volume ends the fade. Nonfinite values or negative seconds throw ArgumentException."
+          }
         },
         {
           "id": "P:Conjure.AudioSource.Exists",
@@ -2576,13 +2601,21 @@
           ]
         },
         {
-          "id": "F:Conjure.Components.BoxColliderData.Pad0",
+          "id": "F:Conjure.Components.BoxColliderData.OneWay",
           "kind": "field",
-          "name": "Pad0",
+          "name": "OneWay",
           "access": "public",
           "declaration": [
-            "public byte Pad0"
-          ]
+            "public ",
+            {
+              "ref": "T:Conjure.Components.OneWayFace",
+              "text": "OneWayFace"
+            },
+            " OneWay"
+          ],
+          "doc": {
+            "summary": "The side that stops bodies. Triggers detect both ways regardless of this choice."
+          }
         },
         {
           "id": "F:Conjure.Components.BoxColliderData.Pad1",
@@ -2880,13 +2913,21 @@
           ]
         },
         {
-          "id": "F:Conjure.Components.CapsuleColliderData.Pad0",
+          "id": "F:Conjure.Components.CapsuleColliderData.OneWay",
           "kind": "field",
-          "name": "Pad0",
+          "name": "OneWay",
           "access": "public",
           "declaration": [
-            "public byte Pad0"
-          ]
+            "public ",
+            {
+              "ref": "T:Conjure.Components.OneWayFace",
+              "text": "OneWayFace"
+            },
+            " OneWay"
+          ],
+          "doc": {
+            "summary": "The side that stops bodies. Triggers detect both ways regardless of this choice."
+          }
         },
         {
           "id": "F:Conjure.Components.CapsuleColliderData.Pad1",
@@ -3327,13 +3368,21 @@
           ]
         },
         {
-          "id": "F:Conjure.Components.ConvexColliderData.Pad0",
+          "id": "F:Conjure.Components.ConvexColliderData.OneWay",
           "kind": "field",
-          "name": "Pad0",
+          "name": "OneWay",
           "access": "public",
           "declaration": [
-            "public byte Pad0"
-          ]
+            "public ",
+            {
+              "ref": "T:Conjure.Components.OneWayFace",
+              "text": "OneWayFace"
+            },
+            " OneWay"
+          ],
+          "doc": {
+            "summary": "The side that stops bodies. Triggers detect both ways regardless of this choice."
+          }
         },
         {
           "id": "F:Conjure.Components.ConvexColliderData.Pad1",
@@ -4897,13 +4946,21 @@
           ]
         },
         {
-          "id": "F:Conjure.Components.MeshColliderData.Pad0",
+          "id": "F:Conjure.Components.MeshColliderData.OneWay",
           "kind": "field",
-          "name": "Pad0",
+          "name": "OneWay",
           "access": "public",
           "declaration": [
-            "public byte Pad0"
-          ]
+            "public ",
+            {
+              "ref": "T:Conjure.Components.OneWayFace",
+              "text": "OneWayFace"
+            },
+            " OneWay"
+          ],
+          "doc": {
+            "summary": "The side that stops bodies. Triggers detect both ways regardless of this choice."
+          }
         },
         {
           "id": "F:Conjure.Components.MeshColliderData.Pad1",
@@ -5248,6 +5305,111 @@
       ]
     },
     {
+      "id": "T:Conjure.Components.OneWayFace",
+      "namespace": "Conjure.Components",
+      "name": "OneWayFace",
+      "kind": "enum",
+      "declaration": [
+        "public enum OneWayFace : byte"
+      ],
+      "doc": {
+        "summary": "Choose which local face blocks movement. The collider's rotation turns the face with it."
+      },
+      "members": [
+        {
+          "id": "F:Conjure.Components.OneWayFace.Off",
+          "kind": "enum_member",
+          "name": "Off",
+          "access": "public",
+          "declaration": [
+            "Off = 0"
+          ],
+          "value": "0",
+          "doc": {
+            "summary": "Block from either side."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.OneWayFace.Up",
+          "kind": "enum_member",
+          "name": "Up",
+          "access": "public",
+          "declaration": [
+            "Up = 1"
+          ],
+          "value": "1",
+          "doc": {
+            "summary": "Block from local +Y."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.OneWayFace.Down",
+          "kind": "enum_member",
+          "name": "Down",
+          "access": "public",
+          "declaration": [
+            "Down = 2"
+          ],
+          "value": "2",
+          "doc": {
+            "summary": "Block from local -Y."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.OneWayFace.Right",
+          "kind": "enum_member",
+          "name": "Right",
+          "access": "public",
+          "declaration": [
+            "Right = 3"
+          ],
+          "value": "3",
+          "doc": {
+            "summary": "Block from local +X."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.OneWayFace.Left",
+          "kind": "enum_member",
+          "name": "Left",
+          "access": "public",
+          "declaration": [
+            "Left = 4"
+          ],
+          "value": "4",
+          "doc": {
+            "summary": "Block from local -X."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.OneWayFace.Forward",
+          "kind": "enum_member",
+          "name": "Forward",
+          "access": "public",
+          "declaration": [
+            "Forward = 5"
+          ],
+          "value": "5",
+          "doc": {
+            "summary": "Block from local -Z."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.OneWayFace.Back",
+          "kind": "enum_member",
+          "name": "Back",
+          "access": "public",
+          "declaration": [
+            "Back = 6"
+          ],
+          "value": "6",
+          "doc": {
+            "summary": "Block from local +Z."
+          }
+        }
+      ]
+    },
+    {
       "id": "T:Conjure.Components.Parent",
       "namespace": "Conjure.Components",
       "name": "Parent",
@@ -5288,6 +5450,279 @@
           "declaration": [
             "public uint SiblingIndex"
           ]
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.Components.ParticleEmitter",
+      "namespace": "Conjure.Components",
+      "name": "ParticleEmitter",
+      "kind": "struct",
+      "declaration": [
+        "public struct ParticleEmitter : ",
+        {
+          "ref": "T:Conjure.IComponent",
+          "text": "IComponent"
+        }
+      ],
+      "interfaces": [
+        "T:Conjure.IComponent"
+      ],
+      "doc": {
+        "summary": "Sprays particles around the object's local up axis. Once born, they move in world space.\nChanging the seed or scheduled bursts restarts the spray.\nFor an even trail, move the object in OnFixedUpdate or use physics. OnUpdate may span several fixed steps."
+      },
+      "members": [
+        {
+          "id": "F:Conjure.Components.ParticleEmitter.Texture",
+          "kind": "field",
+          "name": "Texture",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.AssetRef`1",
+              "text": "AssetRef"
+            },
+            "<",
+            {
+              "ref": "T:Conjure.TextureAsset",
+              "text": "TextureAsset"
+            },
+            "> Texture"
+          ],
+          "doc": {
+            "summary": "Draws this whole image on each particle. Leave it empty for a white square."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.ParticleEmitter.StartColour",
+          "kind": "field",
+          "name": "StartColour",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:System.Numerics.Vector4",
+              "text": "Vector4"
+            },
+            " StartColour"
+          ],
+          "doc": {
+            "summary": "Tints the image at birth. Lower the alpha to start transparent."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.ParticleEmitter.EndColour",
+          "kind": "field",
+          "name": "EndColour",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:System.Numerics.Vector4",
+              "text": "Vector4"
+            },
+            " EndColour"
+          ],
+          "doc": {
+            "summary": "The tint particles fade towards. Zero alpha fades them out."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.ParticleEmitter.Gravity",
+          "kind": "field",
+          "name": "Gravity",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " Gravity"
+          ],
+          "doc": {
+            "summary": "Accelerates living particles along world axes in metres per second squared."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.ParticleEmitter.Rate",
+          "kind": "field",
+          "name": "Rate",
+          "access": "public",
+          "declaration": [
+            "public float Rate"
+          ],
+          "doc": {
+            "summary": "Particles per second, in addition to bursts. Zero leaves only bursts and script calls."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.ParticleEmitter.BurstCount",
+          "kind": "field",
+          "name": "BurstCount",
+          "access": "public",
+          "declaration": [
+            "public uint BurstCount"
+          ],
+          "doc": {
+            "summary": "Particles to emit at the start and on each repeat. Zero turns scheduled bursts off."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.ParticleEmitter.BurstInterval",
+          "kind": "field",
+          "name": "BurstInterval",
+          "access": "public",
+          "declaration": [
+            "public float BurstInterval"
+          ],
+          "doc": {
+            "summary": "Seconds between bursts. Zero fires only at the start."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.ParticleEmitter.Lifetime",
+          "kind": "field",
+          "name": "Lifetime",
+          "access": "public",
+          "declaration": [
+            "public float Lifetime"
+          ],
+          "doc": {
+            "summary": "How many seconds a new particle lives, before variation."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.ParticleEmitter.LifetimeVariation",
+          "kind": "field",
+          "name": "LifetimeVariation",
+          "access": "public",
+          "declaration": [
+            "public float LifetimeVariation"
+          ],
+          "doc": {
+            "summary": "Randomises each lifetime. At 0.25 it can be up to 25% shorter or longer."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.ParticleEmitter.Speed",
+          "kind": "field",
+          "name": "Speed",
+          "access": "public",
+          "declaration": [
+            "public float Speed"
+          ],
+          "doc": {
+            "summary": "Initial speed in metres per second, before variation."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.ParticleEmitter.SpeedVariation",
+          "kind": "field",
+          "name": "SpeedVariation",
+          "access": "public",
+          "declaration": [
+            "public float SpeedVariation"
+          ],
+          "doc": {
+            "summary": "Randomises each speed. At 0.25 it can be up to 25% slower or faster."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.ParticleEmitter.SpreadRadians",
+          "kind": "field",
+          "name": "SpreadRadians",
+          "access": "public",
+          "declaration": [
+            "public float SpreadRadians"
+          ],
+          "doc": {
+            "summary": "Cone half-angle in radians, from zero to pi."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.ParticleEmitter.StartSize",
+          "kind": "field",
+          "name": "StartSize",
+          "access": "public",
+          "declaration": [
+            "public float StartSize"
+          ],
+          "doc": {
+            "summary": "Width and height in metres at birth."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.ParticleEmitter.EndSize",
+          "kind": "field",
+          "name": "EndSize",
+          "access": "public",
+          "declaration": [
+            "public float EndSize"
+          ],
+          "doc": {
+            "summary": "Width and height in metres at the end of life. Zero shrinks particles to a point."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.ParticleEmitter.Seed",
+          "kind": "field",
+          "name": "Seed",
+          "access": "public",
+          "declaration": [
+            "public uint Seed"
+          ],
+          "doc": {
+            "summary": "Repeat the same spray with the same seed. Changing it restarts this emitter."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.ParticleEmitter.MaxParticles",
+          "kind": "field",
+          "name": "MaxParticles",
+          "access": "public",
+          "declaration": [
+            "public uint MaxParticles"
+          ],
+          "doc": {
+            "summary": "Maximum live particles here. New ones drop when this or the shared limit of 16,384 fills."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.ParticleEmitter.Additive",
+          "kind": "field",
+          "name": "Additive",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " Additive"
+          ],
+          "doc": {
+            "summary": "Add light where particles overlap. Turn off for ordinary alpha blending."
+          }
+        },
+        {
+          "id": "P:Conjure.Components.ParticleEmitter.Default",
+          "kind": "property",
+          "name": "Default",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static ",
+            {
+              "ref": "T:Conjure.Components.ParticleEmitter",
+              "text": "ParticleEmitter"
+            },
+            " Default { get; }"
+          ],
+          "doc": {
+            "summary": "The engine's defaults, a small upward spray of fading white squares."
+          }
         }
       ]
     },
@@ -6605,13 +7040,21 @@
           ]
         },
         {
-          "id": "F:Conjure.Components.SphereColliderData.Pad0",
+          "id": "F:Conjure.Components.SphereColliderData.OneWay",
           "kind": "field",
-          "name": "Pad0",
+          "name": "OneWay",
           "access": "public",
           "declaration": [
-            "public byte Pad0"
-          ]
+            "public ",
+            {
+              "ref": "T:Conjure.Components.OneWayFace",
+              "text": "OneWayFace"
+            },
+            " OneWay"
+          ],
+          "doc": {
+            "summary": "The side that stops bodies. Triggers detect both ways regardless of this choice."
+          }
         },
         {
           "id": "F:Conjure.Components.SphereColliderData.Pad1",
@@ -6776,6 +7219,108 @@
           ],
           "doc": {
             "summary": "The engine's defaults: no texture, the whole texture, white, 1 x 1, World."
+          }
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.Components.SpriteAnimationData",
+      "namespace": "Conjure.Components",
+      "name": "SpriteAnimationData",
+      "kind": "struct",
+      "declaration": [
+        "public struct SpriteAnimationData : ",
+        {
+          "ref": "T:Conjure.IComponent",
+          "text": "IComponent"
+        }
+      ],
+      "interfaces": [
+        "T:Conjure.IComponent"
+      ],
+      "doc": {
+        "summary": "A pose or clip from the object's Sprite sheet. Frame and Clip are names on that sheet."
+      },
+      "members": [
+        {
+          "id": "F:Conjure.Components.SpriteAnimationData.Frame",
+          "kind": "field",
+          "name": "Frame",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.StringId",
+              "text": "StringId"
+            },
+            " Frame"
+          ],
+          "doc": {
+            "summary": "The still frame. Leave empty to show the first frame."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.SpriteAnimationData.Clip",
+          "kind": "field",
+          "name": "Clip",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.StringId",
+              "text": "StringId"
+            },
+            " Clip"
+          ],
+          "doc": {
+            "summary": "The clip to play instead of the still frame."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.SpriteAnimationData.Speed",
+          "kind": "field",
+          "name": "Speed",
+          "access": "public",
+          "declaration": [
+            "public float Speed"
+          ],
+          "doc": {
+            "summary": "Playback multiplier from 0 (paused) to 16."
+          }
+        },
+        {
+          "id": "F:Conjure.Components.SpriteAnimationData.Loop",
+          "kind": "field",
+          "name": "Loop",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " Loop"
+          ],
+          "doc": {
+            "summary": "Repeat instead of holding the last frame."
+          }
+        },
+        {
+          "id": "P:Conjure.Components.SpriteAnimationData.Default",
+          "kind": "property",
+          "name": "Default",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static ",
+            {
+              "ref": "T:Conjure.Components.SpriteAnimationData",
+              "text": "SpriteAnimationData"
+            },
+            " Default { get; }"
+          ],
+          "doc": {
+            "summary": "Show the first frame and play clips on repeat at their normal speed."
           }
         }
       ]
@@ -9736,6 +10281,23 @@
           "doc": {
             "summary": "The audio source facade of this entity."
           }
+        },
+        {
+          "id": "P:Conjure.Entity.SpriteAnimation",
+          "kind": "property",
+          "name": "SpriteAnimation",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.SpriteAnimation",
+              "text": "SpriteAnimation"
+            },
+            " SpriteAnimation { get; }"
+          ],
+          "doc": {
+            "summary": "Plays and stops clips from this object's sprite sheet."
+          }
         }
       ]
     },
@@ -10751,6 +11313,42 @@
           ],
           "doc": {
             "summary": "The axis value of gamepad 'index' (sticks in [-1, 1], triggers in [0, 1]); 0 for an index outside 0..3\nor a value that names no axis."
+          }
+        },
+        {
+          "id": "M:Conjure.Input.LeftStick(System.Int32,System.Single)",
+          "kind": "method",
+          "name": "LeftStick",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static ",
+            {
+              "ref": "T:System.Numerics.Vector2",
+              "text": "Vector2"
+            },
+            " LeftStick(\n    int index,\n    float deadZone = 0.15f)"
+          ],
+          "doc": {
+            "summary": "Reads the left stick on pad 0–3. Returns zero when disconnected or within the circular dead zone.\nOutside it, the length scales from zero to one without changing direction. A nonfinite dead zone\nor one outside [0, 1) throws ArgumentOutOfRangeException. GamepadAxis still returns raw values."
+          }
+        },
+        {
+          "id": "M:Conjure.Input.RightStick(System.Int32,System.Single)",
+          "kind": "method",
+          "name": "RightStick",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static ",
+            {
+              "ref": "T:System.Numerics.Vector2",
+              "text": "Vector2"
+            },
+            " RightStick(\n    int index,\n    float deadZone = 0.15f)"
+          ],
+          "doc": {
+            "summary": "Reads the right stick on pad 0–3. Returns zero when disconnected or within the circular dead zone.\nOutside it, the length scales from zero to one without changing direction. A nonfinite dead zone\nor one outside [0, 1) throws ArgumentOutOfRangeException. GamepadAxis still returns raw values."
           }
         },
         {
@@ -13578,6 +14176,175 @@
           "doc": {
             "summary": "The mesh set colour function of the render group."
           }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.UiPresent",
+          "kind": "enum_member",
+          "name": "UiPresent",
+          "access": "public",
+          "declaration": [
+            "UiPresent = 171"
+          ],
+          "value": "171",
+          "doc": {
+            "summary": "The present function of the ui group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.AssetUpdateScriptRefs",
+          "kind": "enum_member",
+          "name": "AssetUpdateScriptRefs",
+          "access": "public",
+          "declaration": [
+            "AssetUpdateScriptRefs = 172"
+          ],
+          "value": "172",
+          "doc": {
+            "summary": "The update script refs function of the asset group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.PhysicsDropThrough",
+          "kind": "enum_member",
+          "name": "PhysicsDropThrough",
+          "access": "public",
+          "declaration": [
+            "PhysicsDropThrough = 173"
+          ],
+          "value": "173",
+          "doc": {
+            "summary": "The drop through function of the physics group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.PhysicsIgnoreCollision",
+          "kind": "enum_member",
+          "name": "PhysicsIgnoreCollision",
+          "access": "public",
+          "declaration": [
+            "PhysicsIgnoreCollision = 174"
+          ],
+          "value": "174",
+          "doc": {
+            "summary": "The ignore collision function of the physics group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.PhysicsSleep",
+          "kind": "enum_member",
+          "name": "PhysicsSleep",
+          "access": "public",
+          "declaration": [
+            "PhysicsSleep = 175"
+          ],
+          "value": "175",
+          "doc": {
+            "summary": "The sleep function of the physics group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.PhysicsShapeCastAll",
+          "kind": "enum_member",
+          "name": "PhysicsShapeCastAll",
+          "access": "public",
+          "declaration": [
+            "PhysicsShapeCastAll = 176"
+          ],
+          "value": "176",
+          "doc": {
+            "summary": "The shape cast all function of the physics group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.AudioFadeTo",
+          "kind": "enum_member",
+          "name": "AudioFadeTo",
+          "access": "public",
+          "declaration": [
+            "AudioFadeTo = 177"
+          ],
+          "value": "177",
+          "doc": {
+            "summary": "The fade to function of the audio group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.AudioSetGroupPaused",
+          "kind": "enum_member",
+          "name": "AudioSetGroupPaused",
+          "access": "public",
+          "declaration": [
+            "AudioSetGroupPaused = 178"
+          ],
+          "value": "178",
+          "doc": {
+            "summary": "The set group paused function of the audio group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.SceneKeep",
+          "kind": "enum_member",
+          "name": "SceneKeep",
+          "access": "public",
+          "declaration": [
+            "SceneKeep = 179"
+          ],
+          "value": "179",
+          "doc": {
+            "summary": "The keep function of the scene group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.SpriteAnimationPlay",
+          "kind": "enum_member",
+          "name": "SpriteAnimationPlay",
+          "access": "public",
+          "declaration": [
+            "SpriteAnimationPlay = 180"
+          ],
+          "value": "180",
+          "doc": {
+            "summary": "The play function of the sprite_animation group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.SpriteAnimationStop",
+          "kind": "enum_member",
+          "name": "SpriteAnimationStop",
+          "access": "public",
+          "declaration": [
+            "SpriteAnimationStop = 181"
+          ],
+          "value": "181",
+          "doc": {
+            "summary": "The stop function of the sprite_animation group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.SpriteAnimationIsPlaying",
+          "kind": "enum_member",
+          "name": "SpriteAnimationIsPlaying",
+          "access": "public",
+          "declaration": [
+            "SpriteAnimationIsPlaying = 182"
+          ],
+          "value": "182",
+          "doc": {
+            "summary": "The is playing function of the sprite_animation group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.RenderParticlesEmit",
+          "kind": "enum_member",
+          "name": "RenderParticlesEmit",
+          "access": "public",
+          "declaration": [
+            "RenderParticlesEmit = 183"
+          ],
+          "value": "183",
+          "doc": {
+            "summary": "The particles emit function of the render group."
+          }
         }
       ]
     },
@@ -16148,6 +16915,60 @@
       ]
     },
     {
+      "id": "T:Conjure.Particles",
+      "namespace": "Conjure",
+      "name": "Particles",
+      "kind": "class",
+      "declaration": [
+        "public static class Particles"
+      ],
+      "doc": {
+        "summary": "Triggers bursts on objects with a Particle Emitter."
+      },
+      "members": [
+        {
+          "id": "M:Conjure.Particles.Emit(Conjure.Entity,System.Int32)",
+          "kind": "method",
+          "name": "Emit",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static void Emit(\n    ",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            " emitter,\n    int count)"
+          ],
+          "doc": {
+            "summary": "Ask for 1 to 4096 particles at this object's current position and rotation. Each call keeps its own pose\nuntil the next fixed step, unless the emitter teleports. A full pool drops excess particles.\nA time scale of zero, a disabled emitter, or an object switched off directly or through a parent\nignores the request.",
+            "exceptions": [
+              {
+                "cref": "T:System.ArgumentOutOfRangeException",
+                "text": "The count is outside 1 to 4096."
+              },
+              {
+                "cref": "T:Conjure.Interop.EntityNotAliveException",
+                "text": "The object no longer exists."
+              },
+              {
+                "cref": "T:Conjure.Interop.ConjureNativeException",
+                "text": "The object has no Particle Emitter."
+              },
+              {
+                "cref": "T:System.InvalidOperationException",
+                "text": "Called outside the main thread or an allowed phase."
+              },
+              {
+                "cref": "T:System.NotSupportedException",
+                "text": "Particle emission is unavailable."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
       "id": "T:Conjure.PhaseIndexSet",
       "namespace": "Conjure",
       "name": "PhaseIndexSet",
@@ -16172,6 +16993,52 @@
         "summary": "Scene queries, gravity and the layer table through the physics_* entries. NotSupportedException when the build or\nthe configuration has no physics. Queries return what they hit and never throw for \"nothing hit\"; a short span\ntruncates and the full count comes back. A query without a mask tests every layer; an explicit mask is used as\ngiven, so LayerMask.None hits nothing. Each query has an overload with a required QueryFlags (right after the hit or\nresult parameter) that can include trigger volumes or exclude static bodies; the overloads without it skip trigger\nvolumes and include static bodies (QueryFlags.None). A QueryFlags value outside the defined bits throws\nArgumentException. Pass a body in 'ignore' to skip the whole body. Passing a joined child skips only\nthat child's solid colliders and its own trigger volume. Other parts of the body still count."
       },
       "members": [
+        {
+          "id": "M:Conjure.Physics.IgnoreCollision(Conjure.Entity,Conjure.Entity,System.Boolean)",
+          "kind": "method",
+          "name": "IgnoreCollision",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static void IgnoreCollision(\n    ",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            " a,\n    ",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            " b,\n    bool ignore = true)"
+          ],
+          "doc": {
+            "summary": "Turns off contacts and triggers between two different live objects from the next physics step.\nPass false to restore normal layer and joint rules. Either order works. A body includes all its\ncolliders. A parent includes its children, even with separate bodies. Queries still see them.\nThe setting lasts until you restore collisions, either object is destroyed, or the engine shuts down."
+          }
+        },
+        {
+          "id": "M:Conjure.Physics.DropThrough(Conjure.Entity,Conjure.Entity)",
+          "kind": "method",
+          "name": "DropThrough",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static bool DropThrough(\n    ",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            " actor,\n    ",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            " platform)"
+          ],
+          "doc": {
+            "summary": "Lets a supported character or dynamic body pass through the platform's one-way colliders until\nclear. Pass a joined child to select only that child's colliders. Returns true for a drop\nalready granted and false for Entity.Null or no matching support. A destroyed entity throws\nEntityNotAliveException. Gravity or your movement takes the actor through. A lower shelf\nstill catches the actor, even when both shelves belong to one mesh."
+          }
+        },
         {
           "id": "M:Conjure.Physics.Raycast(System.Numerics.Vector3,System.Numerics.Vector3,System.Single,Conjure.RaycastHit@,System.Nullable{Conjure.LayerMask},Conjure.Entity)",
           "kind": "method",
@@ -16293,7 +17160,7 @@
             " ignore = default)"
           ],
           "doc": {
-            "summary": "Every hit along a ray, closest first, up to 'hits.Length'; returns the total number of hits. The\ntotal is exact up to 1024 for a count query (an empty span); a longer span is always filled completely.\nSkips trigger volumes.\nThrows ArgumentException if any component of 'origin' is non-finite."
+            "summary": "Writes the nearest hit per part, closest first, up to 'hits.Length'. A ray inside a mesh can hit\nthe back of a triangle. A ray through the mesh counts the entry only. Skips trigger volumes.\nReturns the hit count up to the larger of 1024 and 'hits.Length'. Pass an empty span to count only.\nThrows ArgumentException if any component of 'origin' is non-finite."
           }
         },
         {
@@ -16426,6 +17293,97 @@
           }
         },
         {
+          "id": "M:Conjure.Physics.SphereCastAll(System.Numerics.Vector3,System.Single,System.Numerics.Vector3,System.Single,System.Span{Conjure.RaycastHit},System.Nullable{Conjure.LayerMask},Conjure.Entity)",
+          "kind": "method",
+          "name": "SphereCastAll",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static int SphereCastAll(\n    ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " origin,\n    float radius,\n    ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " direction,\n    float maxDistance,\n    ",
+            {
+              "ref": "T:System.Span`1",
+              "text": "Span"
+            },
+            "<",
+            {
+              "ref": "T:Conjure.RaycastHit",
+              "text": "RaycastHit"
+            },
+            "> hits,\n    ",
+            {
+              "ref": "T:Conjure.LayerMask",
+              "text": "LayerMask"
+            },
+            "? mask = null,\n    ",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            " ignore = default)"
+          ],
+          "doc": {
+            "summary": "Like SphereCast, writing the nearest hits first and skipping triggers. Returns the number found up to\nthe larger of 1,024 and the span length. Each part contributes its nearest hit. At equal distance,\ndeeper overlaps come first. Only the hits that fit are written. An empty span counts hits."
+          }
+        },
+        {
+          "id": "M:Conjure.Physics.SphereCastAll(System.Numerics.Vector3,System.Single,System.Numerics.Vector3,System.Single,System.Span{Conjure.RaycastHit},Conjure.QueryFlags,System.Nullable{Conjure.LayerMask},Conjure.Entity)",
+          "kind": "method",
+          "name": "SphereCastAll",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static int SphereCastAll(\n    ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " origin,\n    float radius,\n    ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " direction,\n    float maxDistance,\n    ",
+            {
+              "ref": "T:System.Span`1",
+              "text": "Span"
+            },
+            "<",
+            {
+              "ref": "T:Conjure.RaycastHit",
+              "text": "RaycastHit"
+            },
+            "> hits,\n    ",
+            {
+              "ref": "T:Conjure.QueryFlags",
+              "text": "QueryFlags"
+            },
+            " flags,\n    ",
+            {
+              "ref": "T:Conjure.LayerMask",
+              "text": "LayerMask"
+            },
+            "? mask = null,\n    ",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            " ignore = default)"
+          ],
+          "doc": {
+            "summary": "SphereCastAll with 'flags' choosing whether trigger volumes and static bodies count."
+          }
+        },
+        {
           "id": "M:Conjure.Physics.BoxCast(System.Numerics.Vector3,System.Numerics.Vector3,System.Numerics.Quaternion,System.Numerics.Vector3,System.Single,Conjure.RaycastHit@,System.Nullable{Conjure.LayerMask},Conjure.Entity)",
           "kind": "method",
           "name": "BoxCast",
@@ -16527,6 +17485,117 @@
           }
         },
         {
+          "id": "M:Conjure.Physics.BoxCastAll(System.Numerics.Vector3,System.Numerics.Vector3,System.Numerics.Quaternion,System.Numerics.Vector3,System.Single,System.Span{Conjure.RaycastHit},System.Nullable{Conjure.LayerMask},Conjure.Entity)",
+          "kind": "method",
+          "name": "BoxCastAll",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static int BoxCastAll(\n    ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " origin,\n    ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " halfExtents,\n    ",
+            {
+              "ref": "T:System.Numerics.Quaternion",
+              "text": "Quaternion"
+            },
+            " rotation,\n    ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " direction,\n    float maxDistance,\n    ",
+            {
+              "ref": "T:System.Span`1",
+              "text": "Span"
+            },
+            "<",
+            {
+              "ref": "T:Conjure.RaycastHit",
+              "text": "RaycastHit"
+            },
+            "> hits,\n    ",
+            {
+              "ref": "T:Conjure.LayerMask",
+              "text": "LayerMask"
+            },
+            "? mask = null,\n    ",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            " ignore = default)"
+          ],
+          "doc": {
+            "summary": "Like BoxCast, writing the nearest hits first and skipping triggers. Returns the number found up to\nthe larger of 1,024 and the span length. Each part contributes its nearest hit. At equal distance,\ndeeper overlaps come first. Only the hits that fit are written. An empty span counts hits."
+          }
+        },
+        {
+          "id": "M:Conjure.Physics.BoxCastAll(System.Numerics.Vector3,System.Numerics.Vector3,System.Numerics.Quaternion,System.Numerics.Vector3,System.Single,System.Span{Conjure.RaycastHit},Conjure.QueryFlags,System.Nullable{Conjure.LayerMask},Conjure.Entity)",
+          "kind": "method",
+          "name": "BoxCastAll",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static int BoxCastAll(\n    ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " origin,\n    ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " halfExtents,\n    ",
+            {
+              "ref": "T:System.Numerics.Quaternion",
+              "text": "Quaternion"
+            },
+            " rotation,\n    ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " direction,\n    float maxDistance,\n    ",
+            {
+              "ref": "T:System.Span`1",
+              "text": "Span"
+            },
+            "<",
+            {
+              "ref": "T:Conjure.RaycastHit",
+              "text": "RaycastHit"
+            },
+            "> hits,\n    ",
+            {
+              "ref": "T:Conjure.QueryFlags",
+              "text": "QueryFlags"
+            },
+            " flags,\n    ",
+            {
+              "ref": "T:Conjure.LayerMask",
+              "text": "LayerMask"
+            },
+            "? mask = null,\n    ",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            " ignore = default)"
+          ],
+          "doc": {
+            "summary": "BoxCastAll with 'flags' choosing whether trigger volumes and static bodies count."
+          }
+        },
+        {
           "id": "M:Conjure.Physics.CapsuleCast(System.Numerics.Vector3,System.Single,System.Single,System.Numerics.Quaternion,System.Numerics.Vector3,System.Single,Conjure.RaycastHit@,System.Nullable{Conjure.LayerMask},Conjure.Entity)",
           "kind": "method",
           "name": "CapsuleCast",
@@ -16615,6 +17684,107 @@
           ],
           "doc": {
             "summary": "CapsuleCast with 'flags' choosing whether trigger volumes and static bodies count."
+          }
+        },
+        {
+          "id": "M:Conjure.Physics.CapsuleCastAll(System.Numerics.Vector3,System.Single,System.Single,System.Numerics.Quaternion,System.Numerics.Vector3,System.Single,System.Span{Conjure.RaycastHit},System.Nullable{Conjure.LayerMask},Conjure.Entity)",
+          "kind": "method",
+          "name": "CapsuleCastAll",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static int CapsuleCastAll(\n    ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " origin,\n    float radius,\n    float halfHeight,\n    ",
+            {
+              "ref": "T:System.Numerics.Quaternion",
+              "text": "Quaternion"
+            },
+            " rotation,\n    ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " direction,\n    float maxDistance,\n    ",
+            {
+              "ref": "T:System.Span`1",
+              "text": "Span"
+            },
+            "<",
+            {
+              "ref": "T:Conjure.RaycastHit",
+              "text": "RaycastHit"
+            },
+            "> hits,\n    ",
+            {
+              "ref": "T:Conjure.LayerMask",
+              "text": "LayerMask"
+            },
+            "? mask = null,\n    ",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            " ignore = default)"
+          ],
+          "doc": {
+            "summary": "Like CapsuleCast, writing the nearest hits first and skipping triggers. Returns the number found up to\nthe larger of 1,024 and the span length. Each part contributes its nearest hit. At equal distance,\ndeeper overlaps come first. Only the hits that fit are written. An empty span counts hits."
+          }
+        },
+        {
+          "id": "M:Conjure.Physics.CapsuleCastAll(System.Numerics.Vector3,System.Single,System.Single,System.Numerics.Quaternion,System.Numerics.Vector3,System.Single,System.Span{Conjure.RaycastHit},Conjure.QueryFlags,System.Nullable{Conjure.LayerMask},Conjure.Entity)",
+          "kind": "method",
+          "name": "CapsuleCastAll",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static int CapsuleCastAll(\n    ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " origin,\n    float radius,\n    float halfHeight,\n    ",
+            {
+              "ref": "T:System.Numerics.Quaternion",
+              "text": "Quaternion"
+            },
+            " rotation,\n    ",
+            {
+              "ref": "T:System.Numerics.Vector3",
+              "text": "Vector3"
+            },
+            " direction,\n    float maxDistance,\n    ",
+            {
+              "ref": "T:System.Span`1",
+              "text": "Span"
+            },
+            "<",
+            {
+              "ref": "T:Conjure.RaycastHit",
+              "text": "RaycastHit"
+            },
+            "> hits,\n    ",
+            {
+              "ref": "T:Conjure.QueryFlags",
+              "text": "QueryFlags"
+            },
+            " flags,\n    ",
+            {
+              "ref": "T:Conjure.LayerMask",
+              "text": "LayerMask"
+            },
+            "? mask = null,\n    ",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            " ignore = default)"
+          ],
+          "doc": {
+            "summary": "CapsuleCastAll with 'flags' choosing whether trigger volumes and static bodies count."
           }
         },
         {
@@ -17361,7 +18531,7 @@
       ],
       "base": "T:System.Attribute",
       "doc": {
-        "summary": "A range for a numeric field. The range is saved with the script's fields, but the Inspector does not use it yet:\nit shows no slider and does not limit the value."
+        "summary": "Limits Inspector edits to an int, long, float or double, including each entry in a list.\nUse two finite bounds with the smaller first. Script assignments and Reset can go outside them."
       },
       "members": [
         {
@@ -18211,6 +19381,18 @@
           }
         },
         {
+          "id": "M:Conjure.Rigidbody.Sleep",
+          "kind": "method",
+          "name": "Sleep",
+          "access": "public",
+          "declaration": [
+            "public void Sleep()"
+          ],
+          "doc": {
+            "summary": "Requests sleep at the next physics step. A later WakeUp, a change of gravity, or movement of a\nsupport can wake the body again. Static bodies are already asleep."
+          }
+        },
+        {
           "id": "M:Conjure.Rigidbody.WakeUp",
           "kind": "method",
           "name": "WakeUp",
@@ -18657,6 +19839,24 @@
       },
       "members": [
         {
+          "id": "M:Conjure.Scene.Keep(Conjure.Entity,System.Boolean)",
+          "kind": "method",
+          "name": "Keep",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static void Keep(\n    ",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            " root,\n    bool keep = true)"
+          ],
+          "doc": {
+            "summary": "Keeps a root and its children alive when their scene unloads or another level replaces it.\nReloading a level can create a second copy of a kept object. Pass false to clear the mark.\nIf the original scene has gone, the next replacement removes the object. Parenting the root\nalso clears the mark. Mark a live root before a scene change. You can clear the mark on\nany live object, including during OnDestroy, when the change applies to the next unload.\nWhile an object survives, call Release for assets your scripts loaded and no longer use."
+          }
+        },
+        {
           "id": "M:Conjure.Scene.Load(System.String,System.Boolean)",
           "kind": "method",
           "name": "Load",
@@ -18777,7 +19977,7 @@
             "public static string ActivePath { get; }"
           ],
           "doc": {
-            "summary": "The path of the active scene, Unity's meaning: the first loaded scene. That is the scene of the last\nnon-additive load (it unloads everything before it), or the oldest one when every load was additive.\nAdditive loads never change it; when it is unloaded the oldest remaining scene takes over. \"\" when no\nscene is loaded; the uuid text for a scene no asset database names."
+            "summary": "The path of the active scene, Unity's meaning: the first loaded scene. That is the scene of the last\nnon-additive load (it retires earlier scene records), or the oldest one when every load was additive.\nAdditive loads never change it; when it is unloaded the oldest remaining scene takes over. \"\" when no\nscene is loaded; the uuid text for a scene no asset database names."
           }
         },
         {
@@ -19322,7 +20522,7 @@
             " collision)"
           ],
           "doc": {
-            "summary": "Runs when a contact OnCollisionEnter reported ends, with the other entity; the point and normal are zero. It\nalso runs when the pair's bodies fall asleep (and OnCollisionEnter again when one wakes), when the other entity\nis destroyed (check Other.IsAlive before using it), and at the end of a contact whose collider was made a\ntrigger while it touched. Under a short contact budget it can come late, and a pair that touches again before\nits late exit was reported counts as one contact, with no second OnCollisionEnter.\nWhen a child's solid collider joins a parent's body, only scripts on the entity with the Rigidbody receive\nthis for that side of the contact. Move the handler there to keep receiving it."
+            "summary": "Runs when a solid contact ends, with a zero point and normal. If you turn on Is Trigger while the bodies\nstill touch, OnCollisionExit runs before OnTriggerEnter. Falling asleep also ends the contact, and waking\nstarts it again. If the other entity was destroyed, check Other.IsAlive before using it.\nWith many contacts the exit can arrive late. A pair that touches again before its exit arrives counts\nas one contact, with no second OnCollisionEnter.\nWhen a child's solid collider joins a parent's body, only scripts on the entity with the Rigidbody receive\nthis for that side of the contact. Move the handler there to keep receiving it."
           }
         },
         {
@@ -19339,7 +20539,7 @@
             " collision)"
           ],
           "doc": {
-            "summary": "Runs every fixed step a solid contact persists after OnCollisionEnter, with the contact's current point and\nnormal and an impulse of 0. A pair whose bodies fall asleep reports OnCollisionExit instead (and\nOnCollisionEnter when one wakes); triggers have no stay. The engine converts these contacts only while some\nloaded script overrides this method.\nWhen a child's solid collider joins a parent's body, only scripts on the entity with the Rigidbody receive\nthis for that side of the contact. Move the handler there to keep receiving it."
+            "summary": "Runs every fixed step a solid contact persists after OnCollisionEnter, with the contact's current point and\nnormal and an impulse of 0. A pair whose bodies fall asleep reports OnCollisionExit instead (and\nOnCollisionEnter when one wakes). The engine converts these contacts only while some\nloaded script overrides this method.\nWhen a child's solid collider joins a parent's body, only scripts on the entity with the Rigidbody receive\nthis for that side of the contact. Move the handler there to keep receiving it."
           }
         },
         {
@@ -19356,7 +20556,24 @@
             " other)"
           ],
           "doc": {
-            "summary": "Runs when this entity's body and another start to overlap and one of the two is a trigger, with the other\nentity. A contact that touched already when its collider was made a trigger calls no OnTriggerEnter; it ends\nwith OnCollisionExit. Under a short contact budget it can come a step or more late."
+            "summary": "Runs when two bodies start to overlap and at least one is a trigger. If a solid contact becomes a\ntrigger overlap, OnCollisionExit runs first. With many contacts the enter can arrive a step or more late."
+          }
+        },
+        {
+          "id": "M:Conjure.ScriptBehaviour.OnTriggerStay(Conjure.Entity)",
+          "kind": "method",
+          "name": "OnTriggerStay",
+          "access": "protected",
+          "declaration": [
+            "protected virtual void OnTriggerStay(\n    ",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            " other)"
+          ],
+          "doc": {
+            "summary": "Runs once per fixed step while an overlap continues after OnTriggerEnter, including a sleeping body\ninside a static trigger. Skips the entry step and stops when the overlap ends or becomes solid, even\nif OnTriggerExit arrives late. Trigger stays have their own limit per step, so some can be skipped."
           }
         },
         {
@@ -19534,6 +20751,90 @@
           "value": "1",
           "doc": {
             "summary": "Scene entities under the parent given to Spawn (roots for Entity.Null), as Entity.CreateMany makes: each\nstarts with an identity LocalTransform, which a LocalTransform among the components replaces."
+          }
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.SpriteAnimation",
+      "namespace": "Conjure",
+      "name": "SpriteAnimation",
+      "kind": "struct",
+      "declaration": [
+        "public readonly struct SpriteAnimation"
+      ],
+      "doc": {
+        "summary": "Plays the named clips on an entity's sprite sheet. Each object has its own playback position.\nCalls on an object created inside a component query take effect in order when the query closes.\nTo start an effect again, use <c>Play(clip, restart: true)</c>. Removing and adding the component\nin the same query can keep its playback position."
+      },
+      "members": [
+        {
+          "id": "F:Conjure.SpriteAnimation.Entity",
+          "kind": "field",
+          "name": "Entity",
+          "access": "public",
+          "declaration": [
+            "public readonly ",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            " Entity"
+          ],
+          "doc": {
+            "summary": "The object with the Sprite and Sprite Animation components."
+          }
+        },
+        {
+          "id": "M:Conjure.SpriteAnimation.#ctor(Conjure.Entity)",
+          "kind": "constructor",
+          "name": "SpriteAnimation",
+          "access": "public",
+          "declaration": [
+            "public SpriteAnimation(\n    ",
+            {
+              "ref": "T:Conjure.Entity",
+              "text": "Entity"
+            },
+            " entity)"
+          ],
+          "doc": {
+            "summary": "Controls the animation on the given object."
+          }
+        },
+        {
+          "id": "M:Conjure.SpriteAnimation.Play(System.String,System.Boolean)",
+          "kind": "method",
+          "name": "Play",
+          "access": "public",
+          "declaration": [
+            "public void Play(\n    string name,\n    bool restart = false)"
+          ],
+          "doc": {
+            "summary": "Plays the named clip. An active clip continues unless restart is true. An empty name or a clip\nmissing from a loaded sheet throws ArgumentException without switching clips. If the texture is\nstill loading, the name is checked when it arrives."
+          }
+        },
+        {
+          "id": "M:Conjure.SpriteAnimation.Stop",
+          "kind": "method",
+          "name": "Stop",
+          "access": "public",
+          "declaration": [
+            "public void Stop()"
+          ],
+          "doc": {
+            "summary": "Returns to the still frame. A call during OnUpdate takes effect in the same frame, after scripts run.\nA later Play starts the clip from the beginning."
+          }
+        },
+        {
+          "id": "P:Conjure.SpriteAnimation.IsPlaying",
+          "kind": "property",
+          "name": "IsPlaying",
+          "access": "public",
+          "declaration": [
+            "public bool IsPlaying { get; }"
+          ],
+          "doc": {
+            "summary": "True while a clip is playing, paused, or waiting for its first update or picture.\nReturns false after a missing clip or picture is detected, or for a missing object or animation."
           }
         }
       ]
@@ -19762,7 +21063,7 @@
       ],
       "base": "T:System.Attribute",
       "doc": {
-        "summary": "A tooltip for a field. The text is saved with the script's fields, but the Inspector does not show it yet."
+        "summary": "Shows this text when you point at the field's label in the Inspector."
       },
       "members": [
         {
@@ -20265,6 +21566,73 @@
           ],
           "doc": {
             "summary": "Shows 'screen' as the game's screen: at the start of the next SYNC it replaces the screen shown before, at\nonce, and that screen is hidden and kept. Showing the shown screen again changes nothing. Throws\nUiInstanceNotAliveException when the instance is gone."
+          }
+        },
+        {
+          "id": "M:Conjure.UI.PushModal``1(``0@)",
+          "kind": "method",
+          "name": "PushModal",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static void PushModal<T>(\n    in T menu)\n    where T : struct, ",
+            {
+              "ref": "T:Conjure.IUiContract`1",
+              "text": "IUiContract"
+            },
+            "<T>"
+          ],
+          "doc": {
+            "summary": "Opens a menu over the current screen at the next sync. The game decides whether to pause."
+          }
+        },
+        {
+          "id": "M:Conjure.UI.PopModal",
+          "kind": "method",
+          "name": "PopModal",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static bool PopModal()"
+          ],
+          "doc": {
+            "summary": "Closes the top menu. Returns false when there is no menu to close."
+          }
+        },
+        {
+          "id": "M:Conjure.UI.PopModal``1(``0@)",
+          "kind": "method",
+          "name": "PopModal",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static bool PopModal<T>(\n    in T expected)\n    where T : struct, ",
+            {
+              "ref": "T:Conjure.IUiContract`1",
+              "text": "IUiContract"
+            },
+            "<T>"
+          ],
+          "doc": {
+            "summary": "Closes the expected menu only if it is still on top, including earlier requests this frame."
+          }
+        },
+        {
+          "id": "M:Conjure.UI.Hide``1(``0@)",
+          "kind": "method",
+          "name": "Hide",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static void Hide<T>(\n    in T document)\n    where T : struct, ",
+            {
+              "ref": "T:Conjure.IUiContract`1",
+              "text": "IUiContract"
+            },
+            "<T>"
+          ],
+          "doc": {
+            "summary": "Hides a screen or a menu. Hiding a menu also closes the menus it opened. Their values are kept."
           }
         },
         {

@@ -1998,7 +1998,7 @@ public sealed class SpriteAnimationProbe : ScriptBehaviour
     private void CreateSprites()
     {
         Sprite sprite = Sprite.Default;
-        sprite.Texture = AssetRef<TextureAsset>.Find("assets://hero.png");
+        sprite.Texture = AssetRef<Conjure.TextureAsset>.Find("assets://hero.png");
         sprite.Texture.LoadBlocking();
         Entity.AddComponent(sprite);
         Entity.AddComponent(SpriteAnimationData.Default);

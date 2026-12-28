@@ -33,6 +33,7 @@ struct mesh_collider
 <tbody>
 <tr><td>public</td><td><code class="signature">isTrigger</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">mesh</code></td><td><code class="signature"><a href="../../assets/asset-ref/asset-ref.html">assets::<wbr>asset_<wbr>ref</a>&lt;<wbr><a href="../collision-mesh-asset/collision-mesh-asset.html">collision_<wbr>mesh_<wbr>asset</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">oneWay</code></td><td><code class="signature"><a href="../components.html#symbol-one-way-face">one_way_face</a></code></td><td><code class="signature">one_<wbr>way_<wbr>face::<wbr>OFF</code></td><td></td></tr>
 </tbody>
 </table>
 

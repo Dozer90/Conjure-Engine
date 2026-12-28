@@ -45,6 +45,16 @@ struct state;
 
 <p>Registers a macro-built struct description in <code>registry()</code>; logs an ERROR and returns <code>nullptr</code> when the registry rejects it.</p>
 
+<div class="function-declaration" id="function-reflect-detail-register-described-type-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">const</span> <a href="type-info/reflect-type-info.html">type_info</a> *register_described_type( <a href="type-info/reflect-type-info.html">type_info</a> info, std::string_view component ) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The same registration, naming the component in the error even if it uses another name for reflection.</p>
+
+#### `reflect::detail::registered_struct` {#function-reflect-detail-registered-struct}
+
+<div class="function-declaration" id="function-reflect-detail-registered-struct-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> T&gt; [[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="type-info/reflect-type-info.html">type_info</a> *registered_struct(std::string_view component) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Shared cache for a struct described on its own or as part of a component registration.</p>
+
 #### `reflect::enum_info_of` {#function-reflect-enum-info-of}
 
 <div class="function-declaration" id="function-reflect-enum-info-of-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> T&gt; [[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="field-info/reflect-enum-info.html">enum_info</a> *enum_info_of() <span class="k">noexcept</span>;</code></pre></div>

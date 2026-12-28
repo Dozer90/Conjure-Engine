@@ -35,8 +35,9 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`Modules.Registry`](Modules.Registry.md) |  |
 | [`NativeComponentAttribute`](NativeComponentAttribute.md) | Marks a blittable struct as the C# form of an engine component, named by its registered name (for example "<code>conjure.scene.local_transform</code>"). |
 | [`NativeStructAttribute`](NativeStructAttribute.md) | Marks a blittable struct as the C# form of an engine struct nested inside a component, named by its registered name (for example "<code>conjure.renderer.camera_data</code>"). |
+| [`Particles`](Particles.md) | Triggers bursts on objects with a Particle Emitter. |
 | [`Physics`](Physics.md) | Scene queries, gravity and the layer table through the <code>physics_*</code> entries. |
-| [`RangeAttribute`](RangeAttribute.md) | A range for a numeric field. |
+| [`RangeAttribute`](RangeAttribute.md) | Limits Inspector edits to an int, long, float or double, including each entry in a list. |
 | [`Rendering`](Rendering.md) | The renderer's run-time settings: one value for every view, which a game's options menu sets above the project's and the scene's. |
 | [`RenderSettings`](RenderSettings.md) | The rendering settings the renderer applies, resolved now through <code>render_resolve_settings</code>: the project defaults, then per group the scene's winning <code><a href="../Conjure.Components/RenderSettingsData.html">RenderSettingsData</a></code> (the highest Priority among the enabled ones that override the group, a tie going to the lowest scene guid), then for Resolve(camera) the camera's <code><a href="../Conjure.Components/PostProcessData.html">PostProcessData</a></code> groups and its <code><a href="../Conjure.Components/CameraSettings.html#field-postprocess">CameraSettings.PostProcess</a></code> switch. |
 | [`Rng`](Rng.md) | One random stream for the game. |
@@ -46,7 +47,7 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`ScriptBehaviour`](ScriptBehaviour.md) | Base class of every script. |
 | [`SerializeFieldAttribute`](SerializeFieldAttribute.md) | Serialises a private field of a <code><a href="ScriptBehaviour.html">ScriptBehaviour</a></code> (public fields are serialised by default). |
 | [`Time`](Time.md) | Frame timing, read from the shared frame block. |
-| [`TooltipAttribute`](TooltipAttribute.md) | A tooltip for a field. |
+| [`TooltipAttribute`](TooltipAttribute.md) | Shows this text when you point at the field's label in the Inspector. |
 | [`UI`](UI.md) | The game's user interface. |
 | [`UiContractMismatchException`](UiContractMismatchException.md) | A generated UI facade does not match the screen it was used on (<code><a href="../Conjure.Interop/BindingStatus.html#member-contractmismatch">BindingStatus.ContractMismatch</a></code>): the screen's members changed since the facade was generated. |
 | [`UiInstanceNotAliveException`](UiInstanceNotAliveException.md) | The UI instance a call names no longer exists (<code><a href="../Conjure.Interop/BindingStatus.html#member-instancenotalive">BindingStatus.InstanceNotAlive</a></code>). |
@@ -84,6 +85,7 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`ResolvedRenderSettings`](ResolvedRenderSettings.md) | The rendering settings of the project, scene and camera layers, with the layer each group came from and whether the scene layer's choice of that group was a tie. |
 | [`Rigidbody`](Rigidbody.md) | The rigid body facade of an entity: velocities, forces and kinematic moves through the <code>physics_*</code> entries, which need a <code><a href="../Conjure.Components/RigidBodyData.html">RigidBodyData</a></code> on the entity (<code><a href="../Conjure.Interop/ConjureNativeException.html">ConjureNativeException</a></code>(ComponentMissing) otherwise; Data goes through <code><a href="Entity.html#function-getcomponent">Entity.GetComponent</a></code> / SetComponent and throws <code><a href="https://learn.microsoft.com/dotnet/api/system.invalidoperationexception">InvalidOperationException</a></code> instead) and a physics world (<code><a href="https://learn.microsoft.com/dotnet/api/system.notsupportedexception">NotSupportedException</a></code> when physics is off). |
 | [`SceneAsset`](SceneAsset.md) |  |
+| [`SpriteAnimation`](SpriteAnimation.md) | Plays the named clips on an entity's sprite sheet. |
 | [`TextureAsset`](TextureAsset.md) |  |
 | [`Timer`](Timer.md) | A call scheduled by a script with After or Every. |
 | [`Transform`](Transform.md) | The transform facade of an entity: the local pose through <code>transform_get_local</code> / <code>set_local</code>, the world pose through <code>transform_get_world</code> / <code>set_world</code> (composed up the parent chain by native) and the hierarchy edits of <code>transform_set_parent_ex</code>. |

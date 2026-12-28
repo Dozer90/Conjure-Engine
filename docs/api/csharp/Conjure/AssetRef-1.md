@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IAssetRef`](IAssetRef.md), [`IEquatable<T>`](https://learn.microsoft.com/dotnet/api/system.iequatable-1) |
 
-<p>A reference to an asset of type T by id: the ASSET field kind of scripts. It holds the id and a link to the loaded asset, which the engine fills in when a component carrying the reference lands. T is an <code><a href="IAssetType.html">IAssetType</a></code> tag; any other T leaves the reference untyped. Residency goes through the <code>asset_*</code> entries: Load holds the asset for the scripts until <code><a href="AssetRef-1.html#function-release">Release</a></code> or the next scene unload.</p>
+<p>A reference to an asset of type T by id: the ASSET field kind of scripts. It holds the id and a link to the loaded asset, which the engine fills in when a component carrying the reference lands. T is an <code><a href="IAssetType.html">IAssetType</a></code> tag; any other T leaves the reference untyped. Residency goes through the <code>asset_*</code> entries: Load holds the asset for the scripts until <code><a href="AssetRef-1.html#function-release">Release</a></code> or an unload that leaves no objects alive. If you keep an object across levels with <code><a href="Scene.html#function-keep">Scene.Keep</a></code>, release the assets your scripts no longer need when leaving each level.</p>
 
 ## Syntax
 

@@ -95,6 +95,42 @@ public readonly partial struct GameplayHud : global::Conjure.IUiContract<Gamepla
     }
 
     /// <summary>
+    /// Raised once when Speed publishes a new value.
+    /// </summary>
+    public global::Conjure.UiEvent<SpeedChangedArgs> SpeedChanged => new(_instance, ContractHash, 6);
+
+    /// <summary>
+    /// What changed in Speed at publication.
+    /// </summary>
+    public readonly struct SpeedChangedArgs : global::Conjure.IUiEventArgs<SpeedChangedArgs>
+    {
+        /// <summary>The instance, player, and cause of this change.</summary>
+        public readonly global::Conjure.UiEventInfo Info;
+
+        /// <summary>The value before publication.</summary>
+        public readonly float Previous;
+
+        /// <summary>The value that won this publication.</summary>
+        public readonly float Current;
+
+        /// <summary>How this change came about.</summary>
+        public global::Conjure.UiChangeMethod Method => Info.Method;
+
+        private SpeedChangedArgs(global::Conjure.UiEventInfo info, float previous, float current)
+        {
+            Info = info;
+            Previous = previous;
+            Current = current;
+        }
+
+        static SpeedChangedArgs global::Conjure.IUiEventArgs<SpeedChangedArgs>.Read(
+            global::Conjure.UiEventInfo info,
+            global::System.ReadOnlySpan<byte> payload
+        ) => new(info, global::System.BitConverter.ToSingle(payload),
+            global::System.BitConverter.ToSingle(payload[sizeof(float)..]));
+    }
+
+    /// <summary>
     /// Raised when the UI emits PauseClicked.
     /// </summary>
     public global::Conjure.UiEvent<PauseClickedArgs> PauseClicked => new(_instance, ContractHash, 7);

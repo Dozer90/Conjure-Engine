@@ -77,6 +77,13 @@ class CONJURE_API glyph_pool
 
 <p>Forgets the glyphs that wait for prewarming and which lists were read, for instance because the scale they were queued at is gone. Glyphs already on a job are still packed.</p>
 
+#### `keep_page` {#function-keep-page}
+
+<div class="function-declaration" id="function-keep-page-1"><pre><code><span class="k">void</span> keep_page(
+    <a href="../../core/types.html#symbol-u16">u16</a> page) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Counts a page as drawn this frame, so that no glyph of the frame takes it: what a caller draws again without a lookup stays. A page not open yet changes nothing.</p>
+
 #### `lookup` {#function-lookup}
 
 <div class="function-declaration" id="function-lookup-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="glyph-lookup.html">glyph_lookup</a> lookup(

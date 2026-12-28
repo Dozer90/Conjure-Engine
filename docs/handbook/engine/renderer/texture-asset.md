@@ -17,7 +17,9 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`texture_import_settings`](texture-asset/texture-import-settings.md) | Importer settings, mirrored by the JSON object { &quot;<code>colourSpace</code>&quot;: &quot;srgb&quot; \| &quot;linear&quot;, &quot;filter&quot;: &quot;linear&quot; \| &quot;point&quot;, &quot;wrap&quot;: &quot;repeat&quot; \| &quot;clamp&quot; \| &quot;mirror&quot;, &quot;<code>generateMips</code>&quot;: <code>true</code> }. |
+| [`texture_asset::cut`](texture-asset/texture-asset-cut.md) |  |
+| [`texture_asset::sheet_name`](texture-asset/texture-asset-sheet-name.md) |  |
+| [`texture_import_settings`](texture-asset/texture-import-settings.md) | Importer settings, mirrored by the JSON object { &quot;<code>colourSpace</code>&quot;: &quot;srgb&quot; \| &quot;linear&quot;, &quot;filter&quot;: &quot;linear&quot; \| &quot;point&quot;, &quot;wrap&quot;: &quot;repeat&quot; \| &quot;clamp&quot; \| &quot;mirror&quot;, &quot;<code>generateMips</code>&quot;: <code>true</code>, &quot;<code>pixelsPerUnit</code>&quot;: 100, &quot;<code>spriteSheet</code>&quot;: <code>null</code> }. |
 | [`texture_mip`](texture-asset/texture-mip.md) | One mip level, tightly packed rows of <code>bytes_per_pixel(format)</code> pixels. |
 
 ## Classes

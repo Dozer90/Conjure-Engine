@@ -36,7 +36,8 @@ class CONJURE_API import_context
     std::string platform,
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;primaryId,
     <a href="sub-asset-table.html">sub_asset_table</a> &amp;subAssets,
-    <a href="../asset-importer.html#symbol-asset-path-resolver">asset_path_resolver</a> resolver);</code></td><td></td></tr>
+    <a href="../asset-importer.html#symbol-asset-path-resolver">asset_path_resolver</a> resolver,
+    <a href="../asset-importer.html#symbol-asset-source-reader">asset_source_reader</a> sources = {});</code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -65,6 +66,7 @@ class CONJURE_API import_context
 <tr><td>private</td><td><code class="signature">mSettings</code></td><td><code class="signature"><a href="../../core/json/value/json-value.html">core::json::value</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSideFiles</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSourceBytes</code></td><td><code class="signature">std::<wbr>span&lt;<wbr><span class="k">const</span> std::<wbr>byte&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSources</code></td><td><code class="signature"><a href="../asset-importer.html#symbol-asset-source-reader">asset_source_reader</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSubAssets</code></td><td><code class="signature"><a href="sub-asset-table.html">sub_asset_table</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWarnings</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
@@ -110,9 +112,9 @@ class CONJURE_API import_context
 #### `read_side_file` {#function-read-side-file}
 
 <div class="function-declaration" id="function-read-side-file-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;std::vector&lt;std::byte&gt;&gt; read_side_file(
-    std::string_view relativePath);</code></pre></div>
+    std::string_view path);</code></pre></div>
 
-<p>Reads a file next to the source (relative to the source&#x27;s directory) and records it as a side file (even when the read fails, so a missing side file is watched): hashed into the source hash and watched for changes. <code>NOT_FOUND</code> when there is no such file, <code>IO_ERROR</code> when it is there and cannot be read.</p>
+<p>Reads a file next to the source (relative to the source&#x27;s directory) and records it as a side file (even when the read fails, so a missing side file is watched): hashed into the source hash and watched for changes. An asset path (&quot;engine://ui/a.ui.json&quot;) is read from its mount and recorded under it; <code>INVALID_ARGUMENT</code> for one that leaves it. <code>NOT_FOUND</code> when there is no such file, <code>IO_ERROR</code> when it is there and cannot be read.</p>
 
 #### `settings` {#function-settings}
 

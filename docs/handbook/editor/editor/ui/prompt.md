@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/ui/prompt.h` |
-| C++ guides | N/A |
+| C++ guides | [The editor](../guides/index.md), [The widget kit](../guides/widget-kit.md), [The workspace UI](../guides/workspace-ui.md) |
 
 <p>Declarations for <code>prompt.h</code>.</p>
 

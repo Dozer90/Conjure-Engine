@@ -60,11 +60,12 @@ enum class collision_kind : uint8_t {
     TRIGGER_ENTER,
     TRIGGER_EXIT,
     COLLISION_STAY,
+    TRIGGER_STAY,
     COUNT
 };
 ```
 
-<code>conjure_collision_record::kind</code>. <code>COLLISION_STAY</code> (a solid contact that persists through a fixed step) is appended, so the older kinds keep their values; there is no trigger stay.
+<code>conjure_collision_record::kind</code>. <code>COLLISION_STAY</code> (a solid contact that persists through a fixed step) is appended, so the older kinds keep their values. <code>TRIGGER_STAY</code> follows for continuing overlaps.
 
 ### `conjure_asset_load_priority` {#symbol-conjure-asset-load-priority}
 
@@ -189,11 +190,12 @@ enum class script_callback : uint8_t {
     ENABLE,
     DISABLE,
     TIMER,     // Guard only. After and Every have no virtual method to register.
+    TRIGGER_STAY,
     COUNT
 };
 ```
 
-Bit index of <code>conjure_script_class_desc::callback_mask</code> and index of the fault counters. Later callbacks are appended, so the older ones keep their bits: <code>RELOAD</code> (OnReload, which runs instead of OnCreate on an instance a hot reload recreated), then <code>COLLISION_STAY</code> (OnCollisionStay, every fixed step a solid contact persists), <code>ENABLE</code> and <code>DISABLE</code> (OnEnable and OnDisable, when the entity becomes active or inactive). <code>COUNT</code> stays within the 16 bits of the callback mask.
+Bit index of <code>conjure_script_class_desc::callback_mask</code> and index of the fault counters. Later callbacks are appended, so the older ones keep their bits: <code>RELOAD</code> (OnReload, which runs instead of OnCreate on an instance a hot reload recreated), then <code>COLLISION_STAY</code> (OnCollisionStay, every fixed step a solid contact persists), <code>ENABLE</code> and <code>DISABLE</code> (OnEnable and OnDisable, when the entity becomes active or inactive). <code>TIMER</code> and <code>TRIGGER_STAY</code> use the last two bits of the 16-bit callback mask.
 
 ### `script_field_kind` {#symbol-script-field-kind}
 

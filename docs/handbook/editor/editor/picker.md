@@ -19,7 +19,7 @@ kind: header
 |---|---|
 | [`pick_box`](picker/pick-box.md) | What <code>pick_bounds</code> is the world box around: the entity&#x27;s own bounds in its own space, and the matrix that places them, so they turn with it. The fixed box of a camera or a light is not turned: it is in the world as it is. |
 | [`pick_candidate`](picker/pick-candidate.md) |  |
-| [`pick_components`](picker/pick-components.md) | The components that make an entity pickable (a mesh renderer, a sprite, a camera, a light), by id in a scene&#x27;s registry; an invalid id for one whose module is not loaded. |
+| [`pick_components`](picker/pick-components.md) | Ids of the mesh, sprite, camera, light, and particle emitter that make an entity pickable. Each id is invalid if its module is unavailable. |
 | [`pick_context`](picker/pick-context.md) | What the narrow phase needs: the scene (components and transforms) and, for mode <code>PHYSICS</code>, the physics world. Jobs parallelise the broad phase above 4096 candidates when given. |
 | [`pick_result`](picker/pick-result.md) |  |
 
