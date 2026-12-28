@@ -444,7 +444,7 @@ namespace conjure::editor::support {
             "Writes the open scene to its path. Editing state only: while playing, the scene holds the play "
             "session's state, which play.stop discards. A scene whose path is in the engine's or a module's "
             "read-only content is READ_ONLY_MOUNT. The first saved scene in the project's assets becomes the "
-            "startup scene if none is set. A project.json failure warns and leaves the scene saved.",
+            "startup scene if none is set. A project file that can't be written warns and leaves the scene saved.",
             R"({"type":"object"})",
             R"({"type":"object","properties":{"path":{"type":"string"}}})",
             command_flags::MUTATES | command_flags::NO_UNDO | command_flags::REQUIRES_SCENE |

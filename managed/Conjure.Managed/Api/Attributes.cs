@@ -43,8 +43,7 @@ public sealed class TooltipAttribute : Attribute
 }
 
 /// <summary>
-/// Marks a field to hide from the Inspector. The field is still serialised. The mark is saved with the script's
-/// fields, but the Inspector does not use it yet and still shows the field.
+/// Hides a field from the Inspector. The field is still saved with the scene.
 /// </summary>
 [AttributeUsage(AttributeTargets.Field, AllowMultiple = false)]
 public sealed class HideInInspectorAttribute : Attribute

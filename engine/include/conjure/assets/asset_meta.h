@@ -20,7 +20,7 @@
 namespace conjure::assets {
 
     /// <summary>
-    /// One sub-asset uuid, keyed by the stable sub path the importer uses ("mesh/Body").
+    /// One sub-asset uuid, keyed by the stable sub path the importer uses ("mesh/0").
     /// </summary>
     struct sub_asset_entry {
         std::string subPath = {};

@@ -725,7 +725,7 @@ namespace conjure::editor::ui {
             request_save_scene_as(context);
             if (!mSaveAsPending) {
                 // No dialog will carry the action: the prompt stays up rather than hold it with nothing to answer.
-                mDialogProblem = "The Save scene as dialog cannot open now. Choose Discard or Cancel.";
+                mDialogProblem = "The Save Scene As dialog cannot open now. Choose Don't Save or Cancel.";
                 return core::make_error(core::error_code::INVALID_STATE, "{}", mDialogProblem);
             }
             if (mDialog == dialog_kind::UNSAVED_CHANGES) {

@@ -699,8 +699,8 @@ namespace conjure::editor::help {
           "How fast sound travels, in metres per second, always above 0. Only the Doppler effect uses it. "
           "Applies when the project opens next."},
         {"audio", "groups",
-          "The mix groups sounds can play through, each with its volume and the group it belongs to. Applies when "
-          "the project opens next."},
+          "The mix groups sounds can play through, each with its volume and the group it belongs to. Applies "
+          "at the next Play."},
         // assets
         {"assets", "hot_reload",
           "Loads files you change or add in the assets folder while the project is open. Off, the editor notices "

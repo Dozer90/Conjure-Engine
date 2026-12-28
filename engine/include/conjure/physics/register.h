@@ -11,7 +11,7 @@
 #include "conjure/ecs/scheduler.h"
 
 // Registration entry points the engine's physics_subsystem calls (docs/design/14_physics.md 4.3): the
-// eight component types (startup step 12, after scene::register_components), the collision mesh asset
+// ten component types (startup step 12, after scene::register_components), the collision mesh asset
 // type with its importer, and the four systems.
 
 namespace conjure::physics {

@@ -532,11 +532,11 @@ namespace conjure::editor::ui {
             // A question (or Save scene as) holds another action, such as a Quit: the open would
             // take its place and drop it without a word. Nothing is recorded; the trust question stays up.
             if (export_question_pending()) {
-                mTrustPromptError = "Answer the question about the export first, or choose Don't open.";
+                mTrustPromptError = "Answer the question about the export first, or choose Cancel.";
             } else if (import_question_pending()) {
-                mTrustPromptError = "Answer the question about import settings first, or choose Don't open.";
+                mTrustPromptError = "Answer the question about import settings first, or choose Cancel.";
             } else {
-                mTrustPromptError = "Answer the question about the open scene first, or choose Don't open.";
+                mTrustPromptError = "Answer the question about the open scene first, or choose Cancel.";
             }
             return false;
         }

@@ -648,7 +648,7 @@ namespace conjure::editor::kit {
 
     /// <summary>
     /// A colour field over 3 (RGB) or 4 (RGBA) float channels: a vector_field keyed 'key' with channel tags, and a
-    /// colour_swatch (COLOUR_FIELD_SWATCH_KEY) GAP_ROW after it. The parts' results joined. A field too narrow for
+    /// colour_swatch (COLOUR_FIELD_SWATCH_KEY) GAP_VECTOR after it. The parts' results joined. A field too narrow for
     /// both gives the swatch its room first. Asserts on another channel count; in a build without asserts it draws
     /// nothing.
     /// </summary>
