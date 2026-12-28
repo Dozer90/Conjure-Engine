@@ -1215,7 +1215,8 @@ namespace conjure::editor::support {
               R"({{"type":"object","properties":{{"name":{{"type":"string"}},"parent":{},"guid":{{"type":"string"}},)"
               R"("kind":{{"type":"string","enum":["cube","sphere","plane","cylinder","capsule","directional",)"
               R"("point","spot","camera","sprite","sound"]}},)"
-              R"("position":{{"type":"array","items":{{"type":"number"}},"minItems":3,"maxItems":3}},)"
+              R"("position":{{"type":"array","description":"A local position requires kind.",)"
+              R"("items":{{"type":"number"}},"minItems":3,"maxItems":3}},)"
               R"("switchedOff":{{"type":"array","description":"Component names and zero-based script indices"}},)"
               R"("index":{{"type":"integer","minimum":0}},"components":{{"type":"object",)"
               R"("additionalProperties":true}}}}}})",

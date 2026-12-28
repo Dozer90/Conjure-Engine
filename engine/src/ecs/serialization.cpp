@@ -189,7 +189,7 @@ namespace {
         }
         const std::optional<core::uuid> parsed = core::uuid::parse(in.as_string());
         if (!parsed.has_value()) {
-            return failed(path, "asset reference is not a uuid");
+            return failed(path, "asset reference is not a uuid. It takes the asset's uuid, not its path.");
         }
         const core::uuid id = *parsed;
         std::memcpy(data, &id, sizeof(core::uuid));

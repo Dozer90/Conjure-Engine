@@ -526,6 +526,23 @@ TEST_SUITE("scene/scene_serializer") {
         CONJURE_CHECK_APPROX(translation_of(other.world_matrix(newGrand)), math::vec3(1.0f, 2.0f, 3.0f));
     }
 
+    TEST_CASE("scene_serializer - an asset path in a scene file gets only the uuid explanation") {
+        scene_fixture fixture = {};
+        core::vfs::memory_file_system files = {};
+        constexpr std::string_view SCENE_TEXT =
+          R"({"format":"conjure.scene","version":1,"archive":{"entities":[)"
+          R"({"components":{"test.asset_holder":{"asset":"assets://bell.wav"}}}]}})";
+        CONJURE_REQUIRE_OK(files.write_text_file("bad.scene.json", SCENE_TEXT));
+        const auto loaded = scene::scene_serializer::load_scene_file(
+          fixture.active(), files, "bad.scene.json", scene::SCENE_ID_AUTHORED, scene::guid_policy::KEEP
+        );
+        REQUIRE_FALSE(loaded.has_value());
+        CHECK(loaded.get_error().is(ecs::ecs_error::SERIALIZATION_FAILED));
+        CHECK(loaded.get_error().message() == "0/test.asset_holder/asset: asset reference is not a uuid. "
+          "It takes the asset's uuid, not its path.");
+        CHECK(fixture.world.entity_count() == 0);
+    }
+
     TEST_CASE("scene_serializer - asset_ref written as uuid and bound after load") {
         scene_fixture fixture = {};
         scene::scene &target = fixture.active();

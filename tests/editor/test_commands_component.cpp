@@ -92,6 +92,84 @@ namespace {
 
 TEST_SUITE("editor/commands_component") {
 
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+    TEST_CASE("component.set - a sound path points to the uuid returned by both asset commands") {
+        editor_test::headless_editor editor = {};
+        const auto made = editor.ok("entity.create", core::json::object({{"kind", "sound"}}));
+        const auto guid = made.root()["guid"];
+        const auto steps = editor.context().undo().size();
+        const auto reply = editor.send("component.set", core::json::object({
+          {"entity", guid}, {"path", "audio_source.clip"}, {"value", "assets://bell.wav"}
+        }));
+        CHECK_FALSE(reply.ok);
+        CHECK(reply.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(reply.errorMessage == "clip: asset reference is not a uuid. It takes the asset's uuid, not its path. "
+          "asset.info and asset.import return it.");
+        CHECK(editor.context().undo().size() == steps);
+        const auto clip = editor.ok(
+          "component.get",
+          core::json::object({{"entity", guid}, {"path", "audio_source.clip"}})
+        );
+        CHECK(clip.root()["value"].is_null());
+    }
+
+    TEST_CASE("component.set_many - only an invalid uuid string gets the asset command hint") {
+        editor_test::headless_editor editor = {};
+        const auto made = editor.ok("entity.create", core::json::object({{"kind", "sound"}}));
+        const auto steps = editor.context().undo().size();
+        const auto set = [&](const auto &value) {
+            const auto entry = core::json::object({
+              {"entity", made.root()["guid"]}, {"path", "audio_source.clip"}, {"value", value}
+            });
+            return editor.send("component.set_many", core::json::object({{"sets", core::json::array({entry})}}));
+        };
+        const auto path = set("assets://bell.wav");
+        CHECK_FALSE(path.ok);
+        CHECK(path.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(path.errorMessage == "clip: asset reference is not a uuid. It takes the asset's uuid, not its path. "
+          "asset.info and asset.import return it.");
+        const auto number = set(1);
+        CHECK_FALSE(number.ok);
+        CHECK(number.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(number.errorMessage == "clip: asset reference must be a uuid string or null");
+        CHECK(editor.context().undo().size() == steps);
+    }
+#endif
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("component writes - the same uuid guidance reaches initial and indexed asset fields") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Rack");
+        const auto check = [](const protocol_response &reply, std::string_view field) {
+            CHECK_FALSE(reply.ok);
+            CHECK(reply.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(reply.errorMessage == std::string(field) +
+              " asset reference is not a uuid. It takes the asset's uuid, not its path. "
+              "asset.info and asset.import return it.");
+        };
+        const auto model = core::json::object({{"mesh", "assets://rack.gltf#mesh/0"}});
+        check(editor.send("entity.create", core::json::object({
+          {"components", core::json::object({{"mesh_renderer", model}})}
+        })), "mesh:");
+        CHECK(editor.scene().world().entity_count() == 1);
+        check(editor.send("component.add", core::json::object({
+          {"entity", guid}, {"type", "mesh_renderer"}, {"value", model}
+        })), "mesh:");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "mesh_renderer"}}));
+        const auto steps = editor.context().undo().size();
+        const auto entity = editor.scene().find_guid(*core::uuid::parse(guid));
+        const auto id = editor.context().components().find(core::string_id("conjure.renderer.mesh_renderer"));
+        const auto checked = access::check_component(editor.scene(), entity, id, model.root());
+        REQUIRE_FALSE(checked.has_value());
+        CHECK(checked.get_error().message() == "mesh: asset reference is not a uuid. "
+          "It takes the asset's uuid, not its path. asset.info and asset.import return it.");
+        check(editor.send("component.set", core::json::object({
+          {"entity", guid}, {"path", "mesh_renderer.materials[1]"}, {"value", "assets://brass.material.json"}
+        })), "materials[1]:");
+        CHECK(editor.context().undo().size() == steps);
+    }
+#endif
+
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
     TEST_CASE("joint - the partner inside a copied door set remaps through Duplicate and prefab placement") {
         editor_test::headless_editor editor = {};

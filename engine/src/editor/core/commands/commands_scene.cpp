@@ -3,6 +3,7 @@
 #include "editor/core/scene_autosave.h"
 
 #include "conjure/editor/log_category.h"
+#include "conjure/editor/play_controller.h"
 #include "conjure/editor/reflection_path.h"
 
 #include "conjure/assets/asset_database.h"
@@ -14,7 +15,9 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <string>
 #include <utility>
+#include <vector>
 
 // scene.* (docs/design/04_editor.md 4.4): new, open, save, close, info, query, hierarchy and settings.
 
@@ -216,6 +219,27 @@ namespace conjure::editor::support {
             return outcome;
         }
 
+        // Match Scene.ActivePath. An additive load leaves the oldest record active. After an unload,
+        // the world's name can still belong to the scene that left, so take both fields from one record.
+        core::json::document playing_scene(editor_context &context) {
+            const auto loaded = context.scene_manager().loaded_scenes();
+            if (loaded.empty()) {
+                return core::json::object({{"path", ""}, {"name", ""}});
+            }
+            const auto &active = loaded.front();
+            std::string path = active.path;
+            if (path.empty() && !active.asset.is_null()) {
+                const auto *database = context.asset_database();
+                if (database != nullptr) {
+                    path = database->asset_path_of(active.asset).value_or("");
+                }
+                if (path.empty()) {
+                    path = active.asset.to_string();
+                }
+            }
+            return core::json::object({{"path", path}, {"name", active.name}});
+        }
+
         core::result<command_outcome> scene_info(command_invocation &invocation) {
             editor_context &context = invocation.context;
             const scene::scene &scene = context.scene();
@@ -230,6 +254,9 @@ namespace conjure::editor::support {
               {"revision", context.revision()},
               {"settings", scene.settings()},
             });
+            if (!context.play().is_editing()) {
+                outcome.result.set("playing", playing_scene(context));
+            }
             return outcome;
         }
 
@@ -484,9 +511,13 @@ namespace conjure::editor::support {
           make_command(
             "scene.info",
             "Get Scene Details",
-            "Path, name, entity count, structure version, dirty flag and settings of the open scene.",
+            "The path is the file open for editing. During Play, including a pause, playing gives the active "
+            "game scene's path and name, both empty if no scene is loaded. Also reports the scene name, "
+            "entity count, structure version, dirty flag, and settings.",
             R"({"type":"object"})",
-            ANY_OBJECT_SCHEMA.data(),
+            R"({"type":"object","properties":{"path":{"type":"string"},"playing":{"type":"object",)"
+            R"("properties":{"path":{"type":"string"},"name":{"type":"string"}},"required":["path","name"]}},)"
+            R"("additionalProperties":true})",
             command_flags::REQUIRES_SCENE | command_flags::READ_ONLY,
             &scene_info
           )

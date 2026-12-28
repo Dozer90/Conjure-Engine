@@ -19,6 +19,7 @@
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/core/uuid.h"
 #include "conjure/core/vfs/mount_table.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/editor/editor_application.h"
@@ -777,6 +778,69 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(info.root()["path"].as_string() == "assets://scenes/test.scene.json");
         CHECK(info.root()["entityCount"].as_i64() == 1);
         CHECK(info.root()["dirty"].as_bool());
+    }
+
+    TEST_CASE("scene.info - Play reports the active scene separately from the editing file") {
+        editor_test::headless_editor editor = {};
+        const std::string editPath = "assets://scenes/test.scene.json";
+        const std::string gamePath = "assets://scenes/dawn.scene.json";
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.new", core::json::object({{"name", "Dawn"}, {"path", gamePath}}));
+        (void) editor.create_entity("Horizon");
+        (void) editor.ok("scene.save");
+        const auto asset = editor.ok("asset.info", core::json::object({{"asset", gamePath}}));
+        const auto id = core::uuid::parse(asset.root()["uuid"].as_string());
+        REQUIRE(id.has_value());
+        (void) editor.ok("scene.open", core::json::object({{"path", editPath}}));
+        CHECK_FALSE(editor.ok("scene.info").root().contains("playing"));
+
+        const auto check = [&](std::string_view path, std::string_view name) {
+            const auto info = editor.ok("scene.info");
+            CHECK(info.root()["path"].as_string() == editPath);
+            const auto playing = info.root()["playing"];
+            REQUIRE(playing.is_object());
+            REQUIRE(playing["path"].is_string());
+            REQUIRE(playing["name"].is_string());
+            CHECK(playing["path"].as_string() == path);
+            CHECK(playing["name"].as_string() == name);
+        };
+        (void) editor.ok("play.start");
+        check(editPath, "test_scene");
+        auto &manager = editor.context().scene_manager();
+        SUBCASE("a script replaces the scene by asset id") {
+            CONJURE_REQUIRE_OK(manager.load(*id, scene::load_mode::REPLACE));
+            check(gamePath, "Dawn");
+        }
+        SUBCASE("while paused the oldest remaining scene wins") {
+            (void) editor.ok("play.pause");
+            const auto opened = manager.loaded_scenes();
+            REQUIRE(opened.size() == 1);
+            const auto added = manager.load_file(editor.context().filesystem(), gamePath, scene::load_mode::ADDITIVE);
+            CONJURE_REQUIRE_OK(added);
+            check(editPath, "test_scene");
+            CONJURE_REQUIRE_OK(manager.unload(opened.front().id));
+            check(gamePath, "Dawn");
+            CONJURE_REQUIRE_OK(manager.unload(added.value()));
+            check("", "");
+        }
+        (void) editor.ok("play.stop");
+        const auto restored = editor.ok("scene.info");
+        CHECK_FALSE(restored.root().contains("playing"));
+        CHECK(restored.root()["path"].as_string() == editPath);
+        CHECK(restored.root()["name"].as_string() == "test_scene");
+    }
+
+    TEST_CASE("scene.info - the command explains which path belongs to Play") {
+        editor_test::headless_editor editor = {};
+        const auto schema = editor.ok("editor.schema", core::json::object({{"command", "scene.info"}}));
+        const auto summary = schema.root()["summary"].as_string();
+        CHECK(summary.find("path") != std::string_view::npos);
+        CHECK(summary.find("editing") != std::string_view::npos);
+        CHECK(summary.find("playing") != std::string_view::npos);
+        CHECK(summary.find("active") != std::string_view::npos);
+        const auto fields = schema.root()["result"]["properties"]["playing"]["properties"];
+        CHECK(fields["path"]["type"].as_string() == "string");
+        CHECK(fields["name"]["type"].as_string() == "string");
     }
 
     TEST_CASE("scene.query - with, without, fields, limit and offset in hierarchy order") {

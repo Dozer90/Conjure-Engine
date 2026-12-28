@@ -33,6 +33,13 @@ namespace {
 
 TEST_SUITE("editor/commands_entity") {
 
+    TEST_CASE("entity.create - position explains the kind requirement before a request is sent") {
+        editor_test::headless_editor editor = {};
+        const auto schema = editor.ok("editor.schema", core::json::object({{"command", "entity.create"}}));
+        const auto position = schema.root()["args"]["properties"]["position"];
+        CHECK(position["description"].as_string().find("requires kind") != std::string_view::npos);
+    }
+
     TEST_CASE("entity.create - a kind rejects ambiguous or incomplete arguments without a step") {
         editor_test::headless_editor editor = {};
         CHECK(editor.fail("entity.create", core::json::object({{"kind", "other"}}))

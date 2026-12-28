@@ -6,6 +6,7 @@
 #include "conjure/core/json/writer.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/ecs/command_buffer.h"
+#include "conjure/ecs/ecs_error.h"
 #include "conjure/ecs/serialization.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
@@ -21,6 +22,7 @@
 #include <cstring>
 #include <format>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -563,6 +565,19 @@ namespace conjure::editor::access {
             return core::result<void>::success();
         }
 
+        // The scene reader shares one error code across field types. Only this diagnostic needs
+        // the editor's lookup commands, both for preflight and for the actual write.
+        [[nodiscard]] core::error component_read_error(const core::error &failure) {
+            constexpr std::string_view BAD_ASSET =
+              ": asset reference is not a uuid. It takes the asset's uuid, not its path.";
+            if (failure.is(ecs::ecs_error::SERIALIZATION_FAILED) && failure.message().ends_with(BAD_ASSET)) {
+                return core::make_error(
+                  protocol_error_code::INVALID_ARGS, "{} asset.info and asset.import return it.", failure.message()
+                );
+            }
+            return core::make_error(protocol_error_code::INVALID_ARGS, failure.message());
+        }
+
         /// <summary>
         /// write_component checked as 'change': the initial value component.add writes is checked as the add, not
         /// as a later write, so that undoing prefab.unpack puts a marker back with its value (code sweep F087).
@@ -619,7 +634,7 @@ namespace conjure::editor::access {
 #endif
             const core::result<void> applied = ecs::component_from_json(world, entity, id, internal.root());
             if (!applied.has_value()) {
-                return core::make_error(protocol_error_code::INVALID_ARGS, applied.get_error().message());
+                return component_read_error(applied.get_error());
             }
             if (scene.assets() != nullptr) {
                 std::vector<assets::asset_id> bound = {};
@@ -666,7 +681,7 @@ namespace conjure::editor::access {
         CONJURE_TRY(check_enum_edit(scene, entity, id, external));
         const core::result<void> read = ecs::check_component_json(world, entity, id, internal.root());
         if (!read.has_value()) {
-            return core::make_error(protocol_error_code::INVALID_ARGS, read.get_error().message());
+            return component_read_error(read.get_error());
         }
         return core::result<void>::success();
     }
