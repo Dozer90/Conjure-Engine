@@ -5534,7 +5534,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
         draw_frame(editor, workspace, scope);
         draw_frame(editor, workspace, scope);
         REQUIRE(popup_open(editor, workspace, scope, "message"));
-        CHECK(label_contains("This folder contains 'One.cnjr' and 'Two.cnjr'. Choose a project file."));
+        CHECK(label_contains(
+          "This folder contains 'One.cnjr' and 'Two.cnjr'. Open one of these files instead of the folder."
+        ));
         CHECK_FALSE(popup_open(editor, workspace, scope, "open_project"));
         CHECK_FALSE(editor.application().has_pending_project_open());
     }

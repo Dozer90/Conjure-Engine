@@ -128,12 +128,12 @@ namespace {
         if (!member.is_valid()) {
             return core::result<void>::success();
         }
-        if (!member.is_number() || !member.is_integer()) {
-            return invalid(named, "expected a non-negative integer");
-        }
-        const u64 wide = member.as_u64(std::numeric_limits<u64>::max());
+        const u64 wide = member.is_integer() ? member.as_u64(std::numeric_limits<u64>::max()) :
+          std::numeric_limits<u64>::max();
         if (wide > std::numeric_limits<u32>::max()) {
-            return invalid(named, "expected a non-negative integer that fits 32 bits");
+            return invalid(named, std::format(
+              "expected a whole number from 0 to {}", std::numeric_limits<u32>::max()
+            ));
         }
         target = static_cast<u32>(wide);
         return core::result<void>::success();
@@ -962,7 +962,7 @@ core::result<std::filesystem::path> project::locate(const std::filesystem::path 
             list += std::format("'{}'", project_path_text(projects[index].filename()));
         }
         return core::make_error(
-          engine_error::PROJECT_INVALID, "This folder contains {}. Choose a project file.", list
+          engine_error::PROJECT_INVALID, "This folder contains {}. Open one of these files instead of the folder.", list
         );
     }
     if (!projects.empty()) {
