@@ -771,8 +771,9 @@ normalisation `native_entry_descriptors()` applies to the stringified macro argu
 and `CONJURE_NATIVE_API_HASH` on count, order, names, groups, signatures and hash.
 
 Amended 2026-12-29 (#461). The table adds `physics_ignore_collision`, `physics_sleep`,
-`physics_shape_cast_all`, `audio_fade_to`, `audio_set_group_paused`, and `scene_keep`. List casts
-return the count within the larger of 1,024 and the requested capacity. Only the hits that fit
+`physics_shape_cast_all`, `audio_fade_to`, `audio_set_group_paused`, and `scene_keep`. `audio_fade_to` is real without
+an audio engine (audio disabled) as well, where it sets the target volume at once. The rest of its group keeps the stubs
+of B3 there. List casts return the count within the larger of 1,024 and the requested capacity. Only the hits that fit
 are copied out. Stick helpers read the existing snapshot. Trigger stays use collision dispatch.
 
 ### 3.7 Asset residency from scripts (B9)

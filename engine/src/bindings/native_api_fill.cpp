@@ -313,6 +313,19 @@ namespace {
         }
         return false;
     }
+
+    /// <summary>
+    /// group_available, but for audio_fade_to, which needs only the world: with sound disabled it sets the target
+    /// volume at once (AudioSource.FadeTo), while the rest of its group has nothing to act on.
+    /// </summary>
+    [[nodiscard]] bool entry_available(
+      native_function_id id, std::string_view group, const binding_context &context
+    ) noexcept {
+        if (id == native_function_id::audio_fade_to) {
+            return group_compiled(group) && context.world != nullptr;
+        }
+        return group_available(group, context);
+    }
 }
 
 /*===========================================================================*/
@@ -398,7 +411,7 @@ core::result<void> conjure::bindings::fill_native_table(conjure_native_api &api,
     fill_slot<native_function_id::group##_##name>(                                                        \
       api.group##_##name,                                                                                 \
       &entries::group##_##name,                                                                           \
-      group_available(#group, context),                                                                   \
+      entry_available(native_function_id::group##_##name, #group, context),                               \
       true,                                                                                               \
       report                                                                                              \
     );

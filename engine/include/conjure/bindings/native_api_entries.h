@@ -295,7 +295,8 @@ namespace conjure::bindings {
 
     /// <summary>
     /// Fills every bindings-owned slot of 'api' (3.1 step 3): the real implementation when the group is
-    /// compiled in and available, the stub otherwise. A slot already holding a foreign pointer (a plugin's
+    /// compiled in and available, the stub otherwise. audio_fade_to alone is also real without an audio engine: it
+    /// then sets the target volume at once. A slot already holding a foreign pointer (a plugin's
     /// native_binding_desc) is overridden with a WARN when the group is compiled in and kept when it is
     /// compiled out (B3). Core-owned slots are never touched. Installs 'context' as the active context
     /// (one table per process). When 'context' has a script runtime, the entity group's scene name source is

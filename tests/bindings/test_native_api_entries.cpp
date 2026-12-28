@@ -145,6 +145,8 @@ TEST_SUITE("bindings/native_api_entries") {
         CHECK(is_stub_installed(api, native_function_id::modules_count));
         CHECK(is_stub_installed(api, native_function_id::physics_raycast));
         CHECK(is_stub_installed(api, native_function_id::audio_play));
+        // A fade without sound sets the target volume, for which the world is enough.
+        CHECK(is_implementation_installed(api, native_function_id::audio_fade_to) == group_compiled("audio"));
         CHECK(api.audio_play(1) == to_status(bindings_error::NOT_SUPPORTED));
 #if !CONJURE_DISTRIBUTION
         CHECK(call_count(native_function_id::audio_play) == 1);       // the stub is counted too
