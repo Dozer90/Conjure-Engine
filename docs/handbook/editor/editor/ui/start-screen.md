@@ -38,6 +38,12 @@ enum class tab : u8 {
 
 ## Forward Declarations
 
+### `kit::wordmark` {#symbol-kit-wordmark}
+
+```cpp
+class wordmark;
+```
+
 ### `ui::new_project_form` {#symbol-ui-new-project-form}
 
 ```cpp

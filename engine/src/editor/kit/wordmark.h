@@ -12,9 +12,9 @@
 // Conjure's wordmark (#469): the name with the flame over its j, drawn from the vector icons brand.wordmark and
 // brand.flame (docs/design/04b_editor_widget_kit.md 3.16.6), which hold the paths of
 // docs/assets/brand/conjure-wordmark-on-dark.svg. The flame carries that file's radial gradient, which no icon paint
-// can say: its mesh is cut into short edges and each vertex takes the gradient's colour at its place. The letters are
-// white, or the theme's strong text where white does not show on its panel. Private to the editor's libraries. Main
-// thread, inside an ImGui frame.
+// can say: its mesh is cut into short edges and each vertex takes the gradient's colour at its place, once for the size
+// it is drawn at. The letters are white, or the theme's strong text where white does not show on its panel. Private to
+// the editor's libraries. Main thread, inside an ImGui frame.
 
 namespace conjure::editor::kit {
 
@@ -64,8 +64,27 @@ namespace conjure::editor::kit {
     [[nodiscard]] math::vec2 wordmark_size(f32 width) noexcept;
 
     /// <summary>
-    /// Draws the wordmark with its top-left corner at 'position', at wordmark_size('width'). Nothing for a painter
-    /// that draws nothing. Returns the vertices written.
+    /// Draws the wordmark. It keeps the flame, cut and coloured, for the size it drew last, so a frame at the same size
+    /// only writes it; the letters come from the icon registry, which keeps its own meshes.
     /// </summary>
-    u32 draw_wordmark(const painter &paint, const math::vec2 &position, f32 width);
+    class wordmark final {
+        private:
+            covered_mesh mFlame = {};           // in pixels from the corner of the icon's square
+            std::vector<u32> mColours = {};     // each point's colour and coverage, as ImGui packs a vertex's
+            f32 mFlameSize = 0.0f;              // the size mFlame was cut for; 0: none yet
+
+        public:
+            wordmark();
+            ~wordmark();
+
+            wordmark(const wordmark &) = delete;
+            wordmark &operator=(const wordmark &) = delete;
+
+        public:
+            /// <summary>
+            /// Draws it with its top-left corner at 'position', at wordmark_size('width'). Nothing for a painter that
+            /// draws nothing. Returns the vertices written.
+            /// </summary>
+            u32 draw(const painter &paint, const math::vec2 &position, f32 width);
+    };
 }

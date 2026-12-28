@@ -820,7 +820,8 @@ blocks all five global shortcuts, including on the frames when a panel opens or 
 screen replaces everything below the menu bar, the status bar included.
 
 The start screen (`start_screen`) places its parts at explicit rectangles in a `kit::screen` column 558 px wide: the
-wordmark (`kit/wordmark`, drawn from the icon registry's meshes) with the version, two tabs, and the open tab's content.
+wordmark (`kit/wordmark`, drawn from the icon registry's meshes; it keeps the flame it cut and coloured until the size
+changes) with the version, two tabs, and the open tab's content.
 Recent Projects lights one row at a time, the one the pointer or the keyboard moved to last, and Enter opens that one:
 `kit::detail::reach_row` gives the row under the pointer the keyboard too. Each row says when its project was opened
 (`recent_project::lastOpened`, worded by `display::time_ago`). New Project and File > New Project both draw

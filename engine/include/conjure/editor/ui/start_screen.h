@@ -28,6 +28,10 @@
 // which brings a new UI layer, a new workspace and a new start screen. It is drawn with the widget kit
 // (docs/design/04b_editor_widget_kit.md 3.16.11), in a column centred in the work area. Main thread only.
 
+namespace conjure::editor::kit {
+    class wordmark;
+}
+
 namespace conjure::editor::ui {
     class new_project_form;
 
@@ -83,6 +87,7 @@ namespace conjure::editor::ui {
             std::vector<start_screen_entry> mEntries = {};
             std::vector<recent_project> mListedFrom = {};   // the recent list mEntries was built from
             std::unique_ptr<project_flow::recent_files> mFiles{};   // their project files, found by a job
+            std::unique_ptr<kit::wordmark> mWordmark{};         // keeps the flame's mesh between frames
             std::unique_ptr<new_project_form> mNewProject{};    // the New Project tab's fields
             std::string mOpenProblem = "";
             std::string mNewProblem = "";

@@ -97,7 +97,7 @@ namespace conjure::editor::ui {
         /// The wordmark in the middle of the column with the version under its last letters. Returns where the tabs
         /// start.
         /// </summary>
-        [[nodiscard]] f32 draw_title(const kit::rect &column) {
+        [[nodiscard]] f32 draw_title(kit::wordmark &title, const kit::rect &column) {
             const kit::token_set &tokens = kit::require_kit().tokens();
             const auto px = [&tokens](f32 size) {
                 return std::round(size * tokens.scale);
@@ -111,7 +111,7 @@ namespace conjure::editor::ui {
             {
                 const kit::widget_scope mark("wordmark", area, kit::detail::frame_options(kit::widget_kind::PICTURE));
                 if (mark.visible()) {
-                    (void) kit::draw_wordmark(mark.paint(), area.min, size.x);
+                    (void) title.draw(mark.paint(), area.min, size.x);
                 }
             }
             const std::string version = std::format("v {}", engine::engine_release_version_string());
@@ -314,6 +314,7 @@ namespace conjure::editor::ui {
 
     start_screen::start_screen() :
         mFiles(std::make_unique<project_flow::recent_files>()),
+        mWordmark(std::make_unique<kit::wordmark>()),
         mNewProject(std::make_unique<new_project_form>()) {}
 
     start_screen::~start_screen() = default;
@@ -348,7 +349,7 @@ namespace conjure::editor::ui {
         };
         const math::vec2 width(std::max(1.0f, kit::available_width()), 0.0f);
         const kit::rect column = kit::rect::at(kit::layout_cursor(), width);
-        const f32 tabsTop = draw_title(column);
+        const f32 tabsTop = draw_title(*mWordmark, column);
         const f32 tabsBottom = tabsTop + px(TAB_ROW_HEIGHT);
         {
             const kit::disabled_scope off(busy);

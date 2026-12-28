@@ -199,7 +199,15 @@ namespace conjure::editor::kit {
         return math::vec2(drawn, std::round(drawn * WORDMARK_BOX.y / WORDMARK_BOX.x));
     }
 
-    u32 draw_wordmark(const painter &paint, const math::vec2 &position, f32 width) {
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // wordmark
+
+    wordmark::wordmark() = default;
+
+    wordmark::~wordmark() = default;
+
+    u32 wordmark::draw(const painter &paint, const math::vec2 &position, f32 width) {
         ImDrawList *drawList = paint.draw_list();
         const math::vec2 size = wordmark_size(width);
         if (drawList == nullptr || !(size.x > 0.0f)) {
@@ -214,26 +222,35 @@ namespace conjure::editor::kit {
         icon_registry &icons = require_kit().icons();
         u32 written = icons.draw(*drawList, LETTERS_ICON, corner, size.x, wordmark_ink(tokens), tokens);
 
-        covered_mesh flame = flame_mesh(*drawList, tokens, size.x);
-        const f32 unit = size.x / WORDMARK_BOX.x;
-        split_long_edges(flame, WORDMARK_FLAME_EDGE * unit);
-        if (flame.triangles.empty()) {
+        if (mFlameSize != size.x) {
+            mFlame = flame_mesh(*drawList, tokens, size.x);
+            const f32 unit = size.x / WORDMARK_BOX.x;
+            split_long_edges(mFlame, WORDMARK_FLAME_EDGE * unit);
+            const math::vec2 box(0.0f, (size.x - WORDMARK_BOX.y * unit) * 0.5f);
+            mColours.clear();
+            mColours.reserve(mFlame.points.size());
+            for (usize index = 0; index < mFlame.points.size(); ++index) {
+                const theme_colour colour = flame_colour((mFlame.points[index] - box) / unit);
+                mColours.push_back(IM_COL32(colour.r, colour.g, colour.b, mFlame.coverage[index]));
+            }
+            // A registry without the flame's icon gives nothing to keep: the next frame asks again.
+            mFlameSize = mFlame.triangles.empty() ? 0.0f : size.x;
+        }
+        if (mFlame.triangles.empty()) {
             return written;
         }
-        const math::vec2 box(0.0f, (size.x - WORDMARK_BOX.y * unit) * 0.5f);
-        drawList->PrimReserve(static_cast<int>(flame.triangles.size()), static_cast<int>(flame.points.size()));
+        drawList->PrimReserve(static_cast<int>(mFlame.triangles.size()), static_cast<int>(mFlame.points.size()));
         const u32 base = drawList->_VtxCurrentIdx;
+        // Read every time, not kept: the place of the atlas's white pixel moves when the fonts are built again.
         const ImVec2 uv = drawList->_Data->TexUvWhitePixel;
-        for (const u32 index : flame.triangles) {
+        for (const u32 index : mFlame.triangles) {
             drawList->PrimWriteIdx(static_cast<ImDrawIdx>(base + index));
         }
-        for (usize index = 0; index < flame.points.size(); ++index) {
-            const math::vec2 &point = flame.points[index];
-            const theme_colour colour = flame_colour((point - box) / unit);
-            const ImU32 packed = IM_COL32(colour.r, colour.g, colour.b, flame.coverage[index]);
-            drawList->PrimWriteVtx(ImVec2(corner.x + point.x, corner.y + point.y), uv, packed);
+        for (usize index = 0; index < mFlame.points.size(); ++index) {
+            const math::vec2 &point = mFlame.points[index];
+            drawList->PrimWriteVtx(ImVec2(corner.x + point.x, corner.y + point.y), uv, mColours[index]);
         }
-        written += static_cast<u32>(flame.points.size());
+        written += static_cast<u32>(mFlame.points.size());
         return written;
     }
 }

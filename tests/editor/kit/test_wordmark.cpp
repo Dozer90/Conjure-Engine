@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/log_capture.h"
 
 #include "kit/support/kit_test_support.h"
@@ -21,6 +22,7 @@
 #include <array>
 #include <cmath>
 #include <string_view>
+#include <vector>
 
 // editor/kit/wordmark.h (#469): the wordmark's drawings at the sizes the start screen shows them, the flame's gradient,
 // the cutting of its mesh and the letters' colour in every theme.
@@ -87,7 +89,7 @@ namespace {
 
 TEST_SUITE("editor/kit/wordmark") {
 
-    TEST_CASE("draw_wordmark - #469 its drawings hold every shape and hole at 100, 150 and 200 %, none refused") {
+    TEST_CASE("wordmark - #469 its drawings hold every shape and hole at 100, 150 and 200 %, none refused") {
         testing::log_capture log;
         kit_test::kit_test_frame frame(math::vec2(1100.0f, 1100.0f));
         // The areas of the shapes in docs/assets/brand/conjure-wordmark-on-dark.svg in its own units, from its paths:
@@ -169,14 +171,15 @@ TEST_SUITE("editor/kit/wordmark") {
         CHECK(wordmark_size(-20.0f) == math::vec2(0.0f, 0.0f));
     }
 
-    TEST_CASE("draw_wordmark - #469 it fills its box, the flame in the gradient's colours, the letters in the ink") {
+    TEST_CASE("wordmark - #469 it fills its box, the flame in the gradient's colours, the letters in the ink") {
         kit_test::kit_test_frame frame;
+        wordmark mark = {};
         usize first = 0;
         u32 written = 0;
         const ImGuiWindow *window = frame.frame([&] {
             const painter paint = painter::window();
             first = static_cast<usize>(paint.draw_list()->VtxBuffer.Size);
-            written = draw_wordmark(paint, math::vec2(100.0f, 50.0f), 512.0f);
+            written = mark.draw(paint, math::vec2(100.0f, 50.0f), 512.0f);
         });
         const ImDrawList &drawList = kit_test::window_draw_list(window);
         CHECK(static_cast<usize>(drawList.VtxBuffer.Size) - first == written);
@@ -200,8 +203,43 @@ TEST_SUITE("editor/kit/wordmark") {
 
         // No room, nothing drawn.
         (void) frame.frame([&] {
-            CHECK(draw_wordmark(painter::window(), math::vec2(100.0f, 50.0f), 4.0f) == 0);
+            CHECK(mark.draw(painter::window(), math::vec2(100.0f, 50.0f), 4.0f) == 0);
         });
+    }
+
+    TEST_CASE("wordmark - a frame at the same size allocates nothing, and another size is cut anew") {
+        kit_test::kit_test_frame frame;
+        const auto drawn = [&frame](wordmark &mark, f32 width) {
+            std::vector<ImDrawVert> vertices = {};
+            (void) frame.frame([&] {
+                const painter paint = painter::window();
+                const int first = paint.draw_list()->VtxBuffer.Size;
+                (void) mark.draw(paint, math::vec2(20.0f, 10.0f), width);
+                const ImVector<ImDrawVert> &all = paint.draw_list()->VtxBuffer;
+                vertices.assign(all.begin() + first, all.end());
+            });
+            return vertices;
+        };
+        const auto same = [](const std::vector<ImDrawVert> &left, const std::vector<ImDrawVert> &right) {
+            return std::equal(left.begin(), left.end(), right.begin(), right.end(), [](const auto &a, const auto &b) {
+                return a.pos.x == b.pos.x && a.pos.y == b.pos.y && a.uv.x == b.uv.x && a.uv.y == b.uv.y &&
+                  a.col == b.col;
+            });
+        };
+        wordmark kept = {};
+        const std::vector<ImDrawVert> wide = drawn(kept, 512.0f);
+        REQUIRE_FALSE(wide.empty());
+        CHECK(same(drawn(kept, 512.0f), wide));
+        // The start screen draws it in every frame.
+        CONJURE_CHECK_NO_ALLOCATIONS((void) frame.frame([&] {
+            (void) kept.draw(painter::window(), math::vec2(20.0f, 10.0f), 512.0f);
+        }));
+        // A narrower window, and back.
+        wordmark fresh = {};
+        const std::vector<ImDrawVert> narrow = drawn(fresh, 256.0f);
+        CHECK_FALSE(same(narrow, wide));
+        CHECK(same(drawn(kept, 256.0f), narrow));
+        CHECK(same(drawn(kept, 512.0f), wide));
     }
 
     TEST_CASE("wordmark_ink - #469 white on a dark theme, the strong text where white does not show") {
