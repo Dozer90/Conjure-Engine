@@ -617,14 +617,12 @@ TEST_SUITE("editor/asset_resolution") {
             test.show(test.editor.create_entity(name), test.texture(std::format("box/{}", name)));
         }
         const auto preview = test.editor.ok("asset.delete_folder", test.ask({}, {}, true));
-        std::vector<std::string> paths = {};
+        std::string paths = "";
         for (const auto row : preview.root()["referenceRows"]) {
-            paths.emplace_back(row["path"].as_string());
+            paths += std::format("{} ", row["path"].as_string());
         }
-        CHECK(paths == std::vector<std::string>{
-          "assets://box/a.png", "assets://box/b.png", "assets://box/c.png", "assets://box/d.png",
-          "assets://box/e.png", "assets://box/sky.png"
-        });
+        CHECK(paths == "assets://box/a.png assets://box/b.png assets://box/c.png assets://box/d.png "
+          "assets://box/e.png assets://box/sky.png ");
     }
 
     TEST_CASE("asset.delete_folder - a font that moves out takes its glyph list along") {

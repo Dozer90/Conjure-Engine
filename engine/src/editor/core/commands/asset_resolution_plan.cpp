@@ -215,7 +215,8 @@ namespace conjure::editor::resolving {
         std::map<std::string, std::string> moved = {};
         std::set<std::string> kept = {};
         // The items go by their identities. A person reads the rows by path.
-        std::map<std::tuple<std::string_view, std::string_view, std::string_view>, core::json::document> byPath = {};
+        using row_place = std::tuple<std::string_view, std::string_view, std::string_view>;     // into work.items
+        std::map<row_place, core::json::document> byPath = {};
         bool complete = true;
         for (const auto &[key, entry] : work.items) {
             std::set<std::string> users = {};
@@ -270,7 +271,7 @@ namespace conjure::editor::resolving {
                     ));
                 }
             }
-            byPath.emplace(std::tuple(entry.path, entry.part, key), core::json::object({
+            byPath.emplace(row_place(entry.path, entry.part, key), core::json::object({
               {"asset", key}, {"path", entry.path}, {"part", entry.part}, {"type", entry.type},
               {"users", paths}, {"action", answer.action}, {"to", answer.to}, {"reason", why},
               {"canMove", !work.folder.empty() && !entry.missing && !entry.type.empty()},
