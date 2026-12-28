@@ -28,6 +28,7 @@
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/exit_code.h"
+#include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 #include "conjure/platform/user_directories.h"
 
@@ -841,6 +842,91 @@ TEST_SUITE("editor/editor_application") {
         CHECK(exportWith(true) == 0);
         CHECK_FALSE(std::filesystem::exists(mark));
         CHECK(std::filesystem::is_regular_file(output / "project.json"));
+    }
+
+    TEST_CASE("editor_application - --export leaves the log file of its export, and a refused one does not touch it") {
+        testing::log_capture logs = {};
+        testing::temp_directory directory = {};
+        const std::filesystem::path project = directory.path() / "project";
+        write_project(project, "logged", R"("scripting": {"enabled": false})");
+        const auto exportIt = [&] {
+            editor_options options = bare_options(directory);
+            options.projectPath = project;
+            options.trustProject = true;
+            options.exportDirectory = directory.path() / "exported";
+            editor_application application = {};
+            CONJURE_REQUIRE_OK(application.initialise(options, {}));
+            const stream_capture standardError(std::cerr);
+            const stream_capture standardOutput(std::cout);
+            const int code = application.run();
+            application.shutdown();
+            return code;
+        };
+        const std::filesystem::path file = project / ".conjure" / "logs" / "export.log";
+        CHECK(exportIt() == 0);
+        const std::string log = editor_test::read_text_file(file);
+        CHECK(log.find("] Export finished: ") != std::string::npos);
+        // The folder holds an exported game by now.
+        CHECK(exportIt() == 1);
+        CHECK(editor_test::read_text_file(file) == log);
+        CHECK_FALSE(std::filesystem::exists(project / ".conjure" / "logs" / "export_previous.log"));
+    }
+
+    TEST_CASE("editor_application - --export that fails leaves a log file with its tool's output and the cause") {
+        testing::log_capture logs = {};
+        testing::temp_directory directory = {};
+        const std::filesystem::path project = directory.path() / "project";
+        write_project(project, "logged");
+        editor_options options = bare_options(directory);
+        options.projectPath = project;
+        options.trustProject = true;
+        options.exportDirectory = directory.path() / "exported";
+        bool isShown = false;
+        SUBCASE("a log from warnings up") {}
+        SUBCASE("a log of everything") {
+            options.engineArguments = {"--log-level", "info"};
+            isShown = true;
+        }
+        editor_application application = {};
+        CONJURE_REQUIRE_OK(application.initialise(options, {}));
+        // A dotnet that knows its version and can publish nothing.
+        CONJURE_REQUIRE_OK(directory.write_text("Boot.csproj", "<Project />\n"));
+        const core::result<std::filesystem::path> dotnet = testing::replaying_copy(
+          directory,
+          std::filesystem::path(CONJURE_EDITOR_TEST_PROCESS_CHILD),
+          "fake_dotnet",
+          std::format(
+            "when --version echo {}\nwhen publish echo-exit 3 Game.cs does not compile\nexit 2\n",
+            engine::required_dotnet_sdk_version()
+          )
+        );
+        CONJURE_REQUIRE_OK(dotnet);
+        const std::u8string executable = dotnet.value().u8string();
+        application.context().set_prebuilt_managed_directory(directory.path() / "no_sdk");
+        application.context().set_bootstrap_project(directory.path() / "Boot.csproj");
+        application.context().set_dotnet_executable(std::string(executable.begin(), executable.end()));
+        int exitCode = -1;
+        std::string errors = {};
+        {
+            const stream_capture standardError(std::cerr);
+            const stream_capture standardOutput(std::cout);
+            exitCode = application.run();
+            errors = standardError.text();
+        }
+        application.shutdown();
+        CHECK(exitCode == 1);
+        const std::string log = editor_test::read_text_file(project / ".conjure" / "logs" / "export.log");
+        CAPTURE(log);
+        CAPTURE(errors);
+        // At INFO the engine says who it is before the line.
+        const std::string_view said = isShown ? "] export: Game.cs does not compile\n" : "] Game.cs does not compile\n";
+        CHECK(log.find(said) != std::string::npos);
+        CHECK(logs.contains(core::log_level::INFO, "Game.cs does not compile") == isShown);
+        // The last line is what the command line said.
+        constexpr std::string_view FAILED = "export failed: ";
+        REQUIRE(errors.starts_with(FAILED));
+        REQUIRE(errors.size() > FAILED.size() + 1);
+        CHECK(log.ends_with(errors.substr(FAILED.size())));
     }
 
     TEST_CASE("editor_application - opening a project puts back the game an interrupted export was replacing") {

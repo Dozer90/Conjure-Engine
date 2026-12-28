@@ -546,7 +546,8 @@ TEST_SUITE("assets/asset_cooker") {
         CHECK(report.value().warnings.size() == 2);
         CHECK(has_warning(report.value(), "'assets://alone.ta' skipped: record is MISSING_SOURCE"));
         CHECK(has_warning(report.value(), "'assets://orphan.xyz' skipped: record is NO_IMPORTER"));
-        CHECK(logs.contains(core::log_level::WARN, "'assets://orphan.xyz' skipped"));
+        // The export logs the warnings of the report, each once: one of the cooker's own would be there twice.
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "' skipped"));
         pack_reader reader = fixture.open_pack();
         CHECK(reader.toc().size() == 3);
         CHECK(reader.find(fixture.top) != nullptr);
@@ -942,7 +943,8 @@ TEST_SUITE("assets/asset_cooker") {
         REQUIRE(report.value().warnings.size() == 1);
         CHECK(report.value().warnings[0].starts_with("'" + font + "' not cooked: nothing reaches it and its import"));
         CHECK(report.value().warnings[0].find("the source is broken") != std::string::npos);
-        CHECK(logs.contains(core::log_level::WARN, "'" + font + "' not cooked"));
+        // The export logs the warnings of the report, each once: one of the cooker's own would be there twice.
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "'" + font + "' not cooked"));
 
         // A root that depends on it fails the cook with the importer's message.
         cook_settings reached = fixture.settings_for({hud});

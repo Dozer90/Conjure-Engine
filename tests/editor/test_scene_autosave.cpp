@@ -6,15 +6,18 @@
 
 #include "editor_test_support.h"
 
+#include "editor/core/commands/asset_duplicate.h"
 #include "editor/core/scene_autosave.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/core/clock.h"
+#include "conjure/core/error.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
+#include "conjure/core/result.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/types.h"
 #include "conjure/core/vfs/native_file_system.h"
@@ -24,6 +27,7 @@
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/editor_options.h"
+#include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/exit_code.h"
 #include "conjure/scene/scene.h"
@@ -47,6 +51,7 @@ using namespace conjure::editor;
 namespace {
     constexpr std::string_view LEVEL = "assets://scenes/level.scene.json";
     constexpr std::string_view OTHER = "assets://scenes/other.scene.json";
+    constexpr std::string_view RECOVERED = "assets://scenes/level_recovered.scene.json";
 
     [[nodiscard]] std::filesystem::path autosave_folder(const std::filesystem::path &project) {
         return project / ".conjure" / "autosave";
@@ -102,6 +107,50 @@ namespace {
         (void) scene_autosave::detach(editor.context());
         REQUIRE(copies_in(editor.project_directory()).size() == 1);
         open_scene(editor, LEVEL);
+    }
+
+    /// <summary>
+    /// leave_copy() with the entity "Unsaved", and then a session in which that copy is the open, unsaved scene.
+    /// </summary>
+    [[nodiscard]] scene_autosave &recover(editor_test::headless_editor &editor) {
+        leave_copy(editor, "Unsaved");
+        scene_autosave &autosave = begin_session(editor);
+        CONJURE_REQUIRE_OK(autosave.open_copy(editor.context()));
+        return autosave;
+    }
+
+    /// <summary>
+    /// What puts the saved scene back when a recovered one is left: scene.open, with its refusal as the error.
+    /// </summary>
+    [[nodiscard]] core::result<void> open_saved(editor_test::headless_editor &editor, std::string_view path) {
+        const auto reply = editor.send("scene.open", core::json::object({{"path", path}, {"discard", true}}));
+        if (!reply.ok) {
+            return core::make_error(reply.errorCode, reply.errorMessage);
+        }
+        return core::status::success();
+    }
+
+    /// <summary>
+    /// The .meta file beside 'file'.
+    /// </summary>
+    [[nodiscard]] std::filesystem::path meta_of(std::filesystem::path file) {
+        file += ".meta";
+        return file;
+    }
+
+    /// <summary>
+    /// Leaves 'path' as an asset whose file is gone. The open scene is OTHER then.
+    /// </summary>
+    void leave_missing_scene(editor_test::headless_editor &editor, std::string_view path, std::string_view name) {
+        save_scene_as(editor, path);
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto id = database.find_by_path(path);
+        REQUIRE(id.has_value());
+        save_scene_as(editor, OTHER);
+        const auto file = scene_file(editor, name);
+        REQUIRE(std::filesystem::remove(file));
+        REQUIRE(std::filesystem::remove(meta_of(file)));
+        CONJURE_REQUIRE_OK(database.mark_source_missing(*id));
     }
 
     [[nodiscard]] bool has_entity(editor_test::headless_editor &editor, std::string_view name) {
@@ -722,5 +771,500 @@ TEST_SUITE("editor/scene_autosave") {
             }
         }
         CHECK(copies_in(project.path()).empty() == (quit == engine::exit_code::OK));
+    }
+
+    TEST_CASE("scene_autosave - leaving a recovered scene opens the saved one and keeps the copy for the next start") {
+        editor_test::headless_editor editor = {};
+        scene_autosave &autosave = recover(editor);
+        editor_context &context = editor.context();
+        const auto copy = copies_in(editor.project_directory()).front();
+        const auto written = identity_of(copy);
+        const auto saved = editor_test::read_text_file(scene_file(editor, "level"));
+        std::string_view newest = "Unsaved";
+        bool rewritten = true;
+        // Windows keeps the lock file, which is in use, and with it the folder.
+        std::error_code inUse = {};
+        SUBCASE("nothing changed since it opened") {
+            rewritten = false;
+        }
+        SUBCASE("a connected program changed the scene") {
+            (void) editor.create_entity("Newer");
+            newest = "Newer";
+        }
+        SUBCASE("the copy was deleted") {
+            REQUIRE(std::filesystem::remove(copy));
+        }
+        SUBCASE("the copy's lock was deleted") {
+            auto lock = copy;
+            lock.replace_extension(".lock");
+            rewritten = std::filesystem::remove(lock, inUse);
+        }
+        SUBCASE("the whole folder was deleted") {
+            REQUIRE(std::filesystem::remove(copy));
+            (void) std::filesystem::remove_all(autosave_folder(editor.project_directory()), inUse);
+        }
+
+        CONJURE_REQUIRE_OK(autosave.leave_copy(context, [&editor] { return open_saved(editor, LEVEL); }));
+        CHECK(context.scene_path() == LEVEL);
+        CHECK_FALSE(context.scene_dirty());
+        CHECK_FALSE(has_entity(editor, "Unsaved"));
+        CHECK(editor_test::read_text_file(scene_file(editor, "level")) == saved);
+        // This session doesn't ask about it again.
+        CHECK(autosave.offer() == nullptr);
+        REQUIRE(copies_in(editor.project_directory()).size() == 1);
+        if (!rewritten) {
+            CHECK(identity_of(copy).same_file_and_time(written));
+        }
+
+        (void) scene_autosave::detach(context);
+        scene_autosave &next = begin_session(editor);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(next.offer()).path == LEVEL);
+        CONJURE_REQUIRE_OK(next.open_copy(context));
+        CHECK(has_entity(editor, "Unsaved"));
+        CHECK(has_entity(editor, newest));
+        CHECK(context.scene_path() == LEVEL);
+    }
+
+    TEST_CASE("scene_autosave - a copy left for later stays as it is beside the copies that follow") {
+        const testing::temp_directory project("scene_autosave_waiting");
+        editor_test::headless_editor_options options = {};
+        options.projectFolder = [&project](const testing::temp_directory &) {
+            return project.path();
+        };
+        std::filesystem::path waiting = {};
+        std::string before = {};
+        usize left = 1;
+        {
+            editor_test::headless_editor editor(options);
+            scene_autosave &autosave = recover(editor);
+            waiting = copies_in(project.path()).front();
+            before = editor_test::read_text_file(waiting);
+            CONJURE_REQUIRE_OK(autosave.leave_copy(editor.context(), [&editor] { return open_saved(editor, LEVEL); }));
+            (void) editor.create_entity("Newer");
+            autosave.tick(editor.context(), true);
+            REQUIRE(copies_in(project.path()).size() == 2);
+            SUBCASE("a crash leaves both, and both are offered") {
+                left = 2;
+                (void) scene_autosave::detach(editor.context());
+                scene_autosave &next = begin_session(editor);
+                const u64 first = CONJURE_REQUIRE_NOT_NULL(next.offer()).size;
+                next.later();
+                CHECK(CONJURE_REQUIRE_NOT_NULL(next.offer()).size != first);
+                next.later();
+                CHECK(next.offer() == nullptr);
+            }
+            SUBCASE("a save and a normal quit") {
+                (void) editor.ok("scene.save");
+                CHECK(copies_in(project.path()).size() == 1);
+                editor.application().request_quit(0);
+            }
+            SUBCASE("a normal quit without a save") {
+                editor.application().request_quit(0);
+            }
+        }
+        CHECK(copies_in(project.path()).size() == left);
+        CHECK(editor_test::read_text_file(waiting) == before);
+    }
+
+    TEST_CASE("scene_autosave - leaving a recovered scene that has no saved file keeps its copy too") {
+        editor_test::headless_editor editor = {};
+        editor_context &context = editor.context();
+        const auto open_empty = [&editor]() -> core::result<void> {
+            (void) editor.ok("scene.new", core::json::object({{"name", "Untitled"}, {"discard", true}}));
+            return core::status::success();
+        };
+        std::string_view original = "";
+        SUBCASE("it was never saved") {
+            (void) editor.ok("scene.new", core::json::object({{"name", "Draft"}, {"discard", true}}));
+            scene_autosave &interrupted = begin_session(editor);
+            (void) editor.create_entity("Unsaved");
+            interrupted.tick(context, true);
+            (void) scene_autosave::detach(context);
+        }
+        SUBCASE("its file is gone") {
+            leave_copy(editor, "Unsaved");
+            REQUIRE(std::filesystem::remove(scene_file(editor, "level")));
+            original = LEVEL;
+        }
+        CONJURE_REQUIRE_OK(open_empty());
+        scene_autosave &autosave = begin_session(editor);
+        CONJURE_REQUIRE_OK(autosave.open_copy(context));
+        CHECK(autosave.original() == original);
+        REQUIRE(context.scene_path().empty());
+        // With another change the copy is written once more, and it still has to say whose scene it is.
+        (void) editor.create_entity("Newer");
+
+        CONJURE_REQUIRE_OK(autosave.leave_copy(context, open_empty));
+        CHECK_FALSE(has_entity(editor, "Unsaved"));
+        CHECK_FALSE(context.scene_dirty());
+        CHECK(copies_in(editor.project_directory()).size() == 1);
+        (void) scene_autosave::detach(context);
+        scene_autosave &next = begin_session(editor);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(next.offer()).path == original);
+        CONJURE_REQUIRE_OK(next.open_copy(context));
+        CHECK(has_entity(editor, "Newer"));
+    }
+
+    TEST_CASE("scene_autosave - a recovered scene stays open while its copy can't be kept") {
+        editor_test::headless_editor editor = {};
+        scene_autosave &autosave = recover(editor);
+        const auto copy = copies_in(editor.project_directory()).front();
+        bool opened = false;
+        const auto leave = [&] {
+            return autosave.leave_copy(editor.context(), [&] {
+                opened = true;
+                return open_saved(editor, LEVEL);
+            });
+        };
+        const auto check_refused = [&](const std::string &content) {
+            CHECK_FALSE(leave().has_value());
+            CHECK_FALSE(opened);
+            CHECK(has_entity(editor, "Unsaved"));
+            CHECK(editor.context().scene_dirty());
+            CHECK(editor.context().scene_path() == LEVEL);
+            CHECK(editor_test::read_text_file(copy) == content);
+        };
+        SUBCASE("another program changed the copy") {
+            const auto changed = editor_test::read_text_file(copy) + " ";
+            editor_test::write_file_with_folders(copy, changed);
+            check_refused(changed);
+        }
+        SUBCASE("the last change can't be written, until the second try") {
+            (void) editor.create_entity("Newer");
+            {
+                const editor_test::replace_blocker blocker(copy);
+                if (blocker.active()) {
+                    check_refused(editor_test::read_text_file(copy));
+                }
+            }
+            CONJURE_REQUIRE_OK(leave());
+            CHECK_FALSE(has_entity(editor, "Newer"));
+            CHECK(editor_test::read_text_file(copy).find("Newer") != std::string::npos);
+        }
+    }
+
+    TEST_CASE("scene_autosave - a recovered scene stays open with its copy when the saved one doesn't open") {
+        editor_test::headless_editor editor = {};
+        scene_autosave &autosave = recover(editor);
+        SUBCASE("its file is gone") {}
+        SUBCASE("a merge left its marks in the file") {
+            editor.log().allow_errors();
+            editor_test::write_file_with_folders(scene_file(editor, "other"), "<<<<<<< ours\n");
+        }
+        const auto left = autosave.leave_copy(editor.context(), [&editor] { return open_saved(editor, OTHER); });
+        CHECK_FALSE(left.has_value());
+        CHECK(has_entity(editor, "Unsaved"));
+        CHECK(editor.context().scene_dirty());
+        CHECK(editor.context().scene_path() == LEVEL);
+        {
+            // The copy still belongs to this session.
+            const scene_autosave second(editor.context());
+            CHECK(second.offer() == nullptr);
+        }
+        CHECK(copies_in(editor.project_directory()).size() == 1);
+        (void) editor.ok("scene.save");
+        CHECK(std::filesystem::is_empty(autosave_folder(editor.project_directory())));
+    }
+
+    TEST_CASE("scene_autosave - a running game or half a change holds the recovered scene until it is over") {
+        editor_test::headless_editor editor = {};
+        scene_autosave &autosave = recover(editor);
+        editor_context &context = editor.context();
+        CONJURE_CHECK_OK(scene_autosave::can_replace_scene(context));
+        std::string_view end = {};
+        SUBCASE("a running game") {
+            (void) editor.ok("play.start");
+            end = "play.stop";
+        }
+        SUBCASE("a group of changes a program keeps open") {
+            (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Of a program"}}));
+            (void) editor.create_entity("Half");
+            end = "editor.end_transaction";
+        }
+        CHECK_FALSE(scene_autosave::can_replace_scene(context).has_value());
+        bool opened = false;
+        const auto left = autosave.leave_copy(context, [&opened]() -> core::result<void> {
+            opened = true;
+            return core::status::success();
+        });
+        CHECK_FALSE(left.has_value());
+        CHECK_FALSE(opened);
+        CHECK(has_entity(editor, "Unsaved"));
+
+        (void) editor.ok(end);
+        CONJURE_CHECK_OK(scene_autosave::can_replace_scene(context));
+        CONJURE_REQUIRE_OK(autosave.leave_copy(context, [&editor] { return open_saved(editor, LEVEL); }));
+        CHECK_FALSE(has_entity(editor, "Unsaved"));
+        CHECK(copies_in(editor.project_directory()).size() == 1);
+    }
+
+    TEST_CASE("scene_autosave - a recovered scene that was saved meanwhile gets no new copy when it is left") {
+        editor_test::headless_editor editor = {};
+        scene_autosave &autosave = recover(editor);
+        (void) editor.ok("scene.save");
+        CONJURE_REQUIRE_OK(autosave.leave_copy(editor.context(), [&editor] { return open_saved(editor, LEVEL); }));
+        CHECK(has_entity(editor, "Unsaved"));
+        CHECK_FALSE(editor.context().scene_dirty());
+        CHECK(std::filesystem::is_empty(autosave_folder(editor.project_directory())));
+    }
+
+    TEST_CASE("scene_autosave - a recovered scene saved under a new name leaves its original as it was") {
+        editor_test::headless_editor editor = {};
+        (void) recover(editor);
+        const auto files = editor_test::project_file_snapshot(editor.project_directory());
+        save_scene_as(editor, RECOVERED);
+        CHECK(editor.context().scene_path() == RECOVERED);
+        CHECK_FALSE(editor.context().scene_dirty());
+        CHECK(has_entity(editor, "Unsaved"));
+        const auto saved = editor_test::read_text_file(scene_file(editor, "level_recovered"));
+        CHECK(saved.find("Unsaved") != std::string::npos);
+        auto now = editor_test::project_file_snapshot(editor.project_directory());
+        CHECK(now.erase("assets/scenes/level_recovered.scene.json") == 1);
+        CHECK(now.erase("assets/scenes/level_recovered.scene.json.meta") == 1);
+        CHECK(now == files);
+        CHECK(std::filesystem::is_empty(autosave_folder(editor.project_directory())));
+    }
+
+    TEST_CASE("scene_autosave - a copy put off or saved under a new name leaves the open scene alone") {
+        editor_test::headless_editor editor = {};
+        leave_copy(editor, "Unsaved");
+        save_scene_as(editor, OTHER);
+        (void) editor.create_entity("Mine");
+        editor_context &context = editor.context();
+        scene_autosave &autosave = begin_session(editor);
+        REQUIRE(autosave.offer() != nullptr);
+        const auto copy = copies_in(editor.project_directory()).front();
+        const auto content = editor_test::read_text_file(copy);
+        const auto files = editor_test::project_file_snapshot(editor.project_directory());
+        const auto shown = editor.serialised_scene();
+        SUBCASE("put off") {
+            autosave.later();
+            CHECK(editor_test::read_text_file(copy) == content);
+            CHECK(editor_test::project_file_snapshot(editor.project_directory()) == files);
+            const scene_autosave next(context);
+            CHECK(next.offer() != nullptr);
+        }
+        SUBCASE("saved") {
+            std::string path(RECOVERED);
+            CONJURE_REQUIRE_OK(autosave.save_copy(context, path));
+            CHECK(path == RECOVERED);
+            const auto saved = editor_test::read_text_file(scene_file(editor, "level_recovered"));
+            CHECK(saved.find("Unsaved") != std::string::npos);
+            CHECK(content.ends_with("\n" + saved));
+            const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+            CHECK(database.find_by_path(RECOVERED).has_value());
+            CHECK(autosave.offer() == nullptr);
+            CHECK(std::filesystem::is_empty(autosave_folder(editor.project_directory())));
+            // Only the new scene and its .meta file came, so the original is as it was, byte for byte.
+            auto now = editor_test::project_file_snapshot(editor.project_directory());
+            CHECK(now.erase("assets/scenes/level_recovered.scene.json") == 1);
+            CHECK(now.erase("assets/scenes/level_recovered.scene.json.meta") == 1);
+            CHECK(now == files);
+        }
+        CHECK(editor.serialised_scene() == shown);
+        CHECK(context.scene_path() == OTHER);
+        CHECK(context.scene_dirty());
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(has_entity(editor, "Mine"));
+    }
+
+    TEST_CASE("scene_autosave - a copy can be saved while no scene is open, and none opens") {
+        editor_test::headless_editor editor = {};
+        leave_copy(editor, "Unsaved");
+        (void) editor.ok("scene.close");
+        scene_autosave &autosave = begin_session(editor);
+        std::string path(RECOVERED);
+        CONJURE_REQUIRE_OK(autosave.save_copy(editor.context(), path));
+        CHECK_FALSE(editor.context().has_scene());
+        const auto saved = editor_test::read_text_file(scene_file(editor, "level_recovered"));
+        CHECK(saved.find("Unsaved") != std::string::npos);
+        CHECK(std::filesystem::is_empty(autosave_folder(editor.project_directory())));
+    }
+
+    TEST_CASE("scene_autosave - a copy that can't be saved under a name changes no file and is still offered") {
+        editor_test::headless_editor editor = {};
+        leave_copy(editor, "Unsaved");
+        const auto target = scene_file(editor, "level_recovered");
+        std::string path(RECOVERED);
+        bool changes = false;
+        SUBCASE("a file has the name") {
+            editor_test::write_file_with_folders(target, "mine");
+        }
+        SUBCASE("a .meta file has it") {
+            editor_test::write_file_with_folders(meta_of(target), "mine");
+        }
+        SUBCASE("an asset whose file is missing has it") {
+            leave_missing_scene(editor, RECOVERED, "level_recovered");
+        }
+        SUBCASE("the scene it was made from still has a file") {
+            save_scene_as(editor, OTHER);
+            path = LEVEL;
+        }
+        SUBCASE("the open scene has it, without a file yet") {
+            (void) editor.ok("scene.new", core::json::object({{"name", "Level"}, {"path", RECOVERED}}));
+        }
+        SUBCASE("the open scene has it in another letter case") {
+            constexpr std::string_view SPELLED = "assets://scenes/Level_Recovered.scene.json";
+            (void) editor.ok("scene.new", core::json::object({{"name", "Level"}, {"path", SPELLED}}));
+        }
+        SUBCASE("it is not a scene's name") {
+            path = "assets://scenes/level_recovered.txt";
+        }
+        SUBCASE("another program changed the copy meanwhile") {
+            changes = true;
+        }
+        scene_autosave &autosave = begin_session(editor);
+        REQUIRE(autosave.offer() != nullptr);
+        const auto copy = copies_in(editor.project_directory()).front();
+        if (changes) {
+            editor_test::write_file_with_folders(copy, editor_test::read_text_file(copy) + " ");
+        }
+        const auto content = editor_test::read_text_file(copy);
+        const auto files = editor_test::project_file_snapshot(editor.project_directory());
+        CHECK_FALSE(autosave.save_copy(editor.context(), path).has_value());
+        CHECK(editor_test::project_file_snapshot(editor.project_directory()) == files);
+        CHECK(autosave.offer() != nullptr);
+        REQUIRE(copies_in(editor.project_directory()).size() == 1);
+        CHECK(editor_test::read_text_file(copy) == content);
+    }
+
+    TEST_CASE("scene_autosave - a copy saved under the name of its deleted scene stays the same asset") {
+        editor_test::headless_editor editor = {};
+        leave_copy(editor, "Unsaved");
+        const assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto asset = database.find_by_path(LEVEL);
+        REQUIRE(asset.has_value());
+        save_scene_as(editor, OTHER);
+        const auto file = scene_file(editor, "level");
+        REQUIRE(std::filesystem::remove(file));
+        SUBCASE("its .meta file is still there") {}
+        SUBCASE("its .meta file is gone too") {
+            REQUIRE(std::filesystem::remove(meta_of(file)));
+        }
+        std::string path(LEVEL);
+        CONJURE_REQUIRE_OK(begin_session(editor).save_copy(editor.context(), path));
+        CHECK(editor_test::read_text_file(file).find("Unsaved") != std::string::npos);
+        CHECK(editor_test::read_text_file(meta_of(file)).find(asset->to_string()) != std::string::npos);
+        CHECK(database.find_by_path(LEVEL) == asset);
+        CHECK(editor.context().scene_path() == OTHER);
+        CHECK(std::filesystem::is_empty(autosave_folder(editor.project_directory())));
+    }
+
+    TEST_CASE("scene_autosave - the free name for a recovered scene passes over every name in use") {
+        editor_test::headless_editor editor = {};
+        save_scene_as(editor, LEVEL);
+        const auto take = [&editor](std::string_view name) {
+            editor_test::write_file_with_folders(scene_file(editor, name), "mine");
+        };
+        std::string stem = "scenes/level_recovered";
+        std::string_view expected = "scenes/level_recovered 2.scene.json";
+        SUBCASE("nothing has it") {
+            expected = "scenes/level_recovered.scene.json";
+        }
+        SUBCASE("a file has it") {
+            take("level_recovered");
+        }
+        SUBCASE("a file has it in another letter case") {
+            take("Level_Recovered");
+        }
+        SUBCASE("only a .meta file has it") {
+            editor_test::write_file_with_folders(meta_of(scene_file(editor, "level_recovered")), "mine");
+        }
+        SUBCASE("an asset whose file is missing has it") {
+            leave_missing_scene(editor, RECOVERED, "level_recovered");
+        }
+        SUBCASE("the next name is in use as well") {
+            take("level_recovered");
+            take("level_recovered 2");
+            expected = "scenes/level_recovered 3.scene.json";
+        }
+        SUBCASE("the scene has a number already") {
+            stem = "scenes/level_recovered 2";
+            take("level_recovered 2");
+            expected = "scenes/level_recovered 3.scene.json";
+        }
+        SUBCASE("its folder isn't there yet") {
+            stem = "fresh/level_recovered";
+            expected = "fresh/level_recovered.scene.json";
+        }
+        const auto name = duplicating::first_free_name(editor.context(), stem, ".scene.json");
+        CONJURE_REQUIRE_OK(name);
+        CHECK(name.value() == expected);
+    }
+
+    TEST_CASE("scene_autosave - the size of a copy is compared with what Save would write") {
+        editor_test::headless_editor editor = {};
+        const auto sprite = editor.create_entity("Sky");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", sprite}, {"type", "sprite"}, {"value", core::json::object({{"layer", 1}})}
+        }));
+        save_scene_as(editor, LEVEL);
+        const auto file = scene_file(editor, "level");
+        const auto text = editor_test::read_text_file(file);
+        scene_autosave::recovery copy = {};
+        copy.path = LEVEL;
+        copy.size = text.size();
+        const auto says = [&](std::string_view words) {
+            const auto answer = scene_autosave::size_text(editor.context(), copy);
+            CAPTURE(answer);
+            CHECK(answer.find(words) != std::string::npos);
+        };
+        SUBCASE("larger") {
+            copy.size += 310;
+            says("310 bytes more");
+        }
+        SUBCASE("smaller") {
+            copy.size -= 1;
+            says("1 byte less");
+        }
+        SUBCASE("equal") {
+            says("the same");
+        }
+        SUBCASE("the open scene has a change that its file doesn't have") {
+            (void) editor.create_entity("Mine");
+            says("the same");
+        }
+        SUBCASE("another program wrote the file with line breaks, and another scene is open") {
+            (void) editor.create_entity("Mine");
+            save_scene_as(editor, OTHER);
+            const auto parsed = core::json::document::parse(text);
+            CONJURE_REQUIRE_OK(parsed);
+            std::string lines = {};
+            for (const char letter : parsed.value().to_string(true)) {
+                if (letter == '\n') {
+                    lines += '\r';
+                }
+                lines += letter;
+            }
+            REQUIRE(lines.size() > text.size());
+            editor_test::write_file_with_folders(file, lines);
+            says("the same");
+        }
+        SUBCASE("the file is older than a field of a component") {
+            constexpr std::string_view FIELD = R"(,"order":0)";
+            auto older = text;
+            const auto at = older.find(FIELD);
+            REQUIRE(at != std::string::npos);
+            older.erase(at, FIELD.size());
+            editor_test::write_file_with_folders(file, older);
+            open_scene(editor, LEVEL);
+            says("the same");
+            // Closed, only what the file holds is known.
+            (void) editor.ok("scene.close");
+            says("10 bytes more");
+        }
+    }
+
+    TEST_CASE("scene_autosave - a copy without a saved file has only its own size") {
+        editor_test::headless_editor editor = {};
+        scene_autosave::recovery copy = {};
+        copy.size = 100;
+        SUBCASE("the scene was never saved") {}
+        SUBCASE("the scene's file is gone") {
+            save_scene_as(editor, LEVEL);
+            REQUIRE(std::filesystem::remove(scene_file(editor, "level")));
+            copy.path = LEVEL;
+        }
+        CHECK(scene_autosave::size_text(editor.context(), copy) == "100 bytes");
     }
 }

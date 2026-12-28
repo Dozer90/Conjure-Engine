@@ -8,6 +8,7 @@
 #include "editor/core/scene_autosave.h"
 
 #include "conjure/editor/command_dispatcher.h"
+#include "conjure/editor/editor_application.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/protocol/protocol_message.h"
@@ -18,6 +19,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/core/uuid.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/engine/project.h"
 #include "conjure/ui/ui_registry.h"
@@ -41,6 +43,21 @@ using namespace conjure;
 using namespace conjure::editor;
 
 namespace {
+
+    constexpr std::string_view SKY = "assets://box/sky.png";
+    constexpr std::string_view KEEPER = "assets://keeper.prefab.json";
+
+    // The importer reads only the images that a texture uses.
+    constexpr std::string_view TREE =
+      R"({"asset":{"version":"2.0"},"images":[{"uri":"box/sky.png"}],"textures":[{"source":0}]})";
+
+    [[nodiscard]] std::vector<std::string> texts(const core::json::value &list) {
+        std::vector<std::string> found = {};
+        for (const auto item : list) {
+            found.emplace_back(item.as_string());
+        }
+        return found;
+    }
 
     struct resolution_fixture {
         editor_test::headless_editor editor = {};
@@ -104,6 +121,37 @@ namespace {
             request.set("expected", result.root()["expected"]);
             request.set("dryRun", false);
             return request;
+        }
+
+        // A prefab whose file names an asset in a script of a class that nobody knows. What the list is for can't be
+        // told, so that place can't be cleared.
+        [[nodiscard]] std::filesystem::path keeper(const std::string &named) {
+            (void) editor.ok("prefab.create", core::json::object({
+              {"entity", editor.create_entity("Keeper")}, {"path", "keeper"}
+            }));
+            const auto file = assets / "keeper.prefab.json";
+            auto saved = core::json::document::parse_file(file);
+            CONJURE_REQUIRE_OK(saved);
+            const auto script = core::json::object({
+              {"class", "Game.Unavailable"}, {"fields", core::json::object({{"values", core::json::array({named})}})}
+            });
+            REQUIRE(saved.value().set_pointer(
+              "/archive/entities/0/components/conjure.scripting.script_component",
+              core::json::object({{"scripts", core::json::array({script})}})
+            ));
+            CONJURE_REQUIRE_OK(saved.value().write_file(file, true));
+            return file;
+        }
+
+        // Another asset that names the sky, in place of the sprite, which has it no more.
+        void only_user(std::string_view name, std::string_view source) {
+            (void) editor.ok("component.remove", core::json::object({{"entity", sprite}, {"type", "sprite"}}));
+            editor_test::write_file_with_folders(assets / name, source);
+            (void) editor.ok("asset.import", core::json::object({{"source", name}}));
+        }
+
+        [[nodiscard]] std::string material() const {
+            return "{\"textures\":{\"baseColour\":\"" + sky + "\"}}";
         }
     };
 
@@ -761,7 +809,9 @@ TEST_SUITE("editor/asset_resolution") {
         }
         CHECK(std::ranges::find(users, "assets://tree.gltf") != users.end());
         CHECK_FALSE(row["reason"].as_string().empty());
-        CHECK_FALSE(editor.send("asset.delete", test.ask("clear")).ok);
+        const auto refused = editor.send("asset.delete", test.ask("clear"));
+        CHECK_FALSE(refused.ok);
+        CHECK(texts(refused.errorDetails.root()["references"]) == std::vector<std::string>{"assets://tree.gltf"});
         CHECK(std::filesystem::exists(test.assets / "box/sky.png"));
     }
 
@@ -989,7 +1039,11 @@ TEST_SUITE("editor/asset_resolution") {
         const auto preview = test.editor.ok("asset.delete", test.ask(""));
         const auto row = preview.root()["referenceRows"][0];
         CHECK_FALSE(row["reason"].as_string().empty());
-        CHECK_FALSE(test.editor.send("asset.delete", test.ask("clear")).ok);
+        const auto refused = test.editor.send("asset.delete", test.ask("clear"));
+        CHECK_FALSE(refused.ok);
+        const auto details = refused.errorDetails.root();
+        CHECK(texts(details["references"]) == std::vector<std::string>{"assets://item.prefab.json"});
+        CHECK_FALSE(details["missingSource"].as_bool(true));
         CHECK(editor_test::read_text_file(file) == original);
         CHECK(test.current() == test.sky);
     }
@@ -1200,5 +1254,407 @@ TEST_SUITE("editor/asset_resolution") {
         (void) test.editor.ok("history.undo");
         CHECK(test.current() == test.sky);
         CHECK_FALSE(std::filesystem::exists(path));
+    }
+
+    TEST_CASE("asset.delete - with force a missing file goes and only a place that can't be cleared still names it") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        const auto id = core::uuid::parse(test.sky);
+        REQUIRE(id.has_value());
+        const std::vector<std::string> dead = {std::string(KEEPER)};
+        const auto keeper = test.keeper(test.sky);
+        const auto kept = editor_test::read_text_file(keeper);
+        const auto paint = test.assets / "paint.cmat";
+        editor_test::write_file_with_folders(paint, test.material());
+        (void) editor.ok("asset.import", core::json::object({{"source", "paint.cmat"}}));
+        const auto file = test.assets / "box/sky.png";
+        const auto meta = test.assets / "box/sky.png.meta";
+        REQUIRE(std::filesystem::remove(file));
+        auto request = test.ask("clear");
+        request.set("force", true);
+        const auto preview = editor.ok("asset.delete", request);
+        const auto row = preview.root()["referenceRows"][0];
+        CHECK(row["users"].size() == 3);
+        CHECK(texts(row["deadLinks"]) == dead);
+        CHECK(preview.root()["ready"].as_bool());
+        const auto done = editor.ok("asset.delete", test.confirm(request));
+        CHECK(texts(done.root()["brokenReferences"]) == dead);
+        {
+            auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+            for (int pass = 0; pass < 2; ++pass) {
+                CHECK(test.current().empty());
+                CHECK(editor_test::read_text_file(paint).find(test.sky) == std::string::npos);
+                CHECK(editor_test::read_text_file(keeper) == kept);
+                CHECK_FALSE(database.contains(*id));
+                CHECK_FALSE(std::filesystem::exists(meta));
+                // One step for the references and the record. The file itself was gone before.
+                (void) editor.ok("history.undo");
+                CHECK(test.current() == test.sky);
+                CHECK(editor_test::read_text_file(paint) == test.material());
+                CHECK(editor_test::read_text_file(keeper) == kept);
+                CHECK(database.find_by_path(SKY) == id);
+                CHECK(std::filesystem::exists(meta));
+                CHECK_FALSE(std::filesystem::exists(file));
+                (void) editor.ok("history.redo");
+            }
+            CHECK(test.current().empty());
+            CONJURE_REQUIRE_OK(database.scan());
+            CHECK_FALSE(database.contains(*id));
+        }
+        const auto project = editor.project_directory();
+        editor.trust_project(project);
+        (void) editor.ok("project.open", core::json::object({{"path", project.generic_string()}, {"discard", true}}));
+        editor.pump(1);
+        REQUIRE_FALSE(editor.application().has_pending_project_open());
+        CHECK_FALSE(CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database()).contains(*id));
+    }
+
+    TEST_CASE("asset.delete - with force a missing model goes as a whole while two of its parts are in use") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto file = test.assets / "tree.gltf";
+        editor_test::write_file_with_folders(
+          file, R"({"asset":{"version":"2.0"},"materials":[{"name":"Bark"},{"name":"Leaf"}]})"
+        );
+        (void) editor.ok("asset.import", core::json::object({{"source", "tree.gltf"}}));
+        const auto model = database.find_by_path("assets://tree.gltf");
+        const auto bark = database.find_by_path("assets://tree.gltf#material/0");
+        const auto leaf = database.find_by_path("assets://tree.gltf#material/1");
+        REQUIRE(model.has_value());
+        REQUIRE(bark.has_value());
+        REQUIRE(leaf.has_value());
+        const auto keeper = test.keeper(bark->to_string());
+        const auto kept = editor_test::read_text_file(keeper);
+        const auto materials = core::json::array({bark->to_string(), leaf->to_string()});
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", editor.create_entity("Tree")}, {"type", "mesh_renderer"},
+          {"value", core::json::object({{"materials", materials}})}
+        }));
+        const auto scene = editor.serialised_scene();
+        REQUIRE(std::filesystem::remove(file));
+        const auto clear = [](const core::uuid &part) {
+            return core::json::object({{"asset", part.to_string()}, {"action", "clear"}});
+        };
+        const auto request = core::json::object({
+          {"asset", "assets://tree.gltf"}, {"force", true}, {"dryRun", true},
+          {"resolutions", core::json::array({clear(*bark), clear(*leaf)})}
+        });
+        const std::vector<std::string> dead = {std::string(KEEPER)};
+        const auto preview = editor.ok("asset.delete", request);
+        const auto rows = preview.root()["referenceRows"];
+        REQUIRE(rows.size() == 2);
+        CHECK(texts(rows[0]["deadLinks"]) == dead);
+        CHECK(rows[1]["deadLinks"].size() == 0);
+        const auto done = editor.ok("asset.delete", test.confirm(request));
+        CHECK(texts(done.root()["brokenReferences"]) == dead);
+        for (const auto &id : {*model, *bark, *leaf}) {
+            CHECK_FALSE(database.contains(id));
+        }
+        const auto cleared = editor.serialised_scene();
+        CHECK(cleared.find(bark->to_string()) == std::string::npos);
+        CHECK(cleared.find(leaf->to_string()) == std::string::npos);
+        CHECK(editor_test::read_text_file(keeper) == kept);
+        // One step for both parts.
+        (void) editor.ok("history.undo");
+        CHECK(editor.serialised_scene() == scene);
+        for (const auto &id : {*model, *bark, *leaf}) {
+            CHECK(database.contains(id));
+        }
+    }
+
+    TEST_CASE("asset.delete - with force the open scene closes when its missing file goes, and Undo leaves it closed") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        (void) editor.ok("scene.save");
+        const auto id = database.find_by_path(editor_test::TEST_SCENE);
+        REQUIRE(id.has_value());
+        const auto keeper = test.keeper(id->to_string());
+        const auto kept = editor_test::read_text_file(keeper);
+        (void) editor.ok("scene.save");
+        REQUIRE(std::filesystem::remove(editor_test::test_scene_file(editor)));
+        const auto clear = core::json::object({{"asset", id->to_string()}, {"action", "clear"}});
+        const auto request = core::json::object({
+          {"asset", id->to_string()}, {"closeOpenScene", true}, {"force", true}, {"dryRun", true},
+          {"resolutions", core::json::array({clear})}
+        });
+        const auto done = editor.ok("asset.delete", test.confirm(request));
+        CHECK(texts(done.root()["brokenReferences"]) == std::vector<std::string>{std::string(KEEPER)});
+        CHECK(done.root()["closedScene"].as_bool());
+        CHECK_FALSE(editor.context().has_scene());
+        CHECK_FALSE(database.contains(*id));
+        CHECK(editor_test::read_text_file(keeper) == kept);
+        (void) editor.ok("history.undo");
+        CHECK(database.find_by_path(editor_test::TEST_SCENE) == id);
+        CHECK_FALSE(editor.context().has_scene());
+    }
+
+    TEST_CASE("asset.delete - a file that can't be written keeps every reference, and the same answer works later") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        for (const std::string_view name : {"early.cmat", "locked/paint.cmat"}) {
+            editor_test::write_file_with_folders(test.assets / name, test.material());
+            (void) editor.ok("asset.import", core::json::object({{"source", name}}));
+        }
+        REQUIRE(std::filesystem::remove(test.assets / "box/sky.png"));
+        auto request = test.ask("clear");
+        request.set("force", true);
+        request = test.confirm(request);
+        const auto before = editor_test::capture_snapshot(editor);
+        {
+            const editor_test::replace_blocker hold(test.assets / "locked/paint.cmat");
+            if (!hold.active()) {
+                return;
+            }
+            // The other material is written first, so it has to get its reference back.
+            const auto refused = editor.send("asset.delete", request);
+            REQUIRE_FALSE(refused.ok);
+            CHECK(refused.errorCode == protocol_error_code::IO_ERROR);
+        }
+        CHECK(editor_test::capture_snapshot(editor) == before);
+        (void) editor.ok("asset.delete", request);
+        CHECK(test.current().empty());
+        for (const std::string_view name : {"early.cmat", "locked/paint.cmat"}) {
+            CHECK(editor_test::read_text_file(test.assets / name).find(test.sky) == std::string::npos);
+        }
+    }
+
+    TEST_CASE("asset.delete - without force a missing file stays while a place that can't be cleared names it") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        (void) test.keeper(test.sky);
+        REQUIRE(std::filesystem::remove(test.assets / "box/sky.png"));
+        const auto before = editor_test::capture_snapshot(editor);
+        auto request = test.ask("clear");
+        request.set("dryRun", false);
+        const auto refused = editor.send("asset.delete", request);
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+        const auto details = refused.errorDetails.root();
+        CHECK(details["missingSource"].as_bool());
+        CHECK(details["path"].as_string() == SKY);
+        // The sprite in the open scene uses it too, but that place can be cleared.
+        CHECK(details["count"].as_u64() == 1);
+        CHECK(texts(details["references"]) == std::vector<std::string>{std::string(KEEPER)});
+        CHECK(editor_test::capture_snapshot(editor) == before);
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        CHECK(database.find_by_path(SKY).has_value());
+    }
+
+    TEST_CASE("asset.delete - force never takes a file that is there while a place can't be cleared") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        (void) test.keeper(test.sky);
+        const auto file = test.assets / "box/sky.png";
+        const auto before = editor_test::capture_snapshot(editor);
+        const auto preview = editor.ok("asset.delete", test.ask(""));
+        REQUIRE(preview.root()["referenceRows"].size() == 1);
+        CHECK(preview.root()["referenceRows"][0]["deadLinks"].size() == 0);
+        auto request = test.ask("clear");
+        request.set("force", true);
+        SUBCASE("it was there all along") {
+            request.set("dryRun", false);
+        }
+        SUBCASE("it came back after the person agreed") {
+            const auto bytes = editor_test::read_text_file(file);
+            REQUIRE(std::filesystem::remove(file));
+            request = test.confirm(request);
+            editor_test::write_file_with_folders(file, bytes);
+        }
+        const auto refused = editor.send("asset.delete", request);
+        REQUIRE_FALSE(refused.ok);
+        CHECK_FALSE(refused.errorDetails.root()["missingSource"].as_bool(true));
+        CHECK(editor_test::capture_snapshot(editor) == before);
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        CHECK(database.find_by_path(SKY).has_value());
+    }
+
+    TEST_CASE("asset.delete - force never takes the file of another asset that has the missing one's name") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto lost = core::uuid::parse(test.sky);
+        REQUIRE(lost.has_value());
+        REQUIRE(std::filesystem::remove(test.assets / "box/sky.png.meta"));
+        CONJURE_REQUIRE_OK(database.scan());
+        const auto owner = database.find_by_path(SKY);
+        REQUIRE(owner.has_value());
+        REQUIRE(owner != lost);
+        REQUIRE(database.is_shadowed(*lost));
+        const auto before = editor_test::capture_snapshot(editor);
+        auto request = test.ask("clear");
+        request.set("force", true);
+        REQUIRE_FALSE(editor.send("asset.delete", test.confirm(request)).ok);
+        CHECK(editor_test::capture_snapshot(editor) == before);
+        CHECK(database.find_by_path(SKY) == owner);
+        CHECK(database.contains(*lost));
+    }
+
+    TEST_CASE("asset.delete_folder - force leaves no dead links for a file of the folder that is missing") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        (void) test.keeper(test.sky);
+        editor_test::write_file_with_folders(test.assets / "box/extra.txt", "extra");
+        REQUIRE(std::filesystem::remove(test.assets / "box/sky.png"));
+        const auto before = editor_test::capture_snapshot(editor);
+        const auto preview = editor.ok("asset.delete_folder", test.ask("", "", true));
+        REQUIRE(preview.root()["referenceRows"].size() == 1);
+        CHECK(preview.root()["referenceRows"][0]["deadLinks"].size() == 0);
+        auto request = test.ask("clear", "", true);
+        request.set("force", true);
+        request.set("dryRun", false);
+        const auto refused = editor.send("asset.delete_folder", request);
+        REQUIRE_FALSE(refused.ok);
+        CHECK(texts(refused.errorDetails.root()["references"]) == std::vector<std::string>{std::string(KEEPER)});
+        CHECK(editor_test::capture_snapshot(editor) == before);
+    }
+
+    TEST_CASE("asset.delete - a file that only missing files use goes without a question, and Undo brings it back") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        std::string user = "tree.gltf";
+        std::string source(TREE);
+        SUBCASE("a material") {
+            user = "paint.cmat";
+            source = test.material();
+        }
+        SUBCASE("a model with it as a texture") {}
+        SUBCASE("a model that spells it in another letter case") {
+            if (!std::filesystem::exists(test.assets / "Box/Sky.png")) {
+                MESSAGE("This volume tells letter case apart, so the model would name another file.");
+                return;
+            }
+            source.replace(source.find("box/sky.png"), std::string_view("box/sky.png").size(), "Box/Sky.png");
+        }
+        test.only_user(user, source);
+        REQUIRE(editor.ok("asset.delete", test.ask("")).root()["referenceRows"].size() == 1);
+        REQUIRE(std::filesystem::remove(test.assets / user));
+        const auto preview = editor.ok("asset.delete", test.ask(""));
+        CHECK(preview.root()["referenceRows"].size() == 0);
+        CHECK(preview.root()["ready"].as_bool());
+
+        const auto file = test.assets / "box/sky.png";
+        const auto bytes = editor_test::read_text_file(file);
+        (void) editor.ok("asset.delete", test.confirm(test.ask("")));
+        CHECK_FALSE(std::filesystem::exists(file));
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == bytes);
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        CHECK(database.find_by_path(SKY) == core::uuid::parse(test.sky));
+    }
+
+    TEST_CASE("asset.delete - a missing file that only a missing material uses goes without force") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto id = core::uuid::parse(test.sky);
+        REQUIRE(id.has_value());
+        test.only_user("paint.cmat", test.material());
+        const auto paint = database.find_by_path("assets://paint.cmat");
+        REQUIRE(paint.has_value());
+        // The open scene uses the material, and only through it the texture.
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", test.sprite}, {"type", "mesh_renderer"},
+          {"value", core::json::object({{"materials", core::json::array({paint->to_string()})}})}
+        }));
+        (void) editor.ok("scene.save");
+        const auto request = core::json::object({{"asset", test.sky}});
+        REQUIRE(std::filesystem::remove(test.assets / "box/sky.png"));
+        CONJURE_REQUIRE_OK(database.mark_source_missing(*id));
+        // While the material is there, the scene still gets the texture through it.
+        CHECK_FALSE(editor.send("asset.delete", request).ok);
+        REQUIRE(database.contains(*id));
+
+        REQUIRE(std::filesystem::remove(test.assets / "paint.cmat"));
+        const auto preview = editor.ok("asset.delete", test.ask(""));
+        CHECK(preview.root()["referenceRows"].size() == 0);
+        (void) editor.ok("asset.delete", request);
+        CHECK_FALSE(database.contains(*id));
+        (void) editor.ok("history.undo");
+        CHECK(database.find_by_path(SKY) == id);
+    }
+
+    TEST_CASE("asset.delete - a missing file that only a missing model uses goes without force") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto id = core::uuid::parse(test.sky);
+        REQUIRE(id.has_value());
+        test.only_user("tree.gltf", TREE);
+        REQUIRE(std::filesystem::remove(test.assets / "box/sky.png"));
+        CONJURE_REQUIRE_OK(database.mark_source_missing(*id));
+        REQUIRE(editor.ok("asset.delete", test.ask("")).root()["referenceRows"].size() == 1);
+        REQUIRE(std::filesystem::remove(test.assets / "tree.gltf"));
+        const auto preview = editor.ok("asset.delete", test.ask(""));
+        CHECK(preview.root()["referenceRows"].size() == 0);
+        (void) editor.ok("asset.delete", core::json::object({{"asset", test.sky}}));
+        CHECK_FALSE(database.contains(*id));
+        (void) editor.ok("history.undo");
+        CHECK(database.find_by_path(SKY) == id);
+    }
+
+    TEST_CASE("asset.delete_folder - a missing file outside uses nothing in the folder") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        std::string user = "tree.gltf";
+        SUBCASE("a material") {
+            user = "paint.cmat";
+            test.only_user(user, test.material());
+        }
+        SUBCASE("a model with a texture in the folder") {
+            test.only_user(user, TREE);
+        }
+        auto request = core::json::object({{"path", "assets://box"}, {"dryRun", true}});
+        REQUIRE(editor.ok("asset.delete_folder", request).root()["usedCount"].as_u64() == 1);
+        REQUIRE(std::filesystem::remove(test.assets / user));
+        const auto preview = editor.ok("asset.delete_folder", request);
+        CHECK(preview.root()["usedCount"].as_u64() == 0);
+        request.set("expected", preview.root()["expected"]);
+        request.set("dryRun", false);
+        (void) editor.ok("asset.delete_folder", request);
+        CHECK_FALSE(std::filesystem::exists(test.assets / "box"));
+        (void) editor.ok("history.undo");
+        CHECK(std::filesystem::exists(test.assets / "box/sky.png"));
+    }
+
+    TEST_CASE("asset.delete - the open scene uses its assets also after its own file is gone") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        (void) editor.ok("scene.save");
+        REQUIRE_FALSE(editor.context().scene_dirty());
+        REQUIRE(std::filesystem::remove(editor_test::test_scene_file(editor)));
+        SUBCASE("a missing file stays in the list") {
+            auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+            const auto id = core::uuid::parse(test.sky);
+            REQUIRE(id.has_value());
+            REQUIRE(std::filesystem::remove(test.assets / "box/sky.png"));
+            CONJURE_REQUIRE_OK(database.mark_source_missing(*id));
+            const auto refused = editor.send("asset.delete", core::json::object({{"asset", test.sky}}));
+            REQUIRE_FALSE(refused.ok);
+            CHECK(refused.errorDetails.root()["references"][0].as_string() == editor_test::TEST_SCENE);
+            CHECK(database.contains(*id));
+        }
+        SUBCASE("a folder stays") {
+            const auto refused = editor.send("asset.delete_folder", core::json::object({{"path", "assets://box"}}));
+            REQUIRE_FALSE(refused.ok);
+            CHECK(refused.errorDetails.root()["usedCount"].as_u64() == 1);
+            CHECK(std::filesystem::exists(test.assets / "box/sky.png"));
+        }
+    }
+
+    TEST_CASE("asset.delete - a scene saved without the reference is no user, whatever its last import noted") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        (void) editor.ok("scene.save");
+        (void) editor.ok("component.remove", core::json::object({{"entity", test.sprite}, {"type", "sprite"}}));
+        (void) editor.ok("scene.save");
+        const auto preview = editor.ok("asset.delete", test.ask(""));
+        CHECK(preview.root()["referenceRows"].size() == 0);
+        CHECK(preview.root()["ready"].as_bool());
+        (void) editor.ok("asset.delete", test.confirm(test.ask("")));
+        CHECK_FALSE(std::filesystem::exists(test.assets / "box/sky.png"));
+        (void) editor.ok("history.undo");
+        CHECK(std::filesystem::exists(test.assets / "box/sky.png"));
     }
 }

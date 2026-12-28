@@ -16,6 +16,7 @@
 #include "conjure/assets/binary_asset.h"
 #include "conjure/core/dynamic_library.h"
 #include "conjure/core/executable_path.h"
+#include "conjure/core/file_lock.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
@@ -37,6 +38,7 @@
 #include "conjure/modules/module_consumer.h"
 #include "conjure/modules/module_error.h"
 #include "conjure/modules/module_manager.h"
+#include "conjure/modules/module_manifest.h"
 #include "conjure/modules/module_registry.h"
 #include "conjure/modules/module_types.h"
 #include "conjure/scene/scene.h"
@@ -77,6 +79,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -1787,16 +1790,19 @@ TEST_SUITE("engine/export") {
         CHECK_FALSE(std::filesystem::exists(outputDir / "project.json"));
     }
 
-    TEST_CASE("export_pipeline - a native module without an extensions.build preset is not built and named in a "
-      "warning") {
-        // Step 1 needs the preset project.json names under extensions.build; without one it runs no tool and the
-        // export goes on with a warning.
+    TEST_CASE("export_pipeline - a finished binary without sources needs neither a step nor a warning") {
+        // A bought or downloaded add-on: its folder holds no CMake build, and the project names no preset for one.
+        // Step 1 has nothing to build then, and that is how it should be, so nothing warns of it.
         log_capture logs = {};
         temp_directory directory("engine_export_native_no_preset");
         const std::filesystem::path projectDir = directory.path() / "project";
         const std::filesystem::path outputDir = directory.path() / "out";
         project loaded = engine_test::write_project(projectDir, "native_no_preset");
         CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        const modules::binary_triplet triplet = modules::host_binary_triplet(modules::build_config::DISTRIBUTION);
+        const std::filesystem::path binary = modules::module_binary_directory(projectDir, triplet)
+          / core::dynamic_library::decorate_name("native_game");
+        write_file(binary, "from the shop");
 
         const core::result<export_report> ran =
           export_native(loaded, outputDir, CONJURE_EXPORT_TOOL_STUB_PATH, 60.0, {});
@@ -1804,14 +1810,18 @@ TEST_SUITE("engine/export") {
         CONJURE_REQUIRE_OK(ran);
         CHECK_FALSE(ran.value().nativeModuleBuilt);
         check_steps(ran.value(), {"build_game_module", "publish_managed", "copy_runtime"});
-        // It names the file the preset goes into.
-        CHECK(count_warnings(ran.value(), loaded.file_name() + " has no extensions.build preset") == 1);
+        for (const std::string &warning : ran.value().warnings) {
+            CAPTURE(warning);
+            CHECK(warning.find("native_game") == std::string::npos);
+        }
+        CHECK(file_text(binary) == "from the shop");
         CHECK_FALSE(std::filesystem::exists(projectDir / STUB_CALLS_FILE));
         CHECK(std::filesystem::is_regular_file(outputDir / "project.json"));
     }
 
     TEST_CASE("export_pipeline - an export that ships the game module without building it says so") {
-        // The binary of the last build went into the game without a word, however old it was.
+        // The binary of the last build went into the game without a word, however old it was. Only an add-on with
+        // sources has a last build: a finished binary is what a person put there.
         log_capture logs = {};
         const temp_directory directory("engine_export_unbuilt_module");
         const std::filesystem::path projectDir = directory.path() / "project";
@@ -1831,10 +1841,14 @@ TEST_SUITE("engine/export") {
         application app(project_desc(loaded, 0));
         CONJURE_REQUIRE_OK(app.initialise());
         usize expected = 0;
-        SUBCASE("a module with a binary") {
+        SUBCASE("a module with sources") {
             // Written once the module is loaded: the application would try to load the binary (export_native).
             CONJURE_REQUIRE_OK(directory.write_text("project/module.json", NATIVE_MODULE_MANIFEST));
+            CONJURE_REQUIRE_OK(directory.write_text("project/CMakeLists.txt", "add_library(native_game)"));
             expected = 1;
+        }
+        SUBCASE("a module with a finished binary has nothing to build") {
+            CONJURE_REQUIRE_OK(directory.write_text("project/module.json", NATIVE_MODULE_MANIFEST));
         }
         SUBCASE("a module without one has nothing to build") {}
         const auto copying = export_pipeline::steps_with_work(loaded, app.context().modules, false);
@@ -1851,7 +1865,7 @@ TEST_SUITE("engine/export") {
         app.shutdown();
         CONJURE_REQUIRE_OK(ran);
         CHECK(ran.value().modulesExported == 2);
-        CHECK(count_warnings(ran.value(), "The game module was not built by this export") == expected);
+        CHECK(count_warnings(ran.value(), "did not build the C++ add-on 'native_game'") == expected);
     }
 
     TEST_CASE("export_pipeline - copy_runtime ships the shader indexes and blobs, not depfiles or editor fonts") {
@@ -9696,3 +9710,1325 @@ TEST_SUITE("engine/export") {
     }
 }
 #endif
+
+// The C++ add-ons of a game, which step 1 builds and step 4 copies.
+namespace {
+
+    // What CMake keeps in the CMakeCache.txt of a build folder, as far as the export reads it: a generator that builds
+    // the one configuration it was set up for, the same without one, so nobody knows what it builds, and a generator
+    // with several, which fails by itself without the one it is told.
+    constexpr std::string_view DISTRIBUTION_CACHE =
+      "CMAKE_GENERATOR:INTERNAL=Ninja\nCMAKE_BUILD_TYPE:STRING=Distribution\n";
+    constexpr std::string_view UNNAMED_CACHE = "CMAKE_GENERATOR:INTERNAL=Ninja\nCMAKE_BUILD_TYPE:STRING=\n";
+    constexpr std::string_view SEVERAL_CACHE = "CMAKE_GENERATOR:INTERNAL=Ninja Multi-Config\n";
+    // What the stub is told, once for all add-ons, when the project names the preset "dist".
+    constexpr std::string_view PRESET_CALL = "--build --preset dist --config Distribution\n";
+    // What the file "out/cooked/content.cpak" of an addon_fixture holds.
+    constexpr std::string_view EARLIER_PACK = "earlier";
+
+    /// <summary>
+    /// The path with '/' between its folders as UTF-8, as the export gives it to cmake and names it in its messages.
+    /// </summary>
+    [[nodiscard]] std::string generic_utf8(const std::filesystem::path &path) {
+        const std::u8string text = path.generic_u8string();
+        return std::string(text.begin(), text.end());
+    }
+
+    /// <summary>
+    /// How many captured lines of 'level' hold 'text'.
+    /// </summary>
+    [[nodiscard]] usize count_lines(const log_capture &logs, core::log_level level, std::string_view text) {
+        const std::vector<std::string> lines = logs.messages(level);
+        return static_cast<usize>(std::ranges::count_if(lines, [text](const std::string &line) {
+            return line.find(text) != std::string::npos;
+        }));
+    }
+
+    /// <summary>
+    /// An open project with the C++ add-ons 'names' in its modules folder, and an earlier export of it in "out". Each
+    /// add-on starts as a finished binary, without sources and without the binary itself: a case places that, and
+    /// makes it one with sources (write_sources(), set_up()). The export's cmake is conjure_export_tool_stub, which
+    /// does as script() says.
+    /// </summary>
+    struct addon_fixture {
+        log_capture logs = {};
+        temp_directory directory{"addon"};
+        std::filesystem::path root = {};
+        std::filesystem::path output = {};
+        std::vector<std::string> earlier = {};      // the files of the earlier export
+        std::unique_ptr<application> app = {};
+
+        explicit addon_fixture(
+          const std::vector<std::string_view> &names,
+          std::string_view preset = {},
+          std::string_view extraJson = {}
+        ) {
+            std::string json = preset.empty() ? "" : std::format(R"("extensions": {{"build": "{}"}})", preset);
+            json += (json.empty() || extraJson.empty() ? "" : ", ") + std::string(extraJson);
+            const project written = engine_test::write_project(directory.path() / "project", "addons", {}, json);
+            root = written.root_directory();
+            output = directory.path() / "out";
+            write_file(root / "assets" / "data" / "notes.bytes", "x");
+            CONJURE_REQUIRE_OK(directory.write_text("out/project.json", R"({"cooked": true})"));
+            CONJURE_REQUIRE_OK(directory.write_text("out/cooked/content.cpak", EARLIER_PACK));
+            earlier = stepwise_listing(output);
+            for (const std::string_view name : names) {
+                write_file(folder(name) / "module.json", manifest(name, ""));
+            }
+            application_desc desc = project_desc(written, 0);
+            desc.config.logLevel = core::log_level::INFO;
+            app = std::make_unique<application>(std::move(desc));
+            CONJURE_REQUIRE_OK(app->initialise());
+            // Only now: the application would try to load the binary, while the export reads the file again.
+            for (const std::string_view name : names) {
+                declare(name);
+            }
+        }
+
+        [[nodiscard]] static std::string manifest(std::string_view name, std::string_view extra) {
+            constexpr std::string_view START =
+              R"({{"schema": 1, "name": "{}", "version": "1.0.0", "kind": "plugin", "engine": "*"{}}})";
+            return std::format(START, name, extra);
+        }
+
+        /// <summary>
+        /// Writes the module.json of an add-on that names its binary, with 'extra' behind it.
+        /// </summary>
+        void declare(std::string_view name, std::string_view extra = {}) const {
+            write_file(folder(name) / "module.json", manifest(name, std::format(R"(, "binary": "{}"{})", name, extra)));
+        }
+
+        [[nodiscard]] std::filesystem::path folder(std::string_view name) const {
+            return root / "modules" / std::string(name);
+        }
+
+        /// <summary>
+        /// The Distribution build of an add-on, which the export ships.
+        /// </summary>
+        [[nodiscard]] std::filesystem::path binary(std::string_view name) const {
+            const modules::binary_triplet triplet = modules::host_binary_triplet(modules::build_config::DISTRIBUTION);
+            return modules::module_binary_directory(folder(name), triplet) / core::dynamic_library::decorate_name(name);
+        }
+
+        /// <summary>
+        /// Where that file lies while only a new build may take its place.
+        /// </summary>
+        [[nodiscard]] std::filesystem::path last(std::string_view name) const {
+            return folder(name) / "bin" / ("last_" + core::dynamic_library::decorate_name(name));
+        }
+
+        [[nodiscard]] std::filesystem::path cache(std::string_view name) const {
+            return folder(name) / "build" / "CMakeCache.txt";
+        }
+
+        /// <summary>
+        /// Gives an add-on sources whose CMake build nobody has set up.
+        /// </summary>
+        void write_sources(std::string_view name) const {
+            write_file(folder(name) / "CMakeLists.txt", "add_library(addon SHARED addon.cpp)\n");
+        }
+
+        /// <summary>
+        /// Gives an add-on sources whose CMake build is set up, with 'text' as its CMakeCache.txt.
+        /// </summary>
+        void set_up(std::string_view name, std::string_view text) const {
+            write_sources(name);
+            write_file(cache(name), text);
+        }
+
+        void place(std::string_view name, std::string_view text) const {
+            write_file(binary(name), text);
+        }
+
+        /// <summary>
+        /// The lines the stub works through (export_tool_stub.cpp).
+        /// </summary>
+        void script(std::string_view lines) const {
+            write_file(root / STUB_MODE_FILE, lines);
+        }
+
+        /// <summary>
+        /// The stub's line that builds an add-on: 'text' is the new binary.
+        /// </summary>
+        [[nodiscard]] std::string build_line(std::string_view name, std::string_view text) const {
+            return std::format("write {} {}\n", generic_utf8(binary(name).lexically_relative(root)), text);
+        }
+
+        /// <summary>
+        /// The command line that builds an add-on in its own build folder.
+        /// </summary>
+        [[nodiscard]] std::string build_call(std::string_view name) const {
+            return std::format("--build {} --config Distribution\n", generic_utf8(folder(name) / "build"));
+        }
+
+        /// <summary>
+        /// The command lines the stub was given, one per line. Empty when no cmake ran.
+        /// </summary>
+        [[nodiscard]] std::string calls() const {
+            return file_text(root / STUB_CALLS_FILE);
+        }
+
+        /// <summary>
+        /// An export into "out" that builds the add-ons.
+        /// </summary>
+        [[nodiscard]] export_settings settings() const {
+            export_settings wanted = stepwise_settings(output);
+            wanted.buildNativeModule = true;
+            wanted.cmakeExecutable = CONJURE_EXPORT_TOOL_STUB_PATH;
+            wanted.processTimeoutSeconds = 60.0;
+            return wanted;
+        }
+
+        [[nodiscard]] core::result<export_report> run(const export_settings &wanted) const {
+            return export_pipeline(app->context()).run(wanted);
+        }
+
+        [[nodiscard]] core::result<std::unique_ptr<export_run>> begin(const export_settings &wanted) const {
+            return export_pipeline(app->context()).begin(wanted);
+        }
+
+        /// <summary>
+        /// Begins an export and cancels it once step 1 has ended well. Returns the error of a step 1 that failed.
+        /// </summary>
+        [[nodiscard]] core::result<void> run_step_1(const export_settings &wanted) const {
+            const core::result<std::unique_ptr<export_run>> begun = begin(wanted);
+            CONJURE_REQUIRE_OK(begun);
+            export_run &active = *begun.value();
+            while (active.current_step() == export_pipeline::STEP_NAMES[0]) {
+                active.advance(export_wait::BLOCK);
+            }
+            if (!active.finished()) {
+                return core::result<void>::success();
+            }
+            const core::result<export_report> ended = active.take_result();
+            REQUIRE_FALSE(ended.has_value());
+            return ended.get_error();
+        }
+
+        [[nodiscard]] const project &loaded() const {
+            return CONJURE_REQUIRE_NOT_NULL(app->context().project);
+        }
+
+        void unload(std::string_view name) const {
+            modules::module_manager &manager = CONJURE_REQUIRE_NOT_NULL(app->context().modules);
+            CONJURE_REQUIRE_OK(manager.unload(manager.registry().find(core::string_id(name))));
+        }
+
+        /// <summary>
+        /// Whether another build of the add-ons could begin now, as the editor's module.build asks it.
+        /// </summary>
+        [[nodiscard]] bool can_build() const {
+            const core::result<core::file_lock> lock = lock_addon_builds(loaded());
+            if (!lock.has_value()) {
+                CONJURE_CHECK_ERROR(lock, core::error_code::INVALID_STATE);
+            }
+            return lock.has_value();
+        }
+
+        void check_earlier_export() const {
+            CHECK(stepwise_listing(output) == earlier);
+            CHECK(file_text(output / "cooked" / "content.cpak") == EARLIER_PACK);
+            CHECK(file_text(output / "project.json") == R"({"cooked": true})");
+        }
+
+        /// <summary>
+        /// Checks that an export ended in step 1 with an error that holds each of 'texts'.
+        /// </summary>
+        template <typename ValueType>
+        void check_step_1_failed(
+          const core::result<ValueType> &ended,
+          const std::vector<std::string> &texts
+        ) const {
+            CONJURE_CHECK_ERROR(ended, engine_error::EXPORT_FAILED);
+            REQUIRE_FALSE(ended.has_value());
+            const std::string message = ended.get_error().message();
+            CAPTURE(message);
+            CHECK(message.find("build_game_module") != std::string::npos);
+            for (const std::string &text : texts) {
+                CAPTURE(text);
+                CHECK(message.find(text) != std::string::npos);
+            }
+        }
+    };
+
+    /// <summary>
+    /// Sets or removes INCLUDE, by which Microsoft's compiler finds its headers, for this process while it lives. The
+    /// one of a Developer Command Prompt is read only to be put back; elsewhere nobody sets it.
+    /// </summary>
+    class include_variable final {
+        private:
+            std::string mBefore = {};
+
+        public:
+            explicit include_variable(bool isSet) {
+#if CONJURE_PLATFORM_WINDOWS
+                char *text = nullptr;
+                usize size = 0;
+                REQUIRE(_dupenv_s(&text, &size, "INCLUDE") == 0);
+                if (text != nullptr) {
+                    mBefore = text;
+                    std::free(text);
+                }
+#endif
+                set(isSet ? "C:/tools/include" : "");
+            }
+
+            ~include_variable() {
+                set(mBefore);
+            }
+
+            include_variable(const include_variable &) = delete;
+            include_variable &operator=(const include_variable &) = delete;
+
+        private:
+            static void set(const std::string &value) {
+#if CONJURE_PLATFORM_WINDOWS
+                // An empty value removes the variable.
+                CHECK(_putenv_s("INCLUDE", value.c_str()) == 0);
+#else
+                const int failed = value.empty() ? unsetenv("INCLUDE") : setenv("INCLUDE", value.c_str(), 1);
+                CHECK(failed == 0);
+#endif
+            }
+    };
+}
+
+TEST_SUITE("engine/export") {
+
+    // What a person has: the last build of an add-on, a finished binary and the earlier export.
+
+    TEST_CASE("export_run - step 1 with a preset ships a new build or puts the last one back") {
+        // Nobody knows the folder a preset builds in, so an old binary could pass as the new one. It lies aside while
+        // cmake works, and only a new build takes its place.
+        const addon_fixture fixture({"alpha"}, "dist");
+        fixture.write_sources("alpha");
+        fixture.place("alpha", "last build");
+        std::string shipped = {};
+        std::vector<std::string> refusal = {"'alpha'"};
+        SUBCASE("a new build ships and the last one goes") {
+            fixture.script(fixture.build_line("alpha", "new build"));
+            shipped = "new build";
+        }
+        SUBCASE("cmake ends well without a build") {}
+        SUBCASE("cmake fails after half a file") {
+            fixture.script(fixture.build_line("alpha", "half a file") + "exit 3\n");
+            refusal = {"exited with 3"};
+        }
+
+        const core::result<export_report> ran = fixture.run(fixture.settings());
+
+        CHECK(fixture.calls() == PRESET_CALL);
+        CHECK_FALSE(std::filesystem::exists(fixture.last("alpha")));
+        if (!shipped.empty()) {
+            CONJURE_REQUIRE_OK(ran);
+            CHECK(ran.value().nativeModuleBuilt);
+            CHECK(file_text(fixture.binary("alpha")) == shipped);
+            return;
+        }
+        fixture.check_step_1_failed(ran, refusal);
+        CHECK(file_text(fixture.binary("alpha")) == "last build");
+        fixture.check_earlier_export();
+    }
+
+    TEST_CASE("export_run - an export that is stopped while cmake works puts the last build back") {
+        const addon_fixture fixture({"alpha"}, "dist");
+        fixture.write_sources("alpha");
+        fixture.place("alpha", "last build");
+        export_settings settings = fixture.settings();
+        settings.cmakeExecutable = stepwise_waiting_cmake(fixture.directory);
+        core::result<std::unique_ptr<export_run>> begun = fixture.begin(settings);
+        CONJURE_REQUIRE_OK(begun);
+        begun.value()->advance(export_wait::POLL);
+        REQUIRE_FALSE(begun.value()->finished());
+        CHECK_FALSE(std::filesystem::exists(fixture.binary("alpha")));
+        CHECK(file_text(fixture.last("alpha")) == "last build");
+        fixture.place("alpha", "half a file");
+
+        bool isBack = true;
+        SUBCASE("cancelled") {
+            begun.value()->cancel();
+            CONJURE_CHECK_ERROR(begun.value()->take_result(), core::error_code::CANCELLED);
+        }
+        SUBCASE("dropped by its host") {
+            begun.value().reset();
+        }
+        SUBCASE("a last build that cannot go back stays aside and the log names it") {
+            // A file has the name of the folder the binary was in.
+            const std::filesystem::path taken = fixture.binary("alpha").parent_path();
+            std::error_code error = {};
+            std::filesystem::remove_all(taken, error);
+            REQUIRE_FALSE(error);
+            write_file(taken, "a file");
+            begun.value()->cancel();
+            CHECK(count_lines(fixture.logs, core::log_level::WARN, utf8(fixture.last("alpha").filename())) == 1);
+            isBack = false;
+        }
+
+        CHECK(std::filesystem::exists(fixture.last("alpha")) != isBack);
+        CHECK(file_text(isBack ? fixture.binary("alpha") : fixture.last("alpha")) == "last build");
+        fixture.check_earlier_export();
+    }
+
+    TEST_CASE("export_run - a build that a killed editor left aside is back before anything is copied") {
+        // An editor that dies in step 1 leaves the last build in bin/last_<file>. Every later export looks for it, also
+        // one that builds nothing, since that one copies the last build too.
+        const addon_fixture fixture({"alpha"});
+        struct left_behind {
+            std::string_view inPlace = {};
+            std::string_view aside = {};
+            std::string_view shipped = {};
+        };
+        std::vector<left_behind> left = {};
+        SUBCASE("with sources the one aside is the good one") {
+            fixture.set_up("alpha", DISTRIBUTION_CACHE);
+            left = {{"half a file", "last build", "last build"}, {"", "last build", "last build"}};
+        }
+        SUBCASE("a finished binary that a person has put there since is the good one") {
+            left = {{"from the shop", "older", "from the shop"}};
+        }
+        SUBCASE("a finished binary that only lies aside is put back") {
+            left = {{"", "from the shop", "from the shop"}};
+        }
+        for (const bool builds : {false, true}) {
+            CAPTURE(builds);
+            for (const left_behind &files : left) {
+                CAPTURE(files.inPlace);
+                std::error_code error = {};
+                std::filesystem::remove(fixture.binary("alpha"), error);
+                REQUIRE_FALSE(error);
+                if (!files.inPlace.empty()) {
+                    fixture.place("alpha", files.inPlace);
+                }
+                write_file(fixture.last("alpha"), files.aside);
+                export_settings settings = fixture.settings();
+                settings.buildNativeModule = builds;
+                CONJURE_CHECK_OK(fixture.run(settings));
+                CHECK(file_text(fixture.binary("alpha")) == files.shipped);
+                CHECK_FALSE(std::filesystem::exists(fixture.last("alpha")));
+            }
+        }
+    }
+
+    TEST_CASE("export_run - a preset that follows a killed editor starts with the good binary") {
+        const addon_fixture fixture({"alpha"}, "dist");
+        std::string_view expected = {};
+        bool isBuilt = true;
+        fixture.place("alpha", "in its place");
+        write_file(fixture.last("alpha"), "aside");
+        SUBCASE("a finished binary the preset leaves out keeps its place") {
+            expected = "in its place";
+        }
+        SUBCASE("a finished binary the preset builds is the new one") {
+            fixture.script(fixture.build_line("alpha", "new build"));
+            expected = "new build";
+        }
+        SUBCASE("a finished binary keeps its place when cmake fails") {
+            fixture.script(fixture.build_line("alpha", "half a file") + "exit 3\n");
+            expected = "in its place";
+            isBuilt = false;
+        }
+        SUBCASE("with sources the one aside is the good one when cmake fails") {
+            fixture.write_sources("alpha");
+            fixture.script(fixture.build_line("alpha", "half a file") + "exit 3\n");
+            expected = "aside";
+            isBuilt = false;
+        }
+
+        const core::result<export_report> ran = fixture.run(fixture.settings());
+
+        CHECK(ran.has_value() == isBuilt);
+        CHECK(fixture.calls() == PRESET_CALL);
+        CHECK(file_text(fixture.binary("alpha")) == expected);
+        CHECK_FALSE(std::filesystem::exists(fixture.last("alpha")));
+    }
+
+    TEST_CASE("export_run - a build left aside that cannot be put back ends step 1 and stays") {
+        const addon_fixture fixture({"alpha"});
+        fixture.set_up("alpha", DISTRIBUTION_CACHE);
+        write_file(fixture.last("alpha"), "last build");
+        write_file(fixture.binary("alpha").parent_path(), "a file");
+
+        const core::result<export_report> ran = fixture.run(fixture.settings());
+
+        fixture.check_step_1_failed(ran, {"'alpha'", utf8(fixture.last("alpha").filename())});
+        CHECK(fixture.calls().empty());
+        CHECK(file_text(fixture.last("alpha")) == "last build");
+        fixture.check_earlier_export();
+    }
+
+    TEST_CASE("export_run - a preset that builds one of two finished add-ons gives the other its binary back") {
+        const addon_fixture fixture({"alpha", "beta"}, "dist");
+        fixture.place("alpha", "alpha from the shop");
+        fixture.place("beta", "beta from the shop");
+        fixture.script(fixture.build_line("alpha", "new build"));
+
+        const core::result<export_report> ran = fixture.run(fixture.settings());
+
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(file_text(fixture.binary("alpha")) == "new build");
+        CHECK(file_text(fixture.binary("beta")) == "beta from the shop");
+        for (const std::string_view name : {"alpha", "beta"}) {
+            CAPTURE(name);
+            CHECK_FALSE(std::filesystem::exists(fixture.last(name)));
+        }
+        CHECK(count_warnings(ran.value(), "add-on") == 0);
+        CHECK(count_lines(fixture.logs, core::log_level::INFO, "did not build the C++ add-on 'beta'") == 1);
+        CHECK(count_lines(fixture.logs, core::log_level::INFO, "did not build the C++ add-on 'alpha'") == 0);
+    }
+
+    TEST_CASE("export_run - only an add-on set up without a configuration is moved aside in its own build") {
+        // Its CMakeLists.txt may choose Distribution, and nothing tells. A build that is known to make Distribution may
+        // find the binary up to date, and must find it in its place then.
+        const addon_fixture fixture({"alpha", "beta"});
+        fixture.set_up("beta", DISTRIBUTION_CACHE);
+        fixture.place("alpha", "alpha's last build");
+        fixture.place("beta", "beta's last build");
+        SUBCASE("with an empty entry") {
+            fixture.set_up("alpha", UNNAMED_CACHE);
+        }
+        SUBCASE("without an entry") {
+            fixture.set_up("alpha", "CMAKE_GENERATOR:INTERNAL=Ninja\n");
+        }
+        export_settings settings = fixture.settings();
+        settings.cmakeExecutable = stepwise_waiting_cmake(fixture.directory);
+        core::result<std::unique_ptr<export_run>> begun = fixture.begin(settings);
+        CONJURE_REQUIRE_OK(begun);
+        export_run &run = *begun.value();
+        run.advance(export_wait::POLL);
+        REQUIRE_FALSE(run.finished());
+
+        CHECK_FALSE(std::filesystem::exists(fixture.binary("alpha")));
+        CHECK(file_text(fixture.last("alpha")) == "alpha's last build");
+        CHECK(file_text(fixture.binary("beta")) == "beta's last build");
+        CHECK_FALSE(std::filesystem::exists(fixture.last("beta")));
+
+        fixture.place("alpha", "alpha's new build");
+        write_file(fixture.root / "release.txt", "go");
+        while (!run.finished()) {
+            run.advance(export_wait::BLOCK);
+        }
+        CONJURE_CHECK_OK(run.take_result());
+        CHECK(file_text(fixture.binary("alpha")) == "alpha's new build");
+        CHECK_FALSE(std::filesystem::exists(fixture.last("alpha")));
+        CHECK(file_text(fixture.binary("beta")) == "beta's last build");
+    }
+
+    TEST_CASE("export_run - an add-on set up without a configuration fails without a new build") {
+        const addon_fixture fixture({"alpha"});
+        fixture.set_up("alpha", UNNAMED_CACHE);
+        std::string_view last = "last build";
+        SUBCASE("cmake ends well and the last build is back") {}
+        SUBCASE("cmake ends well and there was no last build") {
+            last = "";
+        }
+        SUBCASE("cmake fails after half a file and the last build is back") {
+            fixture.script(fixture.build_line("alpha", "half a file") + "exit 3\n");
+        }
+        if (!last.empty()) {
+            fixture.place("alpha", last);
+        }
+
+        const core::result<export_report> ran = fixture.run(fixture.settings());
+
+        fixture.check_step_1_failed(ran, {"'alpha'"});
+        CHECK(fixture.calls() == fixture.build_call("alpha"));
+        CHECK(std::filesystem::exists(fixture.binary("alpha")) != last.empty());
+        CHECK(file_text(fixture.binary("alpha")) == last);
+        CHECK_FALSE(std::filesystem::exists(fixture.last("alpha")));
+        fixture.check_earlier_export();
+    }
+
+    // What is refused before anything is written.
+
+    TEST_CASE("export_pipeline - begin refuses a C++ add-on whose build is not set up and writes nothing") {
+        const addon_fixture fixture({"alpha", "beta"});
+        fixture.place("alpha", "from the shop");
+        fixture.place("beta", "last build");
+        fixture.write_sources("beta");
+        SUBCASE("without a build folder") {}
+        SUBCASE("with a folder named build that CMake did not make") {
+            // A person may export a game into one of that name.
+            write_file(fixture.folder("beta") / "build" / "project.json", "{}");
+        }
+        for (const std::filesystem::path &folder : {fixture.output, fixture.directory.path() / "new" / "out"}) {
+            CAPTURE(generic_utf8(folder));
+            export_settings settings = fixture.settings();
+            settings.outputDirectory = folder;
+            const core::result<std::unique_ptr<export_run>> begun = fixture.begin(settings);
+            fixture.check_step_1_failed(begun, {"'beta'"});
+            CHECK(begun.get_error().message().find("'alpha'") == std::string::npos);
+        }
+        CHECK_FALSE(std::filesystem::exists(fixture.directory.path() / "new"));
+        CHECK_FALSE(std::filesystem::exists(fixture.root / ".conjure" / "addon_build.lock"));
+        CHECK(fixture.calls().empty());
+        CHECK(file_text(fixture.binary("beta")) == "last build");
+        fixture.check_earlier_export();
+    }
+
+    TEST_CASE("export_pipeline - begin refuses a preset name that cmake could read as an option") {
+        const addon_fixture fixture({"alpha"}, "--fresh");
+        fixture.write_sources("alpha");
+        fixture.place("alpha", "last build");
+        fixture.check_step_1_failed(fixture.begin(fixture.settings()), {"extensions"});
+        CHECK(fixture.calls().empty());
+        CHECK_FALSE(std::filesystem::exists(fixture.root / ".conjure" / "addon_build.lock"));
+        CHECK(file_text(fixture.binary("alpha")) == "last build");
+        fixture.check_earlier_export();
+    }
+
+    TEST_CASE("addon_build_arguments - name the preset or the add-on's own build folder in any configuration") {
+        // module.build of the editor and the export ask here, so both give cmake the same command line.
+        const temp_directory directory("addon_arguments");
+        const auto projectWith = [&directory](std::string_view preset) {
+            const std::string json = std::format(R"("extensions": {{"build": "{}"}})", preset);
+            return engine_test::write_project(directory.path() / "project", "arguments", {}, json);
+        };
+        const std::filesystem::path addon = directory.unicode() / "addon";
+        SUBCASE("a preset, whatever the add-on's folder holds") {
+            write_file(addon / "build" / "CMakeCache.txt", DISTRIBUTION_CACHE);
+            const auto arguments = addon_build_arguments(projectWith("dist-1.2_x"), "addon", addon, "Development");
+            CONJURE_REQUIRE_OK(arguments);
+            CHECK(arguments.value()
+              == std::vector<std::string>{"--build", "--preset", "dist-1.2_x", "--config", "Development"});
+        }
+        SUBCASE("a preset as the member of an object") {
+            constexpr std::string_view JSON = R"("extensions": {"build": {"preset": "dist"}})";
+            const project loaded = engine_test::write_project(directory.path() / "project", "arguments", {}, JSON);
+            const auto arguments = addon_build_arguments(loaded, "addon", addon, "Distribution");
+            CONJURE_REQUIRE_OK(arguments);
+            CHECK(arguments.value()
+              == std::vector<std::string>{"--build", "--preset", "dist", "--config", "Distribution"});
+        }
+        SUBCASE("a build folder outside ASCII") {
+            write_file(addon / "build" / "CMakeCache.txt", DISTRIBUTION_CACHE);
+            const auto arguments = addon_build_arguments(projectWith(""), "addon", addon, "Distribution");
+            CONJURE_REQUIRE_OK(arguments);
+            CHECK(arguments.value()
+              == std::vector<std::string>{"--build", generic_utf8(addon / "build"), "--config", "Distribution"});
+        }
+        SUBCASE("neither of the two") {
+            CONJURE_CHECK_ERROR(
+              addon_build_arguments(projectWith(""), "addon", addon, "Distribution"),
+              core::error_code::INVALID_STATE
+            );
+        }
+        SUBCASE("a preset name with other characters than a name has") {
+            write_file(addon / "build" / "CMakeCache.txt", DISTRIBUTION_CACHE);
+            for (const std::string_view preset : {"--fresh", "-", "a b", "../dist", "a;b", "a&b", "%PATH%"}) {
+                CAPTURE(preset);
+                CONJURE_CHECK_ERROR(
+                  addon_build_arguments(projectWith(preset), "addon", addon, "Distribution"),
+                  core::error_code::INVALID_STATE
+                );
+            }
+        }
+    }
+
+    // Two programs never build and copy the same add-on at once.
+
+    TEST_CASE("export_run - other builds of the add-ons wait from begin until step 4 has copied them") {
+        const addon_fixture fixture({"alpha"});
+        fixture.place("alpha", "last build");
+        export_settings settings = fixture.settings();
+        SUBCASE("an export that builds an add-on") {
+            fixture.set_up("alpha", DISTRIBUTION_CACHE);
+        }
+        SUBCASE("an export that copies its last build") {
+            fixture.set_up("alpha", DISTRIBUTION_CACHE);
+            settings.buildNativeModule = false;
+        }
+        SUBCASE("an export that copies a finished binary") {}
+        REQUIRE(fixture.can_build());
+
+        core::result<std::unique_ptr<export_run>> begun = fixture.begin(settings);
+        CONJURE_REQUIRE_OK(begun);
+        export_run &run = *begun.value();
+        for (const std::string_view step : {"build_game_module", "cook_assets", "publish_managed", "export_modules"}) {
+            CAPTURE(step);
+            REQUIRE(run.current_step() == step);
+            // The first call of a step with a tool only starts it.
+            while (run.current_step() == step) {
+                CHECK_FALSE(fixture.can_build());
+                run.advance(export_wait::BLOCK);
+            }
+        }
+        REQUIRE(run.current_step() == "copy_runtime");
+        CHECK(fixture.can_build());
+        while (!run.finished()) {
+            run.advance(export_wait::BLOCK);
+        }
+        CONJURE_CHECK_OK(run.take_result());
+    }
+
+    TEST_CASE("export_run - other builds of the add-ons go on after an export that did not finish") {
+        const addon_fixture fixture({"alpha"});
+        fixture.set_up("alpha", DISTRIBUTION_CACHE);
+        fixture.place("alpha", "last build");
+        export_settings settings = fixture.settings();
+        const auto runUntil = [](export_run &run, std::string_view step) {
+            while (!run.finished() && run.current_step() != step) {
+                run.advance(export_wait::BLOCK);
+            }
+        };
+        SUBCASE("cancelled in any step up to the copy") {
+            for (const std::string_view step :
+                 {"build_game_module", "cook_assets", "publish_managed", "export_modules"}) {
+                CAPTURE(step);
+                core::result<std::unique_ptr<export_run>> begun = fixture.begin(settings);
+                CONJURE_REQUIRE_OK(begun);
+                runUntil(*begun.value(), step);
+                REQUIRE_FALSE(begun.value()->finished());
+                CHECK_FALSE(fixture.can_build());
+                begun.value()->cancel();
+                // The host may keep the ended run for as long as it shows it.
+                CHECK(fixture.can_build());
+            }
+        }
+        SUBCASE("a failed cmake") {
+            fixture.script("exit 3\n");
+            core::result<std::unique_ptr<export_run>> begun = fixture.begin(settings);
+            CONJURE_REQUIRE_OK(begun);
+            runUntil(*begun.value(), "cook_assets");
+            REQUIRE(begun.value()->finished());
+            CHECK(fixture.can_build());
+        }
+        SUBCASE("a failed step after step 1") {
+            std::string_view step = {};
+            SUBCASE("the cook") {
+                step = "cook_assets";
+            }
+            SUBCASE("the copy") {
+                step = "export_modules";
+            }
+            core::result<std::unique_ptr<export_run>> begun = fixture.begin(settings);
+            CONJURE_REQUIRE_OK(begun);
+            export_run &run = *begun.value();
+            runUntil(run, step);
+            // Neither step goes on without a module the export began with.
+            fixture.unload("alpha");
+            run.advance(export_wait::BLOCK);
+            REQUIRE(run.finished());
+            const core::result<export_report> ended = run.take_result();
+            REQUIRE_FALSE(ended.has_value());
+            CHECK(ended.get_error().message().find(step) != std::string::npos);
+            CHECK(fixture.can_build());
+        }
+        SUBCASE("a refusal once the lock is held") {
+            settings.artifactsDirectory = fixture.output / "obj";
+            CHECK_FALSE(fixture.begin(settings).has_value());
+            CHECK(fixture.can_build());
+            settings.artifactsDirectory.clear();
+            settings.replaceEarlierExport = false;
+            CONJURE_CHECK_ERROR(fixture.begin(settings), core::error_code::ALREADY_EXISTS);
+            CHECK(fixture.can_build());
+        }
+        fixture.check_earlier_export();
+    }
+
+    TEST_CASE("export_pipeline - begin is refused while another build of the add-ons runs and writes nothing") {
+        const addon_fixture fixture({"alpha"});
+        fixture.set_up("alpha", DISTRIBUTION_CACHE);
+        fixture.place("alpha", "last build");
+        core::result<core::file_lock> other = lock_addon_builds(fixture.loaded());
+        CONJURE_REQUIRE_OK(other);
+        REQUIRE(other.value().held());
+        export_settings settings = fixture.settings();
+        for (const bool builds : {true, false}) {
+            CAPTURE(builds);
+            settings.buildNativeModule = builds;
+            for (const std::filesystem::path &folder : {fixture.output, fixture.directory.path() / "new" / "out"}) {
+                settings.outputDirectory = folder;
+                fixture.check_step_1_failed(fixture.begin(settings), {"is being built"});
+            }
+        }
+        CHECK_FALSE(std::filesystem::exists(fixture.directory.path() / "new"));
+        CHECK(fixture.calls().empty());
+        fixture.check_earlier_export();
+
+        other.value().release();
+        CONJURE_CHECK_OK(fixture.run(settings));
+    }
+
+    TEST_CASE("export_pipeline - a game without a C++ add-on neither takes the lock of the builds nor waits for it") {
+        const addon_fixture fixture({});
+        CONJURE_CHECK_OK(fixture.run(fixture.settings()));
+        CHECK_FALSE(std::filesystem::exists(fixture.root / ".conjure" / "addon_build.lock"));
+        const core::result<core::file_lock> other = lock_addon_builds(fixture.loaded());
+        CONJURE_REQUIRE_OK(other);
+        CONJURE_CHECK_OK(fixture.run(fixture.settings()));
+    }
+
+    // What the CMakeCache.txt of an add-on's own build folder says, and what step 1 makes of it.
+
+    TEST_CASE("export_run - a build folder of another configuration is refused before cmake runs") {
+        // Such a build ends well with its own configuration, and the old binary would ship as the new one.
+        const addon_fixture fixture({"alpha"});
+        fixture.place("alpha", "last build");
+        const std::array<std::string_view, 8> caches = {
+            "CMAKE_GENERATOR:INTERNAL=Ninja\nCMAKE_BUILD_TYPE:STRING=Development\n",
+            "CMAKE_GENERATOR:INTERNAL=Ninja\r\nCMAKE_BUILD_TYPE:STRING=Development\r\n",
+            "CMAKE_GENERATOR:INTERNAL=Unix Makefiles\nCMAKE_BUILD_TYPE:STRING=Release\n",
+            // The list of what the entry may be is no choice, and neither is a list that this generator ignores.
+            "CMAKE_BUILD_TYPE-STRINGS:INTERNAL=Development;Distribution\nCMAKE_BUILD_TYPE:STRING=Development\n",
+            "CMAKE_CONFIGURATION_TYPES:STRING=Development;Distribution\nCMAKE_BUILD_TYPE:STRING=Development\n",
+            "CMAKE_BUILD_TYPE:STRING=DistributionTest\n",
+            "CMAKE_GENERATOR:INTERNAL=Xcode\nCMAKE_BUILD_TYPE:STRING=Distribution\n",
+            "CMAKE_GENERATOR:INTERNAL=Xcode\nCMAKE_CONFIGURATION_TYPES:STRING=Debug;Release\n",
+        };
+        for (const std::string_view cache : caches) {
+            CAPTURE(cache);
+            fixture.set_up("alpha", cache);
+            fixture.check_step_1_failed(fixture.run(fixture.settings()), {"no Distribution build", "'alpha'"});
+            CHECK(file_text(fixture.binary("alpha")) == "last build");
+            CHECK_FALSE(std::filesystem::exists(fixture.last("alpha")));
+        }
+        CHECK(fixture.calls().empty());
+        fixture.check_earlier_export();
+    }
+
+    TEST_CASE("export_run - a build folder that makes Distribution builds and may find the binary up to date") {
+        const addon_fixture fixture({"alpha"});
+        fixture.place("alpha", "last build");
+        const std::array<std::string_view, 8> caches = {
+            DISTRIBUTION_CACHE,
+            "CMAKE_GENERATOR:INTERNAL=Ninja\r\nCMAKE_BUILD_TYPE:STRING=distribution\r\n",
+            "CMAKE_BUILD_TYPE-STRINGS:INTERNAL=Debug;Release\nCMAKE_BUILD_TYPE:STRING=Distribution\n",
+            "CMAKE_GENERATOR:INTERNAL=Xcode\nCMAKE_CONFIGURATION_TYPES:STRING=Development;Distribution\n",
+            // These fail by themselves without Distribution, and their list may leave out what a CMakeLists.txt adds.
+            SEVERAL_CACHE,
+            "CMAKE_GENERATOR:INTERNAL=Ninja Multi-Config\nCMAKE_CONFIGURATION_TYPES:STRING=Debug;Release\n",
+            "CMAKE_GENERATOR:INTERNAL=Visual Studio 17 2022\n",
+            "CMAKE_GENERATOR:INTERNAL=Visual Studio 18 2026\nCMAKE_CONFIGURATION_TYPES:STRING=Debug;Release\n",
+        };
+        std::string calls = {};
+        for (const std::string_view cache : caches) {
+            CAPTURE(cache);
+            fixture.set_up("alpha", cache);
+            CONJURE_CHECK_OK(fixture.run_step_1(fixture.settings()));
+            calls += fixture.build_call("alpha");
+            CHECK(fixture.calls() == calls);
+            CHECK(file_text(fixture.binary("alpha")) == "last build");
+        }
+    }
+
+    TEST_CASE("export_run - a build folder that was set up for another folder is refused before cmake runs") {
+        // A copied project: the build files name the first one, so cmake would build there, and the binary that came
+        // along with the copy would ship.
+        std::string_view preset = {};
+        bool isRefused = true;
+        SUBCASE("in the add-on's own build") {}
+        SUBCASE("which a preset does not use") {
+            preset = "dist";
+            isRefused = false;
+        }
+        const addon_fixture fixture({"alpha", "beta"}, preset);
+        fixture.set_up("alpha", DISTRIBUTION_CACHE);
+        fixture.place("alpha", "alpha's last build");
+        fixture.place("beta", "beta's last build");
+        write_file(fixture.directory.path() / "other" / "build" / "CMakeCache.txt", DISTRIBUTION_CACHE);
+        const std::array<std::string, 3> folders = {
+            generic_utf8(fixture.directory.path() / "other" / "build"),
+            generic_utf8(fixture.directory.path() / "moved" / "build"),    // no longer there
+            "/games/caf\xE9/build",                                        // no UTF-8
+        };
+        for (const std::string &folder : folders) {
+            for (const std::string_view cache : {DISTRIBUTION_CACHE, SEVERAL_CACHE}) {
+                CAPTURE(cache);
+                fixture.set_up("beta", std::format("{}CMAKE_CACHEFILE_DIR:INTERNAL={}\n", cache, folder));
+                if (isRefused) {
+                    fixture.check_step_1_failed(fixture.run(fixture.settings()), {"'beta'", "another folder"});
+                    CHECK(fixture.calls().empty());
+                } else {
+                    fixture.script(fixture.build_line("alpha", "new build") + fixture.build_line("beta", "new build"));
+                    CONJURE_CHECK_OK(fixture.run_step_1(fixture.settings()));
+                }
+            }
+        }
+        const bool isUntouched = file_text(fixture.binary("alpha")) == "alpha's last build"
+          && file_text(fixture.binary("beta")) == "beta's last build";
+        CHECK(isUntouched == isRefused);
+        fixture.check_earlier_export();
+    }
+
+    TEST_CASE("export_run - a build folder is its own in every spelling of its path") {
+        // One spelling leads through a link to the project's folder, which brings the letters outside ASCII: a
+        // project in such a folder does not open here, since only the editor and the player ask Windows for UTF-8.
+        std::filesystem::path linkName = "linked";
+        SUBCASE("in ASCII") {}
+        SUBCASE("outside ASCII") {
+            linkName = u8"verkn\u00FCpft_\u03BB_\u65E5\u672C";
+        }
+        const addon_fixture fixture({"alpha"});
+        fixture.place("alpha", "last build");
+        const std::string folder = generic_utf8(fixture.folder("alpha") / "build");
+        const std::filesystem::path link = fixture.directory.path() / linkName;
+        const std::string failure = link_folder(fixture.root, link);
+        REQUIRE_MESSAGE(failure.empty(), failure);
+        std::vector<std::string> spellings = {
+            folder,
+            folder + "/",
+            generic_utf8(link / "modules" / "alpha" / "build"),
+            "",         // a cache without the entry
+        };
+        if constexpr (CONJURE_PLATFORM_WINDOWS == 1) {
+            std::string backslashes = folder;
+            std::ranges::replace(backslashes, '/', '\\');
+            spellings.push_back(std::move(backslashes));
+            spellings.push_back(core::str::to_lower(folder));
+        }
+        for (const std::string &spelling : spellings) {
+            CAPTURE(spelling);
+            const std::string entry = std::format("CMAKE_CACHEFILE_DIR:INTERNAL={}\n", spelling);
+            fixture.set_up("alpha", std::string(DISTRIBUTION_CACHE) + (spelling.empty() ? "" : entry));
+            CONJURE_CHECK_OK(fixture.run_step_1(fixture.settings()));
+        }
+    }
+
+    TEST_CASE("export_run - a build folder that no longer makes Distribution once cmake has run fails step 1") {
+        const addon_fixture fixture({"alpha"});
+        fixture.set_up("alpha", DISTRIBUTION_CACHE);
+        fixture.place("alpha", "last build");
+        std::vector<std::string> refusal = {"'alpha'"};
+        SUBCASE("its CMakeLists.txt chose another configuration") {
+            fixture.script("write modules/alpha/build/CMakeCache.txt CMAKE_BUILD_TYPE:STRING=Development\n");
+            refusal.emplace_back("no Distribution build");
+        }
+        SUBCASE("it writes another file than module.json names") {
+            std::error_code error = {};
+            REQUIRE(std::filesystem::remove(fixture.binary("alpha"), error));
+            refusal.push_back(generic_utf8(fixture.binary("alpha")));
+        }
+
+        const core::result<export_report> ran = fixture.run(fixture.settings());
+
+        CHECK(fixture.calls() == fixture.build_call("alpha"));
+        fixture.check_step_1_failed(ran, refusal);
+        fixture.check_earlier_export();
+    }
+
+    TEST_CASE("export_run - a CMakeCache.txt that goes after begin fails step 1 before cmake runs") {
+        const addon_fixture fixture({"alpha"});
+        fixture.set_up("alpha", DISTRIBUTION_CACHE);
+        fixture.place("alpha", "last build");
+        core::result<std::unique_ptr<export_run>> begun = fixture.begin(fixture.settings());
+        CONJURE_REQUIRE_OK(begun);
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(fixture.cache("alpha"), error));
+        begun.value()->advance(export_wait::BLOCK);
+        REQUIRE(begun.value()->finished());
+        fixture.check_step_1_failed(begun.value()->take_result(), {"CMakeCache.txt"});
+        CHECK(fixture.calls().empty());
+        CHECK(file_text(fixture.binary("alpha")) == "last build");
+        fixture.check_earlier_export();
+    }
+
+    // What step 1 builds.
+
+    TEST_CASE("export_pipeline - a preset builds every add-on with one command") {
+        const addon_fixture fixture({"alpha", "beta"}, "dist");
+        for (const std::string_view name : {"alpha", "beta"}) {
+            // The build folders are not used: the preset has its own.
+            fixture.set_up(name, DISTRIBUTION_CACHE);
+        }
+        fixture.script(fixture.build_line("alpha", "new alpha") + fixture.build_line("beta", "new beta"));
+
+        const core::result<export_report> ran = fixture.run(fixture.settings());
+
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(ran.value().nativeModuleBuilt);
+        CHECK(fixture.calls() == PRESET_CALL);
+        CHECK(file_text(fixture.binary("alpha")) == "new alpha");
+        CHECK(file_text(fixture.binary("beta")) == "new beta");
+    }
+
+    TEST_CASE("export_pipeline - without a preset step 1 builds each add-on of the project that ships in its folder") {
+        const addon_fixture fixture({"alpha", "beta"});
+        fixture.set_up("alpha", DISTRIBUTION_CACHE);
+        fixture.place("alpha", "last build");
+        // Whoever counts what does not ship refuses the export, since nobody has set its build up.
+        std::string calls = fixture.build_call("alpha");
+        SUBCASE("one after the other") {
+            fixture.set_up("beta", DISTRIBUTION_CACHE);
+            fixture.place("beta", "last build");
+            calls += fixture.build_call("beta");
+        }
+        SUBCASE("with the one in the project's own folder first") {
+            // No other folder: its module.json lies beside the project file.
+            write_file(fixture.root / "module.json", addon_fixture::manifest("own", R"(, "binary": "own")"));
+            write_file(fixture.root / "CMakeLists.txt", "add_library(own SHARED own.cpp)\n");
+            write_file(fixture.root / "build" / "CMakeCache.txt", DISTRIBUTION_CACHE);
+            const modules::binary_triplet triplet = modules::host_binary_triplet(modules::build_config::DISTRIBUTION);
+            const std::filesystem::path folder = modules::module_binary_directory(fixture.root, triplet);
+            write_file(folder / core::dynamic_library::decorate_name("own"), "last build");
+            calls = std::format("--build {} --config Distribution\n{}", generic_utf8(fixture.root / "build"), calls);
+        }
+        SUBCASE("without one that is not loaded") {
+            fixture.write_sources("beta");
+            fixture.unload("beta");
+        }
+        SUBCASE("without one that is only for the editor") {
+            fixture.write_sources("beta");
+            fixture.declare("beta", R"(, "editorOnly": true)");
+        }
+        SUBCASE("without one for other platforms") {
+            fixture.write_sources("beta");
+            fixture.declare(
+              "beta",
+              CONJURE_PLATFORM_WINDOWS ? R"(, "platforms": ["linux"])" : R"(, "platforms": ["windows"])"
+            );
+        }
+        SUBCASE("without a plugin of the engine") {
+            fixture.set_up("beta", DISTRIBUTION_CACHE);
+            fixture.place("beta", "last build");
+            calls += fixture.build_call("beta");
+            // A folder outside the project, as the engine's own plugins are.
+            const std::filesystem::path plugin = fixture.directory.path() / "engine" / "plugins" / "shared";
+            write_file(plugin / "module.json", addon_fixture::manifest("shared", ""));
+            modules::module_manager &manager = CONJURE_REQUIRE_NOT_NULL(fixture.app->context().modules);
+            const core::result<modules::module_id> added = manager.add_manifest(plugin / "module.json");
+            CONJURE_REQUIRE_OK(added);
+            CONJURE_REQUIRE_OK(manager.load(added.value()));
+            write_file(plugin / "module.json", addon_fixture::manifest("shared", R"(, "binary": "shared")"));
+            write_file(plugin / "CMakeLists.txt", "add_library(shared SHARED shared.cpp)\n");
+        }
+
+        const core::result<export_report> ran = fixture.run(fixture.settings());
+
+        CONJURE_CHECK_OK(ran);
+        CHECK(fixture.calls() == calls);
+    }
+
+    TEST_CASE("export_pipeline - an export that builds no add-on runs no cmake and warns of each one with sources") {
+        const addon_fixture fixture({"alpha", "beta", "gamma"});
+        // Nobody has set up the build of alpha: this export does not need it.
+        fixture.write_sources("alpha");
+        fixture.set_up("beta", "CMAKE_BUILD_TYPE:STRING=Development\n");
+        for (const std::string_view name : {"alpha", "beta", "gamma"}) {
+            fixture.place(name, "last build");
+        }
+        export_settings settings = fixture.settings();
+        settings.buildNativeModule = false;
+
+        const core::result<export_report> ran = fixture.run(settings);
+
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(fixture.calls().empty());
+        CHECK_FALSE(ran.value().nativeModuleBuilt);
+        CHECK(count_warnings(ran.value(), "did not build the C++ add-on 'alpha'") == 1);
+        CHECK(count_warnings(ran.value(), "did not build the C++ add-on 'beta'") == 1);
+        CHECK(count_warnings(ran.value(), "'gamma'") == 0);
+        CHECK(count_lines(fixture.logs, core::log_level::INFO, "The C++ add-on 'gamma' has no CMake build") == 1);
+        CHECK(count_lines(fixture.logs, core::log_level::INFO, "has no CMake build") == 1);
+    }
+
+    TEST_CASE("export_pipeline - steps_with_work has step 1 for an add-on with sources and not for a finished one") {
+        // The window of the export shows a row for each of them.
+        const auto builds = [](const addon_fixture &fixture, bool buildsModule) {
+            const auto steps =
+              export_pipeline::steps_with_work(fixture.loaded(), fixture.app->context().modules, buildsModule);
+            REQUIRE_FALSE(steps.empty());
+            return steps.front() == export_pipeline::STEP_NAMES[0];
+        };
+        SUBCASE("without a preset") {
+            const addon_fixture fixture({"alpha"});
+            CHECK_FALSE(builds(fixture, true));
+            // Not set up: the export is refused because of this step, so the step is there.
+            fixture.write_sources("alpha");
+            CHECK(builds(fixture, true));
+            CHECK_FALSE(builds(fixture, false));
+            fixture.set_up("alpha", DISTRIBUTION_CACHE);
+            CHECK(builds(fixture, true));
+            CHECK_FALSE(builds(fixture, false));
+        }
+        SUBCASE("with a preset, which may build the finished one") {
+            const addon_fixture fixture({"alpha"}, "dist");
+            CHECK(builds(fixture, true));
+            CHECK_FALSE(builds(fixture, false));
+        }
+    }
+
+    // What the export says when cmake fails, and what of cmake's output goes to the log.
+
+    TEST_CASE("export_pipeline - a cmake that fails has a plain cause in the error and its own lines in the log") {
+        struct failed_build {
+            std::string_view printed = {};
+            std::vector<std::string> causes = {};
+        };
+        std::string_view preset = {};
+        std::string script = "print printed.txt\nexit 2\n";
+        std::vector<failed_build> builds = {};
+        const std::vector<std::string> badPreset = {"CMakePresets.json", "'dist'"};
+        SUBCASE("a preset that cmake cannot use") {
+            preset = "dist";
+            builds = {
+                {"CMake Error: No such build preset in C:/game: \"dist\"", badPreset},
+                {"CMake Error: Could not read presets from C:/game: File not found", badPreset},
+            };
+        }
+        SUBCASE("a preset without the Distribution configuration") {
+            preset = "dist";
+            builds = {{"ninja: error: loading 'build-Distribution.ninja': no such file", {"'alpha', 'beta'"}}};
+        }
+        SUBCASE("an add-on without the Distribution configuration in its own folder") {
+            // Only that one is named: the other one was built.
+            script = "when modules/beta/build print printed.txt\nwhen modules/beta/build exit 1\n";
+            builds = {
+                {"ninja: error: loading 'build-Distribution.ninja': no such file", {"Distribution build", " 'beta'"}},
+                {"MSBUILD : error MSB8013: no such configuration", {"Distribution build", " 'beta'"}},
+            };
+        }
+        SUBCASE("a build folder that cmake does not know") {
+            builds = {
+                {"Error: C:/game/modules/alpha/build is not a directory", {"not set up on this computer"}},
+                {"Error: not a CMake build directory (missing CMakeCache.txt)", {"not set up on this computer"}},
+            };
+        }
+        SUBCASE("a compiler error") {
+            // A verbose build prints the name of Ninja's file, and an add-on may print anything.
+            builds = {
+                {
+                  "ninja -f build-Distribution.ninja\nalpha.cpp(3): error C2065: 'speed': undeclared identifier",
+                  {"exited with 2", "error C2065: 'speed': undeclared identifier"}
+                },
+                {"alpha.cpp:7: error: Error: is not a directory", {"exited with 2", "alpha.cpp:7: error"}},
+            };
+        }
+        addon_fixture fixture({"alpha", "beta"}, preset);
+        for (const std::string_view name : {"alpha", "beta"}) {
+            fixture.set_up(name, SEVERAL_CACHE);
+            fixture.place(name, "last build");
+        }
+        fixture.script(script);
+        for (const failed_build &build : builds) {
+            CAPTURE(build.printed);
+            write_file(fixture.root / "printed.txt", std::format("{}\n", build.printed));
+            fixture.logs.clear();
+            const core::result<export_report> ran = fixture.run(fixture.settings());
+            fixture.check_step_1_failed(ran, build.causes);
+            if (script.starts_with("when")) {
+                CHECK(ran.get_error().message().find("'alpha'") == std::string::npos);
+            }
+            for (const std::string_view line : core::str::split_lines(build.printed)) {
+                CHECK(count_lines(fixture.logs, core::log_level::INFO, line) == 1);
+            }
+            CHECK(file_text(fixture.binary("beta")) == "last build");
+        }
+        fixture.check_earlier_export();
+    }
+
+    TEST_CASE("export_pipeline - a compiler without its headers is blamed on the missing build tools") {
+        const addon_fixture fixture({"alpha"}, "dist");
+        fixture.script("print printed.txt\nexit 2\n");
+        const auto blamesTools = [&fixture](std::string_view printed, bool hasInclude) {
+            CAPTURE(printed);
+            const include_variable include(hasInclude);
+            write_file(fixture.root / "printed.txt", std::format("{}\n", printed));
+            const core::result<export_report> ran = fixture.run(fixture.settings());
+            CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+            REQUIRE_FALSE(ran.has_value());
+            const std::string message = ran.get_error().message();
+            const bool isOwn = message.find("exited with 2") != std::string::npos;
+            const bool isTools = message.find("Visual Studio build tools") != std::string::npos;
+            CHECK(isOwn != isTools);
+            return isTools;
+        };
+        constexpr std::string_view NO_HEADER = "alpha.cpp(1): fatal error C1083: Cannot open include file: 'string'";
+        SUBCASE("each sign of it") {
+            const std::array<std::string_view, 5> signs = {
+                NO_HEADER,
+                "LINK : fatal error LNK1104: cannot open file 'kernel32.lib'",
+                "LINK : fatal error LNK1158: cannot run 'rc.exe'",
+                "LINK : fatal error LNK1181: cannot open input file 'user32.lib'",
+                "RC Pass 1: command \"rc /fo\" failed",
+            };
+            for (const std::string_view sign : signs) {
+                CHECK(blamesTools(sign, false));
+            }
+        }
+        SUBCASE("not when the headers are set up") {
+            CHECK_FALSE(blamesTools(NO_HEADER, true));
+        }
+        SUBCASE("not from Visual Studio which sets them up itself") {
+            CHECK_FALSE(blamesTools(std::format("{} [C:/game/build/alpha.vcxproj]", NO_HEADER), false));
+        }
+        SUBCASE("not for an ordinary error") {
+            CHECK_FALSE(blamesTools("alpha.cpp(3): error C2065: 'speed': undeclared identifier", false));
+        }
+    }
+
+    TEST_CASE("export_pipeline - a computer without CMake is told so and keeps the last build") {
+        const addon_fixture fixture({"alpha"}, "dist");
+        fixture.write_sources("alpha");
+        fixture.place("alpha", "last build");
+        export_settings settings = fixture.settings();
+        settings.cmakeExecutable = "no_such_tool_xyz";
+        const core::result<export_report> ran = fixture.run(settings);
+        fixture.check_step_1_failed(ran, {"CMake could not be started"});
+        CHECK(ran.get_error().message().find("no_such_tool_xyz") == std::string::npos);
+        CHECK(file_text(fixture.binary("alpha")) == "last build");
+        CHECK_FALSE(std::filesystem::exists(fixture.last("alpha")));
+        fixture.check_earlier_export();
+    }
+
+    TEST_CASE("export_run - each line of a tool is in the log or with the host when the log level hides it") {
+        // The editor keeps a log file of an export. The host gets what the level hides, so each line is there once.
+        addon_fixture fixture({"alpha"}, "dist");
+        const std::array<std::string_view, 3> lines = {"the first line", "the second line", "a last one, no break"};
+        write_file(fixture.root / "printed.txt", std::format("{}\n\n  {}  \n{}", lines[0], lines[1], lines[2]));
+        fixture.script("print printed.txt\n");
+        for (const core::log_level level : {core::log_level::INFO, core::log_level::WARN, core::log_level::ERR}) {
+            for (const export_wait wait : {export_wait::POLL, export_wait::BLOCK}) {
+                CAPTURE(static_cast<u32>(level));
+                CAPTURE(wait == export_wait::POLL);
+                std::vector<std::string> hidden = {};
+                export_settings settings = fixture.settings();
+                settings.hiddenLine = [&hidden](core::log_level lineLevel, std::string_view line) {
+                    CHECK(lineLevel == core::log_level::INFO);
+                    hidden.emplace_back(line);
+                };
+                fixture.logs.clear();
+                core::log::set_global_level(level);
+                core::result<std::unique_ptr<export_run>> begun = fixture.begin(settings);
+                CONJURE_REQUIRE_OK(begun);
+                while (begun.value()->current_step() == "build_game_module") {
+                    begun.value()->advance(wait);
+                }
+                REQUIRE_FALSE(begun.value()->finished());
+                begun.value()->cancel();
+
+                const bool isLogged = level == core::log_level::INFO;
+                for (const std::string_view line : lines) {
+                    CAPTURE(line);
+                    CHECK(count_lines(fixture.logs, core::log_level::INFO, line) == (isLogged ? usize{1} : usize{0}));
+                    CHECK(std::ranges::count(hidden, std::string(line)) == (isLogged ? 0 : 1));
+                }
+                CHECK(std::ranges::count(hidden, std::string()) == 0);
+            }
+        }
+    }
+
+    TEST_CASE("export_pipeline - a line of a tool that is no UTF-8 has question marks in the log and in the error") {
+        // Microsoft's tools write in the code page of the system. The log file, the window and the answer to an agent
+        // are UTF-8, and one bad byte would make the whole answer unreadable.
+        const addon_fixture fixture({"alpha"}, "dist");
+        write_file(
+          fixture.root / "printed.txt",
+          "caf\xE9 \x81.cpp(1): error C2065\nna\xC3\xAFve.cpp(2): error C2065\n"
+        );
+        fixture.script("print printed.txt\nexit 2\n");
+
+        const core::result<export_report> ran = fixture.run(fixture.settings());
+
+        fixture.check_step_1_failed(ran, {"caf? ?.cpp(1): error C2065", "na\xC3\xAFve.cpp(2): error C2065"});
+        CHECK(core::str::is_valid_utf8(ran.get_error().message()));
+        CHECK(count_lines(fixture.logs, core::log_level::INFO, "caf? ?.cpp(1): error C2065") == 1);
+        CHECK(count_lines(fixture.logs, core::log_level::INFO, "na\xC3\xAFve.cpp(2): error C2065") == 1);
+    }
+
+    // The warnings of a report, each with the step it belongs to.
+
+    TEST_CASE("export_report - each warning has the step it came up in and is told once") {
+        const addon_fixture fixture(
+          {"alpha", "unused"}, {}, R"("assets": {"always_include": ["assets://absent.bytes"]})"
+        );
+        fixture.set_up("alpha", DISTRIBUTION_CACHE);
+        fixture.place("alpha", "last build");
+        fixture.unload("unused");
+        CONJURE_REQUIRE_OK(fixture.directory.write_text("plain/cooked/content.cpak", "theirs"));
+        std::vector<std::string> hidden = {};
+        export_settings settings = fixture.settings();
+        settings.outputDirectory = fixture.directory.path() / "plain";
+        settings.buildNativeModule = false;
+        settings.copyRuntime = true;
+        settings.hiddenLine = [&hidden](core::log_level level, std::string_view line) {
+            if (level == core::log_level::WARN) {
+                hidden.emplace_back(line);
+            }
+        };
+        bool isHidden = false;
+        SUBCASE("in the log") {}
+        SUBCASE("with the host when the log level hides warnings") {
+            isHidden = true;
+            core::log::set_global_level(core::log_level::ERR);
+        }
+
+        const core::result<export_report> ran = fixture.run(settings);
+
+        CONJURE_REQUIRE_OK(ran);
+        const export_report &report = ran.value();
+        REQUIRE(report.warningSteps.size() == report.warnings.size());
+        struct named_warning {
+            std::string_view text = {};
+            std::string_view step = {};
+        };
+        const std::array<named_warning, 5> expected = {{
+            {"module 'unused' is not loaded", ""},      // found before the first step
+            {"always_include 'assets://absent.bytes'", "cook_assets"},
+            {"did not build the C++ add-on 'alpha'", "export_modules"},
+            {"no distribution directory given", "copy_runtime"},
+            {"were replaced: cooked/content.cpak", "write_project"},
+        }};
+        for (const named_warning &named : expected) {
+            CAPTURE(named.text);
+            const auto holds = [&named](const std::string &warning) {
+                return warning.find(named.text) != std::string::npos;
+            };
+            REQUIRE(count_warnings(report, named.text) == 1);
+            const auto found = std::ranges::find_if(report.warnings, holds);
+            CHECK(report.warningSteps[static_cast<usize>(found - report.warnings.begin())] == named.step);
+            CHECK(count_lines(fixture.logs, core::log_level::WARN, named.text) == (isHidden ? usize{0} : usize{1}));
+            CHECK(std::ranges::count_if(hidden, holds) == (isHidden ? 1 : 0));
+        }
+    }
+
+    TEST_CASE("export_report - the warning about a game kept despite its startup check belongs to that check") {
+        const addon_fixture fixture({});
+        write_distribution(fixture.directory);
+        const std::shared_ptr<export_review> review = std::make_shared<export_review>();
+        export_settings settings = fixture.settings();
+        settings.distributionDirectory = fixture.directory.path() / "dist";
+        settings.copyRuntime = true;
+        settings.checkStartup = true;
+        settings.review = review;
+        core::result<std::unique_ptr<export_run>> begun = fixture.begin(settings);
+        CONJURE_REQUIRE_OK(begun);
+        export_run &run = *begun.value();
+        // The stand-in player is an empty file, which no system starts.
+        while (!run.finished() && !review->failure.has_value()) {
+            run.advance(export_wait::POLL);
+        }
+        REQUIRE(review->failure.has_value());
+        review->keep = true;
+        while (!run.finished()) {
+            run.advance(export_wait::POLL);
+        }
+
+        const core::result<export_report> ended = run.take_result();
+
+        CONJURE_REQUIRE_OK(ended);
+        const export_report &report = ended.value();
+        REQUIRE(report.warningSteps.size() == report.warnings.size());
+        REQUIRE(count_warnings(report, "Kept despite the failed startup check") == 1);
+        const auto kept = std::ranges::find_if(report.warnings, [](const std::string &warning) {
+            return warning.starts_with("Kept despite");
+        });
+        REQUIRE(kept != report.warnings.end());
+        CHECK(report.warningSteps[static_cast<usize>(kept - report.warnings.begin())] == "check_startup");
+        CHECK(count_lines(fixture.logs, core::log_level::WARN, "Kept despite the failed startup check") == 1);
+    }
+
+    TEST_CASE("export_pipeline - an export that fails has told its warnings once") {
+        // Its report goes no further, and what it warns of may be why it failed.
+        addon_fixture fixture({}, {}, R"("assets": {"always_include": ["assets://absent.bytes"]})");
+        fixture.logs.allow_errors();    // the import of the broken scene
+        write_file(fixture.root / "assets" / "scenes" / "broken.scene.json", "no JSON");
+
+        const core::result<export_report> ran = fixture.run(fixture.settings());
+
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(ran.has_value());
+        CHECK(ran.get_error().message().find("cook_assets") != std::string::npos);
+        CHECK(count_lines(fixture.logs, core::log_level::WARN, "always_include 'assets://absent.bytes'") == 1);
+        fixture.check_earlier_export();
+    }
+}

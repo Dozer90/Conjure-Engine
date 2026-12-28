@@ -41,6 +41,7 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_commands_entity.cpp
     test_commands_enum.cpp
     test_commands_input.cpp
+    test_commands_modules.cpp
     test_commands_project_trust.cpp
     test_commands_render.cpp
     test_commands_scene_project.cpp
@@ -62,6 +63,7 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_editor_ui_host.cpp
     test_entity_ref.cpp
     test_event_broadcaster.cpp
+    test_export_log.cpp
     test_headless_runner.cpp
     test_kit_panel_desc.cpp
     test_log_category.cpp
@@ -369,6 +371,12 @@ endif()
 add_dependencies(conjure_editor_tests conjure_process_child)
 target_compile_definitions(conjure_editor_tests PRIVATE
     CONJURE_EDITOR_TEST_PROCESS_CHILD="$<PATH:CMAKE_PATH,NORMALIZE,$<TARGET_FILE:conjure_process_child>>"
+)
+# test_commands_modules.cpp compares what module.build and project.export tell cmake: conjure_export_tool_stub
+# (tests/engine) writes its arguments down, which a .replay copy of conjure_process_child replaces.
+add_dependencies(conjure_editor_tests conjure_export_tool_stub)
+target_compile_definitions(conjure_editor_tests PRIVATE
+    CONJURE_EDITOR_TEST_TOOL_STUB="$<PATH:CMAKE_PATH,NORMALIZE,$<TARGET_FILE:conjure_export_tool_stub>>"
 )
 if(TARGET conjure_shaders)
     add_dependencies(conjure_editor_tests conjure_shaders)
