@@ -13,6 +13,7 @@
 
 #include "conjure/core/error.h"
 #include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/engine/command_line.h"
 #include "conjure/engine/engine_config.h"
@@ -154,6 +155,30 @@ namespace conjure::editor {
         }
 
         /// <summary>
+        /// Refuses Safe Mode for a project whose assets lie outside its own folder, links followed. The start makes
+        /// the assets folder and writes a .meta beside the files in it, and a project nobody answered for can name any
+        /// folder of the machine. INVALID_ARGS naming that folder.
+        /// </summary>
+        [[nodiscard]] core::result<void> require_own_assets(const engine::project &project) {
+            std::error_code error = {};
+            const std::filesystem::path root = core::canonical_path(project.root_directory(), error);
+            const std::filesystem::path assets =
+              error ? std::filesystem::path() : core::canonical_path(project.assets_directory(), error);
+            const std::filesystem::path relative = error ? std::filesystem::path() : assets.lexically_relative(root);
+            if (!relative.empty() && *relative.begin() != std::filesystem::path("..")) {
+                return core::result<void>::success();
+            }
+            return core::make_error(
+              protocol_error_code::INVALID_ARGS,
+              std::format(
+                "Safe Mode opens only a project that keeps its assets in its own folder. This one keeps them in '{}'. "
+                "Trust the project to open it.",
+                editor_application_utf8_text(project.assets_directory())
+              )
+            );
+        }
+
+        /// <summary>
         /// A session run by a person at a window: not --headless, --exec or --export, whose callers are scripts.
         /// </summary>
         [[nodiscard]] bool run_by_a_person(const editor_options &options) noexcept {
@@ -288,6 +313,8 @@ namespace conjure::editor {
             }
         }
         if (mode == project_open_mode::SAFE_MODE && desc.project.has_value()) {
+            // Here, where the description of every opening is made, also the one after a repair changed project.json.
+            CONJURE_TRY(require_own_assets(*desc.project));
             // The one switch of Safe Mode. The engine brings its own null script host, which keeps the script
             // components of a scene; a null host asked for here would count as one that may run scripts.
             desc.config.runsProjectCode = false;
@@ -529,6 +556,9 @@ namespace conjure::editor {
         CONJURE_TRY_ASSIGN(const auto target, engine::project::load(directory, engine::project_parse_warnings::QUIET));
         if (mode != project_open_mode::SAFE_MODE) {
             CONJURE_TRY(require_trusted(target.root_directory()));
+        } else {
+            // The restart asks again. Told here, whoever asked hears why, and the open project stays untouched.
+            CONJURE_TRY(require_own_assets(target));
         }
         mPendingProject = target.file_path();
         mPendingMode = mode;
@@ -682,7 +712,8 @@ namespace conjure::editor {
     }
 
     core::result<engine::application_desc> editor_application::make_startup_desc(const editor_options &options) {
-        auto desc = make_engine_desc(options, options.projectPath, engine::project_parse_warnings::QUIET);
+        const project_open_mode mode = options.safeMode ? project_open_mode::SAFE_MODE : project_open_mode::TRUSTED;
+        auto desc = make_engine_desc(options, options.projectPath, engine::project_parse_warnings::QUIET, mode);
         if (desc.has_value() || options.projectPath.empty() || !falls_back_to_start_screen(options)) {
             return desc;
         }
@@ -695,7 +726,7 @@ namespace conjure::editor {
         editor_options withoutFlags = options;
         withoutFlags.engineArguments.clear();
         const auto projectAlone = make_engine_desc(
-          withoutFlags, options.projectPath, engine::project_parse_warnings::QUIET
+          withoutFlags, options.projectPath, engine::project_parse_warnings::QUIET, mode
         );
         if (projectAlone.has_value()) {
             return desc;
@@ -745,10 +776,22 @@ namespace conjure::editor {
                 // Every opening asked already, so that it can say why it refuses. This holds for one that forgot.
                 CONJURE_TRY(require_trusted(project));
             }
-            CONJURE_TRY_ASSIGN(
-              const bool repaired,
-              undo_payload_store::repair_moves(project, desc.project->assets_directory(), mMoveWarnings)
-            );
+            // The note of an interrupted move lies in the project. It names files to rename and says what goes into
+            // them, so it is followed only when somebody answered for the project, in either mode: repaired before the
+            // scan, the files keep their ids.
+            bool repaired = false;
+            if (mTrust.is_trusted(project)) {
+                CONJURE_TRY_ASSIGN(
+                  repaired,
+                  undo_payload_store::repair_moves(project, desc.project->assets_directory(), mMoveWarnings)
+                );
+            } else if (undo_payload_store::has_interrupted_move(project)) {
+                mMoveWarnings.push_back(std::format(
+                  "An editor stopped while it was moving files in '{}'. Safe Mode leaves them where they are. Trust "
+                  "the project and open it again to put them back.",
+                  editor_application_utf8_text(project)
+                ));
+            }
             if (repaired) {
                 const auto file = desc.project->file_path();
                 CONJURE_TRY_ASSIGN(

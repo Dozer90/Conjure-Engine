@@ -616,6 +616,12 @@ has to know about it:
 A new command that runs a script, a native module, or a build of the project gets that flag, and its name goes into the
 list in `tests/editor/test_builtin_commands.cpp`. A command that only reads or edits the project's files does not.
 
+Opening a project also writes files, so Safe Mode checks where. `make_engine_desc` and `request_open_project` refuse a
+project whose assets folder lies outside its own folder, links followed: the start makes that folder and writes `.meta`
+files in it. `boot_engine` repairs an interrupted move (`undo_payload_store::repair_moves`) only in a project somebody
+answered for, because the note of the move lies in the project. For any other project the note stays, and the Console
+says so.
+
 In the window, the trust question offers Open in Safe Mode first (`answer_trust_prompt_in_safe_mode`). While the project
 is open that way, `safe_mode_bar` lies under the toolbar; its Trust and Reload (`trust_and_reload`) trusts the project
 and opens it again. Play, F5, Export, Compile Scripts, and Attach Script are disabled, so that nobody presses what would

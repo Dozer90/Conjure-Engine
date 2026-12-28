@@ -1524,6 +1524,26 @@ namespace conjure::editor {
         return probe.visit_dead_sessions(assets, &warnings);
     }
 
+    bool undo_payload_store::has_interrupted_move(const std::filesystem::path &project) {
+        undo_session probe = {};
+        probe.project = project;
+        probe.warned = true;    // the store that opens next warns about an unsafe route
+        const std::filesystem::path root = project / STATE_FOLDER / UNDO_FOLDER;
+        if (!safe_route(probe, root)) {
+            return false;
+        }
+        const core::result<std::vector<core::vfs::native_entry>> entries = core::vfs::list_native_directory(root);
+        if (!entries.has_value()) {
+            return false;     // no undo folder yet
+        }
+        return std::ranges::any_of(entries.value(), [](const core::vfs::native_entry &entry) {
+            const std::string name = utf8_of(entry.path.filename());
+            std::string_view process = {};
+            return entry.kind == core::vfs::native_entry_kind::DIRECTORY && is_session_name(name, process) &&
+              moving::pending(entry.path);
+        });
+    }
+
     core::result<bool> undo_payload_store::visit_dead_sessions(
       const std::filesystem::path &assets,
       std::vector<std::string> *startupWarnings

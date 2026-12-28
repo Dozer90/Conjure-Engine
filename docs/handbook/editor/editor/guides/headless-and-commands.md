@@ -258,6 +258,13 @@ While it is on:
 Trust alone does not end Safe Mode: send `project.trust`, then `project.open` for the same project. *Trust and Reload*
 in the window does both.
 
+Two things about a project's files need its trust:
+
+- A project whose assets folder lies outside its own folder does not open in Safe Mode, because opening it writes
+  `.meta` files there. `project.open` answers `INVALID_ARGS`.
+- When an editor stopped in the middle of moving assets, the next opening puts the files back. In Safe Mode an untrusted
+  project keeps them where they are, with a warning in the Console, until it is trusted and opened again.
+
 Code of your own that has to know asks `editor_context::safe_mode()`. A command you add that runs scripts, a module, or
 a build of the project needs the flag `command_flags::RUNS_PROJECT_CODE`, and the dispatcher refuses it for you.
 

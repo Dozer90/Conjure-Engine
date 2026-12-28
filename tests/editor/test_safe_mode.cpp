@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/folder_link.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
 
@@ -75,6 +76,31 @@ namespace {
             }
         }
         return found;
+    }
+
+    constexpr std::string_view MOVE_NOTE = ".conjure/undo/s1-0123abcd/asset-move.json";
+
+    /// <summary>
+    /// A file in the project's assets and the note of a move that was cut short, whose repair gives the file another
+    /// folder and another name. Whoever made the project can write such a note.
+    /// </summary>
+    void plant_move(const std::filesystem::path &project) {
+        editor_test::write_file_with_folders(project / "assets" / "Planted.txt", "from elsewhere");
+        const core::json::document note = core::json::object({
+          {"assets", "assets"},
+          {"moves", core::json::array({
+            core::json::object({{"from", "Startup/Renamed.txt"}, {"to", "Planted.txt"}, {"dir", false}}),
+          })},
+          {"documents", core::json::document::array()},
+        });
+        editor_test::write_file_with_folders(project / MOVE_NOTE, note.to_string());
+    }
+
+    [[nodiscard]] bool planted_file_moved(const std::filesystem::path &project) {
+        const bool stays = std::filesystem::exists(project / "assets" / "Planted.txt");
+        const bool moved = std::filesystem::exists(project / "assets" / "Startup" / "Renamed.txt");
+        CHECK(stays != moved);
+        return moved;
     }
 
     /// <summary>
@@ -326,6 +352,123 @@ TEST_SUITE("editor/safe_mode") {
         CONJURE_REQUIRE_OK(application.initialise(options, {}));
         CHECK(std::filesystem::exists(note) == options.safeMode);
         CHECK(logs.contains(core::log_level::WARN, "names no folder") == !options.safeMode);
+        application.shutdown();
+    }
+
+    TEST_CASE("safe_mode - the note of an interrupted move is not followed until the project is trusted") {
+        editor_test::headless_editor_options options = {};
+        options.safeMode = true;
+        options.beforeStart = &plant_move;
+        editor_test::headless_editor editor(options);
+        const std::filesystem::path project = editor.project_directory();
+        const std::string note = editor_test::read_text_file(project / MOVE_NOTE);
+        CHECK(open_in_safe_mode(editor) == "editor_test");
+        CHECK_FALSE(planted_file_moved(project));
+        CHECK(editor.log().contains(core::log_level::WARN, "Safe Mode leaves them where they are"));
+
+        // Neither the work in the project nor the end of the session touches the note.
+        const std::string entity = editor.create_entity("Added");
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", entity}}));
+        (void) editor.ok("scene.save");
+        (void) editor.ok("project.open", open_args(project, true));
+        editor.pump(1);
+        REQUIRE(open_in_safe_mode(editor) == "editor_test");
+        CHECK_FALSE(planted_file_moved(project));
+        CHECK(editor_test::read_text_file(project / MOVE_NOTE) == note);
+
+        // Trust and Reload repairs the move, as any opening of a trusted project does.
+        (void) editor.ok("project.trust", core::json::object({{"path", project.generic_string()}}));
+        CHECK_FALSE(planted_file_moved(project));
+        (void) editor.ok("project.open", open_args(project, false));
+        editor.pump(1);
+        REQUIRE_FALSE(editor.context().safe_mode());
+        CHECK(planted_file_moved(project));
+        CHECK_FALSE(std::filesystem::exists(project / MOVE_NOTE));
+    }
+
+    TEST_CASE("safe_mode - an interrupted move in a project somebody trusts is repaired in Safe Mode too") {
+        // The scan that follows would give a file whose .meta still lies in the other place a new id.
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path project = editor.project_directory();
+        plant_move(project);
+        (void) editor.ok("project.open", open_args(project, true));
+        editor.pump(1);
+        REQUIRE(editor.context().safe_mode());
+        CHECK(planted_file_moved(project));
+        CHECK_FALSE(std::filesystem::exists(project / MOVE_NOTE));
+        CHECK_FALSE(editor.log().contains(core::log_level::WARN, "Safe Mode leaves them where they are"));
+    }
+
+    TEST_CASE("safe_mode - a project whose assets lie outside its own folder is refused, and nothing is written "
+              "there") {
+        const testing::temp_directory directory("safe_mode_outside");
+        const std::filesystem::path project = directory.path() / "project";
+        const std::filesystem::path shared = directory.path() / "shared";
+        const std::filesystem::path meta = shared / "Stone.png.meta";
+        (void) editor_test::write_tiny_png(shared / "Stone.png");
+        bool linked = false;
+        SUBCASE("named by the project file") {
+            editor_test::write_file_with_folders(
+              project / "project.cnjr",
+              R"({"schema_version": 1, "name": "outside", "assets_root": "../shared"})"
+            );
+        }
+        SUBCASE("reached through a link") {
+            linked = true;
+            editor_test::write_file_with_folders(
+              project / "project.cnjr",
+              R"({"schema_version": 1, "name": "outside", "assets_root": "assets"})"
+            );
+            const std::string failure = testing::link_folder(shared, project / "assets");
+            REQUIRE_MESSAGE(failure.empty(), "cannot link a folder: " << failure);
+        }
+
+        // --safe-mode: no engine starts over it.
+        editor_options options = editor_test::scratch_editor_options(directory.path() / "user_config");
+        options.projectPath = project;
+        options.safeMode = true;
+        project_trust trust = {};
+        const core::result<startup_plan> planned = editor_application::plan_startup(options, trust);
+        CONJURE_CHECK_ERROR(planned, protocol_error_code::INVALID_ARGS);
+        REQUIRE_FALSE(planned.has_value());
+        CHECK(planned.get_error().message().find("keeps its assets in its own folder") != std::string_view::npos);
+
+        // project.open: refused at once, and the project that is open stays.
+        editor_test::headless_editor editor = {};
+        CHECK(editor.fail("project.open", open_args(project, true)) == protocol_error_code::INVALID_ARGS);
+        CHECK_FALSE(editor.application().has_pending_project_open());
+        CHECK_FALSE(std::filesystem::exists(meta));
+
+        if (linked) {
+            return;
+        }
+        // Trusted it opens, and the scan writes beside the files of that folder.
+        editor.trust_project(project);
+        (void) editor.ok("project.open", open_args(project, false));
+        editor.pump(1);
+        REQUIRE(editor.context().project() != nullptr);
+        CHECK(editor.context().project()->description().name == "outside");
+        CHECK(std::filesystem::exists(meta));
+    }
+
+    TEST_CASE("safe_mode - a window whose --safe-mode project is refused starts on the start screen and says why") {
+        testing::log_capture logs = {};
+        const testing::temp_directory directory("safe_mode_start_screen");
+        editor_test::write_file_with_folders(
+          directory.path() / "project" / "project.cnjr",
+          R"({"schema_version": 1, "name": "outside", "assets_root": "../shared"})"
+        );
+        editor_options options = editor_test::scratch_editor_options(directory.path() / "user_config");
+        options.projectPath = directory.path() / "project";
+        options.safeMode = true;
+        // What a window does (editor_application::falls_back_to_start_screen).
+        options.fallBackToStartScreen = true;
+        editor_application application = {};
+        CONJURE_REQUIRE_OK(application.initialise(options, {}));
+        logs.allow_errors();
+        CHECK(application.context().project() == nullptr);
+        CHECK(application.startup_problem().find("keeps its assets in its own folder") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(directory.path() / "shared"));
         application.shutdown();
     }
 

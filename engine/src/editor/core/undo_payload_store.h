@@ -313,6 +313,12 @@ namespace conjure::editor {
               std::vector<std::string> &warnings
             );
 
+            /// <summary>
+            /// Whether an editor that ended while it moved files left its note for repair_moves(). Only looks: neither
+            /// this nor a store of the project touches the note, or the files it names.
+            /// </summary>
+            [[nodiscard]] static bool has_interrupted_move(const std::filesystem::path &project);
+
             /// <summary>Checks the route to the undo volume without creating a session.</summary>
             [[nodiscard]] core::result<void> check_folder(std::string_view path) const;
 
