@@ -258,6 +258,9 @@ add-on's last build stays.
 On Windows, a build with Ninja finds Microsoft's compiler only when you start the editor from a Developer Command
 Prompt. A build with the Visual Studio generator needs no such prompt.
 
+`"binary"` in the add-on's `module.json` has to name the file that the CMake build writes, because an old file under that
+name would go into the game otherwise.
+
 Only one build of a project's add-ons runs at a time. An export that you start while an agent or a second editor builds
 one stops before it writes anything.
 
@@ -381,6 +384,8 @@ mistakes.
 | `CMake made no Distribution build of the C++ add-on '...'. ...` | the preset or the `build` folder does not offer Distribution. Set it up with the generator Ninja Multi-Config or Visual Studio, with both the Development and the Distribution configuration, then export again ([C++ add-ons](#c-add-ons)) |
 | `The CMake preset '...' made no Distribution build of the C++ add-on '...'. ...` | the preset leaves that add-on out, or it does not offer Distribution. Add the add-on to its build, and check that it offers both the Development and the Distribution configuration. To ship an add-on that came finished, remove `CMakeLists.txt` from its folder |
 | `CMake's build of the C++ add-on '...' ended without '...'. ...` | the build made no file of that name. Compare `"binary"` in the add-on's `module.json` with the name and the folder in its `CMakeLists.txt` |
+| `CMake's build of the C++ add-on '...' ended without a new '...'. ...` | the `build` folder was set up without a configuration, and the build made no Distribution file. Set it up with the generator Ninja Multi-Config or Visual Studio, or compare `"binary"` in the add-on's `module.json` with the name and the folder in its `CMakeLists.txt` |
+| `The build folder of the C++ add-on '...' was set up for another folder. ...` | the project was copied or moved together with that `build` folder. Delete the folder, configure the add-on with CMake again, then export |
 | `This C++ add-on needs the Visual Studio build tools. ...` | start the editor from a Developer Command Prompt, or set the add-on's build up with the Visual Studio generator, then export again |
 | `A C++ add-on of this project is being built. ...` | an agent or a second editor builds or exports it. Export again when that is done |
 | `... outside assets and would be missing from the game: ...` | move the named scripts into `assets/` ([Scripts from an older editor](#scripts-from-an-older-editor)) |

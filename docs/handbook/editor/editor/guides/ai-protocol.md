@@ -1183,8 +1183,8 @@ add-ons](../../../engine/engine/guides/export-and-diagnostics.md#building-the-c-
 built. The preset, `extensions.build`, is read from the project file on disk, so a change there needs no reopen.
 
 One build of a project's C++ add-ons runs at a time, also with a second editor on the project. `module.build` answers
-`BUSY` while another one or that step of an export runs. `project.export` answers `IO_ERROR` before it writes anything
-while a `module.build` runs.
+`BUSY` while another one runs, and from the start of an export until it has copied the add-ons into the game, also with
+`buildNativeModule: false`. `project.export` answers `IO_ERROR` before it writes anything while a `module.build` runs.
 
 A `directory` that holds an exported game answers `INVALID_ARGS` before any work unless `overwrite` is `true`: ask
 the person before you pass it. The earlier game stays whole until the new one is complete, so an export that fails

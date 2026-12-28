@@ -39,10 +39,11 @@
 //      this step), so nothing is written. One without sources came as a finished binary and ships as it is, with a line
 //      in the log. A build of one configuration (Ninja, Makefiles) ignores the one it is told and succeeds, and an old
 //      binary must not ship as the new one. So the step reads the CMakeCache.txt of a <module>/build first, and fails
-//      when it has no Distribution; the binary stays where it is. The folder of a preset is not known: there the last
-//      Distribution binary of every add-on lies outside bin/<platform>-<arch>-distribution/ meanwhile, an add-on with
-//      sources that gets no new one fails the step, and one without gets its own back. When the step fails, the old
-//      ones are back too. The step holds lock_addon_builds()
+//      when it has no Distribution or was made for another folder; the binary stays where it is. A cache that names no
+//      configuration doesn't tell, and the folder of a preset is not known: there the last Distribution binary lies
+//      outside bin/<platform>-<arch>-distribution/ meanwhile, an add-on with sources that gets no new one fails the
+//      step, and one without gets its own back. When the step fails, the old ones are back too. A game with C++ add-ons
+//      holds lock_addon_builds() until step 4 has copied them, also when nothing is built
 //   2  assets::asset_cooker::cook -> cooked/content.cpak + manifest.json, and CONTENT_NOTICES.txt when a cooked
 //      asset's licence asks for a notice. The pack also holds the content folder of each module step 4 ships, as
 //      modules://<name>/ assets, whether something refers to them or not (code sweep F034)
@@ -215,9 +216,10 @@ namespace conjure::engine {
     );
 
     /// <summary>
-    /// Takes .conjure/addon_build.lock in the project's folder. Whoever runs the cmake of addon_build_arguments() holds
-    /// it until that has ended, as two at once spoil each other's files: step 1 of an export from begin() on, and
-    /// module.build. INVALID_STATE (core), with a text for the person, while another one has it, in this editor or in a
+    /// Takes .conjure/addon_build.lock in the project's folder. Two cmakes at once spoil each other's files, and one
+    /// must not write a binary that is being copied. module.build holds it until the cmake of addon_build_arguments()
+    /// has ended. An export of a game with C++ add-ons holds it from begin() until step 4 has copied them, also when it
+    /// builds none. INVALID_STATE (core), with a text for the person, while another one has it, in this editor or in a
     /// second one. Not held on a volume without locks.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<core::file_lock> lock_addon_builds(const project &loaded);
@@ -590,8 +592,8 @@ namespace conjure::engine {
             /// one of those (checked once the output directory exists, before step 1; the refusal removes the folders
             /// the export created for the output again, so it writes nothing).
             /// EXPORT_FAILED naming build_game_module, before the output directory is created, when buildNativeModule
-            /// is set and the build of a C++ add-on is not set up (addon_build_arguments()) or another build of the
-            /// project's add-ons is running (lock_addon_builds()).
+            /// is set and the build of a C++ add-on is not set up (addon_build_arguments()), and when the game has C++
+            /// add-ons and another build or export of them is running (lock_addon_builds()).
             /// EXPORT_FAILED naming publish_managed, before the output directory is created, when publishManaged is
             /// set and the project enables scripting but the engine's configuration disables it (--no-scripting):
             /// the exported runtime would start the .NET host and find no managed code. EXPORT_FAILED naming

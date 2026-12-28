@@ -124,18 +124,25 @@ must not ship as the new one. How step 1 notices that depends on who builds:
 - **In `<module>/build`** it reads `CMakeCache.txt` before the first cmake and again after the last. Ninja Multi-Config
   and Visual Studio fail by themselves without a Distribution configuration. Xcode has to list it in
   `CMAKE_CONFIGURATION_TYPES`, and any other generator has to have it as `CMAKE_BUILD_TYPE`. The binary stays where it
-  is, so one that is up to date is not linked again. It has to be there after the build.
+  is, so one that is up to date is not linked again. It has to be there after the build. When `CMAKE_BUILD_TYPE` is
+  empty or missing, the `CMakeLists.txt` may choose Distribution itself: step 1 moves that add-on's binary aside, as
+  with a preset, and only a new one passes.
 - **With a preset** nobody knows the folder. Step 1 moves the last Distribution binary of every add-on to
   `<module>/bin/last_<file>`. An add-on with sources that gets no new binary fails the step. One without sources gets
   its own back, and a line in the log says so. When the step fails or is cancelled, the old binaries are back in their
-  places. A warning names one that could not be put back, and the next export keeps it.
+  places. A warning names one that could not be put back. The next export keeps it, unless the add-on has no sources and
+  a finished binary lies in its place again.
+
+A project that was copied or moved with its `build/` folders still has caches that name the first one. Step 1 compares
+`CMAKE_CACHEFILE_DIR` with the folder the cache lies in, and fails before any cmake runs when they differ.
 
 The binaries of the other configurations lie in folders of their own, and the editor loads a copy, so step 1 neither
 overwrites them nor waits for them.
 
-Two cmakes in one tree spoil each other's files. `lock_addon_builds()` takes `.conjure/addon_build.lock` in the
-project's folder. An export holds it from before it writes anything until step 1 ends, and `module.build` while its
-cmake runs. The other one, also in a second editor, is refused meanwhile.
+Two cmakes in one tree spoil each other's files, and a binary must not change while it is copied. `lock_addon_builds()`
+takes `.conjure/addon_build.lock` in the project's folder. An export of a game with C++ add-ons holds it from before it
+writes anything until step 4 has copied them, also with `buildNativeModule` false, and `module.build` while its cmake
+runs. The other one, also in a second editor, is refused meanwhile.
 
 What a failed cmake printed is in the log line by line and at the end of the error. When the preset is unknown, the
 build was never configured, it has no Distribution configuration, or Microsoft's compiler finds no headers and libraries

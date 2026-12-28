@@ -1093,15 +1093,21 @@ asset paths, scripts reached through directory links, and source links that leav
      `CMAKE_CONFIGURATION_TYPES`, and every other generator must have it as `CMAKE_BUILD_TYPE`, else the step fails
      before any cmake runs. The cache is read again after the build, which may have configured itself anew. The binary
      stays where it is, so one that is up to date is not linked again, and it has to be there afterwards.
+   - An empty or missing `CMAKE_BUILD_TYPE` doesn't tell: the `CMakeLists.txt` may choose Distribution itself. That
+     add-on's binary goes aside, as with a preset, so that only a new one passes.
+   - A `CMAKE_CACHEFILE_DIR` that is not the folder the cache lies in fails the step before any cmake runs: the project
+     was copied or moved, and the build's files name the other folder. The two are compared as folders, not as text.
    - The folder of a preset is not known. The step moves the last Distribution binary of every add-on to
      `<module>/bin/last_<file>`, which never ships. An add-on with sources that has no new one after the build fails the
      step. One without gets its own back, and a line in the log says so. All are back when the step fails or is
      cancelled, and a warning names one that could not be put back. A `last_<file>` that is already there is from an
-     editor that died in this step: it is kept, and what lies in its place goes.
+     editor that died in this step: it is kept, and what lies in its place goes. For an add-on without sources it is the
+     other way round, as a person has put the finished binary there since.
 
    The editor builds Development in the same tree, so a game needs a generator with several configurations, and the
-   messages say that. Whoever runs that cmake holds `<project>/.conjure/addon_build.lock`
-   (`engine::lock_addon_builds`): the export from before it writes anything until step 1 ends, and `module.build`.
+   messages say that. `module.build` holds `<project>/.conjure/addon_build.lock` (`engine::lock_addon_builds`) while its
+   cmake runs, and the export of a game with add-ons from before it writes anything until step 4 has copied them, also
+   when it builds none: a build in between would ship binaries that this export did not check, or half of one.
    Another one, also from a second editor, is refused meanwhile. The binaries of the other configurations lie in folders
    of their own (07), and the editor loads a copy of its own, so the step neither overwrites them nor finds them locked.
    `export_settings::buildNativeModule` false copies the last Distribution build, with a warning for each add-on with
