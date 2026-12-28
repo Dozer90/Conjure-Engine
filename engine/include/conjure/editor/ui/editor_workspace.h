@@ -37,7 +37,7 @@
 //                transport is open), build and GPU, fps
 //
 // While no project is open the start screen (start_screen) takes the place of everything below the menu bar: no
-// toolbar, panel or status bar is drawn (the Theme editor is, over it).
+// toolbar, panel or status bar is drawn (the Theme editor and the Preferences window are, over it).
 //
 // The panels' tabs are the widget kit's dock chrome (docs/design/04b_editor_widget_kit.md 3.16.8): the workspace keeps
 // it on its ImGui context (kit::dock_chrome), submits the dockspace inside a kit::dockspace_scope, and paints every
@@ -445,10 +445,11 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// Draws the workspace: with a project the dockspace, the menu bar, the toolbar, the status bar, every open
-            /// panel, the tab's context menu and the dialogs; without one the menu bar, the start screen and the Themes
-            /// panel when it is open, with its tab's context menu. Either way the project trust question while the
-            /// context's trust_prompt() asks it. A module that came, went or was reloaded since update() has its panels
-            /// made again before any panel draws. Call inside an ImGui frame (nothing happens outside one).
+            /// panel, the tab's context menu and the dialogs; without one the menu bar, the start screen and, when they
+            /// are open, the Themes panel, with its tab's context menu, and the Preferences window. Either way the
+            /// project trust question while the context's trust_prompt() asks it. A module that came, went or was
+            /// reloaded since update() has its panels made again before any panel draws. Call inside an ImGui frame
+            /// (nothing happens outside one).
             /// </summary>
             void draw(editor_context &context);
 
