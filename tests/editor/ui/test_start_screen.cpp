@@ -773,8 +773,11 @@ TEST_SUITE("editor/ui/start_screen") {
         jobs.wait_idle();
         REQUIRE(screen.entries().size() == 2);
         CHECK(screen.entries()[0].fileText.empty());
+        // Its row shows the folder until the file is known.
+        CHECK(screen.entries()[0].shownPath == support::native_path_text(folders.file("first")));
         screen.follow_recent(editor.context(), false);
         CHECK(screen.entries()[0].fileText.ends_with("/First.cnjr"));
+        CHECK(screen.entries()[0].shownPath == support::native_path_text(folders.file("first/First.cnjr")));
         CHECK(screen.entries()[1].fileText.empty());
         jobs.wait_idle();
         screen.follow_recent(editor.context(), false);
