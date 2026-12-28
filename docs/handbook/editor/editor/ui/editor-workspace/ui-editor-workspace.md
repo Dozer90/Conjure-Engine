@@ -220,7 +220,7 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-draw-1"><pre><code><span class="k">void</span> draw(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>Draws the workspace: with a project the dockspace, the menu bar, the toolbar, the status bar, every open panel, the tab&#x27;s context menu and the dialogs; without one the menu bar, the status bar, the start screen and the Themes panel when it is open, with its tab&#x27;s context menu. Either way the project trust question while the context&#x27;s <code>trust_prompt()</code> asks it. A module that came, went or was reloaded since <code><a href="#function-update-1">update</a>()</code> has its panels made again before any panel draws. Call inside an ImGui frame (nothing happens outside one).</p>
+<p>Draws the workspace: with a project the dockspace, the menu bar, the toolbar, the status bar, every open panel, the tab&#x27;s context menu and the dialogs; without one the menu bar, the start screen and the Themes panel when it is open, with its tab&#x27;s context menu. Either way the project trust question while the context&#x27;s <code>trust_prompt()</code> asks it. A module that came, went or was reloaded since <code><a href="#function-update-1">update</a>()</code> has its panels made again before any panel draws. Call inside an ImGui frame (nothing happens outside one).</p>
 
 #### `drawers` {#function-drawers}
 

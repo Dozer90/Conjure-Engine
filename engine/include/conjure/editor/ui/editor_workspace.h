@@ -445,11 +445,10 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// Draws the workspace: with a project the dockspace, the menu bar, the toolbar, the status bar, every open
-            /// panel, the tab's context menu and the dialogs; without one the menu bar, the status bar, the start
-            /// screen and the Themes panel when it is open, with its tab's context menu. Either way the project trust
-            /// question while the context's trust_prompt() asks it. A module that came, went or was reloaded since
-            /// update() has its panels made again before any panel draws. Call inside an ImGui frame (nothing happens
-            /// outside one).
+            /// panel, the tab's context menu and the dialogs; without one the menu bar, the start screen and the Themes
+            /// panel when it is open, with its tab's context menu. Either way the project trust question while the
+            /// context's trust_prompt() asks it. A module that came, went or was reloaded since update() has its panels
+            /// made again before any panel draws. Call inside an ImGui frame (nothing happens outside one).
             /// </summary>
             void draw(editor_context &context);
 
