@@ -605,7 +605,8 @@ namespace conjure::editor::kit {
 
     /// <summary>
     /// A choice shown as a card: its name in CONTROL, centred over a sunken picture area, on a control fill with
-    /// RADIUS_GROUP corners. The one chosen has an accent edge two lines wide and a strong name; any other a controlLine edge.
+    /// RADIUS_GROUP corners. The one chosen has an accent edge two lines wide and a strong name; any other a
+    /// controlLine edge.
     /// </summary>
     struct choice_card_props {
         std::string_view label = {};
