@@ -12,7 +12,7 @@ namespace conjure::editor::ui {
 
     namespace {
         // The column at 100 % UI scale: its width and padding, what surrounds the search field, and a group's name.
-        constexpr f32 COLUMN_WIDTH = 200.0f;
+        constexpr f32 SETTINGS_COLUMN_WIDTH = 200.0f;
         constexpr math::vec2 COLUMN_PADDING = math::vec2(6.0f, 8.0f);
         constexpr f32 SEARCH_MARGIN = 4.0f;
         constexpr f32 GROUP_INDENT = 10.0f;
@@ -29,7 +29,7 @@ namespace conjure::editor::ui {
         const auto px = [&tokens](f32 value) {
             return std::round(value * tokens.scale);
         };
-        const bool column = shell.begin_side(COLUMN_WIDTH, COLUMN_PADDING);
+        const bool column = shell.begin_side(SETTINGS_COLUMN_WIDTH, COLUMN_PADDING);
         const math::vec2 corner = kit::layout_cursor();
         const f32 width = std::max(1.0f, kit::available_width());
         f32 y = corner.y;

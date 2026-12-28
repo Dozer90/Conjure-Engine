@@ -947,9 +947,9 @@ namespace conjure::editor::kit {
 
     namespace {
         // A choice card, in pixels at 100 %: its padding, the gap under its name and the name's line.
-        constexpr f32 CARD_PADDING = 7.0f;
-        constexpr f32 CARD_GAP = 6.0f;
-        constexpr f32 CARD_NAME_LINE = 16.0f;
+        constexpr f32 CHOICE_CARD_PADDING = 7.0f;
+        constexpr f32 CHOICE_CARD_GAP = 6.0f;
+        constexpr f32 CHOICE_CARD_NAME_LINE = 16.0f;
     }
 
     math::vec2 measure(const nav_row_props &props, const text_metrics &metrics, const token_set &tokens) {
@@ -1003,16 +1003,16 @@ namespace conjure::editor::kit {
         (void) metrics;
         const f32 scale = tokens.scale;
         const f32 width = std::round(CHOICE_CARD_WIDTH * scale);
-        const f32 padding = std::round(CARD_PADDING * scale);
+        const f32 padding = std::round(CHOICE_CARD_PADDING * scale);
         const f32 picture = (width - padding * 2.0f) * CHOICE_CARD_PICTURE.y / CHOICE_CARD_PICTURE.x;
-        const f32 name = std::round(CARD_NAME_LINE * scale) + std::round(CARD_GAP * scale);
+        const f32 name = std::round(CHOICE_CARD_NAME_LINE * scale) + std::round(CHOICE_CARD_GAP * scale);
         return math::vec2(width, std::round(padding * 2.0f + name + picture));
     }
 
     rect choice_card_picture(const rect &card, const token_set &tokens) noexcept {
         const f32 scale = tokens.scale;
-        const f32 padding = std::round(CARD_PADDING * scale);
-        const f32 top = card.min.y + padding + std::round(CARD_NAME_LINE * scale) + std::round(CARD_GAP * scale);
+        const f32 padding = std::round(CHOICE_CARD_PADDING * scale);
+        const f32 top = card.min.y + padding + std::round(CHOICE_CARD_NAME_LINE * scale) + std::round(CHOICE_CARD_GAP * scale);
         const f32 right = std::max(card.min.x + padding, card.max.x - padding);
         return rect{math::vec2(card.min.x + padding, top), math::vec2(right, std::max(top, card.max.y - padding))};
     }
@@ -1036,13 +1036,13 @@ namespace conjure::editor::kit {
         const rect &bounds = scope.bounds();
         const f32 radius = tokens.px(metric::RADIUS_GROUP);
         const f32 thickness = tokens.px(metric::LINE_WIDTH);
-        const f32 padding = std::round(CARD_PADDING * tokens.scale);
+        const f32 padding = std::round(CHOICE_CARD_PADDING * tokens.scale);
         paint.fill(bounds, fill, radius);
         paint.stroke(bounds, line, radius, props.selected ? thickness * 2.0f : thickness);
         const math::vec2 corner(bounds.min.x + padding, bounds.min.y + padding);
         const math::vec2 end(
           std::max(corner.x, bounds.max.x - padding),
-          corner.y + std::round(CARD_NAME_LINE * tokens.scale)
+          corner.y + std::round(CHOICE_CARD_NAME_LINE * tokens.scale)
         );
         paint.text_in(type_role::CONTROL, rect{corner, end}, ink, props.label);
         paint.fill(choice_card_picture(bounds, tokens), colour_token::SUNKEN, tokens.px(metric::RADIUS_FIELD));
