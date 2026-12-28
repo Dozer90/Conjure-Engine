@@ -4,9 +4,11 @@
 #include "engine_test_support.h"
 
 #include "conjure/core/log.h"
+#include "conjure/core/result.h"
 #include "conjure/core/types.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_config.h"
+#include "conjure/engine/engine_error.h"
 #include "conjure/platform/native_handle.h"
 #include "conjure/rhi/backend.h"
 #include "conjure/rhi/device.h"
@@ -21,6 +23,8 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <string>
+#include <string_view>
 #include <vector>
 
 // rhi_subsystem (docs/design/06_engine_loop.md 3.4 step 7): the backends AUTO tries, the native window copy and
@@ -89,6 +93,48 @@ TEST_SUITE("engine/rhi_subsystem") {
         // The null device is no preference: nothing follows it.
         CHECK(rhi_subsystem::candidate_backends(rhi_backend_choice::NULL_DEVICE, true).size() == 1);
         CHECK(rhi_subsystem::candidate_backends(rhi_backend_choice::AUTO, true) == automatic);
+    }
+
+    TEST_CASE("rhi_subsystem - a backend that can't start gives way to the next, and a sole one says why it can't") {
+        // A start is the device and the window's swapchain: either failing is a failure of the backend.
+        const auto refuse = [](std::string_view reason) -> core::result<void> {
+            return core::make_error(engine_error::DEVICE_CREATE_FAILED, std::string(reason));
+        };
+        const std::array<rhi::graphics_backend, 3> candidates = {
+            rhi::graphics_backend::D3D12, rhi::graphics_backend::VULKAN, rhi::graphics_backend::NULL_DEVICE,
+        };
+        std::vector<rhi::graphics_backend> asked = {};
+        {
+            log_capture logs = {};
+            const core::result<void> started = rhi_subsystem::start_first_of(
+              candidates,
+              [&](rhi::graphics_backend backend) -> core::result<void> {
+                  asked.push_back(backend);
+                  return backend == rhi::graphics_backend::VULKAN ? core::result<void>::success() :
+                    refuse("swapchain creation failed");
+              }
+            );
+            CONJURE_CHECK_OK(started);
+            // Nothing after the one that started is asked.
+            CHECK(asked == std::vector<rhi::graphics_backend>{
+              rhi::graphics_backend::D3D12, rhi::graphics_backend::VULKAN,
+            });
+            CHECK(logs.count(core::log_level::WARN) == 1);
+            CHECK(logs.contains(core::log_level::WARN, "swapchain creation failed"));
+        }
+        // An explicit --rhi is one candidate: nothing stands in for it.
+        asked.clear();
+        const log_capture logs = {};
+        const core::result<void> demanded = rhi_subsystem::start_first_of(
+          rhi_subsystem::candidate_backends(rhi_backend_choice::VULKAN),
+          [&](rhi::graphics_backend backend) -> core::result<void> {
+              asked.push_back(backend);
+              return refuse("no such driver");
+          }
+        );
+        CONJURE_CHECK_ERROR(demanded, engine_error::DEVICE_CREATE_FAILED);
+        CHECK(demanded.get_error().message().find("no such driver") != std::string::npos);
+        CHECK(asked == std::vector<rhi::graphics_backend>{rhi::graphics_backend::VULKAN});
     }
 
     TEST_CASE("rhi_subsystem - a native window handle is copied field by field") {

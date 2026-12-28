@@ -9,6 +9,7 @@
 #include "conjure/rhi/swapchain.h"
 
 #include <format>
+#include <memory>
 #include <utility>
 
 using namespace conjure;
@@ -73,32 +74,13 @@ core::result<void> rhi_subsystem::startup(engine_context &context) {
         desc.window = to_native_window(context.window->native_handle());
     }
 
-    core::error lastError = {};
-    const std::vector<rhi::graphics_backend> candidates =
-      candidate_backends(config.rendering.backend, config.rendering.tryOtherBackends);
-    for (const rhi::graphics_backend backend : candidates) {
+    // A device that can't make the window's swapchain is no use: it goes, and the next backend is asked.
+    const auto start = [&](rhi::graphics_backend backend) -> core::result<void> {
         desc.backend = backend;
-        core::result<std::unique_ptr<rhi::device>> created = rhi::device::create(desc);
-        if (created.has_value()) {
-            mServices->device = std::move(created).value();
-            break;
+        CONJURE_TRY_ASSIGN(mServices->device, rhi::device::create(desc));
+        if (!realWindow) {
+            return core::result<void>::success();
         }
-        lastError = created.get_error();
-        CONJURE_LOG_WARN(
-          LOG_ENGINE,
-          "rhi: backend {} unavailable: {}",
-          rhi::to_string(backend),
-          lastError.to_string()
-        );
-    }
-    if (mServices->device == nullptr) {
-        return core::make_error(
-          engine_error::DEVICE_CREATE_FAILED,
-          std::format("no graphics device could be created: {}", lastError.to_string())
-        );
-    }
-
-    if (realWindow) {
         const math::uvec2 size = context.window->framebuffer_size();
         rhi::swapchain_desc swapchainDesc = {};
         swapchainDesc.width = size.x;
@@ -108,15 +90,18 @@ core::result<void> rhi_subsystem::startup(engine_context &context) {
         core::result<std::unique_ptr<rhi::swapchain>> swapchain =
           rhi::swapchain::create(*mServices->device, desc.window, swapchainDesc);
         if (!swapchain.has_value()) {
-            const core::error error = swapchain.get_error();
             mServices->device.reset();
             return core::make_error(
               engine_error::DEVICE_CREATE_FAILED,
-              std::format("swapchain creation failed: {}", error.to_string())
+              std::format("swapchain creation failed: {}", swapchain.get_error().to_string())
             );
         }
         mServices->swapchain = std::move(swapchain).value();
-    }
+        return core::result<void>::success();
+    };
+    CONJURE_TRY(start_first_of(
+      candidate_backends(config.rendering.backend, config.rendering.tryOtherBackends), start
+    ));
 
     context.device = mServices->device.get();
     if (mServices->swapchain == nullptr) {
@@ -177,6 +162,25 @@ std::vector<rhi::graphics_backend> rhi_subsystem::candidate_backends(rhi_backend
         }
     }
     return candidates;
+}
+
+core::result<void> rhi_subsystem::start_first_of(
+  std::span<const rhi::graphics_backend> candidates,
+  const std::function<core::result<void>(rhi::graphics_backend backend)> &start
+) {
+    core::error lastError = {};
+    for (const rhi::graphics_backend backend : candidates) {
+        const core::result<void> started = start(backend);
+        if (started.has_value()) {
+            return core::result<void>::success();
+        }
+        lastError = started.get_error();
+        CONJURE_LOG_WARN(LOG_ENGINE, "rhi: backend {} unavailable: {}", rhi::to_string(backend), lastError.to_string());
+    }
+    return core::make_error(
+      engine_error::DEVICE_CREATE_FAILED,
+      std::format("no graphics device could be created: {}", lastError.to_string())
+    );
 }
 
 rhi::texture_format rhi_subsystem::swapchain_format() noexcept {

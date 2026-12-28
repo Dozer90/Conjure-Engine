@@ -12,11 +12,14 @@
 #include "conjure/rhi/native_window.h"
 #include "conjure/rhi/texture_format.h"
 
+#include <functional>
+#include <span>
 #include <vector>
 
 // Startup step 7 (docs/design/06_engine_loop.md 3.4): the graphics device and, for a real window, the
 // swapchain. Skipped when rendering.enabled == false (the context pointer stays null). AUTO tries the
-// platform default and then the other compiled backend once; the native window handle is copied field by
+// platform default and then the other compiled backend once, and a backend whose device can't make the window's
+// swapchain counts as one that can't start; the native window handle is copied field by
 // field into rhi::native_window because the rhi never includes platform (09 R30). The swapchain is RGBA8_UNORM for
 // the editor and the runtime alike (swapchain_format; docs/design/19_ui_system.md 13.3).
 
@@ -51,6 +54,15 @@ namespace conjure::engine {
             [[nodiscard]] static std::vector<rhi::graphics_backend> candidate_backends(
               rhi_backend_choice choice,
               bool tryOthers = false
+            );
+
+            /// <summary>
+            /// Calls 'start' for the candidates in order until one succeeds, with a WARN for each that fails; the
+            /// rest are not asked. DEVICE_CREATE_FAILED with the last failure when none does.
+            /// </summary>
+            [[nodiscard]] static core::result<void> start_first_of(
+              std::span<const rhi::graphics_backend> candidates,
+              const std::function<core::result<void>(rhi::graphics_backend backend)> &start
             );
 
             /// <summary>
