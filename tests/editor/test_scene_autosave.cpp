@@ -366,6 +366,21 @@ TEST_SUITE("editor/scene_autosave") {
         CHECK(std::filesystem::is_empty(autosave_folder(editor.project_directory())));
     }
 
+    TEST_CASE("regression - #459 a copy deleted alone, with its folder still there, is written again") {
+        // Without the folder the next write begins a session of its own, which expects no earlier copy.
+        editor_test::headless_editor editor = {};
+        scene_autosave &autosave = begin_session(editor);
+        (void) editor.create_entity("First");
+        autosave.tick(editor.context(), true);
+        const auto written = copies_in(editor.project_directory());
+        REQUIRE(written.size() == 1);
+        REQUIRE(std::filesystem::remove(written.front()));
+        REQUIRE(std::filesystem::is_directory(autosave_folder(editor.project_directory())));
+        (void) editor.create_entity("Second");
+        autosave.tick(editor.context(), true);
+        CHECK(copies_in(editor.project_directory()) == written);
+    }
+
     TEST_CASE("regression - #459 a group of changes a program keeps open does not stop the copies") {
         core::manual_clock clock = {};
         editor_test::headless_editor editor = {};
