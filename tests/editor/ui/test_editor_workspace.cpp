@@ -7467,7 +7467,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(find_text(kit::widget_kind::DIALOG, "Trust This Project") != nullptr);
         CHECK(find_text(kit::widget_kind::LABEL, std::format(
           "The project in {} can run any code on your computer.",
-          support::native_path_text(*editor.context().trust_prompt())
+          support::native_path_text(other)
         )) != nullptr);
         CHECK(find_text(kit::widget_kind::LABEL, "Only open it if you know where it comes from.") != nullptr);
         CHECK(find_text(kit::widget_kind::BUTTON, "Open in Safe Mode") != nullptr);

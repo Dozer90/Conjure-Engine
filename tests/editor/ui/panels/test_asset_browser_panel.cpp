@@ -2822,14 +2822,32 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         };
         bool follows = true;
         bool byHand = false;
-        SUBCASE("a path that can follow") {}
+        std::string_view answer = {};
+        // Each answer below each kind of script: of two rows of subcases a run would enter only one.
+        const auto choose_answer = [&answer] {
+            SUBCASE("Enter takes the first button") {
+                answer = "enter";
+            }
+            SUBCASE("Rename Anyway leaves the scripts as they are") {
+                answer = "anyway";
+            }
+            SUBCASE("Escape cancels") {
+                answer = "escape";
+            }
+        };
+        SUBCASE("a path that can follow") {
+            choose_answer();
+        }
         SUBCASE("also one to change by hand") {
             byHand = true;
+            choose_answer();
         }
         SUBCASE("only one to change by hand") {
             follows = false;
             byHand = true;
+            choose_answer();
         }
+        REQUIRE_FALSE(answer.empty());
         if (follows) {
             add_script("Loader.cs", script_with("old.png"));
         }
@@ -2869,20 +2887,14 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(button_text("cancel") == "Cancel");
         CHECK(ImGui::GetCurrentContext()->NavId == CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).id);
         CHECK(std::filesystem::exists(assets / "old.png"));
-        bool moved = true;
-        bool updated = false;
-        SUBCASE("Enter takes the first button") {
-            press(ImGuiKey_Enter);
-            updated = follows;
-        }
-        SUBCASE("Rename Anyway leaves the scripts as they are") {
+        const bool moved = answer != "escape";
+        const bool updated = follows && answer == "enter";
+        if (answer == "anyway") {
             const auto key = follows ? "alternative" : "confirm";
             ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find(key)).id);
             frames(scope, panel, editor, 5);
-        }
-        SUBCASE("Escape cancels") {
-            press(ImGuiKey_Escape);
-            moved = false;
+        } else {
+            press(moved ? ImGuiKey_Enter : ImGuiKey_Escape);
         }
         CHECK(record().find("move_script_paths") == nullptr);
         const auto stays = [&](bool renamed, bool changed) {

@@ -2718,6 +2718,8 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         }
         running.reset();
         context.set_export_status({.step = "cook_assets", .stopped = true, .logFile = "second.log", .number = 2});
+        // Only now the window gets the answer to its own export.
+        finish_export(shown.editor, shown.dialog);
         shown.draw();
         CHECK_FALSE(shown.dialog.is_running());
         CHECK(heading() == "Export Finished");
