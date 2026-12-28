@@ -517,6 +517,11 @@ TEST_SUITE("editor/editor_application") {
         const engine::rendering_settings headless = rendering_for(true, {});
         CHECK(headless.backend == engine::rhi_backend_choice::NULL_DEVICE);
         CHECK_FALSE(headless.tryOtherBackends);
+        // Nor does an editor's UI over an engine without one.
+        const engine::rendering_settings windowless = rendering_for(false, {"--headless"});
+        CHECK(windowless.enabled);
+        CHECK(windowless.backend == engine::rhi_backend_choice::NULL_DEVICE);
+        CHECK_FALSE(windowless.tryOtherBackends);
         // No preference lowers what this build checks anyway.
         settings.gpuValidation = engine::gpu_validation_level::OFF;
         CHECK(rendering_for(false, {}).gpuValidation == engine::engine_config::defaults().rendering.gpuValidation);

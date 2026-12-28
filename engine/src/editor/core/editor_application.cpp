@@ -276,7 +276,10 @@ namespace conjure::editor {
             parsed.rhi.reset();
         }
         const bool demandsBackend = parsed.rhi.has_value();
-        if (!options.headless && !parsed.noRender) {
+        // An engine started with --headless has no window to draw to, whatever sits on top of it: it renders on the
+        // null device only.
+        const bool drawsWindow = !options.headless && !parsed.headless;
+        if (drawsWindow && !parsed.noRender) {
             // The window draws with its user's choice. The project's backend and validation are about its exported
             // game: one this PC lacks must not keep the project from opening (#492). As flags they win the merge.
             parsed.rhi = parsed.rhi.value_or(settings.graphicsBackend);
@@ -287,7 +290,7 @@ namespace conjure::editor {
           engine::application_desc desc, engine::application_desc::from_options(parsed, base, warnings)
         );
         desc.config.editor = true;
-        desc.config.rendering.tryOtherBackends = !options.headless && !demandsBackend;
+        desc.config.rendering.tryOtherBackends = drawsWindow && !demandsBackend;
         // Only where somebody waits for the window: a script must find every asset imported when its first command
         // runs. background_imports imports what the start then puts off.
         desc.config.assets.deferStartupImports = run_by_a_person(options);
