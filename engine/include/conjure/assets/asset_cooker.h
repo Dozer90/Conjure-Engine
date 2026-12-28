@@ -90,7 +90,7 @@ namespace conjure::assets {
         u32 duplicatesRemoved = 0;
         u64 contentHash = 0;
         std::vector<cook_failure> failures = {};
-        std::vector<std::string> warnings = {};
+        std::vector<std::string> warnings = {};                         // nothing logs them: the caller does
         std::vector<std::string> notices = {};                          // the inspectors' notices, sorted, unique
         std::vector<cook_runtime_component> runtimeComponents = {};     // sorted by component, each once
     };

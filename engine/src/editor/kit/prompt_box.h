@@ -7,6 +7,7 @@
 #include "conjure/core/types.h"
 
 #include <optional>
+#include <span>
 #include <string_view>
 
 namespace conjure::editor::kit::detail {
@@ -49,10 +50,21 @@ namespace conjure::editor::kit::detail {
     };
 
     /// <summary>
+    /// What is in a log_box: the room it takes and where each entry of it begins, from the top.
+    /// </summary>
+    struct log_content {
+        math::vec2 size = {};
+        f32 row = 0.0f;                         // the height of one row of text
+        std::span<const f32> tops = {};
+        std::span<const usize> numbers = {};    // rising; an entry keeps its own while others go. Empty: none goes
+    };
+
+    /// <summary>
     /// The box around the output of a step: 'area' whatever is in it. Output that is wider or taller than the room
-    /// inside scrolls, with a thin bar for each direction it needs. It opens at the end of the output and stays there
-    /// while lines are added, until somebody scrolls up. A change of 'state' brings it back to the end. Place the lines
-    /// from origin() on while open() is true.
+    /// inside scrolls, with a thin bar for each direction it needs, and with the arrow and page keys once Tab has
+    /// brought the keyboard to the box. It opens at the end of the output and stays there while lines are added, until
+    /// somebody scrolls up. Then the lines in view stay where they are, also when older ones go. A change of 'state'
+    /// brings it back to the end, and to the left. Place the lines from origin() on while open() is true.
     /// </summary>
     class log_box final {
         private:
@@ -62,7 +74,7 @@ namespace conjure::editor::kit::detail {
             bool mOpen = false;
 
         public:
-            log_box(const rect &area, const math::vec2 &content, i32 state);
+            log_box(const rect &area, const log_content &content, i32 state);
             ~log_box();
 
             log_box(const log_box &) = delete;

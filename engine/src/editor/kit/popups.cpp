@@ -2240,7 +2240,7 @@ namespace conjure::editor::kit {
             constexpr type_role ROLE = type_role::HEADING;
             const token_set &tokens = kit.tokens();
             const text_metrics &metrics = kit.metrics();
-            const f32 height = popup_px(20.0f, tokens);
+            const f32 height = popup_px(PROMPT_TITLE_HEIGHT, tokens);
             const f32 side = popup_px(18.0f, tokens);
             const f32 lead = icon.empty() ? 0.0f : side + popup_px(8.0f, tokens);
             const f32 width = std::max(1.0f, available_width() - lead);

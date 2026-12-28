@@ -9,10 +9,11 @@
 #include "conjure/core/math.h"
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <utility>
 
 namespace conjure::editor::kit::detail {
     namespace {
@@ -30,6 +31,95 @@ namespace conjure::editor::kit::detail {
         // ImGui draws a bar this much smaller than its strip on each side.
         [[nodiscard]] f32 log_bar_strip(const token_set &tokens) {
             return popup_px(LOG_BAR, tokens) + 2.0f * SCROLLBAR_GRAB_INSET;
+        }
+
+        [[nodiscard]] rect log_view(const rect &area) {
+            const auto &tokens = require_kit().tokens();
+            const f32 inset = popup_px(LOG_INSET, tokens);
+            return {
+                area.min + math::vec2(inset, inset),
+                area.max - math::vec2(popup_px(LOG_RIGHT, tokens), popup_px(LOG_BOTTOM, tokens))
+            };
+        }
+
+        // The keyboard stops at a box with more in it than it shows.
+        [[nodiscard]] widget_options log_options(const rect &area, const math::vec2 &size) {
+            const rect view = log_view(area);
+            auto options = frame_options(widget_kind::CONTAINER);
+            options.focusable = size.x > view.width() || size.y > view.height();
+            return options;
+        }
+
+        // How far the keys scroll while the keyboard is on the item 'id'. They don't move on to another item then.
+        [[nodiscard]] math::vec2 scroll_of_keys(u32 id, f32 row, f32 page) {
+            constexpr f32 ROWS_SIDEWAYS = 3.0f;
+            struct scroll_key {
+                ImGuiKey key = ImGuiKey_None;
+                math::vec2 by = {};
+            };
+            const ImGuiContext &context = *ImGui::GetCurrentContext();
+            math::vec2 by(0.0f, 0.0f);
+            if (id == 0 || context.NavId != id || context.ActiveId != 0) {
+                return by;
+            }
+            const std::array keys = {
+                scroll_key{ImGuiKey_UpArrow, {0.0f, -row}},
+                scroll_key{ImGuiKey_DownArrow, {0.0f, row}},
+                scroll_key{ImGuiKey_LeftArrow, {-row * ROWS_SIDEWAYS, 0.0f}},
+                scroll_key{ImGuiKey_RightArrow, {row * ROWS_SIDEWAYS, 0.0f}},
+                scroll_key{ImGuiKey_PageUp, {0.0f, -page}},
+                scroll_key{ImGuiKey_PageDown, {0.0f, page}},
+            };
+            for (const auto &item : keys) {
+                if (ImGui::IsKeyPressed(item.key)) {
+                    by = by + item.by;
+                    ImGui::NavMoveRequestCancel();
+                }
+            }
+            return by;
+        }
+
+        // Where a box with this content is scrolled to in this frame. ImGui has applied the wheel and the bars to
+        // the last frame's scroll, and has kept it inside what there is now.
+        [[nodiscard]] math::vec2 scroll_log(ImGuiWindow &window, const log_content &content, i32 state, u32 id) {
+            const ImGuiID endKey = ImHashStr("end");
+            const ImGuiID topKey = ImHashStr("top");
+            const ImGuiID stateKey = ImHashStr("state");
+            const ImGuiID numberKey = ImHashStr("number");
+            const ImGuiID placeKey = ImHashStr("place");
+            auto &storage = window.StateStorage;
+            const f32 end = window.ScrollMax.y;
+            const f32 view = window.InnerRect.GetHeight();
+            const f32 lastEnd = storage.GetFloat(endKey, 0.0f);
+            const f32 lastTop = storage.GetFloat(topKey, 0.0f);
+
+            const auto keys = scroll_of_keys(id, content.row, std::max(content.row, view - content.row));
+            const f32 asked = std::clamp(window.Scroll.y + keys.y, 0.0f, end);
+            const f32 scrolled = asked - std::min(lastTop, end);
+            const bool follows = scrolled == 0.0f ? lastTop >= lastEnd : asked >= std::min(lastEnd, end);
+            math::vec2 scroll(std::clamp(window.Scroll.x + keys.x, 0.0f, window.ScrollMax.x), end);
+            if (window.Appearing || storage.GetInt(stateKey, state) != state) {
+                scroll.x = 0.0f;
+            } else if (!follows) {
+                // The line that was the last one in view may have moved up, as lines above it went.
+                const auto number = static_cast<usize>(storage.GetInt(numberKey, 0));
+                const auto kept = std::ranges::lower_bound(content.numbers, number);
+                const f32 moved = kept == content.numbers.end() ? 0.0f :
+                  content.tops[static_cast<usize>(kept - content.numbers.begin())] - storage.GetFloat(placeKey, 0.0f);
+                scroll.y = std::clamp(lastTop + scrolled + moved, 0.0f, end);
+            }
+
+            if (!content.numbers.empty()) {
+                // The oldest lines go first, so the last one in view stays the longest.
+                const auto below = std::ranges::lower_bound(content.tops, scroll.y + view);
+                const auto last = static_cast<usize>(std::max<isize>(below - content.tops.begin(), 1) - 1);
+                storage.SetInt(numberKey, static_cast<int>(content.numbers[last]));
+                storage.SetFloat(placeKey, content.tops[last]);
+            }
+            storage.SetFloat(endKey, end);
+            storage.SetFloat(topKey, scroll.y);
+            storage.SetInt(stateKey, state);
+            return scroll;
         }
     }
 
@@ -74,16 +164,13 @@ namespace conjure::editor::kit::detail {
         return ImGui::IsRectVisible({area.min.x, area.min.y}, {area.max.x, area.max.y});
     }
 
-    log_box::log_box(const rect &area, const math::vec2 &content, i32 state) :
-        mFrame("content", area, frame_options(widget_kind::CONTAINER)) {
+    log_box::log_box(const rect &area, const log_content &content, i32 state) :
+        mFrame("content", area, log_options(area, content.size)) {
         const auto &tokens = mFrame.tokens();
         mFrame.describe(colour_token::SUNKEN, colour_token::CLEAR, colour_token::MUTED, type_role::LOG);
         mFrame.paint().fill(area, colour_token::SUNKEN, popup_px(LOG_RADIUS, tokens));
-        const f32 inset = popup_px(LOG_INSET, tokens);
-        const rect view{
-            area.min + math::vec2(inset, inset),
-            area.max - math::vec2(popup_px(LOG_RIGHT, tokens), popup_px(LOG_BOTTOM, tokens))
-        };
+        focus_ring(mFrame.paint(), mFrame.look(), area, popup_px(LOG_RADIUS, tokens));
+        const rect view = log_view(area);
         record_item item = {};
         item.kind = widget_kind::CONTAINER;
         item.id = widget_id("lines");
@@ -92,7 +179,7 @@ namespace conjure::editor::kit::detail {
         (void) mFrame.kit().record().add(item, "lines");
 
         ImGui::SetCursorScreenPos({view.min.x, view.min.y});
-        ImGui::SetNextWindowContentSize({std::ceil(content.x), std::ceil(content.y)});
+        ImGui::SetNextWindowContentSize({std::ceil(content.size.x), std::ceil(content.size.y)});
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, log_bar_strip(tokens));
         ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, 0);
@@ -111,17 +198,11 @@ namespace conjure::editor::kit::detail {
         if (!mOpen) {
             return;
         }
-        // It opens at the end, and stays there while nobody has scrolled up from the last one.
-        auto &storage = *ImGui::GetStateStorage();
-        const f32 end = ImGui::GetScrollMaxY();
-        const f32 last = std::exchange(*storage.GetFloatRef(ImGui::GetID("end"), -1.0f), end);
-        const bool changed = std::exchange(*storage.GetIntRef(ImGui::GetID("state"), state), state) != state;
-        const f32 scroll = ImGui::GetScrollY();
-        if (scroll < end && (changed || ImGui::IsWindowAppearing() || scroll >= std::min(last, end))) {
-            // ImGui scrolls with the next frame. The lines are there in this one.
-            ImGui::SetScrollY(end);
-            mOrigin.y -= end - scroll;
-        }
+        // Not ImGui's own request, which waits for the next frame: the lines are there in this one.
+        ImGuiWindow &window = *ImGui::GetCurrentWindowRead();
+        const auto scroll = scroll_log(window, content, state, mFrame.id());
+        mOrigin = mOrigin + math::vec2(window.Scroll.x - scroll.x, window.Scroll.y - scroll.y);
+        window.Scroll = ImVec2(scroll.x, scroll.y);
     }
 
     log_box::~log_box() {

@@ -156,7 +156,7 @@ namespace conjure::editor::ui {
         }
 
         // An entry of a log is one line. Only what follows a line break in it is broken between words, and each of its
-        // rows keeps the spaces it starts with.
+        // rows keeps the spaces it starts with. A line break at its start gives no row of its own.
         [[nodiscard]] wrapped_text wrap_log_entry(const string_builder &entry, f32 width, const kit::kit_context &kit) {
             constexpr auto ROLE = kit::type_role::LOG;
             const auto &metrics = kit.metrics();
@@ -171,6 +171,10 @@ namespace conjure::editor::ui {
             for (usize i = 0; i < entry.pieces().size(); ++i) {
                 std::string_view rest = entry.pieces()[i].text;
                 while (true) {
+                    if (i == 0 && !broken && rest.starts_with('\n')) {
+                        rest.remove_prefix(1);
+                        broken = true;
+                    }
                     const usize end = std::min(rest.find('\n'), rest.size());
                     const auto part = rest.substr(0, end);
                     if (!broken || wrapped.widths.back() > 0.0f) {
@@ -581,25 +585,29 @@ namespace conjure::editor::ui {
             const f32 height = px(LOG_LINE);
             const f32 room = kit::detail::log_box::room(area.width());
             std::vector<wrapped_text> entries = {};
+            std::vector<f32> tops = {};
             entries.reserve(item.log.size());
+            tops.reserve(item.log.size());
             math::vec2 size(0.0f, 0.0f);
             for (const auto &entry : item.log) {
                 entries.push_back(wrap_log_entry(entry, room, kit));
+                tops.push_back(size.y);
                 const auto &widths = entries.back().widths;
                 size.x = std::max(size.x, std::ranges::max(widths));
                 size.y += height * static_cast<f32>(widths.size());
             }
-            const kit::detail::log_box box(area, size, static_cast<i32>(item.state));
+            const kit::detail::log_content content = {
+                .size = size, .row = height, .tops = tops, .numbers = item.numbers
+            };
+            const kit::detail::log_box box(area, content, static_cast<i32>(item.state));
             if (!box.open()) {
                 return;
             }
             const kit::layout_guard guard;
-            f32 y = 0.0f;
             for (usize i = 0; i < entries.size(); ++i) {
                 const auto &entry = item.log[i];
                 const math::vec2 extent(size.x, height * static_cast<f32>(entries[i].widths.size()));
-                const auto place = kit::rect::at(box.origin() + math::vec2(0.0f, y), extent);
-                y += extent.y;
+                const auto place = kit::rect::at(box.origin() + math::vec2(0.0f, tops[i]), extent);
                 if (!kit::detail::prompt_box::shows(place)) {
                     continue;
                 }
@@ -1045,7 +1053,11 @@ namespace conjure::editor::ui {
         item.state = step.state;
         item.checked = step.open;
         item.toggled = std::move(toggled);
-        item.log = std::move(step.log);
+        CONJURE_ASSERT(
+          step.numbers.empty() || step.numbers.size() == step.log.size(), "each entry of a log has its number"
+        );
+        item.log = step.log;
+        item.numbers = step.numbers;
         item.done = step.done;
         item.total = step.total;
     }

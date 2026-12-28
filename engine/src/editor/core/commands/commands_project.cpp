@@ -1689,6 +1689,7 @@ namespace conjure::editor::support {
                 /// The export worked.
                 /// </summary>
                 void finish(std::vector<export_warning> warnings, std::string_view result) {
+                    // Most are there already. The level of the log may have hidden the others from the file.
                     for (const auto &warning : warnings) {
                         mLog.write(core::log_level::WARN, warning.text);
                     }
@@ -1702,9 +1703,18 @@ namespace conjure::editor::support {
                 /// </summary>
                 void stop(bool isCancelled, std::string_view reason) {
                     const auto level = isCancelled ? core::log_level::INFO : core::log_level::ERR;
-                    mLog.stop_step(level, isCancelled ? "stopped" : "failed");
-                    mLog.end(level, std::format("Export {}: {}", isCancelled ? "cancelled" : "failed", reason));
+                    const std::string_view how = isCancelled ? "stopped" : "failed";
+                    mLog.stop_step(level, how);
+                    mLog.end(level, std::format("Export {}: {}", how, reason));
+                    mStatus.stopped = isCancelled;
                     publish();
+                }
+
+                /// <summary>
+                /// A line that the level of the log hides, for the log file.
+                /// </summary>
+                void write_hidden(core::log_level level, std::string_view line) {
+                    mLog.write(level, line);
                 }
 
                 void tell_step(std::string_view step, f32 fraction) {
@@ -1741,9 +1751,6 @@ namespace conjure::editor::support {
                 void tell_waiting(std::string_view text) {
                     if (text != mStatus.waitingFor) {
                         mStatus.waitingFor = text;
-                        if (!text.empty()) {
-                            mLog.write(core::log_level::INFO, text);
-                        }
                         emit();
                     }
                 }
@@ -1818,6 +1825,11 @@ namespace conjure::editor::support {
               std::move(details)
             );
         }
+
+        // A plain export is the pack and the project files only: say so, or the folder looks runnable.
+        constexpr std::string_view MISSING_PLAYER_TEXT =
+          "This editor came without a player, so the exported folder has no program that starts the game. Export with "
+          "an installed Conjure editor to get one.";
 
         /// <summary>
         /// What an export_task answers, and to whom.
@@ -1939,15 +1951,6 @@ namespace conjure::editor::support {
                                                                     : engine::export_wait::BLOCK;
                 }
 
-                /// <summary>
-                /// Logs a warning of an export whose client has gone, as nobody gets it with the answer.
-                /// </summary>
-                void log_unanswered(std::string_view warning) const {
-                    if (!mRequest.reply.is_valid()) {
-                        CONJURE_LOG_WARN(LOG_EDITOR, "export: {}", warning);
-                    }
-                }
-
                 void log_stopped() const {
                     CONJURE_LOG_INFO(
                       LOG_EDITOR,
@@ -1982,24 +1985,22 @@ namespace conjure::editor::support {
                         steps.push_back(std::string_view(step));
                     }
                     std::vector<export_warning> named = {};
+                    core::json::document warnings = core::json::document::array();
                     for (usize i = 0; i < report.warnings.size(); ++i) {
                         named.push_back({.step = report.warningSteps[i], .text = report.warnings[i]});
+                        warnings.push_back(std::string_view(report.warnings[i]));
                     }
                     if (!mRequest.missingPlayer.empty()) {
                         named.push_back({
                           .step = std::string(engine::export_pipeline::STEP_NAMES[4]),
-                          .text = std::format(
-                            "no distribution directory given and no player in '{}'; the runtime executable, library "
-                            "and shaders were not copied (pass distributionDirectory, or --distribution with "
-                            "--export)",
-                            mRequest.missingPlayer
-                          )
+                          .text = std::string(MISSING_PLAYER_TEXT)
                         });
-                    }
-                    core::json::document warnings = core::json::document::array();
-                    for (const export_warning &warning : named) {
-                        warnings.push_back(std::string_view(warning.text));
-                        log_unanswered(warning.text);
+                        // The reader of the answer can pass the arguments.
+                        warnings.push_back(std::string_view(std::format(
+                          "no distribution directory given and no player in '{}'; the runtime executable, library and "
+                          "shaders were not copied (pass distributionDirectory, or --distribution with --export)",
+                          mRequest.missingPlayer
+                        )));
                     }
                     core::json::document result = core::json::object({
                       {"directory", display_path(mRequest.folder)},
@@ -2044,7 +2045,7 @@ namespace conjure::editor::support {
               "Project: {} ({})\n"
               "Destination: {}\n"
               "Graphics: {}\n"
-              "Build Game Module: {}\n"
+              "Build C++ Add-on: {}\n"
               "Build Scripts: {} ({})\n"
               "Script Debug Symbols: {}\n"
               "Player: {}\n"
@@ -2074,8 +2075,6 @@ namespace conjure::editor::support {
                   "an export is still running: wait for it, or stop it with project.cancel_export"
                 );
             }
-            // One that is refused below has no log file, and must not show the last one's.
-            context.set_export_status({});
             CONJURE_TRY_ASSIGN(const std::string_view directoryText, require_string(invocation.args, "directory"));
             if (directoryText.empty()) {
                 return invalid_args("args.directory: an output directory is required");
@@ -2181,7 +2180,6 @@ namespace conjure::editor::support {
 
             export_request request = {};
             request.folder = settings.outputDirectory;
-            // A plain export is the pack and the project files only: say so, or the folder looks runnable.
             if (settings.distributionDirectory.empty() && !invocation.args.contains("copyRuntime")) {
                 request.missingPlayer = display_path(player_directory(context));
             }
@@ -2195,6 +2193,9 @@ namespace conjure::editor::support {
               engine::export_pipeline::steps_with_work(game, context.modules(), settings.buildNativeModule),
               settings.buildNativeModule
             );
+            settings.hiddenLine = [progress](core::log_level level, std::string_view line) {
+                progress->write_hidden(level, line);
+            };
             engine::export_pipeline pipeline(exportContext);
             core::result<std::unique_ptr<engine::export_run>> started = pipeline.begin(
               settings,
@@ -2207,6 +2208,9 @@ namespace conjure::editor::support {
                 return command_outcome{};
             }
             progress->open_log(export_details(game, settings));
+            if (!request.missingPlayer.empty()) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "export: {}", MISSING_PLAYER_TEXT);
+            }
             const std::shared_ptr<bool> cancel = std::make_shared<bool>(false);
             // An agent can ask to overwrite an empty destination. Only promise the previous game
             // survives cancellation if one was there when this export started.

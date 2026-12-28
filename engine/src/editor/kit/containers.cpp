@@ -521,6 +521,46 @@ namespace conjure::editor::kit {
         }
 
         /// <summary>
+        /// Places a prompt's window (panel_shell::set_prompt) in the frame it is drawn in: in the middle when it
+        /// appears or 'content' is another one, else where it is, and always inside the work area. 'body' is the
+        /// window's width and the height of what it holds, 0 when nobody knows it yet. After its size constraints.
+        /// </summary>
+        void place_prompt(const char *name, std::string_view content, const math::vec2 &body, f32 inset) {
+            const ImGuiViewport &viewport = *ImGui::GetMainViewport();
+            const bool known = body.y > 0.0f;
+            if (known) {
+                ImGui::SetNextWindowContentSize(ImVec2(0.0f, body.y));
+            }
+            ImGuiWindow *window = ImGui::FindWindowByName(name);
+            if (window == nullptr) {
+                return;     // a new window's first frame is hidden, and it gets its place in the second
+            }
+            const ImGuiID key = ImHashStr("prompt_content");
+            const int shown = static_cast<int>(ImHashStr(content.data(), content.size()));
+            const bool changed = !window->WasActive || window->StateStorage.GetInt(key, shown) != shown;
+            window->StateStorage.SetInt(key, shown);
+            const bool wasHidden = window->HiddenFramesCannotSkipItems > 0;
+            if (changed && !known) {
+                // ImGui learns the height of what a window holds by drawing it. Begin takes one of these off at once.
+                window->HiddenFramesCannotSkipItems = 2;
+                return;
+            }
+            const ImVec2 size(
+              body.x,
+              known ? std::min(body.y + 2.0f * inset, viewport.WorkSize.y) : ImGui::CalcWindowNextAutoFitSize(window).y
+            );
+            ImVec2 corner = window->Pos;
+            if (changed || wasHidden) {
+                const ImVec2 middle = viewport.GetCenter();
+                corner = ImVec2(std::floor(middle.x - size.x * 0.5f), std::floor(middle.y - size.y * 0.5f));
+            }
+            const ImVec2 low = viewport.WorkPos;
+            corner.x = std::max(low.x, std::min(corner.x, low.x + viewport.WorkSize.x - size.x));
+            corner.y = std::max(low.y, std::min(corner.y, low.y + viewport.WorkSize.y - size.y));
+            ImGui::SetNextWindowPos(corner);
+        }
+
+        /// <summary>
         /// The FramePadding.y that makes a bar of 'barHeight' pixels in 'font' (ImGui's bar is the font's size plus
         /// twice it).
         /// </summary>
@@ -1298,8 +1338,8 @@ namespace conjure::editor::kit {
             const f32 width = std::min(viewport->WorkSize.x, std::round(420.0f * scale));
             const f32 inset = std::round(16.0f * scale);
             const f32 gap = std::round(12.0f * scale);
-            ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
             ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.0f), ImVec2(width, viewport->WorkSize.y));
+            place_prompt(chrome.mWindowName.c_str(), mPromptContent, {width, mPromptHeight}, inset);
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(inset, inset));
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
         } else if (mKit != nullptr) {

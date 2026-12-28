@@ -2,12 +2,10 @@
 
 #include "engine/export_folder.h"
 
-#include "conjure/engine/log_category.h"
 
 #include "conjure/core/clock.h"
 #include "conjure/core/error.h"
 #include "conjure/core/json/document.h"
-#include "conjure/core/log.h"
 #include "conjure/core/process.h"
 #include "conjure/core/runtime_loading.h"
 #include "conjure/core/string_utils.h"
@@ -291,7 +289,6 @@ void export_startup::finish(bool cancel, export_report &report) {
     }
     report.startupCheck = std::move(mResult.check);
     if (!mResult.warning.empty()) {
-        CONJURE_LOG_WARN(LOG_ENGINE, "export: {}", mResult.warning);
         report.warnings.push_back(std::move(mResult.warning));
     }
 }

@@ -135,9 +135,21 @@ namespace {
             text.pop_back();
         }
         if (text.size() > 2000) {
-            text = text.substr(text.size() - 2000);
+            usize start = text.size() - 2000;
+            while (start < text.size() && (static_cast<u8>(text[start]) & 0xC0u) == 0x80u) {
+                ++start;        // the cut would leave the end of a character
+            }
+            text.erase(0, start);
         }
         return text;
+    }
+
+    void log_line(const export_settings &settings, core::log_level level, std::string_view line) {
+        if (settings.hiddenLine && !core::log::is_enabled(LOG_ENGINE, level)) {
+            settings.hiddenLine(level, line);
+            return;
+        }
+        CONJURE_LOG(LOG_ENGINE, level, "export: {}", line);
     }
 
     /// <summary>
@@ -158,17 +170,26 @@ namespace {
     /// <summary>
     /// Logs the whole lines 'output' has gained, and with 'ended' also a last one without its line break.
     /// </summary>
-    void log_output(tool_run &tool, bool ended) {
+    void log_output(tool_run &tool, bool ended, const export_settings &settings) {
         while (tool.logged < tool.output.size()) {
-            const usize end = tool.output.find('\n', tool.logged);
-            if (end == std::string::npos && !ended) {
-                return;
+            usize end = tool.output.find('\n', tool.logged);
+            if (end == std::string::npos) {
+                if (!ended) {
+                    return;
+                }
+                end = tool.output.size();
             }
-            const auto line = core::str::trim(std::string_view(tool.output).substr(tool.logged, end - tool.logged));
-            if (!line.empty()) {
-                CONJURE_LOG_INFO(LOG_ENGINE, "export: {}", line);
+            std::string line = tool.output.substr(tool.logged, end - tool.logged);
+            if (!core::str::is_valid_utf8(line)) {
+                // A tool may write in the system's code page. An error quotes 'output', so it is mended there too.
+                line = core::str::replace_all(core::str::from_utf32(core::str::to_utf32(line)), "\xEF\xBF\xBD", "?");
+                tool.output.replace(tool.logged, end - tool.logged, line);
+                end = tool.logged + line.size();
             }
-            tool.logged = end == std::string::npos ? tool.output.size() : end + 1;
+            if (const auto said = core::str::trim(line); !said.empty()) {
+                log_line(settings, core::log_level::INFO, said);
+            }
+            tool.logged = std::min(end + 1, tool.output.size());
         }
     }
 
@@ -218,13 +239,17 @@ namespace {
     /// until the output closes or the timeout passes: dotnet runs with MSBuild's node reuse off for that reason, and a
     /// cmake generator that leaves a server behind is not covered.
     /// </summary>
-    [[nodiscard]] std::optional<core::result<void>> poll_tool(tool_run &tool, export_wait wait) {
+    [[nodiscard]] std::optional<core::result<void>> poll_tool(
+      tool_run &tool,
+      export_wait wait,
+      const export_settings &settings
+    ) {
         // A timeout that is not positive is no limit, as core::process reads it.
         const bool limited = tool.timeoutSeconds > 0.0;
         const bool pastLimit = limited && tool.started.elapsed_seconds() >= tool.timeoutSeconds;
         if (wait == export_wait::POLL) {
             (void) tool.process.read_output(tool.output);
-            log_output(tool, false);
+            log_output(tool, false, settings);
             if (tool.process.is_running() && !pastLimit) {
                 return std::nullopt;
             }
@@ -241,7 +266,7 @@ namespace {
         }
         const core::process_result &result = ended.value();
         tool.output += result.standardOutput;
-        log_output(tool, true);
+        log_output(tool, true, settings);
         if (result.timedOut) {
             return export_error(
               tool.step,
@@ -2583,9 +2608,14 @@ struct export_run::state {
     void end_step(phase next, bool didWork);
 
     /// <summary>
-    /// The warnings that have no step yet came up in this one.
+    /// The warnings that have no step yet came up in this one. They are logged here, and nowhere else.
     /// </summary>
     void name_warnings(std::string_view step);
+
+    /// <summary>
+    /// Sets 'waitingFor', and logs a new one.
+    /// </summary>
+    void tell_waiting(std::string text);
 
     [[nodiscard]] core::result<void> build_module();        // step 1
     [[nodiscard]] core::result<void> cook();                // step 2
@@ -3068,7 +3098,17 @@ usize export_run::state::step_index() const noexcept {
 }
 
 void export_run::state::name_warnings(std::string_view step) {
-    report.warningSteps.resize(report.warnings.size(), std::string(step));
+    for (usize i = report.warningSteps.size(); i < report.warnings.size(); ++i) {
+        log_line(settings, core::log_level::WARN, report.warnings[i]);
+        report.warningSteps.emplace_back(step);
+    }
+}
+
+void export_run::state::tell_waiting(std::string text) {
+    if (!text.empty() && text != waitingFor) {
+        log_line(settings, core::log_level::INFO, text);
+    }
+    waitingFor = std::move(text);
 }
 
 void export_run::state::end_step(phase next, bool didWork) {
@@ -3281,6 +3321,8 @@ core::result<void> export_run::state::cook() {
         }
     }
     if (!cooked.has_value()) {
+        // They may explain the refusal.
+        std::ranges::copy(cooker.last_report().warnings, std::back_inserter(report.warnings));
         if (fontUse.refusal().has_value()) {
             return export_error(export_pipeline::STEP_NAMES[1], *fontUse.refusal());
         }
@@ -3809,7 +3851,6 @@ core::result<void> export_run::state::write_project() {
             report.startupCheck.status = "skipped";
             report.startupCheck.cause =
               "Game startup was not checked because the program path in the staging folder is too long for Windows.";
-            CONJURE_LOG_WARN(LOG_ENGINE, "export: {}", report.startupCheck.cause);
             report.warnings.push_back(report.startupCheck.cause);
             return core::result<void>::success();
         }
@@ -3873,14 +3914,9 @@ core::result<void> export_run::state::move_into_place(export_wait wait) {
         if (wait == export_wait::BLOCK) {
             return file_in_use_error(step, folder, *fileInUse);
         }
-        std::string text = std::format(
-          "'{}' is in use: close the program that uses it to finish the export",
-          display_utf8(*fileInUse)
+        tell_waiting(
+          std::format("'{}' is in use: close the program that uses it to finish the export", display_utf8(*fileInUse))
         );
-        if (text != waitingFor) {
-            CONJURE_LOG_INFO(LOG_ENGINE, "export: {}", text);
-            waitingFor = std::move(text);
-        }
         return core::result<void>::success();
     }
     waitingFor.clear();
@@ -3910,10 +3946,7 @@ core::result<void> export_run::state::move_into_place(export_wait wait) {
             warnings.push_back(std::move(deep));
         }
     }
-    for (std::string &warning : warnings) {
-        CONJURE_LOG_WARN(LOG_ENGINE, "export: {}", warning);
-        report.warnings.push_back(std::move(warning));
-    }
+    std::ranges::move(warnings, std::back_inserter(report.warnings));
     end_step(phase::DONE, true);
     return core::result<void>::success();
 }
@@ -3927,7 +3960,7 @@ void export_run::state::advance(export_wait wait) {
         return;
     }
     if (tool.has_value()) {
-        std::optional<core::result<void>> ended = poll_tool(*tool, wait);
+        std::optional<core::result<void>> ended = poll_tool(*tool, wait, settings);
         if (!ended.has_value()) {
             return;
         }
@@ -3988,9 +4021,11 @@ void export_run::state::advance(export_wait wait) {
             }
             case phase::CHECK_STARTUP: {
                 if (wait == export_wait::POLL && !startup->finished()) {
-                    waitingFor = startup->waiting()
-                      ? std::format("Waiting for {}. A security scan may be in progress.", report.runtimeFile)
-                      : std::string();
+                    tell_waiting(
+                      startup->waiting()
+                        ? std::format("Waiting for {}. A security scan may be in progress.", report.runtimeFile)
+                        : std::string()
+                    );
                     return;
                 }
                 waitingFor.clear();
@@ -4058,5 +4093,7 @@ void export_run::state::fail(core::error error) {
     work.reset();
     remove_created_folders(createdFolders);
     waitingFor.clear();
+    // The report goes no further, but what it warns of may be why the export failed.
+    name_warnings("");
     current = phase::DONE;
 }

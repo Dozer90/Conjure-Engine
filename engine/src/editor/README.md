@@ -974,14 +974,18 @@ writes; rerun that case with `--conjure-update-golden` after a generator change 
 is answered at once, and the task calls `export_run::advance(POLL)` once a frame. It holds the flag that
 `editor_context::export_cancel_flag()` hands to `project.cancel_export`, whose life is also what makes a second export
 `BUSY`. The export goes on when the client that asked for it has gone; the task then logs a failure, which nobody is
-answered, and the warnings; the pipeline logs a success itself. While `waiting_for()` names a file in use the task
+answered. The pipeline logs a success and every warning itself. While `waiting_for()` names a file in use the task
 polls, unless nobody could close the program (`editor_context::is_unattended`, or a headless session whose client has
 left or can send nothing more, `protocol_server::input_ended` of `editor_context::issuer_of` the client, which leads
 from the private client of an `editor.exec_file` to the one that sent it): then it advances with `BLOCK`, which fails after a
 moment. A headless unattended run uses `BLOCK` throughout: nothing paces its frames, and `POLL` would take a core from
 the build. `export_progress` turns the pipeline's callback and `waiting_for()` into `progress` events, which
 `export_dialog` also shows for an export it did not start; the last one stays in `editor_context::last_export_status()`
-for a dialog that begins to look in the middle.
+for a dialog that begins to look in the middle, with the way the export ended. A refused export leaves it as it is.
+
+`export_log` (`export_log.h`) keeps `<project>/.conjure/logs/export.log`: what was logged while the export ran, and
+through `export_settings::hiddenLine` also the tools' output and the warnings that the level of the log hides. It holds
+`export.lock` beside the file, so an export of the same project from another editor gets no log file and says why.
 
 A client's `editor.quit` or `project.open` waits in `editor_context::mHeldRequests` meanwhile (`hold_request`), with
 what the client sends after it; its token is checked and the audit log written as it is held, because the client may

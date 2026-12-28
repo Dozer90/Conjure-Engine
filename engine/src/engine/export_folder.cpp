@@ -938,7 +938,6 @@ core::result<void> export_folder::move_into_place(const export_move &move, std::
           to_utf8(folder / EXPORT_WORK_DIRECTORY),
           removed.get_error().message()
         ));
-        CONJURE_LOG_WARN(LOG_ENGINE, "export: {}", warnings.back());
     }
     return core::result<void>::success();
 }

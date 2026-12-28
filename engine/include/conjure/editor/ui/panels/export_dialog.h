@@ -9,6 +9,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/types.h"
 
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <set>
@@ -62,11 +63,23 @@ namespace conjure::editor::ui {
                 std::string_view title = {};
                 step_state state = step_state::WAITING;
                 std::vector<string_builder> log = {};
-                std::set<std::string> problems = {};    // the warnings and errors in it, which a build repeats
-                usize errors = 0;                       // that a tool told of
+                std::vector<usize> numbers = {};        // of the log's entries, counted from the first it ever had
+                usize said = 0;                         // how many it has had
+                std::set<std::string> problems = {};    // the warnings and errors it has had, which a build repeats
+                usize errors = 0;                       // that a tool told of, also those that left the log
                 usize warnings = 0;
                 f64 seconds = 0.0;                      // how long it ran, not counting the present time
                 bool open = false;                      // the output shows; never of two rows at once
+
+                void say(string_builder entry) {
+                    log.push_back(std::move(entry));
+                    numbers.push_back(said++);
+                }
+
+                void forget(usize entry) {
+                    log.erase(log.begin() + static_cast<isize>(entry));
+                    numbers.erase(numbers.begin() + static_cast<isize>(entry));
+                }
             };
 
             std::shared_ptr<export_state> mState = nullptr;
@@ -86,6 +99,8 @@ namespace conjure::editor::ui {
             usize mMostSteps = 0;                       // the window has room for these, also once rows have gone
             core::stopwatch mStepWatch = {};            // since the running row began
             u64 mLogged = 0;                            // the Console's last line that is in a step's log
+            std::filesystem::path mLogFile = {};        // of the export that shows; empty: it has none
+            std::string mLogProblem = "";
             bool mShowsSteps = false;                   // from an export's start until the person leaves its outcome
             bool mUnseen = false;                       // the outcome was not drawn yet: closing the window keeps it
             bool mUnasked = false;                      // the startup check failed while the window was closed
@@ -93,6 +108,7 @@ namespace conjure::editor::ui {
             bool mFollows = false;
             bool mWaiting = false;                      // mStatus says what the person has to do for the export to end
             bool mFailed = false;                       // the last export ended in an error: mStatus says which
+            bool mStopped = false;                      // somebody cancelled the export whose steps show
             bool mRefused = false;                      // the person's own export did not start: another one runs
 
         public:
@@ -161,7 +177,8 @@ namespace conjure::editor::ui {
             void end_step(step_row &row, step_state state);
 
             /// <summary>
-            /// The running step failed: its output opens, and its last lines say so and 'cause'.
+            /// The running step failed, or was stopped: its output opens, and its last lines say so and 'cause'.
+            /// Nothing comes after them.
             /// </summary>
             void fail_step(std::string_view cause);
 

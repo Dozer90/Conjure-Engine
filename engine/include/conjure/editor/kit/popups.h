@@ -680,6 +680,11 @@ namespace conjure::editor::kit {
     [[nodiscard]] CONJURE_API std::string prompt_size(u64 bytes);
 
     /// <summary>
+    /// The height of a prompt's title of one line, at 100 %.
+    /// </summary>
+    inline constexpr f32 PROMPT_TITLE_HEIGHT = 20.0f;
+
+    /// <summary>
     /// A heading inside a prompt-style panel, drawn the same way as a prompt's title.
     /// </summary>
     CONJURE_API void prompt_heading(std::string_view key, std::string_view text);

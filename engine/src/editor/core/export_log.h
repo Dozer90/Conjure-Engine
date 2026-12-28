@@ -1,7 +1,9 @@
 #pragma once
 
 #include "conjure/core/clock.h"
+#include "conjure/core/file_lock.h"
 #include "conjure/core/log.h"
+#include "conjure/core/result.h"
 #include "conjure/core/types.h"
 
 #include <filesystem>
@@ -12,7 +14,8 @@
 
 // The log file of an export: <project>/.conjure/logs/export.log, and beside it export_previous.log, the one of the
 // export before. The folder is Conjure's own: neither the Assets panel nor an exported game has it. The file is a help
-// only. One that can't be written is a warning in the log, and the export goes on.
+// only. One that can't be written is a warning in the log, and the export goes on. So does a second export of the
+// project from another editor, which gets no file: the first one keeps export.lock beside its own.
 
 namespace conjure::editor {
 
@@ -24,7 +27,7 @@ namespace conjure::editor {
 
     /// <summary>
     /// Collects what is logged from its creation until end(), on any thread, and writes it to the file each time a step
-    /// ends. Main thread only.
+    /// begins. A warning that comes again, however it got here, stands there once. Main thread only.
     /// </summary>
     class export_log {
         private:
@@ -32,6 +35,7 @@ namespace conjure::editor {
 
             std::shared_ptr<collector> mCollector = nullptr;    // null once the export has ended
             std::vector<std::string_view> mSteps = {};
+            core::file_lock mLock = {};                         // from open() to end()
             std::filesystem::path mFile = {};
             std::string mProblem = "";
             std::string_view mTitle = {};                       // of the step that runs; empty: none
@@ -77,7 +81,7 @@ namespace conjure::editor {
             void end(core::log_level level, std::string_view result);
 
             /// <summary>
-            /// The file, empty before open().
+            /// The file, empty before open() and for an export that has none.
             /// </summary>
             [[nodiscard]] const std::filesystem::path &file() const noexcept {
                 return mFile;
@@ -91,7 +95,15 @@ namespace conjure::editor {
             }
 
         private:
+            /// <summary>
+            /// Makes the folder and takes the lock.
+            /// </summary>
+            [[nodiscard]] core::result<void> prepare(
+              const std::filesystem::path &root,
+              const std::filesystem::path &folder
+            );
+
             void save();
-            void give_up(std::string problem);
+            void give_up(std::string_view problem);
     };
 }

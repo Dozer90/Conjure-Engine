@@ -3,6 +3,7 @@
 #include "conjure/engine/engine_context.h"
 
 #include "conjure/core/api.h"
+#include "conjure/core/log.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 
@@ -228,6 +229,11 @@ namespace conjure::engine {
     /// </summary>
     using progress_fn = std::function<void(std::string_view step, f32 fraction)>;
 
+    /// <summary>
+    /// Gets a line of an export that the log level keeps out of the log.
+    /// </summary>
+    using hidden_line_fn = std::function<void(core::log_level level, std::string_view line)>;
+
     struct export_review;
 
     struct export_settings {
@@ -283,6 +289,8 @@ namespace conjure::engine {
         bool requireNewDirectory = false;
         // Present only when a person owns the export. Reuse for the retry after a Replace question.
         std::weak_ptr<export_review> review = {};
+        // For a host that keeps a log of its own: the tools' output and the warnings, each line here or in the log.
+        hidden_line_fn hiddenLine = {};
     };
 
     /// <summary>
@@ -330,6 +338,7 @@ namespace conjure::engine {
         std::vector<std::string> copiedFiles = {};              // paths relative to the output directory
         std::string runtimeFile = {};                           // UTF-8 leaf, empty if no runtime was copied
         export_startup_check startupCheck = {};
+        // Each is logged once its step ends, also when that step fails.
         std::vector<std::string> warnings = {};
         // The step each warning came up in (export_pipeline::STEP_NAMES or "check_startup"), empty for one about the
         // whole export. As long as 'warnings' once the export has finished.

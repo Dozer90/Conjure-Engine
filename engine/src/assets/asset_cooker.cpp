@@ -506,7 +506,6 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
           failure.assetPath,
           failure.message
         );
-        CONJURE_LOG_WARN(LOG_ASSETS, "cook: {}", warning);
         report.warnings.push_back(std::move(warning));
     }
     report.failures.insert(report.failures.end(), memberFailures.begin(), memberFailures.end());
@@ -527,7 +526,6 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
           "'{}' not cooked: its type ships only when something references it",
           path_of(*record)
         );
-        CONJURE_LOG_WARN(LOG_ASSETS, "cook: {}", warning);
         report.warnings.push_back(std::move(warning));
     }
 
@@ -549,7 +547,6 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
             ? std::string("it has no .meta, and no importer reads it")
             : stray_text(*mDatabase, *stray)
         );
-        CONJURE_LOG_WARN(LOG_ASSETS, "cook: {}", warning);
         report.warnings.push_back(std::move(warning));
     }
 

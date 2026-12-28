@@ -1,10 +1,12 @@
 #include "editor/core/export_log.h"
 
+#include "editor/core/undo_payload_store.h"
+
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/log_category.h"
 
+#include "conjure/core/error.h"
 #include "conjure/core/native_path.h"
-#include "conjure/core/result.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/engine/engine_version.h"
 #include "conjure/engine/export.h"
@@ -17,6 +19,7 @@
 #include <format>
 #include <fstream>
 #include <mutex>
+#include <set>
 #include <span>
 #include <system_error>
 #include <thread>
@@ -28,6 +31,7 @@ namespace conjure::editor {
         constexpr std::string_view EXPORT_LOG_FOLDER = ".conjure/logs";
         constexpr std::string_view EXPORT_LOG_FILE = "export.log";
         constexpr std::string_view EARLIER_EXPORT_LOG_FILE = "export_previous.log";
+        constexpr std::string_view EXPORT_LOG_LOCK = "export.lock";
         constexpr std::string_view EXPORT_LOG_CATEGORY = "export";
 
         [[nodiscard]] std::string local_date_and_time() {
@@ -55,7 +59,7 @@ namespace conjure::editor {
         constexpr auto &NAMES = engine::export_pipeline::STEP_NAMES;
         constexpr std::array TITLES = {
             titled_step{IMPORT_EXPORT_STEP, "Prepare Assets"},
-            titled_step{NAMES[0], "Build Game Module"},
+            titled_step{NAMES[0], "Build C++ Add-on"},
             titled_step{NAMES[1], "Prepare Assets"},
             titled_step{NAMES[2], "Build Scripts"},
             titled_step{NAMES[3], "Copy the Player"},
@@ -74,11 +78,23 @@ namespace conjure::editor {
         private:
             std::mutex mMutex = {};
             std::string mText = "";
+            std::set<std::string, std::less<>> mWarnings = {};
 
         public:
             void write(const core::log_message &message) override {
+                const std::scoped_lock lock(mMutex);
+                if (message.level == core::log_level::WARN) {
+                    // The export names a warning of the assets again, and the end of an export names them all.
+                    constexpr std::string_view PREFIX = "export: ";
+                    std::string_view warning = message.text;
+                    if (warning.starts_with(PREFIX)) {
+                        warning.remove_prefix(PREFIX.size());
+                    }
+                    if (!mWarnings.emplace(warning).second) {
+                        return;
+                    }
+                }
                 // Each line of a message is a line of its own in the file, with the time and the level.
-                std::string lines = {};
                 std::string_view rest = message.text;
                 bool more = true;
                 while (more) {
@@ -86,12 +102,10 @@ namespace conjure::editor {
                     more = end != std::string_view::npos;
                     core::log_message line = message;
                     line.text = rest.substr(0, end);
-                    lines += core::format_log_line(line);
-                    lines += '\n';
+                    mText += core::format_log_line(line);
+                    mText += '\n';
                     rest.remove_prefix(more ? end + 1 : rest.size());
                 }
-                const std::scoped_lock lock(mMutex);
-                mText += lines;
             }
 
             [[nodiscard]] std::string take() {
@@ -111,10 +125,35 @@ namespace conjure::editor {
 
     export_log::~export_log() {
         core::log::remove_sink(mCollector);
+        (void) mLock.release_and_remove();
+    }
+
+    core::result<void> export_log::prepare(
+      const std::filesystem::path &root,
+      const std::filesystem::path &folder
+    ) {
+        // With the .gitignore that keeps what is in it out of the game's repository.
+        CONJURE_TRY(make_state_folder(root));
+        const core::result<void> made = core::vfs::create_native_directory(folder);
+        if (!made.has_value() && !made.get_error().is(core::error_code::ALREADY_EXISTS)) {
+            return made;
+        }
+        CONJURE_TRY_ASSIGN(
+          mLock,
+          core::file_lock::try_acquire(folder / EXPORT_LOG_LOCK, core::file_lock_open::CREATE)
+        );
+        if (!mLock.held()) {
+            return core::error(core::error_code::ALREADY_EXISTS, "Another export of this project uses it.");
+        }
+        return core::result<void>::success();
     }
 
     void export_log::open(const std::filesystem::path &root, std::string_view details) {
         const std::filesystem::path folder = root / EXPORT_LOG_FOLDER;
+        if (const core::result<void> ready = prepare(root, folder); !ready.has_value()) {
+            give_up(ready.get_error().message());
+            return;
+        }
         mFile = folder / EXPORT_LOG_FILE;
         // Without an earlier file there is nothing to keep. One that can't be moved is replaced below.
         std::error_code ignored = {};
@@ -132,7 +171,9 @@ namespace conjure::editor {
         const core::result<void> made = core::vfs::write_native_file_atomic(mFile, std::as_bytes(std::span(start)));
         if (!made.has_value()) {
             give_up(made.get_error().message());
+            return;
         }
+        save();
     }
 
     void export_log::begin_step(std::string_view step) {
@@ -146,12 +187,13 @@ namespace conjure::editor {
         if (!mTitle.empty()) {
             write(core::log_level::INFO, std::format("{}: {:.1f} s", mTitle, mWatch.elapsed_seconds()));
         }
-        save();
         mTitle = title;
         mWatch.restart();
         if (!mTitle.empty()) {
             write(core::log_level::INFO, mTitle);
         }
+        // Should the editor die now, the file names the step that ran.
+        save();
     }
 
     void export_log::stop_step(core::log_level level, std::string_view how) {
@@ -178,6 +220,7 @@ namespace conjure::editor {
         save();
         core::log::remove_sink(mCollector);
         mCollector.reset();
+        (void) mLock.release_and_remove();
     }
 
     void export_log::save() {
@@ -193,8 +236,8 @@ namespace conjure::editor {
         }
     }
 
-    void export_log::give_up(std::string problem) {
-        mProblem = std::move(problem);
+    void export_log::give_up(std::string_view problem) {
+        mProblem = problem;
         // Nothing takes the lines any more.
         core::log::remove_sink(mCollector);
         mCollector.reset();

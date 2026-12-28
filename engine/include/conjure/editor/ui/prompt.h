@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -173,9 +174,13 @@ namespace conjure::editor::ui {
     struct prompt_step {
         std::string name = {};
         step_state state = step_state::WAITING;
-        // What the step has said so far. An entry stays on one line, however long it is. What follows a line break in
-        // it is broken between words to fit, and keeps the spaces it starts with.
-        std::vector<string_builder> log = {};
+        // What the step has said so far, which the caller keeps until the prompt is drawn. An entry stays on one line,
+        // however long it is. What follows a line break in it is broken between words to fit, and keeps the spaces it
+        // starts with. All of an entry that begins with a line break is.
+        std::span<const string_builder> log = {};
+        // A number for each entry of a log that loses its old ones, counted from the first it ever had. With them the
+        // lines a person reads stay where they are. The caller keeps these too.
+        std::span<const usize> numbers = {};
         bool open = false;                      // the log shows
         usize done = 0;                         // of 'total': how far round the ring of a running step goes
         usize total = 0;                        // 0 when nobody knows how much there is
@@ -246,7 +251,8 @@ namespace conjure::editor::ui {
                 std::shared_ptr<prompt> content = {};
                 step_state state = step_state::WAITING;
                 usize number = 0;               // a step's
-                std::vector<string_builder> log = {};
+                std::span<const string_builder> log = {};
+                std::span<const usize> numbers = {};
             };
 
             struct button {

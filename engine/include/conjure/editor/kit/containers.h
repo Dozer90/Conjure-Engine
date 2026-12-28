@@ -747,6 +747,8 @@ namespace conjure::editor::kit {
             bool mFlush = false;                // the window begins without padding (set_flush)
             bool mScrollable = true;            // the window may scroll (set_scrollable)
             math::vec2 mFloatingSize = math::vec2(FLOATING_PANEL_WIDTH, FLOATING_PANEL_HEIGHT);
+            std::string_view mPromptContent = {};
+            f32 mPromptHeight = 0.0f;
 
         public:
             /// <summary>
@@ -821,11 +823,16 @@ namespace conjure::editor::kit {
             void set_floating_size(const math::vec2 &size) noexcept;
 
             /// <summary>
-            /// A floating, non-dockable window with the width and insets of a prompt. Its body supplies the heading
-            /// and actions and may change in place while a command runs.
+            /// A floating, non-dockable window with the width and insets of a prompt, inside the work area. Its body
+            /// supplies the heading and actions and may change in place while a command runs: 'content' names what it
+            /// shows, and the window is centred again when that is another one. 'height' is the body's, in pixels. When
+            /// only the body knows it (0), the window is hidden for the one frame that finds it out. The name lives
+            /// until begin().
             /// </summary>
-            void set_prompt() noexcept {
+            void set_prompt(std::string_view content, f32 height = 0.0f) noexcept {
                 mPrompt = true;
+                mPromptContent = content;
+                mPromptHeight = height;
             }
 
             /// <summary>
