@@ -221,6 +221,189 @@ TEST_SUITE("editor/ui/gizmo_controller") {
         CHECK(scale.z == 1.0f);
     }
 
+    TEST_CASE("gizmo_controller - a scale handle seen straight on answers where it is drawn and nowhere else") {
+        // The plane ImGuizmo looks for the pointer in goes through the eye here. Without a step off it no place
+        // answered at some of these distances, and at the others the empty side of the object did too.
+        drag_scene view = {};
+        view.gizmo.set_operation(gizmo_operation::SCALE);
+        math::vec3 place(0.0f);
+        SUBCASE("at the origin") {
+        }
+        SUBCASE("far from the origin, where positions round coarsely") {
+            place = math::vec3(20000.0f, 0.0f, 0.0f);
+            (void) view.editor.ok("entity.set_transform", core::json::object({
+              {"entity", view.guid}, {"position", core::json::array({place.x, 0, 0})}
+            }));
+            view.editor.pump(1);
+        }
+        for (const f32 distance : {3.0f, 6.0f, 10.0f, 17.3f}) {
+            CAPTURE(distance);
+            view.editor.context().camera().set_look_at(place + math::vec3(0.0f, 0.0f, distance), place);
+            view.hover(view.centre);
+            CHECK(ImGuizmo::GetHoveredHandleType() == ImGuizmo::MT_SCALE_XYZ);
+            for (f32 offset = 16.0f; offset < 40.0f; offset += 6.0f) {
+                CAPTURE(offset);
+                view.hover(view.centre + math::vec2(offset, 0.0f));
+                CHECK(ImGuizmo::GetHoveredHandleType() == ImGuizmo::MT_SCALE_X);
+                view.hover(view.centre - math::vec2(offset, 0.0f));
+                CHECK(ImGuizmo::GetHoveredHandleType() == ImGuizmo::MT_NONE);
+                view.hover(view.centre - math::vec2(0.0f, offset));
+                CHECK(ImGuizmo::GetHoveredHandleType() == ImGuizmo::MT_SCALE_Y);
+                view.hover(view.centre + math::vec2(0.0f, offset));
+                CHECK(ImGuizmo::GetHoveredHandleType() == ImGuizmo::MT_NONE);
+            }
+        }
+    }
+
+    TEST_CASE("gizmo_controller - a scale drag follows the pointer along its handle and ignores it across") {
+        // ImGuizmo follows each handle in the plane across the next axis. These views see that plane from its edge,
+        // where a pixel across the handle once halved the scale or took it to nothing.
+        drag_scene view = {};
+        math::vec3 eye(0.0f, 0.0f, 10.0f);
+        math::vec3 target(0.0f);
+        ImGuizmo::MOVETYPE handle = ImGuizmo::MT_SCALE_X;
+        math::vec2 along(1.0f, 0.0f);
+        SUBCASE("X from the front") {
+        }
+        SUBCASE("X from the object's own height") {
+            eye.x = 3.0f;
+        }
+        SUBCASE("X from almost the front") {
+            eye = math::vec3(0.2f, 0.2f, 10.0f);
+        }
+        SUBCASE("X from the object's own height without perspective") {
+            // The object lies high in the picture: the view's direction counts here, not the way to the eye.
+            eye = math::vec3(10.0f, -8.0f, 10.0f);
+            target.y = -8.0f;
+            view.editor.context().camera().set_orthographic(true);
+            view.editor.context().camera().set_orthographic_height(24.0f);
+        }
+        SUBCASE("Y from the side") {
+            eye = math::vec3(10.0f, 0.0f, 0.0f);
+            handle = ImGuizmo::MT_SCALE_Y;
+            along = math::vec2(0.0f, -1.0f);
+        }
+        SUBCASE("Z from above") {
+            eye = math::vec3(0.0f, 10.0f, 0.0f);
+            handle = ImGuizmo::MT_SCALE_Z;
+            along = math::vec2(0.0f, 1.0f);
+        }
+        const auto axis = static_cast<glm::length_t>(handle - ImGuizmo::MT_SCALE_X);
+        const math::vec2 across(-along.y, along.x);
+        for (const gizmo_operation tool : {gizmo_operation::SCALE, gizmo_operation::UNIVERSAL}) {
+            CAPTURE(to_string(tool));
+            view.gizmo.set_operation(tool);
+            auto &camera = view.editor.context().camera();
+            camera.set_look_at(eye, target);
+            const math::vec4 clip =
+              camera.projection_matrix(view.centre.x / view.centre.y) * camera.view_matrix() * math::vec4(0, 0, 0, 1);
+            const math::vec2 centre = view.centre + math::vec2(clip.x, -clip.y) / clip.w * view.centre;
+            f32 offset = 16.0f;
+            for (; offset < 140.0f; offset += 1.0f) {
+                view.hover(centre + offset * along + across);
+                if (ImGuizmo::GetHoveredHandleType() == handle) {
+                    break;
+                }
+            }
+            REQUIRE(ImGuizmo::GetHoveredHandleType() == handle);
+            const math::vec2 press = centre + offset * along + across;
+            for (const f32 drift : {0.0f, 1.0f, 3.0f, -1.0f, -8.0f}) {
+                CAPTURE(drift);
+                view.hover(press);
+                view.frame(press, true);
+                REQUIRE(ImGuizmo::GetActiveHandleType() == handle);
+                view.frame(press, true);
+                CHECK(view.local(view.guid).scale == math::vec3(1.0f));
+                const math::vec2 end = press + 20.0f * along + drift * across;
+                view.frame(0.5f * (press + end), true);
+                view.frame(end, true);
+                view.frame(end, false);
+                math::vec3 scale = view.local(view.guid).scale;
+                CHECK(scale[axis] == doctest::Approx((offset + 20.0f) / offset).epsilon(0.03));
+                scale[axis] = 1.0f;
+                CHECK(scale == math::vec3(1.0f));
+                (void) view.editor.ok("history.undo");
+                REQUIRE(view.local(view.guid).scale == math::vec3(1.0f));
+            }
+        }
+    }
+
+    TEST_CASE("gizmo_controller - a press beside the centre takes the scale handle that was lit") {
+        // The drag turns the two other axes about the pressed one, and one of them then crosses this place.
+        drag_scene view = {};
+        view.gizmo.set_operation(gizmo_operation::SCALE);
+        view.editor.context().camera().set_look_at(math::vec3(10.0f, 1.0f, 1.0f), math::vec3(0.0f));
+        usize lit = 0;
+        for (const f32 side : {-9.0f, -7.0f, 7.0f, 9.0f}) {
+            CAPTURE(side);
+            const math::vec2 press = view.centre + math::vec2(side, -11.0f);
+            view.hover(press);
+            if (ImGuizmo::GetHoveredHandleType() != ImGuizmo::MT_SCALE_Y) {
+                continue;
+            }
+            ++lit;
+            view.frame(press, true);
+            CHECK(ImGuizmo::GetActiveHandleType() == ImGuizmo::MT_SCALE_Y);
+            view.frame(press, false);
+        }
+        CHECK(lit > 0);
+    }
+
+    TEST_CASE("gizmo_controller - a scale drag back to its start ends at the scale it started with") {
+        // The eye lies on the plane across the handle but for rounding, which differs before and after the drag's
+        // first change. The step off that plane must keep its side.
+        drag_scene view = {};
+        view.gizmo.set_operation(gizmo_operation::SCALE);
+        usize drags = 0;
+        for (i32 turn = 0; turn < 200; ++turn) {
+            CAPTURE(turn);
+            const math::quat rotation = math::quat(math::vec3(0.4f, 0.7f, 0.31f) * static_cast<f32>(turn + 1));
+            (void) view.editor.ok("entity.set_transform", core::json::object({
+              {"entity", view.guid}, {"scale", core::json::array({1, 1, 1})},
+              {"rotation", core::json::array({rotation.x, rotation.y, rotation.z, rotation.w})}
+            }));
+            view.editor.pump(1);
+            view.editor.context().camera().set_look_at(
+              rotation * math::vec3(0.0f, 3.0f, 7.0f),
+              math::vec3(0.0f)
+            );
+            const math::mat4 toScreen = view.editor.context().camera().projection_matrix(4.0f / 3.0f) *
+              view.editor.context().camera().view_matrix();
+            const math::vec4 tip = toScreen * math::vec4(rotation * math::vec3(0.1f, 0.0f, 0.0f), 1.0f);
+            const math::vec2 along = glm::normalize(math::vec2(tip.x * view.centre.x, -tip.y * view.centre.y));
+            const math::vec2 press = view.centre + 30.0f * along;
+            view.hover(press);
+            if (ImGuizmo::GetHoveredHandleType() != ImGuizmo::MT_SCALE_X) {
+                continue;
+            }
+            ++drags;
+            view.frame(press, true);
+            view.frame(press + 15.0f * along, true);
+            CHECK(view.local(view.guid).scale.x == doctest::Approx(1.5f).epsilon(0.02));
+            view.frame(press, true);
+            CHECK(view.local(view.guid).scale.x == doctest::Approx(1.0f).epsilon(0.0005));
+            view.frame(press, false);
+        }
+        CHECK(drags == 200);
+    }
+
+    TEST_CASE("gizmo_controller - snapping a scale along one axis leaves the two others alone") {
+        // ImGuizmo snaps all three ratios, and the nearest step to 1 may be another number.
+        drag_scene view = {};
+        view.gizmo.set_operation(gizmo_operation::SCALE);
+        view.gizmo.set_snap(true, 0.5f, 15.0f, 0.3f);
+        const math::vec2 press = view.centre + math::vec2(30.0f, 0.0f);
+        view.hover(press);
+        view.frame(press, true);
+        REQUIRE(ImGuizmo::GetActiveHandleType() == ImGuizmo::MT_SCALE_X);
+        view.frame(press + math::vec2(15.0f, 0.0f), true);
+        view.frame(press + math::vec2(15.0f, 0.0f), false);
+        const math::vec3 scale = view.local(view.guid).scale;
+        CHECK(scale.x == doctest::Approx(1.5f));
+        CHECK(scale.y == 1.0f);
+        CHECK(scale.z == 1.0f);
+    }
+
     TEST_CASE("gizmo_controller - Undo and Redo include later members and small final movements") {
         drag_scene view = {};
         auto &editor = view.editor;

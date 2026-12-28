@@ -873,9 +873,12 @@ TEST_SUITE("editor/ui/editor_layer") {
         };
         math::vec2 expected = press;
         platform::cursor_mode mode = platform::cursor_mode::NORMAL;
+        // The other owner is a flight in the Scene view, which says that it holds the pointer. Outside Play the Game
+        // panel gives back one that nobody holds.
         SUBCASE("another owner already holds the pointer") {
             mode = platform::cursor_mode::CAPTURED;
             expected = elsewhere;
+            editor.context().set_scene_flying(true);
             CONJURE_REQUIRE_OK(window->set_cursor_mode(mode));
             point(press, true);
             point(press, false);
@@ -884,6 +887,7 @@ TEST_SUITE("editor/ui/editor_layer") {
             start();
             mode = platform::cursor_mode::HIDDEN;
             expected = elsewhere;
+            editor.context().set_scene_flying(true);
             CONJURE_REQUIRE_OK(window->set_cursor_mode(mode));
             draw();
             point(press, false);
@@ -945,6 +949,7 @@ TEST_SUITE("editor/ui/editor_layer") {
         CHECK_FALSE(layer.number_captured());
         CHECK(window->current_cursor_mode() == mode);
         CHECK(window->cursor_position() == expected);
+        editor.context().set_scene_flying(false);
         if (layer.workspace() != nullptr) {
             layer.on_detach(engineContext);
         }

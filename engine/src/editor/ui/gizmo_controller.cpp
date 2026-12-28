@@ -129,6 +129,75 @@ namespace conjure::editor::ui {
             }
         }
 
+        /// <summary>
+        /// The view for the Scale tool's hit test. ImGuizmo looks for the pointer on a handle where its ray meets the
+        /// plane across that handle at the object. Seen straight along another axis, that plane goes through the eye:
+        /// every ray meets it there and what is left is rounding, so no handle answers or the empty places beside the
+        /// object do. An eye a ten-thousandth of its distance off the plane settles it and moves the handles by about
+        /// a tenth of a pixel. The view is that of a pivot put at the origin: where the object really is, positions
+        /// may round more coarsely than that.
+        /// </summary>
+        [[nodiscard]] math::mat4 view_across_handles(
+          const math::mat4 &view,
+          const math::vec3 &eye,
+          const math::mat4 &pivot
+        ) noexcept {
+            math::vec3 from = eye - math::vec3(pivot[3]);
+            const f32 least = glm::length(from) * 1.0e-4f;
+            math::vec3 step(0.0f);
+            for (glm::length_t axis = 0; axis < 3; ++axis) {
+                const math::vec3 column(pivot[axis]);
+                const f32 length = glm::length(column);
+                if (length <= 0.0f) {
+                    continue;
+                }
+                const math::vec3 direction = column / length;
+                const f32 off = glm::dot(from, direction);
+                if (std::abs(off) < least) {
+                    // An eye on the plane lies on either side of it by rounding, and that may change during a drag.
+                    step += ((off < -0.5f * least ? -least : least) - off) * direction;
+                }
+            }
+            from += step;
+            return glm::translate(math::mat4(math::mat3(view)), -from);
+        }
+
+        /// <summary>
+        /// The axis (0 to 2) of a handle that scales along one axis; nullopt for every other handle.
+        /// </summary>
+        [[nodiscard]] std::optional<glm::length_t> scale_axis_of(ImGuizmo::MOVETYPE handle) noexcept {
+            if (handle < ImGuizmo::MT_SCALE_X || handle > ImGuizmo::MT_SCALE_Z) {
+                return std::nullopt;
+            }
+            return static_cast<glm::length_t>(handle - ImGuizmo::MT_SCALE_X);
+        }
+
+        /// <summary>
+        /// The pivot turned about 'axis' until the axis after it points at the eye as far as it can. ImGuizmo follows
+        /// a scale drag in the plane across that next axis, whatever the view. Seen from its edge that plane turns a
+        /// pixel across the handle into any scale at all, and a drag along it into none. The handle itself stays where
+        /// it is, and ImGuizmo draws no other one during its drag.
+        /// </summary>
+        [[nodiscard]] math::mat4 turned_to_eye(
+          const math::mat4 &pivot,
+          glm::length_t axis,
+          const math::vec3 &towardsEye
+        ) noexcept {
+            const math::vec3 along = glm::normalize(math::vec3(pivot[axis]));
+            const math::vec3 across = towardsEye - glm::dot(towardsEye, along) * along;
+            const f32 length = glm::length(across);
+            if (length <= glm::length(towardsEye) * 1.0e-4f) {
+                return pivot;       // the handle points at the eye: every plane along it is as good
+            }
+            const glm::length_t next = (axis + 1) % 3;
+            const glm::length_t last = (axis + 2) % 3;
+            const math::vec3 normal = across / length;
+            math::mat4 turned = pivot;
+            turned[next] = math::vec4(normal * glm::length(math::vec3(pivot[next])), 0.0f);
+            turned[last] = math::vec4(glm::cross(along, normal) * glm::length(math::vec3(pivot[last])), 0.0f);
+            return turned;
+        }
+
         // ImGuizmo's scale handle gives positive axis ratios alone, even in Universal.
         // Already composed world deltas from other callers retain their original meaning.
         [[nodiscard]] bool axis_scale(gizmo_operation operation, const math::mat4 &delta) noexcept {
@@ -309,7 +378,7 @@ namespace conjure::editor::ui {
         ImGuizmo::SetDrawlist(ImGui::GetWindowDrawList());
         ImGuizmo::SetRect(rectMin.x, rectMin.y, rectSize.x, rectSize.y);
         ImGuizmo::SetOrthographic(context.camera().is_orthographic());
-        const math::mat4 view = context.camera().view_matrix();
+        math::mat4 view = context.camera().view_matrix();
         const math::mat4 projection = context.camera().projection_matrix(rectSize.x / rectSize.y);
         math::mat4 pivot = mPivot;
         // Universal draws the scale handles in the object's frame. Its centre move also snaps in the
@@ -344,6 +413,31 @@ namespace conjure::editor::ui {
             // Far from every handle, so none lights.
             io.MousePos = ImVec2(rectMin.x - 1.0e4f, rectMin.y - 1.0e4f);
         }
+        // The handle a drag has, or the one this press takes: the last frame lit it.
+        ImGuizmo::MOVETYPE handle = ImGuizmo::MT_NONE;
+        if (mDragging) {
+            handle = ImGuizmo::GetActiveHandleType();
+        } else if (clicked && wasOver && !dismissing) {
+            handle = ImGuizmo::GetHoveredHandleType();
+        }
+        const bool perspective = !context.camera().is_orthographic();
+        const math::vec3 place(pivot[3]);
+        const math::vec3 eye = context.camera().position();
+        const std::optional<glm::length_t> scaled = scale_axis_of(handle);
+        if (scaled.has_value()) {
+            pivot = turned_to_eye(
+              pivot,
+              *scaled,
+              perspective ? eye - place : math::vec3(view[0][2], view[1][2], view[2][2])
+            );
+        }
+        // The turned axes must not take the press from the handle.
+        ImGuizmo::SetAxisMask(scaled && *scaled != 0, scaled && *scaled != 1, scaled && *scaled != 2);
+        const bool atOrigin = operation == gizmo_operation::SCALE && perspective;
+        if (atOrigin) {
+            view = view_across_handles(view, eye, pivot);
+            pivot[3] = math::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        }
         const bool manipulated = ImGuizmo::Manipulate(
           &view[0][0],
           &projection[0][0],
@@ -353,6 +447,15 @@ namespace conjure::editor::ui {
           &delta[0][0],
           mUseSnap ? snap.data() : nullptr
         );
+        if (atOrigin) {
+            pivot[3] = math::vec4(place, 1.0f);
+        }
+        if (scaled.has_value()) {
+            // The two other axes stay exactly as they are: neither rounding nor snapping their 1 changes them.
+            const f32 ratio = delta[*scaled][*scaled];
+            delta = math::mat4(1.0f);
+            delta[*scaled][*scaled] = ratio;
+        }
         if (dismissing) {
             io.MouseDown[ImGuiMouseButton_Left] = down;
             io.MouseClicked[ImGuiMouseButton_Left] = clicked;
