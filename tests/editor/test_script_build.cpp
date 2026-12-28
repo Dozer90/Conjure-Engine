@@ -796,6 +796,11 @@ TEST_SUITE("editor/script_build") {
         CHECK(session.editor.context().safe_mode());
         CHECK_FALSE(session.runtime.is_assembly_loaded());
         CHECK(session.runtime.classes().size() == 0);
+        // The Inspector names the reason, which is no missing .NET.
+        const script_section section = session.scripts.section(scripting::script_name_hash("Game.Swing"), {});
+        CHECK(section.state == engine::script_section_state::NO_RUNTIME);
+        CHECK(section.name == "Game.Swing");
+        CHECK(section.lines[1] == "Safe Mode");
         // Neither what is there, nor a saved script, nor the time that passes makes it compile.
         session.clock.advance(5.0);
         session.editor.pump(3);
