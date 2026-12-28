@@ -1123,7 +1123,8 @@ namespace conjure::editor::ui {
         y += gap;
         const f32 room = std::max(1.0f, area.max.x - left);
         const kit::rect line = kit::rect::at(math::vec2(left, y), math::vec2(room, px(ICON_LINE)));
-        constexpr std::string_view CAPTION = "Used for the exported game and the start screen";
+        // An export leaves the picture out (export_run::state::write_project), so it isn't promised for the game.
+        constexpr std::string_view CAPTION = "Used for the start screen";
         kit::label({CAPTION, kit::type_role::BODY, kit::colour_token::MUTED}, line);
         y = line.max.y + gap;
 

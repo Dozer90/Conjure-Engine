@@ -68,7 +68,7 @@ project.set_settings {"settings": {"ui": {"text": {"dynamic_pool_pages": 32}}}}
 | **Name** | the project's name | yes |
 | **Version** | your game's version, `0.1.0` in a new project | yes |
 | **Startup scene** | the scene that opens with the project and starts your exported game, as a path under the assets folder, such as `scenes/main.scene.json` | yes |
-| **Icon** | the picture of your exported game, and of the project on the start screen | yes |
+| **Icon** | the picture of the project on the start screen; an exported game doesn't use it yet | yes |
 | **Folder** | the project's folder on disk | no |
 | **Made with** | the version of Conjure that first saved the file; later versions leave it as it is | no |
 | **Assets root** | the folder of your assets, `assets` | no |
