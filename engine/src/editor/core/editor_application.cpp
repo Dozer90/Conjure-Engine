@@ -157,16 +157,19 @@ namespace conjure::editor {
         }
 
         /// <summary>
-        /// Refuses Safe Mode for a project whose assets lie outside its own folder, links followed. The start makes
-        /// the assets folder and writes a .meta beside the files in it, and a project nobody answered for can name any
-        /// folder of the machine. INVALID_ARGS naming that folder.
+        /// Refuses Safe Mode for the project in the folder 'project' when its assets lie outside of it, links followed.
+        /// The start makes the assets folder and writes a .meta beside the files in it, and a project nobody answered
+        /// for can name any folder of the machine. INVALID_ARGS naming that folder.
         /// </summary>
-        [[nodiscard]] core::result<void> require_own_assets(const engine::project &project) {
+        [[nodiscard]] core::result<void> require_own_assets(
+          const std::filesystem::path &project,
+          const std::filesystem::path &assets
+        ) {
             std::error_code error = {};
-            const std::filesystem::path root = core::canonical_path(project.root_directory(), error);
-            const std::filesystem::path assets =
-              error ? std::filesystem::path() : core::canonical_path(project.assets_directory(), error);
-            const std::filesystem::path relative = error ? std::filesystem::path() : assets.lexically_relative(root);
+            const std::filesystem::path root = core::canonical_path(project, error);
+            const std::filesystem::path folder =
+              error ? std::filesystem::path() : core::canonical_path(assets, error);
+            const std::filesystem::path relative = error ? std::filesystem::path() : folder.lexically_relative(root);
             if (!relative.empty() && *relative.begin() != std::filesystem::path("..")) {
                 return core::result<void>::success();
             }
@@ -175,7 +178,7 @@ namespace conjure::editor {
               std::format(
                 "Safe Mode opens only a project that keeps its assets in its own folder. This one keeps them in '{}'. "
                 "Trust the project to open it.",
-                editor_application_utf8_text(project.assets_directory())
+                editor_application_utf8_text(assets)
               )
             );
         }
@@ -342,7 +345,7 @@ namespace conjure::editor {
         }
         if (mode == project_open_mode::SAFE_MODE && desc.project.has_value()) {
             // Here, where the description of every opening is made, also the one after a repair changed project.json.
-            CONJURE_TRY(require_own_assets(*desc.project));
+            CONJURE_TRY(require_own_assets(desc.project->root_directory(), desc.project->assets_directory()));
             // The one switch of Safe Mode. The engine brings its own null script host, which keeps the script
             // components of a scene; a null host asked for here would count as one that may run scripts.
             desc.config.runsProjectCode = false;
@@ -589,7 +592,7 @@ namespace conjure::editor {
             CONJURE_TRY(require_trusted(target.root_directory()));
         } else {
             // The restart asks again. Told here, whoever asked hears why, and the open project stays untouched.
-            CONJURE_TRY(require_own_assets(target));
+            CONJURE_TRY(require_own_assets(target.root_directory(), target.assets_directory()));
         }
         mPendingProject = target.file_path();
         mPendingMode = mode;
@@ -606,8 +609,12 @@ namespace conjure::editor {
             return core::make_error(protocol_error_code::BUSY, "Finish the current action before renaming a project.");
         }
         // A running export is no reason to refuse: the person was asked about it, and it ends with its engine.
+        const auto folder = request->source.parent_path();
         if (mode != project_open_mode::SAFE_MODE) {
-            CONJURE_TRY(require_trusted(request->source.parent_path()));
+            CONJURE_TRY(require_trusted(folder));
+        } else {
+            // The start would refuse it as well, but by then the file would have its new name.
+            CONJURE_TRY(require_own_assets(folder, request->assets));
         }
         CONJURE_TRY(request->verify());
         mPendingProject = request->target;
@@ -778,13 +785,19 @@ namespace conjure::editor {
             if (!offer.has_value()) {
                 reason = offer.get_error();
             } else if (options.safeMode && offer.value() != nullptr) {
-                // Nobody is asked about the rename with this flag (initialise), so say what to do instead.
-                reason = core::make_error(
-                  engine::engine_error::PROJECT_INVALID,
-                  "The project file has an old name. Rename '{}' to '{}' to open the project in Safe Mode.",
-                  editor_application_utf8_text(offer.value()->source),
-                  editor_application_utf8_text(offer.value()->target.filename())
-                );
+                const auto own = require_own_assets(file.value().parent_path(), offer.value()->assets);
+                if (!own.has_value()) {
+                    // A new name would not help.
+                    reason = own.get_error();
+                } else {
+                    // Nobody is asked about the rename with this flag (initialise), so say what to do instead.
+                    reason = core::make_error(
+                      engine::engine_error::PROJECT_INVALID,
+                      "The project file has an old name. Rename '{}' to '{}' to open the project in Safe Mode.",
+                      editor_application_utf8_text(offer.value()->source),
+                      editor_application_utf8_text(offer.value()->target.filename())
+                    );
+                }
             }
         }
         // initialise() logs the ERROR once the run's log file is held, so the file says why there is no project.
@@ -906,18 +919,22 @@ namespace conjure::editor {
         const auto rename = std::exchange(mPendingRename, {});
         const project_open_mode mode = std::exchange(mPendingMode, project_open_mode::TRUSTED);
         // Asked again, before anything of the running engine is touched: the answer may have been revoked since
-        // the request was accepted (project.revoke_trust in the same frame, another editor of this user).
-        const core::result<void> trusted = mode == project_open_mode::SAFE_MODE
-          ? core::result<void>::success()
-          : require_trusted(next.parent_path());
-        if (!trusted.has_value()) {
-            CONJURE_LOG_WARN(LOG_EDITOR, "project.open dropped: {}", trusted.get_error().message());
+        // the request was accepted (project.revoke_trust in the same frame, another editor of this user). So may the
+        // assets folder, which the start of Safe Mode checks only after the rename.
+        auto allowed = core::result<void>::success();
+        if (mode != project_open_mode::SAFE_MODE) {
+            allowed = require_trusted(next.parent_path());
+        } else if (rename) {
+            allowed = require_own_assets(next.parent_path(), rename->assets);
+        }
+        if (!allowed.has_value()) {
+            CONJURE_LOG_WARN(LOG_EDITOR, "project.open dropped: {}", allowed.get_error().message());
             warn_project_open_failed(
               mContext.get(),
               next.parent_path(),
-              std::format("project.open was dropped: {}", trusted.get_error().message())
+              std::format("project.open was dropped: {}", allowed.get_error().message())
             );
-            mStartupProblem = trusted.get_error().message();
+            mStartupProblem = allowed.get_error().message();
             return core::result<void>::success();
         }
         if (rename) {

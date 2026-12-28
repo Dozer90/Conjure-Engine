@@ -515,6 +515,45 @@ TEST_SUITE("editor/safe_mode") {
         CHECK(std::filesystem::exists(meta));
     }
 
+    TEST_CASE("safe_mode - an old project whose assets lie outside its own folder is refused before its file is "
+              "renamed") {
+        const testing::log_capture logs = {};
+        const testing::temp_directory userConfig = {};
+        const testing::temp_directory directory("safe_mode_old_outside");
+        const std::filesystem::path folder = directory.path() / "project";
+        const std::filesystem::path shared = directory.path() / "shared";
+        (void) editor_test::write_tiny_png(shared / "Stone.png");
+        editor_application application = {};
+        start_for_a_person(application, userConfig.path());
+        SUBCASE("named by the project file: at the request") {
+            editor_test::write_file_with_folders(
+              folder / "project.json",
+              R"({"name": "Older Game", "assets_root": "../shared"})"
+            );
+            const auto rename = find_rename(folder / "project.json");
+            const auto refused = application.request_project_rename(rename, project_open_mode::SAFE_MODE);
+            CONJURE_CHECK_ERROR(refused, protocol_error_code::INVALID_ARGS);
+            REQUIRE_FALSE(refused.has_value());
+            CHECK(refused.get_error().message().find("keeps its assets in its own folder") != std::string_view::npos);
+            CHECK(refused.get_error().message().find("shared") != std::string_view::npos);
+            CHECK_FALSE(application.has_pending_project_open());
+        }
+        SUBCASE("a link that comes after the request: at the frame that would rename") {
+            editor_test::write_file_with_folders(folder / "project.json", R"({"name": "Older Game"})");
+            const auto rename = find_rename(folder / "project.json");
+            CONJURE_REQUIRE_OK(application.request_project_rename(rename, project_open_mode::SAFE_MODE));
+            const std::string failure = testing::link_folder(shared, folder / "assets");
+            REQUIRE_MESSAGE(failure.empty(), "cannot link a folder: " << failure);
+        }
+        CONJURE_REQUIRE_OK(application.pump_frame());
+        CHECK_FALSE(application.has_pending_project_open());
+        CHECK(application.context().project() == nullptr);
+        CHECK(std::filesystem::is_regular_file(folder / "project.json"));
+        CHECK_FALSE(std::filesystem::exists(folder / "Older Game.cnjr"));
+        CHECK_FALSE(std::filesystem::exists(shared / "Stone.png.meta"));
+        application.shutdown();
+    }
+
     TEST_CASE("safe_mode - a window whose --safe-mode project is refused starts on the start screen and says why") {
         testing::log_capture logs = {};
         const testing::temp_directory directory("safe_mode_start_screen");
@@ -540,7 +579,14 @@ TEST_SUITE("editor/safe_mode") {
         testing::log_capture logs = {};
         const testing::temp_directory directory("safe_mode_old_project");
         const std::filesystem::path file = directory.path() / "project" / "project.json";
-        editor_test::write_file_with_folders(file, R"({"name":"Older Game"})");
+        bool outside = false;
+        SUBCASE("a project that opens then") {
+            editor_test::write_file_with_folders(file, R"({"name":"Older Game"})");
+        }
+        SUBCASE("one that Safe Mode refuses under any name hears why instead") {
+            outside = true;
+            editor_test::write_file_with_folders(file, R"({"name":"Older Game","assets_root":"../shared"})");
+        }
         editor_options options = editor_test::scratch_editor_options(directory.path() / "user_config");
         options.projectPath = directory.path() / "project";
         options.safeMode = true;
@@ -550,7 +596,9 @@ TEST_SUITE("editor/safe_mode") {
         logs.allow_errors();
         CHECK(application.context().project() == nullptr);
         CHECK(application.context().rename_prompt() == nullptr);
-        CHECK(application.startup_problem().find("Older Game.cnjr") != std::string::npos);
+        const std::string &problem = application.startup_problem();
+        CHECK((problem.find("Older Game.cnjr") != std::string::npos) != outside);
+        CHECK((problem.find("keeps its assets in its own folder") != std::string::npos) == outside);
         // The engine's own message says to open it in the editor, which this is.
         CHECK(application.startup_problem().find("in the editor") == std::string::npos);
         CHECK(std::filesystem::is_regular_file(file));

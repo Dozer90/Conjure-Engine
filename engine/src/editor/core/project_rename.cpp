@@ -71,6 +71,7 @@ namespace conjure::editor {
             return std::shared_ptr<const project_rename>();
         }
         request->target = parsed.value().file_path();
+        request->assets = parsed.value().assets_directory();
         CONJURE_TRY(request->verify());
         return std::shared_ptr<const project_rename>(request);
     }

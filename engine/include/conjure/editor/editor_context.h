@@ -138,6 +138,7 @@ namespace conjure::editor {
 
             /// <summary>
             /// Queue one confirmed project-file rename for the next frame boundary, and open the project in that mode.
+            /// A project that this mode refuses keeps its file's old name.
             /// </summary>
             [[nodiscard]] virtual core::result<void> request_project_rename(
               std::shared_ptr<const project_rename> request,

@@ -15,6 +15,7 @@ namespace conjure::editor {
     struct project_rename {
         std::filesystem::path source = {};
         std::filesystem::path target = {};
+        std::filesystem::path assets = {};      // the folder the project keeps its assets in, which can lie elsewhere
         core::vfs::native_file_identity folder = {};
         core::vfs::native_file_identity file = {};
         std::vector<std::byte> bytes = {};
