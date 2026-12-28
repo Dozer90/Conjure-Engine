@@ -135,7 +135,9 @@ namespace conjure::engine {
         // being edited, a paused game); nothing else does, so a game that pauses itself still starts sounds. Main
         // thread only.
         bool audioStartsHeld = false;
-        // Main thread. Owned by the renderer subsystem even in a headless game.
+        // Appended after audioStartsHeld for the same reason. Each Sprite Animation's clock, owned by the renderer
+        // subsystem: set at its startup, also in a headless game; nullptr when the renderer is compiled out, before
+        // that startup and after its shutdown. Main thread only.
         conjure::renderer::sprite_playbacks *spritePlaybacks = nullptr;
     };
 }

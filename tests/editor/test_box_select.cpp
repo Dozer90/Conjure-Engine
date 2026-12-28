@@ -22,6 +22,7 @@
     #include "conjure/ecs/world.h"
     #include "conjure/engine/engine_context.h"
     #include "conjure/renderer/components.h"
+    #include "engine/subsystems/renderer_components.h"
 #endif
 
 #include <algorithm>

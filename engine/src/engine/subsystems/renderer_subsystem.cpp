@@ -630,7 +630,10 @@ core::result<void> renderer_subsystem::register_systems(ecs::scheduler &schedule
     );
     particles.flags = ecs::system_flags::MAIN_THREAD;
     CONJURE_TRY(scheduler.add_system(std::move(particles)));
-    mParticles.connect(*mServices->world);
+    // Like the clocks above: without the engine's world there are no sprays to follow.
+    if (mServices->world != nullptr) {
+        mParticles.connect(*mServices->world);
+    }
     if (mServices->renderer == nullptr) {
         return core::result<void>::success();
     }

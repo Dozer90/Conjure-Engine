@@ -47,9 +47,10 @@ TEST_SUITE("engine/engine_context") {
         CHECK(context.debugDraw == nullptr);
         CHECK(context.ui == nullptr);
         CHECK_FALSE(context.audioStartsHeld);
+        CHECK(context.spritePlaybacks == nullptr);
     }
 
-    TEST_CASE("engine_context - renderDefaults, debugDraw, ui and audioStartsHeld are appended in that order") {
+    TEST_CASE("engine_context - renderDefaults to spritePlaybacks are appended in their order") {
         // Plugins built against the table before one of these existed read every earlier member at its old offset, so
         // each new member comes after all of them and nothing else moved.
         static_assert(std::is_standard_layout_v<engine_context>);
@@ -58,7 +59,8 @@ TEST_SUITE("engine/engine_context") {
         CHECK(offsetof(engine_context, ui) == offsetof(engine_context, debugDraw) + sizeof(void *));
         CHECK(offsetof(engine_context, audioStartsHeld) == offsetof(engine_context, ui) + sizeof(void *));
         // The flag and its padding.
-        CHECK(sizeof(engine_context) == offsetof(engine_context, audioStartsHeld) + sizeof(void *));
+        CHECK(offsetof(engine_context, spritePlaybacks) == offsetof(engine_context, audioStartsHeld) + sizeof(void *));
+        CHECK(sizeof(engine_context) == offsetof(engine_context, spritePlaybacks) + sizeof(void *));
     }
 
     TEST_CASE("engine_context - is a module service with a stable id") {
@@ -86,5 +88,6 @@ TEST_SUITE("engine/engine_context") {
         CHECK(context.renderDefaults == nullptr);
         CHECK(context.debugDraw == nullptr);
         CHECK(context.ui == nullptr);
+        CHECK(context.spritePlaybacks == nullptr);
     }
 }
