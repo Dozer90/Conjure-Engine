@@ -560,14 +560,16 @@ TEST_CASE("layout forms - the decoder holds a tree and its numbers to the reader
     CHECK(chain(PROGRAM_MAX_DEPTH));
     CHECK_FALSE(chain(PROGRAM_MAX_DEPTH + 1));
 
-    // A count the payload has no room for is refused before anything is reserved for it; a node takes 359 bytes.
+    // A count the payload has no room for is refused before anything is reserved for it. A node takes 389 bytes, 30 of
+    // them for menus: whether it takes focus, is a scope, traps, remembers, and wraps (5), its scope's default (4), its
+    // four neighbours (16), whether it is a slider (1), and the count of its state looks (4).
     ui_program one = program;
     one.nodes.resize(1);
     one.nodes[0].firstChild = PROGRAM_NONE;
     ui_program two = one;
     two.nodes[0].firstChild = 1;
     two.nodes.push_back(program_node{.id = 2, .parent = 0});
-    CHECK(encode_program(two).size() - encode_program(one).size() == 359);
+    CHECK(encode_program(two).size() - encode_program(one).size() == 389);
 
     broken([](ui_program &copy) { copy.nodes[4].container.kind = container_kind::OVERLAY; });
     broken([](ui_program &copy) {

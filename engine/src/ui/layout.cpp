@@ -590,7 +590,8 @@ namespace conjure::ui::detail {
 
                 // One child in a box of its own: a cell, a line's height, a pane, the whole container. Its margins come
                 // off the box; STRETCH and FILL take what is left, another alignment places the child's own size. A box
-                // is its two edges, so that children in boxes that touch have one edge and no seam between them.
+                // is its two edges, so that children in boxes that touch have one edge and no seam between them. One as
+                // large as its box, but for rounding, has both edges, and one at the END has the end.
                 void place_in(u16 child, i32 axis, f32 from, f32 to) noexcept {
                     const program_node &node = mNodes[child];
                     const axis_placement &placement = placement_of(node, axis);
@@ -603,16 +604,15 @@ namespace conjure::ui::detail {
                     const bool fills = placement.size == axis_placement::size_mode::FILL ||
                       (placement.size == axis_placement::size_mode::FIT && align == child_align::STRETCH);
                     const f32 size = fills ? clamped(room, placement) : mElements[child].measure[axis];
-                    if (size == room) {
+                    if (std::abs(size - room) <= LAYOUT_ROW_SLACK) {
                         set_edges(child, axis, start, end);
                         return;
                     }
-                    f32 lead = 0.0f;
-                    if (align == child_align::CENTRE) {
-                        lead = (room - size) * 0.5f;
-                    } else if (align == child_align::END) {
-                        lead = room - size;
+                    if (align == child_align::END) {
+                        set_edges(child, axis, end - size, end);
+                        return;
                     }
+                    const f32 lead = align == child_align::CENTRE ? (room - size) * 0.5f : 0.0f;
                     set_edges(child, axis, start + lead, start + lead + size);
                 }
 

@@ -64,17 +64,28 @@ TEST_SUITE("physics/queries") {
         REQUIRE(approach.has_value());
         REQUIRE(approach->entity == floor);
         const f32 arrival = start.position.y - approach->distance;
-        for (const f32 height : {arrival, 0.5f, 0.50005f}) {
-            CAPTURE(height);
-            start.position.y = height;
+        struct sweep_start {
+            f32 height = 0.0f;
+            f32 gap = 0.0f;
+            f32 rounding = 0.0f;
+        };
+        // Touching is a hit at distance zero. A gap is a hit at its own size, however small.
+        const std::array<sweep_start, 3> starts = {{
+            {arrival, 0.0f, 0.0f},
+            {0.5f, 0.0f, 0.0f},
+            {0.50005f, 0.00005f, 1.0e-6f}
+        }};
+        for (const sweep_start &from : starts) {
+            CAPTURE(from.height);
+            start.position.y = from.height;
             const auto closest = f.physics.shape_cast(shape, start, down, 1.0f);
             REQUIRE(closest.has_value());
             CHECK(closest->entity == floor);
-            CHECK(closest->distance == 0.0f);
+            CHECK(std::abs(closest->distance - from.gap) <= from.rounding);
             std::array<physics::shape_cast_hit, 1> hits = {};
             REQUIRE(f.physics.shape_cast_all(shape, start, down, 1.0f, hits) == 1);
             CHECK(hits.front().entity == floor);
-            CHECK(hits.front().distance == 0.0f);
+            CHECK(std::abs(hits.front().distance - from.gap) <= from.rounding);
         }
     }
 

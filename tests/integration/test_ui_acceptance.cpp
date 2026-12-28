@@ -36,6 +36,7 @@
     #include "conjure/scripting/script_runtime.h"
 #endif
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <filesystem>
@@ -229,11 +230,11 @@ namespace {
             }
 
             /// <summary>
-            /// Queues a move onto the centre of PauseButton and a left press and release there, as the window's input
-            /// of the next frame. The button sits 48 reference pixels in from the surface's right edge and 40 below
-            /// its top, 64 square; the surface's scale maps reference pixels onto it.
+            /// Queues a move onto the centre of PauseButton as the window's input of the next frame. The button sits 48
+            /// reference pixels in from the surface's right edge and 40 below its top, 64 square; the surface's scale
+            /// maps reference pixels onto it.
             /// </summary>
-            void click_pause_button() {
+            void point_at_pause_button() {
                 ui::ui_context &context = runtime().game_context();
                 const math::rect surface = context.surface();
                 const f32 scale = context.scale();
@@ -241,6 +242,21 @@ namespace {
                 platform::null_backend &window = engine.window();
                 REQUIRE(window.framebuffer_size() == window.window_size());
                 window.push_event(platform::event(platform::mouse_move_event{.position = centre}));
+            }
+
+            /// <summary>
+            /// Queues the pointer's leaving the window.
+            /// </summary>
+            void take_pointer_away() {
+                engine.window().push_event(platform::event(platform::cursor_enter_event{.entered = false}));
+            }
+
+            /// <summary>
+            /// Queues point_at_pause_button's move and a left press and release there, all of the next frame.
+            /// </summary>
+            void click_pause_button() {
+                point_at_pause_button();
+                platform::null_backend &window = engine.window();
                 for (const platform::button_action action :
                      {platform::button_action::PRESS, platform::button_action::RELEASE}) {
                     platform::mouse_button_event event = {};
@@ -301,6 +317,18 @@ namespace {
             scripting::null_script_host &mHost;
     };
 #endif
+
+    // What a route may do (9.2): raise a declared event, or change what is presented, namely which screens and menus
+    // are shown (16.4) and which state an element has (15.2).
+    constexpr std::array<std::string_view, 7> ACCEPTANCE_ACTION_NAMES = {
+      "emit",
+      "show",
+      "push",
+      "hide",
+      "pop",
+      "back",
+      "set_state",
+    };
 
     // Gameplay a document must never reach: world, entity, component, scene, physics, input and C# member names.
     constexpr std::array<std::string_view, 10> ACCEPTANCE_GAMEPLAY_NAMES = {
@@ -373,12 +401,12 @@ TEST_SUITE("integration/ui_acceptance") {
             CAPTURE(capability.name);
             CHECK(ui::detail::admits(capability.kind, capability.name));
         }
-        // The table's only action raises a declared event and its services are presentation's own; no gameplay
-        // operation is admitted under any kind.
+        // The table's actions raise a declared event or change the presentation, and its services are presentation's
+        // own; no gameplay operation is admitted under any kind.
         for (const ui::detail::capability &row : ui::detail::CAPABILITY_TABLE) {
             CAPTURE(row.name);
             if (row.kind == ui::detail::capability_kind::ACTION) {
-                CHECK(row.name == "emit");
+                CHECK(std::ranges::find(ACCEPTANCE_ACTION_NAMES, row.name) != ACCEPTANCE_ACTION_NAMES.end());
             } else if (row.kind == ui::detail::capability_kind::SERVICE) {
                 CHECK((row.name == "document_assets" || row.name == "glyph_lookup"));
             }
@@ -416,6 +444,10 @@ TEST_SUITE("integration/ui_acceptance") {
         CHECK(rig.engine.world_hash() == worldBefore);
         CHECK(rig.engine.world().entity_count() == entitiesBefore);
         CHECK_FALSE(rig.read(rig.hud, rig.paused).as_bool());
+        // The button is drawn lighter while the pointer is over it. Nothing else changed, so the first picture is back
+        // when the pointer has left.
+        rig.take_pointer_away();
+        rig.engine.step_frames(1);
         CHECK(acceptance_same(rig.picture(), first));
     }
 
@@ -550,10 +582,16 @@ TEST_SUITE("integration/ui_acceptance") {
     TEST_CASE("ui_acceptance - 19 every step-1 interaction whose handler writes a property renders in the same frame") {
         acceptance_rig rig("ui_acceptance_19");
         // The reference: the second instance holding the value the handler will write, shown first so that every
-        // glyph the written text needs is already in the pool.
+        // glyph the written text needs is already in the pool. The click leaves the pointer over the button, which
+        // draws it lighter, so the reference is what the second instance looks like under the pointer.
         rig.write(rig.second, rig.paused, ui::value_view::of_bool(true));
         rig.show_and_settle(rig.second);
+        const acceptance_picture unpointed = rig.picture();
+        rig.point_at_pause_button();
+        rig.engine.step_frames(1);
         const acceptance_picture reference = rig.picture();
+        CHECK_FALSE(acceptance_same(reference, unpointed));
+        rig.take_pointer_away();
         rig.show_and_settle(rig.hud);
         const acceptance_picture idle = rig.picture();
         REQUIRE_FALSE(acceptance_same(idle, reference));
@@ -683,14 +721,18 @@ TEST_SUITE("integration/ui_acceptance") {
           writable.stage(second, paused, ui::value_view::of_bool(true), ui::change_origin::BACKEND, cause)
         );
         settle(second);
-        const acceptance_picture reference = picture();
-        settle(hud);
-        REQUIRE_FALSE(acceptance_same(picture(), reference));
-
+        // Under the pointer, where the click leaves it: the button is drawn lighter there.
         const math::rect surface = context.surface();
         const f32 scale = context.scale();
         const math::vec2 centre(surface.max.x - 80.0f * scale, surface.min.y + 72.0f * scale);
         platform::null_backend &window = engine.window();
+        window.push_event(platform::event(platform::mouse_move_event{.position = centre}));
+        engine.step_frames(1);
+        const acceptance_picture reference = picture();
+        window.push_event(platform::event(platform::cursor_enter_event{.entered = false}));
+        settle(hud);
+        REQUIRE_FALSE(acceptance_same(picture(), reference));
+
         window.push_event(platform::event(platform::mouse_move_event{.position = centre}));
         for (const platform::button_action action :
              {platform::button_action::PRESS, platform::button_action::RELEASE}) {
