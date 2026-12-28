@@ -296,6 +296,7 @@ namespace conjure::editor::resolving {
             std::string text = "";
             u64 stamp = 0;
             bool used = false;
+            bool namesNone = false;     // its own text says so, whatever its last import noted
         };
     }
 
@@ -419,7 +420,8 @@ namespace conjure::editor::resolving {
                 }
                 auto &source = sources[index];
                 source.stamp = core::hash::fnv1a64(text.value());
-                source.used = !holdsIds || moving::editable(name) || scan.may_use(text.value());
+                source.namesNone = holdsIds && !scan.may_use(text.value());
+                source.used = !source.namesNone || moving::editable(name);
                 if (source.used) {
                     source.text = std::move(text).value();
                 }
@@ -441,6 +443,10 @@ namespace conjure::editor::resolving {
             scan.here = {.owner = "assets://" + name, .stamp = sources[index].stamp};
             if (sources[index].used) {
                 scan.document(name, sources[index].text);
+            }
+            // A scene that was just saved is imported again a moment later.
+            if (sources[index].namesNone) {
+                continue;
             }
             for (const auto &id : database.dependencies_of(record.id)) {
                 const auto found = scan.items.find(id.to_string());
