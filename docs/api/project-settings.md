@@ -35,6 +35,9 @@ what it does, or by its name in `project.json`.
   and every audio value that would leave the game without sound, such as a **Sample rate** of 100.
 - **Two settings can depend on each other.** **Max frame delta seconds** cannot be shorter than one fixed step, so to
   set **Fixed Hz** below 10, raise **Max frame delta seconds** first.
+- **A module that is off says so.** When `project.json` turns physics, drawing, sound, or scripts off with
+  `"enabled": false`, an **Enabled** row stands at the top of that module's page. Turn it on there, and the row goes
+  away. A module that is on has no such row: only the file turns it off.
 - **Read-only rows** show their value as text, not as a field. The rows under **About This Project** are read only, and
   so are a few lists. A list's tooltip says how to change it. A value too long for its row shows whole when you hover
   over it.

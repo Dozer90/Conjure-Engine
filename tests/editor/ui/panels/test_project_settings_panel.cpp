@@ -789,6 +789,48 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(saved.value().description().rendering.gpuValidation == engine::gpu_validation_level::DEBUG_LAYER);
     }
 
+    TEST_CASE("project_settings_panel - a module that is off says so on its page, and can be turned on there") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("physics": {"enabled": false})";
+        editor_test::headless_editor editor(options);
+        REQUIRE_FALSE(description(editor).physics.enabled);
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        constexpr std::string_view SWITCH = "/physics/enabled";
+        // A module that is on has no such row.
+        show_row(editor, panel, scope, "/audio/enabled");
+        CHECK_FALSE(has_row("/audio/enabled"));
+        show_row(editor, panel, scope, SWITCH);
+        REQUIRE(has_row(SWITCH));
+        CHECK(record().text_of(record().items()[row_index(SWITCH)]) == "Enabled");
+        CHECK(row_index(SWITCH) < row_index("/physics/gravity"));
+        CHECK(field_in(SWITCH)->kind == kit::widget_kind::CHECKBOX);
+
+        // The search finds it by its name in the file, and the page's title shows every row again.
+        const auto search = [&](const char *text) {
+            type_into(editor, panel, scope, CONJURE_REQUIRE_NOT_NULL(record().find("search")).id, text);
+        };
+        search("physics.enabled");
+        CHECK(has_row(SWITCH));
+        CHECK_FALSE(has_row("/physics/gravity"));
+        search("physics");
+        CHECK(has_row(SWITCH));
+        CHECK(has_row("/physics/gravity"));
+        CHECK(panel.edits_sent() == 0);
+
+        ImGui::ActivateItemByID(field_id("physics", "enabled"));
+        frames(editor, panel, scope, 2);
+        CHECK(panel.edits_sent() == 1);
+        CHECK(description(editor).physics.enabled);
+        CHECK_FALSE(has_row(SWITCH));
+        CHECK(has_row("/physics/gravity"));
+        (void) editor.ok("history.undo");
+        frames(editor, panel, scope, 2);
+        CHECK_FALSE(description(editor).physics.enabled);
+        CHECK(has_row(SWITCH));
+    }
+
     TEST_CASE("project_settings_panel - rows and pages read as people read them, the row's tooltip says what the "
       "setting does") {
         // The v10 images: labels were the file's raw keys, cut at the 78 px label slot ("max_fixed_ste...").

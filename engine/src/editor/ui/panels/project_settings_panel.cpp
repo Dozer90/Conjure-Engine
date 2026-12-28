@@ -281,15 +281,23 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// Members of the file that no page shows. The first two mark the file itself; a module is switched off in the
-        /// file alone; and the backend and its validation are each computer's own choice in Preferences, the file's
-        /// backend being the one an export starts from.
+        /// Members of the file that no page shows. The first two mark the file itself. A module is switched off in the
+        /// file alone, but the switch of one that is off shows: its page would otherwise look as if the module ran, and
+        /// nothing could turn it on. The backend and its validation are each computer's own choice in Preferences, the
+        /// file's backend being the one an export starts from.
         /// </summary>
-        [[nodiscard]] bool is_hidden(std::string_view section, std::string_view key) noexcept {
+        [[nodiscard]] bool is_hidden(
+          std::string_view section,
+          std::string_view key,
+          const core::json::value &item
+        ) noexcept {
             if (section.empty()) {
                 return key == "schema_version" || key == "cooked";
             }
-            return key == "enabled" || (section == "rendering" && (key == "backend" || key == "gpu_validation"));
+            if (key == "enabled") {
+                return !item.is_bool() || item.as_bool();
+            }
+            return section == "rendering" && (key == "backend" || key == "gpu_validation");
         }
 
         /// <summary>
@@ -300,12 +308,13 @@ namespace conjure::editor::ui {
         [[nodiscard]] bool has_own_row(
           std::string_view section,
           std::string_view key,
+          const core::json::value &item,
           bool renderDefaults
         ) noexcept {
             const bool listed = (section == "audio" && key == "groups") ||
               (section == EXTENSIONS_SECTION && key == PHYSICS_LAYERS_KEY);
             const bool grouped = renderDefaults && key == project_settings_panel::DEFAULTS_KEY;
-            return !is_hidden(section, key) && !listed && !grouped;
+            return !is_hidden(section, key, item) && !listed && !grouped;
         }
 
         /// <summary>
@@ -959,7 +968,7 @@ namespace conjure::editor::ui {
         const core::json::value members = file.root()[page];
         const bool renderDefaults = draws_render_defaults(context, page);
         for (const auto [key, item] : members.members()) {
-            if (!has_own_row(page, key, renderDefaults)) {
+            if (!has_own_row(page, key, item, renderDefaults)) {
                 continue;
             }
             if (finds(page, key)) {
@@ -1197,7 +1206,7 @@ namespace conjure::editor::ui {
         // a group per settings group, a row per reflected field.
         const bool renderDefaults = draws_render_defaults(context, section);
         for (const auto [key, item] : members.members()) {
-            if (!has_own_row(section, key, renderDefaults)) {
+            if (!has_own_row(section, key, item, renderDefaults)) {
                 continue;
             }
             ++entries;

@@ -530,6 +530,8 @@ hold a match and, on the page shown, the rows that do.
 - A right click on a row or a group offers "Copy Name in Project File", which copies the member's name in the file
   ("time.max_fixed_steps_per_frame", "layers[3]" for a layer). The Folder row has no name there, so no menu.
 - The graphics backend and GPU validation are each computer's own choice, so they are in Preferences.
+- A module is switched off in the file alone (`enabled` in its settings object). While it is off, its page shows that
+  row, which says so and can turn it on.
 
 Each edit sends one `project.set_settings` request. It merges the changed member, validates the result, and
 writes the whole file. [Undo](ai-protocol.md#project-settings-and-undo) restores the original bytes when the
