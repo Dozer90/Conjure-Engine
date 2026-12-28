@@ -17,9 +17,9 @@
 //
 // A target created with depth keeps the scene depth of the frame (code sweep F384): the first view of a
 // frame that renders into the target uses the target's depth texture as its depth buffer instead of a
-// transient one and clears all of it, so renderer::read_back_depth reads what that view drew and the far
-// plane everywhere else. Such a view whose viewport is smaller than the target renders with a depth buffer of
-// its own size instead, and the target's depth reads the far plane everywhere. Further views of the same frame
+// transient one and clears all of it, so renderer::read_back_depth reads what that view drew and 0, which is
+// where nothing was drawn, everywhere else. Such a view whose viewport is smaller than the target renders with a depth
+// buffer of its own size instead, and the target's depth reads 0 everywhere. Further views of the same frame
 // into the same target (split screen, an overlay viewport) render with a transient depth buffer of their own and
 // leave the target's depth as the first view wrote it; a frame without a view into the target leaves it as the
 // last such frame did.

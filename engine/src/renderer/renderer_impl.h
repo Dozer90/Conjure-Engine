@@ -89,6 +89,9 @@ namespace conjure::renderer {
         std::vector<render_view> submittedViews = {};             // submit_view(): taken by the next end_extract()
         core::slot_map<std::unique_ptr<render_target>, render_target_id> targets = {};
         sprite_batcher sprites = {};
+        // The sprite indices of a frame with a view that draws only some of the world sprites (prepare_world_sprites):
+        // the batcher's, then each such view's own. Empty in every other frame, which uploads the batcher's.
+        std::vector<u32> spriteIndices = {};
         shadow_atlas_allocator atlas;
         std::vector<gpu::instance> instanceData = {};
         std::vector<frame_view_state> views = {};                 // pool; the first preparedViewCount are this frame's

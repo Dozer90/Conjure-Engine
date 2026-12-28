@@ -14,7 +14,9 @@
 // runs of the same material, mesh, part and sidedness collapse into instanced draws. The first sort
 // packs [variant:8][material:22][mesh:22][submesh:4][depth:8]. If a part needs more than four bits,
 // a second stable sort uses the low twelve key bits for the upper twelve bits of its index.
-// Blended items sort by [variant:8][layer:8][inverse depth:24][entity:24] and are never instanced.
+// Blended items sort by [variant:8][layer:8][inverse depth:24][entity:24] and are never instanced. The
+// depth is a small float there, so its order needs no range and holds beyond the camera's Far too, where
+// a perspective view still draws what reaches across the limit (R22).
 // Both sorts preserve the input order of a blended mesh's parts at equal depth.
 
 namespace conjure::renderer {
@@ -94,7 +96,8 @@ namespace conjure::renderer {
             /// <summary>
             /// Adds one item. Blended ties use the entity id, or input order for anonymous items. Asserts
             /// when materialIndex or meshIndex exceed MAX_DRAW_KEY_INDEX or submesh reaches
-            /// MAX_DRAW_KEY_SUBMESH. Large opaque and masked parts get an additional stable sort.
+            /// MAX_DRAW_KEY_SUBMESH. Large opaque and masked parts get an additional stable sort. farPlane is
+            /// the range of the depth buckets of opaque and masked items; blended ones need none.
             /// </summary>
             void add(const draw_item &item, f32 viewDepth, f32 farPlane, u32 entityId = 0);
 
@@ -129,7 +132,9 @@ namespace conjure::renderer {
 
             /// <summary>
             /// The blended key orders by layer, inverse depth (far first) and the low 24 bits of the entity id.
+            /// Depths from 2^-10 to 2^22 metres are told apart to two parts in a million; a nearer one, a
+            /// negative one and NaN count as the nearest, a larger one as the furthest.
             /// </summary>
-            [[nodiscard]] static u64 blend_key(u8 layer, f32 viewDepth, f32 farPlane, u32 entityId) noexcept;
+            [[nodiscard]] static u64 blend_key(u8 layer, f32 viewDepth, u32 entityId) noexcept;
     };
 }

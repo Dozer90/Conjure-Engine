@@ -4,8 +4,9 @@
 
 // Sprites (docs/design/02_renderer.md R12, 3.9): WORLD runs draw into the HDR target (the
 // multisampled one under MSAA) after the blended meshes (depth-tested, premultiplied alpha), SCREEN runs
-// after tonemapping (and FXAA) into the LDR target in pixel space. One drawIndexed per run; the sampler
-// follows the texture's filter.
+// after tonemapping (and FXAA) into the LDR target in pixel space. One drawIndexed per run, also in a
+// view with world sprites beyond its far limit, which has indices of its own; the sampler follows the
+// texture's filter.
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -50,27 +51,14 @@ void sprite_pass::execute(pass_context &context) {
     }
     const nvrhi::ViewportState viewport = mSpace == sprite_space::WORLD ? mShared.viewport_state()
       : mShared.ldr_viewport_state();
-    for (const sprite_run &run : mShared.spriteRuns) {
+    const bool ownRuns = mSpace == sprite_space::WORLD && mShared.view->ownWorldRuns;
+    const std::span<const sprite_run> runs = ownRuns ? std::span<const sprite_run>(mShared.view->worldRuns)
+      : mShared.spriteRuns;
+    for (const sprite_run &run : runs) {
         if (run.space != mSpace || run.indexCount == 0) {
             continue;
         }
-        // One draw for each stretch of sprites in range: the whole run unless some are too far away.
-        sprite_run span = run;
-        span.indexCount = 0;
-        for (u32 index = run.firstIndex; index < run.firstIndex + run.indexCount; index += 6) {
-            if (sprite_in_range(*mShared.view, run.space, mShared.spriteVertices.subspan(index / 6 * 4, 4))) {
-                span.indexCount += 6;
-                continue;
-            }
-            if (span.indexCount != 0) {
-                draw_sprite_run(context, mShared, framebuffer, pipeline, viewport, span, 0, nullptr);
-            }
-            span.firstIndex = index + 6;
-            span.indexCount = 0;
-        }
-        if (span.indexCount != 0) {
-            draw_sprite_run(context, mShared, framebuffer, pipeline, viewport, span, 0, nullptr);
-        }
+        draw_sprite_run(context, mShared, framebuffer, pipeline, viewport, run, 0, nullptr);
     }
 }
 
@@ -89,6 +77,53 @@ bool conjure::renderer::sprite_in_range(
       glm::distance(quad[1].position, quad[3].position)
     );
     return view.farLimit->reaches(centre, diagonal * 0.5f);
+}
+
+void conjure::renderer::prepare_world_sprites(
+  frame_view_state &view,
+  const sprite_batcher &sprites,
+  std::vector<u32> &frameIndices
+) {
+    if (!view.farLimit.has_value()) {
+        return;
+    }
+    const auto inRange = [&view, &sprites](u32 firstIndex) {
+        return sprite_in_range(view, sprite_space::WORLD, sprites.vertices().subspan(firstIndex / 6 * 4, 4));
+    };
+    // The batcher puts the world runs first, so together they start at index 0.
+    u32 worldIndices = 0;
+    for (const sprite_run &run : sprites.runs()) {
+        worldIndices += run.space == sprite_space::WORLD ? run.indexCount : 0u;
+    }
+    u32 firstBeyond = 0;
+    while (firstBeyond < worldIndices && inRange(firstBeyond)) {
+        firstBeyond += 6;
+    }
+    if (firstBeyond == worldIndices) {
+        return;
+    }
+
+    const std::span<const u32> shared = sprites.indices();
+    if (frameIndices.empty()) {
+        // The other views, the screen sprites and the selection outlines draw from the shared indices.
+        frameIndices.assign(shared.begin(), shared.end());
+    }
+    view.ownWorldRuns = true;
+    for (const sprite_run &run : sprites.runs()) {
+        if (run.space != sprite_space::WORLD) {
+            break;
+        }
+        sprite_run kept = run;
+        kept.firstIndex = static_cast<u32>(frameIndices.size());
+        for (u32 index = run.firstIndex; index < run.firstIndex + run.indexCount; index += 6) {
+            if (index < firstBeyond || inRange(index)) {
+                const std::span<const u32> quad = shared.subspan(index, 6);
+                frameIndices.insert(frameIndices.end(), quad.begin(), quad.end());
+            }
+        }
+        kept.indexCount = static_cast<u32>(frameIndices.size()) - kept.firstIndex;
+        view.worldRuns.push_back(kept);
+    }
 }
 
 void conjure::renderer::draw_sprite_run(

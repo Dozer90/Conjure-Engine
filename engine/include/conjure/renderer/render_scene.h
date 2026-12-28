@@ -98,6 +98,7 @@ namespace conjure::renderer {
     struct render_view {
         camera cameraData = {};
         math::mat4 viewFromWorld = math::mat4(1.0f);
+        // Where viewFromWorld looks from. A perspective view's far limit is a distance from here.
         math::vec3 cameraPosition = math::vec3(0.0f);
         // Pixels inside the target; empty = whole target. The view renders at this size and is then placed in the
         // target: it shows what it shows alone in a target of that size, and pixels outside it are left alone unless

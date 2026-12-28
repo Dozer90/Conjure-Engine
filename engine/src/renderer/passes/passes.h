@@ -133,6 +133,10 @@ namespace conjure::renderer {
         math::frustum frustum = {};
         // Perspective views: how far meshes and world sprites are drawn. Their projection has no far plane.
         std::optional<radial_far_limit> farLimit = std::nullopt;
+        // With world sprites beyond farLimit the view draws these runs, without them (prepare_world_sprites),
+        // in place of the frame's.
+        std::vector<sprite_run> worldRuns = {};
+        bool ownWorldRuns = false;
         bool postProcess = true;
         bool autoExposure = false;
         bool bloom = false;
@@ -232,6 +236,9 @@ namespace conjure::renderer {
             targetDepth = nullptr;
             constants = gpu::view_constants{};
             frustum = math::frustum{};
+            farLimit = std::nullopt;
+            worldRuns.clear();
+            ownWorldRuns = false;
             postProcess = true;
             autoExposure = false;
             bloom = false;
@@ -324,7 +331,6 @@ namespace conjure::renderer {
         frame_view_state *view = nullptr;
         view_graph_resources graph = {};
         std::span<const sprite_run> spriteRuns = {};
-        std::span<const sprite_vertex> spriteVertices = {};     // four for each sprite, in the runs' order
         nvrhi::ISampler *shadowSampler = nullptr;
         nvrhi::ISampler *linearClampSampler = nullptr;
         nvrhi::ISampler *pointClampSampler = nullptr;
@@ -653,7 +659,7 @@ namespace conjure::renderer {
     };
 
     /// <summary>
-    /// Draw the original sorted quad range. A nonzero group writes the mask instead of sprite colour.
+    /// Draw a range of the frame's sprite indices. A nonzero group writes the mask instead of sprite colour.
     /// </summary>
     void draw_sprite_run(
       pass_context &context,
@@ -675,6 +681,18 @@ namespace conjure::renderer {
       sprite_space space,
       std::span<const sprite_vertex> quad
     ) noexcept;
+
+    /// <summary>
+    /// Keeps one draw for each run of a view that has world sprites beyond its farLimit: the indices of the others go
+    /// behind those already in 'frameIndices', and the view gets runs of its own over them. 'frameIndices' is empty
+    /// until the first such view, which puts the sprites' shared indices in front. A view with every world sprite in
+    /// range only tests them and draws the shared runs.
+    /// </summary>
+    void prepare_world_sprites(
+      frame_view_state &view,
+      const sprite_batcher &sprites,
+      std::vector<u32> &frameIndices
+    );
 
     /// <summary>
     /// Select from the sorted main list while it still names the scene's instances. Tags the unused

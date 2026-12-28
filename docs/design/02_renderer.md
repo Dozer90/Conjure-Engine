@@ -280,8 +280,10 @@ textures unused for 120 frames are released in `end_frame()`.
 `[pipelineVariant:8][materialIndex:22][meshIndex:22][submesh:4][depthBucket:8]` (as implemented: the submesh
 needs its own field so an overflow can never merge different meshes into one batch), ascending; runs with equal
 (pipeline, material, mesh, submesh) collapse into one `drawIndexed` with `instanceCount > 1` and
-`firstInstance` in push constants. Blended key = `[variant:8][layer:8][inverseDepth:24][entity:24]` (24-bit depth), no
-instancing across different depths. Shadow lists reuse the builder with a `castsShadows` filter and the cascade or tile
+`firstInstance` in push constants. Blended key = `[variant:8][layer:8][inverseDepth:24][entity:24]`, no
+instancing across different depths. Its depth is a small float, 5 bits of exponent from 2^-10 to 2^21 metres and 19 of
+mantissa, inverted so that the furthest sorts first (amended 2026-12-29: it was a fraction of the camera's Far, which a
+perspective view draws beyond, R22). Shadow lists reuse the builder with a `castsShadows` filter and the cascade or tile
 frustum. Sorting uses `core::radix_sort_u64`.
 
 Amended 2026-12-23 (code sweep F051, foundation sweep L-perf-2). A mesh may have up to `MAX_MESH_SUBMESHES` (65,536)
@@ -364,12 +366,14 @@ fallback (2.2; amended 2026-12-15). A mesh keys the same way in its own field: i
 Frustum planes from `clip_from_view` and the view matrix; plane-vs-AABB with centre/extent. In a perspective view a
 distance test replaces the far plane (R22, amended 2026-12-28): a box is out when its centre is further from the
 camera than Far plus half the box's diagonal. That is a sphere around the box, so the answer does not depend on where
-the camera looks; a long thin box is kept somewhat longer than its nearest point needs. World sprites and their
-selection outlines take the same test, sprite by sprite, and a run is drawn in one piece unless some of its sprites
-are out. Debug lines have no far limit in a perspective view. The matrix the GPU gets has its far plane at infinity
-(`clip.z = near`, so depth is near / view depth): what the distance test keeps is drawn whole, and depth 0 means only
-"nothing drawn". Code that turns depth 0 back into a point has to expect `w = 0`. `nearFarExposure.y` is still the
-camera's Far. The editor's Scene view fits its automatic Far to the distance of the furthest object, not to its depth.
+the camera looks; a long thin box is kept somewhat longer than its nearest point needs. The distance is taken from
+`render_view::cameraPosition`, not from the inverted view matrix, whose rounding changes as the camera turns (amended
+2026-12-29). World sprites and their selection outlines take the same test, sprite by sprite, and a run stays one draw
+whichever of its sprites are out (3.9). Debug lines have no far limit in a perspective view. The matrix the GPU gets
+has its far plane at infinity (`clip.z = near`, so depth is near / view depth): what the distance test keeps is drawn
+whole, and depth 0 means only "nothing drawn". Code that turns depth 0 back into a point has to expect `w = 0`.
+`nearFarExposure.y` is still the camera's Far. The editor's Scene view fits its automatic Far to the distance of the
+furthest object, not to its depth.
 `parallel_for` in chunks of
 1024 instances when `meshes.size() > 2048`, otherwise serial; each job appends to its own
 `small_vector`, concatenated afterwards (no atomics). Cascade culling uses 5 planes (no far plane)
@@ -606,6 +610,12 @@ GPU texture id, generation included, and on the space, so equal keys with differ
 caller that fills `render_scene::sprites` itself gives each texture its own non-zero key to have its sprites grouped by
 texture: with equal keys, the default 0 included, sprites tied on space, layer and order draw in input order, and every
 texture change starts a run and costs a draw call.
+
+A perspective view with `WORLD` sprites beyond its Far (3.2) draws runs of its own (amended 2026-12-29): the indices of
+the sprites in range, in run order, are appended to the frame's index list before its one upload, which therefore
+follows the preparation of the views. A view with every sprite in range draws the batcher's runs, and a frame in which
+all of them do uploads the batcher's indices without a copy. The index buffer grows with the views that need a list, at
+most `MAX_SPRITES_PER_FRAME` sprites for each of them.
 
 ### 3.10 Debug draw
 `debug_draw_buffer` (in the write scene) collects `line/box/sphere/frustum/axes/grid` as
@@ -1053,7 +1063,7 @@ namespace conjure::renderer {
         float verticalFovRadians = 1.0472f;       // 60 degrees
         float orthographicHeight = 10.0f;         // world units visible vertically
         float nearPlane = 0.1f;
-        float farPlane = 1000.0f;
+        float farPlane = 1000.0f;                 // perspective: a distance from the camera (R22)
     };
 
     /// <summary>Reverse-Z projection: near maps to depth 1, far to depth 0, for both projection types.</summary>
@@ -1473,7 +1483,7 @@ records barriers, a clear, a render pass and a read-back on a CPU Vulkan device;
 renderer: `test_camera` (reverse-Z near -> 1 and far -> 0 for perspective and ortho, aspect handling, frustum planes contain known points, viewport ray hits the expected world point),
 `test_render_scene_pair` (swap semantics, `allocate_meshes` from 8 jobs covers every slot exactly once, `clear` keeps capacity),
 `test_culling` (inside/outside/straddling boxes, 5-plane cascade mode, empty input, 10,000 random boxes equal a scalar reference, layer mask),
-`test_draw_list_builder` (sort key ordering, instancing merge count, blended back-to-front, mixed opaque/masked/blend partition, 10k items batch count bound),
+`test_draw_list_builder` (sort key ordering, instancing merge count, blended back-to-front at any depth, mixed opaque/masked/blend partition, 10k items batch count bound),
 `test_cascade_builder` (splits monotonic and cover `distance`, lambda 0/1 equal uniform/log, snapping: half-texel camera translation gives identical light-space origin, all slice corners inside each cascade),
 `test_shadow_atlas_allocator` (sizes honoured, point light takes 6 tiles, exhaustion halves then drops, stability across frames, empty input),
 `test_render_graph` (declaration order kept, dead pass culled, imported-target pass never culled, read-before-write asserts, lifetimes `[first,last]` correct, framebuffer cache hits, 2D-only scene allocates only `hdr`/`ldr`),

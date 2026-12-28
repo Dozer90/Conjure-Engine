@@ -4,7 +4,7 @@
 #include "conjure/core/radix_sort.h"
 
 #include <algorithm>
-#include <cmath>
+#include <bit>
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -19,6 +19,24 @@ namespace {
     [[nodiscard]] constexpr u64 variant_prefix(draw_variant variant) noexcept {
         return static_cast<u64>(variant) << 56;
     }
+
+    // The depths a blended key tells apart: the powers of two its five exponent bits name, 2^-10 to 2^21.
+    constexpr f32 NEAREST_BLEND_DEPTH = 1.0f / 1024.0f;
+    constexpr f32 FURTHEST_BLEND_DEPTH = 4194303.0f;
+
+    /// <summary>
+    /// The depth as 24 bits that order as it does: the exponent of the float (5 bits) and the first 19 bits of its
+    /// mantissa. The bits of a positive float already order like its value.
+    /// </summary>
+    [[nodiscard]] constexpr u64 ordered_depth(f32 viewDepth) noexcept {
+        // A NaN compares false and so counts as the nearest, like a depth of 0 or behind the camera.
+        const f32 depth = viewDepth > NEAREST_BLEND_DEPTH ? std::min(viewDepth, FURTHEST_BLEND_DEPTH)
+          : NEAREST_BLEND_DEPTH;
+        return (std::bit_cast<u32>(depth) - std::bit_cast<u32>(NEAREST_BLEND_DEPTH)) >> 4;
+    }
+
+    static_assert(ordered_depth(0.0f) == 0, "the nearest depth is the smallest");
+    static_assert(ordered_depth(FURTHEST_BLEND_DEPTH) == MASK_24, "the furthest depth fills the 24 bits");
 }
 
 draw_list_builder::draw_list_builder() {}
@@ -37,10 +55,9 @@ u64 draw_list_builder::opaque_key(
       ((static_cast<u64>(meshIndex) & MASK_22) << 12) | ((static_cast<u64>(submesh) & 0xF) << 8) | depth;
 }
 
-u64 draw_list_builder::blend_key(u8 layer, f32 viewDepth, f32 farPlane, u32 entityId) noexcept {
-    // Far first: invert the normalised depth so the largest distance sorts lowest.
-    const f32 normalised = farPlane > 0.0f ? math::saturate(viewDepth / farPlane) : 0.0f;
-    const u64 inverseDepth = static_cast<u64>((1.0f - normalised) * static_cast<f32>(MASK_24 - 1));
+u64 draw_list_builder::blend_key(u8 layer, f32 viewDepth, u32 entityId) noexcept {
+    // Far first: invert the depth so the largest distance sorts lowest.
+    const u64 inverseDepth = MASK_24 - ordered_depth(viewDepth);
     return variant_prefix(draw_variant::BLENDED) | (static_cast<u64>(layer) << 48) | (inverseDepth << 24) |
       (static_cast<u64>(entityId) & MASK_24);
 }
@@ -60,7 +77,7 @@ void draw_list_builder::add(const draw_item &item, f32 viewDepth, f32 farPlane, 
     CONJURE_ASSERT(item.submesh < MAX_DRAW_KEY_SUBMESH, "draw_list_builder: submesh index beyond the mesh limit");
     draw_item record = item;
     if (item.variant == draw_variant::BLENDED) {
-        record.sortKey = blend_key(item.layer, viewDepth, farPlane, entityId);
+        record.sortKey = blend_key(item.layer, viewDepth, entityId);
     } else {
         if (item.submesh >= 16) {
             mWideSubmeshes = true;

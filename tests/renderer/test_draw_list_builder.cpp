@@ -7,6 +7,7 @@
 #include "conjure/core/types.h"
 
 #include <initializer_list>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -104,16 +105,57 @@ TEST_SUITE("renderer/draw_list_builder") {
 
     TEST_CASE("blend_key - orders by layer, then far to near, then entity, above every opaque key") {
         const u64 opaqueMax = draw_list_builder::opaque_key(draw_variant::MASKED, 0xFFFFF, 0xFFFFF, 15, 255.0f);
-        CHECK(draw_list_builder::blend_key(0, 0.0f, 100.0f, 0) > opaqueMax);
-        CHECK(
-          draw_list_builder::blend_key(1, 100.0f, 100.0f, 0) > draw_list_builder::blend_key(0, 0.0f, 100.0f, 0xFFFFFF)
-        );
+        CHECK(draw_list_builder::blend_key(0, 0.0f, 0) > opaqueMax);
+        CHECK(draw_list_builder::blend_key(1, 100.0f, 0) > draw_list_builder::blend_key(0, 0.0f, 0xFFFFFF));
         // Farther sorts lower (drawn first).
-        CHECK(draw_list_builder::blend_key(0, 90.0f, 100.0f, 0) < draw_list_builder::blend_key(0, 10.0f, 100.0f, 0));
-        CHECK(draw_list_builder::blend_key(0, 10.0f, 100.0f, 1) > draw_list_builder::blend_key(0, 10.0f, 100.0f, 0));
-        // Depth is clamped to the far plane and a zero far plane does not divide by zero.
-        CHECK(draw_list_builder::blend_key(0, 500.0f, 100.0f, 0) == draw_list_builder::blend_key(0, 100.0f, 100.0f, 0));
-        CHECK(draw_list_builder::blend_key(0, 5.0f, 0.0f, 0) == draw_list_builder::blend_key(0, 50.0f, 0.0f, 0));
+        CHECK(draw_list_builder::blend_key(0, 90.0f, 0) < draw_list_builder::blend_key(0, 10.0f, 0));
+        CHECK(draw_list_builder::blend_key(0, 500.0f, 0) < draw_list_builder::blend_key(0, 100.0f, 0));
+        CHECK(draw_list_builder::blend_key(0, 10.0f, 1) > draw_list_builder::blend_key(0, 10.0f, 0));
+    }
+
+    TEST_CASE("blend_key - tells neighbours a millimetre apart from each other and orders every depth") {
+        // A millimetre at 100 m counts for more than any entity id.
+        CHECK(draw_list_builder::blend_key(0, 100.001f, 0) < draw_list_builder::blend_key(0, 100.0f, 0xFFFFFF));
+        CHECK(draw_list_builder::blend_key(0, 100.0f, 0) < draw_list_builder::blend_key(0, 99.999f, 0xFFFFFF));
+
+        // Across each border between two exponents, from 2^-10 to 2^22 metres.
+        f32 border = 1.0f / 1024.0f;
+        for (i32 exponent = -9; exponent <= 21; ++exponent) {
+            CAPTURE(exponent);
+            border *= 2.0f;
+            const u64 before = draw_list_builder::blend_key(0, border * 0.99999f, 0);
+            const u64 at = draw_list_builder::blend_key(0, border, 0);
+            const u64 after = draw_list_builder::blend_key(0, border * 1.00001f, 0);
+            CHECK(after < at);
+            CHECK(at < before);
+        }
+
+        // What is no distance ahead counts as the nearest, what is out of range as the nearest or the furthest.
+        const u64 nearest = draw_list_builder::blend_key(0, 0.0f, 0);
+        CHECK(draw_list_builder::blend_key(0, 0.002f, 0) < nearest);
+        CHECK(draw_list_builder::blend_key(0, 0.0001f, 0) == nearest);
+        CHECK(draw_list_builder::blend_key(0, -5.0f, 0) == nearest);
+        CHECK(draw_list_builder::blend_key(0, std::numeric_limits<f32>::quiet_NaN(), 0) == nearest);
+        const u64 furthest = draw_list_builder::blend_key(0, std::numeric_limits<f32>::infinity(), 0);
+        CHECK(furthest < draw_list_builder::blend_key(0, 4000000.0f, 0));
+        CHECK(draw_list_builder::blend_key(0, 1.0e30f, 0) == furthest);
+        // No depth reaches into the layer's bits or the entity's.
+        CHECK(furthest == draw_list_builder::blend_key(0, 0.0f, 0) - (u64{0xFFFFFF} << 24));
+        CHECK(draw_list_builder::blend_key(0, 0.0f, 0xFFFFFF) < draw_list_builder::blend_key(1, 1.0e30f, 0));
+    }
+
+    TEST_CASE("draw_list_builder - blended items beyond the far limit still sort far to near") {
+        // The entity ids run against the depths, so a tie in depth would draw the nearest first.
+        draw_list_builder builder = {};
+        builder.add(item(draw_variant::BLENDED, 1, 1, 0, 0), 51.0f, 50.0f, 1);
+        builder.add(item(draw_variant::BLENDED, 1, 1, 0, 1), 53.0f, 50.0f, 2);
+        builder.add(item(draw_variant::BLENDED, 1, 1, 0, 2), 1200.0f, 50.0f, 3);
+        builder.build();
+        const std::span<const draw_item> items = builder.items();
+        REQUIRE(items.size() == 3);
+        CHECK(items[0].instanceIndex == 2);
+        CHECK(items[1].instanceIndex == 1);
+        CHECK(items[2].instanceIndex == 0);
     }
 
     TEST_CASE("draw_list_builder - equal opaque runs collapse into instanced batches in sorted order") {

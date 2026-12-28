@@ -1105,18 +1105,12 @@ void prepare_frame(renderer_state &state, const render_scene &scene, nvrhi::ITex
     }
     state.stats.viewsSkipped += viewOverflow;
 
-    // Sprites and debug lines are shared by every view: one upload each. The batcher warns about its
-    // own overflow by the same rule; the count of this frame goes into the statistics.
+    // Sprites and debug lines are shared by every view: one upload each, that of the sprites once every view is
+    // prepared. The batcher warns about its own overflow by the same rule; the count of this frame goes into the
+    // statistics.
     state.sprites.build(scene.sprites);
+    state.spriteIndices.clear();
     state.stats.spritesDropped = state.sprites.dropped_count();
-    if (state.sprites.sprite_count() > 0) {
-        const std::span<const sprite_vertex> vertices = state.sprites.vertices();
-        const std::span<const u32> indices = state.sprites.indices();
-        if (state.frame.ensure_sprite_capacity(static_cast<u32>(vertices.size()), static_cast<u32>(indices.size()))) {
-            state.commandList->writeBuffer(state.frame.sprite_vertices(), vertices.data(), vertices.size_bytes());
-            state.commandList->writeBuffer(state.frame.sprite_indices(), indices.data(), indices.size_bytes());
-        }
-    }
     bool worldSprites = false;
     bool screenSprites = false;
     for (const sprite_run &run : state.sprites.runs()) {
@@ -1364,6 +1358,17 @@ void prepare_frame(renderer_state &state, const render_scene &scene, nvrhi::ITex
     prepare_ui_only_views(state, scene, backBuffer);
     prepare_ui_lists(state, scene);
 
+    // One sprite upload: the shared indices, and those of the views with world sprites out of range.
+    if (state.sprites.sprite_count() > 0) {
+        const std::span<const sprite_vertex> vertices = state.sprites.vertices();
+        const std::span<const u32> indices = state.spriteIndices.empty() ? state.sprites.indices()
+          : std::span<const u32>(state.spriteIndices);
+        if (state.frame.ensure_sprite_capacity(static_cast<u32>(vertices.size()), static_cast<u32>(indices.size()))) {
+            state.commandList->writeBuffer(state.frame.sprite_vertices(), vertices.data(), vertices.size_bytes());
+            state.commandList->writeBuffer(state.frame.sprite_indices(), indices.data(), indices.size_bytes());
+        }
+    }
+
     // One instance upload for every region of every view.
     const u32 instanceCount = static_cast<u32>(state.instanceData.size());
     if (instanceCount > 0 && state.frame.ensure_instance_capacity(instanceCount)) {
@@ -1545,9 +1550,10 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
     stateOfView.frustum = frustum_from_clip(clipFromView * view.viewFromWorld);
     stateOfView.farLimit = std::nullopt;
     if (cameraData.projection == projection_type::PERSPECTIVE) {
-        // From the matrix the frustum came from, so the two can never disagree about where the camera is.
+        // The camera's own position. The one in the inverted view matrix rounds differently for every direction, so
+        // far from the origin an object at the limit would come and go while the camera only turns.
         stateOfView.farLimit = radial_far_limit{
-          .cameraPosition = math::vec3(worldFromView[3]), .distance = cameraData.farPlane,
+          .cameraPosition = view.cameraPosition, .distance = cameraData.farPlane,
         };
         // The limit is all that ends the view (R22): a far plane would cut into what straddles it, and cut it
         // somewhere else as the camera turns. This is clip_from_view as the far plane goes to infinity:
@@ -1556,6 +1562,7 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
         clipFromView[3][2] = cameraData.nearPlane;
     }
     const math::mat4 clipFromWorld = clipFromView * view.viewFromWorld;
+    prepare_world_sprites(stateOfView, state.sprites, state.spriteIndices);
 
     // Settings: the frame's sanitised shadow group, and the view's post-process and SSAO groups.
     const shadow_settings &shadowSettings = state.frameSettings.settings.shadows;
@@ -2072,7 +2079,6 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
     shared.view = &stateOfView;
     shared.graph = view_graph_resources();
     shared.spriteRuns = state.sprites.runs();
-    shared.spriteVertices = state.sprites.vertices();
     shared.frameIndex = state.frameIndex;
     stateOfView.hdrCleared = false;
     stateOfView.depthCleared = false;

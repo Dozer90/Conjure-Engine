@@ -147,6 +147,15 @@ namespace {
     }
 
     /// <summary>
+    /// An untextured world sprite of 1 x 1 m that faces along Z.
+    /// </summary>
+    [[nodiscard]] sprite world_sprite_at(const math::vec3 &position) {
+        sprite value = {};
+        value.worldFromLocal = glm::translate(math::mat4(1.0f), position);
+        return value;
+    }
+
+    /// <summary>
     /// A job system with the environment's worker count, stopped with the case, for the [parallel]
     /// allocation gates (the renderer culling and filling on jobs).
     /// </summary>
@@ -889,12 +898,12 @@ TEST_SUITE("renderer/null_frame") {
             return fixture->stats().spritesDrawn;
         };
         CHECK(drawn() == 3);
-        const u32 splitDraws = fixture->stats().drawCalls;
+        const u32 draws = fixture->stats().drawCalls;
 
-        // A sprite large enough to reach back inside the limit is drawn, and the run is one draw again.
+        // A sprite large enough to reach back inside the limit is drawn. The run is one draw either way.
         scene.sprites[1].size = math::vec2(16.0f);
         CHECK(drawn() == 4);
-        CHECK(fixture->stats().drawCalls + 1 == splitDraws);
+        CHECK(fixture->stats().drawCalls == draws);
         scene.sprites[1].size = math::vec2(1.0f);
 
         auto selection = std::make_shared<selection_outline>();
@@ -907,6 +916,200 @@ TEST_SUITE("renderer/null_frame") {
         cameraData.projection = projection_type::ORTHOGRAPHIC;
         CHECK(drawn() == 4);
         CHECK(fixture->stats().count("selection_mask") == 1);
+    }
+
+    TEST_CASE("null_frame - far from the origin, turning the camera never changes what the far limit keeps") {
+        headless_renderer fixture = make_headless_renderer();
+        const scene_assets assets = upload_assets(*fixture);
+        const render_target_id target = make_target(*fixture, math::uvec2(160, 90));
+        // 10 km out, but not on Z, where a tenth of a millimetre still counts.
+        const math::vec3 eye(6000.0f, 8000.0f, 0.0f);
+        const f32 reach = 100.0f + glm::length(assets.cubeBounds.extents());
+        render_scene scene = {};
+        for (const f32 beyond : {-0.0001f, 0.0001f}) {
+            CAPTURE(beyond);
+            const math::vec3 position = eye + math::vec3(0.0f, 0.0f, -(reach + beyond));
+            scene.meshes.assign(1, instance_at(assets.cube, assets.opaque, position, assets.cubeBounds));
+            for (i32 yawDegrees = -20; yawDegrees <= 20; yawDegrees += 4) {
+                for (i32 pitchDegrees = -15; pitchDegrees <= 15; pitchDegrees += 5) {
+                    CAPTURE(yawDegrees);
+                    CAPTURE(pitchDegrees);
+                    const f32 yaw = glm::radians(static_cast<f32>(yawDegrees));
+                    const f32 pitch = glm::radians(static_cast<f32>(pitchDegrees));
+                    const math::vec3 forward(
+                      std::sin(yaw) * std::cos(pitch),
+                      std::sin(pitch),
+                      -std::cos(yaw) * std::cos(pitch)
+                    );
+                    scene.views.assign(1, look_at_view(eye, eye + forward, target));
+                    scene.views[0].cameraData.farPlane = 100.0f;
+                    CONJURE_REQUIRE_OK(fixture->render(scene));
+                    CHECK(fixture->stats().instancesCulled == (beyond > 0.0f ? 1u : 0u));
+                }
+            }
+        }
+    }
+
+    TEST_CASE("null_frame - a run of world sprites is one draw however many of them lie beyond the far limit") {
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer();
+        const render_target_id target = make_target(*fixture, math::uvec2(160, 90));
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(math::vec3(0.0f), math::vec3(0.0f, 0.0f, -1.0f), target));
+        for (u32 index = 0; index < 64; ++index) {
+            scene.sprites.push_back(world_sprite_at(math::vec3(0.0f, 0.0f, index % 2 == 0 ? -40.0f : -60.0f)));
+        }
+        const auto draw_to = [&](f32 farPlane) {
+            scene.views[0].cameraData.farPlane = farPlane;
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+            return fixture->stats().drawCalls;
+        };
+        const u32 draws = draw_to(100.0f);
+        CHECK(fixture->stats().spritesDrawn == 64);
+        CHECK(draw_to(50.0f) == draws);
+        CHECK(fixture->stats().spritesDrawn == 32);
+        // With none in range nothing is left to draw.
+        CHECK(draw_to(10.0f) + 1 == draws);
+        CHECK(fixture->stats().spritesDrawn == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("null_frame - every perspective view of a frame ends at its own distance and an orthographic one does "
+              "not") {
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer();
+        const math::uvec2 size(160, 90);
+        const math::vec3 away(1000.0f, 0.0f, 0.0f);
+        render_scene scene = {};
+        for (const math::vec3 &eye : {math::vec3(0.0f), away, math::vec3(0.0f)}) {
+            render_view view = look_at_view(eye, eye + math::vec3(0.0f, 0.0f, -1.0f), make_target(*fixture, size));
+            view.cameraData.farPlane = 50.0f;
+            scene.views.push_back(view);
+        }
+        scene.views[2].cameraData.projection = projection_type::ORTHOGRAPHIC;
+        // Two at the first camera, three at the second, in turns.
+        for (u32 index = 0; index < 5; ++index) {
+            scene.sprites.push_back(world_sprite_at(index % 2 == 0 ? away : math::vec3(0.0f)));
+        }
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().spritesDrawn == 2 + 3 + 5);
+        REQUIRE(fixture->stats().views.size() == 3);
+        const u32 draws = fixture->stats().views[2].drawCalls;
+        CHECK(fixture->stats().views[0].drawCalls == draws);
+        CHECK(fixture->stats().views[1].drawCalls == draws);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("null_frame - at the sprite cap every view still has room for the sprites it keeps") {
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer();
+        const render_target_id target = make_target(*fixture, math::uvec2(160, 90));
+        const math::vec3 away(1000.0f, 0.0f, 0.0f);
+        render_scene scene = {};
+        for (const math::vec3 &eye : {math::vec3(0.0f), away, math::vec3(0.0f)}) {
+            render_view view = look_at_view(eye, eye + math::vec3(0.0f, 0.0f, -1.0f), target);
+            view.cameraData.farPlane = 50.0f;
+            scene.views.push_back(view);
+        }
+        scene.sprites.assign(MAX_SPRITES_PER_FRAME + 1, world_sprite_at(math::vec3(0.0f)));
+        scene.sprites[0] = world_sprite_at(away);
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().spritesDropped == 1);
+        CHECK(fixture->stats().spritesDrawn == 2 * (MAX_SPRITES_PER_FRAME - 1) + 1);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("null_frame - a sheared world sprite is in range when its longer diagonal reaches the far limit") {
+        headless_renderer fixture = make_headless_renderer();
+        const render_target_id target = make_target(*fixture, math::uvec2(160, 90));
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(math::vec3(0.0f), math::vec3(0.0f, 0.0f, -1.0f), target));
+        scene.views[0].cameraData.farPlane = 50.0f;
+        // Half of the longer diagonal is 11.2 m and half of the shorter one 5 m. The shear's sign says which pair of
+        // corners is the longer one: 0 and 2, or 1 and 3.
+        for (const f32 shear : {-1.0f, 1.0f}) {
+            CAPTURE(shear);
+            const auto drawn = [&](f32 distance) {
+                sprite value = world_sprite_at(math::vec3(0.0f, 0.0f, -distance));
+                value.size = math::vec2(10.0f);
+                value.worldFromLocal[1][0] = shear;
+                scene.sprites.assign(1, value);
+                CONJURE_REQUIRE_OK(fixture->render(scene));
+                return fixture->stats().spritesDrawn;
+            };
+            CHECK(drawn(58.0f) == 1);
+            CHECK(drawn(62.0f) == 0);
+        }
+    }
+
+    TEST_CASE("prepare_world_sprites - a view with sprites out of range gets runs over the indices of the others") {
+        const auto texture = [](u32 index) {
+            return gpu_texture_id{.index = index, .generation = 1};
+        };
+        // Quads 0 to 5 in the sorted order: three of texture 1, two of texture 2, one of texture 3; quad 6 is a HUD.
+        std::vector<sprite> sprites = {};
+        const auto add = [&](u32 textureIndex, f32 x) {
+            sprite value = world_sprite_at(math::vec3(x, 0.0f, 0.0f));
+            value.texture = texture(textureIndex);
+            value.textureKey = textureIndex;
+            sprites.push_back(value);
+        };
+        add(1, 0.0f);
+        add(1, 1000.0f);
+        add(1, 0.0f);
+        add(2, 1000.0f);
+        add(2, 1000.0f);
+        add(3, 0.0f);
+        add(3, 1000.0f);
+        sprites.back().space = sprite_space::SCREEN;
+        sprite_batcher batcher = {};
+        batcher.build(sprites);
+        REQUIRE(batcher.runs().size() == 4);
+        const std::vector<u32> shared(batcher.indices().begin(), batcher.indices().end());
+
+        std::vector<u32> indices = {};
+        const auto view_from = [&](f32 x, f32 distance) {
+            frame_view_state view = {};
+            view.farLimit = radial_far_limit{.cameraPosition = math::vec3(x, 0.0f, 0.0f), .distance = distance};
+            prepare_world_sprites(view, batcher, indices);
+            return view;
+        };
+        // The texture and the quads each run of a view draws.
+        using run_quads = std::vector<std::pair<u32, std::vector<u32>>>;
+        const auto drawn = [&](const frame_view_state &view) {
+            run_quads runs = {};
+            for (const sprite_run &run : view.worldRuns) {
+                CHECK(run.space == sprite_space::WORLD);
+                REQUIRE(run.firstIndex + run.indexCount <= indices.size());
+                std::vector<u32> quads = {};
+                for (u32 index = run.firstIndex; index < run.firstIndex + run.indexCount; index += 6) {
+                    const u32 quad = indices[index] / 4;
+                    quads.push_back(quad);
+                    for (u32 corner = 0; corner < 6; ++corner) {
+                        CHECK(indices[index + corner] == shared[quad * 6 + corner]);
+                    }
+                }
+                runs.emplace_back(run.texture.index, quads);
+            }
+            return runs;
+        };
+
+        // Everything in range, or no limit at all: the shared runs and indices serve.
+        CHECK_FALSE(view_from(0.0f, 2000.0f).ownWorldRuns);
+        frame_view_state orthographic = {};
+        prepare_world_sprites(orthographic, batcher, indices);
+        CHECK_FALSE(orthographic.ownWorldRuns);
+        CHECK(indices.empty());
+
+        const frame_view_state here = view_from(0.0f, 50.0f);
+        const frame_view_state there = view_from(1000.0f, 50.0f);
+        CHECK(here.ownWorldRuns);
+        CHECK(there.ownWorldRuns);
+        CHECK(drawn(here) == run_quads{{1, {0, 2}}, {2, {}}, {3, {5}}});
+        CHECK(drawn(there) == run_quads{{1, {1}}, {2, {3, 4}}, {3, {}}});
+        // Behind the shared indices, which the other views, the HUD and the outlines draw from.
+        REQUIRE(indices.size() == shared.size() + 6 * 6);
+        CHECK(std::equal(shared.begin(), shared.end(), indices.begin()));
     }
 
     TEST_CASE("null_frame - NO_POST_PROCESS culls exposure, bloom and SSAO and SKIP_SHADOWS the shadow passes") {
@@ -1417,6 +1620,30 @@ TEST_SUITE("renderer/null_frame") {
     ) {
         worker_jobs jobs = {};
         check_frame_allocation_gate(&jobs.system, shared_and_isolated_grid_views, 2);
+    }
+
+    TEST_CASE("null_frame - world sprites beyond the far limits of two views: frames 3 to 10 allocate nothing") {
+        log_capture logs = {};
+        headless_renderer fixture = make_raw_headless_renderer();
+        const render_target_id target = make_target(*fixture, math::uvec2(320, 180));
+        const math::vec3 away(1000.0f, 0.0f, 0.0f);
+        render_scene scene = {};
+        for (const math::vec3 &eye : {math::vec3(0.0f), away}) {
+            render_view view = look_at_view(eye, eye + math::vec3(0.0f, 0.0f, -1.0f), target);
+            view.cameraData.farPlane = 50.0f;
+            scene.views.push_back(view);
+        }
+        for (u32 index = 0; index < 1000; ++index) {
+            scene.sprites.push_back(world_sprite_at(index % 4 == 0 ? away : math::vec3(0.0f)));
+        }
+        CHECK(render_frames(*fixture, scene, 2) == 2);
+
+        u32 rendered = 0;
+        CONJURE_CHECK_NO_ALLOCATIONS(rendered = render_frames(*fixture, scene, 8));
+        CHECK(rendered == 8);
+        CHECK(fixture->stats().spritesDrawn == 1000);
+        CHECK(fixture->stats().count("world_sprites") == 2);
+        CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
     TEST_CASE("null_frame - extraction and culling of 10k instances allocate nothing after warm-up") {

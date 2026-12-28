@@ -141,8 +141,10 @@ together when their colours differ.
    sprites in sort order. The renderer allocates the local-light shadow atlas across the scene. Importance
    comes from view 0 and casters use `atlasLayerMask`, the union of view masks without `SKIP_SHADOWS`.
    For each view, the renderer culls on jobs and builds draw lists. Opaque and masked items sort by material and
-   mesh. Blended items sort far to near. At equal layer and depth the low 24 bits of the entity index
-   break ties, so parts of one entity keep mesh order. The renderer sorts lights with directional lights
+   mesh. Blended items sort far to near, whatever the camera's Far is. At equal layer and depth the low 24 bits of the
+   entity index break ties, so parts of one entity keep mesh order. A perspective view with world sprites beyond its Far
+   appends the indices of the others to the frame's, so each run stays one draw; the sprites' vertices and indices are
+   uploaded once, after the last view. The renderer sorts lights with directional lights
    first, builds cascades for the first shadowing sun in the view's mask and fills the view constants.
 3. `render_view_graph`: one render graph per view, passes added only when they have work:
    `shadow_cascade_0..3`, `shadow_atlas`, `depth_prepass`, `light_cull`, `ssao_gtao`, `ssao_blur_h/v`,
@@ -448,7 +450,7 @@ holding the id follows the resize.
 - A view smaller than its target renders into textures of its own size, from pixel (0, 0); the pass that writes the
   target places the result (`pass_shared::placed_viewport_state`). So shaders address `gView.viewportSize`, never the
   target, and such a view shows exactly what it shows alone in a target of its size (code sweep F047). Its depth is
-  its own too: the target's depth then reads the far plane (`render_target.h`).
+  its own too: the target's depth then reads 0, as where nothing was drawn (`render_target.h`).
 - The rectangle the exposure histogram meters (the whole view) travels in the draw push constants. Pixels nothing drew
   into (HDR alpha 0) do not count, and with none drawn into the last exposure holds.
 

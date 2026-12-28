@@ -1798,6 +1798,8 @@ TEST_SUITE("renderer/gpu") {
             const math::vec3 forward(std::sin(yaw), -0.3f, -std::cos(yaw));
             render_view view = look_at_view(eye, eye + forward, target);
             view.flags = view_flags::NO_POST_PROCESS;
+            // Near and far this close together set the depth without a far plane well apart from the one with it.
+            view.cameraData.nearPlane = 1.0f;
             view.cameraData.farPlane = 10.0f;
             scene.views.assign(1, view);
             const core::image image = render_and_read(*fixture, scene, target);
@@ -1805,13 +1807,18 @@ TEST_SUITE("renderer/gpu") {
             CHECK(pixel_at(image, clipFromWorld, inside).r == 255);
             CHECK(pixel_at(image, clipFromWorld, outside).r == 255);
 
-            // Reverse-Z without a far plane: depth = near / distance along the view direction.
+            // Reverse-Z without a far plane: depth = near / distance along the view direction. Taken where the
+            // pixel's centre meets the floor, since half a pixel further out is a percent further away.
             core::result<depth_read_back> depth = fixture->read_back_depth(target);
             CONJURE_REQUIRE_OK(depth);
             const math::uvec2 pixel = project_to_pixel(clipFromWorld, inside, TARGET_SIZE);
-            const f32 viewDepth = -(view.viewFromWorld * math::vec4(inside, 1.0f)).z;
+            const math::vec2 centre = (math::vec2(pixel) + 0.5f) / math::vec2(TARGET_SIZE);
+            const math::ray ray = ray_from_viewport(view.cameraData, glm::inverse(view.viewFromWorld), centre, 1.0f);
+            const math::vec3 onFloor = ray.origin - ray.direction * (ray.origin.y / ray.direction.y);
+            const f32 viewDepth = -(view.viewFromWorld * math::vec4(onFloor, 1.0f)).z;
             const f32 expected = view.cameraData.nearPlane / viewDepth;
-            CHECK(depth.value().depth[pixel.y * TARGET_SIZE.x + pixel.x] == doctest::Approx(expected).epsilon(0.03));
+            const f32 ratio = depth.value().depth[pixel.y * TARGET_SIZE.x + pixel.x] / expected;
+            CHECK(ratio == doctest::Approx(1.0).epsilon(0.002));
         }
 
         // The whole floor out of reach: nothing is drawn.

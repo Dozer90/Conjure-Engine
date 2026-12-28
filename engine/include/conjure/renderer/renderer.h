@@ -484,13 +484,13 @@ namespace conjure::renderer {
 
             /// <summary>
             /// Synchronous readback of a render target's depth (waits for the GPU): the scene depth the first
-            /// view of the last frame with a view into the target drew (render_target.h), reverse-Z; all zeros
-            /// (the far plane) when that view's viewport was smaller than the target. A target
-            /// no view has rendered into since its creation or last resize reads as all zeros (the far plane)
-            /// without a GPU copy, and on the null device every value is zero. Fails with NOT_FOUND
-            /// for an unknown target, INVALID_ARGUMENT for a target created without depth,
-            /// rhi_error::DEVICE_LOST on a lost device and renderer_error::RESOURCE_CREATION_FAILED when the
-            /// staging texture cannot be created or mapped. Render thread.
+            /// view of the last frame with a view into the target drew (render_target.h), reverse-Z. In a perspective
+            /// view a depth is near / the distance along the view direction, and 0 means that nothing was drawn (R22).
+            /// All zeros when that view's viewport was smaller than the target. A target no view has rendered into
+            /// since its creation or last resize reads as all zeros without a GPU copy, and on the null device every
+            /// value is zero. Fails with NOT_FOUND for an unknown target, INVALID_ARGUMENT for a target created
+            /// without depth, rhi_error::DEVICE_LOST on a lost device and renderer_error::RESOURCE_CREATION_FAILED
+            /// when the staging texture cannot be created or mapped. Render thread.
             /// </summary>
             [[nodiscard]] core::result<depth_read_back> read_back_depth(render_target_id target);
 
