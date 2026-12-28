@@ -7235,6 +7235,39 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(editor.context().trust_prompt().has_value());
     }
 
+    TEST_CASE("editor_workspace - Enter on Trust and Open or Open in Safe Mode does not answer the trust question") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path other = editor.project_directory() / "downloaded";
+        editor_test::write_project(other, "downloaded");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        keyboard_navigation_scope keys;
+        draw_frame(editor, workspace, scope);
+        editor.context().set_trust_prompt_enabled(true);
+        CONJURE_REQUIRE_OK(workspace.request_open_project(editor.context(), other.generic_string()));
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        const ImGuiContext &imgui = *ImGui::GetCurrentContext();
+        ImGuiID button = 0;
+        SUBCASE("Open in Safe Mode") {
+            button = dialog_item("trust_project", "confirm");
+        }
+        SUBCASE("Trust and Open") {
+            button = dialog_item("trust_project", "alternative");
+        }
+        for (u32 presses = 0; presses < 8 && imgui.NavId != button; ++presses) {
+            press_key(editor, workspace, scope, ImGuiKey_Tab);
+        }
+        REQUIRE(imgui.NavId == button);
+        REQUIRE(imgui.NavCursorVisible);
+        press_key(editor, workspace, scope, ImGuiKey_Enter);
+        CHECK(editor.context().trust_prompt().has_value());
+        CHECK_FALSE(editor.application().trust().is_trusted(other));
+        CHECK_FALSE(editor.application().has_pending_project_open());
+    }
+
     TEST_CASE("editor_workspace - Open in Safe Mode does not take the place of a Quit waiting for its answer") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path other = editor.project_directory() / "downloaded";

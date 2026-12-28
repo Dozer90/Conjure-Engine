@@ -832,7 +832,7 @@ namespace conjure::editor::kit {
 
             /// <summary>
             /// A prompt's short name with an optional icon in its colour before it. 'guarded' keeps Enter from pressing
-            /// the default button.
+            /// any button but the one that closes the dialog; Space and a click press the others.
             /// </summary>
             void title(std::string_view text, std::string_view icon, colour_token colour, bool guarded = false);
 

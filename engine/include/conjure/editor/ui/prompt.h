@@ -292,7 +292,8 @@ namespace conjure::editor::ui {
             void set_width(f32 width) noexcept;
 
             /// <summary>
-            /// False: Enter never presses the PRIMARY button, for a step a person has to take on purpose.
+            /// False: Enter presses only the button that leaves everything as it is, for a step a person has to take on
+            /// purpose.
             /// </summary>
             void set_enter_presses(bool presses) noexcept;
 

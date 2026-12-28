@@ -2186,8 +2186,10 @@ namespace conjure::editor::kit {
                 const rect bounds = rect::at(origin, math::vec2(buttonWidth, natural.y));
                 x += buttonWidth + gap;
                 const disabled_scope off(!button.enabled);
-                // A focused button can be activated by ImGui before the dialog's default key path runs.
-                const bool guarded = (row.destructive || mWarning) && button.choice == dialog_choice::CONFIRM;
+                // A focused button can be activated by ImGui before the dialog's default key path runs. A guarded
+                // title keeps Enter to the way out, whichever other button the keyboard is on.
+                const bool guarded = mWarning ? button.choice != dialog_choice::CANCEL :
+                  row.destructive && button.choice == dialog_choice::CONFIRM;
                 const bool enter = ImGui::IsKeyDown(ImGuiKey_Enter) || ImGui::IsKeyDown(ImGuiKey_KeypadEnter);
                 if (kit::button(button.key, button.props, bounds) && choice == dialog_choice::NONE &&
                     !(guarded && enter)) {
