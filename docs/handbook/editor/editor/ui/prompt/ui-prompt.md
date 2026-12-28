@@ -241,7 +241,7 @@ class CONJURE_API prompt final
 <div class="function-declaration" id="function-set-enter-presses-1"><pre><code><span class="k">void</span> set_enter_presses(
     <span class="k">bool</span> presses) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>False: Enter never presses the <code>PRIMARY</code> button, for a step a person has to take on purpose.</p>
+<p>False: Enter presses only the button that leaves everything as it is, for a step a person has to take on purpose.</p>
 
 #### `set_title` {#function-set-title}
 

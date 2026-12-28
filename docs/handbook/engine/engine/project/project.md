@@ -134,6 +134,13 @@ class CONJURE_API project
 
 <p>Parses JSON text for a <code><a href="project.html">project</a></code> rooted at <code>rootDirectory</code>. <code>PROJECT_PARSE_FAILED</code> (with yyjson&#x27;s line and column), <code>PROJECT_SCHEMA_TOO_NEW</code>, <code>PROJECT_INVALID</code> (a non-object root, a missing or empty &quot;name&quot;, a member of the wrong type, a &quot;ui&quot; path that names no document of its kind, &quot;<code>ui.text.dynamic_pool_pages</code>&quot; 0 or over 16383, &quot;<code>ui.text.rasterise_per_frame</code>&quot; 0). A legacy <code>rendering.anti_aliasing</code> is moved into <code>rendering.defaults</code>, or dropped or kept as <code>renderingSection</code> describes, with one <code>WARN</code>; its values are not checked here. <code>warnings</code> <code>QUIET</code> logs none of the WARNs.</p>
 
+#### `read_icon` {#function-read-icon}
+
+<div class="function-declaration" id="function-read-icon-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;std::string&gt; read_icon(
+    <span class="k">const</span> <a href="../../core/json/value/json-value.html">core::json::value</a> &amp;given);</code></pre></div>
+
+<p>The picture an &quot;icon&quot; member names, its path made lexically normal; &quot;&quot; (Conjure&#x27;s own) for an absent or empty one. <code>PROJECT_INVALID</code> for one that is no text, has no scheme, or lies outside its mount. Which files are pictures is the importers&#x27; to say, so any asset path is taken.</p>
+
 #### `reparse` {#function-reparse}
 
 <div class="function-declaration" id="function-reparse-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="project.html">project</a>&gt; reparse(

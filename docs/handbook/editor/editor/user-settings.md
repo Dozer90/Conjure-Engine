@@ -44,7 +44,7 @@ enum class box_selection : u8 {
 };
 ```
 
-What a box drawn in the Scene view selects (Edit &gt; Preferences &gt; Box selection, #381).
+What a box drawn in the Scene view selects (Preferences &gt; Scene View, #381).
 
 ### `user_settings_state` {#symbol-user-settings-state}
 
@@ -129,12 +129,33 @@ Changes the settings in place (<code>update_user_settings</code> hands them to i
 
 <p>The style with that spelling; nullopt for anything else.</p>
 
+#### `parse_gpu_validation` {#function-parse-gpu-validation}
+
+<div class="function-declaration" id="function-parse-gpu-validation-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::optional&lt;<a href="../../engine/engine/engine-config.html#symbol-gpu-validation-level">engine::gpu_validation_level</a>&gt; parse_gpu_validation(
+    std::string_view text);</code></pre></div>
+
+<p>The GPU validation a person can choose for the editor, by its spelling in the settings file (&quot;off&quot;, &quot;<code>debug_layer</code>&quot;, &quot;<code>gpu_based</code>&quot;); nullopt for anything else.</p>
+
+#### `parse_graphics_backend` {#function-parse-graphics-backend}
+
+<div class="function-declaration" id="function-parse-graphics-backend-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::optional&lt;<a href="../../engine/engine/engine-config.html#symbol-rhi-backend-choice">engine::rhi_backend_choice</a>&gt; parse_graphics_backend(
+    std::string_view text);</code></pre></div>
+
+<p>The graphics backend a person can choose for the editor, by its spelling in the settings file (&quot;auto&quot;, &quot;d3d12&quot;, &quot;vulkan&quot;); nullopt for anything else, the <code>null</code> device included.</p>
+
 #### `parse_user_settings` {#function-parse-user-settings}
 
 <div class="function-declaration" id="function-parse-user-settings-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../engine/core/result/result.html">core::result</a>&lt;<a href="user-settings/editor-user-settings.html">editor_user_settings</a>&gt; parse_user_settings(
     std::string_view text);</code></pre></div>
 
-<p>Reads settings from the text of a settings file. Members may be missing (their defaults apply) and unknown members are ignored; the recent list is put in canonical form (normalised roots, entries spelled like a more recent one dropped, cut to <code>MAX_RECENT_PROJECTS</code>) without touching the disk. <code>PARSE_FAILURE</code> when the text is not JSON; <code>INVALID_ARGUMENT</code> naming the member when the root is not an object, <code>schema_version</code> is not <code>USER_SETTINGS_SCHEMA_VERSION</code>, <code>activeTheme</code> is not a non-empty string, <code>uiScale</code> is not an integer from <code>MIN_UI_SCALE</code> to <code>MAX_UI_SCALE</code>, <code>codeLigatures</code> or <code>warnUnrecorded</code> is not a boolean, <code>undoSteps</code> or <code>undoSizeMib</code> is not an integer in its range, <code>recentProjects</code> is not an array, or an entry is not an object with a string root naming an absolute folder and a string name. An unknown <code>rotationForm</code> or <code>colourForm</code> falls back to its own default. A <code>columnWidths</code> or <code>valueForms</code> member that is not an object, each entry of them <code>set_column_width</code> or <code>set_value_form</code> would not keep, an <code>assetsView</code> that names no view, a <code>boxSelection</code> that names no style, a non-boolean <code>matchGameExposure</code>, a <code>lastOpened</code> that is not a whole number above 0 and a <code>newProjectLocation</code> that is not an absolute folder are dropped on their own, without a message.</p>
+<p>Reads settings from the text of a settings file. Members may be missing (their defaults apply) and unknown members are ignored; the recent list is put in canonical form (normalised roots, entries spelled like a more recent one dropped, cut to <code>MAX_RECENT_PROJECTS</code>) without touching the disk. <code>PARSE_FAILURE</code> when the text is not JSON; <code>INVALID_ARGUMENT</code> naming the member when the root is not an object, <code>schema_version</code> is not <code>USER_SETTINGS_SCHEMA_VERSION</code>, <code>activeTheme</code> is not a non-empty string, <code>uiScale</code> is not an integer from <code>MIN_UI_SCALE</code> to <code>MAX_UI_SCALE</code>, <code>codeLigatures</code> or <code>warnUnrecorded</code> is not a boolean, <code>undoSteps</code> or <code>undoSizeMib</code> is not an integer in its range, <code>recentProjects</code> is not an array, or an entry is not an object with a string root naming an absolute folder and a string name. An unknown <code>rotationForm</code> or <code>colourForm</code> falls back to its own default. A <code>columnWidths</code> or <code>valueForms</code> member that is not an object, each entry of them <code>set_column_width</code> or <code>set_value_form</code> would not keep, an <code>assetsView</code> that names no view, a <code>boxSelection</code> that names no style, a non-boolean <code>matchGameExposure</code>, a <code>graphicsBackend</code> or <code>gpuValidation</code> that names no choice, a <code>lastOpened</code> that is not a whole number above 0, and a <code>newProjectLocation</code> that is not an absolute folder are dropped on their own, without a message.</p>
+
+#### `peek_user_settings` {#function-peek-user-settings}
+
+<div class="function-declaration" id="function-peek-user-settings-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="user-settings/editor-user-settings.html">editor_user_settings</a> peek_user_settings(
+    <span class="k">const</span> std::filesystem::path &amp;configDirectory);</code></pre></div>
+
+<p>The settings <code>load_user_settings</code> gives, without its warnings: what the engine&#x27;s first start needs before the editor has a context, whose console then records the messages of the real load.</p>
 
 #### `record_recent_project` {#function-record-recent-project}
 

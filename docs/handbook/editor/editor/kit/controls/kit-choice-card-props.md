@@ -1,0 +1,41 @@
+---
+kind: struct
+---
+
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [controls.h](../controls.md)
+
+# kit::choice_card_props
+<!-- doc-template:type -->
+
+|---|---|
+| Type | Struct |
+| Namespace | `conjure::editor::kit` |
+| Include File Path | `engine/include/conjure/editor/kit/controls.h` |
+| Source File Path | `engine/src/editor/kit/controls.cpp` |
+| C++ guides | [The editor](../../guides/index.md), [The widget kit](../../guides/widget-kit.md), [The workspace UI](../../guides/workspace-ui.md) |
+
+## Syntax
+
+```cpp
+struct choice_card_props
+```
+
+
+
+
+
+
+
+## Variables
+
+<table class="variable-table">
+<thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td>public</td><td><code class="signature">label</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">selected</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+</tbody>
+</table>
+
+<!-- doc-content:notes:start -->
+
+<!-- doc-content:notes:end -->

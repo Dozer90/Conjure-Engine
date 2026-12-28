@@ -199,6 +199,16 @@ class CONJURE_API painter final
 
 <p>The packed ImGui colour of a token (for code that must hand a colour to ImGui).</p>
 
+#### `polygon` {#function-polygon}
+
+<div class="function-declaration" id="function-polygon-1"><pre><code><span class="k">void</span> polygon(
+    std::span&lt;<span class="k">const</span> <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a>&gt; points,
+    <a href="../tokens.html#symbol-kit-colour-token">colour_token</a> fill,
+    <a href="../tokens.html#symbol-kit-colour-token">colour_token</a> edge,
+    <a href="../../../../engine/core/types.html#symbol-f32">f32</a> thickness = <span class="mi">0.0</span>f) <span class="k">const</span>;</code></pre></div>
+
+<p>A convex shape through <code>points</code>, clockwise on the screen: filled with <code>fill</code>, then outlined with <code>edge</code>, <code>thickness</code> pixels (0: <code>LINE_WIDTH</code>) centred on its sides, with sharp corners. <code>CLEAR</code> leaves either out. Nothing for fewer than three points, more than 16, or a point that is not finite.</p>
+
 #### `polyline` {#function-polyline}
 
 <div class="function-declaration" id="function-polyline-1"><pre><code><span class="k">void</span> polyline(

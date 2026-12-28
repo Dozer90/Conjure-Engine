@@ -89,6 +89,8 @@ enum class widget_kind : u8 {
     COLOUR_SLIDER,          // a picker's saturation and value area, a hue or alpha strip, a gradient's bar
     GRADIENT,               // a gradient stop editor, recorded as its frame
     GRADIENT_STOP,          // a stop's handle under a gradient's bar
+    NAV_ROW,                // one page in the list at a settings window's left
+    CHOICE_CARD,            // a choice shown as a card with a picture
     COUNT
 };
 ```

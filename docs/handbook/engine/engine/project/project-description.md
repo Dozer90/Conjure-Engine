@@ -39,6 +39,7 @@ struct project_description
 <tr><td>public</td><td><code class="signature">cookedRoot</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">std::<wbr>filesystem::<wbr>path(<span class="s">"cooked"</span>)</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">engine<wbr>Version</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">extensions</code></td><td><code class="signature"><a href="../../core/json/document/json-document.html">core::json::document</a></code></td><td><code class="signature">core::<wbr>json::<wbr>document::<wbr>object()</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">icon</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">layers</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">modules</code></td><td><code class="signature"><a href="../engine-config/modules-settings.html">modules_settings</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">name</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>

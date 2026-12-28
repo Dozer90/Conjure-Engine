@@ -44,6 +44,7 @@ rendering and application behaviour consume its interfaces. For application setu
 | [key.h](platform/key.md) | Keyboard keys and modifier flags. |  |
 | [log_category.h](platform/log-category.md) | The platform module&#x27;s log category (&quot;platform&quot;), defined in engine/src/platform/platform.cpp. |  |
 | [monitor.h](platform/monitor.md) | Monitors as <code>window::monitors()</code> reports them. | [`monitor_info`](platform/monitor/monitor-info.md)<br>[`video_mode`](platform/monitor/video-mode.md) |
+| [motion.h](platform/motion.md) | Whether the person asked the system for less motion: Windows&#x27; &quot;Animation effects&quot; switched off. |  |
 | [mouse_button.h](platform/mouse-button.md) | Mouse buttons: <code>GLFW_MOUSE_BUTTON_</code>* numbering, eight buttons. |  |
 | [native_handle.h](platform/native-handle.md) | Opaque per-OS window handles for the rhi: the <code>D3D12</code> swapchain needs the HWND, MoltenVK the NSWindow. | [`native_window_handle`](platform/native-handle/native-window-handle.md) |
 | [null_backend.h](platform/null-backend.md) | The virtual window: no OS call of any kind, constructible without a display server, deterministic. | [`null_backend`](platform/null-backend/null-backend.md)<br>[`null_backend::drop_range`](platform/null-backend/null-backend-drop-range.md) |

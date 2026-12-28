@@ -52,16 +52,21 @@ class CONJURE_API panel_shell final
 <tr><td>private</td><td><code class="signature">mBegun</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mChrome</code></td><td><code class="signature"><a href="kit-panel-chrome.html">panel_chrome</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mChromeOn</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Close<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mContentOpen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Floating<wbr>Size</code></td><td><code class="signature"><a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a></code></td><td><code class="signature"><a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::<wbr>vec2</a>(FLOATING_<wbr>PANEL_<wbr>WIDTH,<wbr> FLOATING_<wbr>PANEL_<wbr>HEIGHT)</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFlush</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFooter</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mFromTop</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mKit</code></td><td><code class="signature"><a href="../kit-context/kit-kit-context.html">kit_context</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOverlaid</code></td><td><code class="signature"><a href="../containers.html">ImGuiWindow</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mOwnWindow</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPrompt</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Prompt<wbr>Content</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Prompt<wbr>Height</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mScrollable</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSideCorner</code></td><td><code class="signature"><a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a></code></td><td><code class="signature"><a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a>(<span class="mi">0.0</span>f)</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSideOpen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mVisible</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWindow</code></td><td><code class="signature"><a href="../containers.html">ImGuiWindow</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 </tbody>
@@ -88,6 +93,14 @@ class CONJURE_API panel_shell final
 
 <p>As <code><a href="#function-begin-content-1">begin_content</a>()</code>, keeping <code>bottomReserve</code> screen pixels free at the bottom of <code><a href="#function-body-1">body</a>()</code> for pinned actions. Draw them there first inside a <code><a href="../widget/kit-layout-guard.html">layout_guard</a></code>, then open the content after the guard ends. A footer goes above the actions. A non-positive or non-finite reserve keeps no space. Returns <code>false</code> when the actions leave no room for the scrolling child.</p>
 
+#### `begin_side` {#function-begin-side}
+
+<div class="function-declaration" id="function-begin-side-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> begin_side(
+    <a href="../../../../engine/core/types.html#symbol-f32">f32</a> width,
+    <span class="k">const</span> <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;padding);</code></pre></div>
+
+<p>Opens the column at the left of a window of its own (<code>set_window</code>), <code>width</code> pixels at 100 % wide and as tall as the body, on sunken with a line2 at its right. It scrolls by itself and pads its contents by <code>padding</code> pixels at 100 %; what is submitted inside stacks without a gap. True when its contents are visible. Once per frame, after a visible <code><a href="#function-begin-1">begin</a>()</code> and before <code><a href="#function-begin-content-1">begin_content</a>()</code>; <code><a href="#function-end-side-1">end_side</a>()</code> closes it, also when this returned <code>false</code>.</p>
+
 #### `body` {#function-body}
 
 <div class="function-declaration" id="function-body-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../layout/kit-rect.html">rect</a> body() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -99,6 +112,24 @@ class CONJURE_API panel_shell final
 <div class="function-declaration" id="function-chrome-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> chrome() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True after a <code><a href="#function-begin-1">begin</a>()</code> with the dock chrome.</p>
+
+#### `close_requested` {#function-close-requested}
+
+<div class="function-declaration" id="function-close-requested-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> close_requested() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>After <code><a href="#function-begin-1">begin</a>()</code>, <code>true</code> in the frame a window of its own (<code>set_window</code>) asks to be closed: its close button, or Escape while it has the keyboard, no popup is open and no field is being typed in.</p>
+
+#### `content_from_top` {#function-content-from-top}
+
+<div class="function-declaration" id="function-content-from-top-1"><pre><code><span class="k">void</span> content_from_top() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Shows this frame&#x27;s content from its top, however far it was scrolled down: for a body that shows something else than in the last frame. Before <code><a href="#function-begin-content-1">begin_content</a>()</code>.</p>
+
+#### `end_side` {#function-end-side}
+
+<div class="function-declaration" id="function-end-side-1"><pre><code><span class="k">void</span> end_side();</code></pre></div>
+
+<p>Ends the column <code><a href="#function-begin-side-1">begin_side</a>()</code> opened. The body goes on at its right.</p>
 
 #### `footer` {#function-footer}
 
@@ -190,6 +221,13 @@ class CONJURE_API panel_shell final
 
 <p>The 6 px unsaved dot in play after the title (a panel holding changes not saved yet). Before <code><a href="#function-begin-1">begin</a>()</code>.</p>
 
+#### `set_window` {#function-set-window}
+
+<div class="function-declaration" id="function-set-window-1"><pre><code><span class="k">void</span> set_window(
+    <span class="k">const</span> <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;size) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>A window of its own instead of a panel: never docked and without a tab, <code>size</code> pixels at 100 % when it first opens, centred in the work area, then where the person puts it and as large as they make it (never under <code>OWN_WINDOW_LEAST</code>, never past the work area). No layout file keeps its place. <code><a href="#function-begin-1">begin</a>()</code> draws its header: <code>HEADER</code> high on head, the panel&#x27;s title, and a close button at its right, over a line2. The body below has no padding of its own: <code><a href="#function-begin-side-1">begin_side</a>()</code> opens its column at the left, <code><a href="#function-begin-content-1">begin_content</a>()</code> the page right of it. Without a kit context it stays an ordinary panel. Before <code><a href="#function-begin-1">begin</a>()</code>, as the decoration (it asserts after, and is ignored).</p>
+
 #### `visible` {#function-visible}
 
 <div class="function-declaration" id="function-visible-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> visible() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -212,6 +250,10 @@ class CONJURE_API panel_shell final
 #### `draw_footer` {#function-draw-footer}
 
 <div class="function-declaration" id="function-draw-footer-1"><pre><code><span class="k">void</span> draw_footer();</code></pre></div>
+
+#### `draw_window_header` {#function-draw-window-header}
+
+<div class="function-declaration" id="function-draw-window-header-1"><pre><code><span class="k">void</span> draw_window_header();</code></pre></div>
 
 #### `submit_action` {#function-submit-action}
 

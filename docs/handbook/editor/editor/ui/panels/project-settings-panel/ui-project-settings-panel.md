@@ -48,10 +48,11 @@ class CONJURE_API project_settings_panel final : public editor_panel
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td>public</td><td><code class="signature">DEFAULTS_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"defaults"</span></code></td><td>The rendering section&#x27;s Defaults group (keyed by its member&#x27;s name; each of its groups by its project key, &quot;ssao&quot;), the context menu a right click on a Defaults row opens, and its item for a row whose key is in the file.</td></tr>
+<tr><td>public</td><td><code class="signature">DEFAULTS_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"defaults"</span></code></td><td>The rendering section&#x27;s defaults (each of their groups is keyed by its project key, &quot;ssao&quot;), the context menu a right click on a Defaults row opens, and its item for a row whose key is in the file.</td></tr>
 <tr><td>public</td><td><code class="signature">DEFAULTS_<wbr>ROW_<wbr>MENU_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"defaults_row"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">ENGINE_<wbr>DEFAULT_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"Use engine default"</span></code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">GRID_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"settings"</span></code></td><td>The keys of the panel&#x27;s kit containers (tests and automation find them in the frame record): the grid, the project&#x27;s own section (each other section is keyed by its member&#x27;s name, &quot;window&quot;) and the empty state shown without a project. A row is keyed by <code>field_pointer()</code> and its field by <code>VALUE_KEY</code> inside it.</td></tr>
+<tr><td>public</td><td><code class="signature">GRID_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"settings"</span></code></td><td>The keys of the panel&#x27;s kit containers (tests and automation find them in the frame record): the grid, the project&#x27;s own page (each other page and its section are keyed by the member&#x27;s name, &quot;window&quot;) and the empty state shown without a project. A row is keyed by <code>field_pointer()</code> and its field by <code>VALUE_KEY</code> inside it.</td></tr>
+<tr><td>public</td><td><code class="signature">LAYERS_PAGE</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"layers"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Defaults<wbr>Problems</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="ui-project-settings-panel-defaults-problem.html">defaults_<wbr>problem</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Defaults<wbr>Source</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEditPointer</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
@@ -61,11 +62,14 @@ class CONJURE_API project_settings_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">m<wbr>Error<wbr>Pointer</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFieldsDrawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFocused</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mIcon</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../project-settings-panel.html">project_<wbr>icon</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mIconShape</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Include<wbr>Generation</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mIncludeRows</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLastError</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLists</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../project-settings-panel.html">project_<wbr>list_<wbr>sections</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">MSAA_<wbr>LIMIT_<wbr>HINT</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"This PC can't render the greyed counts. To use one on PCs that can,<wbr> write it into the project file."</span></code></td><td>The line the MSAA sample count row&#x27;s tooltip adds, after its help, while this machine cannot render every count (its list greys the others).</td></tr>
+<tr><td>public</td><td><code class="signature">MSAA_<wbr>LIMIT_<wbr>HINT</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"This PC can't render the greyed counts. To use one on PCs that can,<wbr> write it into the project file."</span></code></td><td>The line the MSAA row&#x27;s tooltip adds, after its help, while this machine cannot render every count (its list greys the others).</td></tr>
+<tr><td>private</td><td><code class="signature">mWindow</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../project-settings-panel.html">settings_<wbr>window</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">NO_<wbr>PROJECT_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"no_project"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">PROJECT_<wbr>SECTION_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"project"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">VALUE_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"value"</span></code></td><td></td></tr>
@@ -109,8 +113,6 @@ class CONJURE_API project_settings_panel final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell) <span class="k">override</span>;</code></pre></div>
 
-<p>The body begins at the window&#x27;s edges (<code>kit::panel_shell::set_flush</code>): the sections fill across the panel.</p>
-
 #### `discard_lists` {#function-discard-lists}
 
 <div class="function-declaration" id="function-discard-lists-1"><pre><code><span class="k">void</span> discard_lists();</code></pre></div>
@@ -141,7 +143,7 @@ class CONJURE_API project_settings_panel final : public editor_panel
 
 <div class="function-declaration" id="function-fields-drawn-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u32">u32</a> fields_drawn() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Rows drawn in the last frame (editable or not, the folder&#x27;s, each layer name&#x27;s and each rendering Defaults field&#x27;s included; the Defaults group headers are no rows); 0 without a project.</p>
+<p>Rows drawn in the last frame on the page shown (editable or not, each rendering default&#x27;s included; group headers are no rows, and the layer and sound group lists count their own); 0 without a project.</p>
 
 #### `last_error` {#function-last-error}
 
@@ -161,6 +163,13 @@ class CONJURE_API project_settings_panel final : public editor_panel
 <div class="function-declaration" id="function-lists-focused-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> lists_focused() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Whether this panel&#x27;s draft takes Undo before the global history while it has focus.</p>
+
+#### `show_page` {#function-show-page}
+
+<div class="function-declaration" id="function-show-page-1"><pre><code><span class="k">void</span> show_page(
+    std::string_view key);</code></pre></div>
+
+<p>Shows the page with this key (&quot;window&quot;) when the panel is next drawn, without a search.</p>
 
 #### `undo_list_edit` {#function-undo-list-edit}
 
@@ -201,12 +210,27 @@ class CONJURE_API project_settings_panel final : public editor_panel
     std::string_view label,
     <span class="k">const</span> <a href="../../../../../engine/core/json/value/json-value.html">core::json::value</a> &amp;stored);</code></pre></div>
 
+#### `draw_icon` {#function-draw-icon}
+
+<div class="function-declaration" id="function-draw-icon-1"><pre><code><span class="k">void</span> draw_icon(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../kit/containers/kit-property-section.html">kit::property_section</a> &amp;section);</code></pre></div>
+
 #### `draw_includes` {#function-draw-includes}
 
 <div class="function-declaration" id="function-draw-includes-1"><pre><code><span class="k">void</span> draw_includes(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <a href="../../../kit/containers/kit-property-section.html">kit::property_section</a> &amp;section,
     <span class="k">const</span> <a href="../../../../../engine/core/json/value/json-value.html">core::json::value</a> &amp;stored);</code></pre></div>
+
+#### `draw_page` {#function-draw-page}
+
+<div class="function-declaration" id="function-draw-page-1"><pre><code><span class="k">void</span> draw_page(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../kit/containers/kit-property-grid.html">kit::property_grid</a> &amp;grid,
+    std::string_view page,
+    std::string_view title,
+    <span class="k">const</span> <a href="../../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;file);</code></pre></div>
 
 #### `draw_project_section` {#function-draw-project-section}
 
@@ -219,7 +243,8 @@ class CONJURE_API project_settings_panel final : public editor_panel
 
 <div class="function-declaration" id="function-draw-read-only-1"><pre><code><span class="k">void</span> draw_read_only(
     <span class="k">const</span> <a href="../../../kit/containers/kit-property-row.html">kit::property_row</a> &amp;row,
-    std::string_view text);</code></pre></div>
+    std::string_view text,
+    <a href="../../../kit/tokens.html#symbol-kit-type-role">kit::type_role</a> role = kit::type_role::BODY);</code></pre></div>
 
 #### `draw_render_defaults` {#function-draw-render-defaults}
 
@@ -244,7 +269,15 @@ class CONJURE_API project_settings_panel final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <a href="../../../kit/containers/kit-property-grid.html">kit::property_grid</a> &amp;grid,
     std::string_view section,
+    std::string_view title,
     <span class="k">const</span> <a href="../../../../../engine/core/json/value/json-value.html">core::json::value</a> &amp;members);</code></pre></div>
+
+#### `draw_text_limits` {#function-draw-text-limits}
+
+<div class="function-declaration" id="function-draw-text-limits-1"><pre><code><span class="k">void</span> draw_text_limits(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../kit/containers/kit-property-section.html">kit::property_section</a> &amp;section,
+    <span class="k">const</span> <a href="../../../../../engine/core/json/value/json-value.html">core::json::value</a> &amp;stored);</code></pre></div>
 
 #### `draws_render_defaults` {#function-draws-render-defaults}
 
@@ -256,16 +289,62 @@ class CONJURE_API project_settings_panel final : public editor_panel
 
 <div class="function-declaration" id="function-end-edit-1"><pre><code><span class="k">void</span> end_edit();</code></pre></div>
 
+#### `finds` {#function-finds}
+
+<div class="function-declaration" id="function-finds-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> finds(
+    std::string_view section,
+    std::string_view key) <span class="k">const</span>;</code></pre></div>
+
+<p>Whether the search finds a member by its label, its help, or its name in the file; and whether its row is drawn, which it is on every page the search does not narrow.</p>
+
+#### `finds_render_default` {#function-finds-render-default}
+
+<div class="function-declaration" id="function-finds-render-default-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> finds_render_default(
+    <span class="k">const</span> <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../../../engine/core/types.html#symbol-usize">usize</a> group,
+    <span class="k">const</span> <a href="../../../../../engine/core/json/value/json-value.html">core::json::value</a> &amp;stored) <span class="k">const</span>;</code></pre></div>
+
+<p>Whether the search finds a row the rendering group <code>group</code> has now, <code>stored</code> being the file&#x27;s defaults; one of the text limits&#x27; heading, name, and help, which shows both; and the sound groups or one of them.</p>
+
+#### `finds_sound_groups` {#function-finds-sound-groups}
+
+<div class="function-declaration" id="function-finds-sound-groups-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> finds_sound_groups(
+    <span class="k">const</span> <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context) <span class="k">const</span>;</code></pre></div>
+
+#### `finds_text_limits` {#function-finds-text-limits}
+
+<div class="function-declaration" id="function-finds-text-limits-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> finds_text_limits() <span class="k">const</span>;</code></pre></div>
+
+#### `group_key` {#function-group-key}
+
+<div class="function-declaration" id="function-group-key-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string group_key(
+    std::string_view key) <span class="k">const</span>;</code></pre></div>
+
 #### `hold_edit` {#function-hold-edit}
 
 <div class="function-declaration" id="function-hold-edit-1"><pre><code><span class="k">void</span> hold_edit(
     std::string_view pointer,
     <a href="../../../../../engine/core/json/document/json-document.html">core::json::document</a> value);</code></pre></div>
 
+#### `page_matches` {#function-page-matches}
+
+<div class="function-declaration" id="function-page-matches-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> page_matches(
+    <span class="k">const</span> <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    std::string_view page,
+    <span class="k">const</span> <a href="../../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;file) <span class="k">const</span>;</code></pre></div>
+
+<p>Whether a page has something to draw that the search finds; the list leaves out every other page.</p>
+
 #### `refresh_defaults_problems` {#function-refresh-defaults-problems}
 
 <div class="function-declaration" id="function-refresh-defaults-problems-1"><pre><code><span class="k">void</span> refresh_defaults_problems(
     <span class="k">const</span> <a href="../../../../../engine/core/json/value/json-value.html">core::json::value</a> &amp;stored);</code></pre></div>
+
+#### `shows` {#function-shows}
+
+<div class="function-declaration" id="function-shows-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> shows(
+    std::string_view section,
+    std::string_view key) <span class="k">const</span>;</code></pre></div>
 
 #### `track_number_edit` {#function-track-number-edit}
 

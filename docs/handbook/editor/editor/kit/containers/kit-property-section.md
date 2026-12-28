@@ -62,6 +62,7 @@ class CONJURE_API property_section final : public layout_host
 <tr><td>private</td><td><code class="signature">mCursor</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDepth</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDividerX</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Ends<wbr>In<wbr>Heading</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mGrid</code></td><td><code class="signature"><a href="kit-property-grid.html">property_grid</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mHeader</code></td><td><code class="signature"><a href="../layout/kit-rect.html">rect</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mId</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -167,6 +168,19 @@ class CONJURE_API property_section final : public layout_host
 
 <p>The next line of the body for a widget of <code>size</code>: at the body&#x27;s left (past the indent of the groups around it), <code>size.x</code> wide (0 or more than the body: the body&#x27;s width), <code>size.y</code> tall; the body advances past it and <code>GAP_SECTION_ROW</code>. A line across the divider&#x27;s x covers the divider: its line stops at the line&#x27;s top and goes on below it, so it never crosses what is drawn there.</p>
 
+#### `subheading` {#function-subheading}
+
+<div class="function-declaration" id="function-subheading-1"><pre><code><span class="k">void</span> subheading(
+    std::string_view text);</code></pre></div>
+
+<p>A heading inside the body: a 1 px line across it, then <code>text</code> in <code>HEADING</code> strong (&quot;Advanced&quot;). Under it the rows go on as before.</p>
+
+#### `values_width` {#function-values-width}
+
+<div class="function-declaration" id="function-values-width-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-f32">f32</a> values_width() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>How wide a row&#x27;s values are (<code>property_row::values()</code>), in pixels, for a caller that has to know it before the row: what wraps to it sets the row&#x27;s height (<code>property_row_props::height</code>).</p>
+
 ### Private
 
 #### `cover` {#function-cover}
@@ -184,6 +198,12 @@ class CONJURE_API property_section final : public layout_host
 <div class="function-declaration" id="function-end-piece-1"><pre><code><span class="k">void</span> end_piece(
     <a href="../../../../engine/core/types.html#symbol-f32">f32</a> bottom) <span class="k">noexcept</span>;</code></pre></div>
 
+#### `heading_line` {#function-heading-line}
+
+<div class="function-declaration" id="function-heading-line-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../layout/kit-rect.html">rect</a> heading_line(
+    std::string_view text,
+    <a href="../../../../engine/core/types.html#symbol-f32">f32</a> top);</code></pre></div>
+
 #### `indent` {#function-indent}
 
 <div class="function-declaration" id="function-indent-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-f32">f32</a> indent() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -191,6 +211,12 @@ class CONJURE_API property_section final : public layout_host
 #### `note_row` {#function-note-row}
 
 <div class="function-declaration" id="function-note-row-1"><pre><code><span class="k">void</span> note_row() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `open_page` {#function-open-page}
+
+<div class="function-declaration" id="function-open-page-1"><pre><code><span class="k">void</span> open_page(
+    std::string_view key,
+    <span class="k">const</span> <a href="kit-property-section-props.html">property_section_props</a> &amp;props);</code></pre></div>
 
 #### `paint_divider` {#function-paint-divider}
 
@@ -201,6 +227,19 @@ class CONJURE_API property_section final : public layout_host
 <div class="function-declaration" id="function-resolve-width-1"><pre><code><span class="k">void</span> resolve_width(
     <a href="../../../../engine/core/types.html#symbol-u32">u32</a> widthScope,
     std::string_view widthName);</code></pre></div>
+
+#### `row_gap` {#function-row-gap}
+
+<div class="function-declaration" id="function-row-gap-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-f32">f32</a> row_gap() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `row_height` {#function-row-height}
+
+<div class="function-declaration" id="function-row-height-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-f32">f32</a> row_height() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `slots_of` {#function-slots-of}
+
+<div class="function-declaration" id="function-slots-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="kit-property-row-slots.html">property_row_slots</a> slots_of(
+    <span class="k">const</span> <a href="../layout/kit-rect.html">rect</a> &amp;row) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 #### `take_line` {#function-take-line}
 

@@ -54,6 +54,7 @@ class CONJURE_API start_screen final
 <tr><td>public</td><td><code class="signature">MENU_<wbr>REMOVE_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"remove"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">MENU_<wbr>SHOW_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"show_in_folder"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFiles</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../start-screen.html">project_<wbr>flow::<wbr>recent_<wbr>files</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mIcons</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../start-screen.html">recent_<wbr>icons</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mListed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mListedFrom</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../../user-settings/recent-project.html">recent_<wbr>project</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mNewProblem</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
@@ -145,7 +146,7 @@ class CONJURE_API start_screen final
 <div class="function-declaration" id="function-refresh-1"><pre><code><span class="k">void</span> refresh(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>Rebuilds the list from the context&#x27;s recent projects and checks again which folders still hold a project. The next <code><a href="#function-draw-1">draw</a>()</code> also does it by itself when the recent projects changed or one was asked for (opened, or shown in its folder); the disk is read only then, never every frame. A job reads it. The call waits a moment for the answers, and a drive that takes longer fills its entries in at a later <code><a href="#function-draw-1">draw</a>()</code>.</p>
+<p>Rebuilds the list from the context&#x27;s recent projects and checks again which folders still hold a project. The next <code><a href="#function-draw-1">draw</a>()</code> also does it by itself when the recent projects changed or one was asked for (opened, or shown in its folder); the disk is read only then, never every frame. A job reads it. The call waits a moment for the answers, and a drive that takes longer fills its entries in at a later <code><a href="#function-draw-1">draw</a>()</code>. The projects&#x27; own icons are read again too, each when its row is drawn.</p>
 
 #### `remove_recent` {#function-remove-recent}
 

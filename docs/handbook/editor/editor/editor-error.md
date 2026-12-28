@@ -52,6 +52,7 @@ enum class protocol_error_code : u16 {
     UNDO_TOO_LARGE,         // the undo limits have no room for the command's undo record (details {label, reason,
                             // neededBytes, limitBytes, limit, allowable}); it changed nothing. A request with
                             // allowUnrecorded runs without one
+    SAFE_MODE,              // the command runs code of the project, which is open in Safe Mode; nothing was started
     INTERNAL,               // an invariant failed; the message says which
     COUNT
 };

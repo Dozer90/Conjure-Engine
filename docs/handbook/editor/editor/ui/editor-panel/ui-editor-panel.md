@@ -79,7 +79,7 @@ class CONJURE_API editor_panel
 <div class="function-declaration" id="function-draw-1"><pre><code><span class="k">void</span> draw(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>Draws one frame of the panel through a <code><a href="../../kit/containers/kit-panel-shell.html">kit::panel_shell</a></code>: the icon and <code><a href="#function-decorate-1">decorate</a>()</code> publish the tab&#x27;s decoration, the shell begins the window (no close button: the Window menu and the tab&#x27;s context menu close panels), <code><a href="#function-draw-contents-1">draw_contents</a>()</code> runs while the contents are visible and <code><a href="#function-skip-contents-1">skip_contents</a>()</code> while they are not, and the shell ends the window. Does nothing while closed or outside an ImGui frame.</p>
+<p>Draws one frame of the panel through a <code><a href="../../kit/containers/kit-panel-shell.html">kit::panel_shell</a></code>: the icon and <code><a href="#function-decorate-1">decorate</a>()</code> publish the tab&#x27;s decoration, the shell begins the window (no close button: the Window menu and the tab&#x27;s context menu close panels), <code><a href="#function-draw-contents-1">draw_contents</a>()</code> runs while the contents are visible and <code><a href="#function-skip-contents-1">skip_contents</a>()</code> while they are not, and the shell ends the window. In a window of its own (<code>kit::panel_shell::set_window</code>) the close button and Escape close the panel, which keeps what it holds. Does nothing while closed or outside an ImGui frame.</p>
 
 #### `draw_contents` {#function-draw-contents}
 

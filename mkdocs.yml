@@ -1264,6 +1264,7 @@ nav:
                   - handbook/engine/platform/monitor.md
                   - "monitor_info": handbook/engine/platform/monitor/monitor-info.md
                   - "video_mode": handbook/engine/platform/monitor/video-mode.md
+              - "motion.h": handbook/engine/platform/motion.md
               - "mouse_button.h": handbook/engine/platform/mouse-button.md
               - "native_handle.h":
                   - handbook/engine/platform/native-handle.md
@@ -2074,6 +2075,9 @@ nav:
                   - "pick_components": handbook/editor/editor/picker/pick-components.md
                   - "pick_context": handbook/editor/editor/picker/pick-context.md
                   - "pick_result": handbook/editor/editor/picker/pick-result.md
+              - "preferences_panel.h":
+                  - handbook/editor/editor/ui/panels/preferences-panel.md
+                  - "ui::preferences_panel": handbook/editor/editor/ui/panels/preferences-panel/ui-preferences-panel.md
               - "profiler_panel.h":
                   - handbook/editor/editor/ui/panels/profiler-panel.md
                   - "ui::profiler_panel": handbook/editor/editor/ui/panels/profiler-panel/ui-profiler-panel.md
@@ -2228,10 +2232,12 @@ nav:
                   - "kit::badge_props": handbook/editor/editor/kit/controls/kit-badge-props.md
                   - "kit::button_props": handbook/editor/editor/kit/controls/kit-button-props.md
                   - "kit::checkbox_props": handbook/editor/editor/kit/controls/kit-checkbox-props.md
+                  - "kit::choice_card_props": handbook/editor/editor/kit/controls/kit-choice-card-props.md
                   - "kit::dot_props": handbook/editor/editor/kit/controls/kit-dot-props.md
                   - "kit::dropdown_props": handbook/editor/editor/kit/controls/kit-dropdown-props.md
                   - "kit::icon_button_props": handbook/editor/editor/kit/controls/kit-icon-button-props.md
                   - "kit::label_props": handbook/editor/editor/kit/controls/kit-label-props.md
+                  - "kit::nav_row_props": handbook/editor/editor/kit/controls/kit-nav-row-props.md
                   - "kit::pin_toggle_props": handbook/editor/editor/kit/controls/kit-pin-toggle-props.md
                   - "kit::progress_parts": handbook/editor/editor/kit/controls/kit-progress-parts.md
                   - "kit::progress_props": handbook/editor/editor/kit/controls/kit-progress-props.md

@@ -303,7 +303,7 @@ class CONJURE_API kit_context final
 
 <div class="function-declaration" id="function-type-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../kit-context.html">typography</a> &amp;type() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The typography of the ten type roles.</p>
+<p>The typography of the twelve type roles.</p>
 
 <div class="function-declaration" id="function-type-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../kit-context.html">typography</a> &amp;type() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 

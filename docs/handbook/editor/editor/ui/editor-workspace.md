@@ -54,7 +54,6 @@ enum class dialog_kind : u8 {
     STOP_EXPORT,
     IMPORT_SETTINGS,
     ABOUT,
-    UNDO_HISTORY,
     MESSAGE
 };
 ```
@@ -148,7 +147,7 @@ class tracked_command;
 |---|---|---|---|
 | <a id="variable-ui::DEFAULT_BOTTOM_HEIGHT"></a><code>ui::DEFAULT_BOTTOM_HEIGHT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">236.0</span>f</code> |  |
 | <a id="variable-ui::DEFAULT_BOTTOM_LEFT_SHARE"></a><code>ui::DEFAULT_BOTTOM_LEFT_SHARE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">1.45</span>f / <span class="mi">2.45</span>f</code> |  |
-| <a id="variable-ui::DEFAULT_LEFT_WIDTH"></a><code>ui::DEFAULT_LEFT_WIDTH</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">262.0</span>f</code> | The default layout&#x27;s sizes at 100 % UI scale: the left column (Hierarchy), the right column (Inspector, Project settings), the bottom row and the share of its width the left half takes (Assets, Persist, Profiler, History; Console and AI session take the rest), the mockup&#x27;s &quot;1.45fr 1fr&quot; either side of the 1 px splitter (946 of the 1599 px a 1600 px row leaves). They scale with the UI (the font size over 13 px). |
+| <a id="variable-ui::DEFAULT_LEFT_WIDTH"></a><code>ui::DEFAULT_LEFT_WIDTH</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">262.0</span>f</code> | The default layout&#x27;s sizes at 100 % UI scale: the left column (Hierarchy), the right column (Inspector, Properties), the bottom row and the share of its width the left half takes (Assets, Persist, Profiler, History; Console and AI session take the rest), the mockup&#x27;s &quot;1.45fr 1fr&quot; either side of the 1 px splitter (946 of the 1599 px a 1600 px row leaves). They scale with the UI (the font size over 13 px). |
 | <a id="variable-ui::DEFAULT_RIGHT_WIDTH"></a><code>ui::DEFAULT_RIGHT_WIDTH</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">340.0</span>f</code> |  |
 | <a id="variable-ui::LAYOUT_FILE"></a><code>ui::LAYOUT_FILE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"project://.conjure/editor_<wbr>layout.ini"</span></code> | The project&#x27;s layout file, through the project:// mount. |
 

@@ -27,6 +27,17 @@ kind: header
 
 ## Enumerations
 
+### `project_open_mode` {#symbol-project-open-mode}
+
+```cpp
+enum class project_open_mode : u8 {
+    TRUSTED = 0,            // with its scripts and native modules, which needs an answer
+    SAFE_MODE               // without running anything of it, which needs none (engine_config::runsProjectCode)
+};
+```
+
+How a project is opened. Nothing of it is remembered: the next opening is asked about again.
+
 ### `trust_state` {#symbol-trust-state}
 
 ```cpp

@@ -141,9 +141,6 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">m<wbr>Tab<wbr>Menu<wbr>Panel</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mToolbar</code></td><td><code class="signature"><a href="../panels/toolbar-panel/ui-toolbar-panel.html">toolbar_panel</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Trust<wbr>Prompt<wbr>Error</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">m<wbr>Undo<wbr>Refused<wbr>Field</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">m<wbr>Undo<wbr>Size<wbr>Field</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-i64">i64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">m<wbr>Undo<wbr>Steps<wbr>Field</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-i64">i64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Unrecorded<wbr>Duplicate</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Unrecorded<wbr>Label</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Unrecorded<wbr>Message<wbr>Waiting</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
@@ -163,6 +160,13 @@ class CONJURE_API editor_workspace
     <span class="k">bool</span> trust);</code></pre></div>
 
 <p>Answers the question the context&#x27;s <code>trust_prompt()</code> asks; <code>false</code>, and nothing happens, when it asks none. With <code>trust</code> (the &quot;Trust and open&quot; button) the project is trusted through <code>project.trust</code> and then opened through <code>project.open</code>, the same two requests a protocol client sends: <code>true</code> when both were accepted. A <code>project.trust</code> that fails leaves the question open and its error in <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code>; a <code>project.open</code> that fails afterwards (playing, say) is logged like any menu command, and the project stays trusted. While editing, the open goes through the same questions as File &gt; Open project. With <code>trust</code> while another question or Save scene as holds an action (a Quit, say), nothing is recorded, the question stays up and <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code> asks for that answer first: <code>false</code>. Without <code>trust</code> (&quot;Cancel&quot;) the question is closed, nothing is recorded and the editor stays as it is: <code>true</code>.</p>
+
+#### `answer_trust_prompt_in_safe_mode` {#function-answer-trust-prompt-in-safe-mode}
+
+<div class="function-declaration" id="function-answer-trust-prompt-in-safe-mode-1"><pre><code><span class="k">bool</span> answer_trust_prompt_in_safe_mode(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>Answers the same question with &quot;Open in Safe Mode&quot;: the project opens without running its scripts or loading its modules (<code>editor_context::safe_mode</code>), and no trust is recorded. The open goes through the same questions as File &gt; Open project, and waits for a held action as Trust and Open does: <code>false</code>, with <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code> saying what to answer first. False too when nothing is asked, or when the open is refused, which a message shows.</p>
 
 #### `assets_importing` {#function-assets-importing}
 
@@ -504,6 +508,13 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-toolbar-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../panels/toolbar-panel/ui-toolbar-panel.html">toolbar_panel</a> &amp;toolbar() <span class="k">noexcept</span>;</code></pre></div>
 
+#### `trust_and_reload` {#function-trust-and-reload}
+
+<div class="function-declaration" id="function-trust-and-reload-1"><pre><code><span class="k">void</span> trust_and_reload(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>The Safe Mode bar&#x27;s &quot;Trust and Reload&quot;: trusts the open project and opens it again with its scripts and modules, after the same questions as File &gt; Open project. Cancelling one of them leaves the project untrusted and in Safe Mode. Nothing outside Safe Mode, or while another question is up.</p>
+
 #### `trust_prompt_error` {#function-trust-prompt-error}
 
 <div class="function-declaration" id="function-trust-prompt-error-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;trust_prompt_error() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -534,6 +545,11 @@ class CONJURE_API editor_workspace
 #### `apply_saved_open_states` {#function-apply-saved-open-states}
 
 <div class="function-declaration" id="function-apply-saved-open-states-1"><pre><code><span class="k">void</span> apply_saved_open_states();</code></pre></div>
+
+#### `ask_for_project` {#function-ask-for-project}
+
+<div class="function-declaration" id="function-ask-for-project-1"><pre><code><span class="k">void</span> ask_for_project(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 #### `asks_person` {#function-asks-person}
 
@@ -705,14 +721,6 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-draw-trust-prompt-1"><pre><code><span class="k">void</span> draw_trust_prompt(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
-
-#### `draw_undo_history` {#function-draw-undo-history}
-
-<div class="function-declaration" id="function-draw-undo-history-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> draw_undo_history(
-    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
-    <a href="../../kit/popups/kit-modal-dialog.html">kit::modal_dialog</a> &amp;dialog);</code></pre></div>
-
-<p>The body of Edit &gt; Preferences &gt; Undo history. True when the dialog closes.</p>
 
 #### `draw_unrecorded_prompt` {#function-draw-unrecorded-prompt}
 
@@ -929,6 +937,12 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-track-open-states-1"><pre><code><span class="k">void</span> track_open_states();</code></pre></div>
 
+#### `trust_answer_waits` {#function-trust-answer-waits}
+
+<div class="function-declaration" id="function-trust-answer-waits-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> trust_answer_waits();</code></pre></div>
+
+<p>True, with <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code> saying what to answer first, while a question or Save scene as holds an action that opening a project would drop.</p>
+
 #### `undo_from_workspace` {#function-undo-from-workspace}
 
 <div class="function-declaration" id="function-undo-from-workspace-1"><pre><code><span class="k">void</span> undo_from_workspace(
@@ -943,6 +957,8 @@ class CONJURE_API editor_workspace
 <!-- doc-content:notes:end -->
 
 <!-- doc-legacy-anchors:start -->
+<a id="function-draw-undo-history"></a>
+<a id="function-draw-undo-history-1"></a>
 <a id="function-guard-scene"></a>
 <a id="function-guard-scene-1"></a>
 <a id="function-load-layout-once"></a>
