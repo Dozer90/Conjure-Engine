@@ -12731,11 +12731,13 @@ TEST_SUITE("editor/ui/editor_workspace") {
             asked.label = std::format("{} 'assets://models/castle.glb'", deletes ? "Delete" : "Import");
             asked.reason = "It needs 5.2 GiB of undo history and the limit is 4.0 GiB.";
             asked.neededSizeMib = 5366;
+            asked.neededBytes = asked.neededSizeMib << 20;
+            asked.limitBytes = u64{4} << 30;
             asked.deletes = deletes;
             REQUIRE(editor.context().raise_unrecorded_prompt(std::move(asked)));
             show_unrecorded_question(editor, workspace, scope);
             if (!deletes) {
-                click_dialog_item(editor, workspace, scope, dialog_item(dialogKey, "unasked"));
+                click_dialog_item(editor, workspace, scope, prompt_item(dialogKey, "check"));
             }
             REQUIRE(popup_open(editor, workspace, scope, dialogKey));
             scope.set_mouse(away, false);
@@ -12836,7 +12838,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
             for (int frame = 0; frame < 8; ++frame) {
                 draw_frame(editor, workspace, scope);
             }
-            CHECK((find_text(kit::widget_kind::DIALOG, "The Scripts Weren't Moved") != nullptr) == isRefused);
+            CHECK(find_text(kit::widget_kind::DIALOG, "Move Scripts") != nullptr);
+            CHECK(label_contains("These two are in each other's way.") == isRefused);
             const kit_test::frame_capture capture = kit_test::capture_frame(
               kit.tokens().colour(kit::colour_token::PANEL)
             );
