@@ -82,6 +82,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <initializer_list>
 #include <memory>
 #include <span>
@@ -178,6 +179,35 @@ namespace {
             app().context().assets->add_source(std::move(owned));
         }
     };
+
+    constexpr std::string_view NATIVE_CALL_PROBE = "Conjure.TestScripts.NativeCallProbe";
+
+    // What run_inside_update() waits to call, and the table's entry that calls it meanwhile stands in for.
+    std::function<void()> sInsideUpdate = {};
+    decltype(conjure_native_api::entity_is_alive) sEntityIsAlive = nullptr;
+
+    int32_t entity_is_alive_inside_update(uint64_t entity) {
+        const std::function<void()> calls = std::exchange(sInsideUpdate, {});
+        if (calls) {
+            calls();
+        }
+        return sEntityIsAlive(entity);
+    }
+
+    /// <summary>
+    /// Makes 'calls' once inside a script's OnUpdate, as the script would: a query opens in a script phase alone, and
+    /// anywhere else is refused with NOT_IN_PHASE. NativeCallProbe's first Entity.IsAlive leads there, so a failure in
+    /// 'calls' may not throw (CHECK, never REQUIRE): it would leave through the script's managed frames.
+    /// </summary>
+    void run_inside_update(managed_fixture &fixture, std::function<void()> calls) {
+        conjure_native_api &api = fixture.runtime().native_api();
+        sEntityIsAlive = std::exchange(api.entity_is_alive, &entity_is_alive_inside_update);
+        sInsideUpdate = std::move(calls);
+        (void) fixture.attach(fixture.create("caller"), NATIVE_CALL_PROBE);
+        api.entity_is_alive = sEntityIsAlive;
+        const bool waiting = std::exchange(sInsideUpdate, {}) != nullptr;
+        REQUIRE_FALSE(waiting);
+    }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     void supply_mesh_replacements(assets::asset_manager &manager) {
@@ -791,43 +821,64 @@ TEST_SUITE("bindings/bindings_managed") {
         value.clip = assets::asset_ref<audio::audio_clip>(fixture.clip);
         value.playOnStart = false;
         bool written = true;
+        const auto check_not_loaded_yet = [&] {
+            CHECK(manager.state_of(fixture.clip) != assets::asset_state::LOADED);
+        };
         SUBCASE("direct add") {
             REQUIRE(api.component_add(owner.to_u64(), type, &value) == 1);
+            check_not_loaded_yet();
         }
         SUBCASE("direct set") {
             CONJURE_REQUIRE_OK(world.add<audio::audio_source>(owner));
             REQUIRE(api.component_set(owner.to_u64(), type, &value) == 1);
+            check_not_loaded_yet();
         }
         SUBCASE("read-only query") {
             CONJURE_REQUIRE_OK(world.add<audio::audio_source>(owner, value));
-            conjure_query_scope scope = {};
-            REQUIRE(api.query_begin_access(&type, 1, 0, nullptr, 0, 0, &scope) == 0);
-            api.query_end(scope.scope_id);
+            run_inside_update(fixture, [&] {
+                conjure_query_scope scope = {};
+                CHECK(api.query_begin_access(&type, 1, 0, nullptr, 0, 0, &scope) == 0);
+                CHECK(scope.chunk_count == 1);
+                api.query_end(scope.scope_id);
+                check_not_loaded_yet();
+            });
             written = false;
         }
         SUBCASE("write through query") {
             CONJURE_REQUIRE_OK(world.add<audio::audio_source>(owner));
-            conjure_query_scope scope = {};
-            REQUIRE(api.query_begin(&type, 1, nullptr, 0, &scope) == 0);
-            REQUIRE(scope.chunk_count == 1);
-            auto *rows = static_cast<audio::audio_source *>(scope.chunks[0].columns[0]);
-            rows[0].playOnStart = false;
-            rows[0].clip = value.clip;
-            api.query_end(scope.scope_id);
+            run_inside_update(fixture, [&] {
+                conjure_query_scope scope = {};
+                CHECK(api.query_begin(&type, 1, nullptr, 0, &scope) == 0);
+                CHECK(scope.chunk_count == 1);
+                if (scope.chunk_count == 1) {
+                    auto *rows = static_cast<audio::audio_source *>(scope.chunks[0].columns[0]);
+                    rows[0].playOnStart = false;
+                    rows[0].clip = value.clip;
+                }
+                api.query_end(scope.scope_id);
+                check_not_loaded_yet();
+            });
         }
         SUBCASE("deferred add") {
-            conjure_query_scope scope = {};
-            REQUIRE(api.query_begin(&type, 1, nullptr, 0, &scope) == 0);
-            REQUIRE(api.component_add(owner.to_u64(), type, &value) == 1);
-            api.query_end(scope.scope_id);
+            run_inside_update(fixture, [&] {
+                conjure_query_scope scope = {};
+                CHECK(api.query_begin(&type, 1, nullptr, 0, &scope) == 0);
+                CHECK(api.component_add(owner.to_u64(), type, &value) == 1);
+                api.query_end(scope.scope_id);
+                check_not_loaded_yet();
+            });
         }
         SUBCASE("a reserved entity obtains a clip before the query ends") {
-            conjure_query_scope scope = {};
-            REQUIRE(api.query_begin(&type, 1, nullptr, 0, &scope) == 0);
-            const u64 reserved = api.entity_create(nullptr, 0);
+            u64 reserved = 0;
+            run_inside_update(fixture, [&] {
+                conjure_query_scope scope = {};
+                CHECK(api.query_begin(&type, 1, nullptr, 0, &scope) == 0);
+                reserved = api.entity_create(nullptr, 0);
+                CHECK(api.component_add(reserved, type, &value) == 1);
+                api.query_end(scope.scope_id);
+                check_not_loaded_yet();
+            });
             REQUIRE(reserved != 0);
-            REQUIRE(api.component_add(reserved, type, &value) == 1);
-            api.query_end(scope.scope_id);
             owner = ecs::entity::from_u64(reserved);
         }
         SUBCASE("spawn broadcast") {
@@ -836,19 +887,21 @@ TEST_SUITE("bindings/bindings_managed") {
             u64 packed = 0;
             REQUIRE(api.entity_spawn(&desc, &packed) == 1);
             owner = ecs::entity::from_u64(packed);
+            check_not_loaded_yet();
         }
         SUBCASE("refused write") {
             CHECK(api.component_set(owner.to_u64(), type, &value) == 0);
+            check_not_loaded_yet();
             written = false;
         }
         SUBCASE("final value wins") {
             REQUIRE(api.component_add(owner.to_u64(), type, &value) == 1);
             value.clip = {};
             REQUIRE(api.component_set(owner.to_u64(), type, &value) == 1);
+            check_not_loaded_yet();
             written = false;
         }
 
-        CHECK(manager.state_of(fixture.clip) != assets::asset_state::LOADED);
         fixture.step(2);
         manager.flush();
         manager.collect();
