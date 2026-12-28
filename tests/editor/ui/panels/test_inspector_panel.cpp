@@ -821,6 +821,37 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(panel.reveal().highlighted() == 0);
     }
 
+    TEST_CASE("inspector_panel - scene gravity changes once, when a drag ends, not with every movement") {
+        editor_test::headless_editor editor = {};
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        editor.context().selection().select_scene();
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        constexpr std::string_view key = "conjure.physics.gravity";
+        const auto count = editor.context().undo().size();
+        const math::vec2 from = centre_of(number_in("scene.physics", "/gravity", 1));
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMousePosEvent(from.x, from.y);
+        draw(editor, panel, scope);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        draw(editor, panel, scope);
+        for (const f32 moved : {20.0f, 40.0f, 60.0f}) {
+            io.AddMousePosEvent(from.x + moved, from.y);
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            CHECK_FALSE(editor.scene().settings().root().contains(key));
+            CHECK(editor.context().undo().size() == count);
+        }
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(editor.scene().settings().root().contains(key));
+        CHECK(editor.context().undo().size() == count + 1);
+    }
+
     TEST_CASE("inspector_panel - scene gravity commits one drag and resets to the project on request") {
         editor_test::headless_editor editor = {};
         property_drawer_registry drawers = {};
@@ -895,6 +926,27 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(value_of(editor, other, "environment.rotationRadians").root().as_f32() == 0.0f);
         type_into(editor, panel, scope, number_in("scene.sky", "/brightness", 0).id, "-1");
         CHECK(value_of(editor, active, "environment.intensity").root().as_f32() >= 0.0f);
+    }
+
+    TEST_CASE("inspector_panel - a switched-off Environment is not the scene's sky") {
+        editor_test::headless_editor editor = {};
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        const auto off = editor.create_entity("Off");
+        (void) editor.ok("component.add", core::json::object({{"entity", off}, {"type", "environment"}}));
+        (void) editor.ok("component.set_enabled", core::json::object({
+          {"entity", off}, {"type", "environment"}, {"enabled", false},
+        }));
+        const auto before = value_of(editor, off, "environment.intensity").root().as_f32();
+        editor.context().selection().select_scene();
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        drag_number(editor, panel, scope, number_in("scene.sky", "/brightness", 0));
+        CHECK(value_of(editor, off, "environment.intensity").root().as_f32() == before);
+        // The scene had no sky that shows, so the edit made one beside the one that is off.
+        CHECK(editor.scene().roots().size() == 2);
     }
 
     TEST_CASE("inspector_panel - a sky picture can be picked and cleared or abandoned without a stale edit") {

@@ -2307,7 +2307,8 @@ namespace conjure::editor::support {
             "the file its exact earlier bytes back while nothing else changed it. After an edit made outside the "
             "editor, undo and redo change only this command's settings and keep the rest; a setting that was changed "
             "outside as well stays as it is, with a warning in the Console. A startup_scene changed to a path that is "
-            "no known asset, or to an asset that is no scene, is saved and emits warning {code: \"STARTUP_SCENE_UNKNOWN\"}.",
+            "no known asset, or to an asset that is no scene, is saved and emits warning "
+            "{code: \"STARTUP_SCENE_UNKNOWN\"}.",
             R"({"type":"object","properties":{"settings":{"type":"object","additionalProperties":true},)"
             R"("replace":{"type":"boolean"},"text":{"type":"string"}},"required":["settings"]})",
             ANY_OBJECT_SCHEMA.data(),
