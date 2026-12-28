@@ -363,7 +363,7 @@ TEST_SUITE("editor/ui/import_guard") {
             view.frame();
             view.frame();
             REQUIRE(view.shows("Do You Trust This Project?"));
-            view.press("confirm");
+            view.press("alternative");
             CHECK_FALSE(context.trust_prompt().has_value());
         }
         view.answer("cancel");
