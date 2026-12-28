@@ -4,6 +4,7 @@
 #include "conjure/core/error.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace conjure::ui {
 
@@ -37,6 +38,15 @@ namespace conjure::ui {
         }
 
         constexpr u32 CONTEXT_SLOT_MASK = (1u << INSTANCE_SLOT_BITS) - 1u;
+
+        bool context_positive(f32 value) noexcept {
+            return std::isfinite(value) && value > 0.0f;
+        }
+
+        // An inset that keeps something clear: 0 for a negative one or a NaN.
+        f32 context_inset(f32 value) noexcept {
+            return value > 0.0f ? value : 0.0f;
+        }
     }
 
     /*===========================================================================*/
@@ -48,7 +58,7 @@ namespace conjure::ui {
         mOwnerThread(std::this_thread::get_id()),
         mId(id) {
         CONJURE_ASSERT(id != context_id::NONE, "ui_context: context id 0 names no context");
-        set_surface(desc.surface);
+        apply_desc(desc);
     }
 
     ui_context::~ui_context() = default;
@@ -56,6 +66,16 @@ namespace conjure::ui {
     /*===========================================================================*/
     /*===========================================================================*/
     // Public methods
+
+    void ui_context::reset(const context_desc &desc) {
+        CONJURE_ASSERT(is_owner_thread(), "ui_context::reset is owner-thread only");
+        if (mPublishing) {
+            (void)context_publishing(mId, "reset");
+            return;
+        }
+        destroy_all_instances();
+        apply_desc(desc);
+    }
 
     bool ui_context::is_owner_thread() const noexcept {
         return std::this_thread::get_id() == mOwnerThread;
@@ -246,12 +266,59 @@ namespace conjure::ui {
         }
     }
 
+    void ui_context::set_safe_area(const insets &safeArea) noexcept {
+        mDesc.safeArea = {
+          .left = context_inset(safeArea.left),
+          .top = context_inset(safeArea.top),
+          .right = context_inset(safeArea.right),
+          .bottom = context_inset(safeArea.bottom),
+        };
+    }
+
+    void ui_context::set_scaling(scale_policy policy, math::vec2 referenceSize) noexcept {
+        if (context_positive(referenceSize.x) && context_positive(referenceSize.y)) {
+            mDesc.scalePolicy = policy;
+            mDesc.referenceSize = referenceSize;
+        }
+    }
+
+    void ui_context::set_content_scale(f32 contentScale) noexcept {
+        if (context_positive(contentScale)) {
+            mDesc.contentScale = contentScale;
+        }
+    }
+
     f32 ui_context::scale() const noexcept {
+        return scale_in(mLayoutSurface);
+    }
+
+    f32 ui_context::scale_in(const math::rect &frame) const noexcept {
         if (!mHasLayoutSurface || !(mDesc.referenceSize.x > 0.0f) || !(mDesc.referenceSize.y > 0.0f)) {
             return 0.0f;
         }
-        const f32 horizontal = mLayoutSurface.width() / mDesc.referenceSize.x;
-        const f32 vertical = mLayoutSurface.height() / mDesc.referenceSize.y;
-        return std::min(horizontal, vertical);
+        const f32 horizontal = frame.width() / mDesc.referenceSize.x;
+        const f32 vertical = frame.height() / mDesc.referenceSize.y;
+        switch (mDesc.scalePolicy) {
+            case scale_policy::MATCH_MIN:
+                return std::min(horizontal, vertical);
+            case scale_policy::MATCH_HEIGHT:
+                return vertical;
+            case scale_policy::PHYSICAL:
+                return mDesc.contentScale;
+        }
+        return 0.0f;
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Private methods
+
+    void ui_context::apply_desc(const context_desc &desc) noexcept {
+        mDesc = desc;
+        mDesc.contentScale = context_positive(desc.contentScale) ? desc.contentScale : 1.0f;
+        set_safe_area(desc.safeArea);
+        mLayoutSurface = {};
+        mHasLayoutSurface = false;
+        set_surface(desc.surface);
     }
 }

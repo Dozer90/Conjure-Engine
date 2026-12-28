@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <vector>
 
 namespace conjure::ui::detail {
@@ -13,6 +14,29 @@ namespace conjure::ui::detail {
 
         u32 paint_pixels(f32 value) noexcept {
             return static_cast<u32>(std::max(std::round(value), 0.0f));
+        }
+
+        // The steepest edge SDF text is given: a steeper one looks the same, and ui_pass refuses 2^20 (13.3).
+        constexpr f32 PAINT_MAX_EDGE_GAIN = 65536.0f;
+
+        // A clip is a scissor, which is whole pixels. Of an upright element it is those whose centres the element
+        // covers, the ones its own fill draws; of a turned one every pixel the bounds touch. None for one without an
+        // area.
+        math::rect paint_clip(const math::rect &rect, bool upright) noexcept {
+            if (rect.is_empty()) {
+                return rect;
+            }
+            if (upright) {
+                const auto first_centre = [](f32 edge) { return std::ceil(edge - 0.5f); };
+                return {
+                  .min = {first_centre(rect.min.x), first_centre(rect.min.y)},
+                  .max = {first_centre(rect.max.x), first_centre(rect.max.y)},
+                };
+            }
+            return {
+              .min = {std::floor(rect.min.x), std::floor(rect.min.y)},
+              .max = {std::ceil(rect.max.x), std::ceil(rect.max.y)},
+            };
         }
     }
 
@@ -37,16 +61,25 @@ namespace conjure::ui::detail {
             return;
         }
         draw_data &out = *mOut;
-        const u16 effectIndex = effect == nullptr ? u16{0} : effect_index(*effect);
+        u16 effectIndex = 0;
+        if (effect != nullptr) {
+            // The gain counts target pixels, and the transform makes more or fewer of them (13.3).
+            text_effect drawn = *effect;
+            drawn.edgeGain = std::min(drawn.edgeGain * mTransform.magnification(), PAINT_MAX_EDGE_GAIN);
+            effectIndex = effect_index(drawn);
+        }
+        glyphs.nearest = glyphs.nearest && mTransform.keeps_pixels();       // else its pixels come out uneven
         const u32 params = draw_vertex_params(effectIndex);
         const u32 base = static_cast<u32>(out.vertices.size());
-        const math::vec2 topRight = {rect.max.x, rect.min.y};
-        const math::vec2 bottomLeft = {rect.min.x, rect.max.y};
+        const math::vec2 topLeft = mTransform.apply(rect.min);
+        const math::vec2 topRight = mTransform.apply({rect.max.x, rect.min.y});
+        const math::vec2 bottomRight = mTransform.apply(rect.max);
+        const math::vec2 bottomLeft = mTransform.apply({rect.min.x, rect.max.y});
         const math::vec2 uvTopRight = {uv.max.x, uv.min.y};
         const math::vec2 uvBottomLeft = {uv.min.x, uv.max.y};
-        out.vertices.push_back({.position = rect.min, .uv = uv.min, .colour = colour, .params = params});
+        out.vertices.push_back({.position = topLeft, .uv = uv.min, .colour = colour, .params = params});
         out.vertices.push_back({.position = topRight, .uv = uvTopRight, .colour = colour, .params = params});
-        out.vertices.push_back({.position = rect.max, .uv = uv.max, .colour = colour, .params = params});
+        out.vertices.push_back({.position = bottomRight, .uv = uv.max, .colour = colour, .params = params});
         out.vertices.push_back({.position = bottomLeft, .uv = uvBottomLeft, .colour = colour, .params = params});
 
         const u32 firstIndex = static_cast<u32>(out.indices.size());
@@ -92,19 +125,153 @@ namespace conjure::ui::detail {
         };
     }
 
+    u32 fade_colour(u32 colour, f32 opacity) noexcept {
+        const f32 alpha = static_cast<f32>(colour >> 24) * std::clamp(opacity, 0.0f, 1.0f);
+        return (colour & 0x00FFFFFFu) | (static_cast<u32>(std::lround(alpha)) << 24);
+    }
+
     /*===========================================================================*/
     /*===========================================================================*/
     // painter
+
+    slider_track::slider_track(const math::rect &rect) noexcept {
+        radius = std::min(rect.height() * 0.5f, rect.width() * 0.1f);
+        start = rect.min.x + radius;
+        travel = rect.width() - radius * 2.0f;
+    }
+
+    f32 slider_track::centre(const slider_spec &spec, f32 value) const noexcept {
+        const f64 minimum = static_cast<f64>(spec.minimum);
+        const f64 span = static_cast<f64>(spec.maximum) - minimum;
+        return start + travel * static_cast<f32>((static_cast<f64>(value) - minimum) / span);
+    }
+
+    namespace {
+        void paint_slider(
+          const slider_spec &spec,
+          f32 value,
+          const math::rect &rect,
+          const math::vec4 &fill,
+          f32 opacity,
+          draw_writer &writer
+        ) {
+            const slider_track track(rect);
+            const f32 x = track.centre(spec, value);
+            const f32 y = rect.min.y + rect.height() * 0.5f;
+            const f32 radius = track.radius;
+            const f32 half = radius * 0.25f;
+            const u32 thumb = fade_colour(0xffffffffu, opacity);
+            writer.solid({{x, y - half}, {track.start + track.travel, y + half}}, fade_colour(0xff50483fu, opacity));
+            writer.solid({{track.start, y - half}, {x, y + half}}, fade_colour(pack_display_colour(fill), opacity));
+            writer.solid({{x - radius, y - radius}, {x + radius, y + radius}}, thumb);
+        }
+    }
+
+    void painter::node_state::resolve(
+      const program_node &node, const element &box, element_handle handle, const control_targets &controls
+    ) {
+        fill = box.colour;
+        opacity = box.opacity;
+        ring = 0;
+        const bool button = node.type == node_type::BUTTON;
+        if (!button && node.looks.empty()) {
+            return;
+        }
+        const auto contains = [handle](const auto &items) {
+            for (const auto &item : items) {
+                if (item == handle) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        const bool focused = button && enabled && contains(controls.focused);
+        const bool hovered = button && controls.hovered == handle;
+        const bool pressed = button && (controls.pressed == handle || contains(controls.held));
+        const std::array<bool, static_cast<usize>(control_state::COUNT)> active = {
+          true, hovered, focused, box.selected, pressed, !enabled
+        };
+        // Choose each authored property independently, irrespective of the order in the file.
+        const auto property = [&](auto field) {
+            const program_look *best = nullptr;
+            for (const auto &look : node.looks) {
+                if (active[static_cast<usize>(look.state)] && (look.*field) && (!best || look.state > best->state)) {
+                    best = &look;
+                }
+            }
+            return best;
+        };
+        const auto linear = [](const std::array<f32, 4> &value) {
+            return math::vec4(value[0], value[1], value[2], value[3]);
+        };
+        if (!box.boundOpacity) {
+            if (const auto *look = property(&program_look::opacity)) {
+                opacity = *look->opacity;
+            } else if (button && !enabled) {
+                opacity *= 0.5f;
+            }
+        }
+        if (!box.boundFill) {
+            if (const auto *look = property(&program_look::fill)) {
+                fill = linear(*look->fill);
+            } else if (button && enabled) {
+                if (pressed) {
+                    fill *= math::vec4(0.67f, 0.67f, 0.67f, 1.0f);
+                } else if (box.selected) {
+                    fill = fill + (math::vec4(0.15f, 0.5f, 1.0f, fill.w) - fill) * 0.35f;
+                } else if (hovered) {
+                    fill = fill + (math::vec4(1.0f, 1.0f, 1.0f, fill.w) - fill) * 0.18f;
+                }
+            }
+        }
+        if (focused) {
+            if (const auto *look = property(&program_look::outline)) {
+                ring = pack_display_colour(linear(*look->outline));
+            } else {
+                ring = fill.x * 0.213f + fill.y * 0.715f + fill.z * 0.072f > 0.18f ? 0xff000000u : 0xffffffffu;
+            }
+        }
+    }
+
+    void painter::collect_hits(std::span<element_tree *const> trees, const paint_frame &frame, hit_list &hits) {
+        hits.clear();
+        if (frame.surface.is_empty()) {
+            return;
+        }
+        for (const auto *tree : trees) {
+            inherit(*tree, frame);
+            const auto elements = tree->elements();
+            for (usize index = 0; index < elements.size(); ++index) {
+                const auto &state = mNodes[index];
+                if (!state.shown) {
+                    continue;
+                }
+                const auto rect = state.drawn(elements[index].rect);
+                const auto showing = state.toSurface.bounds(rect).intersection(state.clip);
+                if (!showing.is_empty()) {
+                    const element_handle handle = tree->handle_of(static_cast<u16>(index));
+                    hit_entry hit = {.rect = showing, .element = handle, .target = state.target};
+                    if (tree->program()->nodes[index].slider || !state.toSurface.keeps_rectangles()) {
+                        hit.shape = hit_shape{.rect = rect, .fromSurface = state.fromSurface};
+                    }
+                    hits.add(hit);
+                }
+            }
+        }
+    }
 
     void painter::paint(
       std::span<element_tree *const> trees,
       const paint_frame &frame,
       const paint_services &services,
       draw_data &out,
-      hit_list &hits
+      hit_list &hits,
+      bool reuseHits
     ) {
         out.clear();
-        hits.clear();
+        if (!reuseHits) {
+            collect_hits(trees, frame, hits);
+        }
         mGlyphs.clear();
         mRuns.clear();
         out.viewport = {
@@ -123,14 +290,28 @@ namespace conjure::ui::detail {
 
         // Every label's glyphs are looked up before the pool rasterises, so the frame draws complete (12.1.8).
         for (const element_tree *tree : trees) {
-            inherit(*tree);
+            inherit(*tree, frame);
             const std::span<const element> elements = tree->elements();
             for (usize index = 0; index < elements.size(); ++index) {
-                if (mNodes[index].shown && elements[index].type == node_type::LABEL) {
-                    const math::rect rect = snap_rect(elements[index].rect);
+                const node_state &state = mNodes[index];
+                if (state.shown && elements[index].type == node_type::LABEL) {
+                    if (!state.shows_text()) {
+                        mRuns.push_back({});
+                        continue;
+                    }
+                    // Its own clip cuts its text. The clip goes back to where the text is laid out.
+                    const math::vec2 shift = state.text_shift(elements[index].inner);
+                    const math::rect clip = state.fromSurface.bounds(state.childClip).translated(-shift);
+                    const paint_frame clipped = {
+                      .surface = clip,
+                      .scale = tree->laid_out_scale(),
+                      .target = frame.target,
+                    };
+                    const math::rect rect = snap_rect(elements[index].inner);
                     const program_node &node = tree->program()->nodes[index];
-                    const f32 width = elements[index].rect.width();
-                    mRuns.push_back(look_up_label(elements[index], node, rect, width, frame, services, mGlyphs));
+                    const f32 width = elements[index].inner.width();
+                    mRuns.push_back(look_up_label(elements[index], node, rect, width, clipped, services, mGlyphs));
+                    mRuns.back().colour = fade_colour(mRuns.back().colour, state.opacity);
                 }
             }
         }
@@ -146,7 +327,7 @@ namespace conjure::ui::detail {
         draw_writer writer(out, frame.surface);
         usize nextRun = 0;
         for (element_tree *tree : trees) {
-            inherit(*tree);
+            inherit(*tree, frame);
             const std::span<const element> elements = tree->elements();
             for (usize index = 0; index < elements.size(); ++index) {
                 const node_state &state = mNodes[index];
@@ -154,41 +335,120 @@ namespace conjure::ui::detail {
                     continue;
                 }
                 const element &painted = elements[index];
-                const math::rect rect = snap_rect(painted.rect);
+                const math::rect rect = state.drawn(painted.rect);
+                const math::rect showing = state.toSurface.bounds(rect).intersection(state.clip);
+                writer.set_transform(state.toSurface);
+                writer.set_clip(painted.type == node_type::LABEL ? state.childClip : state.clip);
                 switch (painted.type) {
                     case node_type::PANEL:
                     case node_type::BUTTON:
-                        paint_box(painted, rect, writer);
+                        if (!showing.is_empty()) {
+                            if (const auto &spec = tree->program()->nodes[index].slider) {
+                                paint_slider(*spec, painted.sliderValue, rect, state.fill, state.opacity, writer);
+                            } else {
+                                paint_box(state.fill, rect, state.opacity, writer);
+                            }
+                        }
                         break;
                     case node_type::IMAGE:
-                        paint_image(painted, rect, writer);
+                        if (!showing.is_empty()) {
+                            const program_node &node = tree->program()->nodes[index];
+                            const math::rect inner = state.drawn(painted.inner);
+                            paint_image(painted, node, inner, tree->laid_out_scale(), state.opacity, writer);
+                        }
                         break;
                     case node_type::LABEL:
+                        if (!state.snaps) {
+                            const affine_2d shift = {.origin = state.text_shift(painted.inner)};
+                            writer.set_transform(state.toSurface.after(shift));
+                        }
                         draw_label(mRuns[nextRun], mGlyphs, writer);
                         ++nextRun;
                         break;
                 }
-                // Only what the surface shows takes the pointer: the clip above, applied to the hit.
-                const math::rect seen = rect.intersection(frame.surface);
-                if (!seen.is_empty()) {
-                    const element_handle handle = tree->handle_of(static_cast<u16>(index));
-                    hits.add({.rect = seen, .element = handle, .target = state.target});
+            }
+            // Draw after the button's contents. Two players on one stop share the same outline.
+            for (usize index = 0; index < elements.size(); ++index) {
+                const auto &state = mNodes[index];
+                if (!state.shown || !state.ring || state.opacity <= 0.0f) {
+                    continue;
                 }
+                const math::rect rect = state.drawn(elements[index].rect);
+                const auto a = rect.min;
+                const auto b = rect.max;
+                const auto width = std::min({2.0f * tree->laid_out_scale(), rect.width() * 0.5f, rect.height() * 0.5f});
+                const u32 colour = fade_colour(state.ring, state.opacity);
+                writer.set_transform(state.toSurface);
+                writer.set_clip(state.clip);
+                writer.solid({a, {b.x, a.y + width}}, colour);
+                writer.solid({{a.x, b.y - width}, b}, colour);
+                writer.solid({{a.x, a.y + width}, {a.x + width, b.y - width}}, colour);
+                writer.solid({{b.x - width, a.y + width}, {b.x, b.y - width}}, colour);
             }
             tree->finish_paint();
         }
     }
 
-    void painter::inherit(const element_tree &tree) {
+    void painter::find_looked_up(const element_tree &tree, const paint_frame &frame, std::vector<u8> &out) {
+        inherit(tree, frame);
         const std::span<const element> elements = tree.elements();
+        out.resize(elements.size());
+        for (usize index = 0; index < elements.size(); ++index) {
+            out[index] = elements[index].type == node_type::LABEL && mNodes[index].shows_text() ? 1 : 0;
+        }
+    }
+
+    void painter::inherit(const element_tree &tree, const paint_frame &frame) {
+        const std::span<const element> elements = tree.elements();
+        const node_state outside = {
+          .childClip = frame.surface.intersection(snap_rect(tree.laid_out_root())),
+          .bleedClip = frame.surface,
+          .shown = true,
+          .enabled = true,
+        };
         mNodes.resize(elements.size());
         for (usize index = 0; index < elements.size(); ++index) {
-            const u16 parent = tree.program()->nodes[index].parent;
-            const node_state above =
-              parent == PROGRAM_NONE ? node_state{.shown = true, .enabled = true} : mNodes[parent];
+            const program_node &node = tree.program()->nodes[index];
+            const node_state above = node.parent == PROGRAM_NONE ? outside : mNodes[node.parent];
             node_state &state = mNodes[index];
+            state.composed = above.composed;
+            state.toSurface = above.toSurface;
+            state.fromSurface = above.fromSurface;
+            state.snaps = above.snaps;
             state.shown = above.shown && elements[index].visible;
+            if (state.shown && node.transform != render_transform{}) {
+                const math::rect &rect = elements[index].rect;
+                const f32 scale = tree.laid_out_scale();
+                affine_2d applied = element_transform(node.transform, node.pivot, rect, scale);
+                if (above.snaps && applied.keeps_pixels()) {
+                    // About its pivot as it is drawn, so that a mirrored rectangle covers its own snapped pixels.
+                    applied = element_transform(node.transform, node.pivot, snap_rect(rect), scale);
+                }
+                state.composed = above.composed.after(applied).with_whole_steps();
+                state.snaps = state.composed.keeps_pixels();
+                state.toSurface = state.composed;
+                if (state.snaps) {
+                    state.toSurface.origin = {
+                      std::round(state.composed.origin.x),
+                      std::round(state.composed.origin.y)
+                    };
+                }
+                const std::optional<affine_2d> back = state.toSurface.inverse();
+                state.shown = back.has_value();         // flat: nothing of it or its children can be seen
+                state.fromSurface = back.value_or(affine_2d{});
+            }
             state.enabled = above.enabled && elements[index].enabled;
+            state.resolve(node, elements[index], tree.handle_of(static_cast<u16>(index)), frame.controls);
+            state.opacity *= above.opacity;
+            state.clip = bleeds(tree.program()->nodes, node) ? above.bleedClip : above.childClip;
+            state.childClip = state.clip;
+            state.bleedClip = above.bleedClip;
+            if (node.clip || node.container.kind == container_kind::SCROLL_VIEW) {
+                const math::rect drawn = state.toSurface.bounds(state.drawn(elements[index].rect));
+                const math::rect own = paint_clip(drawn, state.toSurface.keeps_rectangles());
+                state.childClip = state.clip.intersection(own);
+                state.bleedClip = above.bleedClip.intersection(own);
+            }
             state.target = button_takes_pointer(elements[index], state.shown, state.enabled)
               ? tree.handle_of(static_cast<u16>(index))
               : above.target;

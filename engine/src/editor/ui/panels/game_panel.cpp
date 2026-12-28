@@ -6,7 +6,6 @@
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/play_controller.h"
-#include "conjure/editor/ui/editor_layer.h"
 #include "conjure/editor/user_settings.h"
 
 #include "conjure/core/log.h"
@@ -33,36 +32,62 @@ namespace conjure::editor::ui {
         constexpr std::string_view BORDER_KEY = "game_border";
         constexpr std::string_view STATUS_KEY = "game_status";
 
-        // A hidden pointer also serves flight in Scene and scrubbing a number in any panel.
-        [[nodiscard]] bool editor_holds_pointer(const editor_context &context) noexcept {
-            const auto *layer = dynamic_cast<const editor_layer *>(context.ui_host());
-            return context.scene_flying() || (layer != nullptr && layer->number_captured());
-        }
-
         constexpr platform::cursor_mode EDITOR_CURSOR_MODE = platform::cursor_mode::NORMAL;
 
+        [[nodiscard]] bool holds_mouse(platform::cursor_mode mode) noexcept {
+            return mode == platform::cursor_mode::DISABLED || mode == platform::cursor_mode::CAPTURED;
+        }
+
         /// <summary>
-        /// Puts the window's cursor back to the editor's mode when a game left it hidden, captured or disabled.
+        /// Puts the window's cursor back to the editor's mode when a game left it hidden, captured or disabled. A game
+        /// that held the mouse and has not ended gets it back with a click on the picture, as after Shift+F1.
         /// </summary>
         void restore_editor_cursor(editor_context &context) {
             const engine::engine_context &engineContext = context.engine_context();
             platform::window *window = engineContext.window;
+            if (window != nullptr && window->current_cursor_mode() != EDITOR_CURSOR_MODE &&
+                !context.play().is_editing()) {
+                const core::result<void> released = context.engine().release_game_cursor();
+                if (!released.has_value()) {
+                    CONJURE_LOG_WARN(
+                      LOG_EDITOR, "Game panel: the game keeps the mouse: {}", released.get_error().to_string()
+                    );
+                }
+            }
             if (window == nullptr || window->current_cursor_mode() == EDITOR_CURSOR_MODE) {
                 return;
             }
-            const core::result<void> restored = window->set_cursor_mode(EDITOR_CURSOR_MODE);
+            // The OS repositions the cursor on a mode change; the editor camera must not read it as a jump.
+            const core::result<void> restored =
+              platform::change_cursor_mode(*window, engineContext.input, EDITOR_CURSOR_MODE);
             if (!restored.has_value()) {
                 CONJURE_LOG_WARN(
                   LOG_EDITOR,
                   "Game panel: the cursor the game set could not be given back to the editor: {}",
                   restored.get_error().to_string()
                 );
-                return;
             }
-            if (engineContext.input != nullptr) {
-                // The OS repositions the cursor on a mode change; the editor camera must not read it as a jump.
-                engineContext.input->skip_next_mouse_delta();
+        }
+
+        /// <summary>
+        /// True while the editor has the mouse of a game that holds it (Shift+F1, or another panel took the focus). A
+        /// click on the picture while the game plays ends that: the cursor is the game's again, in the mode it asked
+        /// for last.
+        /// </summary>
+        [[nodiscard]] bool editor_has_mouse(editor_context &context, bool reclaim) {
+            engine::application &app = context.engine();
+            if (!app.game_cursor_released() || !reclaim || context.play().state() != play_state::PLAYING) {
+                return app.game_cursor_released();
             }
+            const core::result<void> returned = app.return_game_cursor();
+            if (!returned.has_value()) {
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR,
+                  "Game panel: the game has the mouse again, but not its cursor mode: {}",
+                  returned.get_error().to_string()
+                );
+            }
+            return false;
         }
 
         /// <summary>
@@ -178,19 +203,23 @@ namespace conjure::editor::ui {
         // last layout and ignores the pointer (19 6.5). A drawn frame in a game hands the picture over again.
         if (context.play().is_editing() || !mDrawnSinceUpdate) {
             hand_over_game_surface(context, engine::game_ui_surface::hidden());
+            mKeyboardToGame = false;
         }
         mDrawnSinceUpdate = false;
-        // The cursor is the editor's again when play stops or pauses, or when the game loses the panel's input
-        // (another panel took the focus, the tab was hidden): a game's "click to capture the mouse" would otherwise
-        // leave the editor without a usable cursor. Only on that change, never every frame: a game that sets its
-        // mode in every update would otherwise have it switched back and forth each frame.
-        const bool lostInput = (mGameHadInput && !gameHasInput) || (mWasPlaying && !playing) || mFocusTaken;
-        if (lostInput && !editor_holds_pointer(context)) {
+        // The cursor is the editor's while a game pauses, including a Step, and again when a playing one
+        // loses the panel's input (another panel took the focus, the tab was hidden): a game's "click to capture the
+        // mouse" would otherwise leave the editor without a usable cursor. While a game plays only on that change,
+        // never every frame: one that sets its mode in every update would have it switched back and forth.
+        const bool lost = (mGameHadInput && !gameHasInput) || mFocusTaken;
+        // A final cursor request can follow Stop when a previous Pause already took the input away.
+        if ((lost || !playing) && !context.editor_holds_pointer()) {
             restore_editor_cursor(context);
         }
         mFocusTaken = false;
-        mGameHadInput = gameHasInput;
-        mWasPlaying = playing;
+        const bool released = context.engine().game_cursor_released();
+        mHoverToGame = playing && released && (lost || mHoverToGame);
+        // Taken once: what the last frame still left to the game is no second loss.
+        mGameHadInput = gameHasInput && !released;
     }
 
     void game_panel::decorate(editor_context &context, kit::panel_shell &shell) {
@@ -294,11 +323,25 @@ namespace conjure::editor::ui {
         // While playing, the events the panel receives belong to the game, over the bars too, as in the exported
         // game's window: moves and releases reach it there, and the frame loop drops presses and scrolls against the
         // picture handed over below, unless the game holds the cursor (engine::game_picture::framed).
-        const bool playing = context.play().state() == play_state::PLAYING && !editor_holds_pointer(context);
+        // After Shift+F1 or a pause a held mouse is the editor's over the picture too. The click that returns it is the
+        // editor's as well, so it fires nothing in the game. That click begins once the mouse is the editor's: letting
+        // go of a button the game had is none. Where only the focus went to another panel, the game has the shown
+        // pointer over its picture as any game has, and the click still brings its cursor mode back.
+        const bool playing = context.play().state() == play_state::PLAYING && !context.editor_holds_pointer();
+        if (reply.held && !mPictureHeld) {
+            mPressedReleased = playing && context.engine().game_cursor_released();
+        }
+        mPictureHeld = reply.held;
+        // HIDDEN never holds the mouse. Let the picture take a normal press, even while the editor
+        // is showing the pointer. Shift+F1 on a focused Game waits for a new focus or a click.
+        const bool hidden = context.engine().game_cursor_mode() == platform::cursor_mode::HIDDEN;
+        const bool gainedFocus = hidden && !mKeyboardToGame && kit::window_focused();
+        const bool reclaim = !context.editor_holds_pointer() && (gainedFocus || (reply.pressed && mPressedReleased));
+        const bool released = editor_has_mouse(context, reclaim) && !hidden && !mHoverToGame;
         const engine::engine_context &engineContext = context.engine_context();
         const platform::cursor_mode mode =
           engineContext.window != nullptr ? engineContext.window->current_cursor_mode() : EDITOR_CURSOR_MODE;
-        const bool holdsCursor = mode == platform::cursor_mode::DISABLED || mode == platform::cursor_mode::CAPTURED;
+        const bool holdsCursor = holds_mouse(mode);
         // ImGui sees no press of a hidden, held cursor (engine::imgui_layer), so the panel takes the focus for it.
         const bool pressed = engineContext.input != nullptr
           && engineContext.input->snapshot().is_mouse_button_pressed(platform::mouse_button::LEFT);
@@ -308,10 +351,10 @@ namespace conjure::editor::ui {
         const bool focused = kit::window_focused();
         // A game that holds the cursor keeps the mouse wherever the pointer is said to be, until another panel takes
         // the focus from this one: update() then gives the cursor back.
-        mFocusTaken = playing && holdsCursor && !focused && mKeyboardToGame;
+        mFocusTaken = playing && (holdsCursor || hidden) && !focused && mKeyboardToGame;
         const bool overPanel = reply.hovered || reply.held || barsReply.hovered || barsReply.held;
         mMouseToGame = false;
-        if (playing) {
+        if (playing && !released) {
             mMouseToGame = overPanel || (holdsCursor && focused);
             if (mode == EDITOR_CURSOR_MODE && available.x > 0.0f && available.y > 0.0f) {
                 hand_over_game_mouse(context, area);

@@ -5,7 +5,7 @@
 // What the windowed editor UI does for core commands (docs/design/04_editor.md 3.14, 3.15). editor_core cannot
 // include the UI, so the UI layer implements this interface and registers it on the editor_context while it is
 // attached (editor_context::set_ui_host); commands that need the UI answer NOT_AVAILABLE while none is registered.
-// Every call only records a request: the UI acts on it at its next safe point (layout before the dockspace is
+// Requests take effect at the next safe point (layout before the dockspace is
 // submitted, fonts and metrics outside the ImGui frame). Main thread only.
 
 namespace conjure::editor {
@@ -33,5 +33,12 @@ namespace conjure::editor {
             /// editor_context and applies it at its next safe point.
             /// </summary>
             virtual void request_theme_refresh() = 0;
+
+            /// <summary>
+            /// True during a number drag whose hidden pointer the game must leave to the editor.
+            /// </summary>
+            [[nodiscard]] virtual bool number_captured() const noexcept {
+                return false;
+            }
     };
 }

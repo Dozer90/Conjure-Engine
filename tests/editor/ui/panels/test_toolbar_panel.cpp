@@ -788,8 +788,8 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         const std::array<expected_state, 3> states = {{
             {play_state::EDITING, "Play (F5)", "Play the scene (F5)", kit::colour_token::CLEAR,
              kit::colour_token::PLAY, "play.start", play_state::PLAYING},
-            {play_state::PLAYING, "Pause", "Pause the game", kit::colour_token::CLEAR, kit::colour_token::BODY_TEXT,
-             "play.pause", play_state::PAUSED},
+            {play_state::PLAYING, "Pause", "Pause the game (F5)", kit::colour_token::CLEAR,
+             kit::colour_token::BODY_TEXT, "play.pause", play_state::PAUSED},
             {play_state::PAUSED, "Pause", "Resume the game (F5)", kit::colour_token::PLAY_SOFT,
              kit::colour_token::PLAY_TEXT, "play.resume", play_state::PLAYING},
         }};

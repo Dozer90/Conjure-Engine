@@ -2,6 +2,7 @@
 
 #include "conjure/ui/register.h"
 #include "conjure/ui/ui_document.h"
+#include "conjure/ui/ui_registry.h"
 
 #include "conjure/assets/asset_importer.h"
 #include "conjure/assets/asset_loader.h"
@@ -22,11 +23,24 @@
 
 namespace conjure::ui::detail {
 
-    inline constexpr u32 UI_DOCUMENT_IMPORTER_VERSION = 1;
+    inline constexpr u32 UI_DOCUMENT_IMPORTER_VERSION = 2;
     inline constexpr u32 UI_REGISTRY_IMPORTER_VERSION = 1;
     inline constexpr u32 UI_CONTRACTS_IMPORTER_VERSION = 1;
     inline constexpr u32 UI_REGISTRY_COOKED_MAGIC = 0x52495543u;     // "CUIR"
     inline constexpr u32 UI_REGISTRY_COOKED_VERSION = 1;
+
+    struct parsed_document;
+
+    /// <summary>
+    /// Refuses a read document that holds a form the reader set aside, which this version of the engine does not run
+    /// (parsed_document::later): one UI_NOT_YET_SUPPORTED each, and DOCUMENT_INVALID. The import and the facade
+    /// generator ask it after the reader found nothing wrong, so a malformed member is reported as malformed.
+    /// </summary>
+    [[nodiscard]] core::result<void> check_supported(
+      const parsed_document &document,
+      std::string_view file,
+      std::vector<ui_diagnostic> &diagnostics
+    );
 
     class ui_document_importer final : public assets::asset_importer {
         public:

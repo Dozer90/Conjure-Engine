@@ -1,0 +1,318 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 42,
+  "nextMemberId": 1,
+  "contract": {"name": "StackGolden", "properties": [], "events": []},
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "name": "Root",
+    "children": [
+      {
+        "id": 2,
+        "type": "panel",
+        "colour": [0.02, 0.03, 0.05, 0.9],
+        "layout": {
+          "x": {"anchor": 0, "position": 60},
+          "y": {"anchor": 0, "position": 60},
+          "pivot": [0, 0],
+          "padding": [24, 24, 24, 24]
+        },
+        "children": [
+          {
+            "id": 3,
+            "type": "stack",
+            "name": "Menu",
+            "axis": "COLUMN",
+            "gap": 12,
+            "alignItems": "STRETCH",
+            "layout": {"x": {"anchor": [0, 1]}, "y": {"anchor": [0, 1]}},
+            "children": [
+              {
+                "id": 4,
+                "type": "button",
+                "colour": [0.1, 0.25, 0.9, 1],
+                "layout": {"padding": [20, 8, 20, 8]},
+                "children": [{"id": 5, "type": "label", "text": "New game", "size": 32, "colour": [1, 1, 1, 1]}]
+              },
+              {
+                "id": 6,
+                "type": "button",
+                "colour": [0.8, 0.1, 0.1, 1],
+                "layout": {"padding": [20, 8, 20, 8]},
+                "children": [{"id": 7, "type": "label", "text": "Load a saved game", "size": 32, "colour": [1, 1, 1, 1]}]
+              },
+              {
+                "id": 8,
+                "type": "button",
+                "colour": [0.1, 0.6, 0.2, 1],
+                "layout": {"padding": [20, 8, 20, 8]},
+                "children": [{"id": 9, "type": "label", "text": "Options", "size": 32, "colour": [1, 1, 1, 1]}]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": 10,
+        "type": "panel",
+        "colour": [0.02, 0.03, 0.05, 0.9],
+        "layout": {
+          "x": {"anchor": 0, "position": 560, "size": {"mode": "FIXED", "value": 700}},
+          "y": {"anchor": 0, "position": 60, "size": {"mode": "FIXED", "value": 60}},
+          "pivot": [0, 0]
+        },
+        "children": [
+          {
+            "id": 11,
+            "type": "stack",
+            "name": "Hud",
+            "axis": "ROW",
+            "gap": 16,
+            "alignItems": "CENTRE",
+            "layout": {
+              "x": {"anchor": [0, 1], "insets": [0, 0]},
+              "y": {"anchor": [0, 1], "insets": [0, 0]},
+              "padding": [16, 0, 16, 0]
+            },
+            "children": [
+              {
+                "id": 12,
+                "type": "image",
+                "image": "assets://ui/portrait.png",
+                "layout": {"x": {"size": {"mode": "FIXED", "value": 44}}, "y": {"size": {"mode": "FIXED", "value": 44}}}
+              },
+              {"id": 13, "type": "label", "text": "Health", "size": 28, "colour": [1, 1, 1, 1]},
+              {
+                "id": 14,
+                "type": "image",
+                "image": "assets://ui/bar.png",
+                "layout": {"x": {"size": {"mode": "FILL"}}, "y": {"size": {"mode": "FIXED", "value": 20}}}
+              },
+              {"id": 15, "type": "label", "text": "75 / 100", "size": 28, "colour": [1, 1, 1, 1]}
+            ]
+          }
+        ]
+      },
+      {
+        "id": 16,
+        "type": "panel",
+        "colour": [0.02, 0.03, 0.05, 0.9],
+        "layout": {
+          "x": {"anchor": 0, "position": 560, "size": {"mode": "FIXED", "value": 700}},
+          "y": {"anchor": 0, "position": 180, "size": {"mode": "FIXED", "value": 50}},
+          "pivot": [0, 0]
+        },
+        "children": [
+          {
+            "id": 17,
+            "type": "stack",
+            "axis": "ROW",
+            "gap": 8,
+            "justify": "START",
+            "layout": {"x": {"anchor": [0, 1], "insets": [5, 5]}, "y": {"anchor": [0, 1], "insets": [5, 5]}},
+            "children": [
+              {
+                "id": 18,
+                "type": "panel",
+                "colour": [0.8, 0.1, 0.1, 1],
+                "layout": {"x": {"size": {"mode": "FIXED", "value": 60}}}
+              },
+              {
+                "id": 19,
+                "type": "panel",
+                "colour": [0.1, 0.6, 0.2, 1],
+                "layout": {"x": {"size": {"mode": "FIXED", "value": 120}}}
+              },
+              {
+                "id": 20,
+                "type": "panel",
+                "colour": [0.1, 0.25, 0.9, 1],
+                "layout": {"x": {"size": {"mode": "FIXED", "value": 90}}}
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": 21,
+        "type": "panel",
+        "colour": [0.02, 0.03, 0.05, 0.9],
+        "layout": {
+          "x": {"anchor": 0, "position": 560, "size": {"mode": "FIXED", "value": 700}},
+          "y": {"anchor": 0, "position": 250, "size": {"mode": "FIXED", "value": 50}},
+          "pivot": [0, 0]
+        },
+        "children": [
+          {
+            "id": 22,
+            "type": "stack",
+            "axis": "ROW",
+            "gap": 8,
+            "justify": "CENTRE",
+            "layout": {"x": {"anchor": [0, 1], "insets": [5, 5]}, "y": {"anchor": [0, 1], "insets": [5, 5]}},
+            "children": [
+              {
+                "id": 23,
+                "type": "panel",
+                "colour": [0.8, 0.1, 0.1, 1],
+                "layout": {"x": {"size": {"mode": "FIXED", "value": 60}}}
+              },
+              {
+                "id": 24,
+                "type": "panel",
+                "colour": [0.1, 0.6, 0.2, 1],
+                "layout": {"x": {"size": {"mode": "FIXED", "value": 120}}}
+              },
+              {
+                "id": 25,
+                "type": "panel",
+                "colour": [0.1, 0.25, 0.9, 1],
+                "layout": {"x": {"size": {"mode": "FIXED", "value": 90}}}
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": 26,
+        "type": "panel",
+        "colour": [0.02, 0.03, 0.05, 0.9],
+        "layout": {
+          "x": {"anchor": 0, "position": 560, "size": {"mode": "FIXED", "value": 700}},
+          "y": {"anchor": 0, "position": 320, "size": {"mode": "FIXED", "value": 50}},
+          "pivot": [0, 0]
+        },
+        "children": [
+          {
+            "id": 27,
+            "type": "stack",
+            "axis": "ROW",
+            "gap": 8,
+            "justify": "END",
+            "layout": {"x": {"anchor": [0, 1], "insets": [5, 5]}, "y": {"anchor": [0, 1], "insets": [5, 5]}},
+            "children": [
+              {
+                "id": 28,
+                "type": "panel",
+                "colour": [0.8, 0.1, 0.1, 1],
+                "layout": {"x": {"size": {"mode": "FIXED", "value": 60}}}
+              },
+              {
+                "id": 29,
+                "type": "panel",
+                "colour": [0.1, 0.6, 0.2, 1],
+                "layout": {"x": {"size": {"mode": "FIXED", "value": 120}}}
+              },
+              {
+                "id": 30,
+                "type": "panel",
+                "colour": [0.1, 0.25, 0.9, 1],
+                "layout": {"x": {"size": {"mode": "FIXED", "value": 90}}}
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": 31,
+        "type": "panel",
+        "colour": [0.02, 0.03, 0.05, 0.9],
+        "layout": {
+          "x": {"anchor": 0, "position": 560, "size": {"mode": "FIXED", "value": 700}},
+          "y": {"anchor": 0, "position": 390, "size": {"mode": "FIXED", "value": 50}},
+          "pivot": [0, 0]
+        },
+        "children": [
+          {
+            "id": 32,
+            "type": "stack",
+            "axis": "ROW",
+            "gap": 8,
+            "justify": "SPACE_BETWEEN",
+            "layout": {"x": {"anchor": [0, 1], "insets": [5, 5]}, "y": {"anchor": [0, 1], "insets": [5, 5]}},
+            "children": [
+              {
+                "id": 33,
+                "type": "panel",
+                "colour": [0.8, 0.1, 0.1, 1],
+                "layout": {"x": {"size": {"mode": "FIXED", "value": 60}}}
+              },
+              {
+                "id": 34,
+                "type": "panel",
+                "colour": [0.1, 0.6, 0.2, 1],
+                "layout": {"x": {"size": {"mode": "FIXED", "value": 120}}}
+              },
+              {
+                "id": 35,
+                "type": "panel",
+                "colour": [0.1, 0.25, 0.9, 1],
+                "layout": {"x": {"size": {"mode": "FIXED", "value": 90}}}
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": 36,
+        "type": "panel",
+        "colour": [0.02, 0.03, 0.05, 0.9],
+        "layout": {
+          "x": {"anchor": 0, "position": 60, "size": {"mode": "FIXED", "value": 1200}},
+          "y": {"anchor": 0, "position": 520, "size": {"mode": "FIXED", "value": 160}},
+          "pivot": [0, 0]
+        },
+        "children": [
+          {
+            "id": 37,
+            "type": "stack",
+            "name": "Align",
+            "axis": "ROW",
+            "gap": 10,
+            "layout": {"x": {"anchor": [0, 1], "insets": [10, 10]}, "y": {"anchor": [0, 1], "insets": [10, 10]}},
+            "children": [
+              {
+                "id": 38,
+                "type": "panel",
+                "colour": [0.8, 0.1, 0.1, 1],
+                "layout": {
+                  "x": {"size": {"mode": "FILL"}},
+                  "y": {"align": "START", "size": {"mode": "FIXED", "value": 50}}
+                }
+              },
+              {
+                "id": 39,
+                "type": "panel",
+                "colour": [0.1, 0.6, 0.2, 1],
+                "layout": {
+                  "x": {"size": {"mode": "FILL"}},
+                  "y": {"align": "CENTRE", "size": {"mode": "FIXED", "value": 50}}
+                }
+              },
+              {
+                "id": 40,
+                "type": "panel",
+                "colour": [0.1, 0.25, 0.9, 1],
+                "layout": {
+                  "x": {"size": {"mode": "FILL"}},
+                  "y": {"align": "END", "size": {"mode": "FIXED", "value": 50}}
+                }
+              },
+              {
+                "id": 41,
+                "type": "panel",
+                "colour": [0.9, 0.6, 0.1, 1],
+                "layout": {"x": {"size": {"mode": "FILL"}}, "y": {"align": "STRETCH"}}
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "bindings": [],
+  "routes": []
+}

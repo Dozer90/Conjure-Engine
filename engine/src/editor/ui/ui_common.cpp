@@ -6,12 +6,16 @@
 #include "conjure/editor/kit/input.h"
 #include "conjure/editor/kit/widget.h"
 #include "conjure/editor/log_category.h"
+#include "conjure/editor/play_controller.h"
 #include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/editor_layer.h"
 
 #include "conjure/core/assert.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/engine/application.h"
+#include "conjure/engine/engine_context.h"
+#include "conjure/platform/window.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/renderer.h"
@@ -79,6 +83,27 @@ namespace conjure::editor::ui::support {
         }
 #endif
         import();
+    }
+
+    bool game_holds_cursor(const editor_context &context) noexcept {
+        const platform::window *window = context.engine_context().window;
+        if (context.play().state() != play_state::PLAYING || window == nullptr || context.editor_holds_pointer()) {
+            return false;
+        }
+        const platform::cursor_mode mode = window->current_cursor_mode();
+        return mode == platform::cursor_mode::DISABLED || mode == platform::cursor_mode::CAPTURED;
+    }
+
+    void release_game_cursor(editor_context &context) {
+        // Hidden does not take F5 from the editor, but Shift+F1 can still give up a custom cursor.
+        if (!game_holds_cursor(context) && (context.play().state() != play_state::PLAYING ||
+              context.editor_holds_pointer() || context.engine().game_cursor_mode() != platform::cursor_mode::HIDDEN)) {
+            return;
+        }
+        const core::result<void> released = context.engine().release_game_cursor();
+        if (!released.has_value()) {
+            CONJURE_LOG_WARN(LOG_EDITOR, "ui: the game keeps the mouse: {}", released.get_error().to_string());
+        }
     }
 
     core::result<void> run_status(editor_context &context, std::string_view name, core::json::document args) {

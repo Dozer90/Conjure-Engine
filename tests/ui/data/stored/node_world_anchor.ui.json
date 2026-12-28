@@ -1,0 +1,61 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 20,
+  "nextMemberId": 10,
+  "contract": {
+    "name": "Stored",
+    "properties": [
+      {
+        "id": 1,
+        "name": "Count",
+        "kind": "INT",
+        "default": 0
+      }
+    ],
+    "events": [
+      {
+        "id": 2,
+        "name": "Pressed"
+      }
+    ]
+  },
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "children": [
+      {
+        "id": 2,
+        "type": "panel",
+        "name": "Plate",
+        "worldAnchor": {
+          "source": "OWNER",
+          "offsetM": [
+            0,
+            2.1,
+            0
+          ],
+          "offsetPx": [
+            0,
+            -12
+          ],
+          "edgeClamp": false,
+          "distanceScale": {
+            "near": 4,
+            "far": 40,
+            "min": 0.5
+          },
+          "hideBehindCamera": true,
+          "occlusion": {
+            "mode": "HIDE",
+            "occludedOpacity": 0,
+            "radius": 6
+          }
+        }
+      }
+    ]
+  },
+  "bindings": [],
+  "routes": []
+}

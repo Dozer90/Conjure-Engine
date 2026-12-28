@@ -74,9 +74,40 @@ namespace Conjure.TestScripts
 namespace UiProbeScripts
 {
     /// <summary>
+    /// Counts Back presses that actually reached gameplay and throws from a second volume handler after recording
+    /// its payload. The example's own subscription should still run, and the player can still dismiss the menu.
+    /// </summary>
+    public sealed class MenuObserver : ScriptBehaviour
+    {
+        public int BackPresses;
+        public int Throws;
+        public float Previous;
+
+        protected override void OnCreate()
+        {
+            UI.Instances.Settings.VolumeChanged.Subscribe(this, ThrowOnChange);
+        }
+
+        protected override void OnUpdate(float deltaTime)
+        {
+            if (Input.IsKeyPressed(Key.Escape) || Input.IsGamepadButtonPressed(0, GamepadButton.B))
+            {
+                BackPresses++;
+            }
+        }
+
+        private void ThrowOnChange(in Game.SettingsMenu.VolumeChangedArgs change)
+        {
+            Previous = change.Previous;
+            Throws++;
+            throw new InvalidOperationException("ThrowOnChange");
+        }
+    }
+
+    /// <summary>
     /// The Health Changed occurrence of a HUD instance (one per published change of its member 0, raised by a Game
-    /// script's write, so its method is SCRIPT). GameplayHud.g.cs declares no Changed event, so the probes build one
-    /// over member 0.
+    /// script's write, so its method is SCRIPT). GameplayHud.g.cs has no HealthChanged accessor, so the probes
+    /// build one over member 0.
     /// </summary>
     public readonly struct HealthChangedArgs : IUiEventArgs<HealthChangedArgs>
     {

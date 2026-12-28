@@ -359,7 +359,20 @@ namespace conjure::editor::resolving {
                 }
                 doc = applies ? doc + 1 : documents.erase(doc);
             }
+            // Also invalidate the cooked copies of the base's paths in surviving derived widgets.
+            // relocate_sources takes the names from before this exchange, including on Undo.
             std::vector<std::string> rewritten = {};
+            for (const auto &name : saved.inherited) {
+                rewritten.push_back(name);
+                if (undo) {
+                    for (const auto &[from, to] : saved.relocations) {
+                        if (from == name) {
+                            rewritten.back() = to;
+                            break;
+                        }
+                    }
+                }
+            }
             std::optional<core::file_lock> lock = {};
             std::optional<engine::project> edited = {};
             for (const auto &doc : documents) {

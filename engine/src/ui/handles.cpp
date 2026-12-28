@@ -32,6 +32,14 @@ namespace conjure::ui {
                 return "DOCUMENT_INVALID";
             case ui_error::QUEUE_FULL:
                 return "QUEUE_FULL";
+            case ui_error::NOT_EXPOSED:
+                return "NOT_EXPOSED";
+            case ui_error::BINDING_OWNED:
+                return "BINDING_OWNED";
+            case ui_error::WRONG_PRESENTATION:
+                return "WRONG_PRESENTATION";
+            case ui_error::ALREADY_PRESENTED:
+                return "ALREADY_PRESENTED";
             case ui_error::COUNT:
                 break;
         }

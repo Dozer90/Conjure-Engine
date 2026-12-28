@@ -68,9 +68,9 @@ The module works in layers, each with a C++ guide:
 | Values, the store, instances and contexts | `value.h`, `store.h`, `handles.h`, `instance.h`, `context.h` | `value.cpp`, `store.cpp`, `handles.cpp` (the `ui` error category's names), `instance.cpp`, `context.cpp` | [Store and values](ui/guides/store-and-values.md) |
 | The registry document | `ui_registry.h` | `registry.cpp` | [Store and values](ui/guides/store-and-values.md#the-registry-document) |
 | Documents, contracts and their assets | `ui_document.h`, `contract.h`, `register.h` | `ui_document.cpp`, `register.cpp`, `importer.cpp` and `loader.cpp` (declared in `ui_assets.h`), `model/` | [Documents and registries](ui/guides/documents-and-registries.md) |
-| Elements, layout, paint and pointer routing | `layout_axis.h` | `elements/` (`element_tree` and one file per element type), `layout.cpp`, `paint.cpp`, `input_router.cpp` | [Layout and paint](ui/guides/layout-and-paint.md) |
+| Elements, layout, paint, input, and navigation | `layout_axis.h` | `elements/` (`element_tree` and one file per element type), `layout.cpp`, `paint.cpp`, `input_router.cpp`, `navigation.cpp` | [Layout and paint](ui/guides/layout-and-paint.md) |
 | Draw data | `draw_data.h` | `draw_data.cpp` | [Store and values](ui/guides/store-and-values.md#draw-data) |
-| The runtime and its providers | `ui_runtime.h`, `providers.h` | `ui_runtime.cpp`, `providers.cpp`, and the parts declared in `runtime_parts.h`: `manager.cpp` (the base screen and the ShowScreen queue), `interpreter.cpp` (routes and the event queue), `capability_table.h` | [Running the game UI](ui/guides/running-game-ui.md) |
+| The runtime and its providers | `ui_runtime.h`, `providers.h` | `ui_runtime.cpp`, `providers.cpp`, and the parts declared in `runtime_parts.h`: `manager.cpp` (the base, modal stack, and projected requests), `interpreter.cpp` (routes and the shared event queue), `capability_table.h` | [Running the game UI](ui/guides/running-game-ui.md) |
 | Logging | `log_category.h` (`LOG_UI`, the category `"ui"`) | `log_category.cpp` | [UI](ui/guides/index.md) |
 
 `model/` holds the document model, reader and compiler. It includes only the standard library, core, yyjson, its own
@@ -166,7 +166,7 @@ tests import fonts through the text tests' fixture with the fake glyph rasterise
 | `test_model_includes.cpp` | `engine/src/ui/model/` includes only the standard library, core, yyjson and core-only UI headers |
 | `test_layout_axis.cpp`, `test_layout.cpp`, `test_paint.cpp`, `test_input_router.cpp` | the axis arithmetic, when layout runs and measures, the three paint phases (tofu, budget fallbacks, subpixel keys, a 64 KiB label), the hit list and the press-release click |
 | `test_label_text.cpp` | labels of RASTER and SDF fonts, effects and merging, fallback fonts in one run, missing glyphs and line ends |
-| `test_providers.cpp`, `test_ui_runtime.cpp` | the providers, the frame steps, ShowScreen, subscriptions and released deliveries, `CONTRACT_MISMATCH`, the empty surface, `WRONG_THREAD`, glyphs rasterised ahead, the global fallback font; the suite `ui/push` proves the push rule with the runtime's counters |
+| `test_providers.cpp`, `test_ui_runtime.cpp` | Providers, the frame steps, the menu stack, clipped focus stops, repeat, slider edits, capture, subscriptions, released deliveries, `CONTRACT_MISMATCH`, the empty surface, `WRONG_THREAD`, glyphs rasterised ahead, and the global fallback font. The `ui/push` suite checks the push rule with the runtime's counters. |
 | `test_capabilities.cpp`, the suite `ui/boundary` | the capability table matches `data/capabilities.approved.json` and names nothing of gameplay; a click changes no value and only raises its declared event |
 | `test_log_category.cpp` | `LOG_UI` is registered as `ui` and its messages reach the sinks under that name |
 

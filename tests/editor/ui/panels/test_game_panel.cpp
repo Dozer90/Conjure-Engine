@@ -3,6 +3,7 @@
 #include "editor_test_support.h"
 
 #include "game_ui/hud_test_support.h"
+#include "editor/ui/ui_common.h"
 #include "kit/support/kit_test_support.h"
 #include "ui/draw_test_support.h"
 #include "ui/picture_test_support.h"
@@ -779,6 +780,130 @@ TEST_SUITE("editor/ui/panels/game_panel") {
             CHECK(game.mPresses == 0);
             checkSingleClick = false;
         }
+        SUBCASE("a mouse released to the editor cancels a HUD press and takes its hover") {
+            move(target);
+            editor.pump(4);
+            REQUIRE(runtime.captures_pointer());
+            bool pause = false;
+            bool away = false;
+            auto mode = platform::cursor_mode::HIDDEN;
+            SUBCASE("Shift+F1 while confined") {
+                mode = platform::cursor_mode::CAPTURED;
+                SUBCASE("let go over another panel") {
+                    away = true;
+                }
+                SUBCASE("return before release") {
+                    away = false;
+                }
+            }
+            SUBCASE("Shift+F1 while hidden") {
+                SUBCASE("let go over another panel") {
+                    away = true;
+                }
+                SUBCASE("return before release") {
+                    away = false;
+                }
+            }
+            SUBCASE("F5 while hidden") {
+                pause = true;
+                SUBCASE("let go over another panel") {
+                    away = true;
+                }
+                SUBCASE("return before release") {
+                    away = false;
+                }
+            }
+            CONJURE_REQUIRE_OK(app.set_game_cursor_mode(mode));
+            button(platform::button_action::PRESS);
+            editor.pump();
+            REQUIRE(game.mPresses == 1);
+            REQUIRE_FALSE(input.snapshot().is_mouse_button_down(platform::mouse_button::LEFT));
+            if (pause) {
+                (void) editor.ok("play.pause");
+            } else {
+                editor::ui::support::release_game_cursor(editor.context());
+            }
+            REQUIRE(window.current_cursor_mode() == platform::cursor_mode::NORMAL);
+            CHECK_FALSE(runtime.captures_pointer());
+            // Neither an early move through last frame's capture decision nor re-entry can restore hover.
+            events.push_event(platform::cursor_enter_event{.entered = true});
+            move(target);
+            editor.pump();
+            CHECK_FALSE(runtime.captures_pointer());
+            if (away) {
+                move(other);
+                editor.pump(3);
+                CHECK_FALSE(runtime.captures_pointer());
+            } else {
+                if (pause) {
+                    (void) editor.ok("play.resume");
+                    editor.pump();   // Game checks its current focus when it draws.
+                } else {
+                    CONJURE_REQUIRE_OK(app.return_game_cursor());
+                }
+                CHECK(window.current_cursor_mode() == mode);
+                REQUIRE(runtime.captures_pointer());
+            }
+            button(platform::button_action::RELEASE);
+            editor.pump(3);
+            CHECK(game.mReleases == 1);
+            CHECK(runtime.counters().occurrencesQueued == before);
+            checkSingleClick = false;
+        }
+        SUBCASE("a popup blocks the resting pointer on the first resumed frame") {
+            (void) editor.ok("play.pause");
+            editor.pump(2);
+            move(target);
+            editor.pump(3);
+            game.mPopup = true;
+            (void) editor.ok("play.resume");
+            editor.pump();
+            REQUIRE_FALSE(ImGui::GetCurrentContext()->OpenPopupStack.empty());
+            REQUIRE(input.snapshot().mousePosition != target);
+            bool cancelled = false;
+            SUBCASE("the popup closes") {
+                cancelled = false;
+            }
+            SUBCASE("the pointer leaves before it closes") {
+                events.push_event(platform::cursor_enter_event{.entered = false});
+                cancelled = true;
+            }
+            SUBCASE("focus leaves before it closes") {
+                events.simulate_focus(false);
+                events.simulate_focus(true);
+                cancelled = true;
+            }
+            ImGui::ClosePopupToLevel(0, false);
+            editor.pump(3);
+            CHECK((input.snapshot().mousePosition == target) == !cancelled);
+            button(platform::button_action::PRESS);
+            button(platform::button_action::RELEASE);
+            editor.pump(3);
+            CHECK(game.mMoves == 0);
+            CHECK(game.mPresses == (cancelled ? 0u : 1u));
+            CHECK(game.mReleases == 1);
+            CHECK(runtime.counters().occurrencesQueued == before + (cancelled ? 0u : 1u));
+            checkSingleClick = false;
+        }
+        SUBCASE("a normal cursor moves while paused and clicks the HUD without another move") {
+            (void) editor.ok("play.pause");
+            editor.pump(2);
+            move(target);
+            editor.pump(3);
+            REQUIRE(input.snapshot().mousePosition != target);
+            (void) editor.ok("play.resume");
+            editor.pump(2);
+            CHECK(input.snapshot().mousePosition == target);
+            CHECK(input.snapshot().mouseDelta == math::vec2(0.0f));
+            button(platform::button_action::PRESS);
+            button(platform::button_action::RELEASE);
+            editor.pump(3);
+            CHECK(game.mMoves == 0);
+            CHECK(game.mPresses == 1);
+            CHECK(game.mReleases == 1);
+            CHECK(runtime.counters().occurrencesQueued == before + 1);
+            checkSingleClick = false;
+        }
         SUBCASE("the handoff does not bypass capture for games that hold the mouse") {
             platform::cursor_mode mode = platform::cursor_mode::NORMAL;
             SUBCASE("mouse look") {
@@ -946,9 +1071,12 @@ TEST_SUITE("editor/ui/panels/game_panel") {
                 CHECK(ImGui::GetIO().WantCaptureMouse);
                 CHECK_FALSE(frames(other, false));
                 CHECK(frames(centre, false));
+                CHECK(window->current_cursor_mode() == platform::cursor_mode::NORMAL);
                 CHECK(frames(centre, true));
                 CHECK(frames(centre, false));
                 CHECK(panel.routes_keyboard_to_game());
+                // That click brought the game's mode back.
+                CHECK(window->current_cursor_mode() == mode);
             }
         }
         SUBCASE("a game that sets its mode in every update gets it taken once, not every frame") {

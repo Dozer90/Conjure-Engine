@@ -5438,6 +5438,30 @@ TEST_SUITE("engine/export") {
         CHECK_FALSE(std::filesystem::exists(outputDir / "project.json"));
     }
 
+    TEST_CASE("export_pipeline - a label whose font is bound cooks the default family, and needs none") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_ui_bound_font");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        std::string_view defaultFont = {};
+        SUBCASE("the bound value may name no font, which draws in the default one") {
+            defaultFont = EXPORT_UI_INTER;
+        }
+        SUBCASE("with no default font the export goes through: the value may always name one") {}
+        const project loaded = export_ui_project(directory, "", defaultFont);
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/assets/ui/hud.ui.json",
+          R"({"format": "conjure.ui", "version": 1, "kind": "SCREEN", "nextNodeId": 3, "nextMemberId": 2,
+          "contract": {"name": "ScoreHud", "properties": [
+            {"id": 1, "name": "Face", "kind": "ASSET", "default": ""}]},
+          "root": {"id": 1, "type": "panel", "children": [{"id": 2, "type": "label", "text": "Score 120"}]},
+          "bindings": [{"node": 2, "prop": "font", "source": "Face"}]})"
+        ));
+        std::string interId = {};
+        CONJURE_REQUIRE_OK(export_ui_run(loaded, outputDir, interId));
+        const bool cooked = export_ui_manifest(outputDir).find(interId) != std::string::npos;
+        CHECK(cooked == !defaultFont.empty());
+    }
+
     TEST_CASE("export_pipeline - a UI document whose import fails refuses the export with that failure, not "
               "UI_NO_FONT") {
         log_capture logs = {};

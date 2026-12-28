@@ -749,6 +749,18 @@ TEST_SUITE("engine/imgui_layer") {
         CHECK_FALSE(layer.on_event(app.context(), key));
         frame(false);
         CHECK(ImGui::IsKeyDown(ImGuiKey_F5));
+        // A key the host claims stops here, though the engine has the keyboard; its release goes on.
+        layer.set_key_claim([](const platform::key_event &pressed) { return pressed.keyCode == platform::key::F5; });
+        CHECK(layer.on_event(app.context(), key));
+        key.action = platform::button_action::RELEASE;
+        CHECK_FALSE(layer.on_event(app.context(), key));
+        frame(false);
+        CHECK_FALSE(ImGui::IsKeyDown(ImGuiKey_F5));
+        key.keyCode = platform::key::W;
+        key.action = platform::button_action::PRESS;
+        CHECK_FALSE(layer.on_event(app.context(), key));
+        frame(false);
+        layer.set_key_claim({});
 
         // Where the mouse is not the game's, and once the pointer is let go, ImGui gets everything again.
         SUBCASE("ImGui wants the mouse") {

@@ -26,14 +26,20 @@ conjure_add_module(ui
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/ui/ui_registry.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/ui/ui_runtime.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/ui/value.h
+        ${PROJECT_SOURCE_DIR}/engine/include/conjure/ui/value_data.h
     SOURCES
+        affine_2d.cpp
+        affine_2d.h
         capability_table.h
         context.cpp
         draw_data.cpp
+        exposed.cpp
         handles.cpp
         importer.cpp
         input_router.cpp
         input_router.h
+        navigation.cpp
+        navigation.h
         instance.cpp
         interpreter.cpp
         layout.cpp
@@ -52,6 +58,7 @@ conjure_add_module(ui
         ui_document.cpp
         ui_runtime.cpp
         value.cpp
+        value_data.cpp
         elements/button.cpp
         elements/element_tree.cpp
         elements/elements.h
@@ -61,12 +68,23 @@ conjure_add_module(ui
         model/binding_compiler.cpp
         model/binding_compiler.h
         model/contract.cpp
+        model/date_pattern.cpp
+        model/date_pattern.h
         model/document.cpp
         model/document.h
+        model/inheritance.cpp
+        model/inheritance.h
         model/json_reader.cpp
         model/json_reader.h
+        model/layout_solver.cpp
+        model/layout_solver.h
+        model/literal.cpp
+        model/literal.h
         model/program.cpp
         model/program.h
+        model/stored_behaviour.cpp
+        model/stored_forms.cpp
+        model/stored_forms.h
     PUBLIC_DEPS
         conjure::core
         conjure::assets
@@ -75,6 +93,10 @@ conjure_add_module(ui
     PRIVATE_DEPS
         conjure::thirdparty::yyjson
 )
+
+# Its tables name the kinds of a form's members without their type, so a unity build compiles this source alone (see
+# conjure_apply_build_speed_options).
+set_source_files_properties(model/stored_behaviour.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 
 conjure_forbid_dependency(conjure_ui
     conjure_ecs

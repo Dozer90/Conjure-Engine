@@ -1,0 +1,61 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 20,
+  "nextMemberId": 20,
+  "contract": {
+    "name": "Stored",
+    "properties": [
+      {
+        "id": 1,
+        "name": "Count",
+        "kind": "INT",
+        "default": 0
+      },
+      {
+        "id": 3,
+        "name": "Shown",
+        "kind": "BOOL",
+        "default": true
+      }
+    ],
+    "events": [
+      {
+        "id": 2,
+        "name": "Pressed"
+      }
+    ]
+  },
+  "profiles": [
+    {
+      "profile": "Gameplay.Vehicle",
+      "defaultFocus": 2,
+      "maxAspect": 1.78,
+      "set": [
+        {
+          "node": 2,
+          "prop": "visible",
+          "value": false
+        }
+      ]
+    }
+  ],
+  "profileTransition": {
+    "duration": 0.2,
+    "curve": "EASE_OUT"
+  },
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "children": [
+      {
+        "id": 2,
+        "type": "button",
+        "name": "Go"
+      }
+    ]
+  },
+  "bindings": [],
+  "routes": []
+}

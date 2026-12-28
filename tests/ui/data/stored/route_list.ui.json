@@ -1,0 +1,84 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 20,
+  "nextMemberId": 10,
+  "contract": {
+    "name": "Stored",
+    "properties": [
+      {
+        "id": 1,
+        "name": "Count",
+        "kind": "INT",
+        "default": 0
+      }
+    ],
+    "events": [
+      {
+        "id": 2,
+        "name": "Pressed"
+      }
+    ]
+  },
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "children": [
+      {
+        "id": 2,
+        "type": "stack",
+        "axis": "ROW",
+        "name": "Prompts",
+        "repeat": {
+          "source": "input.prompts",
+          "key": "Action",
+          "template": {
+            "id": 3,
+            "type": "label"
+          }
+        }
+      },
+      {
+        "id": 4,
+        "type": "button",
+        "name": "Go"
+      }
+    ]
+  },
+  "bindings": [],
+  "routes": [
+    {
+      "node": 2,
+      "on": "row_focused",
+      "do": [
+        {
+          "do": "emit",
+          "event": "Pressed"
+        }
+      ]
+    },
+    {
+      "node": 4,
+      "on": "clicked",
+      "do": [
+        {
+          "do": "scroll_to",
+          "node": 2,
+          "index": "Count",
+          "align": "NEAREST",
+          "focus": true
+        }
+      ]
+    },
+    {
+      "action": "CONTEXT",
+      "do": [
+        {
+          "do": "emit",
+          "event": "Pressed"
+        }
+      ]
+    }
+  ]
+}

@@ -55,13 +55,12 @@
 // first draw whose display is not degenerate; until then nothing is saved. Window > Reset layout and
 // editor.layout.reset rebuild that default.
 //
-// The global shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+S, Ctrl+D, F, F5, Shift+F5) wait while any modal dialog is up. Duplicate
-// and Focus also wait during text input. Ctrl+Z and Edit > Undo in Properties take the displayed file's waiting edits
-// first. What stops a running project.export (opening or creating a project, Quit, closing the window) asks about that
-// first: "An export is running. Stop it?", then about unapplied import settings. Those actions, opening a scene and
-// New scene ask about unsaved scene changes before going on (Save, Discard, Cancel): "The scene '<path>' has unsaved
-// changes. Do you wish to save before <action>?", where <action> names what asked ("quitting", "loading the new
-// scene", "creating a new scene", "opening another project", "creating a new project"). Every action goes through the
+// Shift+F1 takes the mouse back even over a modal. F5 plays, pauses, and resumes unless a game holds both the mouse
+// and keyboard. Other global shortcuts wait while a modal is up, including Ctrl+Z, Ctrl+Y, Ctrl+S, and Shift+F5.
+// Ctrl+D (Duplicate) and F (Focus) also wait during text input. Ctrl+Z and Edit > Undo in Properties take the
+// displayed file's waiting edits first. Opening or creating a project, Quit, and closing the window ask about
+// stopping a running export, then about unapplied import settings. Those actions, opening a scene, and New Scene
+// ask about unsaved scene changes before going on (Save, Discard, Cancel). Every action goes through the
 // command dispatcher as the UI client (client 0); only UI state (which panels are open, the layout, the gizmo tools)
 // is written directly. Main thread only.
 //
@@ -136,6 +135,8 @@ namespace conjure::editor::ui {
     };
 
     class CONJURE_API editor_workspace {
+        friend class editor_layer;
+
         public:
             /// <summary>
             /// How many draws a drop waits for the pointer's position while the platform has not told it (Wayland
@@ -330,6 +331,7 @@ namespace conjure::editor::ui {
             bool mDialogOpenRequested = false;          // open mDialog's popup on the next draw
             bool mLayoutLoaded = false;
             std::optional<scene_moment> mValueMoment = std::nullopt;
+            bool mGameOwnsF5 = false;                   // decided on key down, before scripts can switch mode
             bool mInPlay = false;                       // pausing and resuming do not start another game
             bool mRevealGame = false;                   // opening a new window can interrupt a text edit or dialog
             bool mPinsAdopted = false;                  // mPinsSeen holds a value read by a draw
@@ -876,6 +878,7 @@ namespace conjure::editor::ui {
             static void mark_layout_changed() noexcept;
 
             // editor_workspace_menus.cpp
+            [[nodiscard]] bool game_takes_keys() noexcept;
             void handle_global_shortcuts(editor_context &context, bool modalAtStart);
             void draw_save_as_modal(editor_context &context);
 

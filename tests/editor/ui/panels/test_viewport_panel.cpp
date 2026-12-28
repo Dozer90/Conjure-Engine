@@ -57,6 +57,7 @@
 #include "conjure/editor/ui/theme_applier.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/editor/user_settings.h"
+#include "conjure/engine/application.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/platform/null_backend.h"
 #include "conjure/platform/window.h"
@@ -3840,6 +3841,42 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(window.cursor_position() == cursor);
         CHECK_FALSE(has_recorded("create_empty"));
         CHECK(panel.pick_count() == 0);
+    }
+
+    TEST_CASE("viewport_panel - repeated Normal requests leave the flight lock until Game frees its own lock") {
+        editor_test::headless_editor editor = {};
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        auto &context = editor.context();
+        auto &window = CONJURE_REQUIRE_NOT_NULL(context.engine_context().window);
+        auto &app = context.engine();
+        (void) editor.ok("play.start");
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        scope.set_mouse(picture_of(panel).centre(), false);
+        draw();
+        auto &io = ImGui::GetIO();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw();
+        io.AddKeyEvent(ImGuiKey_W, true);
+        draw();
+        REQUIRE(context.scene_flying());
+        REQUIRE(window.current_cursor_mode() == platform::cursor_mode::DISABLED);
+        for (int frame = 0; frame < 3; ++frame) {
+            CONJURE_REQUIRE_OK(app.set_game_cursor_mode(platform::cursor_mode::NORMAL));
+            draw();
+            CHECK(context.scene_flying());
+            CHECK(window.current_cursor_mode() == platform::cursor_mode::DISABLED);
+        }
+        CONJURE_REQUIRE_OK(app.set_game_cursor_mode(platform::cursor_mode::DISABLED));
+        CONJURE_REQUIRE_OK(app.set_game_cursor_mode(platform::cursor_mode::NORMAL));
+        draw();
+        CHECK_FALSE(context.scene_flying());
+        CHECK(window.current_cursor_mode() == platform::cursor_mode::NORMAL);
+        io.AddKeyEvent(ImGuiKey_W, false);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw();
     }
 
     TEST_CASE("viewport_panel - flight respects Game capture and cancels across pause and resume") {

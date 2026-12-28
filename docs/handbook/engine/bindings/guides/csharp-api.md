@@ -441,27 +441,27 @@ public sealed class PauseButton : ScriptBehaviour
 }
 ```
 
-- `UI.Instances.Hud` is `UI.Instances.Get<GameplayHud>("Hud"u8)`, one native lookup per access. An unknown name never
-  throws: the facade's `IsValid` is false and its members throw `UiInstanceNotAliveException`. `IsValid` is true while
-  the instance lives and its contract is the facade's, and never throws.
+- `UI.Instances.Hud` calls `UI.Instances.Get<GameplayHud>("Hud"u8)` once per access. An unknown name
+  yields an invalid facade. `IsValid` recognises a live instance with the facade's contract or a contract
+  that extends it. A property access on a gone instance throws `UiInstanceNotAliveException`.
 - A property setter stages the value; staged writes are published together at the start of the next `SYNC`, and a
   getter sees this frame's earlier writes at once. A property the UI writes (an `OUTPUT` member, such as
   `GameplayHud.Tint`) has only a getter; a write through `UiInstance` throws `UiReadOnlyException`. A `string` over
   64 KiB of UTF-8 throws `ArgumentException`, and `null` is stored as `""`.
-- Every call passes the facade's `ContractHash`. A facade generated from an older version of the document throws
-  `UiContractMismatchException` instead of reaching the wrong member: generate the code again after changing a
-  document. A `UiInstance` call with a value kind other than the member's throws `ConjureNativeException`
-  (`KindMismatch`); a facade always uses the right one.
-- `UI.ShowScreen(screen)` makes the instance the shown screen at the start of the next `SYNC`; the screen shown before
-  is hidden and kept, and showing the shown screen again changes nothing. A gone instance throws
-  `UiInstanceNotAliveException`.
-- `UI.CapturesPointer`, `CapturesKeyboard` and `CapturesGamepad` read the frame block's `ui_capture` without a native
-  call: true while the game UI holds that input this frame, so gameplay can skip it (a click on a button does not
-  also fire the gun). The UI only holds presses, text and scrolling; releases, mouse moves and stick positions always
-  reach `Input` as well. Today the engine's router captures only the pointer: its `settle_capture_flags()` answers
-  `POINTER` or `NONE` ([The engine's own router](../../engine/guides/frame-layers-and-time.md#the-engines-own-router)),
-  so `CapturesKeyboard` and `CapturesGamepad` always read false until a later version adds keyboard and gamepad
-  focus.
+- The generated member accessors pass the contract hash. A stale index gives
+  `UiContractMismatchException` when the contract has changed. Generate the code again. Passing the wrong
+  value kind directly to `UiInstance` gives `ConjureNativeException` (`KindMismatch`).
+- Presentation uses the instance handle. `UI.ShowScreen(screen)` queues a new base and keeps the modals.
+  `UI.PushModal(menu)` adds a level. `UI.Hide(document)` hides the base or closes that menu and the levels
+  above it. The values survive. Game code decides when to change `Time.TimeScale`.
+- `UI.PopModal()` returns false with nothing left to close. `UI.PopModal(expected)` returns false if that
+  instance would no longer be on top. The check includes earlier requests in this frame. The native entry
+  `ui_present` distinguishes a missing expected handle from an unconditional pop. The stack goes live at
+  the next publication. See [Presenting Menus](../../ui/guides/running-game-ui.md#presenting-menus).
+- `UI.CapturesPointer`, `UI.CapturesKeyboard`, and `UI.CapturesGamepad` read the frame block without a
+  native call. The game UI router raises the last two flags together for navigation. They cover the whole
+  game. A pad's axes, pointer moves, and key and button releases still reach `Input`. Use the flags to
+  guard gameplay that reads held input. See [The Engine's Own Router](../../engine/guides/frame-layers-and-time.md#the-engines-own-router).
 
 `UiEvent<TArgs>.Subscribe(script, handler)` returns a `UiSubscription`; the handler is a `UiHandler<TArgs>`, which
 takes `in TArgs args`, valid only while it runs. `args.Info` is a `UiEventInfo`: the `Instance` that raised the event,
@@ -482,9 +482,21 @@ the `Player` (0 to 3, or 255 when no one player's UI raised it) and the `Method`
   older than its document and `InvalidOperationException` for a script that is destroyed. Main thread only, like the
   rest of the API.
 
-`UiEvent<TArgs>`'s public constructor, `new UiEvent<TArgs>(instance, contractHash, member)`, also reaches a property
-member, with an arguments struct of your own that implements `IUiEventArgs<T>`: its handler then runs for each change
-of that property.
+### Float Changes And Control Edits
+
+The generator supplies a Changed event for each exposed float. In `GameFlow.cs`,
+`UI.Instances.Settings.VolumeChanged` passes `SettingsMenu.VolumeChangedArgs` with `Previous`, `Current`,
+and `Info`. The member index is the property's. Several writes before publication can produce one change,
+or none if the final value equals the original. A handler sees a script write as `SCRIPT`, even if a slider
+also displays the property. A direct edit uses `DIRECT` and identifies the player.
+
+A document's slider route is separate. `user_value_edited` runs for a successful player change. A converted
+`value_changed` follows the clamped result. If two inputs to a ratio changed, different methods give
+`INDIRECT`, and different players give 255. A shared method or player survives independently. A script can
+store NaN while the slider shows its minimum. See [Slider Writes](../../ui/guides/store-and-values.md#slider-writes).
+
+The public `UiEvent<TArgs>(instance, contractHash, member)` constructor also accepts a property index with
+an argument type implementing `IUiEventArgs<T>`. Read the payload for that property's kind.
 
 ## Hot reload
 
@@ -524,7 +536,7 @@ that keeps a reference alive can prevent unloading.
 | `AssetRef<T>`, `AssetId`, `AssetState`, `AssetLoadPriority`, the asset tags, `Prefab`, `Scene` | assets, scenes, prefabs |
 | `Diagnostics`, `FrameStats`, `EnginePhase`, `Modules.Registry`, `ModuleInfo`, `Log`, `Time` | diagnostics and services |
 | `ComponentQuery`, `ChunkView`, `ComponentType<T>` | the DOD escape hatch |
-| `UI` (`Instances`, `ShowScreen<T>(in T)`, `CapturesPointer`, `CapturesKeyboard`, `CapturesGamepad`), `UiInstances` (`Get<T>(ReadOnlySpan<byte>)`), `IUiContract<T>`, `UiInstance` (`IsAlive`, `Matches`, `Get`/`Set` + `Boolean`, `Int32`, `Single`, `Color`, `String`, `Asset`) | the game UI's instances and values |
+| `UI` (`Instances`, `ShowScreen<T>(in T)`, `PushModal<T>(in T)`, `PopModal()`, `PopModal<T>(in T)`, `Hide<T>(in T)`, `CapturesPointer`, `CapturesKeyboard`, `CapturesGamepad`), `UiInstances` (`Get<T>(ReadOnlySpan<byte>)`), `IUiContract<T>`, `UiInstance` (`IsAlive`, `Matches`, `Get`/`Set` + `Boolean`, `Int32`, `Single`, `Color`, `String`, `Asset`) | the game UI's instances and values |
 | `UiEvent<TArgs>` (`Subscribe(ScriptBehaviour, UiHandler<TArgs>)`), `UiHandler<TArgs>`, `IUiEventArgs<T>`, `UiEventInfo`, `UiChangeMethod`, `UiSubscription` (`IsActive`, `Dispose`) | the game UI's events |
 | `UiReadOnlyException`, `UiInstanceNotAliveException`, `UiContractMismatchException` | the game UI's failures |
 <!-- doc-content:functions:end -->

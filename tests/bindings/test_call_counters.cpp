@@ -80,9 +80,10 @@ TEST_SUITE("bindings/call_counters") {
         CHECK(static_cast<u32>(native_function_id::window_set_size) == 162);
         CHECK(static_cast<u32>(native_function_id::window_set_fullscreen) == 163);
         CHECK(static_cast<u32>(native_function_id::render_mesh_exists) == 164);
-        CHECK(static_cast<u32>(native_function_id::render_mesh_set_colour) == NATIVE_FUNCTION_COUNT - 1);
+        CHECK(static_cast<u32>(native_function_id::render_mesh_set_colour) == 170);
+        CHECK(static_cast<u32>(native_function_id::ui_present) == NATIVE_FUNCTION_COUNT - 1);
         CHECK(native_entry_descriptors().size() == NATIVE_FUNCTION_COUNT);
-        CHECK(BINDINGS_ENTRY_COUNT == 146);
+        CHECK(BINDINGS_ENTRY_COUNT == 147);
     }
 
     TEST_CASE("call_counters - descriptor order is the .inl order and matches scripting's table") {

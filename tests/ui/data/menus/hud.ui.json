@@ -1,0 +1,29 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 4,
+  "nextMemberId": 2,
+  "contract": {"name": "RoundHud", "events": [{"id": 1, "name": "PauseRequested"}]},
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "children": [
+      {
+        "id": 2,
+        "type": "button",
+        "colour": [0.1, 0.3, 0.5, 1],
+        "layout": {
+          "x": {"anchor": 0, "position": 16, "size": {"mode": "FIXED", "value": 180}},
+          "y": {"anchor": 0, "position": 16, "size": {"mode": "FIXED", "value": 60}},
+          "pivot": [0, 0]
+        },
+        "children": [{"id": 3, "type": "label", "text": "Pause", "size": 28}]
+      }
+    ]
+  },
+  "routes": [
+    {"node": 2, "on": "clicked", "do": [{"do": "emit", "event": "PauseRequested"}]},
+    {"action": "MENU", "do": [{"do": "emit", "event": "PauseRequested"}]}
+  ]
+}

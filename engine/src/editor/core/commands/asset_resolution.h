@@ -72,6 +72,7 @@ namespace conjure::editor::resolving {
         bool closeScene = false;
         std::vector<std::pair<std::string, std::string>> transfers = {};
         std::set<std::string> absent = {};
+        std::set<std::string> inherited = {};    // refresh without editing these widgets
 
         [[nodiscard]] usize memory() const noexcept;
     };

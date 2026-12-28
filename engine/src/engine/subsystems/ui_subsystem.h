@@ -45,22 +45,23 @@
 //   engine.ui_publish   SYNC     MAIN_THREAD | RUNS_WHILE_PAUSED, before engine.render_sync and engine.audio_sync
 //   engine.ui_update    SYNC     EXCLUSIVE | RUNS_WHILE_PAUSED, after engine.ui_publish, before engine.audio_sync
 //   engine.ui_extract   EXTRACT  MAIN_THREAD | RUNS_WHILE_PAUSED, only with a renderer: uploads the glyph pool's
-//                                dirty pages and copies the GAME context's draw data into render_scene::uiLists, on
-//                                the game picture's target
+//                                dirty pages and copies the draw data of each context on the game picture (the
+//                                GAME one and the players' of a split screen) into render_scene::uiLists, on its target
 //
 // The baked pages of a RASTER or SDF font become textures when the font loads or reloads and go when its payload does,
 // on the asset events; a draw command names them by the payload's identity (font_page).
 //
-// The surface (application::current_game_ui_surface) decides where the GAME context lays out and draws: WINDOW is
-// the game's whole picture (the window's framebuffer, or a headless runtime's off-screen target, without the bars of
-// the project's aspect ratio: the extraction moves the paint to the picture's place in its target), PICTURE the Game
+// The surface (application::current_game_ui_surface) decides where the GAME context lays out and draws: WINDOW is the
+// game's whole picture (the window's framebuffer, or a headless runtime's off-screen target, without the bars of the
+// project's aspect ratio: the extraction moves the paint to the picture's place in its target), PICTURE the Game
 // panel's target, HIDDEN nowhere. A context that has not had a non-empty surface since start_game lays out against the
 // WINDOW one, so a layout exists before the first picture; while the surface is empty only focus and cursor enter or
 // leave events reach the runtime (they drop its hover and an armed press), the capture flags stay NONE and nothing is
-// extracted. A list is extracted only onto a real picture: the swapchain of a windowed runtime,
-// the off-screen target of a headless one, or the target a host named. The editor's back buffer is never one, so an
-// editor extracts only for a host's picture. With no camera the renderer clears that picture under the UI (13.4);
-// once the UI paints nothing, one empty list clears it a last time and then no list is extracted.
+// extracted; the last move is kept and routed when the surface shows again. A list is extracted only onto a real
+// picture: the swapchain of a windowed runtime, the off-screen target of a headless one, or the target a host named.
+// The editor's back buffer is never one, so an editor extracts only for a host's picture. With no camera the renderer
+// clears that picture under the UI (13.4); once the UI paints nothing, one empty list clears it a last time and then no
+// list is extracted.
 //
 // In a runtime (engine_config::editor false) post_startup calls start_game with the project's ui settings: it loads
 // the registry ui.registry names and creates its STARTUP instances, before the startup scene and so before
@@ -195,6 +196,7 @@ namespace conjure::engine {
             assets::asset_handle mEngineFontHold = {};      // the engine font, held while it is the global fallback
             assets::asset_handle mRegistry = {};            // held while the game's instances exist
             std::vector<assets::asset_handle> mDocuments = {};
+            std::optional<platform::mouse_move_event> mMissedMove = {};     // the last one with the surface empty
             math::rect mSurfaceRect = {};                   // the rectangle the GAME context lays out in this frame
             game_screen mScreen = {};                       // the game's screen; maps pointers in WINDOW mode
             bool mScreenTaken = false;                      // mScreen is this event pump's
@@ -231,7 +233,8 @@ namespace conjure::engine {
             /// events to them and draws text that names no family with the settings' default font, which is loaded
             /// and held resident before the first instance exists (19 12.8); one that does not load is logged once
             /// and that text draws the tofu family. With the settings' engineFontFallback the engine font is held
-            /// too, and draws the characters no other font of a text has (19 12.1.16). Succeeds and creates nothing
+            /// too, and draws the characters no other font of a text has (19 12.1.16). The GAME context takes the
+            /// settings' scale policy and reference size (19 11.3). Succeeds and creates nothing
             /// without a registry or when they exist already. Fails with NOT_FOUND, the registry load's error or
             /// INVALID_STATE for an asset that is not a UI registry, creating nothing; a document that fails to load is
             /// logged and creates no instance. Main thread only.
@@ -246,8 +249,8 @@ namespace conjure::engine {
             void stop_game();
 
             /// <summary>
-            /// True when the last extraction wrote a GAME list with at least one command: the editor's Game panel
-            /// shows the picture for it when no camera draws the game.
+            /// True when the last extraction wrote a list of the game with at least one command: the editor's Game
+            /// panel shows the picture for it when no camera draws the game.
             /// </summary>
             [[nodiscard]] bool has_game_list() const noexcept {
                 return mGameListExtracted;
@@ -281,6 +284,7 @@ namespace conjure::engine {
             void hold_engine_font(bool wanted);
             void use_engine_font();
             void refresh_surface() noexcept;
+            void route_missed_move();       // once the surface shows again, so that the runtime knows where it is
             [[nodiscard]] platform::event to_surface_event(const platform::event &event) const noexcept;
             void handle_asset_event(const assets::asset_event &event);
             void publish(ecs::system_context &systemContext);
@@ -289,6 +293,7 @@ namespace conjure::engine {
             void upload_font_pages(assets::asset_id font);
             void release_font_pages(assets::asset_id font);
             void extract(renderer::render_scene &target);
+            void fill_list(renderer::ui_draw_list &list, const ui::draw_data &paint) const;
 #endif
     };
 }

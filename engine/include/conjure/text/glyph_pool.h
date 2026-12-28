@@ -205,6 +205,12 @@ namespace conjure::text {
             void begin_frame();
 
             /// <summary>
+            /// Counts a page as drawn this frame, so that no glyph of the frame takes it: what a caller draws again
+            /// without a lookup stays. A page not open yet changes nothing.
+            /// </summary>
+            void keep_page(u16 page) noexcept;
+
+            /// <summary>
             /// Finds a glyph of 'family', queuing it when it is not cached; the pool keeps the family's payload alive
             /// while it holds a face or a request of it. 'key.family' must be family.identity() (asserted).
             /// </summary>

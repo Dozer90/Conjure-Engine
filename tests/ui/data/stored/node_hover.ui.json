@@ -1,0 +1,40 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 20,
+  "nextMemberId": 10,
+  "contract": {
+    "name": "Stored",
+    "properties": [
+      {
+        "id": 1,
+        "name": "Count",
+        "kind": "INT",
+        "default": 0
+      }
+    ],
+    "events": [
+      {
+        "id": 2,
+        "name": "Pressed"
+      }
+    ]
+  },
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "children": [
+      {
+        "id": 2,
+        "type": "button",
+        "name": "Help",
+        "hover": {
+          "delay": 0.4
+        }
+      }
+    ]
+  },
+  "bindings": [],
+  "routes": []
+}

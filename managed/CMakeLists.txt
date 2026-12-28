@@ -376,6 +376,14 @@ set(CONJURE_TEST_SCRIPT_SOURCES
     Conjure.TestScripts/UiAssemblyProbes.cs
     Conjure.TestScripts/UiProbes.cs
     Conjure.TestScripts/UiPropertySetProbe.cs
+    Conjure.TestScripts/GameFlow.cs
+    Conjure.TestScripts/Generated/Menus/GameOverMenu.g.cs
+    Conjure.TestScripts/Generated/Menus/GlobalUsings.g.cs
+    Conjure.TestScripts/Generated/Menus/PauseMenu.g.cs
+    Conjure.TestScripts/Generated/Menus/RoundHud.g.cs
+    Conjure.TestScripts/Generated/Menus/SettingsMenu.g.cs
+    Conjure.TestScripts/Generated/Menus/StartMenu.g.cs
+    Conjure.TestScripts/Generated/Menus/UiInstances.g.cs
     Conjure.TestScripts/Generated/UI/GameplayHud.g.cs
     Conjure.TestScripts/Generated/UI/GlobalUsings.g.cs
     Conjure.TestScripts/Generated/UI/UiInstances.g.cs

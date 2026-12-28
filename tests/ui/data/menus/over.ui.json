@@ -1,0 +1,39 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "navigation": "CAPTURE",
+  "blocksInput": true,
+  "defaultFocus": 3,
+  "nextNodeId": 5,
+  "nextMemberId": 2,
+  "contract": {"name": "GameOverMenu", "events": [{"id": 1, "name": "Retry"}]},
+  "root": {
+    "id": 1,
+    "type": "stack",
+    "axis": "COLUMN",
+    "justify": "CENTRE",
+    "alignItems": "CENTRE",
+    "gap": 12,
+    "children": [
+      {
+        "id": 2,
+        "type": "label",
+        "text": "Game Over",
+        "size": 36,
+        "layout": {"x": {"size": {"mode": "FIT"}}, "y": {"size": {"mode": "FIXED", "value": 54}}}
+      },
+      {
+        "id": 3,
+        "type": "button",
+        "colour": [0.1, 0.3, 0.5, 1],
+        "layout": {
+          "x": {"size": {"mode": "FIXED", "value": 320}},
+          "y": {"size": {"mode": "FIXED", "value": 60}}
+        },
+        "children": [{"id": 4, "type": "label", "text": "Retry", "size": 28}]
+      }
+    ]
+  },
+  "routes": [{"node": 3, "on": "clicked", "do": [{"do": "emit", "event": "Retry"}]}]
+}

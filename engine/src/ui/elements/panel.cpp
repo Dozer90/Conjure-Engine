@@ -2,8 +2,8 @@
 
 namespace conjure::ui::detail {
 
-    void paint_box(const element &box, const math::rect &rect, draw_writer &out) {
-        const u32 fill = pack_display_colour(box.colour);
+    void paint_box(const math::vec4 &colour, const math::rect &rect, f32 opacity, draw_writer &out) {
+        const u32 fill = fade_colour(pack_display_colour(colour), opacity);
         if ((fill >> 24) == 0) {
             return;
         }

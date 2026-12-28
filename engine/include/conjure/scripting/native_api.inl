@@ -289,3 +289,6 @@ CONJURE_NATIVE_FN(render, mesh_get_shadow, int32_t, (uint64_t entity, int32_t sh
 CONJURE_NATIVE_FN(render, mesh_set_shadow, int32_t, (uint64_t entity, int32_t shadow, int32_t enabled))
 CONJURE_NATIVE_FN(render, mesh_get_colour, int32_t, (uint64_t entity, conjure_vec4 *out))
 CONJURE_NATIVE_FN(render, mesh_set_colour, int32_t, (uint64_t entity, const conjure_vec4 *value))
+
+// Menu operations in queue order. Push (0), pop (1), pop if top (2), hide (3).
+CONJURE_NATIVE_FN(ui, present, int32_t, (uint64_t instance, int32_t operation))

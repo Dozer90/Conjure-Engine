@@ -96,8 +96,9 @@ namespace conjure::text {
     inline constexpr u32 DEFAULT_ATLAS_PAGE_SIZE = 1024;
     inline constexpr u32 DEFAULT_ATLAS_PADDING_PX = 1;
     inline constexpr u32 DEFAULT_ATLAS_MAX_PAGES = 16;
-    // The scales of windows 720, 900, 1080, 1440 and 2160 pixels high, over the reference height of 1080. A new
-    // project's window is 900 high.
+    // The scales of windows 720, 900, 1080, 1440 and 2160 pixels high, over the reference height of 1080: the scales of
+    // the UI while project.json's "ui.reference_size" and "ui.scale_policy" are their defaults. A project with others
+    // names its own. A new project's window is 900 high.
     inline constexpr std::array<f64, 5> DEFAULT_RASTER_SCALES = {0.667, 0.833, 1.0, 1.333, 2.0};
 
     /// <summary>

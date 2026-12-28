@@ -12,7 +12,7 @@ test harness - consumes three types: `window`, `event` and `input_state`.
 | `window.h` | `window` (abstract; `pump_events() -> std::span<const event>`, `should_close` / `request_close` / `cancel_close`, sizes in logical and pixel units, title / size / position / fullscreen / cursor mode / clipboard / icon, `native_handle()`, Vulkan helpers, `as_null()`), `window_desc`, `window_flags`, `cursor_mode`, `display_server_hint`, `validate_window_desc`, `validate_window_icon`, `create_window(desc) -> result<unique_ptr<window>>`, `live_window_count` |
 | `null_backend.h` | `null_backend final : window` - the virtual window: no OS calls, one "Null Monitor" 1920x1080@60, in-memory clipboard / cursor mode / gamepad names / icon images (`icons()`), test controls `push_event`, `simulate_resize / content_scale / monitor_scale / focus / minimise / close / drop_files`, `pending_event_count` |
 | `event.h` | the trivially copyable event structs, `input_event` (nine input alternatives) and `event` (plus six window alternatives, same prefix order), `is_input_event`, `to_input_event`, `to_event`, `event_as<T>`, `event_name`, `to_string(event)` |
-| `input.h` | `input`: `apply(event)` and `inject(input_event)` run the same state machine, `end_frame()` publishes the snapshot, `snapshot()`, `release_all()`, `skip_next_mouse_delta()`, `input_stats` |
+| `input.h` | `input`: `apply(event)` and `inject(input_event)` run the same state machine, `end_frame()` publishes the snapshot, `snapshot()`, `release_all()`, `skip_next_mouse_delta()`, `input_stats`; `change_cursor_mode(window, input, mode)` |
 | `input_state.h` | `input_state` (512-key `key_bitset`s for down / pressed / released, modifiers, mouse position / delta / scroll, button masks, four `gamepad_state`, up to 16 text code points per frame); the shape `conjure_input_block` matches (the `key_bitset` shape the frame block copies is pinned in `input_state.cpp`) |
 | `key.h`, `mouse_button.h`, `gamepad.h`, `button_action.h` | GLFW-numbered enumerations (`key::SPACE == 32` ... `key::MENU == 348`, `key::DEL`), `to_string` / `parse_*` (case-insensitive), `is_valid_*`, `key_modifier_flags` with `to_string` / `parse_key_modifier_flags` |
 | `backend.h` | `backend_kind` (`NULL_BACKEND`, `GLFW`), `parse_backend_kind` (`UNKNOWN_BACKEND`), `is_backend_compiled`, `default_backend_kind` |
@@ -34,7 +34,8 @@ test harness - consumes three types: `window`, `event` and `input_state`.
   clears edges, `mouseDelta`, `scrollDelta` and text. Levels (`keysDown`, positions, axes, `connected`,
   `cursorInWindow`, `modifiers`) persist. `snapshot()` is a reference to the published copy.
 - **Mouse delta** is skipped for the first move after construction, after a `cursor_enter_event{true}` and after
-  `skip_next_mouse_delta()` (call it after `set_cursor_mode`, where the OS repositions the cursor).
+  `skip_next_mouse_delta()`. `change_cursor_mode` calls it when the window's cursor mode changed, where the OS
+  repositions the cursor.
 - **Cursor shape** is independent of the game's cursor mode. Both backends record the requested `cursor_shape`.
   GLFW caches each standard cursor on first use and uses the desktop default for unavailable shapes, with one WARN
   per missing shape and no ERROR. `cursor_shape::NONE` hides the pointer only in `cursor_mode::NORMAL`; a call whose

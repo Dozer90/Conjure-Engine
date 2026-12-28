@@ -1,0 +1,51 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 20,
+  "nextMemberId": 10,
+  "contract": {
+    "name": "Stored",
+    "properties": [
+      {
+        "id": 1,
+        "name": "Count",
+        "kind": "INT",
+        "default": 0
+      },
+      {
+        "id": 3,
+        "name": "Volume",
+        "kind": "FLOAT",
+        "default": 0.5
+      }
+    ],
+    "events": [
+      {
+        "id": 2,
+        "name": "Pressed"
+      }
+    ]
+  },
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "children": [
+      {
+        "id": 2,
+        "type": "text_input",
+        "name": "Amount",
+        "filter": "DECIMAL",
+        "value": 1.5,
+        "numeric": {
+          "min": 0,
+          "max": "Volume",
+          "decimals": 2,
+          "step": 0.25
+        }
+      }
+    ]
+  },
+  "bindings": [],
+  "routes": []
+}

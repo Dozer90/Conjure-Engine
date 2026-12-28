@@ -170,6 +170,14 @@ namespace conjure::editor::ui {
                 choices.labels = choices.options;
                 choices.labels[0] = "Fill the window";
                 choices.count = choices.options.size();
+            } else if (section == "ui" && key == "scale_policy") {
+                choices.options = {
+                    engine::to_string(conjure::ui::scale_policy::MATCH_MIN),
+                    engine::to_string(conjure::ui::scale_policy::MATCH_HEIGHT),
+                    engine::to_string(conjure::ui::scale_policy::PHYSICAL),
+                };
+                choices.labels = {"Fit Width and Height", "Match Height", "Screen's Scale"};
+                choices.count = 3;
             }
             return choices;
         }
@@ -222,9 +230,10 @@ namespace conjure::editor::ui {
             return {};
         }
 
-        [[nodiscard]] bool is_vector3(const core::json::value &item) noexcept {
-            return item.is_array() && item.size() == 3 && item[0].is_number() && item[1].is_number() &&
-              item[2].is_number();
+        // Two or three numbers: a size or the gravity.
+        [[nodiscard]] bool is_vector(const core::json::value &item) noexcept {
+            return item.is_array() && (item.size() == 2 || item.size() == 3) && item[0].is_number() &&
+              item[1].is_number() && (item.size() == 2 || item[2].is_number());
         }
 
         /// <summary>
@@ -1504,8 +1513,8 @@ namespace conjure::editor::ui {
             // and its menu copies the member's name in the file ("time.max_fixed_steps_per_frame").
             const std::string label = label_of(sectionKey, key);
             const std::string_view text = help::setting_text(sectionKey, key);
-            // A list or an object of the engine's settings has no field here (a vector of three numbers has).
-            const bool listed = (stored.is_array() || stored.is_object()) && !is_vector3(stored);
+            // A list or an object of the engine's settings has no field here (vectors have).
+            const bool listed = (stored.is_array() || stored.is_object()) && !is_vector(stored);
             std::string hint = editable && listed ? with_edit_hint(text) : std::string(text);
             if (const auto *field = text_field_of(sectionKey, key)) {
                 const engine::ui_text_settings defaults = {};
@@ -1650,12 +1659,17 @@ namespace conjure::editor::ui {
             }
             return;
         }
-        if (is_vector3(current)) {
-            std::array<f32, 3> vector = {current[0].as_f32(), current[1].as_f32(), current[2].as_f32()};
-            const kit::vector_field_props props = {.number = {.speed = PROJECT_SETTINGS_PANEL_FLOAT_SPEED}};
+        if (is_vector(current)) {
+            const bool size = current.size() == 2;      // in whole steps, as the window's are
+            std::array<f32, 3> vector = {current[0].as_f32(), current[1].as_f32(), size ? 0.0f : current[2].as_f32()};
+            const std::span<f32> shown = std::span<f32>(vector).first(current.size());
+            const kit::vector_field_props props = {
+              .number = {.speed = size ? INTEGER_SPEED : PROJECT_SETTINGS_PANEL_FLOAT_SPEED}
+            };
             const kit::edit_result edit =
-              kit::vector_field(VALUE_KEY, vector, props, setting_slot(row, TEXT_WIDTH));
-            const core::json::document edited = core::json::array({vector[0], vector[1], vector[2]});
+              kit::vector_field(VALUE_KEY, shown, props, setting_slot(row, TEXT_WIDTH));
+            const core::json::document edited = size ? core::json::array({vector[0], vector[1]})
+                                                     : core::json::array({vector[0], vector[1], vector[2]});
             if (track_number_edit(edit, pointer, edited)) {
                 (void) apply_setting(context, section, key, edited);
             }

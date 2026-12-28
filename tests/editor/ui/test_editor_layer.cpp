@@ -242,6 +242,115 @@ namespace {
         }
         return false;
     }
+
+    /// <summary>
+    /// The windowed editor on the null platform with a scene of a new project and the Game panel in front: the events
+    /// go in through the window and take the engine's own way through ImGui's layer, the panels and the input state.
+    /// </summary>
+    class played_editor {
+        private:
+            testing::log_capture mLogs = {};
+            testing::temp_directory mUserConfig = {};
+            testing::temp_directory mParent = {};
+
+        public:
+            editor_application application = {};
+            editor_layer *ui = nullptr;
+            platform::null_backend *window = nullptr;
+
+        public:
+            explicit played_editor(std::string_view project) {
+                editor_options options = editor_test::scratch_editor_options(mUserConfig.path());
+                options.headless = false;
+                options.noScripting = true;
+                options.engineArguments.emplace_back("--headless");
+                CONJURE_REQUIRE_OK(application.initialise(options, [](editor_context &owner) {
+                    return create_editor_layer(owner);
+                }));
+                pump_frames(application, 2);
+                create_and_open(application, mParent.path(), project);
+                // A new project has no scene, and Play needs one.
+                command_request scene = {};
+                scene.name = "scene.new";
+                scene.args = core::json::object({{"name", std::string(project)}});
+                CONJURE_REQUIRE_OK(context().dispatcher().execute(scene));
+                ui = live_layer<editor_layer>(application);
+                REQUIRE(ui != nullptr);
+                REQUIRE(context().has_scene());
+                REQUIRE(ui->workspace()->show_panel("game"));
+                pump_frames(application, 4);
+                window = context().engine_context().window->as_null();
+                REQUIRE(window != nullptr);
+            }
+
+        public:
+            [[nodiscard]] editor_context &context() {
+                return application.context();
+            }
+
+            /// <summary>
+            /// What the game reads: the engine's input state.
+            /// </summary>
+            [[nodiscard]] const platform::input &input() {
+                return *context().engine_context().input;
+            }
+
+            [[nodiscard]] math::vec2 centre_of(std::string_view panel) const {
+                const ImGuiWindow *found = ImGui::FindWindowByName(editor_panel::window_name_for("", panel).c_str());
+                REQUIRE(found != nullptr);
+                const ImVec2 centre = found->Rect().GetCenter();
+                return math::vec2(centre.x, centre.y);
+            }
+
+            [[nodiscard]] bool focused(std::string_view panel) const {
+                const ImGuiWindow *found = ImGui::FindWindowByName(editor_panel::window_name_for("", panel).c_str());
+                const ImGuiWindow *now = ImGui::GetCurrentContext()->NavWindow;
+                return found != nullptr && now != nullptr && now->RootWindow == found;
+            }
+
+            void move(const math::vec2 &position) {
+                window->push_event(platform::mouse_move_event{.position = position});
+                pump_frames(application, 3);
+            }
+
+            /// <summary>
+            /// A click; true when the engine's input, the game's, got its press.
+            /// </summary>
+            bool click() {
+                platform::mouse_button_event button = {};
+                button.button = platform::mouse_button::LEFT;
+                button.action = platform::button_action::PRESS;
+                window->push_event(button);
+                pump_frames(application, 1);
+                const bool pressed = input().snapshot().is_mouse_button_pressed(platform::mouse_button::LEFT);
+                pump_frames(application, 2);
+                button.action = platform::button_action::RELEASE;
+                window->push_event(button);
+                pump_frames(application, 3);
+                return pressed;
+            }
+
+            /// <summary>
+            /// Presses and releases a key; true when the engine's input, the game's, got its press.
+            /// </summary>
+            bool press(
+              platform::key code,
+              platform::key_modifier_flags modifiers = platform::key_modifier_flags::NONE
+            ) {
+                platform::key_event key = {};
+                key.keyCode = code;
+                key.modifiers = modifiers;
+                key.action = platform::button_action::PRESS;
+                window->push_event(key);
+                pump_frames(application, 1);
+                const bool pressed = input().snapshot().is_key_pressed(code);
+                pump_frames(application, 1);
+                key.action = platform::button_action::RELEASE;
+                window->push_event(key);
+                pump_frames(application, 3);
+                return pressed;
+            }
+    };
 }
 
 TEST_SUITE("editor/ui/editor_layer") {
@@ -638,74 +747,18 @@ TEST_SUITE("editor/ui/editor_layer") {
     }
 
     TEST_CASE("editor_layer - a game that holds the cursor has the mouse everywhere, until a pause or a stop") {
-        // The windowed editor on the null platform, as above: the events go in through the window and take the engine's
-        // own way through ImGui's layer, the panels and the input state.
-        testing::log_capture logs = {};
-        const testing::temp_directory userConfig = {};
-        const testing::temp_directory parent = {};
-        editor_options options = editor_test::scratch_editor_options(userConfig.path());
-        options.headless = false;
-        options.noScripting = true;
-        options.engineArguments.emplace_back("--headless");
-        editor_application application = {};
-        CONJURE_REQUIRE_OK(application.initialise(options, [](editor_context &context) {
-            return create_editor_layer(context);
-        }));
-        pump_frames(application, 2);
-        create_and_open(application, parent.path(), "MouseLook");
-        editor_context &context = application.context();
-        // A new project has no scene, and Play needs one.
-        command_request scene = {};
-        scene.name = "scene.new";
-        scene.args = core::json::object({{"name", "MouseLook"}});
-        CONJURE_REQUIRE_OK(context.dispatcher().execute(scene));
-        editor_layer *ui = live_layer<editor_layer>(application);
-        REQUIRE(ui != nullptr);
-        REQUIRE(context.has_scene());
-        REQUIRE(ui->workspace()->show_panel("game"));
-        pump_frames(application, 4);
-        platform::null_backend *window = context.engine_context().window->as_null();
-        REQUIRE(window != nullptr);
-        const platform::input &input = *context.engine_context().input;
-        const auto centre_of = [](std::string_view panel) {
-            const ImGuiWindow *found = ImGui::FindWindowByName(editor_panel::window_name_for("", panel).c_str());
-            REQUIRE(found != nullptr);
-            const ImVec2 centre = found->Rect().GetCenter();
-            return math::vec2(centre.x, centre.y);
-        };
-        const auto focused = [](std::string_view panel) {
-            const ImGuiWindow *found = ImGui::FindWindowByName(editor_panel::window_name_for("", panel).c_str());
-            const ImGuiWindow *now = ImGui::GetCurrentContext()->NavWindow;
-            return found != nullptr && now != nullptr && now->RootWindow == found;
-        };
-        const auto move = [&](const math::vec2 &position) {
-            window->push_event(platform::mouse_move_event{.position = position});
-            pump_frames(application, 3);
-        };
-        // A click; true when the engine's input, the game's, got its press.
-        const auto click = [&]() {
-            platform::mouse_button_event button = {};
-            button.button = platform::mouse_button::LEFT;
-            button.action = platform::button_action::PRESS;
-            window->push_event(button);
-            pump_frames(application, 1);
-            const bool pressed = input.snapshot().is_mouse_button_pressed(platform::mouse_button::LEFT);
-            pump_frames(application, 2);
-            button.action = platform::button_action::RELEASE;
-            window->push_event(button);
-            pump_frames(application, 3);
-            return pressed;
-        };
+        // The windowed editor on the null platform, as above.
+        played_editor rig("MouseLook");
+        editor_application &application = rig.application;
+        editor_context &context = rig.context();
+        platform::null_backend *window = rig.window;
+        const platform::input &input = rig.input();
+        const auto centre_of = [&](std::string_view panel) { return rig.centre_of(panel); };
+        const auto focused = [&](std::string_view panel) { return rig.focused(panel); };
+        const auto move = [&](const math::vec2 &position) { rig.move(position); };
+        const auto click = [&]() { return rig.click(); };
         const auto press_f5 = [&](platform::key_modifier_flags modifiers) {
-            platform::key_event key = {};
-            key.keyCode = platform::key::F5;
-            key.modifiers = modifiers;
-            key.action = platform::button_action::PRESS;
-            window->push_event(key);
-            pump_frames(application, 2);
-            key.action = platform::button_action::RELEASE;
-            window->push_event(key);
-            pump_frames(application, 3);
+            (void) rig.press(platform::key::F5, modifiers);
         };
         const math::vec2 picture = centre_of("game");
         const math::vec2 assets = centre_of("assets");
@@ -714,7 +767,7 @@ TEST_SUITE("editor/ui/editor_layer") {
         REQUIRE(context.play().state() == play_state::PLAYING);
         // The game takes the cursor while another panel has the focus: its first click gives the Game panel the focus,
         // though ImGui does not see that click.
-        REQUIRE(ui->workspace()->show_panel("assets"));
+        REQUIRE(rig.ui->workspace()->show_panel("assets"));
         pump_frames(application, 4);
         move(picture);
         CONJURE_REQUIRE_OK(window->set_cursor_mode(platform::cursor_mode::DISABLED));
@@ -741,7 +794,7 @@ TEST_SUITE("editor/ui/editor_layer") {
             CHECK(context.play().state() == play_state::PLAYING);
         }
         SUBCASE("the game is paused") {
-            // The toolbar's Pause sends this; F5 does nothing while a game plays.
+            // The toolbar's Pause sends this; F5 is the game's key while it holds the mouse.
             press_f5(platform::key_modifier_flags::NONE);
             CHECK(context.play().state() == play_state::PLAYING);
             command_request pause = {};
@@ -755,7 +808,7 @@ TEST_SUITE("editor/ui/editor_layer") {
             CHECK(context.play().state() == play_state::EDITING);
         }
         SUBCASE("another panel takes the focus") {
-            REQUIRE(ui->workspace()->show_panel("assets"));
+            REQUIRE(rig.ui->workspace()->show_panel("assets"));
             pump_frames(application, 4);
             CHECK(context.play().state() == play_state::PLAYING);
         }
@@ -862,6 +915,17 @@ TEST_SUITE("editor/ui/editor_layer") {
             CHECK_FALSE(layer.on_event(engineContext, platform::event(platform::focus_event{.focused = false})));
             expected = elsewhere;
         }
+        SUBCASE("a game asking for Normal each frame leaves a number drag locked") {
+            start();
+            (void) editor.ok("play.start");
+            for (int frame = 0; frame < 3; ++frame) {
+                CONJURE_REQUIRE_OK(editor.context().engine().set_game_cursor_mode(platform::cursor_mode::NORMAL));
+                CHECK(window->current_cursor_mode() == platform::cursor_mode::DISABLED);
+                CHECK(layer.number_captured());
+            }
+            (void) editor.ok("play.stop");
+            layer.on_detach(engineContext);
+        }
         SUBCASE("the Game panel only releases a lock of its own on Pause") {
             start();
             game_panel game;
@@ -871,6 +935,7 @@ TEST_SUITE("editor/ui/editor_layer") {
             game.update(editor.context());
             CHECK(window->current_cursor_mode() == platform::cursor_mode::DISABLED);
             (void) editor.ok("play.stop");
+            CHECK(window->current_cursor_mode() == platform::cursor_mode::DISABLED);
             layer.on_detach(engineContext);
         }
         SUBCASE("detaching the workspace unlocks before the next draw") {
@@ -882,6 +947,359 @@ TEST_SUITE("editor/ui/editor_layer") {
         CHECK(window->cursor_position() == expected);
         if (layer.workspace() != nullptr) {
             layer.on_detach(engineContext);
+        }
+    }
+
+    TEST_CASE("editor_layer - F5 keeps its owner when the game changes cursor mode during Update") {
+        using platform::cursor_mode;
+        class cursor_change final : public engine::layer {
+            public:
+                bool armed = false;
+                cursor_mode mode = cursor_mode::NORMAL;
+
+            public:
+                cursor_change() : layer("Game cursor change") {}
+
+                void on_update(engine::engine_context &context) override {
+                    if (armed) {
+                        armed = false;
+                        CONJURE_REQUIRE_OK(context.app->set_game_cursor_mode(mode));
+                    }
+                }
+        };
+        played_editor rig("PlayKeyOwner");
+        auto &app = rig.context().engine();
+        auto change = std::make_unique<cursor_change>();
+        auto &game = *change;
+        REQUIRE(app.layers().push_layer(std::move(change)) != nullptr);
+        pump_frames(rig.application, 2);
+        (void) rig.press(platform::key::F5);
+        rig.move(rig.centre_of("game"));
+        REQUIRE(rig.click());
+        REQUIRE(rig.focused("game"));
+        SUBCASE("the game frees the pointer in response to its own F5") {
+            CONJURE_REQUIRE_OK(app.set_game_cursor_mode(cursor_mode::DISABLED));
+            game.armed = true;
+            CHECK(rig.press(platform::key::F5));
+            CHECK_FALSE(game.armed);
+            CHECK(app.game_cursor_mode() == cursor_mode::NORMAL);
+            CHECK(rig.context().play().state() == play_state::PLAYING);
+        }
+        SUBCASE("the game takes the pointer after the editor has claimed F5") {
+            game.mode = cursor_mode::CAPTURED;
+            game.armed = true;
+            CHECK_FALSE(rig.press(platform::key::F5));
+            CHECK_FALSE(game.armed);
+            CHECK(rig.context().play().state() == play_state::PAUSED);
+        }
+    }
+
+    TEST_CASE("editor_layer - F5 uses the last move before the editor got focus") {
+        played_editor rig("UnfocusedMove");
+        const auto picture = rig.centre_of("game");
+        rig.window->simulate_focus(false);
+        rig.move(picture);
+        rig.window->simulate_focus(true);
+        pump_frames(rig.application, 3);
+        (void) rig.press(platform::key::F5);
+        REQUIRE(rig.context().play().state() == play_state::PLAYING);
+        CHECK(rig.input().snapshot().mousePosition == picture);
+        CHECK(rig.click());
+    }
+
+    TEST_CASE("editor_layer - F5 starts and resumes with a stationary pointer over the Game picture") {
+        played_editor rig("StationaryPointer");
+        const auto picture = rig.centre_of("game");
+        rig.move(picture);
+        (void) rig.press(platform::key::F5);
+        REQUIRE(rig.context().play().state() == play_state::PLAYING);
+        CHECK(rig.input().snapshot().mousePosition == picture);
+        CHECK(rig.click());
+        REQUIRE(rig.focused("game"));
+        CHECK_FALSE(rig.press(platform::key::F5));
+        REQUIRE(rig.context().play().state() == play_state::PAUSED);
+        const auto after = picture + math::vec2(11.0f, 19.0f);
+        rig.move(after);
+        REQUIRE(rig.input().snapshot().mousePosition != after);
+        (void) rig.press(platform::key::F5);
+        REQUIRE(rig.context().play().state() == play_state::PLAYING);
+        CHECK(rig.input().snapshot().mousePosition == after);
+        CHECK(rig.click());
+        rig.window->push_event(platform::mouse_move_event{.position = after + math::vec2(1.0f)});
+        pump_frames(rig.application, 1);
+        CHECK(rig.input().snapshot().mouseDelta == math::vec2(0.0f));
+    }
+
+    TEST_CASE("editor_layer - F5 returns a hidden pointer on resume but Shift+F1 waits for a click") {
+        played_editor rig("HiddenPointer");
+        auto &app = rig.context().engine();
+        (void) rig.press(platform::key::F5);
+        rig.move(rig.centre_of("game"));
+        REQUIRE(rig.click());
+        REQUIRE(rig.focused("game"));
+        CONJURE_REQUIRE_OK(app.set_game_cursor_mode(platform::cursor_mode::HIDDEN));
+        CHECK_FALSE(rig.press(platform::key::F5));
+        REQUIRE(rig.context().play().state() == play_state::PAUSED);
+        CHECK(rig.window->current_cursor_mode() == platform::cursor_mode::NORMAL);
+        (void) rig.press(platform::key::F5);
+        REQUIRE(rig.context().play().state() == play_state::PLAYING);
+        CHECK(rig.window->current_cursor_mode() == platform::cursor_mode::HIDDEN);
+        CHECK_FALSE(rig.press(platform::key::F1, platform::key_modifier_flags::SHIFT));
+        CHECK(rig.window->current_cursor_mode() == platform::cursor_mode::NORMAL);
+        REQUIRE(app.game_cursor_released());
+        CHECK(rig.click());
+        CHECK(rig.window->current_cursor_mode() == platform::cursor_mode::HIDDEN);
+    }
+
+    TEST_CASE("editor_layer - F5 leaves a hidden game cursor visible in the Inspector until Game gets focus") {
+        played_editor rig("HiddenResume");
+        auto &app = rig.context().engine();
+        (void) rig.press(platform::key::F5);
+        rig.move(rig.centre_of("game"));
+        REQUIRE(rig.click());
+        REQUIRE(rig.focused("game"));
+        CONJURE_REQUIRE_OK(app.set_game_cursor_mode(platform::cursor_mode::HIDDEN));
+        CHECK_FALSE(rig.press(platform::key::F5));
+        REQUIRE(rig.context().play().state() == play_state::PAUSED);
+        rig.move(rig.centre_of("inspector"));
+        REQUIRE(rig.ui->workspace()->show_panel("inspector"));
+        pump_frames(rig.application, 4);
+        REQUIRE(rig.focused("inspector"));
+        (void) rig.press(platform::key::F5);
+        REQUIRE(rig.context().play().state() == play_state::PLAYING);
+        REQUIRE(rig.focused("inspector"));
+        CHECK(rig.window->current_cursor_mode() == platform::cursor_mode::NORMAL);
+        CHECK(app.game_cursor_released());
+        CHECK(app.game_cursor_mode() == platform::cursor_mode::HIDDEN);
+        REQUIRE(rig.ui->workspace()->show_panel("game"));
+        pump_frames(rig.application, 4);
+        REQUIRE(rig.focused("game"));
+        CHECK(rig.window->current_cursor_mode() == platform::cursor_mode::HIDDEN);
+        CHECK_FALSE(app.game_cursor_released());
+    }
+
+    TEST_CASE("editor_layer - a hidden game cursor survives a panel switch and a toolbar pause") {
+        played_editor rig("HiddenPanel");
+        auto &app = rig.context().engine();
+        (void) rig.press(platform::key::F5);
+        const auto picture = rig.centre_of("game");
+        rig.move(picture);
+        REQUIRE(rig.click());
+        REQUIRE(rig.focused("game"));
+        CONJURE_REQUIRE_OK(app.set_game_cursor_mode(platform::cursor_mode::HIDDEN));
+        rig.move(rig.centre_of("assets"));
+        (void) rig.click();
+        REQUIRE(rig.focused("assets"));
+        CHECK(rig.window->current_cursor_mode() == platform::cursor_mode::NORMAL);
+        REQUIRE(app.game_cursor_released());
+        CHECK(app.game_cursor_mode() == platform::cursor_mode::HIDDEN);
+        SUBCASE("the focus alone returns") {
+            REQUIRE(rig.ui->workspace()->show_panel("game"));
+            pump_frames(rig.application, 4);
+        }
+        SUBCASE("the toolbar sends Pause and Resume after Game lost focus") {
+            for (const auto *command : {"play.pause", "play.resume"}) {
+                command_request request = {};
+                request.name = command;
+                CONJURE_REQUIRE_OK(rig.context().dispatcher().execute(request));
+                pump_frames(rig.application, 3);
+                CHECK(rig.window->current_cursor_mode() == platform::cursor_mode::NORMAL);
+                CHECK(app.game_cursor_mode() == platform::cursor_mode::HIDDEN);
+            }
+            REQUIRE(rig.context().play().state() == play_state::PLAYING);
+            rig.move(picture);
+            CHECK(rig.window->current_cursor_mode() == platform::cursor_mode::NORMAL);
+            CHECK(rig.click());
+        }
+        CHECK(rig.focused("game"));
+        CHECK(rig.window->current_cursor_mode() == platform::cursor_mode::HIDDEN);
+        CHECK_FALSE(app.game_cursor_released());
+    }
+
+    TEST_CASE("editor_layer - Shift+F1 or another panel takes the mouse from a game until a click on its picture") {
+        using platform::cursor_mode;
+        using platform::key;
+        constexpr platform::key_modifier_flags SHIFT = platform::key_modifier_flags::SHIFT;
+        played_editor rig("ReleaseMouse");
+        engine::application &engine = rig.context().engine();
+        const math::vec2 picture = rig.centre_of("game");
+        const auto state = [&]() { return rig.context().play().state(); };
+        // The delta the game reads in the frame the mouse reaches a place.
+        const auto delta_at = [&](const math::vec2 &position) {
+            rig.window->push_event(platform::mouse_move_event{.position = position});
+            pump_frames(rig.application, 1);
+            return rig.input().snapshot().mouseDelta;
+        };
+
+        // F5 starts, and pauses and resumes a game that does not hold the mouse; none of it is a key of the game.
+        (void) rig.press(key::F5);
+        REQUIRE(state() == play_state::PLAYING);
+        rig.move(picture);
+        CHECK(rig.click());
+        REQUIRE(rig.focused("game"));
+        CHECK_FALSE(rig.press(key::F5));
+        CHECK(state() == play_state::PAUSED);
+        (void) rig.press(key::F5);
+        CHECK(state() == play_state::PLAYING);
+
+        for (const cursor_mode mode : {cursor_mode::DISABLED, cursor_mode::CAPTURED}) {
+            CAPTURE(static_cast<u32>(mode));
+            // Held, F5 and every other key are the game's.
+            CONJURE_REQUIRE_OK(engine.set_game_cursor_mode(mode));
+            pump_frames(rig.application, 2);
+            CHECK(rig.click());
+            CHECK(rig.press(key::F5));
+            CHECK(rig.press(key::W));
+            CHECK(state() == play_state::PLAYING);
+
+            CHECK_FALSE(rig.press(key::F1, SHIFT));
+            CHECK(rig.window->current_cursor_mode() == cursor_mode::NORMAL);
+            CHECK(state() == play_state::PLAYING);
+            CHECK(rig.press(key::W));
+
+            // A game that asks for the mouse every frame does not get it, nor any move over its picture.
+            const math::vec2 last = rig.input().snapshot().mousePosition;
+            for (u32 round = 0; round < 3; ++round) {
+                CONJURE_REQUIRE_OK(engine.set_game_cursor_mode(mode));
+                rig.move(picture + math::vec2(4.0f * static_cast<f32>(round), 10.0f));
+                CHECK(rig.window->current_cursor_mode() == cursor_mode::NORMAL);
+                CHECK(engine.game_cursor_mode() == mode);
+                CHECK(rig.input().snapshot().mousePosition == last);
+            }
+
+            // Neither do a pause and a resume give it back, nor a click while the game is paused.
+            CHECK_FALSE(rig.press(key::F5));
+            CHECK(state() == play_state::PAUSED);
+            CHECK_FALSE(rig.click());
+            (void) rig.press(key::F5);
+            CHECK(state() == play_state::PLAYING);
+            CHECK(rig.window->current_cursor_mode() == cursor_mode::NORMAL);
+
+            // The click on the picture does. The game sees neither the click nor a jump of the mouse.
+            CHECK_FALSE(rig.click());
+            CHECK_FALSE(engine.game_cursor_released());
+            CHECK(rig.window->current_cursor_mode() == mode);
+            CHECK(delta_at(picture + math::vec2(20.0f, -10.0f)) == math::vec2(0.0f));
+            CHECK(delta_at(picture + math::vec2(25.0f, -7.0f)) == math::vec2(5.0f, 3.0f));
+            CHECK(rig.click());
+            CHECK(rig.press(key::F5));
+            CHECK(state() == play_state::PLAYING);
+        }
+
+        // Another panel that takes the focus takes the mouse in the same way: by a click where the pointer shows, or
+        // from outside.
+        for (const cursor_mode mode : {cursor_mode::CAPTURED, cursor_mode::DISABLED}) {
+            CAPTURE(static_cast<u32>(mode));
+            CONJURE_REQUIRE_OK(engine.set_game_cursor_mode(mode));
+            pump_frames(rig.application, 2);
+            if (mode == cursor_mode::CAPTURED) {
+                rig.move(rig.centre_of("assets"));
+                (void) rig.click();
+            } else {
+                REQUIRE(rig.ui->workspace()->show_panel("assets"));
+                pump_frames(rig.application, 4);
+            }
+            REQUIRE(rig.focused("assets"));
+            CHECK(rig.window->current_cursor_mode() == cursor_mode::NORMAL);
+            CONJURE_REQUIRE_OK(engine.set_game_cursor_mode(mode));
+            // The shown pointer over the picture is the game's, as any game has it; a click brings the mode back.
+            rig.move(picture);
+            CHECK(rig.window->current_cursor_mode() == cursor_mode::NORMAL);
+            CHECK(rig.input().snapshot().mousePosition == picture);
+            CHECK(rig.click());
+            CHECK(rig.focused("game"));
+            CHECK(rig.window->current_cursor_mode() == mode);
+            CHECK(delta_at(picture + math::vec2(20.0f, -10.0f)) == math::vec2(0.0f));
+        }
+
+        // A button that was down at Shift+F1 is the game's: letting it go is no click that hands the mouse back.
+        CONJURE_REQUIRE_OK(engine.set_game_cursor_mode(cursor_mode::CAPTURED));
+        rig.move(picture);
+        platform::mouse_button_event button = {};
+        button.button = platform::mouse_button::LEFT;
+        button.action = platform::button_action::PRESS;
+        rig.window->push_event(button);
+        pump_frames(rig.application, 2);
+        CHECK_FALSE(rig.press(key::F1, SHIFT));
+        button.action = platform::button_action::RELEASE;
+        rig.window->push_event(button);
+        pump_frames(rig.application, 3);
+        CHECK(engine.game_cursor_released());
+        CHECK(rig.window->current_cursor_mode() == cursor_mode::NORMAL);
+
+        // The game opens its own menu meanwhile. After the click it finds the pointer where it is, not where it was.
+        const math::vec2 item = picture + math::vec2(-30.0f, 20.0f);
+        CONJURE_REQUIRE_OK(engine.set_game_cursor_mode(cursor_mode::NORMAL));
+        rig.move(item);
+        CHECK_FALSE(rig.click());
+        CHECK_FALSE(engine.game_cursor_released());
+        CHECK(rig.input().snapshot().mousePosition == item);
+        CHECK(rig.click());
+
+        // Stop while the editor has the mouse: the next game takes it as usual.
+        CONJURE_REQUIRE_OK(engine.set_game_cursor_mode(cursor_mode::DISABLED));
+        pump_frames(rig.application, 2);
+        CHECK_FALSE(rig.press(key::F1, SHIFT));
+        REQUIRE(engine.game_cursor_released());
+        CHECK_FALSE(rig.press(key::F5, SHIFT));
+        CHECK(state() == play_state::EDITING);
+        CHECK_FALSE(engine.game_cursor_released());
+        CHECK(rig.window->current_cursor_mode() == cursor_mode::NORMAL);
+        (void) rig.press(key::F5);
+        REQUIRE(state() == play_state::PLAYING);
+        CONJURE_REQUIRE_OK(engine.set_game_cursor_mode(cursor_mode::DISABLED));
+        CHECK(rig.window->current_cursor_mode() == cursor_mode::DISABLED);
+        rig.application.shutdown();
+    }
+
+    TEST_CASE("editor_layer - a paused game cannot take the mouse, by a Step either, and has it again after a click") {
+        using platform::cursor_mode;
+        using platform::key;
+        for (const bool everyFrame : {false, true}) {
+            CAPTURE(everyFrame);
+            played_editor rig("PausedMouse");
+            engine::application &engine = rig.context().engine();
+            const math::vec2 picture = rig.centre_of("game");
+            const auto state = [&]() { return rig.context().play().state(); };
+            const auto run = [&](const char *command) {
+                command_request request = {};
+                request.name = command;
+                CONJURE_REQUIRE_OK(rig.context().dispatcher().execute(request));
+                if (everyFrame) {
+                    // What a script does in the update a Step runs.
+                    CONJURE_REQUIRE_OK(engine.set_game_cursor_mode(cursor_mode::DISABLED));
+                }
+                pump_frames(rig.application, 2);
+            };
+            // With the Scene tab in front the game has no keyboard, so F5 pauses it though it holds the mouse.
+            (void) rig.press(key::F5);
+            REQUIRE(rig.ui->workspace()->show_panel("viewport"));
+            pump_frames(rig.application, 4);
+            CONJURE_REQUIRE_OK(engine.set_game_cursor_mode(cursor_mode::DISABLED));
+            pump_frames(rig.application, 2);
+            (void) rig.press(key::F5);
+            REQUIRE(state() == play_state::PAUSED);
+            CHECK(rig.window->current_cursor_mode() == cursor_mode::NORMAL);
+            for (u32 step = 0; step < 2; ++step) {
+                run("play.step");
+                CHECK(state() == play_state::PAUSED);
+                CHECK(rig.window->current_cursor_mode() == cursor_mode::NORMAL);
+            }
+            run("play.resume");
+            CHECK(rig.window->current_cursor_mode() == cursor_mode::NORMAL);
+            REQUIRE(rig.ui->workspace()->show_panel("game"));
+            pump_frames(rig.application, 4);
+            rig.move(picture);
+            CHECK_FALSE(rig.click());
+            CHECK(rig.window->current_cursor_mode() == cursor_mode::DISABLED);
+
+            // A game that asks for its mode as it ends leaves the editor its pointer.
+            run("play.pause");
+            run("play.stop");
+            CHECK(state() == play_state::EDITING);
+            CHECK(rig.window->current_cursor_mode() == cursor_mode::NORMAL);
+            CHECK_FALSE(engine.game_cursor_released());
+            rig.application.shutdown();
         }
     }
 

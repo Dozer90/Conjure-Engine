@@ -1,0 +1,70 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 20,
+  "nextMemberId": 10,
+  "contract": {
+    "name": "Stored",
+    "properties": [
+      {
+        "id": 1,
+        "name": "Count",
+        "kind": "INT",
+        "default": 0
+      },
+      {
+        "id": 3,
+        "name": "Volume",
+        "kind": "FLOAT",
+        "default": 0.5
+      }
+    ],
+    "events": [
+      {
+        "id": 2,
+        "name": "Pressed"
+      }
+    ]
+  },
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "children": [
+      {
+        "id": 2,
+        "type": "panel",
+        "name": "Track",
+        "children": [
+          {
+            "id": 3,
+            "type": "panel",
+            "name": "Thumb",
+            "drag": {
+              "mode": "VALUE",
+              "axis": "X",
+              "track": 2,
+              "travel": "TRACK_MINUS_HANDLE",
+              "target": "Volume",
+              "range": [
+                0,
+                1
+              ],
+              "clamp": [
+                0,
+                "Volume"
+              ],
+              "step": 0.05,
+              "keyStep": 0.05,
+              "trackPress": "PAGE",
+              "pageStep": 0.1,
+              "wheelStep": 0
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "bindings": [],
+  "routes": []
+}

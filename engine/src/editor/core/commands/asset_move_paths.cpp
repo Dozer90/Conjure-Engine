@@ -1,6 +1,7 @@
 #include "editor/core/commands/asset_move.h"
 
 #include "editor/core/commands/command_support.h"
+#include "editor/core/game_ui/game_ui_codegen.h"
 #include "conjure/editor/editor_context.h"
 
 #include "conjure/assets/asset_database.h"
@@ -205,7 +206,8 @@ namespace conjure::editor::moving {
         [[nodiscard]] core::result<void> patch_document(
           changes &plan,
           const std::string &name,
-          std::string source
+          std::string source,
+          const assets::asset_database *database = nullptr
         ) {
             std::string_view json = source;
             if (json.starts_with("\xEF\xBB\xBF")) {
@@ -259,7 +261,10 @@ namespace conjure::editor::moving {
                     CONJURE_TRY(update(std::format("/instances/{}/asset", i)));
                 }
             } else {
-                const auto sites = ui::document_asset_pointers(json, name);
+                const auto bases = database ? game_ui::document_reader(*database) : conjure::ui::ui_source_reader{};
+                const auto sites = conjure::ui::document_asset_pointers(
+                  json, "assets://" + name, bases, plan.inherited, plan.required
+                );
                 if (!sites.has_value()) {
                     return unreadable(plan, name, sites.get_error());
                 }
@@ -618,11 +623,16 @@ namespace conjure::editor::moving {
         return found == plan.names.end() ? std::string(relative) : found->second;
     }
 
-    void visit_paths(changes &plan, const std::string &name, const std::string &source) {
+    void visit_paths(
+      changes &plan,
+      const std::string &name,
+      const std::string &source,
+      const assets::asset_database *database
+    ) {
         if (core::str::iends_with(name, ".cs")) {
             inspect_script(plan, name, source, {});
         } else {
-            (void) patch_document(plan, name, source);
+            (void) patch_document(plan, name, source, database);
         }
     }
 
@@ -653,7 +663,7 @@ namespace conjure::editor::moving {
                     CONJURE_TRY(unreadable(plan, name, source.get_error()));
                     continue;
                 }
-                CONJURE_TRY(patch_document(plan, name, std::move(source).value()));
+                CONJURE_TRY(patch_document(plan, name, std::move(source).value(), &database));
             } else {
                 CONJURE_TRY(check_layout(plan, database, record));
             }

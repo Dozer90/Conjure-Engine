@@ -1,0 +1,106 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 20,
+  "nextMemberId": 20,
+  "contract": {
+    "name": "Stored",
+    "properties": [
+      {
+        "id": 1,
+        "name": "Count",
+        "kind": "INT",
+        "default": 0
+      },
+      {
+        "id": 3,
+        "name": "Shown",
+        "kind": "BOOL",
+        "default": true
+      },
+      {
+        "id": 4,
+        "name": "Items",
+        "kind": "LIST",
+        "row": "Entry",
+        "maxRows": 8,
+        "default": []
+      }
+    ],
+    "events": [
+      {
+        "id": 2,
+        "name": "Pressed"
+      }
+    ],
+    "records": [
+      {
+        "name": "Entry",
+        "key": "Key",
+        "fields": [
+          {
+            "id": 1,
+            "name": "Key",
+            "kind": "INT"
+          },
+          {
+            "id": 2,
+            "name": "Label",
+            "kind": "STRING"
+          }
+        ]
+      }
+    ]
+  },
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "children": [
+      {
+        "id": 2,
+        "type": "stack",
+        "axis": "COLUMN",
+        "repeat": {
+          "source": "Items",
+          "key": "Key",
+          "template": {
+            "id": 3,
+            "type": "label"
+          }
+        }
+      },
+      {
+        "id": 4,
+        "type": "stack",
+        "axis": "ROW",
+        "repeat": {
+          "source": "input.prompts",
+          "key": "Action",
+          "template": {
+            "id": 5,
+            "type": "label"
+          }
+        }
+      }
+    ]
+  },
+  "bindings": [
+    {
+      "node": 3,
+      "prop": "text",
+      "source": "Label"
+    },
+    {
+      "node": 3,
+      "prop": "visible",
+      "source": "Shown"
+    },
+    {
+      "node": 5,
+      "prop": "text",
+      "source": "Label"
+    }
+  ],
+  "routes": []
+}

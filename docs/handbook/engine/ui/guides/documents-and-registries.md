@@ -48,7 +48,7 @@ core::result<member_index> health_index(std::string_view text) {
 | Load a document | the asset manager, type `ui_document` (`"conjure.ui.document"`) |
 | Find a member's index by name | `contract::find_property(name)`, `contract::find_event(name)` |
 | Check that generated code matches a document | `ui_document::contract_hash()` against the hash the code was generated with |
-| Build an instance's store | `ui_document::members()`, one `member_layout` per property |
+| Build an instance's store | `ui_document::members()`, one `member_layout` per property and per exposed element member |
 | Read a contract without importing | `parse_ui_contract(text, file, diagnostics)` |
 | List the fonts a cooked document uses | `read_text_nodes(payload)` or `ui_document::text_nodes()` |
 | Read a loaded registry | `registry_asset::instances`, `registry_asset::find(name)` |
@@ -59,10 +59,12 @@ core::result<member_index> health_index(std::string_view text) {
 <!-- doc-content:variables:start -->
 | Type | Fields |
 |---|---|
-| `contract` | `name` (the generated C# class), `properties`, `events`, `hash` |
+| `contract` | `name`, `properties`, `events`, `elements`, `ancestors` (nearest first), and `hash` |
 | `contract_property` | `id`, `name`, `kind`, `direction`, `index`, `maxBytes` (a `STRING`'s reserved bytes, 0 otherwise) |
 | `contract_event` | `id`, `name`, `index` |
-| `text_node` | `nodeId`, `name`, `source` (`NONE`: the default family; `LITERAL`: a font it names), `family` |
+| `contract_element` | `id` and `name` |
+| `contract_ancestor` | `hash` and the inherited counts of `properties`, `elementMembers`, and `events` |
+| `text_node` | `nodeId`, `levelsUp` (0 in this document, 1 in its base, and so on), `name`, `source` (`NONE` for the default family, `LITERAL` for a named font, `BOUND` for a binding), and `family` |
 | `registry_instance` | `name`, `document` (resolved to an asset id), `create` |
 | `registry_asset` | `instances` in file order |
 <!-- doc-content:variables:end -->
@@ -75,15 +77,79 @@ and `"version": 1` (`UI_DOCUMENT_VERSION`). Its members:
 
 | Member | Holds |
 |---|---|
-| `kind` | `SCREEN` (`WIDGET`, `MODAL` and `OVERLAY` are refused as not yet supported) |
+| `kind` | `SCREEN` for a base screen, `MODAL` for a menu, or `WIDGET` for a widget definition. `OVERLAY` gives `UI_NOT_YET_SUPPORTED`. |
 | `nextNodeId`, `nextMemberId` | the next free ids; every node and member id is a whole number from 1 below them |
-| `contract` | `name`, `properties` (`id`, `name`, `kind`, `direction` `"in"`, `"out"` or `"shared"`, the default, `default`, `maxBytes`, `notes`) and `events` (`id`, `name`, an empty `payload`, `notes`) |
-| `root` | the node tree: `panel`, `image`, `label` and `button` nodes with `id`, `name`, `notes`, `layout` (`x`, `y`, `pivot`), `visible`, `colour` and the members of their type (`children` for a panel or a button, `enabled` for a button, `text`, `size` and `font` for a label, `image` for an image) |
-| `bindings` | `node`, `prop`, `source` (a property), `convert` (`fmt`, `ratio`, `select`) and `mode` (`ONE_WAY` only) |
-| `routes` | `node` (a button), `on` (`clicked`) and `do` (`emit` of a declared event) |
+| `contract` | `name`, `properties`, and `events`. A property has an id, a name, and a kind. Its direction can be `"in"`, `"out"`, or `"shared"` (the default). An event has an id, a name, and an empty payload. |
+| `root` | The tree of elements, including containers, buttons, and sliders. |
+| `bindings` | `node`, `prop`, `source`, optional `convert` steps (`fmt`, `ratio`, and `select`), and `mode`. |
+| `routes` | The control and event, or the `MENU` action, and the actions to run in order. |
 
-The forms later versions of the engine will run (more node types, styles, transitions, two-way bindings, other
-actions, the kinds the store does not hold) are refused with `UI_NOT_YET_SUPPORTED`, never ignored.
+### Menu Documents
+
+A screen starts with `navigation` set to `PASSIVE` and `blocksInput` false. `CAPTURE` opts the top screen
+into navigation. A modal always captures navigation, even if the file says `PASSIVE`. Its `blocksInput` starts
+true and can be turned off independently. Only a modal can set `closeOnBack`.
+
+The reader accepts a modal with `closeOnBack` true, a `back` object naming a contract event in `emit`, or
+`"exit":"BACKEND"`. Otherwise it looks for a focusable button with a `clicked` route that emits, pops, or
+hides. Failure gives `UI_MODAL_NO_EXIT`. A structurally valid button may still be unavailable after layout.
+See [Running The Game UI](running-game-ui.md#presenting-menus) for the checks when the menu opens.
+
+`defaultFocus` names a node id. On a button, `"focusable":false` takes it out of navigation.
+`"nav":{"right":7,"down":null}` links Right to node 7 and stops Down. A missing direction leaves the search
+to [navigation](running-game-ui.md#finding-the-next-control). Give a group
+`"focusScope":{"enter":"LAST","default":2,"trap":true}` to remember each player's last stop, fall back to
+node 2, and keep navigation inside. Use `DEFAULT` to skip memory on entry. `"wrap":true` on a container
+such as a stack or grid allows a second directional search at the edge. A plain panel refuses it.
+
+### Controls And Routes
+
+A button holds children. A `slider` compiles as a button node with a slider specification and no children.
+Both accept `enabled`. A slider's `min`, `max`, `step`, and `value` default to 0, 1, 0, and the minimum.
+The maximum must exceed the minimum, the step must be non-negative, and `keyStep` must be positive.
+The default key step is the larger of the step and 5% of the span, with a positive float floor.
+The reader clamps the initial value. Bind `value` to a `FLOAT`. The default `ONE_WAY` makes it display-only.
+`TWO_WAY` requires an unconverted `shared` or `out` float. See [Slider Writes](store-and-values.md#slider-writes).
+
+`states` maps state names to property objects. For example, this button can keep an outline as its opacity changes.
+
+```json
+{
+  "id": 7, "type": "button",
+  "states": {
+    "focused": {"outline": "#ffcc55"},
+    "pressed": {"opacity": 0.7}
+  }
+}
+```
+
+`opacity` is in [0, 1]. A button or slider takes `fill` and `outline`, and a plain panel takes `fill`.
+Write linear RGBA numbers as an array or use `#RRGGBB` or `#RRGGBBAA`. The reader converts the hex RGB
+channels from sRGB and divides the alpha byte by 255. See [State Order](layout-and-paint.md#state-order).
+
+- A button takes `"on":"clicked"`. A slider takes `user_value_edited` and `value_changed`.
+  Use `"action":"MENU"` instead of `node` and `on` for the controller Start action.
+- In `do`, `emit` names an `event`. `show`, `push`, and `hide` name a registered `instance`. `pop` and
+  `back` need no target. `{"do":"set_state","node":7,"state":"selected"}` sets the selection bit.
+  `normal` clears it. Hover, focus, and press follow input.
+
+### Stored Forms And Inheritance
+
+`parse_document` checks the document and records recognised forms that cannot run yet. `check_supported`
+reports those diagnostics when importing or reading a contract. A valid stored widget reference in `use`,
+a spawn list, a repeat template, a drag preview, or a spawn action can therefore be found for an asset move
+even when import reports `UI_NOT_YET_SUPPORTED`. Nested widget focus is unavailable.
+
+Only a `WIDGET` extends a `WIDGET`. `extends` is a mounted path to a UI document on the same mount or in
+`engine://`. Supply a `ui_source_reader` for bases. The chain includes the leaf and has at most four
+documents. Repeated paths, excess depth, and illegal mounts give `UI_EXTENDS_CYCLE`, `UI_EXTENDS_DEPTH`,
+and `UI_EXTENDS_MOUNT`. Contract reads include inherited members.
+
+`document_asset_pointers` returns JSON pointers in the source file, including its direct `/extends` when
+present. The `inherited` callback receives an inherited asset path and the file that stores it. The `required`
+callback receives a local widget pointer that cannot be cleared. It does not classify `/extends`.
+[Game UI authoring](../../../editor/editor/guides/game-ui-authoring.md#moving-and-deleting-ui-assets)
+describes the separate checks before an edit.
 
 ## Importing and loading
 
@@ -100,8 +166,8 @@ The contracts manifest is the list the editor writes beside the C# it makes of t
 `EXCLUDE_FROM_PACK` with no loader, and an import keeps only the hash of the file: the editor alone reads it.
 
 Documents and registries are `COOK_WHEN_REFERENCED`: an export cooks them only when something reaches them. Neither has a
-fallback, so a document that fails to load creates no instance. Their importers are deterministic: the output depends
-only on the source text and the project's asset paths.
+fallback, so a document that fails to load creates no instance. Import depends on the document, the base sources
+it extends, and the project's asset paths.
 
 The document importer reads the text strictly, compiles it and resolves every asset path to an asset id. It reports
 every schema problem with its file, JSON pointer and line, and only when there are none, every path no asset has
@@ -114,10 +180,13 @@ The registry importer reads the registry with `parse_registry_document()` (the c
 resolved to its id. The registry depends on every document it lists, so cooking the registry cooks them.
 
 `ui_document::from_payload(id, bytes)` is the loader's read. A document is immutable after load and cheap to copy:
-copies share the compiled `program()`. `members()` is the store layout of its properties by member index; a `STRING`
-default views the program's bytes, which live as long as any copy. `text_nodes()` lists the text-drawing nodes in
-document order for an export's font-use analysis, and `read_text_nodes(payload)` reads them from cooked bytes
-without loading the document.
+copies share the compiled `program()`. `members()` lists the [store layouts](store-and-values.md#the-presentation-store)
+in member-index order, first the properties and then each exposed element's members. Events have no store slot.
+Keep a copy of the document alive while using a default that views bytes.
+
+`text_nodes()` lists the text-drawing nodes in document order for an export's font-use analysis.
+`read_text_nodes(payload)` reads them from cooked bytes without loading the document. If a font binding supplies
+no family, the node uses the default family.
 
 ### Diagnostics
 
@@ -133,7 +202,8 @@ by line. A wrong `format` or `version` stops the read at once.
 | `UI_LAYOUT_INVALID` | an anchor, pivot, inset or size outside its rules |
 | `UI_UNKNOWN_NODE`, `UI_UNKNOWN_MEMBER`, `UI_UNKNOWN_EVENT` | a binding or route naming something the document does not have |
 | `UI_BIND_TARGET_INVALID`, `UI_DUPLICATE_BINDING`, `UI_KIND_MISMATCH`, `UI_FORMAT_INVALID` | a binding whose property, kinds or `fmt` pattern break the compiler's rules |
-| `UI_ROUTE_INVALID` | a `clicked` route on a node that is not a button |
+| `UI_ROUTE_INVALID` | A `clicked` route on a slider or another node that cannot click. |
+| `UI_MODAL_NO_EXIT` | The reader found no declared exit or eligible exit route. |
 | `UI_ASSET_PATH_INVALID`, `UI_ASSET_NOT_FOUND` | a path that is not `<mount>://<path>`, or one no asset has |
 
 ## The model folder and its include rule
@@ -157,36 +227,30 @@ following every UI header it reaches. The program's enumerations that mirror pub
 
 ## The program layout
 
-A document compiles to a `ui_program`. Indices, not ids, link its tables:
+A document compiles to a `ui_program`. Its bindings and actions use indices into these tables.
 
 | Table | Contents |
 |---|---|
-| `contract` | `name`, `properties` (`id`, `name`, `kind`, `direction`, `maxBytes`, `defaultValue`), `events` (`id`, `name`), `hash` |
-| `nodes` | in pre-order, index 0 the root: `id`, `name`, `type`, `parent`, `firstChild`, `nextSibling`, the `x` and `y` placements, `pivot`, `visible`, `enabled`, `colour`, `text`, `size`, `image`, `font` |
-| `bindings` | `node`, `property` (`VISIBLE`, `ENABLED`, `COLOUR`, `LABEL_TEXT`, `IMAGE`, `ANCHOR_END_X`, `ANCHOR_END_Y`), `source`, `converters` (`FMT`, `RATIO`, `SELECT`) |
-| `bindingStart`, `bindingsBySource` | the reverse index: for each property, the bindings that read it as their source or as a `ratio` maximum |
-| `routes` | `node` and `actions` (`EMIT` of an event's member index) |
+| `contract` | Name, enum and record definitions, hash, properties, events, and exposed elements. |
+| `nodes` | Pre-order from root 0, including layout, transforms, controls, states, scopes, and links. |
+| `bindings` | Node property, source, mode, and converters. |
+| `bindingStart`, `bindingsBySource` | Reverse index for source properties and `ratio` maxima. |
+| `routes` | Node, trigger, and ordered actions with their event, instance, or node targets. |
 | `textNodes` | the text-drawing nodes and their font source |
 | `dependencies` | every asset id the document names, sorted and once |
 
-The cooked payload is little-endian throughout:
+`encode_program` in `model/program.cpp` writes the following groups in little-endian order.
 
 ```text
-u32 magic "CUIP", u32 PROGRAM_VERSION (1)
-contract: string name, u64 hash, list of properties, list of events
-list of nodes, list of bindings, list of routes, list of text nodes, list of dependencies
+CUIP magic, PROGRAM_VERSION (3)
+contract name, enums, records, hash, properties, events, exposed elements
+public hash, ancestors, widget and modal flags, input and Back settings, default focus, aspect limits
+nodes, bindings, routes, text nodes, dependencies
 ```
 
-A string is a `u32` byte count and its bytes, a list a `u32` count and its items, a uuid `u64` high then `u64` low,
-an `f32` its bit pattern as a `u32`. A property is `u32 id`, `string name`, `u8 kind`, `u8 direction`,
-`u32 maxBytes` and a value (`u8 kind`, `i32 integer`, four `f32`s, `string text`, `uuid asset`). The reverse index is
-rebuilt on decode, not stored.
-
-The decoder fails with `DOCUMENT_INVALID` on another magic or version ("cook it again"), a truncated payload,
-trailing bytes, a string over 1 MiB or a list longer than the bytes left could hold. It also checks every index rule
-(parents before children, children and siblings after their node, routes on buttons, actions naming events, defaults
-of their property's kind, text nodes naming labels, sorted unique dependencies) and every binding against the
-compiler's rules, so the runtime indexes the tables without checks.
+Strings and lists carry a `u32` byte or item count. The reverse index is rebuilt on decode. The decoder
+checks the version, bounds, relationships, and binding and route targets before accepting the program.
+A stale payload needs a fresh cook. The source JSON version is still 1.
 
 > [!CAUTION]
 > Any change to the bytes needs `PROGRAM_VERSION` raised (it is the document type's asset version), or a payload
@@ -198,14 +262,14 @@ a `u32` name byte count and the name, the document id as `u64` high and `u64` lo
 
 ## Member indices
 
-Member indices are dense and come from member ids, not from the order members are written in: the properties take
-`0..P-1` in member-id order, and these are their store slots; the events then take `P..P+E-1` in member-id order.
-`contract_property::index` and `contract_event::index` hold them. In the HUD test fixture, the seven properties with
-ids 1 to 8 take indices 0 to 6, and `PauseClicked`, member id 5, takes index 7.
+Property indices start at zero in member-id order. The exposed element members take the next slots, one per
+listed member. `program_contract::first_event()` counts both sets. The events follow in member-id order.
+In the HUD fixture without exposed elements, seven properties put `PauseClicked` at index 7 despite its id of 5.
 
-A subscription to a property's index is its Changed event, raised when the property's published value changes. An
-index means something only under the contract hash it was resolved against, which is why every runtime call that
-takes one from generated code takes the hash too.
+A subscription to a property index observes its published changes. Pass the contract hash used when
+resolving the index. A derived widget accepts a base hash from its ancestor list. The members inherited
+from each base precede additions **within each category**. Adding a property can therefore shift the
+first event. `contract::own_index` maps a base index before a value access or subscription.
 
 ## The hash encoding
 
@@ -214,15 +278,17 @@ bytes:
 
 ```text
 string contract name
-per member, properties and events merged in member-id order:
-  u32 id, u8 category (0 property, 1 event), string name, then
-  property: u8 kind (value_kind's value), u8 direction (member_direction's value)
-  event:    u32 payload field count (0), then per field: string name, u8 kind
+per exposed member in member-id order
+    u32 id, u8 category (0 property, 1 event, 2 element), string name, then
+    property: u8 kind, u8 direction, asset or type information where applicable
+    event:    u32 payload field count (0)
+    element:  u8 node type, u8 container flag, u32 member count, u8 per exposed member
 ```
 
-A rename, a kind, a direction, a category, a payload, an added or removed member, or the contract's name changes the
-hash. Defaults, `maxBytes`, notes and the order members are written in do not, so editing a default keeps the
-generated code valid. `tests/ui/test_contract.cpp` pins the HUD fixture's hash.
+A typed asset sets bit 7 on the kind and appends its asset type after the direction. Enum, record, and list
+properties include a type hash. A rename, a changed direction, or a changed element interface can therefore
+invalidate a facade. Defaults, `maxBytes`, notes, and source order do not enter this hash. See
+`contract_add_member` in `model/contract.cpp` and the HUD fixture in `tests/ui/test_contract.cpp`.
 
 > [!CAUTION]
 > The generated C# bakes the hash, and a facade whose hash does not match an instance's is refused with
@@ -235,7 +301,7 @@ generated code valid. `tests/ui/test_contract.cpp` pins the HUD fixture's hash.
 <!-- doc-content:functions:start -->
 | Function | Purpose |
 |---|---|
-| `result<void> register_asset_types(assets::asset_type_registry &, assets::importer_registry &)` | the two types and their importers |
+| `result<void> register_asset_types(assets::asset_type_registry &, assets::importer_registry &)` | the document, registry, and contracts manifest types and their importers |
 | `static result<ui_document> ui_document::from_payload(assets::asset_id, span<const std::byte>)` | read a cooked document |
 | `id()`, `contract()`, `contract_hash()`, `members()`, `text_nodes()`, `program()` | a loaded document |
 | `result<contract> parse_ui_contract(string_view text, string_view file, vector<ui_diagnostic> &)` | a document's contract from its source text |

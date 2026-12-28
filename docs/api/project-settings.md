@@ -58,7 +58,7 @@ To change a read-only row with the project open, send `project.set_settings` fro
 into the open project and checks them as the window does.
 
 ```text
-project.set_settings {"settings": {"ui": {"text": {"dynamic_pool_pages": 32}}}}
+project.set_settings {"settings": {"modules": {"search_paths": ["modules", "shared"]}}}
 ```
 
 ## Project
@@ -260,6 +260,8 @@ The settings of your game's UI.
 | **Registry** | `ui.registry` | the UI registry your game's UI starts from, such as `assets://ui/project.uiregistry.json`; empty for a game without UI ([UI registry](ui-registry.md)) | yes |
 | **Default font** | `ui.default_font` | the font document a label without a font of its own uses, such as `engine://fonts/inter/inter.font.json`; empty for none ([Fonts](fonts.md#text-with-no-font)) | yes |
 | **Engine font fallback** | `ui.engine_font_fallback` | with it on, the engine font, Inter, draws the characters that a label's own fonts lack; off at first ([Fonts](fonts.md#the-engine-font-as-a-fallback-for-every-font)) | yes |
+| **Scale policy** | `ui.scale_policy` | how lengths adapt to the game picture | yes |
+| **Reference size** | `ui.reference_size` | width and height in order, each from 1 to 16,384, initially `[1920, 1080]` | yes |
 | **Text memory** | `ui.text.dynamic_pool_pages` | under **Advanced**: the memory for letters drawn while the game runs, in megabytes; the file counts it in pages, four to a megabyte ([Fonts](fonts.md#text-settings)) | yes |
 | **New characters per frame** | `ui.text.rasterise_per_frame` | under **Advanced**: how many new letters one frame draws ([Fonts](fonts.md#text-settings)) | yes |
 
@@ -268,8 +270,13 @@ path such as `assets://...` or `engine://...`. The window refuses any other valu
 exists: a document you deleted does not stop the project from opening. Play reports a registry that names no asset,
 and an export refuses both settings when they name none ([Exporting](exporting.md#what-goes-into-the-pack)).
 
-**Registry**, **Default font**, and **Engine font fallback** take effect the next time you press Play. The two text
-budgets take effect the next time the project opens:
+**Scale policy** has three choices. **Fit Width and Height** (`match_min`), the default, fits the whole reference size
+inside the picture. **Match Height** (`match_height`) uses the ratio of the picture height to the reference height.
+**Screen's Scale** (`physical`) uses the screen's scale and ignores the reference size.
+See [Sizes On Any Screen](ui-elements.md#sizes-on-any-screen) for examples.
+
+The registry, font, fallback, and scale settings apply the next time you press Play. The two text budgets apply
+the next time the project opens.
 
 | Key | Default | Allowed |
 |---|---|---|

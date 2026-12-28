@@ -781,7 +781,8 @@ TEST_SUITE("golden/ui") {
         const golden_ui_renderer golden = golden_ui_make_renderer(target);
         renderer::renderer *const instance = golden.instance.get();
 
-        // The page goes up as zeros first; the image as RGBA8_SRGB, one mip, clamped.
+        // The page goes up as zeros first; the image as RGBA8_SRGB, one mip; it keeps the texture's
+        // default wrap, REPEAT, which the UI pass clamps.
         const std::vector<u8> page = golden_ui_bake_page();
         const std::vector<u8> blankPage(page.size(), u8{0});
         const renderer::gpu_texture_id pageId = instance->upload_glyph_page(
@@ -800,7 +801,6 @@ TEST_SUITE("golden/ui") {
           false
         );
         CONJURE_REQUIRE_OK(imageAsset);
-        imageAsset.value().set_wrap(renderer::texture_wrap::CLAMP);
         imageAsset.value().set_filter(renderer::sampler_filter::LINEAR);
         const renderer::gpu_texture_id imageId = instance->upload_texture(GOLDEN_UI_IMAGE_ASSET, imageAsset.value());
         REQUIRE(imageId.is_valid());

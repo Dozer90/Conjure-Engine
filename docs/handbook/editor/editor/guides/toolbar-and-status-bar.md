@@ -114,7 +114,7 @@ protocol command reads the frame record: a client does what a control does by se
 | Select, Move, Rotate, Scale (`TOOL_KEYS`) | the Scene panel's gizmo tool, a segmented group of icons. Select draws no handles: a click in the Scene view still picks entities, and a drag draws a [box that selects several](workspace-ui.md#selecting-with-a-box). Move, the default, Rotate, and Scale show their gizmo. Q, W, E, and R choose them in the Scene panel |
 | the space toggle (`SPACE_KEY`) | one icon, the globe in global space and the cube in local space. A click switches the gizmo between the world axes and the entity's own, and the tooltip names the space. It is never lit: neither space is an "on" state |
 | Snap (`SNAP_KEY`) and its step (`SNAP_STEP_KEY`) | the magnet icon turns snapping on (lit in the accent) and off. The field joined to it edits the step of the gizmo's current tool: 0.01 to 100 for Select and Move, 1 to 180 degrees for Rotate, 0.01 to 10 for Scale. It is disabled while snapping is off |
-| Play/Pause (`PLAY_KEY`) | one toggle. While editing it is Play, in the play colour, and starts the scene (`play.start`), as F5 does. While playing it is Pause and pauses the game (`play.pause`). While paused it is lit and resumes the game (`play.resume`), as F5 does |
+| Play/Pause (`PLAY_KEY`) | one toggle. While editing it is Play, in the play colour, and starts the scene (`play.start`), as F5 does. While playing it is Pause and pauses the game (`play.pause`), as F5 does unless the game holds the mouse. While paused it is lit and resumes the game (`play.resume`), as F5 does |
 | Stop (`STOP_KEY`) | ends play (`play.stop`) and returns to the edited scene, as Shift+F5 does; [pinned](../../../project-reference/glossary.md) values are kept |
 | Step (`STEP_KEY`) | advances the game by one fixed update (`play.step {}`), as Play > Step does. A running game is paused first (`play.pause`, then `play.step`) |
 | Layout Default (`LAYOUT_KEY`) | opens the layouts menu, whose Reset layout row sends `editor.layout.reset`, so a reset always takes two clicks |
@@ -131,8 +131,8 @@ The lit controls show the play state, so no text beside them repeats it:
 - **The gizmo controls.** The tools, the space toggle, and Snap drive the gizmo of the Scene panel, which the
   workspace passes to `draw()`. While that panel does not exist they show their defaults, disabled.
 - **Commands.** Every button and menu row sends a command from the UI client, so it is validated and announced like
-  a protocol request. The keyboard shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+S, F5, Shift+F5) belong to the workspace, so they
-  work whatever the toolbar shows. Undo and Redo live in the Edit menu, not on the toolbar.
+  a protocol request. The keyboard shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+S, F5, Shift+F5, Shift+F1) belong to the workspace,
+  so they work whatever the toolbar shows. Undo and Redo live in the Edit menu, not on the toolbar.
 - **Pins.** No toolbar control shows the pins of a play session: the Persist panel lists them and its tab counts
   them ([Persist in the workspace](workspace-ui.md#persist-in-the-workspace)).
 

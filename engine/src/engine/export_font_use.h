@@ -34,7 +34,8 @@ namespace conjure::engine::detail {
     /// The font-use analysis of an export's cook, the part of its extendRoots that follows text. A text node of a
     /// cooked UI document that names no family uses the default font, so that family joins the cook only when such a
     /// node exists; with no default, such a node refuses the export (UI_NO_FONT) naming its document, its node and the
-    /// fix. The engine font of ui.engine_font_fallback joins only when the cook holds another font: with no text there
+    /// fix. A bound family can use the default if available but does not require one. The engine font of
+    /// ui.engine_font_fallback joins only when the cook holds another font: with no text there
     /// is nothing to fall back from. The answers below are about the closure of the last extend().
     /// </summary>
     class export_font_use {

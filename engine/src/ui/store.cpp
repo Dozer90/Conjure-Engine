@@ -4,7 +4,6 @@
 #include "conjure/core/error.h"
 
 #include <algorithm>
-#include <cstring>
 
 namespace conjure::ui {
 
@@ -50,52 +49,50 @@ namespace conjure::ui {
         mPendingMembers.reserve(members.size());
         mChangedMembers.reserve(members.size());
 
-        usize textCount = 0;
+        usize bufferCount = 0;
         for (const member_layout &member : members) {
-            if (member.defaultValue.kind() == value_kind::STRING) {
-                ++textCount;
+            if (views_bytes(member.defaultValue.kind())) {
+                ++bufferCount;
             }
         }
-        mTexts.resize(textCount);
+        mBuffers.resize(bufferCount);
 
-        u32 nextText = 0;
+        u32 nextBuffer = 0;
         for (usize index = 0; index < members.size(); ++index) {
             const member_layout &layout = members[index];
             member_slot &slot = mSlots[index];
             value_view initial = layout.defaultValue;
-            if (!is_stored_kind(initial.kind())) {
-                CONJURE_ASSERT(
-                  false,
-                  "presentation_store: member {} is of kind {}, which the store does not hold",
-                  index,
-                  value_kind_name(initial.kind())
-                );
-                initial = value_view::of_bool(false);
-            }
             slot.kind = initial.kind();
             slot.direction = layout.direction;
+            slot.type = slot.kind == value_kind::ENUM ? layout.enumValues : 0;
             if (slot.kind == value_kind::STRING) {
-                slot.text = nextText;
-                ++nextText;
-                text_buffers &texts = mTexts[slot.text];
-                const usize capacity = std::min<usize>(std::max<u32>(layout.capacity, 1u), MAX_STRING_BYTES);
+                initial = value_view::of_string(initial.bytes().substr(0, MAX_STRING_BYTES));
+            }
+            if (const core::result<void> fits = check_value(initial, layout.enumValues, layout.record.get());
+                !fits.has_value()) {
+                CONJURE_ASSERT(false, "presentation_store: member {}'s default: {}", index, fits.get_error().message());
+                initial = value_view::zero_of(slot.kind);
+            }
+            if (views_bytes(slot.kind)) {
+                slot.type = nextBuffer;
+                ++nextBuffer;
+                byte_buffers &texts = mBuffers[slot.type];
+                texts.record = layout.record;
+                const usize most = slot.kind == value_kind::STRING ? MAX_STRING_BYTES : MAX_ENCODED_BYTES;
                 for (std::string &buffer : texts.buffers) {
-                    buffer.reserve(capacity);
+                    buffer.reserve(std::clamp<usize>(layout.capacity, 1u, most));
                 }
-                const std::string_view text = initial.as_string();
-                const std::string_view kept = text.substr(0, std::min<usize>(text.size(), MAX_STRING_BYTES));
-                initial = value_view::of_string(kept);
             }
             store_value(
               slot,
               slot.published,
-              slot.kind == value_kind::STRING ? mTexts[slot.text].published : u8{0},
+              views_bytes(slot.kind) ? mBuffers[slot.type].published : u8{0},
               initial
             );
             store_value(
               slot,
               slot.previous,
-              slot.kind == value_kind::STRING ? mTexts[slot.text].previous : u8{0},
+              views_bytes(slot.kind) ? mBuffers[slot.type].previous : u8{0},
               initial
             );
         }
@@ -150,7 +147,7 @@ namespace conjure::ui {
             mPendingMembers.push_back(member);
         }
 
-        store_value(slot, slot.pending, slot.kind == value_kind::STRING ? mTexts[slot.text].pending : u8{0}, value);
+        store_value(slot, slot.pending, views_bytes(slot.kind) ? mBuffers[slot.type].pending : u8{0}, value);
         slot.pendingOrigin = origin;
         slot.pendingCause = cause;
         slot.pendingWriterTag = writerTag;
@@ -171,9 +168,9 @@ namespace conjure::ui {
             return core::result<void>::success();
         }
 
-        if (slot.kind == value_kind::STRING) {
+        if (views_bytes(slot.kind)) {
             // The old published buffer becomes previous; the value lands in the buffer previous held.
-            text_buffers &texts = mTexts[slot.text];
+            byte_buffers &texts = mBuffers[slot.type];
             std::swap(texts.published, texts.previous);
             store_value(slot, slot.published, texts.published, value);
         } else {
@@ -213,9 +210,9 @@ namespace conjure::ui {
             const bool conflict = (slot.flags & member_flags::CONFLICT) != member_flags::NONE;
             slot.flags &= ~(member_flags::PENDING | member_flags::CONFLICT);
 
-            const bool isText = slot.kind == value_kind::STRING;
-            const u8 pendingBuffer = isText ? mTexts[slot.text].pending : u8{0};
-            const u8 publishedBuffer = isText ? mTexts[slot.text].published : u8{0};
+            const bool isText = views_bytes(slot.kind);
+            const u8 pendingBuffer = isText ? mBuffers[slot.type].pending : u8{0};
+            const u8 publishedBuffer = isText ? mBuffers[slot.type].published : u8{0};
             const value_view staged = view_of(slot, slot.pending, pendingBuffer);
             const bool equal = values_equal(staged, view_of(slot, slot.published, publishedBuffer));
             if (conflict) {
@@ -236,7 +233,7 @@ namespace conjure::ui {
             }
 
             if (isText) {
-                text_buffers &texts = mTexts[slot.text];
+                byte_buffers &texts = mBuffers[slot.type];
                 const u8 oldPrevious = texts.previous;
                 texts.previous = texts.published;
                 texts.published = texts.pending;
@@ -274,9 +271,9 @@ namespace conjure::ui {
         }
         const member_slot &slot = mSlots[member];
         if ((slot.flags & member_flags::PENDING) != member_flags::NONE) {
-            return view_of(slot, slot.pending, slot.kind == value_kind::STRING ? mTexts[slot.text].pending : u8{0});
+            return view_of(slot, slot.pending, views_bytes(slot.kind) ? mBuffers[slot.type].pending : u8{0});
         }
-        return view_of(slot, slot.published, slot.kind == value_kind::STRING ? mTexts[slot.text].published : u8{0});
+        return view_of(slot, slot.published, views_bytes(slot.kind) ? mBuffers[slot.type].published : u8{0});
     }
 
     value_view presentation_store::read_published(member_index member) const noexcept {
@@ -285,7 +282,7 @@ namespace conjure::ui {
             return value_view::of_bool(false);
         }
         const member_slot &slot = mSlots[member];
-        return view_of(slot, slot.published, slot.kind == value_kind::STRING ? mTexts[slot.text].published : u8{0});
+        return view_of(slot, slot.published, views_bytes(slot.kind) ? mBuffers[slot.type].published : u8{0});
     }
 
     value_view presentation_store::read_previous(member_index member) const noexcept {
@@ -294,7 +291,7 @@ namespace conjure::ui {
             return value_view::of_bool(false);
         }
         const member_slot &slot = mSlots[member];
-        return view_of(slot, slot.previous, slot.kind == value_kind::STRING ? mTexts[slot.text].previous : u8{0});
+        return view_of(slot, slot.previous, views_bytes(slot.kind) ? mBuffers[slot.type].previous : u8{0});
     }
 
     member_flags presentation_store::flags(member_index member) const noexcept {
@@ -363,82 +360,28 @@ namespace conjure::ui {
         if (frontend && slot.direction == member_direction::INPUT) {
             return core::make_error(ui_error::READ_ONLY, "member {} is INPUT: the frontend reads it only", member);
         }
-        if (slot.kind == value_kind::STRING && value.as_string().size() > MAX_STRING_BYTES) {
+        const record_type *record = views_bytes(slot.kind) ? mBuffers[slot.type].record.get() : nullptr;
+        if (const core::result<void> fits = check_value(value, slot.type, record); !fits.has_value()) {
             return core::make_error(
               core::error_code::INVALID_ARGUMENT,
-              "member {}: a STRING of {} bytes is over the {}-byte limit",
+              "member {}: {}",
               member,
-              value.as_string().size(),
-              MAX_STRING_BYTES
+              fits.get_error().message()
             );
         }
         return core::result<void>::success();
     }
 
-    void presentation_store::store_value(member_slot &slot, value_cell &cell, u8 textBuffer, const value_view &value) {
-        if (slot.kind == value_kind::STRING) {
-            store_assign_text(mTexts[slot.text].buffers[textBuffer], value.as_string());
+    void presentation_store::store_value(member_slot &slot, inline_value &cell, u8 buffer, const value_view &value) {
+        if (views_bytes(slot.kind)) {
+            store_assign_text(mBuffers[slot.type].buffers[buffer], value.bytes());
             return;
         }
-        cell = {};
-        switch (slot.kind) {
-            case value_kind::BOOL:
-                cell.bytes[0] = value.as_bool() ? std::byte{1} : std::byte{0};
-                break;
-            case value_kind::INT: {
-                const i32 number = value.as_int();
-                std::memcpy(cell.bytes.data(), &number, sizeof(number));
-                break;
-            }
-            case value_kind::FLOAT: {
-                const f32 number = value.as_float();
-                std::memcpy(cell.bytes.data(), &number, sizeof(number));
-                break;
-            }
-            case value_kind::COLOUR: {
-                const math::vec4 colour = value.as_colour();
-                const std::array<f32, 4> channels = {colour.x, colour.y, colour.z, colour.w};
-                std::memcpy(cell.bytes.data(), channels.data(), sizeof(channels));
-                break;
-            }
-            case value_kind::ASSET: {
-                const assets::asset_id asset = value.as_asset();
-                std::memcpy(cell.bytes.data(), &asset, sizeof(asset));
-                break;
-            }
-            default:
-                CONJURE_UNREACHABLE();
-        }
+        cell = value.inline_bytes();
     }
 
-    value_view presentation_store::view_of(const member_slot &slot, const value_cell &cell, u8 textBuffer) const {
-        switch (slot.kind) {
-            case value_kind::BOOL:
-                return value_view::of_bool(cell.bytes[0] != std::byte{0});
-            case value_kind::INT: {
-                i32 number = 0;
-                std::memcpy(&number, cell.bytes.data(), sizeof(number));
-                return value_view::of_int(number);
-            }
-            case value_kind::FLOAT: {
-                f32 number = 0.0f;
-                std::memcpy(&number, cell.bytes.data(), sizeof(number));
-                return value_view::of_float(number);
-            }
-            case value_kind::COLOUR: {
-                std::array<f32, 4> channels = {};
-                std::memcpy(channels.data(), cell.bytes.data(), sizeof(channels));
-                return value_view::of_colour(math::vec4(channels[0], channels[1], channels[2], channels[3]));
-            }
-            case value_kind::STRING:
-                return value_view::of_string(mTexts[slot.text].buffers[textBuffer]);
-            case value_kind::ASSET: {
-                assets::asset_id asset = {};
-                std::memcpy(&asset, cell.bytes.data(), sizeof(asset));
-                return value_view::of_asset(asset);
-            }
-            default:
-                return value_view::of_bool(false);
-        }
+    value_view presentation_store::view_of(const member_slot &slot, const inline_value &cell, u8 buffer) const {
+        return views_bytes(slot.kind) ? value_view::of_bytes(slot.kind, mBuffers[slot.type].buffers[buffer])
+                                      : value_view::of_inline(slot.kind, cell);
     }
 }

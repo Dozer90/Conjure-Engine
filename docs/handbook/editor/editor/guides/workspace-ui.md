@@ -75,8 +75,9 @@ follow the module: whenever a module loads, unloads or reloads, `sync_module_pan
 descriptor and instance and makes them again from the loaded modules, so no panel draws through an unloaded
 binary. A module panel keeps its open state for the module's next load and for the layout file.
 
-Ctrl+Z, Ctrl+Y, Ctrl+S, F5 and Shift+F5 are handled by `editor_workspace::draw`, so they work whichever panels are
-open. F5 plays the scene, or resumes a paused game, as Play > Play and the toolbar's Play do; Shift+F5 stops.
+Ctrl+Z, Ctrl+Y, Ctrl+S, F5, Shift+F5 and Shift+F1 are handled by `editor_workspace::draw`, so they work whichever
+panels are open. F5 plays the scene, pauses a playing game and resumes a paused one, as the toolbar's Play/Pause does;
+Shift+F5 stops; Shift+F1 takes the mouse back from a game that holds it. While a game holds the mouse, F5 is the game's.
 Ctrl+Z and Ctrl+Y do nothing while play freezes the undo stack. The shortcuts wait while one of the workspace's
 dialogs is up, Save scene as included, and while the trust question is up: nothing changes the scene, saves it or
 starts play behind a question that has not been answered.
@@ -165,7 +166,7 @@ and the result is saved. Without a project there is no layout: the start screen 
 | Edit | Undo (Ctrl+Z), Redo (Ctrl+Y), Create entity, Delete selection (Del, which means entities only while the Hierarchy has keyboard focus; in the Assets panel it deletes the selected file), Preferences > Themes... (opens the Themes panel, [Themes](themes.md)), Preferences > Code ligatures (`editor.preferences.set {codeLigatures}`, saved at once, [Fonts and code ligatures](fonts.md#code-ligatures)), Preferences > Box selection with Intersect, Origin and Encompass (`editor.preferences.set {boxSelection}`, saved at once, [below](#selecting-with-a-box)), Preferences > Undo history... (`editor.preferences.set {undoSteps, undoSizeMib}`), Preferences > Warn before changes that can't be undone (`editor.preferences.set {warnUnrecorded}`) |
 | Assets | Create, with Folder... (`asset.create_folder`), Material... (`asset.create_material`), Script... (`script.create {name, template}`) and Audio, with Music... and Sound... (`asset.import` with `options.kind`); Import... (`asset.import`); then Compile scripts (`script.compile`, then `script.reload`; only in a build with scripting) |
 | Entity | Create empty, Create child (of the primary selection), Duplicate, Delete (Del), then Attach script... (`script.attach {entity, className}`; only in a build with scripting, also while playing) and Create prefab... (`prefab.create {entity, path}`; only while editing), both for the primary selection, then Focus (`view.focus`: the selection, or the whole scene when nothing is selected) |
-| Play | Play (F5: starts the scene, or resumes a paused game), Pause, Resume, Step (one fixed update), Stop (Shift+F5) |
+| Play | Play (F5: starts the scene, or resumes a paused game), Pause (F5), Resume, Step (one fixed update), Stop (Shift+F5), then Release Mouse (Shift+F1; while a game holds the mouse) |
 | Window | every registered panel with a check mark, built-in and module panels, then Reset layout |
 | Help | About Conjure... (the version, the build configuration, the GPU and the AI protocol's port), then a line that names the AI protocol's port or says it is off |
 
@@ -481,6 +482,14 @@ hidden), each time that happens and not every frame.
 
 While the game holds the cursor (`DISABLED` or `CAPTURED`) and the panel has focus, the mouse is the game's wherever
 the cursor is. A hidden, held cursor (`DISABLED`) reaches no other panel; a visible one (`CAPTURED`) still does.
+
+Shift+F1 and Play > Release Mouse take the mouse back while the game goes on
+(`engine::application::release_game_cursor`), and so does a pause: the cursor shows, and no mouse event reaches the
+game, over the picture either, whatever cursor mode the game sets meanwhile. A click on the picture of the playing
+game gives it back in the mode the game set last (`return_game_cursor`); the game sees neither that click nor a jump
+of the mouse. Stop ends it. Until the click the keyboard stays the game's while the panel has focus. When only the
+focus goes to another panel, the mode is kept and a click on the picture brings it back too, but a hover over the
+picture is the game's, as it is any game's.
 
 **The game's screen.** Every frame the panel is open, also while editing and behind another tab, it hands the
 application the picture's rectangle in the window and its size in pixels (`engine::application::set_game_picture`).

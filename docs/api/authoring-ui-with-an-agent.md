@@ -140,10 +140,8 @@ An edit is all or nothing: if one operation fails, or the document it would leav
 The error says which operation failed (`details.failedIndex`), or lists every problem of the document
 (`details.diagnostics`), with the codes of [UI documents](ui-documents.md#when-a-document-has-a-problem).
 
-The check before writing does not look up the image and font files the document names. An edit that names a file the
-project does not hold passes it and is written, then the import that follows fails: the edit is rolled back, and the
-answer is a plain `INVALID_ARGS` error, `import of '<path>' failed: ...`, with the import's message and no
-`details.diagnostics`.
+When you edit a menu, the editor checks its image, font, and asset paths before writing. A missing asset gives
+`UI_ASSET_NOT_FOUND` in `details.diagnostics`. Fix the path and send the edit again.
 
 Each edit is one step in the **History** panel, so **Undo** takes it back. If you have changed the document outside the
 editor since, Undo leaves it as it is and a warning in the Console names it.

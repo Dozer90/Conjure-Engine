@@ -1,7 +1,7 @@
 {
-  "actions": ["emit"],
+  "actions": ["emit", "show", "push", "hide", "pop", "back", "set_state"],
   "converters": ["fmt", "ratio", "select"],
-  "elementEvents": ["clicked"],
+  "elementEvents": ["clicked", "value_changed", "user_value_edited"],
   "expressionFunctions": [],
   "services": ["document_assets", "glyph_lookup"]
 }

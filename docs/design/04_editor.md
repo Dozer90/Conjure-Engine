@@ -1561,20 +1561,43 @@ As built (2026-11-17), the Scene and Game panels and Project Settings:
   and must not go through the shared `renderer::debug_draw`, which every view draws. Where the game draws nothing the
   panel shows black, as a game window does (game pixels are never themed); without a scene or an enabled camera it
   shows a message on the panel's own background. No gizmo, no picking.
-- **Input.** While `PLAYING`, the Game panel hands the mouse to the game while the cursor is over the picture or a
-  press that began there is held, and the keyboard while the panel has focus (only then: keys typed into another
-  panel's field must not reach the game), through `ImGui::SetNextFrameWantCaptureMouse/Keyboard(false)`, one frame
-  late. ImGui still receives the events, so the editor's shortcuts keep working. While the game holds the cursor
+- **Input (amended 2026-12-29).** While `PLAYING`, the Game panel hands over the keyboard while focused.
+  With a normal cursor it also registers the picture with `imgui_layer`. That layer checks the window and
+  pointer position before sending a press to Game. The first click can reach the HUD even with no earlier
+  hover frame. An editor window over the picture takes precedence. Crossing into the editor clears the
+  game's hover without releasing held keys. If Game loses a press during Pause, the UI drops the armed
+  control before a later release can click it. The bars can pass movement and releases but reject new
+  presses and scrolling in ordinary pointer mode. While the game holds the cursor
   (`DISABLED`, `CAPTURED`) and the panel has the focus, the mouse is the game's wherever the cursor is said to be, so
   mouse look does not stop at the panel's edge (amended 2026-12-24, #329). In `DISABLED` the hidden cursor's moves,
   presses and scrolls then do not reach ImGui (`engine::imgui_layer`), or a shot would click whatever panel lies under
-  it; Shift+F5 stops the game and gives the cursor back. In `CAPTURED` the cursor shows, so a click on another
-  panel, or on Pause or Stop, still works for the editor too, and gives the cursor back as before. The game shares
-  the editor's window, so a cursor mode it sets (`input_set_cursor_mode`: hidden, captured, disabled) holds for the
+  it; Shift+F5 stops the game and gives the cursor back, Shift+F1 gives it back while the game goes on (below). In
+  `CAPTURED` the cursor shows, so a click on another panel, or on Pause or Stop, still works for the editor too, and
+  gives the cursor back as before.
+  The game shares the editor's window, so a cursor mode it sets (`input_set_cursor_mode`: hidden, captured, disabled) holds for the
   editor too: `game_panel::update()` sets it back to `NORMAL`, the editor's, when play leaves `PLAYING` (stop,
   pause) and when the game stops getting the panel's input (another panel takes the focus, the panel is hidden),
   then skips the next mouse delta. Only at that change, not every frame, so a game that sets its mode in every
-  update is not switched back and forth.
+  update is not switched back and forth. The mode of a game that held the mouse is kept (below).
+- **Release Mouse And F5 (amended 2026-12-25 and 2026-12-29).** Shift+F1 or Play > Release Mouse gives
+  the editor back a mouse held by a running game. `application::release_game_cursor` puts the window in
+  `NORMAL` and keeps the game's requested mode. Calls to `set_game_cursor_mode` then replace that request
+  without changing the window. A game reading its mode gets the request.
+  Until a held mouse is given back, the picture accepts no new mouse press for gameplay. Key and button
+  releases still clear held input. The game keeps the keyboard while the panel has focus. A fresh click
+  on the playing picture restores the latest requested mode. Releasing a button already down at Shift+F1
+  cannot do this. The return click belongs to the editor. The next mouse delta is skipped. If the mode
+  permits physical positions and the frame loop has one, the router and input state receive that position
+  before the next click. Pause keeps the mode too. Even after a Step runs a script that requests another
+  mode, the editor retains the mouse. When the panel simply loses focus, the picture can still receive
+  hover while waiting for a return click, and that click reaches the game. Stop drops the saved mode and
+  restores `NORMAL`.
+  A game that merely hides a free pointer (`HIDDEN`) can regain that mode on fresh Game focus or a click.
+  That click reaches the game. Shift+F1 shows a hidden pointer too, until then. Only `CAPTURED` and
+  `DISABLED` count as holding the mouse for Play > Release Mouse and F5.
+  F5 plays, pauses, and resumes. When Game owns the keyboard and holds the cursor, plain F5 belongs to
+  the game. `editor_layer` records that decision on the press. Shift+F1 and Shift+F5 stay with the editor.
+  `imgui_layer::set_key_claim` reserves those presses and repeats while releases clear held input.
 - **The game's screen (#329).** Every frame the panel is open, also while editing and behind another tab, it hands the
   application the picture's rectangle in window coordinates and its size in pixels (`application::set_game_picture`,
   `06_engine_loop.md` 4.2). Scripts (`Screen`, `Input.MousePosition`), camera picking, the game UI and debug text all

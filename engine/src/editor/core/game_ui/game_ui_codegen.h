@@ -5,6 +5,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/result.h"
+#include "conjure/ui/ui_document.h"
 #include "conjure/ui/ui_registry.h"
 
 #include <filesystem>
@@ -31,7 +32,7 @@
 // returns puts the folder back as it was, so one generation is one undo entry. Private to the editor. Main thread.
 
 namespace conjure::engine {
-    struct project_description;
+    class project;
 }
 
 namespace conjure::assets {
@@ -89,6 +90,9 @@ namespace conjure::editor::game_ui {
     struct codegen_input {
         std::string rootNamespace = std::string(DEFAULT_ROOT_NAMESPACE);
         std::vector<ui_document_source> documents = {};
+        // The text of a document that a project's widget extends and 'documents' does not hold, one of the engine's; no
+        // facade is made of it.
+        ui::ui_source_reader bases = {};
         std::optional<ui_registry_source> registry = std::nullopt;     // none: UiInstances.g.cs lists nothing
     };
 
@@ -151,16 +155,21 @@ namespace conjure::editor::game_ui {
     );
 
     /// <summary>
+    /// Reads the UI document at an asset path from any mount of the project (ui::parse_ui_contract's 'bases'):
+    /// NOT_FOUND when no asset has exactly that path. 'database' must outlive the reader.
+    /// </summary>
+    [[nodiscard]] ui::ui_source_reader document_reader(const assets::asset_database &database);
+
+    /// <summary>
     /// The generation input of an open project: every UI document of the "assets" mount (a primary record whose path
-    /// ends in ".ui.json"), read through the database's file system; the registry that project.json's ui.registry
-    /// names, when it names one; and the RootNamespace of the Game.csproj in projectFolder when that file exists.
+    /// ends in ".ui.json"), read through the database's file system; the registry named by ui.registry if set;
+    /// and the RootNamespace of Game.csproj in the project's folder when that file exists.
     /// UI_ASSET_NOT_FOUND (as DOCUMENT_INVALID) when ui.registry names a file the database does not hold; the read's
-    /// own error when a source cannot be read.
+    /// own error when a source cannot be read. Its 'bases' reads through 'database', which must outlive it.
     /// </summary>
     [[nodiscard]] core::result<codegen_input> collect_project_sources(
       const assets::asset_database &database,
-      const engine::project_description &project,
-      const std::filesystem::path &projectFolder,
+      const engine::project &project,
       std::vector<ui::ui_diagnostic> &diagnostics
     );
 

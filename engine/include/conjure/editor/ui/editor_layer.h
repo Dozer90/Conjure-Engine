@@ -163,7 +163,7 @@ namespace conjure::editor::ui {
             /// <summary>
             /// A number field owns the hidden pointer, so the Game panel must leave it to the editor.
             /// </summary>
-            [[nodiscard]] bool number_captured() const noexcept {
+            [[nodiscard]] bool number_captured() const noexcept override {
                 return mNumberPress.has_value();
             }
 

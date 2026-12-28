@@ -17,14 +17,14 @@
 namespace conjure::ui::detail {
 
     /// <summary>
-    /// Compiles the `bindings` array into 'program' (its contract and nodes already read) and builds the reverse
-    /// index. Every problem is reported through 'reader'.
+    /// Compiles the `bindings` array into the document's program (its contract and nodes already read) and builds the
+    /// reverse index. Every problem is reported through 'reader'; a pattern with a date, a time or a timespan is
+    /// checked (12.9) and set aside in 'later'.
     /// </summary>
     void compile_bindings(
       json_reader &reader,
       const json_member &bindings,
-      ui_program &program,
-      std::vector<asset_site> &assets
+      parsed_document &document
     );
 
     /// <summary>

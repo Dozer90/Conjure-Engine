@@ -1,0 +1,97 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 9,
+  "nextMemberId": 1,
+  "contract": {"name": "SliceGolden", "properties": [], "events": []},
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "name": "Root",
+    "children": [
+      {
+        "id": 2,
+        "type": "image",
+        "name": "Whole",
+        "image": "assets://ui/portrait.png",
+        "layout": {"x": {"anchor": 0, "position": 60}, "y": {"anchor": 0, "position": 60}, "pivot": [0, 0]}
+      },
+      {
+        "id": 3,
+        "type": "image",
+        "name": "Wide",
+        "layout": {
+          "x": {"anchor": 0, "position": 160, "size": {"mode": "FIXED", "value": 500}},
+          "y": {"anchor": 0, "position": 60, "size": {"mode": "FIXED", "value": 64}},
+          "pivot": [0, 0]
+        },
+        "image": "assets://ui/portrait.png",
+        "slice": [12, 12, 12, 12]
+      },
+      {
+        "id": 4,
+        "type": "image",
+        "name": "High",
+        "layout": {
+          "x": {"anchor": 0, "position": 60, "size": {"mode": "FIXED", "value": 64}},
+          "y": {"anchor": 0, "position": 160, "size": {"mode": "FIXED", "value": 400}},
+          "pivot": [0, 0]
+        },
+        "image": "assets://ui/portrait.png",
+        "slice": [12, 12, 12, 12]
+      },
+      {
+        "id": 5,
+        "type": "image",
+        "name": "Large",
+        "layout": {
+          "x": {"anchor": 0, "position": 160, "size": {"mode": "FIXED", "value": 500}},
+          "y": {"anchor": 0, "position": 160, "size": {"mode": "FIXED", "value": 400}},
+          "pivot": [0, 0]
+        },
+        "image": "assets://ui/portrait.png",
+        "slice": [12, 12, 12, 12]
+      },
+      {
+        "id": 6,
+        "type": "image",
+        "name": "Small",
+        "layout": {
+          "x": {"anchor": 0, "position": 720, "size": {"mode": "FIXED", "value": 16}},
+          "y": {"anchor": 0, "position": 60, "size": {"mode": "FIXED", "value": 16}},
+          "pivot": [0, 0]
+        },
+        "image": "assets://ui/portrait.png",
+        "slice": [12, 12, 12, 12]
+      },
+      {
+        "id": 7,
+        "type": "image",
+        "name": "Tinted",
+        "colour": [0.4, 1, 0.5, 0.6],
+        "layout": {
+          "x": {"anchor": 0, "position": 720, "size": {"mode": "FIXED", "value": 300}},
+          "y": {"anchor": 0, "position": 160, "size": {"mode": "FIXED", "value": 200}},
+          "pivot": [0, 0]
+        },
+        "image": "assets://ui/portrait.png",
+        "slice": [12, 12, 12, 12]
+      },
+      {
+        "id": 8,
+        "type": "image",
+        "name": "Uneven",
+        "image": "assets://ui/bar.png",
+        "slice": [20, 2, 4, 3],
+        "layout": {
+          "x": {"anchor": 0, "position": 720, "size": {"mode": "FIXED", "value": 300}},
+          "y": {"anchor": 0, "position": 400, "size": {"mode": "FIXED", "value": 60}},
+          "pivot": [0, 0]
+        }
+      }
+    ]
+  },
+  "bindings": [],
+  "routes": []
+}

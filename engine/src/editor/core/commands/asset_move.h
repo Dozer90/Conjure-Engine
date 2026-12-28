@@ -45,6 +45,9 @@ namespace conjure::editor::moving {
         std::vector<replacement> scripts = {};
         // Optional reader of the same literal paths as Move. A side file is relative to its document.
         std::function<void(std::string_view, std::string_view)> observe = {};
+        // An inherited path belongs to the base widget, never to a matching pointer in this document.
+        std::function<void(std::string_view, std::string_view)> inherited = {};
+        std::function<void(std::string_view)> required = {};   // widget pointers that refuse None
         usize scriptPaths = 0;
         bool updateScripts = false;
         std::vector<std::string> warnings = {};
@@ -67,7 +70,12 @@ namespace conjure::editor::moving {
     [[nodiscard]] core::result<std::string> splice_document(
       const std::string &source, const core::json::document &next, std::string_view name
     );
-    void visit_paths(changes &plan, const std::string &name, const std::string &source);
+    void visit_paths(
+      changes &plan,
+      const std::string &name,
+      const std::string &source,
+      const assets::asset_database *database = nullptr
+    );
     [[nodiscard]] core::result<void> prepare_resolution(
       editor_context &context, changes &plan, const core::json::value &moves
     );

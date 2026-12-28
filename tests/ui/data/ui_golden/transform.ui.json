@@ -1,0 +1,270 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 25,
+  "nextMemberId": 1,
+  "contract": {"name": "TransformGolden", "properties": [], "events": []},
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "name": "Root",
+    "children": [
+      {
+        "id": 2,
+        "type": "panel",
+        "name": "Strip",
+        "colour": [0.02, 0.03, 0.05, 0.9],
+        "layout": {
+          "x": {"anchor": 0, "position": 430.0, "size": {"mode": "FIXED", "value": 700}},
+          "y": {"anchor": 0, "position": 105.0, "size": {"mode": "FIXED", "value": 90}},
+          "pivot": [0.5, 0.5]
+        },
+        "renderTransform": {"skew": [-20, 0]},
+        "children": [
+          {
+            "id": 3,
+            "type": "image",
+            "image": "assets://ui/bar.png",
+            "layout": {
+              "x": {"anchor": 0, "position": 20, "size": {"mode": "FIXED", "value": 440}},
+              "y": {"anchor": 0, "position": 20, "size": {"mode": "FIXED", "value": 50}},
+              "pivot": [0, 0]
+            }
+          },
+          {
+            "id": 4,
+            "type": "label",
+            "text": "Health 75",
+            "size": 40,
+            "colour": [1, 1, 1, 1],
+            "layout": {"x": {"anchor": 0, "position": 480}, "y": {"anchor": 0, "position": 20}, "pivot": [0, 0]}
+          }
+        ]
+      },
+      {
+        "id": 5,
+        "type": "panel",
+        "name": "Tilted",
+        "colour": [0.1, 0.25, 0.9, 1],
+        "layout": {
+          "x": {"anchor": 0, "position": 230.0, "size": {"mode": "FIXED", "value": 300}},
+          "y": {"anchor": 0, "position": 245.0, "size": {"mode": "FIXED", "value": 90}},
+          "pivot": [0.5, 0.5]
+        },
+        "renderTransform": {"skew": [0, 8]},
+        "children": [
+          {
+            "id": 6,
+            "type": "label",
+            "text": "Tilted",
+            "size": 40,
+            "colour": [1, 1, 1, 1],
+            "layout": {"x": {"anchor": 0.5, "position": 0}, "y": {"anchor": 0.5, "position": 0}}
+          }
+        ]
+      },
+      {
+        "id": 7,
+        "type": "image",
+        "name": "Dial",
+        "image": "assets://ui/portrait.png",
+        "layout": {
+          "x": {"anchor": 0, "position": 900, "size": {"mode": "FIXED", "value": 256}},
+          "y": {"anchor": 0, "position": 60, "size": {"mode": "FIXED", "value": 256}},
+          "pivot": [0, 0]
+        }
+      },
+      {
+        "id": 8,
+        "type": "panel",
+        "name": "Needle",
+        "colour": [0.9, 0.6, 0.1, 1],
+        "layout": {
+          "x": {"anchor": 0, "position": 1028.0, "size": {"mode": "FIXED", "value": 14}},
+          "y": {"anchor": 0, "position": 188, "size": {"mode": "FIXED", "value": 120}},
+          "pivot": [0.5, 1]
+        },
+        "renderTransform": {"rotate": 40}
+      },
+      {
+        "id": 9,
+        "type": "button",
+        "name": "Pulse",
+        "colour": [0.1, 0.6, 0.2, 1],
+        "layout": {
+          "x": {"anchor": 0, "position": 1450.0, "size": {"mode": "FIXED", "value": 200}},
+          "y": {"anchor": 0, "position": 125.0, "size": {"mode": "FIXED", "value": 50}},
+          "pivot": [0.5, 0.5]
+        },
+        "renderTransform": {"scale": [1.25, 1.25]},
+        "children": [
+          {
+            "id": 10,
+            "type": "label",
+            "text": "Pulse",
+            "size": 26,
+            "colour": [1, 1, 1, 1],
+            "layout": {"x": {"anchor": 0.5, "position": 0}, "y": {"anchor": 0.5, "position": 0}}
+          }
+        ]
+      },
+      {
+        "id": 11,
+        "type": "button",
+        "name": "Double",
+        "colour": [0.1, 0.6, 0.2, 1],
+        "layout": {
+          "x": {"anchor": 0, "position": 1450.0, "size": {"mode": "FIXED", "value": 200}},
+          "y": {"anchor": 0, "position": 285.0, "size": {"mode": "FIXED", "value": 50}},
+          "pivot": [0.5, 0.5]
+        },
+        "renderTransform": {"scale": [2, 2]},
+        "children": [
+          {
+            "id": 12,
+            "type": "label",
+            "text": "Double",
+            "size": 26,
+            "colour": [1, 1, 1, 1],
+            "layout": {"x": {"anchor": 0.5, "position": 0}, "y": {"anchor": 0.5, "position": 0}}
+          }
+        ]
+      },
+      {
+        "id": 13,
+        "type": "button",
+        "name": "Moved",
+        "colour": [0.1, 0.6, 0.2, 1],
+        "layout": {
+          "x": {"anchor": 0, "position": 1450.0, "size": {"mode": "FIXED", "value": 200}},
+          "y": {"anchor": 0, "position": 445.0, "size": {"mode": "FIXED", "value": 50}},
+          "pivot": [0.5, 0.5]
+        },
+        "renderTransform": {"translate": [40, 10]},
+        "children": [
+          {
+            "id": 14,
+            "type": "label",
+            "text": "Moved",
+            "size": 26,
+            "colour": [1, 1, 1, 1],
+            "layout": {"x": {"anchor": 0.5, "position": 0}, "y": {"anchor": 0.5, "position": 0}}
+          }
+        ]
+      },
+      {
+        "id": 15,
+        "type": "image",
+        "image": "assets://ui/portrait.png",
+        "layout": {
+          "x": {"anchor": 0, "position": 144.0, "size": {"mode": "FIXED", "value": 128}},
+          "y": {"anchor": 0, "position": 424.0, "size": {"mode": "FIXED", "value": 128}},
+          "pivot": [0.5, 0.5]
+        },
+        "renderTransform": {}
+      },
+      {
+        "id": 16,
+        "type": "image",
+        "image": "assets://ui/portrait.png",
+        "layout": {
+          "x": {"anchor": 0, "position": 294.0, "size": {"mode": "FIXED", "value": 128}},
+          "y": {"anchor": 0, "position": 424.0, "size": {"mode": "FIXED", "value": 128}},
+          "pivot": [0.5, 0.5]
+        },
+        "renderTransform": {"scale": [-1, 1]}
+      },
+      {
+        "id": 17,
+        "type": "image",
+        "image": "assets://ui/portrait.png",
+        "layout": {
+          "x": {"anchor": 0, "position": 444.0, "size": {"mode": "FIXED", "value": 128}},
+          "y": {"anchor": 0, "position": 424.0, "size": {"mode": "FIXED", "value": 128}},
+          "pivot": [0.5, 0.5]
+        },
+        "renderTransform": {"rotate": 180}
+      },
+      {
+        "id": 18,
+        "type": "image",
+        "image": "assets://ui/portrait.png",
+        "layout": {
+          "x": {"anchor": 0, "position": 594.0, "size": {"mode": "FIXED", "value": 128}},
+          "y": {"anchor": 0, "position": 424.0, "size": {"mode": "FIXED", "value": 128}},
+          "pivot": [0.5, 0.5]
+        },
+        "renderTransform": {"rotate": 90}
+      },
+      {
+        "id": 19,
+        "type": "label",
+        "text": "Upwards",
+        "size": 40,
+        "colour": [1, 1, 1, 1],
+        "layout": {"x": {"anchor": 0, "position": 720}, "y": {"anchor": 0, "position": 520}, "pivot": [0, 0]},
+        "renderTransform": {"rotate": -90}
+      },
+      {
+        "id": 20,
+        "type": "panel",
+        "name": "Card",
+        "colour": [0.02, 0.03, 0.05, 0.9],
+        "clip": true,
+        "layout": {
+          "x": {"anchor": 0, "position": 1110.0, "size": {"mode": "FIXED", "value": 420}},
+          "y": {"anchor": 0, "position": 650.0, "size": {"mode": "FIXED", "value": 260}},
+          "pivot": [0.5, 0.5]
+        },
+        "renderTransform": {"rotate": 12},
+        "children": [
+          {
+            "id": 21,
+            "type": "image",
+            "image": "assets://ui/portrait.png",
+            "slice": [12, 12, 12, 12],
+            "layout": {
+              "x": {"anchor": 0, "position": 20, "size": {"mode": "FIXED", "value": 380}},
+              "y": {"anchor": 0, "position": 20, "size": {"mode": "FIXED", "value": 90}},
+              "pivot": [0, 0]
+            }
+          },
+          {
+            "id": 22,
+            "type": "label",
+            "text": "Sharp at rest, soft when turned",
+            "size": 30,
+            "colour": [1, 1, 1, 1],
+            "layout": {"x": {"anchor": 0, "position": 20}, "y": {"anchor": 0, "position": 130}, "pivot": [0, 0]}
+          },
+          {
+            "id": 23,
+            "type": "panel",
+            "colour": [0.8, 0.1, 0.1, 1],
+            "layout": {
+              "x": {"anchor": 0, "position": 410.0, "size": {"mode": "FIXED", "value": 160}},
+              "y": {"anchor": 0, "position": 200.0, "size": {"mode": "FIXED", "value": 60}},
+              "pivot": [0.5, 0.5]
+            },
+            "renderTransform": {"rotate": -12}
+          }
+        ]
+      },
+      {
+        "id": 24,
+        "type": "panel",
+        "name": "Flat",
+        "colour": [0.8, 0.1, 0.1, 1],
+        "layout": {
+          "x": {"anchor": 0, "position": 180.0, "size": {"mode": "FIXED", "value": 200}},
+          "y": {"anchor": 0, "position": 610.0, "size": {"mode": "FIXED", "value": 100}},
+          "pivot": [0.5, 0.5]
+        },
+        "renderTransform": {"scale": [1, 0]}
+      }
+    ]
+  },
+  "bindings": [],
+  "routes": []
+}

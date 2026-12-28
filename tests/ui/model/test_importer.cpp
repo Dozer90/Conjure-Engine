@@ -4,10 +4,15 @@
 #include "ui/model/document.h"
 #include "ui/model/program.h"
 
+#include "conjure/assets/asset_cache.h"
+#include "conjure/assets/asset_database.h"
+#include "conjure/core/jobs/job_system.h"
 #include "conjure/ui/handles.h"
 #include "conjure/ui/ui_registry.h"
 
+#include <cstddef>
 #include <filesystem>
+#include <format>
 #include <optional>
 #include <span>
 #include <string>
@@ -149,6 +154,52 @@ TEST_CASE("importer - a program survives encoding unchanged") {
     CHECK(encode_program(decoded.value()) == encode_program(program));
 }
 
+TEST_CASE("importer - a pre-menu cooked document is rejected and its unchanged source imported again") {
+    ui_import_fixture fixture = {};
+    fixture.write("ui/menu.ui.json", importer_document());
+    core::jobs::job_system jobs = {};
+    core::jobs::job_system_desc desc = {};
+    desc.workerCount = 0;
+    CONJURE_REQUIRE_OK(jobs.start(desc));
+    assets::asset_database database(fixture.fileSystem, fixture.importers, fixture.types);
+    CONJURE_REQUIRE_OK(database.add_mount("assets", "assets"));
+    CONJURE_REQUIRE_OK(database.open(".conjure/cache", "test"));
+    CONJURE_REQUIRE_OK(database.scan());
+    CONJURE_REQUIRE_OK(database.import_stale(jobs));
+    const auto id = database.find_by_path("assets://ui/menu.ui.json");
+    REQUIRE(id.has_value());
+    const auto &cache = CONJURE_REQUIRE_NOT_NULL(database.cache());
+    auto saved = cache.read(*id);
+    CONJURE_REQUIRE_OK(saved);
+    auto &blob = saved.value();
+    CONJURE_REQUIRE_OK(decode_program(blob.payload));
+    REQUIRE(blob.payload.size() >= 8);
+    // First test just the importer stamp, keeping the payload and its hash intact.
+    blob.header.importerVersion = 1;
+    CONJURE_REQUIRE_OK(cache.write(blob));
+    CONJURE_REQUIRE_OK(database.scan());
+    CHECK(database.is_stale(*id));
+    // CUIP, little-endian version 2. An old program must be refused before its node layout is read.
+    blob.header.typeVersion = 2;
+    blob.payload[4] = std::byte{2};
+    CONJURE_REQUIRE_OK(cache.write(blob));
+    const auto old = cache.read(*id);
+    CONJURE_REQUIRE_OK(old);
+    const auto refused = decode_program(old.value().payload);
+    REQUIRE_FALSE(refused.has_value());
+    CONJURE_CHECK_ERROR(refused, ui_error::DOCUMENT_INVALID);
+    CHECK(refused.get_error().message().find("cook it again") != std::string_view::npos);
+    CONJURE_REQUIRE_OK(database.scan());
+    REQUIRE(database.is_stale(*id));
+    CONJURE_REQUIRE_OK(database.import_stale(jobs));
+    CHECK_FALSE(database.is_stale(*id));
+    const auto current = cache.read(*id);
+    CONJURE_REQUIRE_OK(current);
+    CHECK(current.value().header.importerVersion > 1);
+    CHECK(current.value().header.typeVersion > 2);
+    CONJURE_REQUIRE_OK(decode_program(current.value().payload));
+}
+
 TEST_CASE("importer - a damaged program fails to decode at every truncation") {
     const std::vector<std::byte> bytes = encode_program(importer_program(read_fixture("gameplay_hud.ui.json")));
     for (usize size = 0; size < bytes.size(); size += 7) {
@@ -256,7 +307,7 @@ TEST_CASE("importer - ids stay below their next id and names are names") {
 
     text = importer_document();
     text.replace(text.find(R"("nextMemberId": 4)"), 17, R"("nextMemberId": 16777217)");
-    CHECK(importer_problem(text).code == "UI_SCHEMA");
+    CHECK(importer_problem(text).code == "UI_ID_RANGE");
 
     CHECK(importer_problem(importer_document({}, R"(, "name": "9lives")")).code == "UI_NAME_INVALID");
     CHECK(importer_problem(importer_document({}, R"(, "name": "Title")")).code == "UI_DUPLICATE_NAME");
@@ -324,7 +375,7 @@ TEST_CASE("importer - anchors place an axis as a point or a stretch") {
     CHECK(layout_problem(R"({"x": {"anchor": 0, "size": {"min": 5, "max": 4}}})").code == "UI_LAYOUT_INVALID");
     CHECK(layout_problem(R"({"x": {"anchor": 0, "size": {"min": -1}}})").code == "UI_LAYOUT_INVALID");
     CHECK(layout_problem(R"({"pivot": [0.5, 2]})").code == "UI_LAYOUT_INVALID");
-    CHECK(layout_problem(R"({"x": {"anchor": 0, "align": "START"}})").code == "UI_NOT_YET_SUPPORTED");
+    CHECK(layout_problem(R"({"x": {"anchor": 0, "align": "START"}})").code == "UI_LAYOUT_INVALID");
 
     const ui_program stretch = importer_program(importer_document({}, R"(, "layout": {"y": {"anchor": [0.25, 0.75],)"
                                                                       R"( "insets": [2, 3], "size": {"min": 10}}})"));
@@ -368,12 +419,21 @@ TEST_CASE("importer - routes emit declared events from buttons") {
     CHECK(program.routes[0].actions.size() == 2);
 }
 
-TEST_CASE("importer - every form of the forbidden corpus is refused as not yet supported") {
+TEST_CASE("importer - the forbidden corpus admits the slider and refuses the remaining forms") {
     usize files = 0;
     for (const std::filesystem::directory_entry &entry :
          std::filesystem::directory_iterator(std::string(CONJURE_UI_TEST_DATA_DIR) + "/forbidden")) {
         const std::string name = entry.path().filename().string();
         CAPTURE(name);
+        if (name == "node_type_slider.ui.json") {
+            const auto program = importer_program(read_fixture("forbidden/" + name));
+            REQUIRE(program.nodes.size() == 3);
+            REQUIRE(program.nodes[2].slider.has_value());
+            CHECK(program.nodes[2].slider->step == 0.0f);
+            CHECK(program.nodes[2].slider->keyStep == 0.05f);
+            ++files;
+            continue;
+        }
         const std::vector<ui_diagnostic> diagnostics = importer_problems(read_fixture("forbidden/" + name));
         REQUIRE(diagnostics.size() == 1);
         CHECK(diagnostics[0].code == "UI_NOT_YET_SUPPORTED");
@@ -420,4 +480,64 @@ TEST_CASE("importer - an asset path no asset has is UI_ASSET_NOT_FOUND at its po
     const core::result<assets::import_output> imported = fixture.import("ui/menu.ui.json");
     CONJURE_CHECK_ERROR(imported, ui_error::DOCUMENT_INVALID);
     CHECK(imported.get_error().message().find("assets://ui/menu.ui.json:6: UI_ASSET_NOT_FOUND") != std::string::npos);
+}
+
+TEST_CASE("importer - slider bounds and two way writes are validated before cooking") {
+    const auto source = [](std::string_view attributes, std::string_view direction = "shared",
+                          std::string_view kind = "FLOAT") {
+        return std::format(R"({{"format":"conjure.ui","version":1,"kind":"SCREEN","nextNodeId":3,
+"nextMemberId":2,"contract":{{"name":"Mixer","properties":[
+{{"id":1,"name":"Volume","kind":"{}","default":0,"direction":"{}"}}]}},
+"root":{{"id":1,"type":"panel","children":[{{"id":2,"type":"slider",{}}}]}},
+"bindings":[{{"node":2,"prop":"value","mode":"TWO_WAY","source":"Volume"}}]}})", kind, direction, attributes);
+    };
+    CHECK(importer_problem(source(R"("min":1,"max":1)")).pointer == "/root/children/0/max");
+    CHECK(importer_problem(source(R"("step":-1)")).pointer == "/root/children/0/step");
+    CHECK(importer_problem(source(R"("keyStep":0)")).pointer == "/root/children/0/keyStep");
+    CHECK(importer_problem(source(R"("step":0)", "in")).code == "UI_WRITE_TO_INPUT");
+    CHECK(importer_problem(source(R"("step":0)", "shared", "INT")).code == "UI_KIND_MISMATCH");
+    const auto program = importer_program(source(R"("step":0.1,"keyStep":0.2)", "out"));
+    REQUIRE(program.bindings.size() == 1);
+    CHECK(program.bindings[0].twoWay);
+    REQUIRE(program.nodes.size() == 2);
+    REQUIRE(program.nodes[1].slider.has_value());
+    CHECK(program.nodes[1].slider->keyStep == 0.2f);
+    CONJURE_REQUIRE_OK(decode_program(encode_program(program)));
+    auto damaged = program;
+    damaged.contract.properties[0].direction = program_direction::INPUT;
+    CONJURE_CHECK_ERROR(decode_program(encode_program(damaged)), ui_error::DOCUMENT_INVALID);
+    damaged = program;
+    damaged.nodes[1].slider->maximum = damaged.nodes[1].slider->minimum;
+    CONJURE_CHECK_ERROR(decode_program(encode_program(damaged)), ui_error::DOCUMENT_INVALID);
+}
+
+TEST_CASE("importer - authored slider bar colour survives cooking and invalid states and routes do not") {
+    const auto program = importer_program(importer_document(
+      R"(, "routes":[{"node":2,"on":"value_changed","do":[{"do":"emit","event":"Closed"}]}])",
+      R"(, "children":[{"id":2,"type":"slider","states":{"focused":{"fill":"#ff0000"}}}])"
+    ));
+    const auto decoded = decode_program(encode_program(program));
+    CONJURE_REQUIRE_OK(decoded);
+    REQUIRE(decoded.value().nodes[1].looks.size() == 1);
+    const auto &look = decoded.value().nodes[1].looks.front();
+    REQUIRE(look.fill.has_value());
+    CHECK((*look.fill)[0] == 1.0f);
+    CHECK((*look.fill)[1] == 0.0f);
+    const auto rejected = [&program](auto change) {
+        auto copy = program;
+        change(copy);
+        CONJURE_CHECK_ERROR(decode_program(encode_program(copy)), ui_error::DOCUMENT_INVALID);
+    };
+    rejected([&](ui_program &copy) { copy.nodes[1].looks.push_back(look); });
+    rejected([](ui_program &copy) { copy.nodes[1].looks[0].opacity = 1.1f; });
+    rejected([&](ui_program &copy) { copy.nodes[0].looks.push_back(look); });
+    rejected([&](ui_program &copy) {
+        copy.nodes[0].container.kind = container_kind::STACK;
+        copy.nodes[0].looks.push_back(look);
+        copy.nodes[0].looks.back().state = control_state::NORMAL;
+    });
+    REQUIRE(program.routes.size() == 1);
+    rejected([](ui_program &copy) { copy.routes[0].trigger = route_trigger::CLICK; });
+    rejected([](ui_program &copy) { copy.closeOnBack = true; });
+    rejected([](ui_program &copy) { copy.backEvent = static_cast<u16>(copy.contract.first_event()); });
 }

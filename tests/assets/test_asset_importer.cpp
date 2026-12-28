@@ -322,6 +322,44 @@ TEST_SUITE("assets/asset_importer") {
         CHECK(context.side_files()[1] == "engine://fonts/names.font.json");
     }
 
+    TEST_CASE("import_context - a side file named by asset path is read from its mount and recorded under it") {
+        core::vfs::memory_file_system fileSystem = {};
+        CONJURE_REQUIRE_OK(fileSystem.write_file("game/assets/ui/rows/base.json", bytes_of("base")));
+        const std::vector<std::byte> bytes = {};
+        sub_asset_table subAssets = {};
+        std::vector<std::string> asked = {};
+        const asset_source_reader sources = [&asked](std::string_view path) -> core::result<std::vector<std::byte>> {
+            asked.emplace_back(path);
+            return bytes_of("engine's");
+        };
+        import_context context(
+          fileSystem, "assets://ui/options/row.json", "game/assets/ui/options/row.json", bytes, {}, "windows", test_id(
+            1
+          ), subAssets, {}, sources
+        );
+        const core::result<std::vector<std::byte>> own = context.read_side_file("assets://ui/rows/base.json");
+        CONJURE_REQUIRE_OK(own);
+        CHECK(text_of(own.value()) == "base");
+        CHECK(asked.empty());
+        const core::result<std::vector<std::byte>> other = context.read_side_file("engine://ui/library/row.json");
+        CONJURE_REQUIRE_OK(other);
+        CHECK(text_of(other.value()) == "engine's");
+        CHECK(asked == std::vector<std::string>{"engine://ui/library/row.json"});
+        CONJURE_CHECK_OK(context.read_side_file("../rows/base.json"));      // the same file
+        REQUIRE(context.side_files().size() == 2);
+        CHECK(context.side_files()[0] == "assets://ui/rows/base.json");
+        CHECK(context.side_files()[1] == "engine://ui/library/row.json");
+
+        CONJURE_CHECK_ERROR(context.read_side_file("engine://../secret"), core::error_code::INVALID_ARGUMENT);
+        CHECK(context.side_files().size() == 2);
+        // With nobody to read another mount the file is missing, and watched for.
+        import_context alone(
+          fileSystem, "assets://a.json", "assets/a.json", bytes, {}, "windows", test_id(1), subAssets, {}
+        );
+        CONJURE_CHECK_ERROR(alone.read_side_file("engine://ui/a.json"), assets_error::IO_ERROR);
+        CHECK(alone.side_files().size() == 1);
+    }
+
     TEST_CASE("import_context - sub-asset ids are stable and paths resolve through the resolver") {
         core::vfs::memory_file_system fileSystem = {};
         const std::vector<std::byte> bytes = {};

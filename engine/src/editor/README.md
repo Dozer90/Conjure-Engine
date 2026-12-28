@@ -731,8 +731,8 @@ and takes the first enabled match after None on Enter.
 An external drop target names the source tree and takes only its released row key.
 
 `kit/` is the library every panel and module panel draws with (04b; 04_editor.md D28). It depends on `editor_core` for
-the theme and privately on ImGui, never on `editor_context`, and is whole-archived into `conjure_shared` like every
-engine library. `editor_layer` owns its `kit_context`, attaches it to the theme applier and makes it current while the
+the theme and privately on ImGui and on `conjure_ui` (its `row_layout` places slots with the game UI's `arrange_axis`),
+never on `editor_context`, and is whole-archived into `conjure_shared` like every engine library. `editor_layer` owns its `kit_context`, attaches it to the theme applier and makes it current while the
 workspace draws (`begin_frame` / `end_frame`: the frame record and the canary count). ImGui is built with
 `IMGUI_ENABLE_TEST_ENGINE`, so the four test-engine hooks live in `conjure_editor_kit_hooks`, which the ImGui target
 links as an interface dependency; every link that holds ImGui resolves them, the engine and renderer tests included, and

@@ -76,6 +76,35 @@ namespace {
         );
     }
 
+    /// <summary>
+    /// A widget that extends 'base' and adds one INT property and one event of its own.
+    /// </summary>
+    std::string derived_document(
+      std::string_view base,
+      std::string_view contract,
+      std::string_view property = "Value",
+      std::string_view event = "Changed"
+    ) {
+        return std::format(
+          R"({{"format": "conjure.ui", "version": 1, "kind": "WIDGET", "extends": "{}",
+"nextNodeId": 1, "nextMemberId": 3, "contract": {{"name": "{}",
+"properties": [{{"id": 1, "name": "{}", "kind": "INT", "default": 0}}], "events": [{{"id": 2, "name": "{}"}}]}}}})",
+          base,
+          contract,
+          property,
+          event
+        );
+    }
+
+    std::string small_widget(
+      std::string_view contract,
+      std::string_view property = "Score",
+      std::string_view event = "Paused"
+    ) {
+        std::string text = small_document(contract, property, event);
+        return text.replace(text.find("SCREEN"), 6, "WIDGET");
+    }
+
     game_ui::codegen_input fixture_input() {
         game_ui::codegen_input input = {};
         input.rootNamespace = game_ui::read_root_namespace(
@@ -132,6 +161,70 @@ namespace {
 
 TEST_SUITE("editor/game_ui/game_ui_codegen") {
 
+    TEST_CASE("game_ui_codegen - a kind or an element it cannot write yet is an error, not a missing member") {
+        std::string text = small_document("Menu");
+        const std::string_view property = R"("kind": "INT", "default": 0}])";
+        REQUIRE(text.find(property) != std::string::npos);
+        text.replace(text.find(property), property.size(), R"("kind": "ID", "default": "0x1"}],
+    "elements": [{"id": 3, "name": "Panel", "node": 1}])");
+        const std::string_view next = R"("nextMemberId": 3)";
+        text.replace(text.find(next), next.size(), R"("nextMemberId": 4)");
+        game_ui::codegen_input input = {};
+        input.documents.push_back({"assets://ui/menu.ui.json", fixed_id(1), text});
+        std::vector<ui::ui_diagnostic> diagnostics = {};
+        CONJURE_CHECK_ERROR(game_ui::generate_game_ui(input, diagnostics), ui::ui_error::DOCUMENT_INVALID);
+        REQUIRE(diagnostics.size() == 2);
+        CHECK(diagnostics[0].pointer == "/contract/properties/0/name");
+        CHECK(diagnostics[0].code == "UI_SCHEMA");
+        CHECK(diagnostics[1].pointer == "/contract/elements/0/name");
+        CHECK(contains(diagnostics[1].message, "'Panel'"));
+    }
+
+    TEST_CASE("game_ui_codegen - reserve Changed names even for inherited and non FLOAT members") {
+        const auto reserved = [](const std::string &text, const std::string &base = {}) {
+            game_ui::codegen_input input = {};
+            if (!base.empty()) {
+                input.documents.push_back({"assets://ui/base.ui.json", fixed_id(2), base});
+            }
+            input.documents.push_back({"assets://ui/menu.ui.json", fixed_id(1), text});
+            std::vector<ui::ui_diagnostic> diagnostics = {};
+            CHECK_FALSE(game_ui::generate_game_ui(input, diagnostics).has_value());
+            REQUIRE(diagnostics.size() == 1);
+            CHECK(diagnostics[0].code == "UI_MEMBER_RESERVED_NAME");
+            CHECK(diagnostics[0].file == "assets://ui/menu.ui.json");
+        };
+        reserved(small_document("Menu", "Score", "ScoreChanged"));
+        reserved(small_document("ScoreChangedArgs"));
+        reserved(derived_document("assets://ui/base.ui.json", "Derived", "ScoreChanged"), small_widget("Row"));
+        reserved(derived_document("assets://ui/base.ui.json", "Derived"), small_widget("Row", "ValueChanged"));
+    }
+
+    TEST_CASE("game_ui_codegen - FLOAT changes use the property index and reserve both generated names") {
+        const auto generate = [](std::string_view event, std::vector<ui::ui_diagnostic> &diagnostics) {
+            std::string text = small_document("Mixer", "Volume", event);
+            text.replace(text.find("\"INT\""), 5, "\"FLOAT\"");
+            game_ui::codegen_input input = {};
+            input.documents.push_back({"assets://ui/mixer.ui.json", fixed_id(1), text});
+            return game_ui::generate_game_ui(input, diagnostics);
+        };
+        std::vector<ui::ui_diagnostic> diagnostics = {};
+        const auto files = generate("Closed", diagnostics);
+        CONJURE_REQUIRE_OK(files);
+        const auto *facade = find_file(files.value(), "Mixer.g.cs");
+        REQUIRE(facade != nullptr);
+        CHECK(contains(facade->text, "VolumeChangedArgs> VolumeChanged => new(_instance, ContractHash, 0);"));
+        CHECK(contains(facade->text, "public readonly float Previous;"));
+        CHECK(contains(facade->text, "public readonly float Current;"));
+        CHECK(contains(facade->text, "public global::Conjure.UiChangeMethod Method => Info.Method;"));
+        for (std::string_view event : {"VolumeChanged", "VolumeChangedArgs"}) {
+            CAPTURE(event);
+            diagnostics.clear();
+            CHECK_FALSE(generate(event, diagnostics).has_value());
+            REQUIRE(diagnostics.size() == 1);
+            CHECK(diagnostics[0].code == "UI_MEMBER_RESERVED_NAME");
+        }
+    }
+
     TEST_CASE("game_ui_codegen - committed test facades match the generator") {
         std::vector<ui::ui_diagnostic> diagnostics = {};
         const core::result<std::vector<game_ui::generated_file>> generated =
@@ -167,6 +260,49 @@ TEST_SUITE("editor/game_ui/game_ui_codegen") {
         std::sort(expected.begin(), expected.end());
         CHECK(present == expected);
         CHECK(expected == std::vector<std::string>{"GameplayHud.g.cs", "GlobalUsings.g.cs", "UiInstances.g.cs"});
+    }
+
+    TEST_CASE("game_ui_codegen - the five menu facades and registry match the playable example") {
+        game_ui::codegen_input input = {};
+        input.rootNamespace = "Game";
+        input.registry = game_ui::ui_registry_source{
+          std::string(REGISTRY_PATH), fixture_text("menus/project.uiregistry.json")
+        };
+        u8 seed = 0;
+        for (const std::string_view name : {"start", "hud", "pause", "settings", "over"}) {
+            input.documents.push_back({
+              std::format("assets://ui/{}.ui.json", name),
+              fixed_id(++seed),
+              fixture_text(std::format("menus/{}.ui.json", name))
+            });
+        }
+        std::vector<ui::ui_diagnostic> diagnostics = {};
+        const auto generated = game_ui::generate_game_ui(input, diagnostics);
+        CONJURE_REQUIRE_OK(generated);
+        const auto target = std::filesystem::path(CONJURE_EDITOR_TEST_UI_FACADES_DIR).parent_path() / "Menus";
+        std::vector<std::string> names = {};
+        for (const auto &file : generated.value()) {
+            if (!file.name.ends_with(game_ui::GENERATED_SOURCE_SUFFIX)) {
+                continue;
+            }
+            names.push_back(file.name);
+            const auto path = target / file.name;
+            if (testing::environment().updateGoldens) {
+                std::filesystem::create_directories(target);
+                std::ofstream output(path, std::ios::binary | std::ios::trunc);
+                REQUIRE(output.is_open());
+                output << file.text;
+                REQUIRE(output.good());
+            }
+            REQUIRE_MESSAGE(std::filesystem::exists(path), path.generic_string() << " is missing");
+            CHECK_MESSAGE(editor_test::read_text_file(path) == file.text, path.generic_string() << " is stale");
+        }
+        std::sort(names.begin(), names.end());
+        CHECK(names == std::vector<std::string>{
+          "GameOverMenu.g.cs", "GlobalUsings.g.cs", "PauseMenu.g.cs", "RoundHud.g.cs",
+          "SettingsMenu.g.cs", "StartMenu.g.cs", "UiInstances.g.cs"
+        });
+        CHECK(folder_files(target).size() == names.size());
     }
 
     TEST_CASE("game_ui_codegen - a facade has a property per exposed property and an event per declared event") {
@@ -218,6 +354,78 @@ TEST_SUITE("editor/game_ui/game_ui_codegen") {
           game_ui::generate_game_ui(input, diagnostics);
         CONJURE_REQUIRE_OK(escaped);
         CHECK(contains(escaped.value()[0].text, "/// The Hud contract of assets://ui/a&amp;&lt;b&gt;.ui.json.\n"));
+    }
+
+    TEST_CASE("game_ui_codegen - a derived widget's facade has the inherited members, wherever its base is") {
+        constexpr std::string_view ROW = "assets://ui/row.ui.json";
+        constexpr std::string_view SHARED = "engine://ui/library/row.ui.json";
+        game_ui::codegen_input input = {};
+        input.documents.push_back({"assets://ui/a_slider.ui.json", fixed_id(1), derived_document(ROW, "SliderRow")});
+        input.documents.push_back({std::string(ROW), fixed_id(2), small_widget("Row")});
+        input.documents.push_back({"assets://ui/library.ui.json", fixed_id(3), derived_document(SHARED, "MyRow")});
+        std::vector<ui::ui_diagnostic> diagnostics = {};
+        // Without a reader of other mounts the one document stops the generation.
+        CONJURE_CHECK_ERROR(game_ui::generate_game_ui(input, diagnostics), ui::ui_error::DOCUMENT_INVALID);
+        CHECK(codes_of(diagnostics) == std::vector<std::string>{"UI_EXTENDS_BASE_FAILED"});
+
+        std::vector<std::string> asked = {};
+        input.bases = [&asked, SHARED](std::string_view path) -> core::result<std::string> {
+            asked.emplace_back(path);
+            if (path != SHARED) {
+                return core::make_error(core::error_code::NOT_FOUND, "no such document");
+            }
+            return small_widget("LibraryRow", "Level", "Picked");
+        };
+        const core::result<std::vector<game_ui::generated_file>> generated =
+          game_ui::generate_game_ui(input, diagnostics);
+        CONJURE_REQUIRE_OK(generated);
+        for (const std::string &path : asked) {
+            CHECK(path == SHARED);              // the project's own come from the list
+        }
+        const game_ui::generated_file *slider = find_file(generated.value(), "SliderRow.g.cs");
+        REQUIRE(slider != nullptr);
+        CHECK(contains(slider->text, "public int Score\n    {\n        get => _instance.GetInt32(ContractHash, 0);\n"));
+        CHECK(contains(slider->text, "public int Value\n    {\n        get => _instance.GetInt32(ContractHash, 1);\n"));
+        CHECK(contains(slider->text, "PausedArgs> Paused => new(_instance, ContractHash, 2);\n"));
+        CHECK(contains(slider->text, "ChangedArgs> Changed => new(_instance, ContractHash, 3);\n"));
+        const game_ui::generated_file *mine = find_file(generated.value(), "MyRow.g.cs");
+        REQUIRE(mine != nullptr);
+        CHECK(contains(mine->text, "public int Level\n"));
+        CHECK(find_file(generated.value(), "Row.g.cs") != nullptr);
+        CHECK(find_file(generated.value(), "LibraryRow.g.cs") == nullptr);
+    }
+
+    TEST_CASE("game_ui_codegen - what is wrong with a base's member is told once, and a clash where it was made") {
+        constexpr std::string_view ROW = "assets://ui/row.ui.json";
+        const auto problems = [ROW](const std::string &base, const std::vector<std::string> &derived) {
+            game_ui::codegen_input input = {};
+            input.documents.push_back({std::string(ROW), fixed_id(1), base});
+            for (const std::string &text : derived) {
+                const usize number = input.documents.size();
+                input.documents.push_back({std::format("assets://ui/z{}.ui.json", number), fixed_id(9), text});
+            }
+            std::vector<ui::ui_diagnostic> diagnostics = {};
+            static_cast<void>(game_ui::generate_game_ui(input, diagnostics));
+            std::vector<std::string> told = {};
+            for (const ui::ui_diagnostic &diagnostic : diagnostics) {
+                told.push_back(std::format("{} {} {}", diagnostic.code, diagnostic.file, diagnostic.pointer));
+            }
+            return told;
+        };
+        using lines = std::vector<std::string>;
+        const std::string first = derived_document(ROW, "First");
+        CHECK(problems(small_widget("Row"), {first, derived_document(ROW, "Second")}).empty());
+        CHECK(problems(small_widget("Row", "IsValid"), {first, derived_document(ROW, "Second")}) ==
+              lines{"UI_MEMBER_RESERVED_NAME assets://ui/row.ui.json /contract/properties/0/name"});
+        CHECK(problems(small_widget("Row"), {derived_document(ROW, "First", "IsValid")}) ==
+              lines{"UI_MEMBER_RESERVED_NAME assets://ui/z1.ui.json /contract/properties/0/name"});
+        // Each half is right alone.
+        CHECK(problems(small_widget("Row", "ChangedArgs"), {first}) ==
+              lines{"UI_MEMBER_RESERVED_NAME assets://ui/z1.ui.json /contract/events/0/name"});
+        CHECK(problems(small_widget("Row"), {derived_document(ROW, "First", "PausedArgs")}) ==
+              lines{"UI_MEMBER_RESERVED_NAME assets://ui/z1.ui.json /contract/properties/0/name"});
+        CHECK(problems(small_widget("Row"), {derived_document(ROW, "PausedArgs")}) ==
+              lines{"UI_MEMBER_RESERVED_NAME assets://ui/z1.ui.json /contract/name"});
     }
 
     TEST_CASE("game_ui_codegen - UiInstances, GlobalUsings and the manifest follow the registry and the documents") {
@@ -654,6 +862,28 @@ TEST_SUITE("editor/game_ui/game_ui_codegen") {
         CHECK_FALSE(std::filesystem::exists(directory.path().parent_path() / "escape.g.cs"));
     }
 
+    TEST_CASE("game_ui_codegen - a missing registry names the selected project file") {
+        editor_test::headless_editor editor = {};
+        const auto *database = editor.context().asset_database();
+        REQUIRE(database != nullptr);
+        testing::temp_directory directory = {};
+        const std::filesystem::path file = directory.path() / "Stone Hall.cnjr";
+        {
+            std::ofstream output(file, std::ios::binary);
+            REQUIRE(output.is_open());
+            output << R"({"name":"Arena","ui":{"registry":"assets://ui/absent.uiregistry.json"}})";
+        }
+        const auto project = engine::project::load(file);
+        CONJURE_REQUIRE_OK(project);
+        std::vector<ui::ui_diagnostic> diagnostics = {};
+        const auto input = game_ui::collect_project_sources(*database, project.value(), diagnostics);
+        REQUIRE_FALSE(input.has_value());
+        REQUIRE(diagnostics.size() == 1);
+        CHECK(diagnostics.front().code == "UI_ASSET_NOT_FOUND");
+        CHECK(diagnostics.front().file == "Stone Hall.cnjr");
+        CHECK(diagnostics.front().pointer == "/ui/registry");
+    }
+
     TEST_CASE("game_ui_codegen - a project's sources are its assets documents, its registry and its RootNamespace") {
         editor_test::headless_editor_options options = {};
         options.withScene = false;
@@ -683,8 +913,7 @@ TEST_SUITE("editor/game_ui/game_ui_codegen") {
         std::vector<ui::ui_diagnostic> diagnostics = {};
         const core::result<game_ui::codegen_input> collected = game_ui::collect_project_sources(
           *database,
-          editor.context().project()->description(),
-          root,
+          *editor.context().project(),
           diagnostics
         );
         CONJURE_REQUIRE_OK(collected);
@@ -696,6 +925,11 @@ TEST_SUITE("editor/game_ui/game_ui_codegen") {
         const std::optional<assets::asset_id> id = database->find_by_path(HUD_PATH);
         REQUIRE(id.has_value());
         CHECK(document.id == *id);
+        // Another mount's document is no facade's, and still the base of a widget; its path counts letter by letter.
+        const core::result<std::string> other = collected.value().bases("packs://ui/other.ui.json");
+        CONJURE_REQUIRE_OK(other);
+        CHECK(other.value() == small_document("Other"));
+        CONJURE_CHECK_ERROR(collected.value().bases("packs://ui/Other.ui.json"), core::error_code::NOT_FOUND);
         REQUIRE(collected.value().registry.has_value());
         CHECK(collected.value().registry->assetPath == REGISTRY_PATH);
 
@@ -704,11 +938,11 @@ TEST_SUITE("editor/game_ui/game_ui_codegen") {
         CONJURE_REQUIRE_OK(generated);
         CHECK(contains(generated.value()[0].text, "namespace Arena;\n"));
 
-        // A registry project.json names but the project does not hold.
-        engine::project_description missing = editor.context().project()->description();
-        missing.ui.registry = "assets://ui/other.uiregistry.json";
+        // A registry the project names but does not hold.
+        engine::project missing = *editor.context().project();
+        missing.description().ui.registry = "assets://ui/other.uiregistry.json";
         const core::result<game_ui::codegen_input> refused =
-          game_ui::collect_project_sources(*database, missing, root, diagnostics);
+          game_ui::collect_project_sources(*database, missing, diagnostics);
         REQUIRE_FALSE(refused.has_value());
         CHECK(codes_of(diagnostics) == std::vector<std::string>{"UI_ASSET_NOT_FOUND"});
         CHECK(diagnostics[0].pointer == "/ui/registry");

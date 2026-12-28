@@ -1,0 +1,44 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "MODAL",
+  "back": {"emit": "ResumeRequested"},
+  "defaultFocus": 2,
+  "nextNodeId": 6,
+  "nextMemberId": 2,
+  "contract": {"name": "PauseMenu", "events": [{"id": 1, "name": "ResumeRequested"}]},
+  "root": {
+    "id": 1,
+    "type": "stack",
+    "axis": "COLUMN",
+    "justify": "CENTRE",
+    "alignItems": "CENTRE",
+    "gap": 12,
+    "children": [
+      {
+        "id": 2,
+        "type": "button",
+        "colour": [0.1, 0.3, 0.5, 1],
+        "layout": {
+          "x": {"size": {"mode": "FIXED", "value": 320}},
+          "y": {"size": {"mode": "FIXED", "value": 60}}
+        },
+        "children": [{"id": 3, "type": "label", "text": "Resume", "size": 28}]
+      },
+      {
+        "id": 4,
+        "type": "button",
+        "colour": [0.1, 0.3, 0.5, 1],
+        "layout": {
+          "x": {"size": {"mode": "FIXED", "value": 320}},
+          "y": {"size": {"mode": "FIXED", "value": 60}}
+        },
+        "children": [{"id": 5, "type": "label", "text": "Settings", "size": 28}]
+      }
+    ]
+  },
+  "routes": [
+    {"node": 2, "on": "clicked", "do": [{"do": "back"}]},
+    {"node": 4, "on": "clicked", "do": [{"do": "push", "instance": "Settings"}]}
+  ]
+}

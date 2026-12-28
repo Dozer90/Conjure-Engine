@@ -31,12 +31,14 @@
 #include <system_error>
 #include <vector>
 
-// The game UI's CPU goldens of each element kind (docs/design/19_ui_system.md 21.4): a screen of panels, images,
-// labels or buttons, run through the runtime's frame steps at three surfaces with the engine font rasterised by the
-// build's conjure_freetype, drawn by soft_raster over an opaque backdrop and compared with a lossless JPEG XL
-// reference in tests/ui/data/ui_golden/<kind>_<width>x<height>.jxl. The limits are the widget kit's, fixed here
-// (ui_visual_limits below). --conjure-update-golden writes a reference whose pixels differ at all; a failing
-// comparison leaves actual.png and diff.png under <test output>/ui_golden/<name>/.
+// The game UI's CPU goldens of each element kind (docs/design/19_ui_system.md 21.4), of its layout (11.2, 11.4) and of
+// its render transforms (11.1) and aspect frame (11.3): a screen of panels, images, labels or buttons, of stacks, of
+// grids with a wrap and an overlay, of splits with what clips, of sliced images, and of what is slanted, turned,
+// scaled and mirrored, and one that keeps its shape on a wider surface, run through the runtime's frame steps at three
+// surfaces with the engine font rasterised by the build's conjure_freetype, drawn by soft_raster over an opaque
+// backdrop and compared with a lossless JPEG XL reference in tests/ui/data/ui_golden/<kind>_<width>x<height>.jxl. The
+// limits are the widget kit's, fixed here (ui_visual_limits below). --conjure-update-golden writes a reference whose
+// pixels differ at all; a failing comparison leaves actual.png and diff.png under <test output>/ui_golden/<name>/.
 
 using namespace conjure;
 using namespace conjure::ui;
@@ -74,7 +76,9 @@ namespace {
 
     constexpr std::array<ui_visual_surface, 3> UI_VISUAL_SURFACES = {{{1280, 720}, {1920, 1080}, {3440, 1440}}};
 
-    constexpr std::array<std::string_view, 4> UI_VISUAL_KINDS = {"panel", "image", "label", "button"};
+    constexpr std::array<std::string_view, 10> UI_VISUAL_KINDS = {
+      "panel", "image", "label", "button", "stack", "grid", "split", "slice", "transform", "frame"
+    };
 
     // What the HUD is drawn over: an opaque game picture.
     constexpr core::rgba8 UI_VISUAL_BACKDROP = {0x30, 0x38, 0x40, 0xff};
@@ -515,10 +519,10 @@ namespace {
             CHECK(frame.raster.outOfRangeTriangles == 0);
             CHECK(frame.raster.rejectedCommands == 0);
             CHECK(frame.pool.fullPoolTofu == 0);
-            if (kind == "label" || kind == "button") {
+            if (kind != "panel" && kind != "image" && kind != "slice") {
                 CHECK(frame.textCommands > 0);
             }
-            if (kind == "image") {
+            if (kind != "panel" && kind != "label" && kind != "button") {
                 CHECK(frame.imageCommands > 0);
             }
             ui_visual_check_golden(name, frame.image);
@@ -647,6 +651,30 @@ TEST_SUITE("ui/visual") {
 
     TEST_CASE("ui_visual - buttons match their references at three surfaces") {
         ui_visual_check_kind("button");
+    }
+
+    TEST_CASE("ui_visual - stacks match their references at three surfaces") {
+        ui_visual_check_kind("stack");
+    }
+
+    TEST_CASE("ui_visual - grids, a wrap and an overlay match their references at three surfaces") {
+        ui_visual_check_kind("grid");
+    }
+
+    TEST_CASE("ui_visual - splits, a scroll view and clips match their references at three surfaces") {
+        ui_visual_check_kind("split");
+    }
+
+    TEST_CASE("ui_visual - sliced images match their references at three surfaces") {
+        ui_visual_check_kind("slice");
+    }
+
+    TEST_CASE("ui_visual - slanted, turned, scaled and mirrored elements match their references at three surfaces") {
+        ui_visual_check_kind("transform");
+    }
+
+    TEST_CASE("ui_visual - a screen in an aspect frame over a full-bleed background matches at three surfaces") {
+        ui_visual_check_kind("frame");
     }
 
     TEST_CASE("ui_visual - the reference folder holds exactly the element goldens") {

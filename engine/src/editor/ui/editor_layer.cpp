@@ -6,15 +6,22 @@
 #include "conjure/editor/kit/icons.h"
 #include "conjure/editor/kit/input.h"
 #include "conjure/editor/log_category.h"
+#include "conjure/editor/play_controller.h"
 #include "conjure/editor/ui/editor_icon.h"
 #include "conjure/editor/ui/panels/viewport_panel.h"
 #include "conjure/editor/user_settings.h"
 
+#include "conjure/engine/application.h"
 #include "conjure/engine/engine_context.h"
+#include "conjure/engine/imgui_layer.h"
+#include "conjure/engine/layer_stack.h"
 #include "conjure/engine/project.h"
+#include "conjure/platform/button_action.h"
+#include "conjure/platform/event.h"
 #include "conjure/platform/file_opener.h"
 #include "conjure/platform/file_picker.h"
 #include "conjure/platform/input.h"
+#include "conjure/platform/key.h"
 #include "conjure/platform/platform_error.h"
 #include "conjure/platform/window.h"
 
@@ -101,6 +108,44 @@ namespace conjure::editor::ui {
                 return opened;
             };
         }
+
+        /// <summary>
+        /// True for a press of a key that is the editor's while a game plays, though the game has the keyboard:
+        /// Shift+F1 (release the mouse), Shift+F5 (stop) and, unless the game holds the mouse, F5 (pause). The
+        /// workspace's shortcuts act on them (editor_workspace::handle_global_shortcuts).
+        /// </summary>
+        [[nodiscard]] bool play_key_of_editor(
+          const editor_context &context,
+          const platform::key_event &pressed,
+          bool gameHasF5
+        ) noexcept {
+            if (context.play().state() != play_state::PLAYING) {
+                return false;
+            }
+            using platform::key;
+            using platform::key_modifier_flags;
+            const key_modifier_flags held = pressed.modifiers & (key_modifier_flags::CONTROL |
+              key_modifier_flags::SHIFT | key_modifier_flags::ALT | key_modifier_flags::SUPER);
+            if (held == key_modifier_flags::SHIFT) {
+                return pressed.keyCode == key::F1 || pressed.keyCode == key::F5;
+            }
+            return held == key_modifier_flags::NONE && pressed.keyCode == key::F5 && !gameHasF5;
+        }
+
+        /// <summary>
+        /// The layer that shows ImGui what the window receives; nullptr in an engine without one (tests).
+        /// </summary>
+        [[nodiscard]] engine::imgui_layer *imgui_layer_of(const engine::engine_context &engineContext) {
+            if (engineContext.app == nullptr) {
+                return nullptr;
+            }
+            for (const std::unique_ptr<engine::layer> &each : engineContext.app->layers().layers()) {
+                if (engine::imgui_layer *found = dynamic_cast<engine::imgui_layer *>(each.get()); found != nullptr) {
+                    return found;
+                }
+            }
+            return nullptr;
+        }
     }
 
     editor_layer::editor_layer(editor_context &context) :
@@ -142,6 +187,15 @@ namespace conjure::editor::ui {
         (void) mThemes.apply_style(*mContext);
         (void) mThemes.load_fonts(*mContext);
         mThemeRefreshPending = false;
+        if (engine::imgui_layer *imgui = imgui_layer_of(engineContext); imgui != nullptr) {
+            imgui->set_key_claim([this](const platform::key_event &pressed) {
+                if (pressed.keyCode == platform::key::F5 && pressed.action == platform::button_action::PRESS) {
+                    const bool gameKeys = mWorkspace->game_takes_keys();
+                    mWorkspace->mGameOwnsF5 = gameKeys && support::game_holds_cursor(*mContext);
+                }
+                return play_key_of_editor(*mContext, pressed, mWorkspace->mGameOwnsF5);
+            });
+        }
         mContext->set_ui_host(this);
         mHostRegistered = true;
         CONJURE_LOG_INFO(LOG_EDITOR, "editor ui attached with {} panel(s)", mWorkspace->open_panel_count());
@@ -150,6 +204,9 @@ namespace conjure::editor::ui {
 
     void editor_layer::on_detach(engine::engine_context &engineContext) {
         release_number_pointer(engineContext, true);
+        if (engine::imgui_layer *imgui = imgui_layer_of(engineContext); imgui != nullptr) {
+            imgui->set_key_claim({});
+        }
         unregister_host();
         release_module_icons();
         mKit.set_picker({});

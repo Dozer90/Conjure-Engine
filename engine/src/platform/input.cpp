@@ -1,5 +1,6 @@
 #include "conjure/platform/input.h"
 #include "conjure/platform/log_category.h"
+#include "conjure/platform/window.h"
 
 #include "conjure/core/assert.h"
 #include "conjure/core/jobs/main_thread.h"
@@ -136,6 +137,19 @@ void input::skip_next_mouse_delta() noexcept {
 
 const input_stats &input::stats() const noexcept {
     return mStats;
+}
+
+/*===========================================================================*/
+/*===========================================================================*/
+// change_cursor_mode
+
+core::result<void> conjure::platform::change_cursor_mode(window &target, input *state, cursor_mode mode) {
+    const cursor_mode before = target.current_cursor_mode();
+    CONJURE_TRY(target.set_cursor_mode(mode));
+    if (state != nullptr && mode != before) {
+        state->skip_next_mouse_delta();
+    }
+    return core::result<void>::success();
 }
 
 /*===========================================================================*/

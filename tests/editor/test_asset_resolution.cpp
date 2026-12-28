@@ -15,13 +15,16 @@
 #include "conjure/editor/undo_stack.h"
 
 #include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_meta.h"
 #include "conjure/core/executable_path.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
+#include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/engine/project.h"
+#include "conjure/ui/ui_document.h"
 #include "conjure/ui/ui_registry.h"
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
@@ -155,9 +158,286 @@ namespace {
         }
     };
 
+    void delete_stored_widget(std::string_view child, std::string_view members = {}) {
+        editor_test::headless_editor editor = {};
+        const auto files = editor.project_directory() / "assets/ui";
+        constexpr std::string_view HUD = "assets://ui/hud.ui.json";
+        constexpr std::string_view SLOT = "assets://ui/slot.ui.json";
+        constexpr std::string_view OTHER = "assets://ui/other.ui.json";
+        (void) editor.ok("ui.create", core::json::object({{"path", HUD}, {"kind", "SCREEN"}}));
+        const auto widget = [&](const std::string &name) {
+            editor_test::write_file_with_folders(files / name,
+              R"({"format":"conjure.ui","version":1,"kind":"WIDGET","nextNodeId":2,"nextMemberId":1,)"
+              R"("contract":{"name":"Slot"},"root":{"id":1,"type":"panel"}})");
+            const auto result = editor.ok("asset.import", core::json::object({{"source", "ui/" + name}}));
+            return std::string(result.root()["uuid"].as_string());
+        };
+        const auto slot = widget("slot.ui.json");
+        const auto other = widget("other.ui.json");
+        // These forms can be saved before they can be played. Parse their source, without cooking it.
+        const auto path = files / "hud.ui.json";
+        const auto source = std::format(
+          R"({{"format":"conjure.ui","version":1,"kind":"SCREEN","nextNodeId":3,"nextMemberId":1,)"
+          R"("contract":{{"name":"Hud"}},"root":{{"id":1,"type":"panel","children":[{{"id":2,{}}}]}}{}}})",
+          child, members
+        );
+        editor_test::write_file_with_folders(path, source);
+        const auto check = [&](std::string_view wanted) {
+            const auto text = editor_test::read_text_file(path);
+            std::vector<std::string> required = {};
+            const auto sites = conjure::ui::document_asset_pointers(
+              text, HUD, {}, {}, [&](std::string_view pointer) { required.emplace_back(pointer); }
+            );
+            CONJURE_REQUIRE_OK(sites);
+            REQUIRE_FALSE(sites.value().empty());
+            CHECK(required == sites.value());
+            const auto json = core::json::document::parse(text);
+            CONJURE_REQUIRE_OK(json);
+            for (const auto &pointer : sites.value()) {
+                CHECK(json.value().root().at_pointer(pointer).as_string() == wanted);
+            }
+        };
+        check(SLOT);
+        const auto request = [&](std::string_view action) {
+            auto args = core::json::object({{"asset", slot}, {"dryRun", true}});
+            auto choices = core::json::document::array();
+            if (!action.empty()) {
+                choices.push_back(core::json::object({
+                  {"asset", slot}, {"action", action}, {"to", action == "replace" ? other : ""}
+                }));
+            }
+            args.set("resolutions", choices);
+            return args;
+        };
+        const auto preview = editor.ok("asset.delete", request(""));
+        const auto rows = preview.root()["referenceRows"];
+        REQUIRE(rows.size() == 1);
+        const auto reason = rows[0]["reason"].as_string();
+        REQUIRE(reason.find("widget") != std::string_view::npos);
+        CHECK(rows[0]["canReplace"].as_bool());
+        const auto refused = editor.send("asset.delete", request("clear"));
+        CHECK_FALSE(refused.ok);
+        CHECK(refused.errorMessage.find(reason) != std::string::npos);
+        CHECK(editor_test::read_text_file(path) == source);
+        CHECK(std::filesystem::exists(files / "slot.ui.json"));
+        check(SLOT);
+        auto args = request("replace");
+        const auto replace = editor.ok("asset.delete", args);
+        args.set("expected", replace.root()["expected"]);
+        args.set("dryRun", false);
+        (void) editor.ok("asset.delete", args);
+        CHECK_FALSE(std::filesystem::exists(files / "slot.ui.json"));
+        check(OTHER);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(path) == source);
+        check(SLOT);
+        (void) editor.ok("history.redo");
+        check(OTHER);
+    }
+
+    void resolve_inherited_asset(bool font, bool replace) {
+        editor_test::headless_editor editor = {};
+        const auto folder = editor.project_directory() / "assets/ui";
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto install = [&](const std::string &file) {
+            (void) editor.ok("asset.import", core::json::object({{"source", "ui/" + file}}));
+            return database.find_by_path("assets://ui/" + file);
+        };
+        const std::string old = font ? "Old.font.json" : "Old.png";
+        const std::string next = font ? "New.font.json" : "New.png";
+        if (font) {
+            for (const auto &name : {old, next}) {
+                editor_test::write_file_with_folders(folder / name,
+                  R"({"format":"conjure.font","version":1,"faces":{"regular":"face.ttf"},)"
+                  R"("render":{"mode":"DYNAMIC"}})");
+            }
+            std::error_code error = {};
+            std::filesystem::copy_file(
+              core::executable_directory() / "engine/fonts/inter/Inter-Regular.ttf", folder / "face.ttf", error
+            );
+            REQUIRE_FALSE(error);
+        } else {
+            (void) editor_test::write_tiny_png(folder / old);
+            (void) editor_test::write_tiny_png(folder / next);
+        }
+        const auto target = install(old);
+        const auto other = install(next);
+        REQUIRE(target.has_value());
+        REQUIRE(other.has_value());
+        const auto document = [&](std::string_view value) {
+            return std::format(
+              R"({{"format":"conjure.ui","version":1,"kind":"WIDGET","nextNodeId":2,"nextMemberId":1,)"
+              R"("contract":{{"name":"Row"}},"root":{{"id":1,"type":"{}","{}":"{}"}}}})",
+              font ? "label" : "image", font ? "font" : "image", value
+            );
+        };
+        const auto base = document("assets://ui/" + old);
+        const std::string derived = R"({
+          "format":"conjure.ui","version":1,"kind":"WIDGET","extends":"assets://ui/row.ui.json",
+          "nextNodeId":1,"nextMemberId":1,"contract":{"name":"FancyRow"}
+        })";
+        editor_test::write_file_with_folders(folder / "row.ui.json", base);
+        const auto parent = install("row.ui.json");
+        editor_test::write_file_with_folders(folder / "fancy.ui.json", derived);
+        const auto child = install("fancy.ui.json");
+        REQUIRE(parent.has_value());
+        REQUIRE(child.has_value());
+        auto args = core::json::object({
+          {"asset", target->to_string()}, {"dryRun", true},
+          {"resolutions", core::json::array({core::json::object({
+            {"asset", target->to_string()}, {"action", replace ? "replace" : "clear"},
+            {"to", replace ? other->to_string() : ""}
+          })})}
+        });
+        // If a source stops being readable, the importer's edge alone never licenses a change.
+        editor_test::write_file_with_folders(folder / "row.ui.json", "{");
+        CHECK_FALSE(editor.send("asset.delete", args).ok);
+        CHECK(editor_test::read_text_file(folder / "fancy.ui.json") == derived);
+        editor_test::write_file_with_folders(folder / "row.ui.json", base);
+        const auto preview = editor.ok("asset.delete", args);
+        const auto rows = preview.root()["referenceRows"];
+        REQUIRE(rows.size() == 1);
+        CHECK(rows[0]["canReplace"].as_bool());
+        CHECK(rows[0]["reason"].as_string().empty());
+        REQUIRE(rows[0]["users"].size() == 2);
+        CHECK(rows[0]["users"][0].as_string() == "assets://ui/fancy.ui.json");
+        CHECK(rows[0]["users"][1].as_string() == "assets://ui/row.ui.json");
+        args.set("dryRun", false);
+        args.set("expected", preview.root()["expected"]);
+        (void) editor.ok("asset.delete", args);
+        const auto check = [&](bool undo) {
+            CHECK(editor_test::read_text_file(folder / "fancy.ui.json") == derived);
+            const auto text = editor_test::read_text_file(folder / "row.ui.json");
+            const auto source = core::json::document::parse(text);
+            CONJURE_REQUIRE_OK(source);
+            const auto value = undo ? "assets://ui/" + old : replace ? "assets://ui/" + next : "";
+            CHECK(source.value().root()["root"][font ? "font" : "image"].as_string() == value);
+            CHECK(database.is_stale(*parent));
+            CHECK(database.is_stale(*child));
+            auto &jobs = CONJURE_REQUIRE_NOT_NULL(editor.context().engine_context().jobs);
+            CONJURE_REQUIRE_OK(database.import_stale(jobs));
+            for (const auto &id : {*parent, *child}) {
+                CHECK(database.status_of(id) == assets::asset_record_status::OK);
+                const auto uses = database.dependencies_of(id);
+                const auto depends = [&](const core::uuid &asset) {
+                    return std::ranges::any_of(uses, [&](const core::uuid &use) { return use == asset; });
+                };
+                CHECK(depends(*target) == undo);
+                CHECK(depends(*other) == (!undo && replace));
+            }
+        };
+        check(false);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(folder / "row.ui.json") == base);
+        check(true);
+        (void) editor.ok("history.redo");
+        check(false);
+    }
 }
 
 TEST_SUITE("editor/asset_resolution") {
+
+    TEST_CASE("asset.delete - a nested widget must be replaced or kept") {
+        delete_stored_widget(R"("use":"assets://ui/slot.ui.json")");
+    }
+
+    TEST_CASE("asset.delete - a spawn list must keep a widget path") {
+        delete_stored_widget(R"("type":"panel")", R"(,"spawns":["assets://ui/slot.ui.json"])");
+    }
+
+    TEST_CASE("asset.delete - a repeat template must keep a widget path") {
+        delete_stored_widget(
+          R"("type":"wrap","repeat":{"source":"input.prompts","key":"Action","template":"assets://ui/slot.ui.json"})"
+        );
+    }
+
+    TEST_CASE("asset.delete - a drag preview and its spawn list follow the same replacement") {
+        delete_stored_widget(
+          R"("type":"panel","dragSource":{"type":"Item","preview":{"use":"assets://ui/slot.ui.json"}})",
+          R"(,"spawns":["assets://ui/slot.ui.json"])"
+        );
+    }
+
+    TEST_CASE("asset.delete - a spawn action and its spawn list follow the same replacement") {
+        delete_stored_widget(
+          R"("type":"button")",
+          R"(,"spawns":["assets://ui/slot.ui.json"],"routes":[{"node":2,"on":"clicked",)"
+          R"("do":[{"do":"spawn","use":"assets://ui/slot.ui.json","into":1}]}])"
+        );
+    }
+
+    TEST_CASE("asset.delete - a picture inherited from a read-only base cannot be cleared or replaced") {
+        core::vfs::memory_file_system vendor = {};
+        editor_test::headless_editor editor = {};
+        const auto folder = editor.project_directory() / "assets/ui";
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto install = [&](const std::string &name) {
+            (void) editor_test::write_tiny_png(folder / name);
+            const auto image = editor.ok("asset.import", core::json::object({{"source", "ui/" + name}}));
+            return std::string(image.root()["uuid"].as_string());
+        };
+        const auto target = install("Old.png");
+        const auto other = install("New.png");
+        constexpr std::string_view SCREEN = "assets://ui/child.ui.json";
+        (void) editor.ok("ui.create", core::json::object({{"path", SCREEN}, {"kind", "SCREEN"}}));
+        const auto own = database.find_by_path(SCREEN);
+        REQUIRE(own.has_value());
+        constexpr std::string_view BASE =
+          R"({"format":"conjure.ui","version":1,"kind":"WIDGET","nextNodeId":2,"nextMemberId":1,)"
+          R"("contract":{"name":"Row"},"root":{"id":1,"type":"image","image":"assets://ui/Old.png"}})";
+        CONJURE_REQUIRE_OK(vendor.write_file("row.ui.json", std::as_bytes(std::span(BASE))));
+        assets::asset_meta meta = {};
+        meta.id = assets::asset_id::generate();
+        meta.importerId = database.find(*own)->importerId;
+        CONJURE_REQUIRE_OK(assets::write_asset_meta(vendor, "row.ui.json.meta", meta));
+        CONJURE_REQUIRE_OK(database.add_mount("vendor", "", vendor, true));
+        CONJURE_REQUIRE_OK(database.add_file("vendor://row.ui.json"));
+        // Leave the importer without a cached edge. The inherited site alone must stop the edit.
+        constexpr std::string_view CHILD =
+          R"({"format":"conjure.ui","version":1,"kind":"WIDGET","extends":"vendor://row.ui.json",)"
+          R"("nextNodeId":1,"nextMemberId":1,"contract":{"name":"FancyRow"}})";
+        editor_test::write_file_with_folders(folder / "child.ui.json", CHILD);
+        auto args = core::json::object({{"asset", target}, {"dryRun", true}});
+        args.set("resolutions", core::json::document::array());
+        const auto preview = editor.ok("asset.delete", args);
+        const auto rows = preview.root()["referenceRows"];
+        REQUIRE(rows.size() == 1);
+        CHECK(rows[0]["reason"].as_string() == "Another source file needs this file.");
+        CHECK_FALSE(rows[0]["canReplace"].as_bool());
+        REQUIRE(rows[0]["users"].size() == 1);
+        CHECK(rows[0]["users"][0].as_string() == SCREEN);
+        for (const std::string_view action : {"clear", "replace"}) {
+            args.set("resolutions", core::json::array({core::json::object({
+              {"asset", target}, {"action", action}, {"to", action == "replace" ? other : ""}
+            })}));
+            const auto refused = editor.send("asset.delete", args);
+            CHECK_FALSE(refused.ok);
+            CHECK(refused.errorMessage.find("Another source file needs this file.") != std::string::npos);
+        }
+        CHECK(std::filesystem::exists(folder / "Old.png"));
+        CHECK(editor_test::read_text_file(folder / "child.ui.json") == CHILD);
+        const auto unchanged = vendor.read_text_file("row.ui.json");
+        CONJURE_REQUIRE_OK(unchanged);
+        CHECK(unchanged.value() == BASE);
+    }
+
+    TEST_CASE("asset.delete - an inherited picture changes only at its base and both widgets reimport") {
+        SUBCASE("Replace") {
+            resolve_inherited_asset(false, true);
+        }
+        SUBCASE("None") {
+            resolve_inherited_asset(false, false);
+        }
+    }
+
+    TEST_CASE("asset.delete - an inherited font changes only at its base and both widgets reimport") {
+        SUBCASE("Replace") {
+            resolve_inherited_asset(true, true);
+        }
+        SUBCASE("None") {
+            resolve_inherited_asset(true, false);
+        }
+    }
 
     TEST_CASE("asset.delete - only an explicit choice for each direct user enables removal") {
         resolution_fixture test;

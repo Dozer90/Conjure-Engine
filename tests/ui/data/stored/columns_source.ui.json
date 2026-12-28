@@ -1,0 +1,91 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 20,
+  "nextMemberId": 10,
+  "contract": {
+    "name": "Stored",
+    "enums": [
+      {
+        "name": "ColumnAlign",
+        "values": [
+          "START",
+          "CENTRE",
+          "END"
+        ]
+      }
+    ],
+    "records": [
+      {
+        "name": "Column",
+        "key": "Key",
+        "fields": [
+          {
+            "id": 1,
+            "name": "Key",
+            "kind": "INT"
+          },
+          {
+            "id": 2,
+            "name": "Width",
+            "kind": "FLOAT"
+          },
+          {
+            "id": 3,
+            "name": "Weight",
+            "kind": "FLOAT"
+          },
+          {
+            "id": 4,
+            "name": "Align",
+            "kind": "ENUM",
+            "enum": "ColumnAlign"
+          }
+        ]
+      }
+    ],
+    "properties": [
+      {
+        "id": 1,
+        "name": "Count",
+        "kind": "INT",
+        "default": 0
+      },
+      {
+        "id": 3,
+        "name": "Columns",
+        "kind": "LIST",
+        "row": "Column",
+        "maxRows": 16,
+        "default": []
+      }
+    ],
+    "events": [
+      {
+        "id": 2,
+        "name": "Pressed"
+      }
+    ]
+  },
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "children": [
+      {
+        "id": 2,
+        "type": "stack",
+        "axis": "COLUMN",
+        "columns": {
+          "gap": 8,
+          "source": "Columns",
+          "width": "Width",
+          "weight": "Weight",
+          "align": "Align"
+        }
+      }
+    ]
+  },
+  "bindings": [],
+  "routes": []
+}

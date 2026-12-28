@@ -103,11 +103,22 @@ A property the document marks `"out"` has no setter: only the screen writes it
 
 ## Showing a screen
 
-`UI.ShowScreen(hud)` makes that screen the one the player sees. One screen shows at a time:
+`UI.ShowScreen(hud)` chooses the base screen. A menu can sit above it.
 
 - Showing a screen hides the one shown before. The hidden screen keeps its values, so you can show it again later.
 - Showing the screen that is already shown changes nothing.
-- The change happens before the frame is drawn, as writes do.
+- A request from `OnUpdate` takes effect before that frame is drawn.
+
+### Open And Close Menus
+
+`UI.PushModal(UI.Instances.Pause)` adds a menu over the screen. Showing a different base screen keeps the menus.
+`UI.PopModal()` closes the top menu and returns `false` if there is none. Pass the expected menu, as in
+`UI.PopModal(UI.Instances.Pause)`, to close it only if it is on top. Each call takes earlier requests in the
+same frame into account. `UI.Hide` on a menu closes it and the menus above it. You can open up to 16 menus
+at once, with each instance on the stack only once.
+
+[Making Game Menus](game-menus.md) shows how to pause time, handle Back, and keep Settings available from two
+different screens.
 
 ## Handling a button
 

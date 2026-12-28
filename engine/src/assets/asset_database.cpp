@@ -1956,6 +1956,15 @@ core::result<import_report> asset_database::run_import(
     const asset_path_resolver resolver = [this](std::string_view assetPath) {
         return find_by_path(assetPath);
     };
+    // A side file may stand in another mount: a project's UI widget extends one of the engine's.
+    const asset_source_reader sources = [this](std::string_view path) -> core::result<std::vector<std::byte>> {
+        const std::optional<asset_path_parts> parts = split_asset_path(path);
+        const std::optional<u32> mount = parts.has_value() ? mount_index(parts->mount) : std::nullopt;
+        if (!mount.has_value()) {
+            return core::make_error(assets_error::NOT_FOUND, std::format("'{}' names no mount of the project", path));
+        }
+        return file_system_of(*mount).read_file(file_path_for(*mount, parts->relativePath));
+    };
     const std::function<void(usize)> importOne = [&](usize index) {
         source_job &job = sourceJobs[index];
         if (job.failure.has_value()) {
@@ -1986,7 +1995,8 @@ core::result<import_report> asset_database::run_import(
           mPlatform,
           job.id,
           *job.subAssets,
-          resolver
+          resolver,
+          sources
         );
         core::result<import_output> output = job.importer->import(context);
         auto &warnings = job.diagnostics.warnings;

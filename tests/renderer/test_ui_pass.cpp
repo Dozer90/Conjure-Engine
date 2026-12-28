@@ -748,7 +748,7 @@ TEST_SUITE("renderer/ui_pass") {
         CHECK(fixture->stats().uiListsDrawn == 1);
 
         // The same texture as a text page binds a bilinear clamped sampler, so the set is a new one (with the
-        // texture's own POINT/REPEAT sampler the image's set would be reused). Each text material has its own: a
+        // texture's own POINT filter the image's set would be reused). Each text material has its own: a
         // COVERAGE_TEXT sample takes no anisotropy (#266).
         list.commands[0].material = ui_material::COVERAGE_TEXT;
         CHECK(binding_sets_of_frame() == 1);
@@ -788,6 +788,40 @@ TEST_SUITE("renderer/ui_pass") {
             CHECK(binding_sets_of_frame() == (material == ui_material::COVERAGE_TEXT ? 1u : 0u));
             CHECK(binding_sets_of_frame() == 0);
         }
+        CHECK(fixture->stats().uiListsDrawn == 1);
+        CHECK(fixture->stats().uiCommandsRefused == 0);
+    }
+
+    TEST_CASE("ui_pass - an image is sampled with clamped edges whatever its wrap, by its own filter") {
+        headless_renderer fixture = make_headless_renderer();
+        const render_target_id target = make_target(*fixture, TARGET_SIZE, false, rhi::texture_format::RGBA8_UNORM);
+        texture_asset repeating = texture_asset::solid_colour(
+          core::rgba8{255, 255, 255, 255},
+          texture_colour_space::LINEAR,
+          4,
+          4
+        );
+        repeating.set_filter(sampler_filter::LINEAR);
+        repeating.set_wrap(texture_wrap::REPEAT);
+        const gpu_texture_id texture = fixture->upload_texture(test_asset_id(49), repeating);
+        render_scene scene = {};
+        scene.views.push_back(ui_view(target));
+        add_quads(scene, target, 1);
+        ui_draw_list &list = scene.uiLists[0];
+        list.commands[0].material = ui_material::SDF_TEXT;
+        list.commands[0].texture = texture;
+        const auto binding_sets_of_frame = [&fixture, &scene]() {
+            static_cast<void>(graphics_states_of_frame(fixture, scene));
+            const std::optional<rhi::null_device_stats> stats = fixture.device->null_stats();
+            REQUIRE(stats.has_value());
+            return stats->bindingSetsCreated;
+        };
+        static_cast<void>(binding_sets_of_frame());
+        CHECK(binding_sets_of_frame() == 0);
+        // An SDF page's sampler is LINEAR and CLAMP; the image shares the set, so it is sampled the same way (its own
+        // REPEAT would need a set of its own).
+        list.commands[0].material = ui_material::IMAGE;
+        CHECK(binding_sets_of_frame() == 0);
         CHECK(fixture->stats().uiListsDrawn == 1);
         CHECK(fixture->stats().uiCommandsRefused == 0);
     }

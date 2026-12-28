@@ -307,15 +307,15 @@ TEST_SUITE("bindings/native_api_entries") {
         CHECK(find_function("asset_ref_get") == native_function_id::asset_ref_get);
     }
 
-    TEST_CASE("native_api_entries - version 9 holds 171 entries and keeps mesh access after the window group") {
+    TEST_CASE("native_api_entries - version 9 holds 172 entries and keeps mesh access after the window group") {
         CHECK(CONJURE_NATIVE_API_VERSION == 9);
-        CHECK(NATIVE_FUNCTION_COUNT == 171);
+        CHECK(NATIVE_FUNCTION_COUNT == 172);
         CHECK(CONJURE_NATIVE_API_CORE_ENTRY_COUNT == 25);
         CHECK(scripting::compute_native_api_hash() == CONJURE_NATIVE_API_HASH);
 
         // Appended after entity_get_tag_text, in this order; camera, render, rendering, time and ui are bindings
         // groups of their own.
-        constexpr std::array<std::string_view, 43> TAIL = {
+        constexpr std::array<std::string_view, 44> TAIL = {
           "entity_get_tag_text", "entity_spawn", "camera_main", "camera_screen_ray", "camera_screen_to_world",
           "camera_world_to_screen", "render_resolve_settings", "rendering_get_anti_aliasing",
           "rendering_set_anti_aliasing", "rendering_supported_msaa_sample_counts", "time_set_scale", "ui_is_alive",
@@ -326,7 +326,7 @@ TEST_SUITE("bindings/native_api_entries") {
           "application_quit",
           "window_get_state", "window_get_title", "window_set_title", "window_set_size", "window_set_fullscreen",
           "render_mesh_exists", "render_mesh_get_asset", "render_mesh_set_asset", "render_mesh_get_shadow",
-          "render_mesh_set_shadow", "render_mesh_get_colour", "render_mesh_set_colour"
+          "render_mesh_set_shadow", "render_mesh_get_colour", "render_mesh_set_colour", "ui_present"
         };
         for (usize offset = 0; offset < TAIL.size(); ++offset) {
             CAPTURE(offset);

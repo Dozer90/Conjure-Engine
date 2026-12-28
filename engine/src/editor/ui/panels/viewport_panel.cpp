@@ -1156,7 +1156,7 @@ namespace conjure::editor::ui {
             } else {
                 handle_camera_input(context, hovered, active);
             }
-            if (!mNavigationKeys) {
+            if (!mNavigationKeys && !mGameKeys) {
                 handle_tool_shortcuts();
             }
             update_context_menu(context, hovered);

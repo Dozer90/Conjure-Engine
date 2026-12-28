@@ -15,6 +15,7 @@
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/project.h"
+#include "conjure/platform/window.h"
 #include "conjure/scene/transform_system.h"
 
 #if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
@@ -285,6 +286,9 @@ namespace conjure::editor {
         set_script_mode(false);
         // After OnDestroy, which may still dispose its UI subscriptions (19_ui_system.md 17.3).
         mContext->engine().stop_game_ui();
+        // After OnDestroy, which may ask for a mode: the pointer is the editor's again, also with no Game panel to
+        // see to it, and a mode kept while the editor had the mouse ends with the game.
+        mContext->engine().end_game_cursor(mContext->editor_holds_pointer());
         // After OnDestroy, which may set it again: a script's Time.TimeScale ends with the play session.
         mContext->engine().restore_configured_time_scale();
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
@@ -387,6 +391,14 @@ namespace conjure::editor {
         mContext->engine().set_simulation_mode(engine::simulation_mode::PAUSED);
         hold_game_sound(true);
         mState = play_state::PAUSED;
+        auto &app = mContext->engine();
+        if (!app.game_cursor_released() && !mContext->editor_holds_pointer() &&
+            app.game_cursor_mode() == platform::cursor_mode::HIDDEN) {
+            const auto released = app.release_game_cursor();
+            if (!released.has_value()) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "Could not show the paused cursor: {}", released.get_error().message());
+            }
+        }
         update_interpolation();
         update_audio_starts();
         ++mStateChanges;
@@ -407,6 +419,7 @@ namespace conjure::editor {
         mContext->engine().set_simulation_mode(engine::simulation_mode::RUNNING);
         hold_game_sound(false);
         mState = play_state::PLAYING;
+        // Only a drawn Game panel knows whether it owns the pointer again.
         update_audio_starts();
         update_interpolation();
         ++mStateChanges;

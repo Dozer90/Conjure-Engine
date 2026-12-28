@@ -4,6 +4,7 @@
 #include "conjure/core/types.h"
 
 #include <limits>
+#include <span>
 
 // One axis of an anchored element's placement (docs/design/19_ui_system.md 11.1): layout solves each axis on its own,
 // so the arithmetic is a pure function of the axis's rule, the parent's content span, the pivot, the context's scale
@@ -12,6 +13,15 @@
 //   ui::axis_rule bar = {.mode = ui::axis_mode::STRETCH, .insetStart = 24.0f, .insetEnd = 24.0f};
 //   const ui::axis_span placed = ui::arrange_axis(bar, {.start = 0.0f, .size = 1280.0f}, 0.5f, 2.0f / 3.0f, 0.0f);
 //   // placed.start == 16, placed.size == 1248
+//
+// The other arrange_axis places items one after another along an axis (11.2): a stack's children, a row of an editor
+// widget. Its lengths are all in the unit of the span given.
+//
+//   const std::array<ui::axis_item, 2> items = {{
+//     {.size = ui::axis_size::FIXED, .value = 80.0f}, {.size = ui::axis_size::FILL}
+//   }};
+//   std::array<ui::axis_span, 2> spans = {};
+//   ui::arrange_axis(items, {.gap = 10.0f}, {.start = 0.0f, .size = 300.0f}, spans);   // 0 to 80, 90 to 300
 
 namespace conjure::ui {
 
@@ -24,11 +34,13 @@ namespace conjure::ui {
     };
 
     /// <summary>
-    /// How a POINT axis is sized: by its measured content (FIT) or by a value (FIXED).
+    /// How a POINT axis or an item of a row is sized: by its measured content (FIT), by a value (FIXED), or, in a row,
+    /// by a share of the free space (FILL; an anchored axis has none and takes it as FIT).
     /// </summary>
     enum class axis_size : u8 {
         FIT,
-        FIXED
+        FIXED,
+        FILL
     };
 
     /// <summary>
@@ -72,5 +84,46 @@ namespace conjure::ui {
       f32 pivot,
       f32 scale,
       f32 contentSize
+    ) noexcept;
+
+    /// <summary>
+    /// One item of a row of items (11.2). FIXED and FIT take 'value', clamped to [sizeMin, sizeMax]. FILL takes
+    /// 'sizeMin' and, on top of it, its share by 'weight' (above 0) of the free space, up to 'sizeMax'. Lengths are 0
+    /// or more; a maximum below the minimum counts as the minimum.
+    /// </summary>
+    struct axis_item {
+        axis_size size = axis_size::FIT;
+        f32 value = 0.0f;                                   // FIXED: the size; FIT: the measured content
+        f32 weight = 1.0f;                                  // FILL only
+        f32 sizeMin = 0.0f;
+        f32 sizeMax = std::numeric_limits<f32>::max();
+    };
+
+    /// <summary>
+    /// What stands around the items of a row: a gap between neighbours and padding before the first and after the last.
+    /// </summary>
+    struct axis_row {
+        f32 gap = 0.0f;
+        f32 paddingStart = 0.0f;
+        f32 paddingEnd = 0.0f;
+    };
+
+    /// <summary>
+    /// The least size a row needs: its padding, its gaps and every item, a FILL at its minimum. It is what a FIT row
+    /// without a FILL takes.
+    /// </summary>
+    [[nodiscard]] CONJURE_API f32 measure_axis(std::span<const axis_item> items, const axis_row &row) noexcept;
+
+    /// <summary>
+    /// Places the items one after another in 'parent' and writes the span of each to 'placed', which holds at least as
+    /// many. The free space, what 'parent' has beyond measure_axis, goes to the FILL items by weight; what one of them
+    /// cannot take for its maximum goes to the others. Returns the space left over at the end, or, below 0, how far the
+    /// items reach past it: every item then has its least size. Nothing is rounded.
+    /// </summary>
+    CONJURE_API f32 arrange_axis(
+      std::span<const axis_item> items,
+      const axis_row &row,
+      axis_span parent,
+      std::span<axis_span> placed
     ) noexcept;
 }

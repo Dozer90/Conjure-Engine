@@ -316,13 +316,17 @@ project has an [aspect ratio](project-settings.md#aspect-ratio), the picture kee
 rest of the panel, as in the exported game's window. A click or a turn of the wheel over a bar does nothing in the
 game, unless the game holds the pointer.
 
-Play does not bring the Game tab forward: click it after you press Play. While the game plays, the Game panel
-hands the game its input. The game gets the mouse while the pointer is over the picture or the bars beside it,
-and the keyboard while the Game panel has the focus, so click inside it before you press keys. When play stops
-or pauses, or you move to another panel, the mouse pointer is the editor's again.
+Play brings the **Game** tab forward while its **Show on Play** is ticked. Click inside it to give it the focus before
+you use the keyboard. For ordinary mouse input, a click on the picture reaches the game. The bars beside the picture
+pass movement and releases along, so you can finish a drag there. They ignore new presses and scrolling.
 
-A game that hides and holds the pointer, as one you look around in with the mouse does, has the mouse wherever you
-move it once you have clicked inside the panel. To get the pointer back, press **Shift+F5** to stop.
+A game can hold the mouse for looking around. Press **Shift+F1** or choose **Play > Release Mouse** to use
+the editor without stopping the game. Click inside the picture to return the mouse. That click goes only to the
+editor. Pause also releases a held mouse. After Resume, click in the picture to give it back.
+
+A game that only hides the pointer lets you move it into other panels. The pointer becomes visible on losing
+focus or pausing. Game can hide it again on gaining focus or on a click. That click reaches the game. See
+[Making Game Menus](game-menus.md#keep-menu-input-out-of-play) for handling the mouse in a script.
 
 While you play, the Game panel's picture is your game's screen. `Screen.Width`, `Screen.Height` and
 `Input.MousePosition` describe the picture, not the editor window, so a script that finds what is under the pointer
@@ -534,11 +538,15 @@ along. The editor follows within a moment, or at its next start, and your scenes
 - **A file you delete outside the editor** stays in the list with the status **Missing source**, also after a restart.
   If the file comes back, so does the asset. Until then its folder stays in the list too, with an outlined icon when it
   holds nothing else. Once a new file has the same name and folder, only the new one is listed.
-- **To take a missing file off the list,** right-click it and choose **Delete**. When no scene or prefab uses it, it
-  goes at once. Otherwise a **Remove missing asset** dialog names the first eight that do and says how many more there
-  are: press **Remove** to take it off all the same, or **Cancel** to keep it. If you may put the file back, keep it:
-  once it is off the list, your scenes find the file again only when its `.meta` comes back with it. **Undo** lists it
-  again; it does not bring the file back.
+- **To take a missing file off the list**, right-click it and choose **Delete**. Check what uses it before
+  removing the record. Keeping the record lets the editor recognise the file if it comes back. Undo can bring
+  back a record, but cannot restore the missing file.
+
+A UI document can require a widget path, for example for a repeat template. You cannot clear a required path with
+**None (Clear References)** or, for a missing widget, with **Remove References**. Keep the asset or replace it with a
+suitable one. A document that other documents extend must stay available. To relocate it, move it with its references.
+An inherited picture or font changes in its base document. If that file is read-only, the editor cannot clear or
+replace that reference.
 
 In four cases Conjure cannot tell the original from a copy, and may use the wrong one:
 
@@ -963,7 +971,7 @@ typing in the field, except in the Export dialog and the Themes panel. You can s
 | **Edit** | **Undo** (Ctrl+Z), **Redo** (Ctrl+Y); **Create entity**, **Delete selection** (Del); **Preferences** with **Themes...**, **Code ligatures**, **Box selection**, **Undo history...** and **Warn before changes that can't be undone** (see [Make it yours](make-it-yours.md)) |
 | **Assets** | **Create** with **Folder...**, **Material...**, **Script...** (see [Your first C# script](first-csharp-script.md)) and **Audio** with **Music...** and **Sound...** ([Music and sounds](#music-and-sounds)); **Import...** (a file and the folder to copy it into; with **Into** empty, the folder open in the Assets panel); **Compile scripts** |
 | **Entity** | **Create empty** (a root entity), **Create child** (under the selected entity), **Duplicate**, **Delete** (Del); **Attach script...** and **Create prefab...** for the selected entity; **Focus** |
-| **Play** | **Play** (F5), **Pause**, **Resume**, **Step**, **Stop** (Shift+F5) |
+| **Play** | **Play** (F5), **Pause** (F5), **Resume**, **Step**, **Stop** (Shift+F5), and **Release Mouse** (Shift+F1) |
 | **Window** | every panel, with a check mark beside the open ones: click one to open or close it; then **Reset layout** |
 | **Help** | **About Conjure...** (the version, build, GPU and AI port), then a line that names the port AI agents use, or says the AI protocol is off |
 
@@ -1137,7 +1145,8 @@ The editor remembers how you arranged each project's panels, and opens the proje
 | Ctrl+Z | undo | anywhere, while editing |
 | Ctrl+Y | redo | anywhere, while editing |
 | Ctrl+S | save the scene | anywhere, while editing |
-| F5 | play, or resume a paused game | anywhere |
+| F5 | play, pause, or resume | a running game with focus and a held mouse gets F5 itself |
+| Shift+F1 | release the game's mouse | while the game holds it |
 | Shift+F5 | stop | anywhere |
 | Q, W, E, R | Select, Move, Rotate, Scale | Scene panel focused or under the pointer |
 | F | frame the selection | pointer over the Scene view |

@@ -1,0 +1,262 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 51,
+  "nextMemberId": 1,
+  "contract": {"name": "GridGolden", "properties": [], "events": []},
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "name": "Root",
+    "children": [
+      {
+        "id": 2,
+        "type": "panel",
+        "colour": [0.02, 0.03, 0.05, 0.9],
+        "layout": {
+          "x": {"anchor": 0, "position": 60, "size": {"mode": "FIXED", "value": 620}},
+          "y": {"anchor": 0, "position": 60, "size": {"mode": "FIT"}},
+          "pivot": [0, 0]
+        },
+        "children": [
+          {
+            "id": 3,
+            "type": "grid",
+            "name": "Inventory",
+            "columns": 4,
+            "spacing": 12,
+            "layout": {
+              "x": {"anchor": [0, 1], "insets": [0, 0]},
+              "y": {"anchor": [0, 1], "insets": [0, 0]},
+              "padding": [16, 16, 16, 16]
+            },
+            "children": [
+              {
+                "id": 4,
+                "type": "panel",
+                "colour": [0.12, 0.14, 0.2, 1],
+                "layout": {"y": {"size": {"mode": "FIXED", "value": 110}}},
+                "children": [
+                  {
+                    "id": 5,
+                    "type": "image",
+                    "image": "assets://ui/portrait.png",
+                    "layout": {"x": {"anchor": 0.5, "position": 0}, "y": {"anchor": 0.5, "position": 0}}
+                  }
+                ]
+              },
+              {
+                "id": 6,
+                "type": "panel",
+                "colour": [0.12, 0.14, 0.2, 1],
+                "layout": {"y": {"size": {"mode": "FIXED", "value": 110}}}
+              },
+              {
+                "id": 7,
+                "type": "panel",
+                "colour": [0.12, 0.14, 0.2, 1],
+                "layout": {"y": {"size": {"mode": "FIXED", "value": 110}}}
+              },
+              {
+                "id": 8,
+                "type": "panel",
+                "colour": [0.12, 0.14, 0.2, 1],
+                "layout": {"y": {"size": {"mode": "FIXED", "value": 110}}},
+                "children": [
+                  {
+                    "id": 9,
+                    "type": "image",
+                    "image": "assets://ui/portrait.png",
+                    "layout": {"x": {"anchor": 0.5, "position": 0}, "y": {"anchor": 0.5, "position": 0}}
+                  }
+                ]
+              },
+              {
+                "id": 10,
+                "type": "panel",
+                "colour": [0.12, 0.14, 0.2, 1],
+                "layout": {"y": {"size": {"mode": "FIXED", "value": 80}}}
+              },
+              {
+                "id": 11,
+                "type": "panel",
+                "colour": [0.12, 0.14, 0.2, 1],
+                "layout": {"y": {"size": {"mode": "FIXED", "value": 80}}},
+                "children": [
+                  {
+                    "id": 12,
+                    "type": "image",
+                    "image": "assets://ui/portrait.png",
+                    "layout": {"x": {"anchor": 0.5, "position": 0}, "y": {"anchor": 0.5, "position": 0}}
+                  }
+                ]
+              },
+              {
+                "id": 13,
+                "type": "panel",
+                "colour": [0.12, 0.14, 0.2, 1],
+                "layout": {"y": {"size": {"mode": "FIXED", "value": 80}}}
+              },
+              {
+                "id": 14,
+                "type": "panel",
+                "colour": [0.12, 0.14, 0.2, 1],
+                "layout": {"y": {"size": {"mode": "FIXED", "value": 80}}}
+              },
+              {
+                "id": 15,
+                "type": "panel",
+                "colour": [0.12, 0.14, 0.2, 1],
+                "layout": {"y": {"size": {"mode": "FIXED", "value": 80}}},
+                "children": [
+                  {
+                    "id": 16,
+                    "type": "image",
+                    "image": "assets://ui/portrait.png",
+                    "layout": {"x": {"anchor": 0.5, "position": 0}, "y": {"anchor": 0.5, "position": 0}}
+                  }
+                ]
+              },
+              {
+                "id": 17,
+                "type": "panel",
+                "colour": [0.12, 0.14, 0.2, 1],
+                "layout": {"y": {"size": {"mode": "FIXED", "value": 80}}}
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": 18,
+        "type": "panel",
+        "colour": [0.02, 0.03, 0.05, 0.9],
+        "layout": {
+          "x": {"anchor": 0, "position": 760, "size": {"mode": "FIXED", "value": 500}},
+          "y": {"anchor": 0, "position": 60, "size": {"mode": "FIXED", "value": 300}},
+          "pivot": [0, 0]
+        },
+        "children": [
+          {
+            "id": 19,
+            "type": "grid",
+            "name": "Cells",
+            "cellSize": [90, 60],
+            "spacing": 10,
+            "layout": {"x": {"anchor": [0, 1], "insets": [10, 10]}, "y": {"anchor": [0, 1], "insets": [10, 10]}},
+            "children": [
+              {"id": 20, "type": "panel", "colour": [0.8, 0.1, 0.1, 1], "layout": {"margin": [0, 0, 0, 0]}},
+              {"id": 21, "type": "panel", "colour": [0.1, 0.6, 0.2, 1], "layout": {"margin": [0, 0, 0, 10]}},
+              {"id": 22, "type": "panel", "colour": [0.1, 0.25, 0.9, 1], "layout": {"margin": [0, 0, 0, 0]}},
+              {"id": 23, "type": "panel", "colour": [0.8, 0.1, 0.1, 1], "layout": {"margin": [0, 0, 0, 10]}},
+              {"id": 24, "type": "panel", "colour": [0.1, 0.6, 0.2, 1], "layout": {"margin": [0, 0, 0, 0]}},
+              {"id": 25, "type": "panel", "colour": [0.1, 0.25, 0.9, 1], "layout": {"margin": [0, 0, 0, 10]}},
+              {"id": 26, "type": "panel", "colour": [0.8, 0.1, 0.1, 1], "layout": {"margin": [0, 0, 0, 0]}},
+              {"id": 27, "type": "panel", "colour": [0.1, 0.6, 0.2, 1], "layout": {"margin": [0, 0, 0, 10]}},
+              {"id": 28, "type": "panel", "colour": [0.1, 0.25, 0.9, 1], "layout": {"margin": [0, 0, 0, 0]}},
+              {"id": 29, "type": "panel", "colour": [0.8, 0.1, 0.1, 1], "layout": {"margin": [0, 0, 0, 10]}},
+              {"id": 30, "type": "panel", "colour": [0.1, 0.6, 0.2, 1], "layout": {"margin": [0, 0, 0, 0]}}
+            ]
+          }
+        ]
+      },
+      {
+        "id": 31,
+        "type": "panel",
+        "colour": [0.1, 0.1, 0.1, 0.8],
+        "layout": {
+          "x": {"anchor": 0, "position": 760, "size": {"mode": "FIXED", "value": 500}},
+          "y": {"anchor": 0, "position": 420, "size": {"mode": "FIT"}},
+          "pivot": [0, 0]
+        },
+        "children": [
+          {
+            "id": 32,
+            "type": "wrap",
+            "name": "Prompts",
+            "gap": 10,
+            "layout": {
+              "x": {"anchor": [0, 1], "insets": [0, 0]},
+              "y": {"anchor": [0, 1], "insets": [0, 0]},
+              "padding": [12, 12, 12, 12]
+            },
+            "children": [
+              {
+                "id": 33,
+                "type": "panel",
+                "colour": [0.1, 0.25, 0.9, 1],
+                "layout": {"padding": [12, 4, 12, 4]},
+                "children": [{"id": 34, "type": "label", "text": "Move", "size": 26, "colour": [1, 1, 1, 1]}]
+              },
+              {
+                "id": 35,
+                "type": "panel",
+                "colour": [0.1, 0.25, 0.9, 1],
+                "layout": {"padding": [12, 4, 12, 4]},
+                "children": [{"id": 36, "type": "label", "text": "Jump", "size": 26, "colour": [1, 1, 1, 1]}]
+              },
+              {
+                "id": 37,
+                "type": "panel",
+                "colour": [0.1, 0.25, 0.9, 1],
+                "layout": {"padding": [12, 4, 12, 4]},
+                "children": [{"id": 38, "type": "label", "text": "Open the map", "size": 26, "colour": [1, 1, 1, 1]}]
+              },
+              {
+                "id": 39,
+                "type": "panel",
+                "colour": [0.1, 0.25, 0.9, 1],
+                "layout": {"padding": [12, 4, 12, 4]},
+                "children": [{"id": 40, "type": "label", "text": "Use", "size": 26, "colour": [1, 1, 1, 1]}]
+              },
+              {
+                "id": 41,
+                "type": "panel",
+                "colour": [0.1, 0.25, 0.9, 1],
+                "layout": {"padding": [12, 4, 12, 4]},
+                "children": [{"id": 42, "type": "label", "text": "Drop", "size": 26, "colour": [1, 1, 1, 1]}]
+              },
+              {
+                "id": 43,
+                "type": "panel",
+                "colour": [0.1, 0.25, 0.9, 1],
+                "layout": {"padding": [12, 4, 12, 4]},
+                "children": [{"id": 44, "type": "label", "text": "Talk to the guard", "size": 26, "colour": [1, 1, 1, 1]}]
+              },
+              {
+                "id": 45,
+                "type": "panel",
+                "colour": [0.1, 0.25, 0.9, 1],
+                "layout": {"padding": [12, 4, 12, 4]},
+                "children": [{"id": 46, "type": "label", "text": "Pause", "size": 26, "colour": [1, 1, 1, 1]}]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": 47,
+        "type": "overlay",
+        "name": "Icon",
+        "layout": {
+          "x": {"anchor": 0, "position": 60, "size": {"mode": "FIXED", "value": 128}},
+          "y": {"anchor": 0, "position": 560, "size": {"mode": "FIXED", "value": 128}},
+          "pivot": [0, 0]
+        },
+        "children": [
+          {"id": 48, "type": "image", "image": "assets://ui/portrait.png"},
+          {
+            "id": 49,
+            "type": "panel",
+            "colour": [0.8, 0.1, 0.1, 1],
+            "layout": {"x": {"align": "END"}, "y": {"align": "START"}, "margin": [0, 4, 4, 0], "padding": [8, 0, 8, 0]},
+            "children": [{"id": 50, "type": "label", "text": "12", "size": 24, "colour": [1, 1, 1, 1]}]
+          }
+        ]
+      }
+    ]
+  },
+  "bindings": [],
+  "routes": []
+}

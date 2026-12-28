@@ -946,6 +946,13 @@ namespace conjure::text {
         pool.release_unused_payloads();
     }
 
+    void glyph_pool::keep_page(u16 page) noexcept {
+        state &pool = *mState;
+        if (page < pool.pages.size()) {
+            pool.pages[page].lastDrawnFrame = pool.frame;
+        }
+    }
+
     glyph_lookup glyph_pool::lookup(const font_family &family, const glyph_key &key) {
         state &pool = *mState;
         CONJURE_ASSERT(key.family == family.identity(), "a glyph key names another family than the one looked up");

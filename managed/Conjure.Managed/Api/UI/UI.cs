@@ -32,6 +32,47 @@ public static unsafe partial class UI
         screen.Instance.ShowScreen();
     }
 
+    private static bool Present(UiInstance instance, int operation)
+    {
+        NativeApi* api = NativeBridge.RequireApi();
+        NativeBridge.Require(api->UiPresent, NativeFunction.UiPresent);
+        int status = api->UiPresent(instance.Handle, operation);
+        NativeCheck.ThrowIfFailed(status, NativeFunction.UiPresent);
+        return status != 0;
+    }
+
+    /// <summary>
+    /// Opens a menu over the current screen at the next sync. The game decides whether to pause.
+    /// </summary>
+    public static void PushModal<T>(in T menu)
+        where T : struct, IUiContract<T>
+    {
+        Present(menu.Instance, 0);
+    }
+
+    /// <summary>
+    /// Closes the top menu. Returns false when there is no menu to close.
+    /// </summary>
+    public static bool PopModal() => Present(default, 1);
+
+    /// <summary>
+    /// Closes the expected menu only if it is still on top, including earlier requests this frame.
+    /// </summary>
+    public static bool PopModal<T>(in T expected)
+        where T : struct, IUiContract<T>
+    {
+        return Present(expected.Instance, 2);
+    }
+
+    /// <summary>
+    /// Hides a screen or a menu. Hiding a menu also closes the menus it opened. Their values are kept.
+    /// </summary>
+    public static void Hide<T>(in T document)
+        where T : struct, IUiContract<T>
+    {
+        Present(document.Instance, 3);
+    }
+
     /// <summary>
     /// True while the game UI holds the pointer this frame: the mouse is over one of its interactive elements or under
     /// a blocking modal, a drag it started is still going, or an open popup takes the next press wherever it lands.

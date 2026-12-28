@@ -1,0 +1,76 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 20,
+  "nextMemberId": 20,
+  "contract": {
+    "name": "Stored",
+    "properties": [
+      {
+        "id": 1,
+        "name": "Count",
+        "kind": "INT",
+        "default": 0
+      },
+      {
+        "id": 3,
+        "name": "Shown",
+        "kind": "BOOL",
+        "default": true
+      }
+    ],
+    "events": [
+      {
+        "id": 2,
+        "name": "Pressed"
+      }
+    ]
+  },
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "children": [
+      {
+        "id": 2,
+        "type": "button",
+        "name": "Go",
+        "holdRepeat": {
+          "delay": 0.4,
+          "startRate": 4,
+          "endRate": 20,
+          "rampTime": 2
+        },
+        "nav": {
+          "up": 3,
+          "down": null
+        },
+        "a11y": {
+          "role": "button",
+          "name": {
+            "key": "menu.go"
+          }
+        },
+        "states": {
+          "hovered": {
+            "opacity": 0.5
+          }
+        },
+        "hitTest": "SELF",
+        "prompts": [
+          {
+            "action": "CONFIRM",
+            "hidden": true
+          }
+        ]
+      },
+      {
+        "id": 3,
+        "type": "button",
+        "focusable": false
+      }
+    ]
+  },
+  "bindings": [],
+  "routes": []
+}

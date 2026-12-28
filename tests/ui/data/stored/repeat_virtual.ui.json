@@ -1,0 +1,89 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 20,
+  "nextMemberId": 10,
+  "contract": {
+    "name": "Stored",
+    "records": [
+      {
+        "name": "Entry",
+        "key": "Key",
+        "fields": [
+          {
+            "id": 1,
+            "name": "Key",
+            "kind": "INT"
+          },
+          {
+            "id": 2,
+            "name": "Parent",
+            "kind": "INT"
+          },
+          {
+            "id": 3,
+            "name": "Label",
+            "kind": "STRING"
+          }
+        ]
+      }
+    ],
+    "properties": [
+      {
+        "id": 1,
+        "name": "Count",
+        "kind": "INT",
+        "default": 0
+      },
+      {
+        "id": 3,
+        "name": "Items",
+        "kind": "LIST",
+        "row": "Entry",
+        "maxRows": 64,
+        "default": []
+      }
+    ],
+    "events": [
+      {
+        "id": 2,
+        "name": "Pressed"
+      }
+    ]
+  },
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "children": [
+      {
+        "id": 2,
+        "type": "scroll_view",
+        "axis": "COLUMN",
+        "children": [
+          {
+            "id": 3,
+            "type": "stack",
+            "axis": "COLUMN",
+            "repeat": {
+              "source": "Items",
+              "key": "Key",
+              "template": "engine://ui/library/lists/list_row.ui.json",
+              "bind": {
+                "Label": "Label",
+                "Selected": "Key == Count"
+              },
+              "virtual": {
+                "extent": 64,
+                "overscan": 1,
+                "scaleWithText": true
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "bindings": [],
+  "routes": []
+}

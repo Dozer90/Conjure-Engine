@@ -12,6 +12,7 @@
 #include "conjure/text/glyph_pool.h"
 #include "conjure/text/text_layout.h"
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -414,6 +415,58 @@ TEST_SUITE("ui/paint") {
         rig.frame();
         CHECK(rig.quads_of(draw_material::SOLID) == 3);
         CHECK(rig.router.hits().entries().size() == 4);
+    }
+
+    TEST_CASE("paint - opacity multiplies down the tree into the alpha of what is drawn, and changes no hit") {
+        paint_rig rig = {};
+        const std::string inner = fixed_node(3, "button", {0.0f, 0.0f, 50.0f, 50.0f}, R"("colour": [0, 1, 0, 0.5])");
+        const std::string picture =
+          fixed_node(6, "image", {60.0f, 0.0f, 20.0f, 20.0f}, R"("image": "assets://ui/bar.png")");
+        const std::string frame = fixed_node(
+          7, "image", {60.0f, 40.0f, 30.0f, 30.0f}, R"("image": "assets://ui/bar.png", "slice": [5, 5, 5, 5])"
+        );
+        const std::string outer = fixed_node(
+          2, "panel", {0.0f, 0.0f, 100.0f, 100.0f}, R"("colour": [1, 0, 0, 1], "opacity": 0.5)",
+          inner + ", " + paint_test_label(4, "a0", 20.0f) + ", " + picture + ", " + frame
+        );
+        rig.images.known = {{BAR_ID, {.width = 40, .height = 20}}};
+        const std::string beside = fixed_node(5, "image", {200.0f, 0.0f, 10.0f, 10.0f});
+        detail::element_tree &tree = rig.show(screen_json(outer + ", " + beside));
+        rig.frame();
+        const auto alphas = [&rig](draw_material material) {
+            std::vector<u32> found = {};
+            for (const draw_command &command : rig.commands_of(material)) {
+                for (u32 index = command.firstIndex; index < command.firstIndex + command.indexCount; index += 6) {
+                    found.push_back(rig.out.vertices[rig.out.indices[index]].colour >> 24);
+                }
+            }
+            return found;
+        };
+        CHECK(alphas(draw_material::SOLID) == std::vector<u32>{128, 64, 255});
+        CHECK(alphas(draw_material::IMAGE) == std::vector<u32>(10, 128));       // a whole one and nine parts
+        const std::vector<u32> glyphs = alphas(draw_material::COVERAGE_TEXT);
+        REQUIRE_FALSE(glyphs.empty());
+        CHECK(std::all_of(glyphs.begin(), glyphs.end(), [](u32 alpha) { return alpha == 128; }));
+
+        // A change paints and lays nothing out. At 0 nothing of the subtree is drawn or asked of the pool, and the
+        // button still takes the pointer: an element is out of the way when it is hidden.
+        const u32 layouts = rig.layoutsRun;
+        REQUIRE(tree.apply(1, detail::node_property::OPACITY, value_view::of_float(0.0f)).has_value());
+        REQUIRE(tree.apply(3, detail::node_property::LABEL_TEXT, value_view::of_string("x.x")).has_value());
+        const u64 rasterised = rig.pool.stats().glyphsRasterised;
+        rig.frame();
+        CHECK(rig.layoutsRun == layouts + 1);           // the text's
+        CHECK(alphas(draw_material::SOLID) == std::vector<u32>{255});
+        CHECK(alphas(draw_material::COVERAGE_TEXT).empty());
+        CHECK(alphas(draw_material::IMAGE).empty());
+        CHECK(rig.pool.stats().glyphsRasterised == rasterised);
+        const detail::hit_entry *hit = rig.router.hits().topmost_at({40.0f, 40.0f});
+        REQUIRE(hit != nullptr);
+        CHECK(hit->target == tree.handle_of(2));
+        REQUIRE(tree.apply(1, detail::node_property::OPACITY, value_view::of_float(1.0f)).has_value());
+        rig.frame();
+        CHECK(rig.layoutsRun == layouts + 1);
+        CHECK(alphas(draw_material::SOLID) == std::vector<u32>{255, 128, 255});
     }
 
     TEST_CASE("paint - instances paint in presentation order into one draw list") {

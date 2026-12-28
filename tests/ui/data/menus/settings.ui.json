@@ -1,0 +1,63 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "MODAL",
+  "closeOnBack": true,
+  "defaultFocus": 3,
+  "nextNodeId": 7,
+  "nextMemberId": 2,
+  "contract": {
+    "name": "SettingsMenu",
+    "properties": [{"id": 1, "name": "Volume", "kind": "FLOAT", "default": 0.6}]
+  },
+  "root": {
+    "id": 6,
+    "type": "panel",
+    "colour": [0.03, 0.04, 0.06, 1],
+    "children": [
+      {
+        "id": 1,
+        "type": "stack",
+        "axis": "COLUMN",
+        "justify": "CENTRE",
+        "alignItems": "CENTRE",
+        "gap": 12,
+        "children": [
+          {
+            "id": 2,
+            "type": "label",
+            "text": "Volume",
+            "size": 28,
+            "layout": {
+              "x": {"size": {"mode": "FIT"}},
+              "y": {"size": {"mode": "FIXED", "value": 54}}
+            }
+          },
+          {
+            "id": 3,
+            "type": "slider",
+            "min": 0,
+            "max": 1,
+            "step": 0.05,
+            "layout": {
+              "x": {"size": {"mode": "FIXED", "value": 320}},
+              "y": {"size": {"mode": "FIXED", "value": 48}}
+            }
+          },
+          {
+            "id": 4,
+            "type": "button",
+            "colour": [0.1, 0.3, 0.5, 1],
+            "layout": {
+              "x": {"size": {"mode": "FIXED", "value": 320}},
+              "y": {"size": {"mode": "FIXED", "value": 60}}
+            },
+            "children": [{"id": 5, "type": "label", "text": "Back", "size": 28}]
+          }
+        ]
+      }
+    ]
+  },
+  "bindings": [{"node": 3, "prop": "value", "source": "Volume", "mode": "TWO_WAY"}],
+  "routes": [{"node": 4, "on": "clicked", "do": [{"do": "back"}]}]
+}

@@ -76,10 +76,9 @@ minimum gives the minimum, and a size is never negative. Insets wider than the p
 
 ## The element tree
 
-Each instance has an element tree with one element per node of its program, in the program's pre-order (index 0 is
-the root). An element holds the properties bindings write (`visible`, `enabled`, `colour`, a label's text, an image,
-the anchor end of a stretched axis) and the rectangle layout gave it. Its handle is its node index with generation 1,
-and a handle from another instance fails with `ELEMENT_NOT_ALIVE`.
+Each instance has one element per program node in pre-order. Index 0 is the root. Bindings can change visibility,
+opacity, colour, enabled state, label text and font, image, anchors, a split ratio, and slider value where the
+node supports them. Each element has a rectangle and an instance-specific handle.
 
 Writing a property marks what the change needs: a text, image or anchor-end change marks layout, any change marks
 paint, and an equal value marks nothing. A colour change therefore only repaints. `visible` and `enabled` are
@@ -87,9 +86,24 @@ inherited: a hidden element hides its children, and a button inside a disabled b
 
 ## Layout
 
-Layout places the root in the context's layout surface and every other element in its parent's rectangle, one axis
-at a time. It runs for a tree only when something needs it: a change marked layout, the surface or the scale moved
-since the last layout, or a `FIT` image is still waiting for its size. A steady tree is not laid out at all.
+`layout_frame_of` starts with the context's last non-empty layout surface. The document's aspect limits can
+narrow or shorten the root frame, centred on that surface. `scale_in` uses this frame. The default `MATCH_MIN`
+takes the smaller ratio to the reference size (initially 1920 by 1080). `MATCH_HEIGHT` takes only the height
+ratio. `PHYSICAL` takes `contentScale`. The runtime supplies this information per tree.
+
+For each axis `layout.cpp` measures from children to parents, then arranges from parents to children. Width
+comes first. A panel can place a child by anchors, pivot, and insets. A container can allocate the child's
+span instead. Hidden children take no space in the container's list. Padding reduces the available rectangle.
+Child margins count towards their requests where supported. Split and scroll layouts ignore child margins.
+
+- A `stack` distributes a row or column with `arrange_axis`. `FIXED` specifies length, `FIT` asks for content,
+  and `FILL` shares space by weight subject to minima and maxima. The default weight is 1 and valid weights
+  run from 0.000001 to 1,000,000. The gap separates neighbours. `justify` places spare space along the line
+  and `alignItems` sets cross-axis alignment. `SPACE_BETWEEN` distributes surplus between neighbours.
+- A `grid` places rows of cells. A `wrap` divides children into lines using the width already assigned.
+  `overlay` fits children in the same box. `safe_area` accounts for surface insets. `split` divides the
+  available span between two panes with a divider. A layout type alone does not imply interaction support.
+  See [Stored Forms And Inheritance](documents-and-registries.md#stored-forms-and-inheritance).
 
 `FIT` content is measured only when it is stale: its text or image changed, the scale changed, or a label's font
 family is no longer the one it was measured with. What measuring reads:
@@ -108,16 +122,23 @@ described in [Running the game UI](running-game-ui.md#providers); font families 
 [Laying out text](../../text/guides/laying-out-text.md), font assets in
 [Fonts and import](../../text/guides/fonts-and-import.md).
 
-> [!NOTE]
-> The context's scale is `MATCH_MIN`: the smaller of the layout surface's two ratios to the 1920 x 1080 reference.
-> While the surface is empty, layout keeps the last non-empty one, so nothing moves when the picture returns at the
-> same size.
+## State Order
+
+`painter::node_state::resolve` considers each authored property independently. In descending priority the
+states are `disabled`, `pressed`, `selected`, `focused`, `hovered`, and `normal`. The highest active state
+that **sets that property** wins regardless of JSON order. For example, a pressed opacity can coexist with
+a selected fill. Bound colour or opacity wins for that channel. An ordinary exposed colour write changes the
+underlying colour and leaves state overrides in play. An authored outline is used while focused.
+
+The button control path includes sliders. It can get a press from the mouse or a held confirm, and focus
+from the current players' stops. `set_state` changes selection independently. A complete click between paints
+can therefore require a repaint even when the press has already ended. State changes alone need no new layout.
 
 ## The three paint phases
 
-Paint draws the context's shown instances, in presentation order and in tree order within each, into the context's
-`draw_data`, and rebuilds the hit list. A frame of text is complete: a glyph asked for this frame is drawn this
-frame. Paint does that in three phases.
+The runtime collects hits before painting when geometry or reach has changed. It resolves focus and control
+states against those hits. It paints the presented layers from base to top, in tree order within each layer.
+There are three phases.
 
 1. **Look up.** Every shown label of every presented tree lays out its text and looks up its glyphs, before anything is
    drawn: those of a DYNAMIC family in the dynamic glyph pool, those of a RASTER or SDF family in the family's baked
@@ -134,7 +155,7 @@ frame. Paint does that in three phases.
 
 | Element | Draws |
 |---|---|
-| panel, button | one `SOLID` quad of its colour; nothing when the colour is fully transparent |
+| panel, button, slider | Solids use the resolved fill and opacity. A slider maps its value onto the track in local coordinates. |
 | image | one `IMAGE` quad of its texture in its tint, or a `SOLID` quad of the tint with no image |
 | label | a `COVERAGE_TEXT` quad per glyph from the pool's pages or a RASTER family's, an `SDF_TEXT` quad from an SDF family's, with the edge gain of its scale as its effect; a glyph scaled by the lookup's `scale`, for a `FALLBACK` from the nearest cached size and for a glyph too large for a page; the tofu box (four `SOLID` quads) for a `TOFU` answer, and for a missing-character glyph without ink |
 
@@ -171,23 +192,37 @@ A character no font of the label has is left out: the label draws the box in its
 
 ## The hit list
 
-Paint adds every shown element with a non-empty rectangle to the context's hit list, in paint order. An entry holds
-the element's pixel rectangle, its element handle and its target: the button a press on it runs (a label on a button
-runs the button), or none. `topmost_at(point)` tests the entries topmost first, so the element drawn last wins: a
-panel over a button blocks it, and a later instance covers an earlier one.
+`painter::collect_hits` records each shown element's transformed bounds intersected with its clip. It keeps
+the element handle and a separate target handle, so a label can address its enclosing button. Non-rectilinear
+transforms and sliders also keep the local rectangle and inverse transform. `topmost_at` checks entries in
+reverse order. The minimum edge belongs to the rectangle and the maximum edge to its neighbour.
 
-The next frame's step 1 tests pointer events against this list, positions in surface pixels:
+For a stack, the supporting layer is the highest blocker, or the base when none blocks. The runtime drops hits
+below it and drops entries without targets above it. Thus a non-blocking menu can pass a press through its
+decoration. On the supporting layer an untargeted hit can still cover a target. The next input pump uses that
+list. [Who Receives Input](running-game-ui.md#who-receives-input) describes context order.
 
-| Event | Effect |
-|---|---|
-| pointer move | the pointer's position; the pointer is captured while over an element whose target takes the pointer |
-| left press | over a target that takes the pointer (a shown, enabled button), arms it and is consumed; otherwise it passes through |
-| left release | over the armed button, its click, which runs the button's routes; never consumed, so no button stays down in the input snapshot |
-| focus lost | forgets the armed press |
-| cursor enter or leave | whether the pointer is inside the surface; while it is outside, nothing is under it, so a press arms nothing and a release clicks nothing |
+A left press arms a target. A release over the same armed button clicks it and still reaches gameplay. Losing
+the target, losing focus, or changing the stack top cancels the press. Empty surfaces give up pointer input.
 
-After paint rebuilds the list, a press whose button no longer takes the pointer (hidden, disabled or gone) is
-forgotten, so its release clicks nothing even if the button is back by then.
+### Dragging A Slider
+
+`slide_pointer` uses the hit's inverse transform. Pressing on the thumb preserves the grab offset. Pressing
+elsewhere on the track sets the value from that position. Movement continues to edit the pressed thumb beyond
+its bounds, clamping to the ends. Hover stays with that thumb. Releasing over a neighbour cannot click it.
+
+Back cancels the drag and keeps the edit. Player zero can also cancel a drag on a passive HUD. Another player
+with the same navigation owner can cancel a drag there through Back. A new non-left mouse press during a drag
+is consumed and ends it. Loss of focus or a switch to `DISABLED` also forgets the press.
+
+### Cursor Mode
+
+The host owns the cursor. `ui_subsystem` reports the window's current mode through `set_cursor_mode`.
+`NORMAL`, `HIDDEN`, and `CAPTURED` can supply physical positions. In `DISABLED` the game has a virtual
+pointer. The UI clears the inside flag, cancels presses, and ignores that virtual motion. Unlocking leaves
+the position unknown until a move or cursor enter or leave report. A blocking layer still covers presses and
+scrolling while locked or waiting. With no blocker there is no synthetic hit. See
+[The Engine's Own Router](../../engine/guides/frame-layers-and-time.md#the-engines-own-router).
 
 > [!WARNING]
 > The hit list is the previous paint's: an element moved or shown in this frame's step 4 is hit from the next

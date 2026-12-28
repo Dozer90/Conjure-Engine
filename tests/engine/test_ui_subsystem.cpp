@@ -112,6 +112,18 @@ namespace {
       "bindings": [],
       "routes": [{"node": 2, "on": "clicked", "do": [{"do": "emit", "event": "Clicked"}]}]})";
 
+    // The same screen with its button in the middle, laid out from (480, 270) to (960, 540) and leaning by 45 degrees
+    // about its centre: at its top it is 135 units further left, at its bottom 135 further right.
+    constexpr std::string_view UI_SUBSYSTEM_SLANTED_HUD = R"({"format": "conjure.ui", "version": 1, "kind": "SCREEN",
+      "nextNodeId": 3, "nextMemberId": 2,
+      "contract": {"name": "TestSlantedHud", "properties": [], "events": [{"id": 1, "name": "Clicked", "payload": []}]},
+      "root": {"id": 1, "type": "panel", "name": "Root", "colour": [1, 0, 0, 1], "children": [
+        {"id": 2, "type": "button", "name": "Go", "renderTransform": {"skew": [45, 0]}, "layout": {"pivot": [0.5, 0.5],
+          "x": {"anchor": 0, "position": 720, "size": {"mode": "FIXED", "value": 480}},
+          "y": {"anchor": 0, "position": 405, "size": {"mode": "FIXED", "value": 270}}}}]},
+      "bindings": [],
+      "routes": [{"node": 2, "on": "clicked", "do": [{"do": "emit", "event": "Clicked"}]}]})";
+
     // The same screen with a score label bound to its INT member Score (member index 0), in the engine's font.
     constexpr std::string_view UI_SUBSYSTEM_SCORE_HUD = R"({"format": "conjure.ui", "version": 1, "kind": "SCREEN",
       "nextNodeId": 4, "nextMemberId": 3,
@@ -559,6 +571,29 @@ TEST_SUITE("engine/ui_subsystem") {
         app.shutdown();
     }
 
+    TEST_CASE("ui_subsystem - a locked cursor sends a press over the HUD to the game alone") {
+        temp_directory directory("engine_ui_subsystem_locked");
+        application app(ui_subsystem_project(directory, engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        ui_subsystem_show_hud(app);
+        auto &window = ui_subsystem_window(app);
+        const auto size = ui_subsystem_size(window);
+        const auto &runtime = CONJURE_REQUIRE_NOT_NULL(app.context().ui);
+        const auto &input = CONJURE_REQUIRE_NOT_NULL(app.context().input);
+        CONJURE_REQUIRE_OK(window.set_cursor_mode(platform::cursor_mode::DISABLED));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        const u64 before = runtime.counters().occurrencesQueued;
+        window.push_event(ui_subsystem_move(size.x * 0.2f, size.y * 0.2f));
+        window.push_event(ui_subsystem_button(platform::button_action::PRESS));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(input.snapshot().is_mouse_button_pressed(platform::mouse_button::LEFT));
+        CHECK(app.ui_capture() == ui_capture_flags::NONE);
+        window.push_event(ui_subsystem_button(platform::button_action::RELEASE));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(runtime.counters().occurrencesQueued == before);
+        app.shutdown();
+    }
+
     TEST_CASE("ui_subsystem - in a framed picture the HUD lies in the picture and takes the pointer there") {
         temp_directory directory("engine_ui_subsystem_framed");
         engine_config config = engine_test::inline_config();
@@ -598,6 +633,42 @@ TEST_SUITE("engine/ui_subsystem") {
         app.shutdown();
     }
 
+    TEST_CASE("ui_subsystem - a click inside a slanted HUD button clicks it, one beside its slant is the game's") {
+        temp_directory directory("engine_ui_subsystem_slanted");
+        application app(ui_subsystem_project(
+          directory,
+          engine_test::inline_config(),
+          UI_SUBSYSTEM_SETTINGS,
+          UI_SUBSYSTEM_REGISTRY,
+          UI_SUBSYSTEM_SLANTED_HUD
+        ));
+        CONJURE_REQUIRE_OK(app.initialise());
+        ui_subsystem_show_hud(app);
+        platform::null_backend &window = ui_subsystem_window(app);
+        const platform::input &input = CONJURE_REQUIRE_NOT_NULL(app.context().input);
+        const ui::ui_runtime &runtime = CONJURE_REQUIRE_NOT_NULL(app.context().ui);
+        const math::vec2 size = ui_subsystem_size(window);
+        // Whether a click at a place of the 1920 x 1080 reference reaches the button; the game then sees no press.
+        const auto clicks = [&](f32 x, f32 y) {
+            const u64 before = runtime.counters().occurrencesQueued;
+            window.push_event(ui_subsystem_move(size.x * x / 1920.0f, size.y * y / 1080.0f));
+            window.push_event(ui_subsystem_button(platform::button_action::PRESS));
+            CONJURE_REQUIRE_OK(app.step_frame());
+            const bool game = input.snapshot().is_mouse_button_pressed(platform::mouse_button::LEFT);
+            window.push_event(ui_subsystem_button(platform::button_action::RELEASE));
+            CONJURE_REQUIRE_OK(app.step_frame());
+            const bool clicked = runtime.counters().occurrencesQueued > before;
+            CHECK(game != clicked);
+            return clicked;
+        };
+        CHECK(clicks(720.0f, 405.0f));
+        CHECK(clicks(400.0f, 290.0f));              // left of the rectangle it was laid out in
+        CHECK(clicks(1040.0f, 520.0f));
+        CHECK_FALSE(clicks(900.0f, 290.0f));        // inside that rectangle, beside the slant
+        CHECK_FALSE(clicks(540.0f, 520.0f));
+        app.shutdown();
+    }
+
     TEST_CASE("ui_subsystem - a pointer move maps from window units to the picture's pixels") {
         temp_directory directory("engine_ui_subsystem_scale");
         application app(ui_subsystem_project(directory, engine_test::inline_config()));
@@ -619,6 +690,56 @@ TEST_SUITE("engine/ui_subsystem") {
         app.shutdown();
     }
 
+    TEST_CASE("ui_subsystem - the monitor's OS scale is the UI's content scale from the next frame on") {
+        temp_directory directory("engine_ui_subsystem_os_scale");
+        application app(ui_subsystem_project(directory, engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        ui_subsystem_show_hud(app);
+        const ui::ui_context &game = app.context().ui->game_context();
+        CHECK(game.desc().contentScale == 1.0f);
+        ui_subsystem_window(app).simulate_monitor_scale(math::vec2(1.5f, 1.5f));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(game.desc().contentScale == 1.5f);
+        app.shutdown();
+    }
+
+    TEST_CASE("ui_subsystem - the project's scale policy and reference size are the game UI's, from each Play on") {
+        {
+            temp_directory directory("engine_ui_subsystem_scaling");
+            application app(ui_subsystem_project(
+              directory,
+              engine_test::inline_config(),
+              R"("ui": {"registry": "assets://ui/game.uiregistry.json", "scale_policy": "match_height",
+                "reference_size": [1280, 540]})"
+            ));
+            CONJURE_REQUIRE_OK(app.initialise());
+            ui_subsystem_show_hud(app);
+            const ui::ui_context &game = app.context().ui->game_context();
+            CHECK(game.desc().scalePolicy == ui::scale_policy::MATCH_HEIGHT);
+            CHECK(game.desc().referenceSize == math::vec2(1280.0f, 540.0f));
+            CHECK(game.scale() == ui_subsystem_size(ui_subsystem_window(app)).y / 540.0f);
+            app.shutdown();
+        }
+        // Play hands over the settings the editor has by then; a game that runs keeps those it started with.
+        ui_subsystem_editor editor = {};
+        application &app = editor.app;
+        editor.show_picture();
+        ui_project_settings settings = ui_subsystem_settings(app);
+        CONJURE_REQUIRE_OK(app.start_game_ui(settings));
+        const ui::ui_context &game = app.context().ui->game_context();
+        CHECK(game.desc().scalePolicy == ui::scale_policy::MATCH_MIN);
+        CHECK(game.desc().referenceSize == math::vec2(1920.0f, 1080.0f));
+        settings.scalePolicy = ui::scale_policy::PHYSICAL;
+        settings.referenceSize = math::vec2(640.0f, 360.0f);
+        CONJURE_REQUIRE_OK(app.start_game_ui(settings));
+        CHECK(game.desc().scalePolicy == ui::scale_policy::MATCH_MIN);
+        app.stop_game_ui();
+        CONJURE_REQUIRE_OK(app.start_game_ui(settings));
+        CHECK(game.desc().scalePolicy == ui::scale_policy::PHYSICAL);
+        CHECK(game.desc().referenceSize == math::vec2(640.0f, 360.0f));
+        app.stop_game_ui();
+    }
+
     TEST_CASE("ui_subsystem - a runtime whose ui.registry names no asset fails initialise and keeps no UI") {
         log_capture logs = {};
         logs.allow_errors();
@@ -630,6 +751,7 @@ TEST_SUITE("engine/ui_subsystem") {
         REQUIRE_FALSE(started.has_value());
         CHECK(started.get_error().generic_code() == core::error_code::NOT_FOUND);
         CHECK(started.get_error().message().find("ui.registry") != std::string::npos);
+        CHECK(started.get_error().message().find("project.cnjr") != std::string::npos);
         CHECK(app.context().ui == nullptr);
         CHECK(app.current_ui_event_router() == nullptr);
         app.shutdown();
@@ -791,6 +913,45 @@ TEST_SUITE("engine/ui_subsystem") {
         app.stop_game_ui();
     }
 
+    TEST_CASE("ui_subsystem - Back is rearmed by releases and disconnects while Game is hidden") {
+        constexpr std::string_view screen = R"({"format":"conjure.ui","version":1,"kind":"SCREEN",
+          "navigation":"CAPTURE","back":{"emit":"Leave"},"nextNodeId":2,"nextMemberId":2,
+          "contract":{"name":"TestHud","events":[{"id":1,"name":"Leave"}]},"root":{"id":1,"type":"panel"}})";
+        ui_subsystem_editor editor(UI_SUBSYSTEM_SETTINGS, 64, nullptr, screen);
+        application &app = editor.app;
+        editor.show_picture();
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
+        ui_subsystem_show_hud(app);
+        platform::null_backend &window = ui_subsystem_window(app);
+        using action = platform::button_action;
+        const auto press = platform::gamepad_button_event{0, platform::gamepad_button::B, action::PRESS};
+        platform::event down = press;
+        platform::event up = platform::gamepad_button_event{0, platform::gamepad_button::B, action::RELEASE};
+        SUBCASE("Escape release") {
+            down = ui_subsystem_key(platform::key::ESCAPE);
+            up = platform::key_event{.keyCode = platform::key::ESCAPE, .action = action::RELEASE};
+        }
+        SUBCASE("B release") {
+            down = press;
+        }
+        SUBCASE("pad unplugged") {
+            up = platform::gamepad_connection_event{.gamepadIndex = 0, .connected = false};
+        }
+        const auto count = [&app] { return app.context().ui->counters().occurrencesQueued; };
+        const u64 before = count();
+        window.push_event(down);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        REQUIRE(count() == before + 1);
+        app.set_game_ui_surface(game_ui_surface::hidden());
+        window.push_event(up);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        editor.show_picture();
+        window.push_event(down);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(count() == before + 2);
+        app.stop_game_ui();
+    }
+
     TEST_CASE("ui_subsystem - a cursor that leaves while the surface is hidden no longer hovers the button") {
         ui_subsystem_editor editor = {};
         application &app = editor.app;
@@ -814,6 +975,91 @@ TEST_SUITE("engine/ui_subsystem") {
         window.push_event(ui_subsystem_move(110.0f, 60.0f));
         CONJURE_REQUIRE_OK(app.step_frame());
         CHECK(app.ui_capture() == ui_capture_flags::POINTER);
+        app.stop_game_ui();
+    }
+
+    TEST_CASE("ui_subsystem - a mouse that moved while the surface was hidden is where it rests once it shows") {
+        ui_subsystem_editor editor = {};
+        application &app = editor.app;
+        editor.show_picture();
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
+        ui_subsystem_show_hud(app);
+        platform::null_backend &window = ui_subsystem_window(app);
+        const platform::input &input = CONJURE_REQUIRE_NOT_NULL(app.context().input);
+        window.push_event(ui_subsystem_move(160.0f, 110.0f));       // off the button
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.ui_capture() == ui_capture_flags::NONE);
+
+        app.set_game_ui_surface(game_ui_surface::hidden());
+        window.push_event(ui_subsystem_move(110.0f, 60.0f));        // where the button will be
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.ui_capture() == ui_capture_flags::NONE);
+        editor.show_picture();
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.ui_capture() == ui_capture_flags::POINTER);
+        window.push_event(ui_subsystem_button(platform::button_action::PRESS));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK_FALSE(input.snapshot().is_mouse_button_down(platform::mouse_button::LEFT));
+        window.push_event(ui_subsystem_button(platform::button_action::RELEASE));
+        CONJURE_REQUIRE_OK(app.step_frame());
+
+        // A cursor that then left the window rests nowhere.
+        app.set_game_ui_surface(game_ui_surface::hidden());
+        window.push_event(ui_subsystem_move(112.0f, 60.0f));
+        window.push_event(platform::event(platform::cursor_enter_event{.entered = false}));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        editor.show_picture();
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.ui_capture() == ui_capture_flags::NONE);
+        app.stop_game_ui();
+    }
+
+    TEST_CASE("ui_subsystem - every context on the game's picture is drawn, a preview is not") {
+        ui_subsystem_editor editor = {};
+        application &app = editor.app;
+        editor.show_picture();
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
+        ui_subsystem_show_hud(app);
+        CHECK(editor.stats().uiListsDrawn == 1);
+
+        ui::ui_runtime &runtime = CONJURE_REQUIRE_NOT_NULL(app.context().ui);
+        assets::asset_manager &assets = CONJURE_REQUIRE_NOT_NULL(app.context().assets);
+        const std::optional<assets::asset_id> hud = assets.find("assets://ui/hud.ui.json");
+        REQUIRE(hud.has_value());
+        const core::result<assets::asset_handle> held =
+          assets.load_blocking(*hud, assets::blocking_load_warning::EXPECTED);
+        CONJURE_REQUIRE_OK(held);
+        const ui::ui_document &document = CONJURE_REQUIRE_NOT_NULL(held.value().get<ui::ui_document>());
+        const auto add = [&](ui::context_kind kind) {
+            ui::context_desc desc = {};
+            desc.surface = {.min = {32.0f, 0.0f}, .max = {64.0f, 64.0f}};
+            desc.kind = kind;
+            const core::result<ui::context_id> context = runtime.create_context(desc);
+            CONJURE_REQUIRE_OK(context);
+            const core::result<ui::instance_handle> screen = runtime.create_instance(context.value(), document);
+            CONJURE_REQUIRE_OK(screen);
+            CONJURE_REQUIRE_OK(runtime.show_screen(screen.value()));
+            CONJURE_REQUIRE_OK(app.step_frame());
+            return context.value();
+        };
+        const ui::context_id player = add(ui::context_kind::GAME);
+        CHECK(editor.stats().uiListsDrawn == 2);
+        CHECK(editor.stats().uiListsRefused == 0);
+        CHECK(editor.stats().uiOnlyViews == 1);
+        static_cast<void>(add(ui::context_kind::PREVIEW));
+        CHECK(editor.stats().uiListsDrawn == 2);
+
+        // The player's screen alone still is the game's UI, and without it the picture is cleared once.
+        CONJURE_REQUIRE_OK(runtime.destroy_instance(ui_subsystem_hud(app)));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.game_ui_has_list());
+        CHECK(editor.stats().uiListsDrawn == 1);
+        CONJURE_REQUIRE_OK(runtime.destroy_context(player));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK_FALSE(app.game_ui_has_list());
+        CHECK(editor.stats().uiOnlyViews == 1);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(editor.stats().uiOnlyViews == 0);
         app.stop_game_ui();
     }
 

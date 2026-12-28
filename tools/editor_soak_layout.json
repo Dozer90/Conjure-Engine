@@ -66,7 +66,8 @@
       {"label": "Pause", "at": [250, 64]},
       {"label": "Resume", "at": [250, 86]},
       {"label": "Step", "at": [250, 107]},
-      {"label": "Stop", "at": [250, 129]}
+      {"label": "Stop", "at": [250, 129]},
+      {"label": "Release Mouse", "at": [250, 160]}
     ]},
     {"name": "menu:Window", "area": "menu:Window", "kind": "menu", "at": [287, 13], "items": [
       {"label": "Scene", "at": [300, 42]},

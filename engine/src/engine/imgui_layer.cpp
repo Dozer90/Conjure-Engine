@@ -329,6 +329,8 @@ core::result<void> imgui_layer::on_attach(engine_context &context) {
     mMovePassed = false;
     mSentGameLeave = false;
     mHasPointer = false;
+    mUnfocusedMove = false;
+    mPlacePointer = false;
     mPointerMoved = false;
     mFrameOpen = false;
     return core::result<void>::success();
@@ -407,7 +409,11 @@ void imgui_layer::on_imgui_end(engine_context &context) {
     ImGui::SetCurrentContext(mContext);
     ImGui::Render();
     mFrameOpen = false;
+    if (!mHadGameWindow) {
+        mPlacePointer = mGameWindow != 0 && (mHasPointer || mUnfocusedMove);
+    }
     if (mGameWindow == 0) {
+        mPlacePointer = false;
         if (mGesture == mouse_gesture::GAME) {
             // A pause or hidden panel can come and go between two real events. Preserve that loss
             // for the pump. A switch to mouse look or confinement keeps the game's ordinary input.
@@ -415,10 +421,26 @@ void imgui_layer::on_imgui_end(engine_context &context) {
             mGesture = normal ? mouse_gesture::CANCELLED : mouse_gesture::EDITOR;
         }
         mMovePassed = false;
-    } else if (mFocused && mHasPointer && context.input != nullptr) {
-        // On resume or return of a cursor the host may already have put the game at this point
-        // without a new window move. Use the settled position, never replay a move or press.
-        mMovePassed = context.input->snapshot().mousePosition == math::vec2(mPointerX, mPointerY);
+    } else if (mFocused && (mHasPointer || mPlacePointer) && context.input != nullptr) {
+        // A move before focus can seed a new picture. Focus gain alone never revives it during play.
+        mHasPointer = true;
+        mUnfocusedMove = false;
+        const math::vec2 point(mPointerX, mPointerY);
+        mMovePassed = context.input->snapshot().mousePosition == point;
+        // A normal picture just took the mouse after Play or Resume. No move need follow before a
+        // press. Place only the game pointer, using the same hit and occlusion checks as that press.
+        if (mPlacePointer && mButtonsDown == 0 && game_takes_mouse(true)) {
+            mPlacePointer = false;
+            const platform::event move = platform::mouse_move_event{.position = point};
+            if (context.ui != nullptr) {
+                (void) context.ui->route_event(move);
+            }
+            context.input->skip_next_mouse_delta();
+            context.input->apply(move);
+            context.input->skip_next_mouse_delta();
+            mMovePassed = true;
+            mSentGameLeave = false;
+        }
     }
     ++mStats.framesRendered;
     if (owns_cursor(mWindow, mContext->IO)) {
@@ -488,7 +510,9 @@ bool imgui_layer::on_event(engine_context &context, const platform::event &event
 
     // A normal Game picture owns the hit decision in both directions. ImGui's capture bit can still
     // describe an earlier hover after another window covered the picture or Play paused or stopped.
-    const bool gameMouse = (mGameWindow != 0 || mHadGameWindow) && mWindow != nullptr
+    // ImGui can still be yielding the mouse for a frame after Shift+F1 or Pause.
+    const bool released = mGameWindow == 0 && context.app != nullptr && context.app->game_cursor_released();
+    const bool gameMouse = (mGameWindow != 0 || mHadGameWindow || released) && mWindow != nullptr
       && mWindow->current_cursor_mode() == platform::cursor_mode::NORMAL;
     const bool playing = context.app != nullptr && context.app->current_simulation_mode() == simulation_mode::RUNNING;
     if (mGesture == mouse_gesture::CANCELLED || (mGesture == mouse_gesture::GAME && !playing)) {
@@ -504,7 +528,8 @@ bool imgui_layer::on_event(engine_context &context, const platform::event &event
     if (const platform::key_event *key = platform::event_as<platform::key_event>(event); key != nullptr) {
         // A release always reaches the input state so a key pressed before ImGui took capture cannot stay
         // down; input ignores a release of a key that is already up.
-        consumed = key->action != platform::button_action::RELEASE && io.WantCaptureKeyboard;
+        consumed = key->action != platform::button_action::RELEASE
+          && ((mKeyClaim && mKeyClaim(*key)) || io.WantCaptureKeyboard);
     } else if (platform::event_as<platform::text_event>(event) != nullptr) {
         consumed = io.WantCaptureKeyboard;
     } else if (const platform::mouse_move_event *move = platform::event_as<platform::mouse_move_event>(event);
@@ -513,12 +538,16 @@ bool imgui_layer::on_event(engine_context &context, const platform::event &event
         if (forwarded) {
             mPointerMoved = mPointerMoved || !mHasPointer || move->position.x != mPointerX
               || move->position.y != mPointerY;
-            mHasPointer = true;
+            mHasPointer = mFocused;
+            mUnfocusedMove = !mFocused;
             mPointerX = move->position.x;
             mPointerY = move->position.y;
         }
         consumed = gameMouse ? !(playing && game_takes_mouse(false)) : io.WantCaptureMouse;
         mMovePassed = forwarded && !consumed;
+        if (mMovePassed) {
+            mPlacePointer = false;
+        }
         if (!consumed) {
             // A real move puts the GAME pointer back inside on its own.
             mSentGameLeave = false;
@@ -557,12 +586,15 @@ bool imgui_layer::on_event(engine_context &context, const platform::event &event
         consumed = pressed && (gameMouse ? !toGame : io.WantCaptureMouse);
     } else if (platform::event_as<platform::mouse_scroll_event>(event) != nullptr) {
         forwarded = !gameHoldsMouse;
-        consumed = io.WantCaptureMouse;
+        consumed = released || io.WantCaptureMouse;
     } else if (const platform::cursor_enter_event *enter = platform::event_as<platform::cursor_enter_event>(event);
                enter != nullptr) {
         mSentGameLeave = false;
+        consumed = released && enter->entered;
         if (!enter->entered) {
             mHasPointer = false;
+            mUnfocusedMove = false;
+            mPlacePointer = false;
             mPointerMoved = false;
             mMovePassed = false;
         }
@@ -570,6 +602,8 @@ bool imgui_layer::on_event(engine_context &context, const platform::event &event
         // Focus is forwarded and never consumed.
         mFocused = focus->focused;
         if (!mFocused) {
+            mPlacePointer = false;
+            mUnfocusedMove = false;
             // Focus loss cancels buttons, but both input and the HUD keep their last position.
             // A real leave or a move kept by the editor invalidates that position above.
             mButtonsDown = 0;

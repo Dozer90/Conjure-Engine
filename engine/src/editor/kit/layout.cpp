@@ -2,14 +2,17 @@
 
 #include "conjure/core/assert.h"
 #include "conjure/core/error.h"
+#include "conjure/ui/layout_axis.h"
 
 #include <charconv>
 #include <cmath>
 #include <format>
+#include <span>
 #include <string>
 #include <system_error>
 
-// The pure layout core (docs/design/04b_editor_widget_kit.md 3.16.1, graft 3).
+// The pure layout core (docs/design/04b_editor_widget_kit.md 3.16.1, graft 3). A row is placed by ui::arrange_axis
+// (docs/design/19_ui_system.md 11.2), so the editor and the game measure rows alike.
 
 namespace conjure::editor::kit {
 
@@ -32,6 +35,22 @@ namespace conjure::editor::kit {
             }
             value = parsed;
             return true;
+        }
+
+        /// <summary>
+        /// A row's slots as the items ui::arrange_axis places, in 'storage': a FILL slot's size is its minimum.
+        /// </summary>
+        [[nodiscard]] std::span<const ui::axis_item> row_items(
+          std::span<const slot> slots,
+          std::array<ui::axis_item, MAX_ROW_SLOTS> &storage
+        ) noexcept {
+            for (usize index = 0; index < slots.size(); ++index) {
+                const slot &from = slots[index];
+                storage[index] = from.kind == slot_kind::FILL
+                  ? ui::axis_item{.size = ui::axis_size::FILL, .weight = from.weight, .sizeMin = from.size}
+                  : ui::axis_item{.size = ui::axis_size::FIXED, .value = from.size};
+            }
+            return std::span<const ui::axis_item>(storage).first(slots.size());
         }
 
         [[nodiscard]] core::error template_error(usize position, std::string_view track, std::string_view reason) {
@@ -85,39 +104,25 @@ namespace conjure::editor::kit {
     }
 
     f32 row_layout::minimum_extent() const noexcept {
-        f32 total = mPaddingStart + mPaddingEnd;
-        for (usize index = 0; index < mCount; ++index) {
-            total += mSlots[index].size;
-        }
-        if (mCount > 1) {
-            total += mGap * static_cast<f32>(mCount - 1);
-        }
-        return total;
+        std::array<ui::axis_item, MAX_ROW_SLOTS> storage = {};
+        const ui::axis_row row = {.gap = mGap, .paddingStart = mPaddingStart, .paddingEnd = mPaddingEnd};
+        return ui::measure_axis(row_items(std::span<const slot>(mSlots).first(mCount), storage), row);
     }
 
     row_arrangement row_layout::arrange(f32 origin, f32 extent) const noexcept {
+        std::array<ui::axis_item, MAX_ROW_SLOTS> storage = {};
+        std::array<ui::axis_span, MAX_ROW_SLOTS> spans = {};
+        const f32 left = ui::arrange_axis(
+          row_items(std::span<const slot>(mSlots).first(mCount), storage),
+          {.gap = mGap, .paddingStart = mPaddingStart, .paddingEnd = mPaddingEnd},
+          {.start = std::isfinite(origin) ? origin : 0.0f, .size = non_negative(extent)},
+          spans
+        );
         row_arrangement result = {};
         result.count = mCount;
-        const f32 available = non_negative(extent);
-        const f32 free = available - minimum_extent();
-        f32 totalWeight = 0.0f;
+        result.overflow = left < 0.0f ? -left : 0.0f;
         for (usize index = 0; index < mCount; ++index) {
-            if (mSlots[index].kind == slot_kind::FILL) {
-                totalWeight += mSlots[index].weight;
-            }
-        }
-        result.overflow = free < 0.0f ? -free : 0.0f;
-        const f32 shared = free > 0.0f && totalWeight > 0.0f ? free : 0.0f;
-
-        f32 cursor = (std::isfinite(origin) ? origin : 0.0f) + mPaddingStart;
-        for (usize index = 0; index < mCount; ++index) {
-            const slot &current = mSlots[index];
-            f32 size = current.size;
-            if (current.kind == slot_kind::FILL) {
-                size += shared * current.weight / totalWeight;
-            }
-            result.boxes[index] = slot_box{cursor, size};
-            cursor += size + mGap;
+            result.boxes[index] = slot_box{spans[index].start, spans[index].size};
         }
         return result;
     }

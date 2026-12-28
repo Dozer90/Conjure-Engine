@@ -295,6 +295,11 @@ namespace conjure::editor::ui {
         }
     }
 
+    bool editor_workspace::game_takes_keys() noexcept {
+        const auto *game = dynamic_cast<const game_panel *>(find_panel("game"));
+        return game != nullptr && game->is_open() && game->routes_keyboard_to_game();
+    }
+
     void editor_workspace::update(editor_context &context) {
         sync_module_panels(context);
         for (panel_instance &entry : mInstances) {
@@ -393,6 +398,10 @@ namespace conjure::editor::ui {
             mRevealGame = false;
         }
         mInPlay = playing;
+        // The pump used the last picture's keyboard handoff. Keep it for Scene regardless of panel draw order.
+        if (auto *scene = dynamic_cast<viewport_panel *>(find_panel("viewport")); scene != nullptr) {
+            scene->mGameKeys = game_takes_keys();
+        }
         // Files dropped on the window go to the Assets panel, which imports them if they were dropped on it.
         const bool dropOffered = offer_drop_if_placed();
         // Source from the preceding frame, so either panel may draw first on the release frame.

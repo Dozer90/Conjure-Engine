@@ -2,8 +2,10 @@
 
 #include "conjure/platform/event.h"
 #include "conjure/platform/input_state.h"
+#include "conjure/platform/window.h"
 
 #include "conjure/core/api.h"
+#include "conjure/core/result.h"
 #include "conjure/core/types.h"
 
 #include <concepts>
@@ -109,4 +111,11 @@ namespace conjure::platform {
             void apply_gamepad_axis(const gamepad_axis_event &value);
             [[nodiscard]] gamepad_state *gamepad_for(u8 index);
     };
+
+    /// <summary>
+    /// window::set_cursor_mode for a window whose events 'state' accumulates (null for none): when the mode changed,
+    /// the next mouse move sets the position without a delta, since the OS repositions the cursor. The mode in force
+    /// asked for again loses no movement.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<void> change_cursor_mode(window &target, input *state, cursor_mode mode);
 }

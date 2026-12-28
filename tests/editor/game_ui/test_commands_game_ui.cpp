@@ -994,6 +994,47 @@ TEST_SUITE("editor/game_ui/commands") {
         CHECK(std::filesystem::is_regular_file(folder / "Menu.g.cs"));
     }
 
+    TEST_CASE("ui.edit - a widget that extends another is edited, its contract told apart from its defaults") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const std::filesystem::path folder = editor.project_directory() / "assets" / "ui";
+        constexpr std::string_view PATH = "assets://ui/slider_row.ui.json";
+        write_file(folder / "row.ui.json", R"({"format": "conjure.ui", "version": 1, "kind": "WIDGET",
+"nextNodeId": 2, "nextMemberId": 2, "contract": {"name": "Row",
+"properties": [{"id": 1, "name": "Count", "kind": "INT", "default": 3}]}, "root": {"id": 1, "type": "panel"}})");
+        write_file(folder / "slider_row.ui.json", R"({"format": "conjure.ui", "version": 1, "kind": "WIDGET",
+"extends": "assets://ui/row.ui.json", "nextNodeId": 1, "nextMemberId": 2, "contract": {"name": "SliderRow",
+"properties": [{"id": 1, "name": "Value", "kind": "INT", "default": 8}]}})");
+        CONJURE_REQUIRE_OK(database.add_file("assets://ui/row.ui.json"));
+        CONJURE_REQUIRE_OK(database.add_file(PATH));
+        const auto edit = [&](std::string_view ops) {
+            const core::json::document done = editor.ok(
+              "ui.edit",
+              edit_args(PATH, revision_of(editor, PATH), core::json::document::parse(ops).value())
+            );
+            return done.root()["contractChanged"].as_bool();
+        };
+        CHECK_FALSE(edit(R"([{"op": "set_member", "member": "Value", "values": {"default": 9}}])"));
+        CHECK(edit(R"([{"op": "add_member", "category": "PROPERTY",
+"member": {"name": "Step", "kind": "INT", "default": 1}}])"));
+        const core::json::document tree = tree_of(editor, PATH);
+        CHECK(tree.root()["contract"]["properties"].size() == 2);
+        CHECK(tree.root()["extends"].as_string() == "assets://ui/row.ui.json");
+        CHECK_FALSE(tree.root().contains("root"));
+
+        // A clash with an inherited member is refused in the document that makes it.
+        const protocol_response refused = editor.send("ui.edit", edit_args(
+          PATH,
+          revision_of(editor, PATH),
+          core::json::document::parse(R"([{"op": "add_member", "category": "PROPERTY",
+"member": {"name": "Count", "kind": "INT", "default": 1}}])").value()
+        ));
+        CHECK_FALSE(refused.ok);
+        CHECK(contains(refused.errorMessage, "slider_row.ui.json"));
+    }
+
     TEST_CASE("ui.create / ui.edit - the engine's read-only content is refused before anything is written") {
         editor_test::headless_editor_options options = {};
         options.withScene = false;

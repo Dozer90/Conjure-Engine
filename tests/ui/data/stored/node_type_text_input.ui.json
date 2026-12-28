@@ -1,0 +1,50 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 20,
+  "nextMemberId": 10,
+  "contract": {
+    "name": "Stored",
+    "properties": [
+      {
+        "id": 1,
+        "name": "Count",
+        "kind": "INT",
+        "default": 0
+      }
+    ],
+    "events": [
+      {
+        "id": 2,
+        "name": "Pressed"
+      }
+    ]
+  },
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "children": [
+      {
+        "id": 2,
+        "type": "text_input",
+        "name": "Player",
+        "text": "Ann",
+        "placeholder": {
+          "key": "menu.player"
+        },
+        "multiline": false,
+        "maxLength": 24,
+        "filter": "PRINTABLE",
+        "mask": false,
+        "readOnly": false,
+        "selectOnFocus": true,
+        "beginEdit": "PRESS",
+        "commit": "ON_END",
+        "size": 18
+      }
+    ]
+  },
+  "bindings": [],
+  "routes": []
+}

@@ -3,9 +3,12 @@
 
 #include "conjure/core/uuid.h"
 #include "conjure/ui/value.h"
+#include "conjure/ui/value_data.h"
 
 #include <bit>
 #include <cmath>
+#include <cstddef>
+#include <initializer_list>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -31,6 +34,14 @@ TEST_SUITE("ui/value") {
               math::vec4(0.1f, 0.2f, 0.3f, 0.4f));
         CHECK(value_view::of_string("Score").as_string() == "Score");
         CHECK(value_view::of_asset(asset).as_asset() == asset);
+        CHECK(value_view::of_enum(3).as_enum() == 3);
+        CHECK(value_view::of_id(0xFEDCBA9876543210ull).as_id() == 0xFEDCBA9876543210ull);
+        CHECK(value_view::of_datetime(-1500).as_datetime() == -1500);
+        CHECK(value_view::of_duration(-7).as_duration() == -7);
+        const anchor_value anchor = value_view::of_anchor({.entity = 9, .offset = {1.0f, -2.0f, 3.5f}}).as_anchor();
+        CHECK(anchor.entity == 9);
+        CHECK(anchor.offset == math::vec3(1.0f, -2.0f, 3.5f));
+        CHECK(value_view::of_bytes(value_kind::RECORD, "abc").bytes() == "abc");
         CHECK(value_view::of_string("x").kind() == value_kind::STRING);
         CHECK(value_view{}.kind() == value_kind::BOOL);
         CHECK_FALSE(value_view{}.as_bool());
@@ -43,6 +54,49 @@ TEST_SUITE("ui/value") {
         CHECK(values_equal(value_view::zero_of(value_kind::STRING), value_view::of_string("")));
         CHECK(values_equal(value_view::zero_of(value_kind::ASSET), value_view::of_asset({})));
         CHECK(values_equal(value_view::zero_of(value_kind::BOOL), value_view::of_bool(false)));
+        CHECK(values_equal(value_view::zero_of(value_kind::ENUM), value_view::of_enum(0)));
+        CHECK(values_equal(value_view::zero_of(value_kind::ID), value_view::of_id(0)));
+        CHECK(values_equal(value_view::zero_of(value_kind::DATETIME), value_view::of_datetime(0)));
+        CHECK(values_equal(value_view::zero_of(value_kind::DURATION), value_view::of_duration(0)));
+        CHECK(values_equal(value_view::zero_of(value_kind::ANCHOR), value_view::of_anchor({})));
+        CHECK(values_equal(value_view::zero_of(value_kind::RECORD), value_view::of_bytes(value_kind::RECORD, "")));
+        std::string text = {};
+        append_field(text, value_view::of_string(""));
+        CHECK(value_view::zero_of(value_kind::LOCALISED_TEXT).bytes() == text);
+        CHECK(value_view::zero_of(value_kind::LIST).bytes() == list_writer().finish().bytes());
+    }
+
+    TEST_CASE("value_view - an inline value's storage gives the value back, and a kind that views bytes has none") {
+        const std::initializer_list<value_view> values = {
+          value_view::of_bool(true), value_view::of_int(-5), value_view::of_float(0.5f), value_view::of_enum(2),
+          value_view::of_colour(math::vec4(0.1f, 0.2f, 0.3f, 1.0f)), value_view::of_asset(assets::asset_id(3, 4)),
+          value_view::of_id(1ull << 40), value_view::of_datetime(-1), value_view::of_duration(1ll << 40),
+          value_view::of_anchor({.entity = 1ull << 40, .offset = math::vec3(1.0f)})
+        };
+        for (const value_view &value : values) {
+            CAPTURE(value_kind_name(value.kind()));
+            CHECK_FALSE(views_bytes(value.kind()));
+            CHECK(inline_size(value.kind()) <= sizeof(inline_value));
+            CHECK(values_equal(value_view::of_inline(value.kind(), value.inline_bytes()), value));
+            CHECK(value.bytes().empty());
+        }
+        CHECK(inline_size(value_kind::ANCHOR) == 20);
+        for (const value_kind kind :
+             {value_kind::STRING, value_kind::LOCALISED_TEXT, value_kind::RECORD, value_kind::LIST}) {
+            CHECK(views_bytes(kind));
+            CHECK(inline_size(kind) == 0);
+        }
+        value_view refused = value_view::of_int(1);
+        {
+            conjure::testing::expect_assert guard = {};
+            refused = value_view::of_bytes(value_kind::ID, "12345678");
+            CHECK(guard.count() == conjure::testing::expected_asserts(1));
+        }
+        CHECK(refused.as_id() == 0);
+        // True is one value, whatever its byte.
+        inline_value two = {};
+        two[0] = std::byte{2};
+        CHECK(values_equal(value_view::of_inline(value_kind::BOOL, two), value_view::of_bool(true)));
     }
 
     TEST_CASE("value_view - a read of the wrong kind asserts and returns zero") {
@@ -110,24 +164,70 @@ TEST_SUITE("ui/value") {
           value_view::of_asset(assets::asset_id(3, 5))));
     }
 
+    TEST_CASE("values_equal - ENUM, ID, DATETIME and DURATION compare their values, ANCHOR its offset as FLOAT") {
+        CHECK_FALSE(values_equal(value_view::of_enum(1), value_view::of_enum(2)));
+        CHECK_FALSE(values_equal(value_view::of_id(1), value_view::of_id(1ull << 32)));
+        CHECK(values_equal(value_view::of_datetime(-5), value_view::of_datetime(-5)));
+        CHECK_FALSE(values_equal(value_view::of_duration(5), value_view::of_duration(-5)));
+        CHECK_FALSE(values_equal(value_view::of_duration(5), value_view::of_datetime(5)));
+        const anchor_value anchor = {.entity = 4, .offset = {0.0f, 1.0f, 2.0f}};
+        CHECK(values_equal(value_view::of_anchor(anchor),
+          value_view::of_anchor({.entity = 4, .offset = {-0.0f, 1.0f, 2.0f}})));
+        CHECK_FALSE(values_equal(value_view::of_anchor(anchor),
+          value_view::of_anchor({.entity = 4, .offset = {0.0f, 1.0f, 2.5f}})));
+        CHECK_FALSE(values_equal(value_view::of_anchor(anchor),
+          value_view::of_anchor({.entity = 5, .offset = {0.0f, 1.0f, 2.0f}})));
+    }
+
+    TEST_CASE("values_equal - a text, a record and a list compare field by field under each kind's rule") {
+        const auto record = [](f32 number, std::string_view name) {
+            std::string fields = {};
+            append_field(fields, value_view::of_string(name));
+            append_field(fields, value_view::of_float(number));
+            return fields;
+        };
+        const std::string zero = record(0.0f, "a");
+        const std::string minusZero = record(-0.0f, "a");
+        const std::string one = record(1.0f, "a");
+        REQUIRE(zero != minusZero);
+        for (const value_kind kind : {value_kind::RECORD, value_kind::LOCALISED_TEXT}) {
+            CAPTURE(value_kind_name(kind));
+            CHECK(values_equal(value_view::of_bytes(kind, zero), value_view::of_bytes(kind, minusZero)));
+            CHECK_FALSE(values_equal(value_view::of_bytes(kind, zero), value_view::of_bytes(kind, one)));
+            CHECK_FALSE(values_equal(value_view::of_bytes(kind, zero), value_view::of_bytes(kind, zero + zero)));
+            CHECK_FALSE(values_equal(value_view::of_bytes(kind, zero), value_view::of_bytes(kind, "")));
+        }
+        const auto list = [](std::initializer_list<std::string_view> rows) {
+            list_writer writer = {};
+            for (const std::string_view row : rows) {
+                writer.add_row(row);
+            }
+            return std::string(writer.finish().bytes());
+        };
+        const std::string rows = list({zero, one});
+        const auto equal = [&rows](const std::string &other) {
+            return values_equal(value_view::of_bytes(value_kind::LIST, rows),
+              value_view::of_bytes(value_kind::LIST, other));
+        };
+        CHECK(equal(list({minusZero, one})));
+        CHECK_FALSE(equal(list({one, zero})));      // the order of the rows is part of the value
+        CHECK_FALSE(equal(list({zero})));
+        CHECK_FALSE(equal(list({zero, one, one})));
+    }
+
     TEST_CASE("values_equal - values of different kinds are never equal") {
         CHECK_FALSE(values_equal(value_view::of_int(0), value_view::of_float(0.0f)));
         CHECK_FALSE(values_equal(value_view::of_bool(false), value_view::of_int(0)));
         CHECK_FALSE(values_equal(value_view::of_string(""), value_view::of_bool(false)));
     }
 
-    TEST_CASE("value_kind - the store holds six kinds and every kind has a name") {
-        CHECK(is_stored_kind(value_kind::BOOL));
-        CHECK(is_stored_kind(value_kind::INT));
-        CHECK(is_stored_kind(value_kind::FLOAT));
-        CHECK(is_stored_kind(value_kind::COLOUR));
-        CHECK(is_stored_kind(value_kind::STRING));
-        CHECK(is_stored_kind(value_kind::ASSET));
-        CHECK_FALSE(is_stored_kind(value_kind::ENUM));
-        CHECK_FALSE(is_stored_kind(value_kind::LOCALISED_TEXT));
-        CHECK_FALSE(is_stored_kind(value_kind::LIST));
+    TEST_CASE("value_kind - every kind has a name and keeps its number") {
         CHECK(value_kind_name(value_kind::COLOUR) == "COLOUR");
         CHECK(value_kind_name(value_kind::LIST) == "LIST");
+        CHECK(value_kind_name(value_kind::DURATION) == "DURATION");
+        // Contract hashes and generated code name kinds by their values: a new kind goes after the last one.
+        CHECK(static_cast<u8>(value_kind::LIST) == 12);
+        CHECK(static_cast<u8>(value_kind::DURATION) == 13);
     }
 
     TEST_CASE("change_origin - each origin maps to its method") {

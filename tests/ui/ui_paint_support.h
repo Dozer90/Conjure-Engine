@@ -135,6 +135,8 @@ namespace conjure::ui::testing {
             std::vector<detail::element_tree *> presented = {};
             u32 layoutsRun = 0;
 
+            detail::pointer_state pointer = {};
+
         public:
             paint_rig() :
                 paint_rig(text::glyph_pool_desc{}) {}
@@ -167,15 +169,12 @@ namespace conjure::ui::testing {
             void frame(const math::rect &surface) {
                 context.set_surface(surface);
                 pool.begin_frame();
-                const detail::layout_frame layoutFrame = {
-                  .surface = context.layout_surface(),
-                  .scale = context.scale(),
-                };
                 const detail::layout_services layoutServices = {.text = {&layouts, &fonts}, .images = &images};
                 for (detail::element_tree &tree : trees) {
+                    const detail::layout_frame layoutFrame = detail::layout_frame_of(context, tree);
                     layoutsRun += detail::layout_tree(tree, layoutFrame, layoutServices) ? 1u : 0u;
                 }
-                const detail::paint_frame paintFrame = {.surface = surface, .scale = context.scale()};
+                const detail::paint_frame paintFrame = {.surface = surface};
                 const detail::paint_services paintServices = {.layouts = &layouts, .pool = &pool, .fonts = &fonts};
                 painter.paint(presented, paintFrame, paintServices, out, router.hits());
                 router.forget_lost_press();
@@ -183,6 +182,18 @@ namespace conjure::ui::testing {
 
             void frame(f32 width = 1920.0f, f32 height = 1080.0f) {
                 frame(math::rect{.min = math::vec2(0.0f), .max = math::vec2(width, height)});
+            }
+
+            /// <summary>
+            /// Step 1 for one event, as the runtime routes it.
+            /// </summary>
+            [[nodiscard]] detail::route_outcome route(const platform::event &event) {
+                pointer.observe(event);
+                return router.route(event, pointer);
+            }
+
+            [[nodiscard]] bool captures_pointer() const {
+                return router.captures_pointer(pointer);
             }
 
             /// <summary>

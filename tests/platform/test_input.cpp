@@ -7,7 +7,10 @@
 #include "platform_test_support.h"
 
 #include "conjure/platform/input.h"
+#include "conjure/platform/null_backend.h"
+#include "conjure/platform/window.h"
 
+#include <memory>
 #include <vector>
 
 using namespace conjure;
@@ -663,6 +666,28 @@ TEST_SUITE("platform/input") {
         }
         CHECK(first.snapshot().frameIndex == 3);
         CHECK(first.stats().ignoredTransitions == second.stats().ignoredTransitions);
+    }
+
+    TEST_CASE("change_cursor_mode - only a mode that changed swallows the next mouse move") {
+        const std::unique_ptr<null_backend> target = null_backend::create(null_desc(320, 200));
+        REQUIRE(target != nullptr);
+        input accumulator = {};
+        // The delta of the frame in which the mouse reaches a place.
+        const auto delta_at = [&accumulator](f32 x, f32 y) {
+            accumulator.inject(make_mouse_move(x, y));
+            accumulator.end_frame();
+            return accumulator.snapshot().mouseDelta;
+        };
+        (void) delta_at(10.0f, 10.0f);
+        CHECK(delta_at(13.0f, 14.0f) == math::vec2(3.0f, 4.0f));
+        CONJURE_REQUIRE_OK(change_cursor_mode(*target, &accumulator, cursor_mode::DISABLED));
+        CHECK(target->current_cursor_mode() == cursor_mode::DISABLED);
+        CHECK(delta_at(900.0f, 10.0f) == math::vec2(0.0f));
+        // A game that asks for its mode in every frame loses no movement.
+        CONJURE_REQUIRE_OK(change_cursor_mode(*target, &accumulator, cursor_mode::DISABLED));
+        CHECK(delta_at(905.0f, 11.0f) == math::vec2(5.0f, 1.0f));
+        CONJURE_CHECK_OK(change_cursor_mode(*target, nullptr, cursor_mode::NORMAL));
+        CHECK(target->current_cursor_mode() == cursor_mode::NORMAL);
     }
 
     TEST_CASE("input - apply and end_frame allocate nothing") {

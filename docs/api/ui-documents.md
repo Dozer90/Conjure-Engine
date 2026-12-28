@@ -147,13 +147,21 @@ to draw nothing there: a panel is transparent by default.
 |---|---|---|
 | `format` | yes | Always `"conjure.ui"`. |
 | `version` | yes | Always `1`. |
-| `kind` | yes | `"SCREEN"`, the only kind this version of the engine supports. |
+| `kind` | yes | Use `"SCREEN"` for the base screen or `"MODAL"` for a menu over it. |
 | `nextNodeId` | yes | The id the next new element takes: one more than the largest element id used. |
 | `nextMemberId` | yes | The id the next new contract member takes: one more than the largest member id used. |
 | `contract` | yes | The name of the screen and the members your scripts use: [The contract](#the-contract). |
 | `root` | yes | The root element, which holds every other element: [Elements](#elements). |
 | `bindings` | no | How property values reach elements: [Bindings](#bindings). |
-| `routes` | no | What a click on a button does: [Routes](#routes). |
+| `navigation` | no | `"PASSIVE"` or `"CAPTURE"`. A screen starts passive. A modal always takes navigation. |
+| `blocksInput` | no | Block pointer presses and scrolling through this layer. Starts on for a modal and off for a screen. |
+| `defaultFocus` | no | The number of the control to focus first. |
+| `routes` | no | Which actions a control or input runs. See [Routes](#routes). |
+
+Give a modal a way out. Set `"closeOnBack":true` to dismiss it, use `"back":{"emit":"ResumeRequested"}` to
+ask your script to act, or declare `"exit":"BACKEND"` if the game controls the exit. [Making Game Menus](game-menus.md)
+uses the first two options. A button that closes the menu or raises an event counts as well. A modal with none of
+these is refused with `UI_MODAL_NO_EXIT`.
 
 A missing or wrong `format` or `version` stops the check there. The members at the top of the document are checked
 first, so an unknown member there, or one a later version supports, is reported too; nothing after the header is. A
@@ -219,7 +227,7 @@ A property is a value the screen shows or produces, such as a score:
 | `"out"` | only read it | writes it |
 | `"shared"` | read and write it | reads and writes it |
 
-In this version of the engine nothing in a document writes a property, so an `"out"` property keeps its default.
+An editable slider can write a `FLOAT` that is `"shared"` or `"out"`. A script can also set a shared value.
 
 A `STRING` default longer than `maxBytes` is `UI_SCHEMA`. A script may still write longer text, up to 64 KiB.
 
@@ -231,23 +239,26 @@ An event is something the screen tells your scripts, such as a click:
 {"id": 4, "name": "PauseRequested", "payload": []}
 ```
 
-An event has an `id`, a `name` and a `payload`, which is always the empty list `[]` in this version. A route raises
-it ([Routes](#routes)), and your scripts subscribe to it
+An event has an `id` and a `name`. Its `payload` is always the empty list `[]` in this version, so you can leave it
+out. A route raises the event ([Routes](#routes)), and your scripts subscribe to it
 ([Showing a screen and handling a button](showing-a-screen.md)).
 
 ## Elements
 
-`root` is one element, and a panel or a button holds others in its `children` list. Four element types exist:
+The `root` element can hold others in its `children` list. Here are the types used in the score and menu examples.
 
 | `type` | What it draws | Its own members |
 |---|---|---|
 | `panel` | a rectangle in its colour; it holds other elements | `children` |
 | `image` | a picture, or a rectangle in its colour | `image` |
 | `label` | text | `text`, `font`, `size` |
-| `button` | a rectangle in its colour that the player clicks | `children`, `enabled` |
+| `button` | a control the player can click or confirm | `children`, `enabled`, `states` |
+| `stack` | a row or column of children | `axis`, `gap`, `alignItems`, `justify`, `children` |
+| `slider` | a horizontal value control | `min`, `max`, `step`, `keyStep`, `value`, `enabled`, `states` |
 
-Every element also has `id` (required), `type` (required), `name`, `notes`, `layout`, `visible` and `colour`. A member
-that is not one of its type's is `UI_SCHEMA`. A document holds at most 65534 elements, nested at most 64 deep.
+Give each element an `id` and a `type`. Use `name`, `notes`, `layout`, and `visible` as needed. Every
+type here except `stack` can have a `colour`. A member on the wrong type can give `UI_SCHEMA`. A document holds at most
+65,534 elements, nested at most 64 deep.
 
 [UI elements](ui-elements.md) describes each type, its defaults, the layout and the clicks.
 
@@ -265,13 +276,16 @@ A binding makes an element follow a property: whenever the property changes, the
 | `prop` | yes | What the binding sets on the element: see the table below. |
 | `source` | yes | The name of a property of the contract. |
 | `convert` | no | A list of up to 8 converters that turn the property's value into what `prop` takes. |
-| `mode` | no | `"ONE_WAY"`, the only mode: the property sets the element. |
+| `mode` | no | `"ONE_WAY"` displays the property. Use `"TWO_WAY"` for an editable slider bound to an unconverted `FLOAT` with direction `shared` or `out`. |
 
 | `prop` | On | Takes |
 |---|---|---|
 | `visible` | every element | `BOOL` |
-| `colour` | every element | `COLOUR` |
-| `enabled` | a button | `BOOL` |
+| `colour` | an element that takes a colour, such as a panel | `COLOUR` |
+| `opacity` | every element | `FLOAT` |
+| `value` | a slider | `FLOAT` |
+| `font` | a label | `ASSET` |
+| `enabled` | a button or a slider | `BOOL` |
 | `text` | a label | `STRING` |
 | `image` | an image | `ASSET` |
 | `layout.x.anchor.end` | an element whose x axis stretches | `FLOAT` from 0 to 1 |
@@ -315,19 +329,18 @@ A `ratio` gives 0 when the divisor is 0 or less.
 
 ## Routes
 
-A route says what a click on a button does. In this version, it raises an event of the contract:
+A route lists actions to run when something happens. For example, a button can send an event to your script.
 
 ```json
 {"node": 7, "on": "clicked", "do": [{"do": "emit", "event": "PauseRequested"}]}
 ```
 
-| Member | Required | What it holds |
-|---|---|---|
-| `node` | yes | The id of a button. Another element is `UI_ROUTE_INVALID`, and an id no element has is `UI_UNKNOWN_NODE`. |
-| `on` | yes | `"clicked"`, the only trigger. |
-| `do` | yes | A list of actions. Each is `{"do": "emit", "event": "<EventName>"}`. |
+Pair `node` with `on`. Use `clicked` for a button, `value_changed` for a slider change, or `user_value_edited`
+for a player's edit. For the controller's Start button, use `"action":"MENU"` in place of `node` and `on`.
 
-An `event` that is not an event of the contract is `UI_UNKNOWN_EVENT`.
+The `do` list runs in order. `emit` names an event of the contract. A missing event gives `UI_UNKNOWN_EVENT`.
+Use `show` for a screen, `push` for a modal, `hide` to hide an instance, `pop` to remove a menu, and `back` to
+take the document's Back action. [Making Game Menus](game-menus.md) includes complete examples.
 
 ## Asset paths
 
@@ -366,7 +379,7 @@ root's first child. Fix the file and save it again; the editor imports it again.
 | `UI_UNKNOWN_MEMBER` | A binding names a property the contract does not have. |
 | `UI_UNKNOWN_NODE` | A binding or route names an element id the document does not have. |
 | `UI_UNKNOWN_EVENT` | A route raises an event the contract does not have. |
-| `UI_ROUTE_INVALID` | A route is on an element that is not a button. |
+| `UI_ROUTE_INVALID` | The chosen control cannot handle that trigger. |
 | `UI_KIND_MISMATCH` | A converter, or a binding's result, is of the wrong kind. |
 | `UI_FORMAT_INVALID` | A `fmt` text has a `{` form other than `{0}`, `{0, number}` or `{{`. |
 | `UI_ASSET_PATH_INVALID` | An asset path is not a mount, `://` and a path. |
@@ -374,27 +387,16 @@ root's first child. Fix the file and save it again; the editor imports it again.
 
 A document that changes while the game plays reaches the game the next time you press Play.
 
-## Not supported yet
+## Stored And Playable Forms
 
-Version 1 of the format names parts that later versions of the engine will support. A document that uses one of them
-is refused with `UI_NOT_YET_SUPPORTED`, which says what was found:
+A file can describe more than the game can run. For example, a document can name another widget with `use`.
+The editor can find that path when you move an asset, even though importing the document reports
+`UI_NOT_YET_SUPPORTED`. The same distinction matters for a repeat template, a drag preview, and spawning a
+widget. For a playable menu, put the controls in the document itself.
 
-| Part | Not supported yet |
-|---|---|
-| `kind` | `"WIDGET"`, `"MODAL"` and `"OVERLAY"` |
-| element `type` | `stack`, `grid`, `wrap`, `overlay`, `scroll_view`, `safe_area`, `split`, `ring`, `switcher`, `scale_box`, `text_input`, `shape`, `toggle`, `slider`, `particles`, `skeleton` and `model`, and an element with `use` in place of `type` |
-| property `kind` | `ENUM`, `LOCALISED_TEXT`, `ID`, `DATETIME`, `ANCHOR`, `RECORD` and `LIST` |
-| event `payload` | any field: the list must be empty |
-| binding `mode` | `"TWO_WAY"` and `"REPORT"` |
-| binding `prop` | `font`, `opacity`, `layout.x.anchor`, `layout.x.anchor.start`, `layout.y.anchor` and `layout.y.anchor.start` |
-| binding `source` | a dotted name such as `Player.Name` |
-| route `on` | anything but `"clicked"` |
-| route action | the actions later versions add, such as `set`, `show`, `hide`, `play_sound` and `animate`, and an `emit` with `args` |
-| layout | `padding`, `margin` and `aspect`, and `align` and `weight` on an axis |
-
-The same goes for the other members a later version will read: `style`, `transitions`, `navigation` and the others
-at the top level, `access`, `maxRows` and `row` on a property, `opacity`, `clip`, `states`, `nav` and the others on
-an element, `counter` on a binding, and `elements`, `functions`, `records` and `enums` in the contract.
+When a document extends another, change inherited paths in the base file. Moving an asset updates local asset
+references in the files that contain them. Text that happens to spell the same path stays text. The editor can
+reimport the documents that depend on a changed base.
 
 If you build Conjure from source, [Documents and registries](../handbook/engine/ui/guides/documents-and-registries.md)
 explains how the engine reads these files.

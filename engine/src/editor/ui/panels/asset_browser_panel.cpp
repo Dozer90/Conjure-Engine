@@ -644,7 +644,7 @@ namespace conjure::editor::ui {
             void action_cell(const core::json::value &row, const kit::rect &area) {
                 auto &context = *now.editor;
                 const kit::id_scope key(row["asset"].as_string());
-                if (!folder() && !row["reason"].as_string().empty()) {
+                if (!folder() && !row["reason"].as_string().empty() && !row["canReplace"].as_bool()) {
                     kit::label({.text = "Don't Delete"}, area);
                     return;
                 }
@@ -671,10 +671,10 @@ namespace conjure::editor::ui {
                                 move = kit::menu_item("move_file", {.label = "Move to..."});
                             }
                         }
+                        if (row["canReplace"].as_bool()) {
+                            replace = kit::menu_item("replace_file", {.label = "Replace with..."});
+                        }
                         if (row["reason"].as_string().empty()) {
-                            if (row["canReplace"].as_bool()) {
-                                replace = kit::menu_item("replace_file", {.label = "Replace with..."});
-                            }
                             kit::menu_separator();
                             if (kit::menu_item("clear_file", {
                                   .label = "None (Clear References)", .emphasis = kit::tone::ERR
@@ -3168,7 +3168,8 @@ namespace conjure::editor::ui {
         const bool anyway = leaves_dead_links(rows);
         const std::string_view label = anyway ? "Remove Anyway" : "Remove References";
         const bool canRemove = editing && !state.taken;
-        const bool canReplace = canRemove && !anyway && rows.size() == 1 && row["canReplace"].as_bool();
+        // A required widget path cannot be cleared but can still point at another widget.
+        const bool canReplace = canRemove && rows.size() == 1 && row["canReplace"].as_bool();
         bool replace = false;
         bool remove = false;
         if (!choices.names) {

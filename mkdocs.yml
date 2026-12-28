@@ -87,6 +87,7 @@ nav:
           - api/ui-registry.md
           - api/generated-ui-code.md
           - api/showing-a-screen.md
+          - api/game-menus.md
           - api/ui-without-a-camera.md
           - api/authoring-ui-with-an-agent.md
       - api/project-settings.md

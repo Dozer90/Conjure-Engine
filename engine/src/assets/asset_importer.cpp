@@ -78,7 +78,8 @@ import_context::import_context(
   std::string platform,
   const asset_id &primaryId,
   sub_asset_table &subAssets,
-  asset_path_resolver resolver
+  asset_path_resolver resolver,
+  asset_source_reader sources
 ) :
     mFileSystem(&fileSystem),
     mAssetPath(std::move(assetPath)),
@@ -88,24 +89,57 @@ import_context::import_context(
     mPlatform(std::move(platform)),
     mPrimaryId(primaryId),
     mSubAssets(&subAssets),
-    mResolver(std::move(resolver)) {}
+    mResolver(std::move(resolver)),
+    mSources(std::move(sources)) {}
 
 import_context::~import_context() {}
 
-core::result<std::vector<std::byte>> import_context::read_side_file(std::string_view relativePath) {
-    const std::string_view directory = core::vfs::path_utils::parent(mFilePath);
-    const std::string filePath = core::vfs::path_utils::normalize(core::vfs::path_utils::join(directory, relativePath));
+core::result<std::vector<std::byte>> import_context::read_side_file(std::string_view path) {
+    const std::optional<asset_path_parts> parts = split_asset_path(mAssetPath);
+    std::string filePath = {};
+    std::string sidePath = {};
+    bool otherMount = false;
+    if (path.find("://") != std::string_view::npos) {
+        const std::optional<asset_path_parts> named = split_asset_path(path);
+        const std::string relative = named ? core::vfs::path_utils::normalize(named->relativePath) : std::string();
+        if (relative.empty() || relative == "." || relative.starts_with("..")) {
+            return core::make_error(
+              core::error_code::INVALID_ARGUMENT,
+              std::format("'{}', a side file of '{}', is no path inside a mount", path, mAssetPath)
+            );
+        }
+        sidePath = make_asset_path(named->mount, relative);
+        otherMount = !parts.has_value() || parts->mount != named->mount;
+        if (!otherMount) {
+            // The mount's root: the source's file path less its place in the mount.
+            const std::string source = core::vfs::path_utils::normalize(mFilePath);
+            const std::string place = core::vfs::path_utils::normalize(parts->relativePath);
+            const std::string_view root =
+              source.ends_with(place) ? std::string_view(source).substr(0, source.size() - place.size()) : "";
+            filePath = core::vfs::path_utils::normalize(core::vfs::path_utils::join(root, relative));
+        }
+    } else {
+        const std::string_view directory = core::vfs::path_utils::parent(mFilePath);
+        filePath = core::vfs::path_utils::normalize(core::vfs::path_utils::join(directory, path));
+        sidePath = asset_path_of(path).value_or(filePath);
+    }
 
     // Side files are recorded by asset path so the database can hash and watch them; a missing
     // one too, so that its appearance re-imports the source whose import failed for want of it.
-    add_side_file(asset_path_of(relativePath).value_or(filePath));
+    add_side_file(sidePath);
 
-    core::result<std::vector<std::byte>> bytes = mFileSystem->read_file(filePath);
+    if (otherMount && !mSources) {
+        return core::make_error(
+          assets_error::IO_ERROR,
+          std::format("cannot read side file '{}' of '{}': its mount is not here", path, mAssetPath)
+        );
+    }
+    core::result<std::vector<std::byte>> bytes = otherMount ? mSources(sidePath) : mFileSystem->read_file(filePath);
     if (!bytes.has_value()) {
         const bool missing = bytes.get_error().generic_code() == core::error_code::NOT_FOUND;
         return core::make_error(
           missing ? assets_error::NOT_FOUND : assets_error::IO_ERROR,
-          std::format("cannot read side file '{}' of '{}': {}", relativePath, mAssetPath, bytes.get_error().message())
+          std::format("cannot read side file '{}' of '{}': {}", path, mAssetPath, bytes.get_error().message())
         );
     }
     return bytes;

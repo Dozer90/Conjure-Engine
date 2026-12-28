@@ -71,6 +71,11 @@ namespace conjure::assets {
     using asset_path_resolver = std::function<std::optional<asset_id>(std::string_view assetPath)>;
 
     /// <summary>
+    /// Reads a source file by asset path ("engine://ui/library/inputs/button.ui.json") from its mount.
+    /// </summary>
+    using asset_source_reader = std::function<core::result<std::vector<std::byte>>(std::string_view assetPath)>;
+
+    /// <summary>
     /// Everything an importer may read or ask for during one import.
     /// </summary>
     class CONJURE_API import_context {
@@ -84,6 +89,7 @@ namespace conjure::assets {
             asset_id mPrimaryId = {};
             sub_asset_table *mSubAssets = nullptr;
             asset_path_resolver mResolver = {};
+            asset_source_reader mSources = {};
             std::vector<std::string> mSideFiles = {};      // asset paths of side files read
             std::vector<std::string> mWarnings = {};
 
@@ -97,7 +103,8 @@ namespace conjure::assets {
               std::string platform,
               const asset_id &primaryId,
               sub_asset_table &subAssets,
-              asset_path_resolver resolver
+              asset_path_resolver resolver,
+              asset_source_reader sources = {}
             );
             ~import_context();
 
@@ -143,10 +150,11 @@ namespace conjure::assets {
             /// <summary>
             /// Reads a file next to the source (relative to the source's directory) and records it
             /// as a side file (even when the read fails, so a missing side file is watched): hashed
-            /// into the source hash and watched for changes. NOT_FOUND when there is no such file, IO_ERROR when it is
-            /// there and cannot be read.
+            /// into the source hash and watched for changes. An asset path ("engine://ui/a.ui.json") is read from its
+            /// mount and recorded under it; INVALID_ARGUMENT for one that leaves it. NOT_FOUND when there is no such
+            /// file, IO_ERROR when it is there and cannot be read.
             /// </summary>
-            [[nodiscard]] core::result<std::vector<std::byte>> read_side_file(std::string_view relativePath);
+            [[nodiscard]] core::result<std::vector<std::byte>> read_side_file(std::string_view path);
 
             /// <summary>
             /// Stable uuid for a named sub-asset; allocated on first use, persisted to the meta.

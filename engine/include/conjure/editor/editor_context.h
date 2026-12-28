@@ -637,6 +637,13 @@ namespace conjure::editor {
                 return mCamera;
             }
 
+            /// <summary>
+            /// Scene navigation and number drags can hide the pointer independently of the game's cursor mode.
+            /// </summary>
+            [[nodiscard]] bool editor_holds_pointer() const noexcept {
+                return scene_flying() || (mUiHost != nullptr && mUiHost->number_captured());
+            }
+
             /// <summary>True while Scene owns the flight gesture, including a pointer lock in Play.</summary>
             [[nodiscard]] bool scene_flying() const noexcept {
                 return mSceneFlying;

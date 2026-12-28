@@ -25,10 +25,9 @@ Generate the code again after you:
 
 A change to a default, a `maxBytes`, an element, a binding or a route does not change the code.
 
-`ui.generate` writes all the files or none: if any document or the registry has a problem, it writes nothing and its
-answer lists every problem. It checks each document's own format, but not the files the document names: an image or
-font path that names no file is not reported, and the code is still written. Such a document still fails when the
-editor imports it, as [UI documents](ui-documents.md#when-a-document-has-a-problem) describes. It removes the generated files that no document makes any more. Generating is one step in
+`ui.generate` checks the documents and registry before writing. A missing image or font gives
+`UI_ASSET_NOT_FOUND` and stops generation. See [UI documents](ui-documents.md#when-a-document-has-a-problem).
+The editor removes obsolete generated files. Generating is one step in
 the **History** panel, named **Generate UI code**, so **Undo** takes it back. A generation that changes nothing adds
 no step.
 
@@ -112,6 +111,9 @@ The type has the contract's name and holds:
   `string` or `AssetId` ([Properties](ui-documents.md#properties)).
 - A `UiEvent<...Args>` for each event, and the `...Args` type nested in the contract's type, such as
   `GameplayHud.PauseClickedArgs`. [Handling a button](showing-a-screen.md#handling-a-button) shows how to subscribe.
+- For each `FLOAT` property, an event for a new published value. A property named `Volume` gives you
+  `VolumeChanged`. Its `VolumeChangedArgs` hold `Previous`, `Current`, and `Info`. A script write can also raise
+  the event. [Making Game Menus](game-menus.md#run-the-round) shows how to listen.
 
 A property's `direction` decides what your scripts may do with it:
 
@@ -158,15 +160,12 @@ refuses them and names the file and the place:
 | Code | Why |
 |---|---|
 | `UI_CONTRACT_NAME_TAKEN` | Two documents have one contract name (names that differ only in upper and lower case count as one), and both files are named. Or a contract is named `UiLibrary`, `UiInstances`, `GlobalUsings`, `UiProfiles` or `GeneratedUiInstances`, which the generated code uses, or a name Windows keeps for devices, such as `CON`, `PRN`, `AUX`, `NUL`, `COM1` or `LPT1`. Or a contract is named `Conjure` or `System`, or takes the name of a Conjure type your scripts use, such as `Log`, `Time` or `Light`: the generated class would hide that type from your scripts. The name of a generic type, such as `AssetRef`, is allowed, and so is a name that differs in upper and lower case, such as `log`. Change the document's `contract.name` to another name. |
-| `UI_MEMBER_RESERVED_NAME` | A member is named `ContractHash`, `Instance`, `IsValid`, `_instance`, `Equals`, `GetHashCode`, `GetType`, `ToString` or `MemberwiseClone`, which every contract type has. Or a member has the name of an event's `Args` type, such as `PauseClickedArgs`, or an event's `Args` type has the contract's name. Or a registry entry is named `Get`, `Equals`, `GetHashCode`, `GetType` or `ToString`, which `UI.Instances` already has. |
+| `UI_MEMBER_RESERVED_NAME` | A member is named `ContractHash`, `Instance`, `IsValid`, `_instance`, `Equals`, `GetHashCode`, `GetType`, `ToString` or `MemberwiseClone`, which every contract type has. Or a member has the name of an event's `Args` type, such as `PauseClickedArgs`, or an event's `Args` type has the contract's name. Or a member or the contract has the name kept for a property's change event or its `Args` type, such as `VolumeChanged` or `VolumeChangedArgs` beside a property `Volume` of any type. Or a registry entry is named `Get`, `Equals`, `GetHashCode`, `GetType` or `ToString`, which `UI.Instances` already has. |
 | `UI_ROOT_NAMESPACE_INVALID` | The `RootNamespace` of `Game.csproj` is not a C# namespace. |
-| `UI_ASSET_NOT_FOUND` | A registry entry names a file that is not a UI document of the project, or `ui.registry` in `project.json` names a file the project does not hold. |
+| `UI_ASSET_NOT_FOUND` | A document names a missing asset, an entry names a missing document, or the registry setting names a missing file. |
 
-The problems a document or the registry has on its own are listed too, with the codes of
-[UI documents](ui-documents.md#when-a-document-has-a-problem) and
-[The UI registry](ui-registry.md#when-a-registry-has-a-problem), except a document's `UI_ASSET_NOT_FOUND`: generating
-does not look up the image and font files a document names. Rename what the message names, save, and generate
-again.
+See the codes for [UI documents](ui-documents.md#when-a-document-has-a-problem) and
+[the UI registry](ui-registry.md#when-a-registry-has-a-problem). Correct the reported path, save, and generate again.
 
 If you build Conjure from source, [Store and values](../handbook/engine/ui/guides/store-and-values.md) explains the
 values behind the generated properties.

@@ -527,7 +527,7 @@ namespace conjure::editor::help {
     }};
 
     // Project settings, by section ("" for the project's own members) and key ("" for every entry of a list).
-    inline constexpr std::array<help_entry, 80> SETTING_TEXTS = {{
+    inline constexpr std::array<help_entry, 82> SETTING_TEXTS = {{
         // project
         {"", "folder",
           "Where the project is on this PC."},
@@ -702,8 +702,8 @@ namespace conjure::editor::help {
           "How fast sound travels, in metres per second, always above 0. Only the Doppler effect uses it. "
           "Applies when the project opens next."},
         {"audio", "groups",
-          "The mix groups sounds can play through, each with its volume and the group it belongs to. Applies "
-          "at the next Play."},
+          "The mix groups sounds can play through, each with its volume and the group it belongs to. Changes apply "
+          "the next time you press Play."},
         // assets
         {"assets", "hot_reload",
           "Loads files you change or add in the assets folder while the project is open. Off, the editor notices "
@@ -737,6 +737,12 @@ namespace conjure::editor::help {
         {"ui", "engine_font_fallback",
           "Characters that a text's own fonts lack are drawn with Inter, the engine's font, instead of as boxes. An "
           "export that contains another font then contains Inter too. Applies the next time you press Play."},
+        {"ui", "scale_policy",
+          "Fit the whole interface, match its height, or use the screen's scale. For sharp raster fonts, bake the "
+          "sizes you need at the new scale. Applies the next time you press Play."},
+        {"ui", "reference_size",
+          "The width and height at which one interface unit equals one pixel, ignored with Screen's Scale. Bake "
+          "raster fonts for the new sizes to keep them sharp. Applies the next time you press Play."},
         {"ui", "text",
           "Two limits for fonts that draw their letters while the game runs: the memory for drawn letters, and the "
           "new letters drawn in one frame. Applies when the project opens next."},

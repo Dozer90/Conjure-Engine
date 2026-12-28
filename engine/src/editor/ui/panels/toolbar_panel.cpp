@@ -251,7 +251,7 @@ namespace conjure::editor::ui {
             (void) kit::tooltip(
               editing  ? "Play the scene (F5)"
               : paused ? "Resume the game (F5)"
-                       : "Pause the game"
+                       : "Pause the game (F5)"
             );
         }
         {

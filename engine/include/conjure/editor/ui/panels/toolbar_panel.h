@@ -27,7 +27,7 @@
 //   and Scale show their gizmo. The space toggle is one icon, the globe in global space and the cube in local space,
 //   which switches between the world and the entity's axes. Snap is the magnet icon, lit while snapping is on, and the
 //   field joined to it edits the step of the gizmo's current tool (Select snaps with the translate step).
-// - Play/Pause is one toggle: Play in Edit mode starts the scene, as F5 does; while playing it shows Pause and pauses
+// - Play/Pause is one toggle, as F5 is: Play in Edit mode starts the scene; while playing it shows Pause and pauses
 //   the game; while paused it is lit and resumes it. Stop ends play. Step, enabled in Play mode, advances the game by
 //   one fixed update: a paused game at once, a running one after pausing it (play.pause, then play.step without a
 //   count; agents and tests still send play.step {fixedSteps} for more).

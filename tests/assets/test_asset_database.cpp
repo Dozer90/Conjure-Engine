@@ -3171,6 +3171,34 @@ TEST_SUITE("assets/asset_database") {
         CHECK_FALSE(fixture.database->find_by_path("assets://new.ta").has_value());
     }
 
+    TEST_CASE("asset_database - an import reads a side file of another mount and goes stale with it") {
+        pipeline_fixture fixture = {};
+        core::vfs::memory_file_system content = {};
+        CONJURE_REQUIRE_OK(content.write_file("fonts/shared.ta", bytes_of("shared")));
+        write_committed_meta(content, "fonts/shared.ta", 2);
+        static_cast<void>(fixture.write_source("own.ta", "side engine://fonts/shared.ta\nalpha"));
+        asset_database database(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        CONJURE_REQUIRE_OK(database.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(database.add_mount("engine", "", content, true));
+        CONJURE_REQUIRE_OK(database.open(".conjure/cache", "test"));
+        CONJURE_REQUIRE_OK(database.scan());
+        const core::result<import_report> imported = database.import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(imported);
+        CHECK(imported.value().failures.empty());
+        const std::optional<asset_id> own = database.find_by_path("assets://own.ta");
+        REQUIRE(own.has_value());
+        CHECK(database.owners_of_side_file("engine://fonts/shared.ta") == std::vector<asset_id>{*own});
+
+        core::result<scan_report> rescanned = database.scan();
+        CONJURE_REQUIRE_OK(rescanned);
+        CHECK(rescanned.value().stale.empty());
+        CONJURE_REQUIRE_OK(content.write_file("fonts/shared.ta", bytes_of("shared, changed")));
+        rescanned = database.scan();
+        CONJURE_REQUIRE_OK(rescanned);
+        const std::vector<asset_id> &stale = rescanned.value().stale;
+        CHECK(std::find(stale.begin(), stale.end(), *own) != stale.end());
+    }
+
     TEST_CASE("asset_database - a read-only mount on its own file system is read through it and never written") {
         pipeline_fixture fixture = {};
         core::vfs::memory_file_system content = {};

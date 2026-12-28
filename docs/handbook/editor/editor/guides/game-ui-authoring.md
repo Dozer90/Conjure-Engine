@@ -153,7 +153,23 @@ answered as `documentRevision`: the next `expectedRevision`. `contractChanged` i
 contract's hash: the C# is then stale until `ui.generate` runs, which `ui.edit` does not do. The undo label is
 `Edit UI document '<path>'`.
 
-### Generating the C#
+### Moving And Deleting UI Assets
+
+`asset_move_paths.cpp` visits each registry entry's `asset` and asks `document_asset_pointers` for the local
+sites in a document. A typed path can survive in a stored form that the importer cannot yet run. The move
+still follows it. A caption that happens to spell the same path stays text.
+
+The usage scan in `asset_usage.cpp` also receives inherited sites and required widget sites. Edit a path
+where the base widget stores it. `asset_resolution_edits.cpp` records the surviving derived widgets so
+`asset_resolution_files.cpp` invalidates their cooked copies, including on Undo. If the scan cannot find
+a writable source for an inherited use, it reports the dependency as uncertain.
+
+When resolving a deletion or a missing file, a required widget site refuses Clear. A compatible replacement
+can work there. The base named by `/extends` is a structural dependency. Keep it or move it with its users.
+Replacing its name alone cannot check the derived widget's contract. See
+[Stored Forms And Inheritance](../../../engine/ui/guides/documents-and-registries.md#stored-forms-and-inheritance).
+
+### Generating The C#
 
 `ui.generate` starts in `assets://scripts/Generated/UI`. To move the output, move the whole folder within the
 project's assets. The command looks up `ui.contracts.json` in the asset database and writes beside it. It refuses
@@ -173,13 +189,16 @@ falls back to the recorded folder if there is no manifest.
 
 ## The generator
 
-`game_ui_codegen.h` turns a `codegen_input {rootNamespace, documents, registry}` (each document a
-`ui_document_source {assetPath, id, text}`, the registry an optional `ui_registry_source {assetPath, text}`) into
-`generated_file {name, text}` values, in this order:
+`game_ui_codegen.h` takes a `codegen_input` with `rootNamespace`, `documents`, `bases`, and an optional
+`registry`. The reader in `bases` supplies widget sources outside the document set. Each document supplies
+`assetPath`, `id`, and `text`. The registry supplies `assetPath` and `text`. The editor passes
+`document_resolver` to both the edit check and `generate_game_ui` so missing paths can reach
+`details.diagnostics` before a write. When calling the generator directly, pass an asset resolver to
+get the same checks. The output is a sequence of `generated_file` values with a name and text.
 
 | File | Holds |
 |---|---|
-| `<Contract>.g.cs`, sorted by file name | the facade: a `readonly partial struct` implementing `global::Conjure.IUiContract<T>`, with `ContractHash`, `Instance`, `IsValid`, a property per exposed property (no setter for an `out` one), and a `UiEvent<TArgs>` per event with its `<Event>Args` struct nested |
+| `<Contract>.g.cs`, sorted by file name | the facade: a `readonly partial struct` implementing `global::Conjure.IUiContract<T>`, with `ContractHash`, `Instance`, `IsValid`, a property per exposed property (no setter for an `out` one), a Changed event per float, and a `UiEvent<TArgs>` per declared event with its `<Event>Args` struct nested |
 | `UiInstances.g.cs` (`INSTANCES_FILE_NAME`) | `GeneratedUiInstances`: one C# 14 extension property of `UiInstances` per registration, in registry order (`UI.Instances.Hud`); empty without a registry |
 | `GlobalUsings.g.cs` (`GLOBAL_USINGS_FILE_NAME`) | `global using <RootNamespace>;`, so a script in any namespace sees the generated types |
 | `ui.contracts.json` (`MANIFEST_FILE_NAME`) | the manifest: format `conjure.ui_contracts`, version 1, and per facade its asset id, contract name, hash and file |
@@ -213,10 +232,22 @@ change attempts to put earlier files back and reports a failed rollback. `genera
 `generated_states_from_json` carry these states in history. The reader accepts only plain output names
 (`.g.cs` or `ui.contracts.json`).
 
-> [!NOTE]
-> The facades of the test fixture's document, committed under `managed/Conjure.TestScripts/Generated/UI`, are pinned
-> by the test `game_ui_codegen - committed test facades match the generator`. A change to the generator's output
-> fails it until it is rerun with `--conjure-update-golden` and the new files are committed.
+### Regenerating The Test Facades
+
+`tests/editor/game_ui/test_game_ui_codegen.cpp` compares the generator output with two sets of C# files.
+The tests use the editor test program's `--conjure-update-golden` option to write the source fixtures.
+Select the relevant case, review the changed files, then run the same case without the option.
+
+- `game_ui_codegen - committed test facades match the generator` checks
+  `managed/Conjure.TestScripts/Generated/UI` for the original HUD.
+- `game_ui_codegen - the five menu facades and registry match the playable example` uses the namespace
+  `Game` and the documents `start`, `hud`, `pause`, `settings`, and `over` alongside the registry in
+  `tests/ui/data/menus`. It expects seven C# files in `managed/Conjure.TestScripts/Generated/Menus`,
+  including `GlobalUsings.g.cs` and `UiInstances.g.cs`.
+
+The test project lists the files explicitly. Build it with the matching facades before exercising
+`GameFlow.cs` through `tests/bindings/test_ui_menus.cpp`. The registry creates the instances before the
+script subscribes. Allow a publication and a dispatch when checking a property change.
 
 ## The engine's content is read-only
 
@@ -257,7 +288,7 @@ record is registered again without an import.
 | `void register_builtin_commands(command_registry &)` | adds the `ui.*` commands with every other built-in |
 | `optional<string> game_ui::reserved_contract_name_reason(string_view name)` | why a contract cannot take a name whatever the other documents, or nullopt |
 | `string game_ui::read_root_namespace(string_view projectFileText)` | a `Game.csproj`'s `RootNamespace`, `DEFAULT_ROOT_NAMESPACE` when it names none |
-| `result<vector<generated_file>> game_ui::generate_game_ui(const codegen_input &, vector<ui::ui_diagnostic> &)` | every file of the folder, or `DOCUMENT_INVALID` with every problem |
+| `result<vector<generated_file>> game_ui::generate_game_ui(const codegen_input &, vector<ui::ui_diagnostic> &, const assets::asset_path_resolver & = {})` | every file of the folder, or `DOCUMENT_INVALID` with every problem |
 | `result<codegen_input> game_ui::collect_project_sources(const asset_database &, const project_description &, const path &projectFolder, vector<ui::ui_diagnostic> &)` | the generation input of an open project |
 | `result<vector<generated_file_state>> game_ui::write_generated_files(const path &folder, span<const generated_file>)` | make the folder hold the files; the earlier states |
 | `result<vector<generated_file_state>> game_ui::apply_generated_files(const path &folder, span<const generated_file_state>)` | undo or redo a write |

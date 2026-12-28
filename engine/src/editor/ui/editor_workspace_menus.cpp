@@ -181,9 +181,9 @@ namespace conjure::editor::ui {
         };
 
         /// <summary>
-        /// What Play does in a play state, one rule for F5 and the Play menu's Play, which the toolbar's Play toggle
-        /// follows (it also pauses while playing; 04b 3.16.12): it starts the scene while editing and resumes a paused
-        /// game. nullptr while playing, and while editing without a scene or in Safe Mode, where the game can't play.
+        /// What Play does in a play state, one rule for the Play menu's Play and for F5 and the toolbar's Play toggle,
+        /// which also pause while playing (04b 3.16.12): it starts the scene while editing and resumes a paused game.
+        /// nullptr while playing, and while editing without a scene or in Safe Mode.
         /// </summary>
         [[nodiscard]] const menu_command *play_action(const editor_context &context) noexcept {
             const play_state state = context.play().state();
@@ -874,6 +874,11 @@ namespace conjure::editor::ui {
         const bool focusPressed = kit::shortcut(key::F, key_modifier_flags::NONE, GLOBAL);
         const bool playPressed = kit::shortcut(key::F5, key_modifier_flags::NONE, GLOBAL);
         const bool stopPressed = kit::shortcut(key::F5, key_modifier_flags::SHIFT, GLOBAL);
+        const bool releasePressed = kit::shortcut(key::F1, key_modifier_flags::SHIFT, GLOBAL);
+        // Before the dialogs below: a question that comes up over a game that holds the mouse needs a pointer.
+        if (releasePressed) {
+            support::release_game_cursor(context);
+        }
         auto *view = dynamic_cast<viewport_panel *>(find_panel("viewport"));
         if (view != nullptr && view->mNavigationKeys) {
             return;
@@ -902,8 +907,7 @@ namespace conjure::editor::ui {
         if (redoPressed && context.undo().can_redo_locally() && !undoFrozen) {
             fire_menu_item(context, REDO_ITEM);
         }
-        const auto *game = dynamic_cast<const game_panel *>(find_panel("game"));
-        const bool gameKeys = game != nullptr && game->is_open() && game->routes_keyboard_to_game();
+        const bool gameKeys = game_takes_keys();
         if (hasScene && !gameKeys && !kit::text_input_active()) {
             if (duplicatePressed && entity_menu::duplicate(context)) {
                 reveal_created(context);
@@ -924,8 +928,11 @@ namespace conjure::editor::ui {
         if (savePressed && hasScene) {
             request_save_scene(context);
         }
-        const menu_command *play = play_action(context);
-        if (playPressed && play != nullptr) {
+        // A script can release the pointer during Update in response to this very press.
+        const bool gameHasF5 = mGameOwnsF5;
+        const menu_command *play =
+          state == play_state::PLAYING && !gameHasF5 ? &PAUSE_ITEM : play_action(context);
+        if (playPressed && play != nullptr && !kit::any_modal_open()) {
             fire_menu_item(context, *play);
         }
         if (stopPressed && state != play_state::EDITING) {
@@ -1257,7 +1264,7 @@ namespace conjure::editor::ui {
         if (item("Play", "F5", play != nullptr) && play != nullptr) {
             fire_menu_item(context, *play);
         }
-        if (item("Pause", {}, playing)) {
+        if (item("Pause", "F5", playing)) {
             fire_menu_item(context, PAUSE_ITEM);
         }
         if (item("Resume", {}, paused)) {
@@ -1270,6 +1277,10 @@ namespace conjure::editor::ui {
         }
         if (item("Stop", "Shift+F5", stoppable)) {
             fire_menu_item(context, STOP_ITEM);
+        }
+        kit::menu_separator();
+        if (item("Release Mouse", "Shift+F1", support::game_holds_cursor(context))) {
+            support::release_game_cursor(context);
         }
     }
 

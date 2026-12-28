@@ -79,7 +79,7 @@ namespace conjure::editor::resolving {
         for (const auto &path : parked) {
             total += path.name.capacity();
         }
-        for (const auto *paths : {&names, &absent}) {
+        for (const auto *paths : {&names, &absent, &inherited}) {
             for (const auto &path : *paths) {
                 total += sizeof(std::string) + 4 * sizeof(void *) + path.capacity();
             }

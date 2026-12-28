@@ -27,11 +27,11 @@ namespace {
 
     /// <summary>
     /// What a text node is called in an export's messages: "node 'Score' of 'assets://ui/hud.ui.json'", or its id
-    /// when it has no name.
+    /// when it has no name. A caret steps up one level in the widget chain.
     /// </summary>
     [[nodiscard]] std::string export_node_text(const ui::text_node &node, std::string_view documentPath) {
         if (node.name.empty()) {
-            return std::format("node {} of '{}'", node.nodeId, documentPath);
+            return std::format("node {}{} of '{}'", std::string(node.levelsUp, '^'), node.nodeId, documentPath);
         }
         return std::format("node '{}' of '{}'", node.name, documentPath);
     }
@@ -93,11 +93,14 @@ core::result<std::vector<assets::asset_id>> engine::detail::export_font_use::ext
         }
         bool usesDefault = false;
         for (const ui::text_node &node : nodes.value()) {
-            if (node.source != ui::text_family_source::NONE) {
+            if (node.source == ui::text_family_source::LITERAL) {
                 mNodes.try_emplace(node.family, export_node_text(node, path));
                 continue;
             }
             if (mSettings.defaultFont.is_null()) {
+                if (node.source == ui::text_family_source::BOUND) {
+                    continue;       // The binding can supply a font at draw time.
+                }
                 noFont += std::format("{}{}", noFont.empty() ? "" : ", ", export_node_text(node, path));
                 continue;
             }

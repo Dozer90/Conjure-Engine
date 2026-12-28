@@ -13,7 +13,8 @@
 // signature uses, and a row of slots arranged along one axis with no ImGui, so rows, strips and table columns are
 // measured and placed the same way in tests and in the editor. A slot is FIXED (its size), FILL (a share of what
 // the fixed slots and gaps leave, by weight) or FIT (its measured content, which a FILL never takes from). Gaps go
-// between slots, padding before the first and after the last.
+// between slots, padding before the first and after the last. ui::arrange_axis (conjure/ui/layout_axis.h) places the
+// slots, as it places the rows of a game's UI.
 //
 //   row_layout row(6.0f, 10.0f, 10.0f);     // gap 6, padding 10 at both ends
 //   row.fixed(6.0f);                        // a fixed slot

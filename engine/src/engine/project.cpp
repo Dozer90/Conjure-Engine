@@ -736,9 +736,8 @@ namespace {
     }
 
     /// <summary>
-    /// Reads "ui" (docs/design/19_ui_system.md 6.2, 12.1.7, 12.1.8, 12.8): the registry, the default font, the
-    /// engine font's setting and the "text" budgets. An unknown member of "ui" or "ui.text" parses with no WARN and is
-    /// dropped by to_json, as in every other section.
+    /// Reads the UI registry, default and fallback fonts, scale, and text budgets (19 6.2, 11.3, 12.1.7, 12.1.8,
+    /// and 12.8). As elsewhere, unknown members of "ui" or "ui.text" parse without warnings and to_json drops them.
     /// </summary>
     [[nodiscard]] core::result<void> read_ui(const value &root, ui_project_settings &settings) {
         CONJURE_TRY_ASSIGN(const value section, read_object(root, "ui"));
@@ -755,6 +754,29 @@ namespace {
         CONJURE_TRY(
           read_bool(section, "engine_font_fallback", settings.engineFontFallback, "ui/engine_font_fallback")
         );
+        if (const value policy = section["scale_policy"]; policy.is_valid()) {
+            if (!policy.is_string()) {
+                return invalid("ui/scale_policy", "expected a string");
+            }
+            const core::result<ui::scale_policy> parsed = parse_scale_policy(policy.as_string());
+            if (!parsed.has_value()) {
+                return invalid("ui/scale_policy", parsed.get_error().message());
+            }
+            settings.scalePolicy = parsed.value();
+        }
+        if (const value reference = section["reference_size"]; reference.is_valid()) {
+            const auto side_valid = [](const value &side) {
+                return side.is_number() && side.as_f64() >= 1.0 && side.as_f64() <= MAX_OFFSCREEN_EXTENT;
+            };
+            if (!reference.is_array() || reference.size() != 2 || !side_valid(reference[0]) ||
+                !side_valid(reference[1])) {
+                return invalid(
+                  "ui/reference_size",
+                  std::format("expected a width and a height, each from 1 to {}", MAX_OFFSCREEN_EXTENT)
+                );
+            }
+            settings.referenceSize = {reference[0].as_f32(), reference[1].as_f32()};
+        }
         const value textSection = section["text"];
         if (!textSection.is_valid()) {
             return core::result<void>::success();
@@ -789,6 +811,31 @@ namespace {
 /*===========================================================================*/
 /*===========================================================================*/
 // Free functions
+
+std::string_view conjure::engine::to_string(ui::scale_policy value) noexcept {
+    switch (value) {
+        case ui::scale_policy::MATCH_MIN:
+            return "match_min";
+        case ui::scale_policy::MATCH_HEIGHT:
+            return "match_height";
+        case ui::scale_policy::PHYSICAL:
+            return "physical";
+    }
+    return "match_min";
+}
+
+core::result<ui::scale_policy> conjure::engine::parse_scale_policy(std::string_view text) {
+    for (const ui::scale_policy policy :
+         {ui::scale_policy::MATCH_MIN, ui::scale_policy::MATCH_HEIGHT, ui::scale_policy::PHYSICAL}) {
+        if (core::str::iequals(text, to_string(policy))) {
+            return policy;
+        }
+    }
+    return core::make_error(
+      engine_error::BAD_ARGUMENTS,
+      std::format("unknown scale policy '{}' (expected match_min, match_height, or physical)", text)
+    );
+}
 
 std::string conjure::engine::detail::generic_path_text(const std::filesystem::path &path) {
     std::optional<std::string> qualified = scheme_qualified_text(path);
@@ -1319,6 +1366,8 @@ core::json::document project::to_json() const {
     ui.set("registry", desc.ui.registry);
     ui.set("default_font", desc.ui.defaultFont);
     ui.set("engine_font_fallback", desc.ui.engineFontFallback);
+    ui.set("scale_policy", to_string(desc.ui.scalePolicy));
+    ui.set("reference_size", core::json::array({number(desc.ui.referenceSize.x), number(desc.ui.referenceSize.y)}));
     core::json::document uiText = core::json::document::object();
     for (const ui_text_field &field : ui_text_fields()) {
         uiText.set(field.key, desc.ui.text.*field.member);

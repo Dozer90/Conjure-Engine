@@ -1,0 +1,83 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 20,
+  "nextMemberId": 20,
+  "contract": {
+    "name": "Stored",
+    "properties": [
+      {
+        "id": 1,
+        "name": "Count",
+        "kind": "INT",
+        "default": 0
+      },
+      {
+        "id": 3,
+        "name": "Shown",
+        "kind": "BOOL",
+        "default": true
+      }
+    ],
+    "events": [
+      {
+        "id": 2,
+        "name": "Pressed"
+      }
+    ]
+  },
+  "spawns": [
+    "assets://ui/toast.ui.json"
+  ],
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "children": [
+      {
+        "id": 2,
+        "type": "button",
+        "name": "Go"
+      }
+    ]
+  },
+  "bindings": [],
+  "routes": [
+    {
+      "node": 2,
+      "on": "clicked",
+      "do": [
+        {
+          "do": "spawn",
+          "use": "assets://ui/toast.ui.json",
+          "into": 1,
+          "name": "Toast",
+          "placement": {
+            "position": [
+              0,
+              8
+            ]
+          },
+          "set": {
+            "Duration": 2
+          }
+        },
+        {
+          "do": "spawn",
+          "kind": "label",
+          "into": 1
+        },
+        {
+          "do": "remove",
+          "into": 1,
+          "which": "OLDEST",
+          "keep": 4
+        },
+        {
+          "do": "remove",
+          "target": "SELF"
+        }
+      ]
+    }
+  ]
+}

@@ -18,9 +18,10 @@
 #include <vector>
 
 // A UI context (docs/design/19_ui_system.md 6.5): a surface, the instances shown on it and the names they are
-// registered under. The runtime holds one GAME context; previews and in-world panels are later kinds. A context is
-// owned by the thread that created it (the main thread): a value write or read from any other thread fails with
-// WRONG_THREAD (4.3), so nothing is ever applied inline from a worker.
+// registered under. The runtime holds the game's own context and those a split screen or a preview adds
+// (ui_runtime::create_context); in-world panels are a later kind. A context is owned by the thread that created it (the
+// main thread): a value write or read from any other thread fails with WRONG_THREAD (4.3), so nothing is ever applied
+// inline from a worker.
 //
 //   ui::ui_context &game = runtime.game_context();
 //   CONJURE_TRY_ASSIGN(const ui::instance_handle hud, game.create_instance(desc));
@@ -45,13 +46,17 @@ namespace conjure::ui {
     inline constexpr u8 PLAYER_ANY = 0xFF;
 
     /// <summary>
-    /// How reference units become surface pixels (19 11.3). This build lays out MATCH_MIN only: the runtime refuses
-    /// a context of another policy with NOT_YET_SUPPORTED, and ui_context::scale() reads MATCH_MIN whatever it holds.
+    /// The players a context can belong to: 0 to 3.
+    /// </summary>
+    inline constexpr u8 MAX_PLAYERS = 4;
+
+    /// <summary>
+    /// How reference units become surface pixels (19 11.3).
     /// </summary>
     enum class scale_policy : u8 {
         MATCH_MIN,      // the smaller of the two axis ratios, so a HUD fits at any aspect
-        MATCH_HEIGHT,   // the vertical ratio
-        PHYSICAL        // the operating system's content scale
+        MATCH_HEIGHT,   // the vertical ratio: from 16:9 to 32:9 everything keeps its height, and the width grows
+        PHYSICAL        // the operating system's scale (contentScale): a unit has one size on any window
     };
 
     /// <summary>
@@ -77,6 +82,7 @@ namespace conjure::ui {
         context_kind kind = context_kind::GAME;
         scale_policy scalePolicy = scale_policy::MATCH_MIN;
         u8 owningPlayer = PLAYER_ANY;                           // 0-3, or PLAYER_ANY
+        f32 contentScale = 1.0f;                                // the window's OS scale (DPI / 96), for PHYSICAL
     };
 
     /// <summary>
@@ -115,6 +121,12 @@ namespace conjure::ui {
 
         public:
             /// <summary>
+            /// Starts over as a new context of the same id: every instance and registration is destroyed and no surface
+            /// is known but the one 'desc' names. A handle from before stays dead. Owner thread only, outside publish.
+            /// </summary>
+            void reset(const context_desc &desc);
+
+            /// <summary>
             /// The context's id.
             /// </summary>
             [[nodiscard]] context_id id() const noexcept {
@@ -122,7 +134,8 @@ namespace conjure::ui {
             }
 
             /// <summary>
-            /// The settings the context was created with; the surface is the one last set.
+            /// The settings the context was created with; the surface, the safe area and the content scale are the
+            /// ones last set.
             /// </summary>
             [[nodiscard]] const context_desc &desc() const noexcept {
                 return mDesc;
@@ -263,9 +276,36 @@ namespace conjure::ui {
             }
 
             /// <summary>
-            /// Surface pixels per reference unit under the context's policy (19 11.3, MATCH_MIN): the smaller of the
-            /// layout surface's two axis ratios to the reference size; 0 before the first non-empty surface.
+            /// Sets what a safe_area container keeps clear at each edge of the surface, in surface pixels (19 11.3): a
+            /// television's overscan, or a preview of it. A negative or unordered inset counts as 0.
+            /// </summary>
+            void set_safe_area(const insets &safeArea) noexcept;
+
+            /// <summary>
+            /// Sets how a unit's size follows from the surface (19 11.3). A reference size with a side that is not a
+            /// finite number above 0 changes nothing.
+            /// </summary>
+            void set_scaling(scale_policy policy, math::vec2 referenceSize) noexcept;
+
+            /// <summary>
+            /// Sets the OS scale of the window the context shows in, which PHYSICAL multiplies by. One that is not a
+            /// finite number above 0 changes nothing.
+            /// </summary>
+            void set_content_scale(f32 contentScale) noexcept;
+
+            /// <summary>
+            /// Surface pixels per reference unit under the context's policy (19 11.3) on the layout surface; 0 before
+            /// the first non-empty surface.
             /// </summary>
             [[nodiscard]] f32 scale() const noexcept;
+
+            /// <summary>
+            /// scale() for a document that is laid out in 'frame', a part of the layout surface (its root's aspect
+            /// frame, 19 11.3): MATCH_MIN and MATCH_HEIGHT measure the frame instead of the surface.
+            /// </summary>
+            [[nodiscard]] f32 scale_in(const math::rect &frame) const noexcept;
+
+        private:
+            void apply_desc(const context_desc &desc) noexcept;
     };
 }

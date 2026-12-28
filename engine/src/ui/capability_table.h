@@ -40,12 +40,20 @@ namespace conjure::ui::detail {
     /// The table. Services: "document_assets" is the image and font assets the document itself names (their sizes
     /// and families); "glyph_lookup" is measuring and drawing text through the glyph pool.
     /// </summary>
-    inline constexpr std::array<capability, 7> CAPABILITY_TABLE = {{
+    inline constexpr std::array<capability, 15> CAPABILITY_TABLE = {{
       {capability_kind::ACTION, "emit"},
+      {capability_kind::ACTION, "show"},
+      {capability_kind::ACTION, "push"},
+      {capability_kind::ACTION, "hide"},
+      {capability_kind::ACTION, "pop"},
+      {capability_kind::ACTION, "back"},
+      {capability_kind::ACTION, "set_state"},
       {capability_kind::CONVERTER, "fmt"},
       {capability_kind::CONVERTER, "ratio"},
       {capability_kind::CONVERTER, "select"},
       {capability_kind::ELEMENT_EVENT, "clicked"},
+      {capability_kind::ELEMENT_EVENT, "value_changed"},
+      {capability_kind::ELEMENT_EVENT, "user_value_edited"},
       {capability_kind::SERVICE, "document_assets"},
       {capability_kind::SERVICE, "glyph_lookup"},
     }};

@@ -340,12 +340,20 @@ only while it is still the installed one.
 - A pointer move is mapped into surface pixels before the runtime sees it: through the surface's transform for a
   `PICTURE` surface, or scaled by the picture's size over the window's for a `WINDOW` surface (they differ when a
   windowed runtime's framebuffer is not the window's size).
-- What the runtime consumes is the runtime's choice within the pump's rule: it takes a press only over an
-  interactive element (C++ guide: [Running game UI](../../ui/guides/running-game-ui.md)).
-- While the surface is empty, only focus and cursor enter and leave events reach the runtime, so it drops a hover
-  or an armed press, and nothing is consumed.
-- `settle_capture_flags()` answers `POINTER` while the pointer is over an interactive element of the game's UI and
-  the surface is not empty, and `NONE` otherwise.
+- The runtime uses the last published stack and hit list. The top navigation owner can take keys and pad
+  buttons. A blocking layer can take a press over empty space. A drag can keep the pointer beyond a control.
+  See [Who Receives Input](../../ui/guides/running-game-ui.md#who-receives-input).
+- `refresh_surface()` reports the window's actual cursor mode. A disabled cursor provides no physical
+  position for a hit. On unlocking, the UI waits for fresh pointer information. A blocking layer can
+  still consume a press while the position is unknown.
+- With an empty surface the subsystem retains the last missed pointer move until a leave or a new move.
+  When the surface returns it can replay that position before another event or during settlement. Focus,
+  cursor entry or exit, pad connection and axis events, and keyboard and pad releases still reach the runtime.
+  Capture flags are clear.
+- With a surface, `settle_capture_flags()` sets `POINTER` for pointer capture and sets `KEYBOARD` and
+  `GAMEPAD` together for navigation capture. With navigation captured, the subsystem calls `route_tick`
+  using unscaled elapsed time when available. Editor Pause skips the tick. The flags apply to the
+  whole game, even when just one player owns a menu.
 
 ## The game UI each frame
 

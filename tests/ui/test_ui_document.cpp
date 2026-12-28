@@ -106,7 +106,7 @@ TEST_CASE("ui_document - a payload that is not a cooked document fails to load")
 
     std::vector<std::byte> newer = cooked.payload;
     REQUIRE(newer.size() > 4);
-    (&CONJURE_REQUIRE_NOT_NULL(newer.data()))[4] = std::byte{2};
+    (&CONJURE_REQUIRE_NOT_NULL(newer.data()))[4] = std::byte{0xFF};
     CONJURE_CHECK_ERROR(ui_document::from_payload({}, newer), ui_error::DOCUMENT_INVALID);
 
     // The loader has no fallback: a failed document creates no instance.
@@ -131,7 +131,7 @@ TEST_CASE("ui_document - parse_ui_contract reports every problem of the document
     std::vector<ui_diagnostic> diagnostics = {};
     const std::string text = R"({"format": "conjure.ui", "version": 1, "kind": "SCREEN", "nextNodeId": 2,
 "nextMemberId": 2, "contract": {"name": "Broken", "properties": [{"id": 1, "name": "class", "kind": "INT",
-"default": 0}]}, "root": {"id": 1, "type": "panel", "clip": true}})";
+"default": 0}]}, "root": {"id": 1, "type": "panel", "style": {}}})";
     const core::result<contract> parsed = parse_ui_contract(text, "assets://ui/broken.ui.json", diagnostics);
     CONJURE_CHECK_ERROR(parsed, ui_error::DOCUMENT_INVALID);
     REQUIRE(diagnostics.size() == 2);
@@ -140,7 +140,7 @@ TEST_CASE("ui_document - parse_ui_contract reports every problem of the document
     CHECK(diagnostics[0].pointer == "/contract/properties/0/name");
     CHECK(diagnostics[0].line == 2);
     CHECK(diagnostics[1].code == "UI_NOT_YET_SUPPORTED");
-    CHECK(diagnostics[1].pointer == "/root/clip");
+    CHECK(diagnostics[1].pointer == "/root/style");
     CHECK(diagnostics[1].line == 3);
     CHECK(parsed.get_error().message().find("assets://ui/broken.ui.json:3: UI_NOT_YET_SUPPORTED") != std::string::npos);
 }

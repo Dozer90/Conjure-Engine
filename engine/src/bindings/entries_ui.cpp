@@ -384,6 +384,7 @@ int32_t conjure::bindings::entries::ui_subscribe(
     ui::subscription_desc desc = {};
     desc.instance = handle;
     desc.event = index;
+    desc.contractHash = contractHash;
     desc.managedSlot = managedSlot;
     desc.managedGeneration = managedGeneration;
     const core::result<ui::subscription_handle> subscribed = runtime->subscribe(desc);
@@ -422,4 +423,30 @@ int32_t conjure::bindings::entries::ui_show_screen(uint64_t instance) {
         return fail_entry(ID, queued.get_error());
     }
     return 0;
+}
+
+int32_t conjure::bindings::entries::ui_present(uint64_t instance, int32_t operation) {
+    constexpr native_function_id ID = native_function_id::ui_present;
+    CONJURE_BINDINGS_GUARD_STATUS(ID);
+    int32_t status = 0;
+    ui::ui_runtime *runtime = ui_runtime_of(ID, status);
+    if (runtime == nullptr) {
+        return status;
+    }
+    const auto handle = ui::instance_handle::from_u64(instance);
+    if (operation == 1 || operation == 2) {
+        if (operation == 2 && !handle.is_valid()) {
+            return 0;       // an invalid expected handle is never an unconditional pop
+        }
+        const auto popped = runtime->pop_modal(operation == 1 ? ui::instance_handle{} : handle);
+        if (!popped.has_value()) {
+            return fail_entry(ID, popped.get_error());
+        }
+        return popped.value() ? 1 : 0;
+    }
+    if (operation != 0 && operation != 3) {
+        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "unknown menu operation");
+    }
+    const auto queued = operation == 0 ? runtime->push_modal(handle) : runtime->hide(handle);
+    return queued.has_value() ? 1 : fail_entry(ID, queued.get_error());
 }

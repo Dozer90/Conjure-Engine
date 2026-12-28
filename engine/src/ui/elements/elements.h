@@ -1,6 +1,8 @@
 #pragma once
 
+#include "conjure/ui/context.h"
 #include "conjure/ui/handles.h"
+#include "conjure/ui/layout_axis.h"
 #include "conjure/ui/providers.h"
 #include "conjure/ui/value.h"
 #include "ui/model/program.h"
@@ -10,6 +12,7 @@
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <span>
@@ -53,18 +56,44 @@ namespace conjure::ui::detail {
     /// </summary>
     struct element {
         std::string text = {};                              // label
-        math::rect rect = {};                               // the last layout, surface pixels, unsnapped
+        math::rect rect = {};                               // the last layout, surface pixels, unsnapped, before any
+                                                            // render transform
+        math::rect inner = {};                              // rect less the padding: where children anchor, and what a
+                                                            // label's text and an image fill
         math::vec4 colour = math::vec4(0.0f);               // linear RGBA: box fill, image tint, label text
-        math::vec2 content = math::vec2(0.0f);              // the measured content in pixels, while contentValid
+        math::vec2 content = math::vec2(0.0f);              // the text's or the image's pixels, while contentValid
+        math::vec2 measure = math::vec2(0.0f);              // the size the element asks for where 'measured'
         assets::asset_id image = {};                        // image
         assets::asset_id font = {};                         // label; null for the default family
         u64 measuredFamily = 0;                             // label: the identity of the family content is measured in
+        f32 anchorX = 0.0f;                                 // a POINT axis's anchor or a STRETCH axis's start, as bound
+        f32 anchorY = 0.0f;
         f32 anchorEndX = 1.0f;                              // a STRETCH axis's end, as bound
         f32 anchorEndY = 1.0f;
+        f32 opacity = 1.0f;                                 // 0 to 1
+        f32 splitRatio = 0.5f;                              // split: the first pane's share, 0 to 1
         node_type type = node_type::PANEL;
         bool visible = true;
         bool enabled = true;
+        f32 sliderValue = 0.0f;
+        u16 sliderSource = PROGRAM_NONE;
+        u8 editedBy = PLAYER_ANY;
+        bool readOnly = false;
+        bool selected = false;
+        bool boundOpacity = false;
+        bool boundFill = false;
         bool contentValid = false;
+        std::array<bool, 2> measured = {};                  // on x and y: its size, or an ancestor's, is its content's
+    };
+
+    /// <summary>
+    /// What layout works in while it places one container's children. Its room is taken once, for the container with
+    /// the most children, so a layout allocates nothing.
+    /// </summary>
+    struct layout_scratch {
+        std::vector<u16> children = {};
+        std::vector<axis_item> items = {};
+        std::vector<axis_span> spans = {};
     };
 
     /// <summary>
@@ -75,12 +104,15 @@ namespace conjure::ui::detail {
         private:
             std::shared_ptr<const ui_program> mProgram = nullptr;
             std::vector<element> mElements = {};
+            layout_scratch mScratch = {};
             math::rect mLaidOutSurface = {};
+            math::rect mLaidOutRoot = {};                   // the part of it the root stands in
+            insets mLaidOutSafeArea = {};
             instance_handle mInstance = {};
             f32 mLaidOutScale = 0.0f;
             bool mLayoutDirty = true;
             bool mPaintDirty = true;
-            bool mAwaitingImages = false;                   // a FIT image had no metrics at the last layout
+            bool mAwaitingImages = false;                   // an image had no metrics at the last layout
 
         public:
             /// <summary>
@@ -112,11 +144,17 @@ namespace conjure::ui::detail {
                 return mElements;
             }
 
+            [[nodiscard]] layout_scratch &scratch() noexcept {
+                return mScratch;
+            }
+
             /// <summary>
             /// Sets a node property (4.2) from a value of its kind; an equal value changes nothing. A text, image or
-            /// placement change marks layout, any change marks paint. A node outside the tree, a property the node's
-            /// type lacks, an anchor end of an axis that does not stretch or a value of another kind asserts (a
-            /// decoded program's bindings never write one) and returns INVALID_ARGUMENT.
+            /// placement change marks layout, and so does showing or hiding an element whose parent's size or places
+            /// follow it (a hidden one takes no space, 11.5); any change marks paint. A node outside the tree, a
+            /// property the node's type lacks, an anchor of an axis placed the other way or a value of another kind
+            /// asserts (a decoded program's bindings never write one) and returns INVALID_ARGUMENT. An opacity and a
+            /// split's ratio are clamped to 0 and 1, a NaN to 0.
             /// </summary>
             [[nodiscard]] core::result<void> apply(u16 node, node_property property, const value_view &value);
 
@@ -138,10 +176,14 @@ namespace conjure::ui::detail {
             void invalidate_content() noexcept;
 
             /// <summary>
-            /// True when layout must run: a change marked it, the surface or scale moved since the last layout, or
-            /// a FIT image is waiting for its metrics.
+            /// True when layout must run: a change marked it, the surface, its safe area or the scale moved since the
+            /// last layout, or an image is waiting for its metrics.
             /// </summary>
-            [[nodiscard]] bool needs_layout(const math::rect &surface, f32 scale) const noexcept;
+            [[nodiscard]] bool needs_layout(
+              const math::rect &surface,
+              f32 scale,
+              const insets &safeArea = {}
+            ) const noexcept;
 
             /// <summary>
             /// True when something changed since the last paint.
@@ -158,9 +200,24 @@ namespace conjure::ui::detail {
             }
 
             /// <summary>
-            /// Layout records the surface and scale it ran at, and whether a FIT image waits; it marks paint.
+            /// Where the root stood at the last layout: the surface, or the document's aspect frame in it (11.3), past
+            /// which only full-bleed elements are drawn.
             /// </summary>
-            void finish_layout(const math::rect &surface, f32 scale, bool awaitingImages) noexcept;
+            [[nodiscard]] const math::rect &laid_out_root() const noexcept {
+                return mLaidOutRoot;
+            }
+
+            /// <summary>
+            /// Layout records the surface, the root's part of it, the scale and the safe area it ran at, and whether an
+            /// image waits; it marks paint.
+            /// </summary>
+            void finish_layout(
+              const math::rect &surface,
+              const math::rect &root,
+              f32 scale,
+              const insets &safeArea,
+              bool awaitingImages
+            ) noexcept;
 
             /// <summary>
             /// Paint clears the paint mark.
@@ -168,6 +225,10 @@ namespace conjure::ui::detail {
             void finish_paint() noexcept {
                 mPaintDirty = false;
             }
+
+        private:
+            // Whether the node's parent has a size or places its children by what they take.
+            [[nodiscard]] bool parent_follows(u16 node) const noexcept;
     };
 
     /// <summary>

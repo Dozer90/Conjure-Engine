@@ -41,6 +41,14 @@
     <Compile Include="UiAssemblyProbes.cs" />
     <Compile Include="UiProbes.cs" />
     <Compile Include="UiPropertySetProbe.cs" />
+    <Compile Include="GameFlow.cs" />
+    <Compile Include="Generated/Menus/GameOverMenu.g.cs" />
+    <Compile Include="Generated/Menus/GlobalUsings.g.cs" />
+    <Compile Include="Generated/Menus/PauseMenu.g.cs" />
+    <Compile Include="Generated/Menus/RoundHud.g.cs" />
+    <Compile Include="Generated/Menus/SettingsMenu.g.cs" />
+    <Compile Include="Generated/Menus/StartMenu.g.cs" />
+    <Compile Include="Generated/Menus/UiInstances.g.cs" />
     <Compile Include="Generated/UI/GameplayHud.g.cs" />
     <Compile Include="Generated/UI/GlobalUsings.g.cs" />
     <Compile Include="Generated/UI/UiInstances.g.cs" />

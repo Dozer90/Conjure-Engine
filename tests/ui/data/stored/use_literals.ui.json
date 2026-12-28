@@ -1,0 +1,65 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 20,
+  "nextMemberId": 20,
+  "contract": {
+    "name": "Stored",
+    "properties": [
+      {
+        "id": 1,
+        "name": "Count",
+        "kind": "INT",
+        "default": 0
+      },
+      {
+        "id": 3,
+        "name": "Shown",
+        "kind": "BOOL",
+        "default": true
+      }
+    ],
+    "events": [
+      {
+        "id": 2,
+        "name": "Pressed"
+      }
+    ]
+  },
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "children": [
+      {
+        "id": 2,
+        "use": "assets://ui/option_row.ui.json",
+        "set": {
+          "Description": {
+            "key": "options.fov.hint",
+            "args": {
+              "Degrees": 90
+            }
+          },
+          "Tint": [
+            1,
+            0,
+            0,
+            1
+          ],
+          "Rows": [
+            {
+              "Key": 1
+            }
+          ],
+          "Range": {
+            "Low": 60,
+            "High": 120
+          }
+        }
+      }
+    ]
+  },
+  "bindings": [],
+  "routes": []
+}

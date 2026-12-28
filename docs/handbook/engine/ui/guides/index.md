@@ -11,10 +11,10 @@ too, for tests, tools and the runtime itself. Start with [Running the game UI](r
 
 | Page | Covers | Headers |
 |---|---|---|
-| [Running the game UI](running-game-ui.md) | `ui_runtime`, the frame steps, the push rule, subscriptions and events, the empty surface, the image and font providers, the capability table | `conjure/ui/ui_runtime.h`, `conjure/ui/providers.h` |
-| [Store and values](store-and-values.md) | values and change origins, the presentation store, staging with read-your-writes, writers and conflicts, publication, handles and error codes, instances, contexts and the empty surface, the registry document and its codes, draw data | `conjure/ui/value.h`, `conjure/ui/store.h`, `conjure/ui/handles.h`, `conjure/ui/instance.h`, `conjure/ui/context.h`, `conjure/ui/ui_registry.h`, `conjure/ui/draw_data.h` |
+| [Running the game UI](running-game-ui.md) | `ui_runtime`, the frame steps, modal requests, navigation, capture, subscriptions, and events, the empty surface, the image and font providers, the capability table | `conjure/ui/ui_runtime.h`, `conjure/ui/providers.h` |
+| [Store and values](store-and-values.md) | values and change origins, the presentation store, staging with read-your-writes, writers, conflicts, slider edits, and conversions, publication, handles and error codes, instances, contexts and the empty surface, the registry document and its codes, draw data | `conjure/ui/value.h`, `conjure/ui/store.h`, `conjure/ui/handles.h`, `conjure/ui/instance.h`, `conjure/ui/context.h`, `conjure/ui/ui_registry.h`, `conjure/ui/draw_data.h` |
 | [Documents and registries](documents-and-registries.md) | the document schema, the asset types and importers, `ui_document` and its contract, the model folder and its include rule, the program layout and its cooked bytes, member indices, the hash encoding | `conjure/ui/ui_document.h`, `conjure/ui/contract.h`, `conjure/ui/register.h` |
-| [Layout and paint](layout-and-paint.md) | the axis arithmetic, the element tree, layout and measuring, the three paint phases, the hit list and pointer routing | `conjure/ui/layout_axis.h` |
+| [Layout and paint](layout-and-paint.md) | the axis arithmetic, the element tree, layout and measuring, state precedence, paint, hit testing, and drag cancellation | `conjure/ui/layout_axis.h` |
 | this page | the module's log category | `conjure/ui/log_category.h` |
 <!-- doc-content:purpose:end -->
 
@@ -41,8 +41,9 @@ too, for tests, tools and the runtime itself. Start with [Running the game UI](r
 | Contract | the members Game code reads and writes, by member index, and the hash the generated C# checks | [Documents and registries](documents-and-registries.md#member-indices) |
 | Registry | the project's `.uiregistry.json`: the named instances created at start-up | [Store and values](store-and-values.md#the-registry-document) |
 | Instance | one live copy of a document, named by an `instance_handle`, with its presentation store | [Store and values](store-and-values.md#the-presentation-store) |
-| Context | a surface and the instances on it; the runtime has one GAME context | [Store and values](store-and-values.md#contexts-and-the-empty-surface) |
-| Runtime | `ui_runtime`, which drives the GAME context through the frame steps | [Running the game UI](running-game-ui.md) |
+| Context | A surface and its instances, shared by players, assigned to one player, or used for preview | [Contexts and the empty surface](store-and-values.md#contexts-and-the-empty-surface) |
+| Runtime | `ui_runtime`, including the stack, input, and per-player navigation | [Running the game UI](running-game-ui.md#presenting-menus) |
+| Controls | A button press, slider drag, or script change through to publication and paint | [Slider Writes](store-and-values.md#slider-writes) and [State Order](layout-and-paint.md#state-order) |
 | Draw data | what a context paints in a frame, copied into the renderer's UI draw lists | [Store and values](store-and-values.md#draw-data) |
 
 `LOG_UI` (`conjure/ui/log_category.h`) is the module's log category, named `"ui"`; it may be logged under from any

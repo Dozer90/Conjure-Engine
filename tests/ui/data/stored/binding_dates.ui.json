@@ -1,0 +1,67 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 20,
+  "nextMemberId": 10,
+  "contract": {
+    "name": "Stored",
+    "properties": [
+      {
+        "id": 1,
+        "name": "Count",
+        "kind": "INT",
+        "default": 0
+      },
+      {
+        "id": 3,
+        "name": "Saved",
+        "kind": "DATETIME",
+        "default": "2026-12-08T20:30:00Z"
+      }
+    ],
+    "events": [
+      {
+        "id": 2,
+        "name": "Pressed"
+      }
+    ]
+  },
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "children": [
+      {
+        "id": 2,
+        "type": "label"
+      },
+      {
+        "id": 3,
+        "type": "label"
+      }
+    ]
+  },
+  "bindings": [
+    {
+      "node": 2,
+      "prop": "text",
+      "source": "Saved",
+      "convert": [
+        {
+          "fmt": "Saved {0, date, d MMM yyyy, HH:mm}"
+        }
+      ]
+    },
+    {
+      "node": 3,
+      "prop": "text",
+      "source": "Count",
+      "convert": [
+        {
+          "fmt": "{0, timespan, [H:]mm:ss}"
+        }
+      ]
+    }
+  ],
+  "routes": []
+}

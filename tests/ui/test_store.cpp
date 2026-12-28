@@ -7,7 +7,10 @@
 
 #include <array>
 #include <limits>
+#include <memory>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace conjure;
@@ -450,6 +453,128 @@ TEST_SUITE("ui/store") {
         CHECK(fixture.store.read_published(STORE_TEST_TINT).as_colour() == math::vec4(0.5f));
     }
 
+    TEST_CASE("presentation_store - every kind is staged, published and notified once") {
+        const auto record = std::make_shared<const record_type>(record_type{
+          .fields = {{.kind = value_kind::STRING}, {.kind = value_kind::INT}}
+        });
+        const auto item = [](std::string_view name, i32 count) {
+            std::string fields = {};
+            append_field(fields, value_view::of_string(name));
+            append_field(fields, value_view::of_int(count));
+            return fields;
+        };
+        const auto text = [](std::string_view key) {
+            std::string fields = {};
+            append_field(fields, value_view::of_string(key));
+            return fields;
+        };
+        const auto rows = [&item](i32 count) {
+            list_writer writer = {};
+            for (i32 row = 0; row < count; ++row) {
+                writer.add_row(item("row", row));
+            }
+            return std::string(writer.finish().bytes());
+        };
+        const std::string sword = item("sword", 1);
+        const std::string bow = item("a longer name than any small string buffer holds", 2);
+        const std::string first = text("hud.first");
+        const std::string second = text("hud.second");
+        const std::string three = rows(3);
+        const std::string none = rows(0);
+
+        // Each member's default, and the value written over it.
+        const std::vector<std::pair<value_view, value_view>> values = {
+          {value_view::of_bool(false), value_view::of_bool(true)},
+          {value_view::of_int(1), value_view::of_int(2)},
+          {value_view::of_float(1.0f), value_view::of_float(2.0f)},
+          {value_view::of_enum(1), value_view::of_enum(2)},
+          {value_view::of_colour(math::vec4(0.0f)), value_view::of_colour(math::vec4(1.0f))},
+          {value_view::of_string("a"), value_view::of_string("b")},
+          {value_view::of_bytes(value_kind::LOCALISED_TEXT, first),
+           value_view::of_bytes(value_kind::LOCALISED_TEXT, second)},
+          {value_view::of_asset({}), value_view::of_asset(assets::asset_id(1, 2))},
+          {value_view::of_id(1), value_view::of_id(2)},
+          {value_view::of_datetime(1), value_view::of_datetime(2)},
+          {value_view::of_anchor({}), value_view::of_anchor({.entity = 3, .offset = math::vec3(1.0f)})},
+          {value_view::of_bytes(value_kind::RECORD, sword), value_view::of_bytes(value_kind::RECORD, bow)},
+          {value_view::of_bytes(value_kind::LIST, three), value_view::of_bytes(value_kind::LIST, none)},
+          {value_view::of_duration(1), value_view::of_duration(2)},
+        };
+        std::vector<member_layout> layout = {};
+        for (const std::pair<value_view, value_view> &value : values) {
+            REQUIRE(value.first.kind() == value.second.kind());
+            layout.push_back(member_layout{.defaultValue = value.first, .enumValues = 3, .record = record});
+        }
+        presentation_store store(layout);
+        store_test_sink sink = {};
+        for (usize index = 0; index < values.size(); ++index) {
+            const member_index member = static_cast<member_index>(index);
+            const value_view &initial = values[index].first;
+            const value_view &written = values[index].second;
+            CAPTURE(value_kind_name(initial.kind()));
+            CHECK(store.kind_of(member) == static_cast<value_kind>(index));
+            CHECK(values_equal(store.read_published(member), initial));
+            CONJURE_REQUIRE_OK(store.stage(member, initial, change_origin::BACKEND, {}));
+            CONJURE_REQUIRE_OK(store.stage(member, written, change_origin::BACKEND, {}));
+            CHECK(values_equal(store.read_backend(member), written));
+            CHECK(values_equal(store.read_published(member), initial));
+        }
+        CHECK(store.publish(1, STORE_TEST_OWNER, sink) == values.size());
+        REQUIRE(sink.changes.size() == values.size());
+        for (usize index = 0; index < values.size(); ++index) {
+            const member_index member = static_cast<member_index>(index);
+            const value_view &initial = values[index].first;
+            const value_view &written = values[index].second;
+            CAPTURE(value_kind_name(initial.kind()));
+            CHECK(sink.changes[index].member == member);
+            CHECK(values_equal(store.read_published(member), written));
+            CHECK(values_equal(store.read_previous(member), initial));
+            CONJURE_REQUIRE_OK(store.stage(member, written, change_origin::BACKEND, {}));
+        }
+        CHECK(store.publish(2, STORE_TEST_OWNER, sink) == 0);
+        for (usize index = 0; index < values.size(); ++index) {
+            const member_index member = static_cast<member_index>(index);
+            CONJURE_REQUIRE_OK(store.write_frontend(3, member, values[index].first, {}));
+            CHECK(values_equal(store.read_published(member), values[index].first));
+            CHECK(values_equal(store.read_previous(member), values[index].second));
+        }
+    }
+
+    TEST_CASE("presentation_store - a value that does not fit its member's type is refused and changes nothing") {
+        const auto record = std::make_shared<const record_type>(record_type{.fields = {{.kind = value_kind::INT}}});
+        std::string whole = {};
+        append_field(whole, value_view::of_int(1));
+        std::string wrong = {};
+        append_field(wrong, value_view::of_float(1.0f));
+        const std::array<member_layout, 4> layout = {
+          member_layout{.defaultValue = value_view::of_enum(1), .enumValues = 2},
+          member_layout{.defaultValue = value_view::of_bytes(value_kind::RECORD, whole), .record = record},
+          member_layout{.defaultValue = value_view::zero_of(value_kind::LIST), .record = record},
+          member_layout{.defaultValue = value_view::of_datetime(0)},
+        };
+        presentation_store store(layout);
+        const auto stage = [&store](member_index member, const value_view &value) {
+            return store.stage(member, value, change_origin::BACKEND, {});
+        };
+        CONJURE_CHECK_ERROR(stage(0, value_view::of_enum(2)), core::error_code::INVALID_ARGUMENT);
+        const core::result<void> refused = stage(1, value_view::of_bytes(value_kind::RECORD, wrong));
+        CONJURE_CHECK_ERROR(refused, core::error_code::INVALID_ARGUMENT);
+        CHECK(refused.get_error().message().find("member 1: field 0 of a record is INT, not FLOAT") !=
+              std::string::npos);
+        CONJURE_CHECK_ERROR(
+          stage(3, value_view::of_datetime(std::numeric_limits<i64>::max())),
+          core::error_code::INVALID_ARGUMENT
+        );
+        list_writer writer = {};
+        for (u32 row = 0; row <= MAX_LIST_ROWS; ++row) {
+            writer.add_row(whole);
+        }
+        CONJURE_CHECK_ERROR(stage(2, writer.finish()), core::error_code::INVALID_ARGUMENT);
+        CONJURE_CHECK_ERROR(store.write_frontend(1, 2, writer.finish(), {}), core::error_code::INVALID_ARGUMENT);
+        CHECK_FALSE(store.has_pending());
+        CHECK(list_view(store.read_published(2).bytes()).size() == 0);
+    }
+
     TEST_CASE("presentation_store - a steady frame of staging and publishing allocates nothing") {
         // The warm-up text is short enough for every standard library's small-string buffer, so no STRING buffer
         // holds a heap block before the gated loop: the loop's texts, longer than any small-string buffer and under
@@ -472,5 +597,33 @@ TEST_SUITE("ui/store") {
         });
         CHECK(fixture.sink.changes.size() == 16);
         CHECK(fixture.store.read_published(STORE_TEST_TITLE).as_string() == std::string(54, 'j'));
+    }
+
+    TEST_CASE("presentation_store - a list written every frame within its capacity allocates nothing") {
+        const auto record = std::make_shared<const record_type>(record_type{.fields = {{.kind = value_kind::INT}}});
+        const std::array<member_layout, 1> layout = {
+          member_layout{.defaultValue = value_view::zero_of(value_kind::LIST), .capacity = 256, .record = record}
+        };
+        presentation_store store(layout);
+        store_test_sink sink = {};
+        list_writer writer = {};
+        std::string row = {};
+        const auto write = [&](i32 frame) {
+            writer.clear();
+            for (i32 index = 0; index < 20; ++index) {
+                row.clear();
+                append_field(row, value_view::of_int(frame + index));
+                writer.add_row(row);
+            }
+            CHECK(store.stage(0, writer.finish(), change_origin::BACKEND, {}).has_value());
+            CHECK(store.publish(static_cast<u64>(frame), STORE_TEST_OWNER, sink) == 1);
+        };
+        write(1);       // the writer's own room; the store's three buffers are reserved
+        CONJURE_CHECK_NO_ALLOCATIONS({
+            write(2);
+            write(3);
+            write(4);
+        });
+        CHECK(list_view(store.read_published(0).bytes()).size() == 20);
     }
 }

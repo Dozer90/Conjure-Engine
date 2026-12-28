@@ -1,0 +1,65 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 20,
+  "nextMemberId": 10,
+  "contract": {
+    "name": "Stored",
+    "properties": [
+      {
+        "id": 1,
+        "name": "Count",
+        "kind": "INT",
+        "default": 0
+      }
+    ],
+    "events": [
+      {
+        "id": 2,
+        "name": "Pressed"
+      }
+    ]
+  },
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "children": [
+      {
+        "id": 2,
+        "type": "button",
+        "name": "Field"
+      },
+      {
+        "id": 3,
+        "type": "panel",
+        "name": "List",
+        "open": false,
+        "popup": {
+          "anchor": 2,
+          "side": "BELOW",
+          "align": "START",
+          "flip": true,
+          "offset": 2,
+          "matchWidth": true,
+          "openOn": "PRESS",
+          "focus": "TRAP",
+          "dismiss": {
+            "outside": "CONSUME",
+            "passInside": 2
+          },
+          "defaultFocus": 4
+        },
+        "children": [
+          {
+            "id": 4,
+            "type": "button",
+            "name": "First"
+          }
+        ]
+      }
+    ]
+  },
+  "bindings": [],
+  "routes": []
+}

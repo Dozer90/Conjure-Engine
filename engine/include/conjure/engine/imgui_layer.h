@@ -19,8 +19,10 @@
 #include "conjure/core/types.h"
 #include "conjure/platform/event.h"
 
+#include <functional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 struct ImGuiContext;
@@ -63,9 +65,12 @@ namespace conjure::engine {
             f32 mPointerX = 0.0f;   // the last pointer position bound for ImGui (queued or held)
             f32 mPointerY = 0.0f;
             bool mHasPointer = false;
+            bool mUnfocusedMove = false;   // only a new picture may adopt this position
+            bool mPlacePointer = false;    // handover still awaits an unobscured picture
             bool mFrameOpen = false;
             bool mHidCursor = false;
             bool mPointerMoved = false;   // a pointer move ImGui has not yet applied, queued or held
+            std::function<bool(const platform::key_event &)> mKeyClaim = {};
 
         public:
             imgui_layer();
@@ -105,7 +110,8 @@ namespace conjure::engine {
             /// <summary>
             /// Forwards keys, text, mouse, scroll and focus to the ImGui IO. Mouse events are consumed
             /// while ImGui wants the mouse, except as set_game_mouse_area describes. Key and text events
-            /// are consumed while it wants the keyboard. Key and mouse-button releases and window events
+            /// are consumed while it wants the keyboard, as are presses named by set_key_claim.
+            /// Key and mouse-button releases and window events
             /// are never consumed, so nothing pressed before ImGui took capture stays down in the
             /// engine's input state. A button press that arrives with a pointer
             /// jump ImGui has not applied yet (a pen, a touch screen or a remote desktop moves and presses in one
@@ -117,6 +123,15 @@ namespace conjure::engine {
             /// took it.
             /// </summary>
             [[nodiscard]] bool on_event(engine_context &context, const platform::event &event) override;
+
+            /// <summary>
+            /// Names the key presses (repeats too) that stop at this layer even while ImGui leaves the keyboard to the
+            /// engine: ImGui gets them, the engine's input does not. A host's shortcuts over a game that has the
+            /// keyboard: the editor's Stop and Release mouse. Asked for each press; an empty function names none.
+            /// </summary>
+            void set_key_claim(std::function<bool(const platform::key_event &)> claim) {
+                mKeyClaim = std::move(claim);
+            }
 
             /// <summary>
             /// The context this layer owns (nullptr before on_attach / after on_detach).

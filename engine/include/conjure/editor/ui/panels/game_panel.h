@@ -40,6 +40,15 @@
 // focus while the game holds the cursor or the cursor is off the picture, or the panel is hidden), each time that
 // happens.
 //
+// Shift+F1 (Play > Release mouse) takes the mouse back from a game that holds it while the game goes on
+// (engine::application::release_game_cursor), and so does a pause: the cursor shows, and the panel leaves no mouse
+// event to the game, over the picture either, whatever cursor mode the game asks for meanwhile, in a Step too. A click
+// on the picture of the playing game gives it back in the mode the game asked for last; the game does not see that
+// click. The keyboard stays the game's while the panel has focus. When such a game stops getting the panel's input, as
+// above, its mode is kept and a click brings it back in the same way, but until then a hover over the picture is the
+// game's, as it is any game's. HIDDEN does not hold the mouse. After release the picture still gets a normal
+// pointer, and a new focus or a click restores HIDDEN without taking the click from the game.
+//
 // Playing or paused, the picture is the game UI's GAME surface (docs/design/19_ui_system.md 14.8, 6.5): every frame
 // the panel draws, it gives the application (engine::application::set_game_ui_surface) the picture's rectangle in
 // window coordinates, the map from there to the pixels of the picture's target and that target
@@ -88,7 +97,9 @@ namespace conjure::editor::ui {
             bool mDrawnSinceUpdate = false; // draw_contents ran since the last update()
             bool mGameHadInput = false;     // update() found that the game had the panel's input
             bool mShowSaveWarned = false;
-            bool mWasPlaying = false;       // update() found the play state PLAYING
+            bool mHoverToGame = false;      // only the focus took a held mouse: a hover is still the game's
+            bool mPictureHeld = false;      // the last frame's picture had a button down that began on it
+            bool mPressedReleased = false;  // that button went down while the editor had the game's mouse
 
         public:
             game_panel();
@@ -160,7 +171,8 @@ namespace conjure::editor::ui {
             /// <summary>
             /// True when the last frame left the mouse to the game: playing, cursor over the picture or the bars
             /// beside it, or a press that began there still held; wherever the cursor is while the game holds it and
-            /// the panel has focus.
+            /// the panel has focus. Never after Shift+F1 or a pause took the mouse of a game that holds it, until a
+            /// click on the picture.
             /// </summary>
             [[nodiscard]] bool routes_mouse_to_game() const noexcept {
                 return mMouseToGame;

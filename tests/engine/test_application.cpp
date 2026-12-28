@@ -1,6 +1,7 @@
 #include "conjure/testing/doctest.h"
 
 #include "conjure/testing/assert_capture.h"
+#include "conjure/testing/fake_ui_router.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
 #include "conjure/testing/test_environment.h"
@@ -51,6 +52,11 @@
 #include "conjure/modules/module_registration_set.h"
 #include "conjure/modules/module_registry.h"
 #include "conjure/modules/module_types.h"
+#include "conjure/platform/event.h"
+#include "conjure/platform/input.h"
+#include "conjure/platform/input_state.h"
+#include "conjure/platform/null_backend.h"
+#include "conjure/platform/window.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_serializer.h"
@@ -269,6 +275,24 @@ namespace {
             }
 
             void shutdown(engine_context &) override {}
+    };
+
+    /// <summary>
+    /// A layer that keeps every event from the game while a case says so.
+    /// </summary>
+    class keeping_layer final : public layer {
+        public:
+            bool mKeeps = false;        // as a host's ImGui keeps the mouse
+
+        public:
+            keeping_layer() :
+                layer("keeping") {}
+            ~keeping_layer() override = default;
+
+        public:
+            [[nodiscard]] bool on_event(engine_context &, const platform::event &) override {
+                return mKeeps;
+            }
     };
 
     /// <summary>
@@ -1186,6 +1210,92 @@ TEST_SUITE("engine/application") {
         app.set_game_ui_surface(surface);
         app.shutdown();
         CHECK(app.current_game_ui_surface() == game_ui_surface{});
+    }
+
+    TEST_CASE("application - a released cursor is the host's until it is returned, in the mode asked for last") {
+        using platform::cursor_mode;
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CHECK(app.game_cursor_mode() == cursor_mode::NORMAL);
+        CONJURE_CHECK_ERROR(app.set_game_cursor_mode(cursor_mode::HIDDEN), engine_error::NOT_AVAILABLE);
+        CONJURE_REQUIRE_OK(app.initialise());
+        const platform::window &window = *app.context().window;
+        CONJURE_REQUIRE_OK(app.set_game_cursor_mode(cursor_mode::DISABLED));
+        CHECK(window.current_cursor_mode() == cursor_mode::DISABLED);
+        CHECK(app.game_cursor_mode() == cursor_mode::DISABLED);
+        CONJURE_REQUIRE_OK(app.return_game_cursor());               // nothing to return
+        CHECK(window.current_cursor_mode() == cursor_mode::DISABLED);
+
+        CONJURE_REQUIRE_OK(app.release_game_cursor());
+        CHECK(app.game_cursor_released());
+        CHECK(window.current_cursor_mode() == cursor_mode::NORMAL);
+        CHECK(app.game_cursor_mode() == cursor_mode::DISABLED);
+        CONJURE_REQUIRE_OK(app.set_game_cursor_mode(cursor_mode::CAPTURED));
+        CONJURE_REQUIRE_OK(app.release_game_cursor());              // released already: the game's mode stays
+        CHECK(window.current_cursor_mode() == cursor_mode::NORMAL);
+        CHECK(app.game_cursor_mode() == cursor_mode::CAPTURED);
+        CONJURE_REQUIRE_OK(app.return_game_cursor());
+        CHECK_FALSE(app.game_cursor_released());
+        CHECK(window.current_cursor_mode() == cursor_mode::CAPTURED);
+
+        // The game ends: its mode goes, released or not.
+        CONJURE_REQUIRE_OK(app.release_game_cursor());
+        app.end_game_cursor();
+        CHECK_FALSE(app.game_cursor_released());
+        CHECK(app.game_cursor_mode() == cursor_mode::NORMAL);
+        CONJURE_REQUIRE_OK(app.set_game_cursor_mode(cursor_mode::HIDDEN));
+        CHECK(window.current_cursor_mode() == cursor_mode::HIDDEN);
+        app.end_game_cursor();
+        CHECK(window.current_cursor_mode() == cursor_mode::NORMAL);
+        CONJURE_REQUIRE_OK(app.release_game_cursor());
+        app.shutdown();
+        CHECK_FALSE(app.game_cursor_released());
+    }
+
+    TEST_CASE("application - a returned cursor has its place and no jump, in every mode the game may have asked for") {
+        using platform::cursor_mode;
+        for (const cursor_mode mode : {cursor_mode::NORMAL, cursor_mode::HIDDEN, cursor_mode::CAPTURED,
+                                       cursor_mode::DISABLED}) {
+            CAPTURE(static_cast<u32>(mode));
+            testing::fake_ui_router router = {};
+            application app(engine_test::make_desc(engine_test::inline_config()));
+            keeping_layer *host = nullptr;
+            {
+                std::unique_ptr<keeping_layer> made = std::make_unique<keeping_layer>();
+                host = made.get();
+                REQUIRE(app.layers().push_layer(std::move(made)) != nullptr);
+            }
+            app.set_ui_event_router(&router);
+            CONJURE_REQUIRE_OK(app.initialise());
+            platform::null_backend &window = CONJURE_REQUIRE_NOT_NULL(app.context().window->as_null());
+            const platform::input &input = *app.context().input;
+            const auto move = [&](f32 x, f32 y) {
+                window.push_event(platform::mouse_move_event{.position = math::vec2(x, y)});
+                CONJURE_REQUIRE_OK(app.step_frame());
+                return input.snapshot().mouseDelta;
+            };
+            CONJURE_REQUIRE_OK(app.set_game_cursor_mode(cursor_mode::DISABLED));
+            (void) move(100.0f, 100.0f);
+            CONJURE_REQUIRE_OK(app.release_game_cursor());
+            // One move still reaches the game, as in the pump after the release; it uses up the delta skipped there.
+            (void) move(110.0f, 100.0f);
+            CONJURE_REQUIRE_OK(app.set_game_cursor_mode(mode));
+            host->mKeeps = true;
+            (void) move(700.0f, 400.0f);
+            CHECK(input.snapshot().mousePosition == math::vec2(110.0f, 100.0f));
+            host->mKeeps = false;
+            router.clear();
+
+            CONJURE_REQUIRE_OK(app.return_game_cursor());
+            CONJURE_REQUIRE_OK(app.step_frame());
+            const bool places = mode != cursor_mode::DISABLED;
+            CHECK(input.snapshot().mouseDelta == math::vec2(0.0f));
+            CHECK(input.snapshot().mousePosition == (places ? math::vec2(700.0f, 400.0f) : math::vec2(110.0f, 100.0f)));
+            CHECK(router.mRouteCount == (places ? 1u : 0u));
+            CHECK(move(720.0f, 390.0f) == math::vec2(0.0f));
+            CHECK(move(725.0f, 393.0f) == math::vec2(5.0f, 3.0f));
+            app.set_ui_event_router(nullptr);
+            app.shutdown();
+        }
     }
 
     TEST_CASE("application - a runtime component is installed while an application runs and removed when it stops") {

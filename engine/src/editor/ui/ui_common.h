@@ -59,6 +59,18 @@ namespace conjure::editor::ui::support {
     void start_play(editor_context &context);
 
     /// <summary>
+    /// True while a game that plays holds the mouse: it disabled or captured the cursor of the editor's window
+    /// (Input.CursorMode), and release_game_cursor() did not take it back.
+    /// </summary>
+    [[nodiscard]] bool game_holds_cursor(const editor_context &context) noexcept;
+
+    /// <summary>
+    /// Shift+F1 and Play > Release Mouse: the mouse is the editor's and the game goes on, until a click on its picture
+    /// (game_panel) or the end of the game. Shift+F1 also releases a hidden cursor. A failure is logged (WARN).
+    /// </summary>
+    void release_game_cursor(editor_context &context);
+
+    /// <summary>
     /// run_command for a caller that reads only whether the command worked: success, or its error (logged as
     /// run_command logs it).
     /// </summary>

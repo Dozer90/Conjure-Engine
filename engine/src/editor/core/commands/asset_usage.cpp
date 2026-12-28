@@ -189,6 +189,8 @@ namespace conjure::editor::resolving {
                     const bool model = core::str::iends_with(name, ".gltf");
                     moving::changes probe = {};
                     probe.root.projectFile = context.project()->file_name();
+                    std::unordered_set<std::string> required = {};
+                    probe.required = [&](std::string_view pointer) { required.emplace(pointer); };
                     probe.observe = [&](std::string_view path, std::string_view pointer) {
                         if (path.starts_with("assets://")) {
                             path.remove_prefix(9);
@@ -206,13 +208,24 @@ namespace conjure::editor::resolving {
                             found = keys.find(spellings.find(full));
                         }
                         if (found != keys.end()) {
-                            const bool known = !pointer.empty();
-                            add(items.at(found->second), std::string(pointer),
-                              known ? storage::PATH : storage::UNCERTAIN,
-                              known ? "" : "A source file needs this path. Keep it or move it safely.");
+                            // A derived widget needs its base, even if no inherited member is used.
+                            const std::string sitePointer(pointer);
+                            if (pointer.empty() || pointer == "/extends") {
+                                add(items.at(found->second), sitePointer, storage::UNCERTAIN,
+                                  "A source file needs this path. Keep it or move it safely.");
+                            } else {
+                                const auto kind = required.contains(sitePointer)
+                                  ? storage::REQUIRED_PATH : storage::PATH;
+                                add(items.at(found->second), sitePointer, kind);
+                            }
                         }
                     };
-                    moving::visit_paths(probe, name, source);
+                    probe.inherited = [&](std::string_view path, std::string_view base) {
+                        if (const auto found = keys.find(path); found != keys.end()) {
+                            add(items.at(found->second), std::string(base), storage::INHERITED);
+                        }
+                    };
+                    moving::visit_paths(probe, name, source, context.asset_database());
                     return;
                 }
                 std::string_view json = source;
@@ -453,6 +466,25 @@ namespace conjure::editor::resolving {
                 if (found != scan.items.end() && !scan.owners[&found->second].contains(scan.here.owner) &&
                     support::has_source(context, record.id)) {
                     scan.add(found->second, "", storage::UNCERTAIN, "The importer needs this file.");
+                }
+            }
+        }
+        // The base may come later in the scan. Only a direct editable site for this very asset can
+        // stand in for an inherited use. In particular, an engine widget cannot be rewritten here.
+        for (auto &[key, entry] : scan.items) {
+            if (std::ranges::none_of(entry.sites, [](const site &use) { return use.kind == storage::INHERITED; })) {
+                continue;
+            }
+            std::unordered_set<std::string> sourcesWithPath = {};
+            for (const auto &use : entry.sites) {
+                if (use.kind == storage::PATH || use.kind == storage::REQUIRED_PATH) {
+                    sourcesWithPath.insert(use.owner);
+                }
+            }
+            for (auto &use : entry.sites) {
+                if (use.kind == storage::INHERITED && !sourcesWithPath.contains(use.pointer)) {
+                    use.kind = storage::UNCERTAIN;
+                    use.reason = NEEDED_BY_SOURCE;
                 }
             }
         }

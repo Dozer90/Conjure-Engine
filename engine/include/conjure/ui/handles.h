@@ -38,7 +38,11 @@ namespace conjure::ui {
         LIMIT_REACHED,          // a context already holds MAX_INSTANCES_PER_CONTEXT instances
         NOT_YET_SUPPORTED,      // a form this build of the runtime does not run yet (a later wave's kind or option)
         DOCUMENT_INVALID,       // a UI or registry document failed its schema; the diagnostics say where
-        QUEUE_FULL,             // a context's manager queue already holds this frame's MAX_MANAGER_OPERATIONS
+        QUEUE_FULL,             // a context's manager queue, or an instance's element writes, are full this frame
+        NOT_EXPOSED,            // the element is not exposed in the contract, so Game code does not reach it
+        BINDING_OWNED,          // a binding of the document writes the property, so Game code only reads it
+        WRONG_PRESENTATION,     // a modal cannot replace a screen, and a screen cannot be pushed
+        ALREADY_PRESENTED,      // an earlier call already opened that menu
         COUNT
     };
 

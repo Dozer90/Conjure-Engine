@@ -19,6 +19,10 @@ namespace conjure::ui::detail {
         constexpr f32 LABEL_MIN_SIZE_PX = 1.0f;
         constexpr f32 LABEL_MAX_SIZE_PX = 4096.0f;
 
+        // A label's own width comes back from layout as the difference of two edges, rounded by this much at most, in
+        // pixels; its last glyph must not be cut for that.
+        constexpr f32 LABEL_WIDTH_SLACK = 1.0f / 64.0f;
+
         // The tofu box stands in the glyph's advance, inset by this fraction of it on each side, so boxes in a row
         // stay apart.
         constexpr f32 LABEL_TOFU_INSET = 0.1f;
@@ -179,10 +183,9 @@ namespace conjure::ui::detail {
             return run;
         }
 
-        // A FIT width is the text's own; any other width cuts each line at the last glyph that fits, and a box with no
-        // width holds no glyph.
-        const bool fitsWidth = node.x.placement == axis_placement::mode::POINT &&
-          node.x.size == axis_placement::size_mode::FIT;
+        // A width that follows the text, its own or a FIT parent's, holds it whole unless a maximum cut it; any other
+        // width cuts each line at the last glyph that fits, and a box with no width holds no glyph.
+        const bool fitsWidth = label.measured[0] && label.content.x <= label.inner.width() + LABEL_WIDTH_SLACK;
         const text::font_family &family = resolve_family(services.fonts, label.font);
         const text::layout_request request = {
           .text = label.text,
@@ -273,7 +276,7 @@ namespace conjure::ui::detail {
 
     void prewarm_labels(
       const element_tree &tree,
-      bool shown,
+      std::span<const u8> lookedUp,
       f32 scale,
       const paint_services &services,
       std::vector<text::font_family> &families
@@ -283,11 +286,9 @@ namespace conjure::ui::detail {
         }
         const std::span<const element> elements = tree.elements();
         const std::span<const program_node> nodes = tree.program()->nodes;
-        std::vector<bool> hidden(elements.size(), false);
         for (usize index = 0; index < elements.size(); ++index) {
             const element &label = elements[index];
             const program_node &node = nodes[index];
-            hidden[index] = !label.visible || (node.parent != PROGRAM_NONE && hidden[node.parent]);
             const f32 sizePx = label_size_px(node, scale);
             if (label.type != node_type::LABEL || !label_size_drawable(sizePx)) {
                 continue;
@@ -302,7 +303,7 @@ namespace conjure::ui::detail {
             if (std::ranges::none_of(families, same)) {
                 families.push_back(family);
             }
-            if (label.text.empty() || (shown && !hidden[index])) {
+            if (label.text.empty() || (!lookedUp.empty() && lookedUp[index] != 0)) {
                 continue;
             }
             const text::layout_request request = {.text = label.text, .style = {.family = family, .sizePx = sizePx}};

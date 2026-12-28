@@ -15,6 +15,8 @@
 #include "conjure/platform/mouse_button.h"
 #include "conjure/platform/null_backend.h"
 #include "conjure/platform/window.h"
+#include "conjure/scripting/native_api.h"
+#include "conjure/scripting/script_runtime.h"
 
 #include <array>
 #include <memory>
@@ -122,6 +124,25 @@ TEST_SUITE("bindings/input_bindings") {
         CHECK(api.input_inject_mouse_move(100.0f, 100.0f) == 0);
         fixture.input.end_frame();
         CHECK(fixture.input.snapshot().mouseDelta == math::vec2(0.0f));
+    }
+
+    TEST_CASE("input - the cursor mode a script sets while the editor has the mouse waits for the mouse") {
+        std::unique_ptr<engine::application> app = make_app(headless_config());
+        CONJURE_REQUIRE_OK(app->initialise());
+        REQUIRE(app->context().scripting != nullptr);
+        conjure_native_api &api = app->context().scripting->native_api();
+        const platform::window &window = *app->context().window;
+        const int32_t captured = static_cast<int32_t>(platform::cursor_mode::CAPTURED);
+        CHECK(api.input_set_cursor_mode(static_cast<uint8_t>(conjure_cursor_mode::DISABLED)) == 0);
+        CHECK(window.current_cursor_mode() == platform::cursor_mode::DISABLED);
+        CONJURE_REQUIRE_OK(app->release_game_cursor());
+        CHECK(api.input_set_cursor_mode(static_cast<uint8_t>(conjure_cursor_mode::CAPTURED)) == 0);
+        CHECK(api.input_get_cursor_mode() == captured);
+        CHECK(window.current_cursor_mode() == platform::cursor_mode::NORMAL);
+        CONJURE_REQUIRE_OK(app->return_game_cursor());
+        CHECK(window.current_cursor_mode() == platform::cursor_mode::CAPTURED);
+        CHECK(api.input_get_cursor_mode() == captured);
+        app->shutdown();
     }
 
     TEST_CASE("input - a bad cursor mode is INVALID_ARGUMENT") {

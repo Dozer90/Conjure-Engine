@@ -163,14 +163,15 @@ void ui_pass::draw_list(pass_context &context, nvrhi::IFramebuffer &framebuffer,
         // texels is the one the CPU rasteriser of the goldens computes. Each text material needs its own sampler for
         // that on lavapipe (#266): anisotropy blurs coverage drawn smaller or between pixels, and without it a sample
         // is rounded to 8 bits, which the edge gain of enlarged SDF text turns into visible steps. A pixel font drawn
-        // at two or more times its baked size asks for nearest instead, which keeps its pixels square.
+        // at two or more times its baked size asks for nearest instead, which keeps its pixels square. An image keeps
+        // its filter, and its edges are clamped too, also those of a texture that repeats on a mesh: the UI draws no
+        // image past its edge, and a scaled one would show a line of its opposite edge.
         nvrhi::ISampler *sampler = nullptr;
         if (command.material == ui_material::COVERAGE_TEXT) {
             sampler = command.nearest ? mShared.pointClampSampler : mShared.linearClampSampler;
-        } else if (text) {
-            sampler = mShared.resources->sampler(sampler_filter::LINEAR, texture_wrap::CLAMP);
         } else {
-            sampler = mShared.resources->sampler(texture.filter, texture.wrap);
+            const sampler_filter filter = text ? sampler_filter::LINEAR : texture.filter;
+            sampler = mShared.resources->sampler(filter, texture_wrap::CLAMP);
         }
         nvrhi::BindingSetDesc &desc = mShared.binding_desc();
         desc.addItem(nvrhi::BindingSetItem::PushConstants(1, gpu::UI_CONSTANTS_SIZE));

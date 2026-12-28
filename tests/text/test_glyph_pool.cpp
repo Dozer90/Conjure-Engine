@@ -1429,6 +1429,32 @@ TEST_SUITE("text/glyph_pool") {
         pool.rasterise(nullptr);
     }
 
+    TEST_CASE("glyph_pool - a page kept for the frame is not evicted, though none of its glyphs is looked up") {
+        const scoped_fake_rasteriser fake = {};
+        text_import_fixture fixture = {};
+        const font_family family = fixture.family_of(make_ligature_font());
+        glyph_pool_desc desc = {};
+        desc.pages = 1;
+        glyph_pool pool(desc);
+        static_cast<void>(run_frame(pool, family, keys_of(family, 10, 6, 300.0f)));
+        const auto status_of = [&](u16 glyph, bool keep) {
+            pool.begin_frame();
+            if (keep) {
+                pool.keep_page(0);
+                pool.keep_page(1);      // no such page
+            }
+            const glyph_lookup asked = pool.lookup(family, key_of(family, glyph, 300.0f));
+            pool.rasterise(nullptr);
+            return pool.result(asked.request).status;
+        };
+        CHECK(status_of(20, true) == glyph_lookup_status::CACHED);
+        CHECK(pool.stats().pageEvictions == 0);
+        CHECK(pool.page_count() == 2);          // past the budget, rather than on the kept page
+        CHECK(status_of(21, false) == glyph_lookup_status::CACHED);
+        CHECK(pool.stats().pageEvictions == 1);
+        CHECK(pool.page_count() == 2);
+    }
+
     TEST_CASE("glyph_pool - a pool keeps an uninstalled rasteriser's contexts and faces until its next begin_frame()") {
         text_import_fixture fixture = {};
         const font_family family = fixture.family_of(make_ligature_font());

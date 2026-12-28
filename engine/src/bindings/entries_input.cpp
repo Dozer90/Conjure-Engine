@@ -75,13 +75,13 @@ int32_t conjure::bindings::entries::input_set_cursor_mode(uint8_t mode) {
     if (window() == nullptr) {
         return unavailable(ID, "window");
     }
-    const core::result<void> changed = window()->set_cursor_mode(static_cast<platform::cursor_mode>(mode));
+    // Through the application, which keeps the mode while the editor has the game's cursor (its Shift+F1).
+    engine::application *app = active_context().app;
+    const platform::cursor_mode asked = static_cast<platform::cursor_mode>(mode);
+    const core::result<void> changed = app != nullptr ? app->set_game_cursor_mode(asked)
+                                                      : platform::change_cursor_mode(*window(), input(), asked);
     if (!changed.has_value()) {
         return fail_entry(ID, changed.get_error());
-    }
-    if (input() != nullptr) {
-        // The OS repositions the cursor on a mode change; the first report must not read as a jump.
-        input()->skip_next_mouse_delta();
     }
     return 0;
 }
@@ -92,7 +92,8 @@ int32_t conjure::bindings::entries::input_get_cursor_mode(void) {
     if (window() == nullptr) {
         return unavailable(ID, "window");
     }
-    return static_cast<int32_t>(window()->current_cursor_mode());
+    const engine::application *app = active_context().app;
+    return static_cast<int32_t>(app != nullptr ? app->game_cursor_mode() : window()->current_cursor_mode());
 }
 
 int32_t conjure::bindings::entries::input_gamepad_name(int32_t index, char *utf8, int32_t capacity) {

@@ -255,9 +255,9 @@ TEST_CASE("binding_compiler - targets and sources are checked") {
     CHECK(refused(R"({"node": 2, "prop": "size", "source": "Speed"})").code == "UI_BIND_TARGET_INVALID");
     // The root's y axis is a point: only a stretch axis has an anchor end.
     CHECK(refused(R"({"node": 1, "prop": "layout.y.anchor.end", "source": "Speed"})").code == "UI_BIND_TARGET_INVALID");
-    CHECK(refused(R"({"node": 1, "prop": "layout.x.anchor.start", "source": "Speed"})").code ==
-          "UI_NOT_YET_SUPPORTED");
-    CHECK(refused(R"({"node": 2, "prop": "font", "source": "Name"})").code == "UI_NOT_YET_SUPPORTED");
+    CHECK(refused(R"({"node": 1, "prop": "layout.x.anchor", "source": "Speed"})").code == "UI_BIND_TARGET_INVALID");
+    CHECK(refused(R"({"node": 1, "prop": "scroll.x.position", "source": "Speed"})").code == "UI_NOT_YET_SUPPORTED");
+    CHECK(refused(R"({"node": 2, "prop": "font", "source": "Name"})").code == "UI_KIND_MISMATCH");
     CHECK(refused(R"({"node": 2, "prop": "visible", "source": "Missing"})").code == "UI_UNKNOWN_MEMBER");
     CHECK(refused(R"({"node": 2, "prop": "visible", "source": "Pressed"})").code == "UI_UNKNOWN_MEMBER");
     CHECK(refused(R"({"node": 2, "prop": "visible", "source": "Child.On"})").code == "UI_NOT_YET_SUPPORTED");
@@ -325,6 +325,11 @@ TEST_CASE("binding_compiler - node properties take the kinds their nodes store")
     CHECK(node_property_kind(node_property::COLOUR) == program_kind::COLOUR);
     CHECK(node_property_kind(node_property::LABEL_TEXT) == program_kind::STRING);
     CHECK(node_property_kind(node_property::IMAGE) == program_kind::ASSET);
+    CHECK(node_property_kind(node_property::FONT) == program_kind::ASSET);
+    CHECK(node_property_kind(node_property::ANCHOR_X) == program_kind::FLOAT);
+    CHECK(node_property_kind(node_property::ANCHOR_START_Y) == program_kind::FLOAT);
+    CHECK(node_property_kind(node_property::OPACITY) == program_kind::FLOAT);
+    CHECK(node_property_kind(node_property::SPLIT_RATIO) == program_kind::FLOAT);
     CHECK(node_property_kind(node_property::ANCHOR_END_X) == program_kind::FLOAT);
     CHECK(node_property_kind(node_property::ANCHOR_END_Y) == program_kind::FLOAT);
 }

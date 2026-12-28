@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <span>
 
 namespace conjure::ui::detail {
 
@@ -18,18 +19,18 @@ namespace conjure::ui::detail {
     /*===========================================================================*/
     // event_queue
 
-    subscription_handle event_queue::subscribe(const subscription_desc &desc, context_id context) {
-        const core::slot_key key = mSubscriptions.emplace(subscription_record{desc, context, mNextOrder++});
+    subscription_handle event_queue::subscribe(const subscription_desc &desc, member_index event, context_id context) {
+        const core::slot_key key = mSubscriptions.emplace(subscription_record{desc, event, context, mNextOrder++});
         return subscription_handle{key.index, key.generation};
     }
 
-    std::optional<subscription_desc> event_queue::unsubscribe(subscription_handle subscription) {
+    std::optional<ended_subscription> event_queue::unsubscribe(subscription_handle subscription) {
         const core::slot_key key = {subscription.index, subscription.generation};
         const subscription_record *record = mSubscriptions.find(key);
         if (record == nullptr) {
             return std::nullopt;
         }
-        const subscription_desc ended = record->desc;
+        const ended_subscription ended = {.instance = record->desc.instance, .event = record->event};
         mSubscriptions.erase(key);
         return ended;
     }
@@ -64,10 +65,12 @@ namespace conjure::ui::detail {
         mReleased.clear();
     }
 
-    void event_queue::clear() noexcept {
-        mSubscriptions.clear();
-        mOccurrences.clear();
-        mReleased.clear();
+    void event_queue::drop_context(context_id context) {
+        for (auto entry = mSubscriptions.begin(); entry != mSubscriptions.end();) {
+            entry = entry->value().context == context ? mSubscriptions.erase(entry) : std::next(entry);
+        }
+        std::erase_if(mOccurrences, [context](const occurrence &queued) { return queued.context == context; });
+        std::erase_if(mReleased, [context](const event_delivery &released) { return released.context == context; });
         mDropped = 0;
     }
 
@@ -88,20 +91,29 @@ namespace conjure::ui::detail {
             mMatches.clear();
             for (const auto &entry : mSubscriptions) {
                 const subscription_record &record = entry.value();
-                if (record.desc.instance == queued.instance && record.desc.event == queued.member) {
+                if (record.desc.instance == queued.instance && record.event == queued.member) {
                     mMatches.push_back(&record);
                 }
             }
             std::sort(mMatches.begin(), mMatches.end(), interpreter_by_order);
+            const u32 offset = static_cast<u32>(payload.size());
+            if (!mMatches.empty() && queued.values) {
+                const auto bytes = std::as_bytes(std::span(*queued.values));
+                payload.insert(payload.end(), bytes.begin(), bytes.end());
+            }
             for (const subscription_record *record : mMatches) {
                 event_delivery delivery = {};
                 delivery.instance = queued.instance;
                 delivery.managedSlot = record->desc.managedSlot;
                 delivery.managedGeneration = record->desc.managedGeneration;
-                delivery.event = queued.member;
+                delivery.event = record->desc.event;
                 delivery.context = queued.context;
                 delivery.method = queued.method;
                 delivery.player = queued.player;
+                if (queued.values) {
+                    delivery.payloadOffset = offset;
+                    delivery.payloadSize = static_cast<u32>(payload.size()) - offset;
+                }
                 records.push_back(delivery);
             }
         }
@@ -120,20 +132,48 @@ namespace conjure::ui::detail {
     /*===========================================================================*/
     // Routes
 
-    u32 run_click_routes(const ui_program &program, u16 node, const occurrence &place, event_queue &events) {
+    u32 run_routes(
+      const ui_program &program,
+      u16 node,
+      const occurrence &place,
+      event_queue &events,
+      action_sink &sink,
+      route_trigger trigger
+    ) {
+        static_assert(admits(capability_kind::ELEMENT_EVENT, "value_changed"));
+        static_assert(admits(capability_kind::ELEMENT_EVENT, "user_value_edited"));
         static_assert(admits(capability_kind::ELEMENT_EVENT, "clicked"), "a click runs routes: the table lists it");
         u32 raised = 0;
         for (const program_route &route : program.routes) {
-            if (route.node != node) {
+            if (route.node != node || route.trigger != trigger) {
                 continue;
             }
+            bool popped = false;
             for (const program_action &action : route.actions) {
+                using op = program_action::op;
                 switch (action.operation) {
-                    case program_action::op::EMIT: {
+                    case op::SHOW:
+                    case op::PUSH:
+                    case op::HIDE:
+                    case op::POP:
+                    case op::SELECT:
+                    case op::CLEAR_SELECTION:
+                    case op::BACK:
+                        static_assert(admits(capability_kind::ACTION, "set_state"));
+                        static_assert(admits(capability_kind::ACTION, "show"));
+                        static_assert(admits(capability_kind::ACTION, "push"));
+                        static_assert(admits(capability_kind::ACTION, "hide"));
+                        static_assert(admits(capability_kind::ACTION, "pop"));
+                        static_assert(admits(capability_kind::ACTION, "back"));
+                        sink.present(place, action, popped);
+                        break;
+                    case op::COUNT:
+                        break;
+                    case op::EMIT: {
                         static_assert(admits(capability_kind::ACTION, "emit"), "emit runs: the table lists it");
                         occurrence emitted = place;
                         emitted.member = action.event;
-                        emitted.method = change_method::DIRECT;
+                        emitted.values.reset();
                         events.raise(emitted);
                         ++raised;
                         break;

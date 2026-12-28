@@ -51,6 +51,9 @@
 #include "conjure/modules/module_events.h"
 #include "conjure/modules/module_manager.h"
 #include "conjure/modules/module_registry.h"
+#include "conjure/platform/event.h"
+#include "conjure/platform/input.h"
+#include "conjure/platform/window.h"
 #include "conjure/text/register.h"
 
 #include <algorithm>
@@ -582,6 +585,8 @@ void application::shutdown() {
     mGamePicture = {};
     mGameAspectRatio = {};
     mFramedScreen = {};
+    mReleasedCursor.reset();
+    mGameDisabledCursor = false;
     mState = application_state::STOPPED;
 }
 
@@ -734,6 +739,95 @@ game_screen application::current_game_screen() const noexcept {
         screen.windowOrigin = mFramedScreen.windowOrigin;
     }
     return screen;
+}
+
+core::result<void> application::set_game_cursor_mode(platform::cursor_mode mode) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "application::set_game_cursor_mode is main-thread only");
+    if (mReleasedCursor.has_value()) {
+        mReleasedCursor = mode;
+        return core::result<void>::success();
+    }
+    // A flight or number drag starts from Normal and sets DISABLED directly on the shared window.
+    // Repeating Normal is not a handoff. A game that actually took a lock can still give it back.
+    if (mDesc.config.editor && mode == platform::cursor_mode::NORMAL && !mGameDisabledCursor &&
+        mContext.window != nullptr && mContext.window->current_cursor_mode() == platform::cursor_mode::DISABLED) {
+        return core::result<void>::success();
+    }
+    return apply_game_cursor(mode);
+}
+
+core::result<void> application::apply_game_cursor(platform::cursor_mode mode) {
+    if (mContext.window == nullptr) {
+        return core::make_error(engine_error::NOT_AVAILABLE, "the application has no window to set a cursor mode of");
+    }
+    CONJURE_TRY(platform::change_cursor_mode(*mContext.window, mContext.input, mode));
+    mGameDisabledCursor = mode == platform::cursor_mode::DISABLED;
+    return core::result<void>::success();
+}
+
+platform::cursor_mode application::game_cursor_mode() const noexcept {
+    if (mReleasedCursor.has_value()) {
+        return *mReleasedCursor;
+    }
+    return mContext.window != nullptr ? mContext.window->current_cursor_mode() : platform::cursor_mode::NORMAL;
+}
+
+core::result<void> application::release_game_cursor() {
+    if (mReleasedCursor.has_value()) {
+        return core::result<void>::success();
+    }
+    const platform::cursor_mode asked = game_cursor_mode();
+    CONJURE_TRY(apply_game_cursor(platform::cursor_mode::NORMAL));
+    mReleasedCursor = asked;
+    // Only the game's UI lost the pointer. Gameplay keeps its keyboard and still receives button releases.
+    if (mUiRouter != nullptr) {
+        CONJURE_UNUSED(mUiRouter->route_event(platform::focus_event{.focused = false}));
+    }
+    if (mUiRouter != nullptr) {
+        CONJURE_UNUSED(mUiRouter->route_event(platform::cursor_enter_event{.entered = false}));
+    }
+    return core::result<void>::success();
+}
+
+core::result<void> application::return_game_cursor() {
+    if (!mReleasedCursor.has_value()) {
+        return core::result<void>::success();
+    }
+    const platform::cursor_mode asked = *mReleasedCursor;
+    mReleasedCursor.reset();
+    platform::input *input = mContext.input;
+    if (input != nullptr) {
+        // Whatever the mode is, NORMAL too: the moves the host kept must not read as one jump.
+        input->skip_next_mouse_delta();
+    }
+    const core::result<void> changed = set_game_cursor_mode(asked);
+    const bool places = mContext.window != nullptr
+      && mContext.window->current_cursor_mode() != platform::cursor_mode::DISABLED;
+    if (places && mFrameLoop != nullptr && mFrameLoop->pointer().has_value()) {
+        // A press carries no position: without this one it would land where the pointer was at the release.
+        const platform::event move = platform::mouse_move_event{.position = *mFrameLoop->pointer()};
+        if (mUiRouter != nullptr) {
+            CONJURE_UNUSED(mUiRouter->route_event(move));
+        }
+        if (input != nullptr) {
+            input->apply(move);
+            input->skip_next_mouse_delta();
+        }
+    }
+    return changed;
+}
+
+void application::end_game_cursor(bool hostHoldsPointer) {
+    mReleasedCursor.reset();
+    mGameDisabledCursor = false;
+    if (hostHoldsPointer || mContext.window == nullptr ||
+        mContext.window->current_cursor_mode() == platform::cursor_mode::NORMAL) {
+        return;
+    }
+    const core::result<void> changed = apply_game_cursor(platform::cursor_mode::NORMAL);
+    if (!changed.has_value()) {
+        CONJURE_LOG_WARN(LOG_ENGINE, "the ended game keeps its cursor mode: {}", changed.get_error().to_string());
+    }
 }
 
 void application::take_framed_screen() noexcept {

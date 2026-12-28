@@ -7,6 +7,7 @@
 #include "conjure/core/result.h"
 #include "conjure/core/runtime_loading.h"
 #include "conjure/core/types.h"
+#include "conjure/ui/context.h"
 
 #include <filesystem>
 #include <optional>
@@ -102,6 +103,7 @@ namespace conjure::engine {
     /// from and the family that text with no font of its own uses. Both paths are asset paths
     /// ("assets://ui/project.uiregistry.json"); empty means none. project::parse refuses a path that names no
     /// document of its kind (a .uiregistry.json or a .font.json file inside its mount) without looking for the file.
+    /// The scale (19 11.3) says how large a unit of a UI document is on the game's picture.
     /// </summary>
     struct ui_project_settings {
         std::string registry = {};      // "registry": the .uiregistry.json the game's UI loads; empty = no game UI
@@ -109,10 +111,24 @@ namespace conjure::engine {
         // "engine_font_fallback": every font's fallback chain ends with the engine font (19 12.1.16), which an export
         // then cooks whenever it cooks another font.
         bool engineFontFallback = false;
+        ui::scale_policy scalePolicy = ui::scale_policy::MATCH_MIN;     // "scale_policy": to_string's names
+        // "reference_size": the picture, in units, that documents are laid out for; each side from 1 to
+        // MAX_OFFSCREEN_EXTENT. PHYSICAL does not read it.
+        math::vec2 referenceSize = math::vec2(1920.0f, 1080.0f);
         ui_text_settings text = {};     // "text"
 
         [[nodiscard]] bool operator==(const ui_project_settings &) const = default;
     };
+
+    /// <summary>
+    /// The name project.json uses for a scale policy: "match_min", "match_height" or "physical".
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string_view to_string(ui::scale_policy value) noexcept;
+
+    /// <summary>
+    /// Parses the names above case-insensitively. Fails with BAD_ARGUMENTS for anything else.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<ui::scale_policy> parse_scale_policy(std::string_view text);
 
     struct project_description {
         u32 schemaVersion = PROJECT_SCHEMA_VERSION;
@@ -138,7 +154,7 @@ namespace conjure::engine {
         // look for the file; an export warns about one that names no asset or a font file, which is not packed alone.
         std::vector<std::string> alwaysInclude = {};
         scripting_settings scripting = {};
-        ui_project_settings ui = {};                // the "ui" section: registry, default_font, text
+        ui_project_settings ui = {};                // the "ui" section: registry, default_font, scale, text
         std::vector<std::string> layers = {};       // scene layer names, index order (at most 32)
         // Keep abbreviated values and private group members for lossless editing in Project Settings.
         core::json::document sourceGroups = core::json::document::array();

@@ -81,13 +81,33 @@ namespace conjure::ui::detail {
     core::result<assets::import_output> ui_document_importer::import(assets::import_context &context) const {
         const std::string_view sourcePath = context.source_path();
         std::vector<ui_diagnostic> diagnostics = {};
+        // A base is a side file: a change of it imports this document again.
+        const document_source bases = [&context](std::string_view path) -> core::result<std::string> {
+            // Read first, so that a base that is not there yet is waited for.
+            CONJURE_TRY_ASSIGN(const std::vector<std::byte> bytes, context.read_side_file(path));
+            if (!context.find_asset_by_path(path).has_value()) {
+                // Windows opens it in any letter case, and then no change of it would be noticed.
+                return core::make_error(core::error_code::NOT_FOUND, "no asset has this path; its letter case counts");
+            }
+            return std::string(importer_text_of(bytes));
+        };
         core::result<parsed_document> parsed = parse_document(
           importer_text_of(context.source_bytes()),
           sourcePath,
-          diagnostics
+          diagnostics,
+          bases
         );
         if (!parsed.has_value()) {
             return std::move(parsed).get_error();
+        }
+        CONJURE_TRY(check_supported(parsed.value(), sourcePath, diagnostics));
+        for (const ui_diagnostic &warning : parsed.value().warnings) {
+            // One in a base's text names its file; the report names this document's.
+            const std::string file =
+              warning.file.empty() || warning.file == sourcePath ? std::string() : warning.file + ":";
+            context.add_warning(
+              std::format("{}{}: {} at '{}': {}", file, warning.line, warning.code, warning.pointer, warning.message)
+            );
         }
         const asset_resolver resolver = [&context](std::string_view path) { return context.find_asset_by_path(path); };
         core::result<ui_program> resolved = resolve_document(

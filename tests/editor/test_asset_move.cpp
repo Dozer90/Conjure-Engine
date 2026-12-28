@@ -50,6 +50,38 @@ namespace {
         return editor.ok("asset.move", args);
     }
 
+    void move_stored_widget(std::string_view child, std::string_view members = {}) {
+        headless_editor editor = {};
+        const auto assets = editor.project_directory() / "assets";
+        constexpr std::string_view SLOT = "assets://ui/slot.ui.json";
+        constexpr std::string_view MOVED = "assets://ui/other.ui.json";
+        (void) editor.ok("ui.create", core::json::object({{"path", "assets://ui/hud.ui.json"}, {"kind", "SCREEN"}}));
+        write_file_with_folders(assets / "ui/slot.ui.json",
+          R"({"format":"conjure.ui","version":1,"kind":"WIDGET","nextNodeId":2,"nextMemberId":1,)"
+          R"("contract":{"name":"Slot"},"root":{"id":1,"type":"panel"}})");
+        (void) editor.ok("asset.import", core::json::object({{"source", "ui/slot.ui.json"}}));
+        // An author can store a form ahead of import support. Even two mentions must follow the same Move.
+        const auto path = assets / "ui/hud.ui.json";
+        const auto source = std::format(
+          R"({{"format":"conjure.ui","version":1,"kind":"SCREEN","nextNodeId":3,"nextMemberId":1,)"
+          R"("contract":{{"name":"Hud"}},"root":{{"id":1,"type":"panel","children":[{{"id":2,{}}}]}}{}}})",
+          child, members
+        );
+        write_file_with_folders(path, source);
+        auto expected = source;
+        for (auto at = expected.find(SLOT); at != std::string::npos; at = expected.find(SLOT, at + MOVED.size())) {
+            expected.replace(at, SLOT.size(), MOVED);
+        }
+        REQUIRE(expected != source);
+        const auto result = editor.ok("asset.move", move_args(SLOT, MOVED));
+        CHECK(result.root()["scripts"].size() == 0);
+        CHECK(read_text_file(path) == expected);
+        (void) editor.ok("history.undo");
+        CHECK(read_text_file(path) == source);
+        (void) editor.ok("history.redo");
+        CHECK(read_text_file(path) == expected);
+    }
+
     editor_test::headless_editor_options with_scripts(std::string_view doors) {
         editor_test::headless_editor_options options = {};
         options.beforeStart = [source = std::string(doors)](const std::filesystem::path &project) {
@@ -636,6 +668,102 @@ TEST_SUITE("editor/asset_move") {
         CHECK(editor.context().undo().cursor() == cursor);
         (void) editor.ok("asset.move", args);
         CHECK(read_text_file(root / "Stone.png.meta") == before);
+    }
+
+    TEST_CASE("asset.move - a stored nested widget follows its source") {
+        move_stored_widget(R"("use":"assets://ui/slot.ui.json")");
+    }
+
+    TEST_CASE("asset.move - a stored spawn list follows its source") {
+        move_stored_widget(R"("type":"panel")", R"(,"spawns":["assets://ui/slot.ui.json"])");
+    }
+
+    TEST_CASE("asset.move - a stored repeat template follows its source") {
+        move_stored_widget(
+          R"("type":"wrap","repeat":{"source":"input.prompts","key":"Action","template":"assets://ui/slot.ui.json"})"
+        );
+    }
+
+    TEST_CASE("asset.move - a stored drag preview follows its source") {
+        move_stored_widget(
+          R"("type":"panel","dragSource":{"type":"Item","preview":{"use":"assets://ui/slot.ui.json"}})",
+          R"(,"spawns":["assets://ui/slot.ui.json"])"
+        );
+    }
+
+    TEST_CASE("asset.move - a stored spawn action follows its source") {
+        move_stored_widget(
+          R"("type":"button")",
+          R"(,"spawns":["assets://ui/slot.ui.json"],"routes":[{"node":2,"on":"clicked",)"
+          R"("do":[{"do":"spawn","use":"assets://ui/slot.ui.json","into":1}]}])"
+        );
+    }
+
+    TEST_CASE("asset.move - a widget follows its base without inheriting edits to a caption") {
+        headless_editor editor = {};
+        const auto assets = editor.project_directory() / "assets";
+        (void) editor_test::write_tiny_png(assets / "ui/Stone.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "ui/Stone.png"}}));
+        const std::string base = R"({
+          "format":"conjure.ui","version":1,"kind":"WIDGET","nextNodeId":2,"nextMemberId":2,
+          "contract":{"name":"Row","properties":[
+            {"id":1,"name":"Picture","kind":"ASSET","default":"assets://ui/Stone.png"}]},
+          "root":{"id":1,"type":"panel"}
+        })";
+        // In the two source files, /contract/properties/0/default means two different things.
+        const std::string derived = R"({
+          "format":"conjure.ui","version":1,"kind":"WIDGET","extends":"assets://ui/row.ui.json",
+          "nextNodeId":1,"nextMemberId":3,"contract":{"name":"FancyRow","properties":[
+            {"id":1,"name":"Caption","kind":"STRING","default":"assets://ui/Stone.png"},
+            {"id":2,"name":"Portrait","kind":"ASSET","default":"assets://ui/Stone.png"}]}
+        })";
+        write_file_with_folders(assets / "ui/row.ui.json", base);
+        (void) editor.ok("asset.import", core::json::object({{"source", "ui/row.ui.json"}}));
+        write_file_with_folders(assets / "fancy.ui.json", derived);
+        (void) editor.ok("asset.import", core::json::object({{"source", "fancy.ui.json"}}));
+
+        const auto id = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database()).find_by_path(
+          "assets://ui/row.ui.json"
+        );
+        REQUIRE(id.has_value());
+        auto ask = core::json::object({
+          {"asset", id->to_string()}, {"dryRun", true}, {"resolutions", core::json::document::array()}
+        });
+        const auto preview = editor.ok("asset.delete", ask);
+        const auto rows = preview.root()["referenceRows"];
+        REQUIRE(rows.size() == 1);
+        CHECK_FALSE(rows[0]["reason"].as_string().empty());
+        CHECK(rows[0]["reason"].as_string() == "A source file needs this path. Keep it or move it safely.");
+        CHECK_FALSE(rows[0]["canReplace"].as_bool());
+        ask.set("resolutions", core::json::array({
+          core::json::object({{"asset", id->to_string()}, {"action", "clear"}})
+        }));
+        CHECK_FALSE(editor.send("asset.delete", ask).ok);
+
+        const auto other = editor.context().asset_database()->find_by_path("assets://fancy.ui.json");
+        REQUIRE(other.has_value());
+        ask.set("resolutions", core::json::array({
+          core::json::object({{"asset", id->to_string()}, {"action", "replace"}, {"to", other->to_string()}})
+        }));
+        CHECK_FALSE(editor.send("asset.delete", ask).ok);
+        CHECK(read_text_file(assets / "fancy.ui.json") == derived);
+        (void) editor.ok("asset.move", move_args("assets://ui", "assets://screens"));
+        for (int pass = 0; pass < 2; ++pass) {
+            const auto parent = core::json::document::parse(read_text_file(assets / "screens/row.ui.json"));
+            const auto child = core::json::document::parse(read_text_file(assets / "fancy.ui.json"));
+            CONJURE_REQUIRE_OK(parent);
+            CONJURE_REQUIRE_OK(child);
+            CHECK(parent.value().root()["contract"]["properties"][0]["default"].as_string() ==
+              "assets://screens/Stone.png");
+            CHECK(child.value().root()["extends"].as_string() == "assets://screens/row.ui.json");
+            const auto properties = child.value().root()["contract"]["properties"];
+            CHECK(properties[0]["default"].as_string() == "assets://ui/Stone.png");
+            CHECK(properties[1]["default"].as_string() == "assets://screens/Stone.png");
+            (void) editor.ok("history.undo");
+            CHECK(read_text_file(assets / "ui/row.ui.json") == base);
+            CHECK(read_text_file(assets / "fancy.ui.json") == derived);
+            (void) editor.ok("history.redo");
+        }
     }
 
     TEST_CASE("asset.move - UI registry, default font, project icon and export roots follow one move and guard Redo") {

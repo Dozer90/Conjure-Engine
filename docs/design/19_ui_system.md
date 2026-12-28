@@ -3032,6 +3032,15 @@ seconds formatted by `timespan` (12.9). Adding a kind later is additive and need
 
 ### 7.3 Events, control events and the change method
 
+**Implementation Amendment, 2026-12-29.** The slider runs `user_value_edited` on a player edit that
+changes the value. A local or two-way edit can be followed by another edit before publication. The
+float property's generated Changed event reports its published previous and current values. A converted
+slider runs `value_changed` only if the clamped result changes at evaluation. For a ratio, combine the
+methods and players independently across changed inputs. Differing methods become `INDIRECT`, differing
+players become `PLAYER_ANY`. Script writes use `SCRIPT`. Display clamps to range without snapping
+script writes to steps. NaN displays at the minimum. Neither operation rewrites the stored float.
+See [Slider Writes](../handbook/engine/ui/guides/store-and-values.md#slider-writes).
+
 Every backend-bound event record carries, besides its payload, the context, player, instance and **change method**
 (revision 8; the owner's note of 2026-12-08: "These changes should also contain -how- the change occurred"). A
 completion event also carries its `UiCallId` and a `cancelled` flag. Controls separate `value_changed` (every
@@ -5885,6 +5894,21 @@ Tree tables, where only the first column indents, are out of scope (30).
 ---
 
 ## 11. Layout
+
+**Implementation Amendment, 2026-12-29.** The engine sets the game context's scale from
+`ui.scale_policy` and `ui.reference_size`. A document can constrain the aspect of the available frame.
+`MATCH_MIN` takes the smaller ratio to the reference size, `MATCH_HEIGHT` the height ratio, and `PHYSICAL`
+the content scale. Measure and place one axis at a time, width first. A stack uses `ROW` or `COLUMN`,
+a gap, padding, child margins, and weighted `FILL` subject to limits. `justify` works along the stack and
+`alignItems` across it. Hidden children take no slot. Layout of a container does not by itself enable
+every interaction described below.
+
+The source reader can store more forms than a game can run. In particular, a widget can inherit from a
+widget on its own mount or in `engine://` with at most four documents including the leaf. Import still
+refuses nested use with `UI_NOT_YET_SUPPORTED`. Focus does not descend into nested widgets. For path
+edits, distinguish the file that stores a literal from a derived document that needs reimport. A required
+widget path cannot be cleared. The base named by `extends` has to survive or move with its references.
+See [Stored Forms And Inheritance](../handbook/engine/ui/guides/documents-and-registries.md#stored-forms-and-inheritance).
 
 ### 11.1 Placement
 
@@ -9532,6 +9556,37 @@ then; none blocks U1's other rows. The waves named are decisions taken for the o
 
 ## 14. Input, focus and navigation
 
+**Implementation Amendment, 2026-12-29.** The following rules apply to the playable menu controls in
+`ui_runtime.cpp`, `input_router.cpp`, and `navigation.cpp`. They take precedence over the general rules
+in 14.1 through 14.8 and 14.13 for these controls.
+
+- Navigation checks non-empty GAME contexts in reverse order, first for the player, then for a shared
+  owner. The keyboard shares player zero with pad zero. Unplugging that pad cancels its held input but
+  leaves keyboard navigation available. Mouse presses check player zero and shared contexts together
+  in reverse order. The first to take a press cancels lower presses. The highest blocking layer in each
+  stack cuts off hits below it, even when the pointer is over a gap.
+- The host owns cursor mode. On entering `DISABLED` the UI cancels the press and loses the position.
+  On unlocking, wait for a new move or cursor entry or exit report. A blocking layer still protects
+  gameplay from presses and scrolling during this interval. A stale coordinate cannot activate a control.
+  See [Workspace Layout](04_editor.md#314-workspace-layout) for the editor handoff.
+- A slider drag owns the pointer outside the track. Back cancels the drag before closing anything and
+  keeps the value. Player zero can cancel a passive HUD drag. Other players can cancel a drag in a menu
+  that owns their navigation. A non-left press also cancels the drag. Losing the top, losing focus, or
+  losing the eligible control cancels a pending activation.
+- The engine raises keyboard and gamepad capture together for a navigation owner. Capture flags apply
+  across players. A handled press or scroll can be consumed. Releases, motion, and pad axes still pass
+  through the game UI router. Gameplay that uses levels must check capture itself.
+- Starting focus uses `defaultFocus`, otherwise the root scope's default, then the first eligible stop
+  if the choice is absent. Focus uses each control's own clipped rectangle. Tab and Shift + Tab cycle
+  in node order within the nearest trap or the root. Directional wrap alone does not trap Tab.
+- For Right, take the gap from the current right edge to the candidate's left, and the reverse gap from
+  the candidate's right edge to the current left. A gap below −1 surface pixel needs positive cross-axis
+  overlap and a gap greater than the reverse gap. Minimise the nonnegative forward gap plus twice the
+  nonnegative cross-axis gap. Wrap requires a reverse gap of at least −1 and scores the signed forward
+  gap instead. Prefer positive cross-axis overlap, then nearer cross-axis centres, then earlier stops.
+  Reflect or swap axes for the other directions. Explicit links precede the search. See
+  [Finding The Next Control](../handbook/engine/ui/guides/running-game-ui.md#finding-the-next-control).
+
 ### 14.1 Routing
 
 Step 1 routing is the seam of 4.2. Mouse positions arrive in logical window coordinates and are converted to the
@@ -10604,7 +10659,7 @@ and its rule is skipped, so editing a widget never fails the documents that rest
 
 | Property | Form | Types | Changes layout |
 |---|---|---|---|
-| `fill` (revision 7's `background`) | colour token or hex | box-drawing kinds: `panel`, `button` | No |
+| `fill` (revision 7's `background`) | colour token or hex | `panel`, `button`, and `slider`. On a slider, `fill` colours the bar. | No |
 | `border` | `{"colour": ..., "width": 0-64}` | box-drawing kinds | No (13.1) |
 | `image`, `slice` | image asset; 9-slice insets | `image`, box-drawing kinds | As 11.1 says for 9-slice insets |
 | `opacity` | 0-1 | every kind and container | No |
@@ -10670,6 +10725,12 @@ through the UI paper-white mapping that the 2026-12-08 roadmap makes HDR output 
 looks the same on both.
 
 ### 15.2 Precedence
+
+**Implementation Amendment, 2026-12-29.** For a control with inline states, resolve each property separately.
+The first active state that supplies it wins, in order `disabled`, `pressed`, `selected`, `focused`,
+`hovered`, and `normal`. Bound colour and opacity take precedence for their channels. Selection set by
+a route is independent of focus. An exposed colour write changes the underlying value. It leaves the state
+rules intact. The full style and profile order below describes the wider design.
 
 Lowest first:
 
@@ -10829,6 +10890,20 @@ react to it has been re-initialised (16.6). A function call whose completion wai
 `cancelled = true` (7.4, 16.6).
 
 ### 16.4 The presentation stack and the manager
+
+**Implementation Amendment, 2026-12-29.** The running manager has one base screen slot and up to 16
+modals per context. Use `ShowScreen`, `PushModal`, `PopModal`, and `Hide` on the managed side. The
+four-layer table and wider query API below describe the full design. Show replaces the base under any
+modals. Hide removes a named modal and everything above it, or clears the base. These operations retain
+the instances and their values. Each accepted operation updates a projection immediately. An expected
+pop checks that projection. Input sees the live stack until publication. A context accepts 4,096 requests
+per frame. The oldest event occurrences drop first when the shared runtime queue exceeds 1,024.
+
+A modal always owns navigation when on top. A screen opts in with `CAPTURE`. Blocking pointer input
+is independent. Back prefers the declared `back.emit` over `closeOnBack`. The game supplies its own
+pause policy. In the five-document example, one `GameFlow` in a scene that stays loaded drains any old
+modals on creation, shows the title, and sets the time scale to zero. Reload reattaches the handlers,
+resets the round timer, and reads the menu's current volume.
 
 The owner's Q1 answer asks for complete stack tracking: "a modal opens above layout X, that modal opens another modal
 on top, the stack should know how to navigate back and what elements do/do not accept input". D40 and D41 answer it.

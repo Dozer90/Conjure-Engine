@@ -799,7 +799,112 @@ namespace {
     };
 }
 
+namespace {
+    struct required_widget {
+        editor_test::headless_editor editor = {};
+        std::filesystem::path folder = editor.project_directory() / "assets/ui";
+        std::string id = {};
+
+        static constexpr std::string_view SLOT = "assets://ui/slot.ui.json";
+        static constexpr std::string_view HUD = "assets://ui/hud.ui.json";
+        static constexpr std::string_view SOURCE =
+          R"({"format":"conjure.ui","version":1,"kind":"SCREEN","nextNodeId":3,"nextMemberId":1,)"
+          R"("contract":{"name":"Hud"},"root":{"id":1,"type":"panel","children":[)"
+          R"({"id":2,"use":"assets://ui/slot.ui.json"}]}})";
+
+        required_widget() {
+            (void) editor.ok("ui.create", core::json::object({{"path", HUD}, {"kind", "SCREEN"}}));
+            editor_test::write_file_with_folders(folder / "slot.ui.json",
+              R"({"format":"conjure.ui","version":1,"kind":"WIDGET","nextNodeId":2,"nextMemberId":1,)"
+              R"("contract":{"name":"Slot"},"root":{"id":1,"type":"panel"}})");
+            const auto imported = editor.ok("asset.import", core::json::object({{"source", "ui/slot.ui.json"}}));
+            id = imported.root()["uuid"].as_string();
+            // A stored use is readable even before that form can be played.
+            editor_test::write_file_with_folders(folder / "hud.ui.json", SOURCE);
+        }
+
+        [[nodiscard]] core::json::document ask(bool clear) const {
+            auto rows = core::json::document::array();
+            if (clear) {
+                rows.push_back(core::json::object({{"asset", id}, {"action", "clear"}}));
+            }
+            return core::json::object({{"asset", id}, {"resolutions", rows.root()}, {"dryRun", true}});
+        }
+    };
+}
+
 TEST_SUITE("editor/ui/panels/asset_browser_panel") {
+
+    TEST_CASE("asset_browser_panel - removing a missing widget reports and preserves the required path") {
+        required_widget test;
+        REQUIRE(std::filesystem::remove(test.folder / "slot.ui.json"));
+        auto args = test.ask(true);
+        CHECK_FALSE(test.editor.send("asset.delete", args).ok);
+        args.set("force", true);
+        const auto preview = test.editor.ok("asset.delete", args);
+        const auto dead = preview.root()["referenceRows"][0]["deadLinks"];
+        REQUIRE(dead.size() == 1);
+        CHECK(dead[0].as_string() == required_widget::HUD);
+        args.set("expected", preview.root()["expected"]);
+        args.set("dryRun", false);
+        const auto result = test.editor.ok("asset.delete", args);
+        REQUIRE(result.root()["brokenReferences"].size() == 1);
+        CHECK(result.root()["brokenReferences"][0].as_string() == required_widget::HUD);
+        CHECK(editor_test::read_text_file(test.folder / "hud.ui.json") == required_widget::SOURCE);
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(test.editor.context().asset_database());
+        CHECK_FALSE(database.find_by_path(required_widget::SLOT).has_value());
+    }
+
+    TEST_CASE("asset_browser_panel - a missing widget offers Replace only if every use can change") {
+        required_widget test;
+        bool replaceable = true;
+        SUBCASE("a stored widget use alone") {}
+        SUBCASE("another document also inherits the widget") {
+            editor_test::write_file_with_folders(test.folder / "child.ui.json",
+              R"({"format":"conjure.ui","version":1,"kind":"WIDGET","extends":"assets://ui/slot.ui.json",)"
+              R"("nextNodeId":1,"nextMemberId":1,"contract":{"name":"Child"}})");
+            (void) test.editor.ok("asset.import", core::json::object({{"source", "ui/child.ui.json"}}));
+            replaceable = false;
+        }
+        REQUIRE(std::filesystem::remove(test.folder / "slot.ui.json"));
+        const auto preview = test.editor.ok("asset.delete", test.ask(false));
+        const auto rows = preview.root()["referenceRows"];
+        REQUIRE(rows.size() == 1);
+        CHECK(rows[0]["canReplace"].as_bool() == replaceable);
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        panel.request_delete(test.editor.context(), test.id, required_widget::SLOT);
+        REQUIRE(panel.has_pending_missing_delete());
+        frames(scope, panel, test.editor, 3);
+        const auto offered = [](std::string_view label) {
+            for (const auto &button : items_of(kit::widget_kind::BUTTON)) {
+                if (record().text_of(button) == label) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        CHECK(offered("Remove Anyway"));
+        CHECK(offered("Replace...") == replaceable);
+    }
+
+    TEST_CASE("asset_browser_panel - an existing widget refuses None with the reason even with force") {
+        required_widget test;
+        const auto preview = test.editor.ok("asset.delete", test.ask(false));
+        const auto row = preview.root()["referenceRows"][0];
+        const auto why = row["reason"].as_string();
+        REQUIRE(why.find("widget") != std::string_view::npos);
+        CHECK(row["canReplace"].as_bool());
+        CHECK(row["deadLinks"].size() == 0);
+        auto args = test.ask(true);
+        args.set("force", true);
+        const auto refused = test.editor.send("asset.delete", args);
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorMessage.find(why) != std::string::npos);
+        CHECK(std::filesystem::exists(test.folder / "slot.ui.json"));
+        CHECK(editor_test::read_text_file(test.folder / "hud.ui.json") == required_widget::SOURCE);
+    }
 
     TEST_CASE("asset_browser_panel - repeated Ctrl+D advances the selected prefab number") {
         editor_test::headless_editor editor = {};

@@ -6,7 +6,9 @@ endif()
 
 conjure_add_test_module(ui
     SOURCES
+        test_aspect_frame.cpp
         test_capabilities.cpp
+        test_containers.cpp
         test_context.cpp
         test_contract.cpp
         test_draw_data.cpp
@@ -21,15 +23,22 @@ conjure_add_test_module(ui
         test_paint.cpp
         test_providers.cpp
         test_register.cpp
+        test_render_transform.cpp
         test_store.cpp
         test_ui_document.cpp
         test_ui_registry.cpp
         test_ui_runtime.cpp
         test_value.cpp
+        test_value_data.cpp
         ui_paint_support.h
         ui_test_support.h
         model/test_binding_compiler.cpp
+        model/test_date_pattern.cpp
         model/test_importer.cpp
+        model/test_inheritance.cpp
+        model/test_layout_forms.cpp
+        model/test_literal.cpp
+        model/test_stored_forms.cpp
     DEPS
         conjure::thirdparty::yyjson
         conjure::text_test_fakes

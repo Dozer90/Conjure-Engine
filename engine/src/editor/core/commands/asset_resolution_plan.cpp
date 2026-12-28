@@ -237,6 +237,7 @@ namespace conjure::editor::resolving {
             std::set<std::string> stuck = {};       // the users with a place that can't be cleared
             std::string why = "";
             bool instances = false;
+            bool required = false;
             for (const auto &use : entry.sites) {
                 facts.push_back(std::format("{}:{}:{}:{}:{}:{}:{}", key, use.owner, use.entity, use.component,
                   use.pointer, use.stamp, use.reason));
@@ -245,6 +246,10 @@ namespace conjure::editor::resolving {
                 }
                 users.insert(use.owner);
                 instances = instances || use.kind == storage::INSTANCE;
+                if (use.kind == storage::REQUIRED_PATH) {
+                    required = true;
+                    stuck.insert(use.owner);
+                }
                 if (!use.reason.empty()) {
                     why = use.reason;
                     stuck.insert(use.owner);
@@ -259,6 +264,10 @@ namespace conjure::editor::resolving {
             if (users.empty()) {
                 work.choices.erase(key);
                 continue;
+            }
+            const bool canReplace = why.empty() && !instances && !entry.type.empty();
+            if (required && why.empty()) {
+                why = "A UI document needs a widget here. Keep it or choose another widget.";
             }
             const auto &answer = work.choices[key];
             if (answer.action.empty()) {
@@ -276,7 +285,7 @@ namespace conjure::editor::resolving {
                 }
                 if (!why.empty() && force && entry.missing && answer.action == "clear") {
                     broken.insert(stuck.begin(), stuck.end());
-                } else if (!why.empty()) {
+                } else if (!why.empty() && !(answer.action == "replace" && canReplace)) {
                     invocation.errorDetails.set("missingSource", entry.missing);
                     invocation.errorDetails.set("path", entry.path);
                     invocation.errorDetails.set("count", static_cast<u64>(stuck.size()));
@@ -295,7 +304,7 @@ namespace conjure::editor::resolving {
               {"action", answer.action}, {"to", answer.to}, {"reason", why},
               {"deadLinks", names_array(stuck, work.folder.empty() && entry.missing ? stuck.size() : 0)},
               {"canMove", !work.folder.empty() && !entry.missing && !entry.type.empty()},
-              {"canReplace", why.empty() && !instances && !entry.type.empty()}
+              {"canReplace", canReplace}
             }));
         }
         auto rows = core::json::document::array();

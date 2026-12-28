@@ -2,6 +2,7 @@
 
 #include "conjure/ui/handles.h"
 #include "conjure/ui/value.h"
+#include "conjure/ui/value_data.h"
 
 #include "conjure/core/api.h"
 #include "conjure/core/enum_flags.h"
@@ -9,7 +10,7 @@
 #include "conjure/core/types.h"
 
 #include <array>
-#include <cstddef>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -17,8 +18,10 @@
 // The presentation store (docs/design/19_ui_system.md 5): every member of one instance, with the value the frontend
 // sees (published), the value a writer staged this frame (pending) and the value published before the last change
 // (previous). Backend, step-1, editor and protocol writes are staged and published together at step 3; step-4
-// frontend writes go straight to the published value. Sized once from the contract and never resized; a STRING
-// member rotates three capacity-keeping buffers, so publishing copies nothing and a steady frame allocates nothing.
+// frontend writes go straight to the published value. Sized once from the contract and never resized; a STRING, a
+// LOCALISED_TEXT, a RECORD and a LIST member rotates three capacity-keeping buffers, so publishing copies nothing and a
+// steady frame allocates nothing. A value is checked against its member's type before it is kept (check_value), so what
+// the store gives back always reads.
 //
 //   ui::presentation_store store(layout);                          // one member_layout per member
 //   CONJURE_CHECK_OK(store.stage(SCORE, ui::value_view::of_int(10), ui::change_origin::BACKEND, {}));
@@ -40,13 +43,15 @@ namespace conjure::ui {
     CONJURE_ENUM_FLAGS(member_flags);
 
     /// <summary>
-    /// What the store needs of one member, in member-index order: its kind, its direction, the bytes a STRING
-    /// reserves and its default. A STRING default views bytes the caller owns only until the store is built.
+    /// What the store needs of one member, in member-index order: its kind and type, its direction, the bytes a kind
+    /// that views them reserves, and its default. A default's bytes are the caller's, only until the store is built.
     /// </summary>
     struct member_layout {
         value_view defaultValue = {};                       // its kind is the member's kind
-        u32 capacity = DEFAULT_STRING_CAPACITY;             // STRING: bytes reserved per buffer (maxBytes)
+        u32 capacity = DEFAULT_STRING_CAPACITY;             // the kinds that view bytes: reserved per buffer
         member_direction direction = member_direction::SHARED;
+        u32 enumValues = 0;                                 // ENUM: how many values its enum has
+        std::shared_ptr<const record_type> record = {};     // RECORD and LIST: the type of the record or the rows
     };
 
     /// <summary>
@@ -111,18 +116,11 @@ namespace conjure::ui {
     /// </summary>
     class CONJURE_API presentation_store {
         private:
-            /// <summary>
-            /// 24 bytes holding an inline value, native byte order; a STRING member's cells are unused (its bytes
-            /// live in its string buffers).
-            /// </summary>
-            struct value_cell {
-                alignas(8) std::array<std::byte, 24> bytes = {};
-            };
-
             struct member_slot {
-                value_cell published = {};
-                value_cell pending = {};                    // meaningful while PENDING is set
-                value_cell previous = {};                   // the value published before the last change
+                // An inline kind's values; the bytes of the other kinds are in the member's buffers.
+                inline_value published = {};
+                inline_value pending = {};                  // meaningful while PENDING is set
+                inline_value previous = {};                 // the value published before the last change
                 u64 lastChangeFrame = 0;
                 change_cause lastCause = {};                // the cause of the published value
                 change_cause pendingCause = {};             // the cause of the staged value, while PENDING
@@ -130,7 +128,7 @@ namespace conjure::ui {
                 u32 writerTag = 0;                          // the published value's writer: script slot or reaction id
                 u32 pendingWriterTag = 0;                   // the staged value's writer, while PENDING
                 u32 conflictWriterTag = 0;                  // the replaced USER edit's writer, while CONFLICT
-                u32 text = 0;                               // STRING: index into mTexts
+                u32 type = 0;                               // its index in mBuffers; ENUM: how many values it has
                 change_origin lastOrigin = change_origin::DEFAULT;
                 change_origin pendingOrigin = change_origin::DEFAULT;
                 member_flags flags = member_flags::NONE;
@@ -139,27 +137,28 @@ namespace conjure::ui {
             };
 
             /// <summary>
-            /// The three buffers of a STRING member; publication rotates which one is pending, published and
-            /// previous, so it copies nothing.
+            /// The three buffers of a member whose kind views bytes, and its rows' type; publication rotates which one
+            /// is pending, published and previous, so it copies nothing.
             /// </summary>
-            struct text_buffers {
+            struct byte_buffers {
                 std::array<std::string, 3> buffers = {};
+                std::shared_ptr<const record_type> record = {};
                 u8 published = 0;
                 u8 pending = 1;
                 u8 previous = 2;
             };
 
             std::vector<member_slot> mSlots = {};           // sized at construction, never resized
-            std::vector<text_buffers> mTexts = {};
+            std::vector<byte_buffers> mBuffers = {};
             std::vector<member_index> mPendingMembers = {};  // members with PENDING set; capacity kept
             std::vector<member_index> mChangedMembers = {};  // members with CHANGED set; capacity kept
             bool mPublishing = false;                       // inside publish(): the sink may not stage or publish
 
         public:
             /// <summary>
-            /// A store of one member per layout entry, each published at its default with origin DEFAULT. A member
-            /// of a kind the store does not hold (is_stored_kind false) asserts and holds a BOOL; contracts refuse
-            /// those kinds before a store is built. A STRING default longer than MAX_STRING_BYTES is cut at it.
+            /// A store of one member per layout entry, each published at its default with origin DEFAULT. A STRING
+            /// default longer than MAX_STRING_BYTES is cut at it; another default that does not fit its member's type
+            /// asserts and is the kind's zero value.
             /// </summary>
             explicit presentation_store(std::span<const member_layout> members);
             ~presentation_store();
@@ -174,10 +173,10 @@ namespace conjure::ui {
             /// Stages a value for the next publication (19 5.2): BACKEND, USER, EDITOR, AGENT, PREVIEW,
             /// APPLY_STATE, RELOAD and RESET writes. A later stage of the same member replaces the earlier one.
             /// Fails with UNKNOWN_MEMBER, KIND_MISMATCH, READ_ONLY (a BACKEND write to an OUTPUT member, a USER
-            /// write to an INPUT one), INVALID_ARGUMENT (a STRING over MAX_STRING_BYTES, naming the member; or a
-            /// FRONTEND or DEFAULT origin, which never stages), INVALID_STATE (asserting: a sink staging inside
-            /// publish) and writes nothing then. A STRING view the store returned for this member's staged value is
-            /// invalid after the next stage of it.
+            /// write to an INPUT one), INVALID_ARGUMENT (a value check_value refuses, naming the member; or a FRONTEND
+            /// or DEFAULT origin, which never stages), INVALID_STATE (asserting: a sink staging inside publish) and
+            /// writes nothing then. The bytes of a value the store returned for this member's staged value are invalid
+            /// after the next stage of it.
             /// </summary>
             [[nodiscard]] core::result<void> stage(
               member_index member,
@@ -192,7 +191,7 @@ namespace conjure::ui {
             /// value is kept, CHANGED set and the cause, writer and 'frameIndex' (the frame being run) recorded when
             /// it differs. A value staged for the member still publishes at the next step 3 if it differs from this
             /// one. Fails with UNKNOWN_MEMBER, KIND_MISMATCH, READ_ONLY (an INPUT member) and INVALID_ARGUMENT (a
-            /// STRING over MAX_STRING_BYTES).
+            /// value check_value refuses).
             /// </summary>
             [[nodiscard]] core::result<void> write_frontend(
               u64 frameIndex,
@@ -286,7 +285,7 @@ namespace conjure::ui {
               const value_view &value,
               bool frontend
             ) const;
-            void store_value(member_slot &slot, value_cell &cell, u8 textBuffer, const value_view &value);
-            [[nodiscard]] value_view view_of(const member_slot &slot, const value_cell &cell, u8 textBuffer) const;
+            void store_value(member_slot &slot, inline_value &cell, u8 buffer, const value_view &value);
+            [[nodiscard]] value_view view_of(const member_slot &slot, const inline_value &cell, u8 buffer) const;
     };
 }

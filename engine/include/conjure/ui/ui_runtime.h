@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -40,6 +41,10 @@ namespace conjure::core::jobs {
     class job_system;
 }
 
+namespace conjure::platform {
+    enum class cursor_mode : u8;
+}
+
 namespace conjure::ui {
 
     class ui_document;  // conjure/ui/ui_document.h: an imported UI document (its compiled program and contract)
@@ -62,6 +67,7 @@ namespace conjure::ui {
     struct subscription_desc {
         instance_handle instance = {};
         member_index event = NO_MEMBER;         // the event's member index, a declared or a generated Changed event
+        u64 contractHash = 0;                   // the contract the index is of, the instance's or a base's; 0: its own
         u32 managedSlot = 0;                    // the slot of the handler in the managed dispatcher's table
         u32 managedGeneration = 0;
         u32 ownerScript = 0;                    // the script slot that subscribed; 0 for none
@@ -86,13 +92,83 @@ namespace conjure::ui {
     };
 
     /// <summary>
+    /// What a finder found (19 6.3, 8.3): a finder reports and never fails. The values are stable.
+    /// </summary>
+    enum class lookup_status : u8 {
+        OK,
+        NOT_FOUND,              // nothing in the instance's document has the name
+        NOT_EXPOSED,            // something has it that the contract does not expose
+        AMBIGUOUS,              // several rows of a repeat have it
+        KIND_MISMATCH,          // what has the name is of another kind than the finder looks for
+        CONTRACT_MISMATCH,      // the widget's contract is not the one asked for
+        INSTANCE_NOT_ALIVE
+    };
+
+    /// <summary>
+    /// What an exposed element is, which decides the C# type that shows it.
+    /// </summary>
+    enum class element_type : u8 {
+        PANEL,
+        IMAGE,
+        LABEL,
+        BUTTON,
+        CONTAINER       // a stack, a grid or another node that lays its children out
+    };
+
+    /// <summary>
+    /// What Game code reads and writes of an exposed element (19 7.1).
+    /// </summary>
+    enum class element_property : u8 {
+        VISIBLE,        // BOOL, every type
+        ENABLED,        // BOOL, a button
+        LABEL_TEXT,     // STRING, a label
+        COLOUR,         // COLOUR, every type but a container
+        IMAGE,          // ASSET, an image
+        VALUE           // no element of this version has one
+    };
+
+    /// <summary>
+    /// An exposed property found by name.
+    /// </summary>
+    struct param_lookup {
+        lookup_status status = lookup_status::NOT_FOUND;
+        value_kind kind = value_kind::BOOL;                 // the rest only with OK
+        member_direction direction = member_direction::SHARED;
+        member_index member = NO_MEMBER;
+        // What tells the type from another of its kind: for ENUM, RECORD and LIST the hash of the enum or the record,
+        // which the generated C# type has too; for ASSET 1 an image, 2 a document, 3 audio, 4 a font and 0 any.
+        u64 typeHash = 0;
+    };
+
+    /// <summary>
+    /// An exposed element found by name.
+    /// </summary>
+    struct element_lookup {
+        lookup_status status = lookup_status::NOT_FOUND;
+        element_type type = element_type::PANEL;            // the rest only with OK
+        element_handle element = {};
+    };
+
+    /// <summary>
+    /// The most contexts a runtime has at a time.
+    /// </summary>
+    inline constexpr u32 MAX_CONTEXTS = 256;
+
+    /// <summary>
     /// The most manager operations one context queues in a frame (19 16.4); a further one fails with QUEUE_FULL.
     /// </summary>
     inline constexpr u32 MAX_MANAGER_OPERATIONS = 4096;
 
     /// <summary>
-    /// The most event occurrences one context holds for step 2 (19 4.5): while dispatch does not run (the editor is
-    /// paused) the oldest are dropped past it, with one WARN per frame naming the count.
+    /// The most element properties Game code writes of one instance in a frame that are no members of its contract
+    /// (set_element); a further one fails with QUEUE_FULL.
+    /// </summary>
+    inline constexpr u32 MAX_ELEMENT_WRITES = 4096;
+
+    /// <summary>
+    /// The most event occurrences a runtime's contexts hold for step 2 (19 4.5), in one queue that keeps their order:
+    /// while dispatch does not run (the editor is paused) the oldest are dropped past it, with one WARN per frame
+    /// naming the count.
     /// </summary>
     inline constexpr u32 MAX_QUEUED_OCCURRENCES = 1024;
 
@@ -121,8 +197,8 @@ namespace conjure::ui {
 
         public:
             /// <summary>
-            /// A runtime with its GAME context. A game context that is not of kind GAME, or whose scale policy is
-            /// not MATCH_MIN, asserts and is created as the default.
+            /// A runtime with its GAME context. A game context that is not of kind GAME, or that create_context would
+            /// refuse, asserts and is created as the default.
             /// </summary>
             explicit ui_runtime(const runtime_desc &desc);
             ~ui_runtime();
@@ -142,6 +218,28 @@ namespace conjure::ui {
             /// The context of that id, or nullptr.
             /// </summary>
             [[nodiscard]] ui_context *find_context(context_id context) noexcept;
+
+            /// <summary>
+            /// Adds a context (19 6.5): one of kind GAME for a player of a split screen, whose surface is that player's
+            /// part of the game picture, or a PREVIEW with a target of its own. Contexts are drawn, and asked for the
+            /// pointer from the last one on, in the order of their ids. Fails with WRONG_THREAD, NOT_YET_SUPPORTED (a
+            /// PANEL), INVALID_ARGUMENT (a player that is neither below MAX_PLAYERS nor PLAYER_ANY, a reference size
+            /// that is not finite and above 0) and LIMIT_REACHED (MAX_CONTEXTS).
+            /// </summary>
+            [[nodiscard]] core::result<context_id> create_context(const context_desc &desc);
+
+            /// <summary>
+            /// Destroys a context and its instances, each as destroy_instance does. Its id may be given out again;
+            /// handles from before stay dead. Fails with WRONG_THREAD, CONTEXT_NOT_FOUND and INVALID_ARGUMENT (the
+            /// GAME context, which lives as long as the runtime).
+            /// </summary>
+            core::result<void> destroy_context(context_id context);
+
+            /// <summary>
+            /// The ids of the live contexts, the GAME context's first, in the order they are drawn. Valid until a
+            /// context is created or destroyed.
+            /// </summary>
+            [[nodiscard]] std::span<const context_id> contexts() const noexcept;
 
             /// <summary>
             /// Installs the image metrics provider layout asks (nullptr removes it); every measure is taken again.
@@ -187,6 +285,18 @@ namespace conjure::ui {
             void set_surface(context_id context, const math::rect &surface) noexcept;
 
             /// <summary>
+            /// Sets what a context's safe_area containers keep clear at each edge of its surface, in pixels (19 11.3).
+            /// Main thread.
+            /// </summary>
+            void set_safe_area(context_id context, const insets &safeArea) noexcept;
+
+            /// <summary>
+            /// Sets the OS scale of the window the contexts show in, by which one that scales PHYSICAL multiplies (19
+            /// 11.3); the engine passes it each frame. Main thread.
+            /// </summary>
+            void set_content_scale(f32 contentScale) noexcept;
+
+            /// <summary>
             /// Creates a hidden instance of an imported document in a context (19 6.2: STARTUP entries are created
             /// LOADED and hidden). Fails with WRONG_THREAD, CONTEXT_NOT_FOUND, INVALID_ARGUMENT (a document that holds
             /// no program), LIMIT_REACHED and the context's errors.
@@ -204,8 +314,9 @@ namespace conjure::ui {
             core::result<void> destroy_instance(instance_handle instance);
 
             /// <summary>
-            /// Destroys every instance, subscription and queued occurrence of every context (Play stopping, 19 8.6),
-            /// appending no released deliveries: the managed side is torn down with it.
+            /// Destroys the instances of the GAME context, and every other context but the previews, with their
+            /// subscriptions and queued occurrences (Play stopping, 19 8.6). No released deliveries are appended: the
+            /// managed side is torn down with it. The editor's previews stay as they are (19 17.3).
             /// </summary>
             void destroy_all_instances();
 
@@ -229,16 +340,18 @@ namespace conjure::ui {
             [[nodiscard]] bool is_alive(instance_handle instance) const noexcept;
 
             /// <summary>
-            /// True when the live instance's contract hash is 'contractHash' (19 8.8). Fails with
+            /// True when 'contractHash' is the live instance's contract (19 8.8) or one that it extends (18.9): a
+            /// facade of a base works on every widget derived from it, its member indices with it. Fails with
             /// INSTANCE_NOT_ALIVE.
             /// </summary>
             [[nodiscard]] core::result<bool> matches(instance_handle instance, u64 contractHash) const;
 
             /// <summary>
-            /// Stages a backend value (19 5.2, 4.3, 8.2) with origin BACKEND. 'contractHash' is the C# facade's: one
-            /// u64 compare with the instance's, before the member index is read, fails with CONTRACT_MISMATCH and
+            /// Stages a backend value (19 5.2, 4.3, 8.2) with origin BACKEND. 'contractHash' is the C# facade's, whose
+            /// index 'member' is: one that does not match (matches) fails with CONTRACT_MISMATCH and
             /// writes nothing, so a facade older than a reloaded document never writes the wrong slot. Every hash is
-            /// checked; no value skips the check. Other errors as ui_context::stage.
+            /// checked; no value skips the check. A member of an exposed element that a binding writes fails with
+            /// BINDING_OWNED. Other errors as ui_context::stage.
             /// </summary>
             [[nodiscard]] core::result<void> set_value(
               instance_handle instance,
@@ -249,8 +362,9 @@ namespace conjure::ui {
             );
 
             /// <summary>
-            /// The value Game code reads (read-your-writes, 19 8.2). Fails with CONTRACT_MISMATCH as set_value, then
-            /// as ui_context::read.
+            /// The value Game code reads (read-your-writes, 19 8.2); for a member of an exposed element that a binding
+            /// writes, what the binding last gave it. Fails with CONTRACT_MISMATCH as set_value, then as
+            /// ui_context::read.
             /// </summary>
             [[nodiscard]] core::result<value_view> get_value(
               instance_handle instance,
@@ -259,8 +373,58 @@ namespace conjure::ui {
             ) const;
 
             /// <summary>
-            /// Subscribes a managed handler to an instance's event (19 8.5, 8.6). Fails with WRONG_THREAD,
-            /// INSTANCE_NOT_ALIVE and UNKNOWN_MEMBER (no event of that index).
+            /// The exposed property of that name (19 6.3); KIND_MISMATCH for an exposed event or element, NOT_EXPOSED
+            /// for a node the contract does not list. Main thread, as the finders below.
+            /// </summary>
+            [[nodiscard]] param_lookup find_param(instance_handle instance, std::string_view name) const;
+
+            /// <summary>
+            /// The exposed element at 'path' (19 6.3): its name, or names with '/' between them where the earlier ones
+            /// are scopes of their own, which no element of this version is. The statuses are find_param's.
+            /// </summary>
+            [[nodiscard]] element_lookup find_element(instance_handle instance, std::string_view path) const;
+
+            /// <summary>
+            /// Every exposed element at 'path', those of a repeat's rows each, into 'elements' as far as it reaches.
+            /// Returns how many there are.
+            /// </summary>
+            u32 find_elements(
+              instance_handle instance,
+              std::string_view path,
+              std::span<element_handle> elements
+            ) const;
+
+            /// <summary>
+            /// The instances of a context whose contract matches (matches; 19 6.4), shown or not, into 'instances' as
+            /// far as it reaches. Returns how many there are.
+            /// </summary>
+            u32 find_instances(context_id context, u64 contractHash, std::span<instance_handle> instances) const;
+
+            /// <summary>
+            /// Writes a property of an exposed element (19 5.2). One the contract lists is that member: it is staged as
+            /// set_value stages it. Another waits in the instance's queue for the next step 4.1; the last write of a
+            /// frame stands. Fails with WRONG_THREAD, INSTANCE_NOT_ALIVE, ELEMENT_NOT_ALIVE, NOT_EXPOSED,
+            /// UNKNOWN_MEMBER (a property its type lacks), KIND_MISMATCH, INVALID_ARGUMENT (a STRING over
+            /// MAX_STRING_BYTES), BINDING_OWNED and QUEUE_FULL (MAX_ELEMENT_WRITES).
+            /// </summary>
+            [[nodiscard]] core::result<void> set_element(
+              element_handle element,
+              element_property property,
+              const value_view &value,
+              u32 writerTag = 0
+            );
+
+            /// <summary>
+            /// The value of an exposed element's property: the one written this frame, if any, else the one it shows. A
+            /// STRING views bytes that live until the property's next write or the next frame step. Fails as
+            /// set_element does for the handle and the property.
+            /// </summary>
+            [[nodiscard]] core::result<value_view> get_element(element_handle element, element_property property) const;
+
+            /// <summary>
+            /// Subscribes a managed handler to an instance's event (19 8.5, 8.6), an event of the contract or the
+            /// Changed event of a property. Fails with WRONG_THREAD, INSTANCE_NOT_ALIVE and UNKNOWN_MEMBER (no event of
+            /// that index; an exposed element's member has none).
             /// </summary>
             [[nodiscard]] core::result<subscription_handle> subscribe(const subscription_desc &desc);
 
@@ -294,18 +458,59 @@ namespace conjure::ui {
             [[nodiscard]] instance_handle active_screen(context_id context) const noexcept;
 
             /// <summary>
-            /// Step 1 (19 4.2, 14.2): routes one pumped event to the GAME context, pointer positions in its surface
-            /// pixels. A left press on a button of the shown screen arms it and returns true; the release over the
-            /// same button is its click, which runs the button's routes (emit queues the event for step 2) and returns
-            /// false, as releases and level events always do. While the context's surface is empty, every event but
-            /// focus and cursor enter or leave is ignored, and an armed press is forgotten.
+            /// Queues a modal over this context's screen. Duplicates and a seventeenth modal are refused.
+            /// </summary>
+            [[nodiscard]] core::result<void> push_modal(instance_handle instance);
+
+            /// <summary>
+            /// Queues closing the top modal in the game's context, or the named modal in its own context if it
+            /// still tops the projected stack. Returns false when there is no matching modal.
+            /// </summary>
+            [[nodiscard]] core::result<bool> pop_modal(instance_handle expected = {});
+
+            /// <summary>
+            /// Hides an instance at publication. A hidden modal takes its descendants with it. Values are kept.
+            /// </summary>
+            [[nodiscard]] core::result<void> hide(instance_handle instance);
+
+            /// <summary>
+            /// The highest published modal, or the null handle.
+            /// </summary>
+            [[nodiscard]] instance_handle top_modal(context_id context) const noexcept;
+
+            /// <summary>
+            /// Sets the window cursor mode before routing its events. A change resets the movement baseline.
+            /// A disabled cursor reports virtual positions which cannot target controls.
+            /// </summary>
+            void set_cursor_mode(platform::cursor_mode mode) noexcept;
+
+            /// <summary>
+            /// Step 1 (19 4.2, 6.5, 14.2): routes one pumped event to the game's contexts the mouse belongs to, those
+            /// of player 0 and of any player; positions are pixels of the game picture, which their surfaces are parts
+            /// of. A left press on a button of a shown screen arms it and returns true; where contexts lie over one
+            /// another, the one drawn last is asked first and a press it takes goes no further. The release over the
+            /// same button is its click, which runs the button's routes (emit queues the event for step 2, with the
+            /// context and acting player). Releases and level events always reach the game. Keyboard and mouse
+            /// act as player 0. A pad navigates its player's menu or a shared one, with its own focus and repeat.
+            /// An empty surface takes no press and forgets an armed one. When shown it knows the last pointer.
             /// </summary>
             [[nodiscard]] bool route_event(const platform::event &event);
 
             /// <summary>
-            /// True when the pointer is over an interactive element of the GAME context (19 4.2, UI.CapturesPointer).
+            /// True when the pointer is over an interactive element of a context route_event asks (19 4.2,
+            /// UI.CapturesPointer).
             /// </summary>
             [[nodiscard]] bool captures_pointer() const noexcept;
+
+            /// <summary>
+            /// Whether the game has a menu which takes navigation. Stick levels still reach gameplay.
+            /// </summary>
+            [[nodiscard]] bool captures_navigation() const noexcept;
+
+            /// <summary>
+            /// Advances held directions after the pump, on the unscaled UI clock.
+            /// </summary>
+            void route_tick(f32 seconds);
 
             /// <summary>
             /// Step 2a (19 8.5, 8.6): the released deliveries of subscriptions whose instance was destroyed since the
@@ -322,9 +527,9 @@ namespace conjure::ui {
             u32 publish(u64 frameIndex);
 
             /// <summary>
-            /// Step 4 (19 4.1, 10.4): 4.1 apply, 4.2 bind (only bindings whose sources changed), 4.7 layout and 4.8
-            /// paint of the contexts with work; a context with an empty surface keeps its layout, paints nothing and
-            /// forgets an armed press.
+            /// Step 4 (19 4.1, 10.4): 4.1 apply (what Game code wrote of exposed elements), 4.2 bind (only bindings
+            /// whose sources changed), 4.7 layout and 4.8 paint of the contexts with work; a context with an empty
+            /// surface keeps its layout, paints nothing and forgets an armed press.
             /// </summary>
             void update(f32 deltaSeconds);
 

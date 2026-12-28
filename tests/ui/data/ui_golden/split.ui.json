@@ -1,0 +1,314 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 32,
+  "nextMemberId": 1,
+  "contract": {"name": "SplitGolden", "properties": [], "events": []},
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "name": "Root",
+    "children": [
+      {
+        "id": 2,
+        "type": "split",
+        "name": "MapSplit",
+        "axis": "ROW",
+        "ratio": 0.35,
+        "minFirst": 200,
+        "minSecond": 200,
+        "divider": 12,
+        "layout": {
+          "x": {"anchor": 0, "position": 60, "size": {"mode": "FIXED", "value": 1100}},
+          "y": {"anchor": 0, "position": 60, "size": {"mode": "FIXED", "value": 420}},
+          "pivot": [0, 0]
+        },
+        "children": [
+          {"id": 3, "type": "image", "image": "assets://ui/portrait.png"},
+          {
+            "id": 4,
+            "type": "split",
+            "axis": "COLUMN",
+            "ratio": 0.1,
+            "minFirst": 90,
+            "minSecond": 120,
+            "children": [
+              {"id": 5, "type": "panel", "colour": [0.9, 0.6, 0.1, 1]},
+              {
+                "id": 6,
+                "type": "panel",
+                "colour": [0.02, 0.03, 0.05, 0.9],
+                "layout": {},
+                "children": [
+                  {
+                    "id": 7,
+                    "type": "scroll_view",
+                    "name": "List",
+                    "axis": "COLUMN",
+                    "layout": {"x": {"anchor": [0, 1], "insets": [16, 16]}, "y": {"anchor": [0, 1], "insets": [16, 16]}},
+                    "children": [
+                      {
+                        "id": 8,
+                        "type": "panel",
+                        "colour": [0.8, 0.1, 0.1, 1],
+                        "layout": {"y": {"size": {"mode": "FIXED", "value": 56}}},
+                        "children": [
+                          {
+                            "id": 9,
+                            "type": "label",
+                            "text": "Row 1",
+                            "size": 30,
+                            "colour": [1, 1, 1, 1],
+                            "layout": {
+                              "x": {"anchor": 0, "position": 12},
+                              "y": {"anchor": 0.5, "position": 0},
+                              "pivot": [0, 0.5]
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": 10,
+                        "type": "panel",
+                        "colour": [0.1, 0.6, 0.2, 1],
+                        "layout": {"y": {"size": {"mode": "FIXED", "value": 56}}},
+                        "children": [
+                          {
+                            "id": 11,
+                            "type": "label",
+                            "text": "Row 2",
+                            "size": 30,
+                            "colour": [1, 1, 1, 1],
+                            "layout": {
+                              "x": {"anchor": 0, "position": 12},
+                              "y": {"anchor": 0.5, "position": 0},
+                              "pivot": [0, 0.5]
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": 12,
+                        "type": "panel",
+                        "colour": [0.1, 0.25, 0.9, 1],
+                        "layout": {"y": {"size": {"mode": "FIXED", "value": 56}}},
+                        "children": [
+                          {
+                            "id": 13,
+                            "type": "label",
+                            "text": "Row 3",
+                            "size": 30,
+                            "colour": [1, 1, 1, 1],
+                            "layout": {
+                              "x": {"anchor": 0, "position": 12},
+                              "y": {"anchor": 0.5, "position": 0},
+                              "pivot": [0, 0.5]
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": 14,
+                        "type": "panel",
+                        "colour": [0.8, 0.1, 0.1, 1],
+                        "layout": {"y": {"size": {"mode": "FIXED", "value": 56}}},
+                        "children": [
+                          {
+                            "id": 15,
+                            "type": "label",
+                            "text": "Row 4",
+                            "size": 30,
+                            "colour": [1, 1, 1, 1],
+                            "layout": {
+                              "x": {"anchor": 0, "position": 12},
+                              "y": {"anchor": 0.5, "position": 0},
+                              "pivot": [0, 0.5]
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": 16,
+                        "type": "panel",
+                        "colour": [0.1, 0.6, 0.2, 1],
+                        "layout": {"y": {"size": {"mode": "FIXED", "value": 56}}},
+                        "children": [
+                          {
+                            "id": 17,
+                            "type": "label",
+                            "text": "Row 5",
+                            "size": 30,
+                            "colour": [1, 1, 1, 1],
+                            "layout": {
+                              "x": {"anchor": 0, "position": 12},
+                              "y": {"anchor": 0.5, "position": 0},
+                              "pivot": [0, 0.5]
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": 18,
+                        "type": "panel",
+                        "colour": [0.1, 0.25, 0.9, 1],
+                        "layout": {"y": {"size": {"mode": "FIXED", "value": 56}}},
+                        "children": [
+                          {
+                            "id": 19,
+                            "type": "label",
+                            "text": "Row 6",
+                            "size": 30,
+                            "colour": [1, 1, 1, 1],
+                            "layout": {
+                              "x": {"anchor": 0, "position": 12},
+                              "y": {"anchor": 0.5, "position": 0},
+                              "pivot": [0, 0.5]
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": 20,
+                        "type": "panel",
+                        "colour": [0.8, 0.1, 0.1, 1],
+                        "layout": {"y": {"size": {"mode": "FIXED", "value": 56}}},
+                        "children": [
+                          {
+                            "id": 21,
+                            "type": "label",
+                            "text": "Row 7",
+                            "size": 30,
+                            "colour": [1, 1, 1, 1],
+                            "layout": {
+                              "x": {"anchor": 0, "position": 12},
+                              "y": {"anchor": 0.5, "position": 0},
+                              "pivot": [0, 0.5]
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": 22,
+                        "type": "panel",
+                        "colour": [0.1, 0.6, 0.2, 1],
+                        "layout": {"y": {"size": {"mode": "FIXED", "value": 56}}},
+                        "children": [
+                          {
+                            "id": 23,
+                            "type": "label",
+                            "text": "Row 8",
+                            "size": 30,
+                            "colour": [1, 1, 1, 1],
+                            "layout": {
+                              "x": {"anchor": 0, "position": 12},
+                              "y": {"anchor": 0.5, "position": 0},
+                              "pivot": [0, 0.5]
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": 24,
+        "type": "panel",
+        "name": "Port",
+        "clip": true,
+        "colour": [0.02, 0.03, 0.05, 0.9],
+        "layout": {
+          "x": {"anchor": 0, "position": 1240, "size": {"mode": "FIXED", "value": 300}},
+          "y": {"anchor": 0, "position": 60, "size": {"mode": "FIXED", "value": 300}},
+          "pivot": [0, 0]
+        },
+        "children": [
+          {
+            "id": 25,
+            "type": "image",
+            "image": "assets://ui/portrait.png",
+            "layout": {
+              "x": {"anchor": 0, "position": -60, "size": {"mode": "FIXED", "value": 256}},
+              "y": {"anchor": 0, "position": 120, "size": {"mode": "FIXED", "value": 256}},
+              "pivot": [0, 0]
+            }
+          },
+          {
+            "id": 26,
+            "type": "panel",
+            "clip": true,
+            "colour": [0.1, 0.6, 0.2, 1],
+            "layout": {
+              "x": {"anchor": 0, "position": 180, "size": {"mode": "FIXED", "value": 200}},
+              "y": {"anchor": 0, "position": 40, "size": {"mode": "FIXED", "value": 100}},
+              "pivot": [0, 0]
+            },
+            "children": [
+              {
+                "id": 27,
+                "type": "label",
+                "text": "Cut at both edges",
+                "size": 40,
+                "colour": [1, 1, 1, 1],
+                "layout": {"x": {"anchor": 0, "position": -20}, "y": {"anchor": 0, "position": 60}, "pivot": [0, 0]}
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": 28,
+        "type": "panel",
+        "name": "Faded",
+        "colour": [0.1, 0.25, 0.9, 1],
+        "opacity": 0.5,
+        "layout": {
+          "x": {"anchor": 0, "position": 1240, "size": {"mode": "FIXED", "value": 300}},
+          "y": {"anchor": 0, "position": 400, "size": {"mode": "FIXED", "value": 80}},
+          "pivot": [0, 0]
+        },
+        "children": [
+          {
+            "id": 29,
+            "type": "label",
+            "text": "Half",
+            "size": 40,
+            "colour": [1, 1, 1, 1],
+            "opacity": 0.5,
+            "layout": {"x": {"anchor": 0, "position": 20}, "y": {"anchor": 0, "position": 12}, "pivot": [0, 0]}
+          },
+          {
+            "id": 30,
+            "type": "image",
+            "name": "FadedPicture",
+            "image": "assets://ui/portrait.png",
+            "layout": {
+              "x": {"anchor": 0, "position": 140, "size": {"mode": "FIXED", "value": 60}},
+              "y": {"anchor": 0, "position": 10, "size": {"mode": "FIXED", "value": 60}},
+              "pivot": [0, 0]
+            }
+          },
+          {
+            "id": 31,
+            "type": "image",
+            "name": "FadedFrame",
+            "image": "assets://ui/portrait.png",
+            "slice": [12, 12, 12, 12],
+            "layout": {
+              "x": {"anchor": 0, "position": 210, "size": {"mode": "FIXED", "value": 80}},
+              "y": {"anchor": 0, "position": 10, "size": {"mode": "FIXED", "value": 60}},
+              "pivot": [0, 0]
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "bindings": [],
+  "routes": []
+}

@@ -8,6 +8,7 @@
 
 #include <array>
 #include <atomic>
+#include <limits>
 #include <stop_token>
 #include <vector>
 
@@ -384,6 +385,78 @@ TEST_SUITE("ui/context") {
         CHECK(context.scale() == 0.5f);
         context.set_surface({.min = math::vec2(100.0f, 100.0f), .max = math::vec2(3940.0f, 2260.0f)});
         CHECK(context.scale() == 2.0f);
+    }
+
+    TEST_CASE("ui_context - MATCH_HEIGHT scales by the height alone, PHYSICAL by the OS scale alone") {
+        struct policy_row {
+            math::vec2 surface = math::vec2(0.0f);
+            f32 matchMin = 0.0f;
+            f32 matchHeight = 0.0f;
+        };
+        const std::array<policy_row, 4> rows = {{
+          {{1920.0f, 1080.0f}, 1.0f, 1.0f},
+          {{3840.0f, 1080.0f}, 1.0f, 1.0f},         // 32:9: the width grows, the height stays
+          {{1440.0f, 1080.0f}, 0.75f, 1.0f},        // 4:3
+          {{1280.0f, 540.0f}, 0.5f, 0.5f},
+        }};
+        for (const policy_row &row : rows) {
+            CAPTURE(row.surface.x);
+            CAPTURE(row.surface.y);
+            context_desc desc = {};
+            desc.surface = {.min = {10.0f, 20.0f}, .max = math::vec2(10.0f, 20.0f) + row.surface};
+            CHECK(ui_context(GAME_CONTEXT, desc).scale() == doctest::Approx(row.matchMin));
+            desc.scalePolicy = scale_policy::MATCH_HEIGHT;
+            CHECK(ui_context(GAME_CONTEXT, desc).scale() == doctest::Approx(row.matchHeight));
+            desc.scalePolicy = scale_policy::PHYSICAL;
+            CHECK(ui_context(GAME_CONTEXT, desc).scale() == 1.0f);
+            desc.contentScale = 1.5f;
+            CHECK(ui_context(GAME_CONTEXT, desc).scale() == 1.5f);
+        }
+
+        context_desc desc = {};
+        desc.scalePolicy = scale_policy::PHYSICAL;
+        ui_context context(GAME_CONTEXT, desc);
+        CHECK(context.scale() == 0.0f);         // no surface yet
+        context.set_surface({.min = math::vec2(0.0f), .max = math::vec2(800.0f, 600.0f)});
+        context.set_content_scale(1.25f);
+        CHECK(context.scale() == 1.25f);
+        for (const f32 refused : {0.0f, -2.0f, std::numeric_limits<f32>::quiet_NaN(),
+                                  std::numeric_limits<f32>::infinity()}) {
+            context.set_content_scale(refused);
+            context.set_scaling(scale_policy::MATCH_MIN, math::vec2(1920.0f, refused));
+            CHECK(context.scale() == 1.25f);
+        }
+    }
+
+    TEST_CASE("ui_context - a safe area keeps no inset below 0") {
+        context_desc desc = {};
+        desc.safeArea = {.left = 8.0f, .top = -4.0f};
+        ui_context context(GAME_CONTEXT, desc);
+        CHECK(context.desc().safeArea == insets{.left = 8.0f});
+        context.set_safe_area({.top = 5.0f, .right = std::numeric_limits<f32>::quiet_NaN(), .bottom = 6.0f});
+        CHECK(context.desc().safeArea == insets{.top = 5.0f, .bottom = 6.0f});
+    }
+
+    TEST_CASE("ui_context - reset starts over: the instances are gone, and so is the old surface") {
+        ui_context context(GAME_CONTEXT, {});
+        context.set_surface({.min = math::vec2(0.0f), .max = math::vec2(1920.0f, 1080.0f)});
+        const core::result<instance_handle> before = context.create_instance({});
+        CONJURE_REQUIRE_OK(before);
+        CONJURE_REQUIRE_OK(context.register_instance("Hud", before.value()));
+
+        context_desc desc = {};
+        desc.owningPlayer = 2;
+        context.reset(desc);
+        CHECK(context.desc().owningPlayer == 2);
+        CHECK(context.instance_count() == 0);
+        CHECK_FALSE(context.find_registered("Hud").is_valid());
+        CHECK_FALSE(context.has_layout_surface());
+        CHECK(context.scale() == 0.0f);
+        const core::result<instance_handle> after = context.create_instance({});
+        CONJURE_REQUIRE_OK(after);
+        CHECK(after.value().slot() == before.value().slot());
+        CHECK_FALSE(context.is_alive(before.value()));
+        CHECK(context.is_alive(after.value()));
     }
 
     TEST_CASE("ui_context - a context created with a surface uses it at once") {

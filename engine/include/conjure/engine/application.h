@@ -124,6 +124,9 @@ namespace conjure::engine {
             game_picture mGamePicture = {};                             // where a host shows the game; no area = none
             aspect_ratio mGameAspectRatio = {};                         // an editor's, for a game it shows nowhere
             game_screen mFramedScreen = {};                             // take_framed_screen's; default without bars
+            // While a host has the game's cursor: the mode the game asked for last.
+            std::optional<platform::cursor_mode> mReleasedCursor = std::nullopt;
+            bool mGameDisabledCursor = false;   // distinguish the game's lock from a host's number drag or flight
             application_state mState = application_state::CREATED;
             simulation_mode mSimulationMode = simulation_mode::RUNNING;
             exit_code mExitCode = exit_code::OK;
@@ -374,6 +377,47 @@ namespace conjure::engine {
             [[nodiscard]] game_screen current_game_screen() const noexcept;
 
             /// <summary>
+            /// The cursor mode the game asks for (Input.CursorMode). It is the window's at once, unless
+            /// release_game_cursor() took the cursor from the game: then it is kept for return_game_cursor() and the
+            /// call succeeds. Repeating NORMAL leaves a host's pointer lock alone. Fails as window::set_cursor_mode
+            /// does, and with NOT_AVAILABLE before initialise(). Main thread only.
+            /// </summary>
+            [[nodiscard]] core::result<void> set_game_cursor_mode(platform::cursor_mode mode);
+
+            /// <summary>
+            /// The mode the game has: the one it last asked for while its cursor is released, else the window's.
+            /// </summary>
+            [[nodiscard]] platform::cursor_mode game_cursor_mode() const noexcept;
+
+            /// <summary>
+            /// Takes the cursor from a game that shares its window with a host, and shows it (cursor_mode::NORMAL).
+            /// The game goes on and reads the mode it asked for; however often it asks again, the cursor stays the
+            /// host's until return_game_cursor(). The editor's Shift+F1. Does nothing while it is released.
+            /// </summary>
+            [[nodiscard]] core::result<void> release_game_cursor();
+
+            /// <summary>
+            /// Gives the cursor back to the game in the mode it asked for last. The next mouse move has no delta, and
+            /// in a mode whose pointer shows the UI router and the input state learn where it is now, since the host
+            /// may have kept the moves. It is the game's again even where the window refuses the mode. Does nothing
+            /// while it is not released.
+            /// </summary>
+            [[nodiscard]] core::result<void> return_game_cursor();
+
+            /// <summary>
+            /// The game ended while its host goes on (the editor's Stop): a mode kept for it is dropped, and the window
+            /// returns to NORMAL unless the host owns the current mode for an interaction. Main thread only.
+            /// </summary>
+            void end_game_cursor(bool hostHoldsPointer = false);
+
+            /// <summary>
+            /// True from release_game_cursor() to return_game_cursor(), end_game_cursor() or shutdown().
+            /// </summary>
+            [[nodiscard]] bool game_cursor_released() const noexcept {
+                return mReleasedCursor.has_value();
+            }
+
+            /// <summary>
             /// Creates the game UI instances the registry 'settings' names (project.json "ui.registry") starts with
             /// (docs/design/19_ui_system.md 17.3), routes the game's input to them and draws text that names no
             /// family with the settings' "default_font". The editor's Play calls it before scripts start, with the
@@ -507,5 +551,6 @@ namespace conjure::engine {
             /// while the window is minimised the picture's corner stays where it was.
             /// </summary>
             void take_framed_screen() noexcept;
+            [[nodiscard]] core::result<void> apply_game_cursor(platform::cursor_mode mode);
     };
 }

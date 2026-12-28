@@ -73,6 +73,7 @@
 #include "conjure/editor/undo_stack.h"
 #include "conjure/editor/user_settings.h"
 #include "conjure/engine/application.h"
+#include "conjure/engine/engine_context.h"
 #include "conjure/engine/engine_version.h"
 #include "conjure/engine/export.h"
 #include "conjure/engine/game_screen.h"
@@ -834,8 +835,9 @@ namespace {
     /// proper names, acronyms and key names.
     /// </summary>
     [[nodiscard]] bool sentence_case(std::string_view label) {
-        constexpr std::array<std::string_view, 11> KEPT = {
-            "Conjure", "AI", "Ctrl+S", "Ctrl+Z", "Ctrl+Y", "Ctrl+D", "Del", "F", "F5", "Shift+F5", "Conjure...",
+        constexpr std::array<std::string_view, 12> KEPT = {
+            "Conjure", "AI", "Ctrl+S", "Ctrl+Z", "Ctrl+Y", "Ctrl+D", "Del", "F", "F5", "Shift+F5", "Shift+F1",
+            "Conjure...",
         };
         usize start = label.find(' ');
         while (start != std::string_view::npos) {
@@ -3828,24 +3830,19 @@ TEST_SUITE("editor/ui/editor_workspace") {
         io.AddKeyEvent(ImGuiKey_F5, false);
         draw_frame(editor, workspace, scope);
         CHECK(editor.context().play().state() == play_state::PLAYING);
-        // F5 is Play: nothing to do while playing, and it resumes a paused game as the toolbar's Play button does.
-        // Playing, it sends no command at all: one the dispatcher refused (play.start, play.resume) would leave the
-        // state as it is, but log its refusal.
+        // F5 pauses a playing game and resumes a paused one, as the toolbar's Play/Pause does, with the one command
+        // each needs: one the dispatcher refused would log its refusal.
         {
             const testing::log_capture logs;
-            io.AddKeyEvent(ImGuiKey_F5, true);
-            draw_frame(editor, workspace, scope);
-            io.AddKeyEvent(ImGuiKey_F5, false);
-            draw_frame(editor, workspace, scope);
-            CHECK(editor.context().play().state() == play_state::PLAYING);
+            for (const play_state next : {play_state::PAUSED, play_state::PLAYING}) {
+                io.AddKeyEvent(ImGuiKey_F5, true);
+                draw_frame(editor, workspace, scope);
+                io.AddKeyEvent(ImGuiKey_F5, false);
+                draw_frame(editor, workspace, scope);
+                CHECK(editor.context().play().state() == next);
+            }
             CHECK(logs.count(core::log_level::WARN) == 0);
         }
-        (void) editor.ok("play.pause");
-        io.AddKeyEvent(ImGuiKey_F5, true);
-        draw_frame(editor, workspace, scope);
-        io.AddKeyEvent(ImGuiKey_F5, false);
-        draw_frame(editor, workspace, scope);
-        CHECK(editor.context().play().state() == play_state::PLAYING);
         io.AddKeyEvent(ImGuiMod_Shift, true);
         io.AddKeyEvent(ImGuiKey_F5, true);
         draw_frame(editor, workspace, scope);
@@ -3901,6 +3898,46 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(glm::length(editor.context().camera().target() - math::vec3(37.0f, 0.0f, 0.0f)) < 1.0e-4f);
         CHECK(editor.scene().world().entity_count() == count + 1);
         (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("editor_workspace - Q W E and R stay with Game while the pointer rests over Scene") {
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Player");
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        imgui_frame_scope scope(math::vec2(1600.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_frame(editor, workspace, scope); };
+        draw();
+        draw();
+        ImGui::DockBuilderDockWindow("###game", 0);
+        (void) editor.ok("play.start");
+        REQUIRE(workspace.show_panel("game"));
+        draw();
+        draw();
+        auto &view = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<viewport_panel *>(workspace.find_panel("viewport")));
+        auto &game = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<game_panel *>(workspace.find_panel("game")));
+        auto &floating = CONJURE_REQUIRE_NOT_NULL(panel_window("game"));
+        ImGui::SetWindowSize(&floating, ImVec2(260.0f, 200.0f));
+        ImGui::SetWindowPos(&floating, ImVec2(30.0f, 100.0f));
+        draw();
+        scope.set_mouse(view.rect_min() + view.rect_size() * 0.65f, false);
+        draw();
+        draw();
+        REQUIRE(game.routes_keyboard_to_game());
+        REQUIRE(ImGui::GetCurrentContext()->HoveredWindow == panel_window("viewport"));
+        for (const auto key : {ImGuiKey_Q, ImGuiKey_W, ImGuiKey_E, ImGuiKey_R}) {
+            const auto start = key == ImGuiKey_Q ? gizmo_operation::ROTATE : gizmo_operation::SELECT;
+            view.gizmo().set_operation(start);
+            press_key(editor, workspace, scope, key);
+            CHECK(view.gizmo().operation() == start);
+        }
+        (void) editor.ok("play.pause");
+        draw();
+        draw();
+        REQUIRE_FALSE(game.routes_keyboard_to_game());
+        press_key(editor, workspace, scope, ImGuiKey_R);
+        CHECK(view.gizmo().operation() == gizmo_operation::SCALE);
     }
 
     TEST_CASE("editor_workspace - a held Scene flight blocks tools, editing, history and Play") {
@@ -6062,6 +6099,43 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(editor.scene().find_guid(*core::uuid::parse(guid)).is_null());
     }
 
+    TEST_CASE("editor_workspace - Play > Release Mouse is enabled while a game holds the mouse and gives it back") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        // Over the Game tab: a menu that opens takes the focus of the Game panel, and with it the mouse of its game.
+        REQUIRE(workspace.show_panel("viewport"));
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        engine::application &engine = editor.context().engine();
+        const platform::window &window = *editor.context().engine_context().window;
+        const auto enabled = [&]() {
+            return menu_item_enabled(editor, workspace, scope, "Play", "Release Mouse");
+        };
+        CHECK_FALSE(enabled());
+        (void) editor.ok("play.start");
+        draw_frame(editor, workspace, scope);
+        CHECK_FALSE(enabled());
+        for (const platform::cursor_mode mode : {platform::cursor_mode::DISABLED, platform::cursor_mode::CAPTURED}) {
+            CAPTURE(static_cast<u32>(mode));
+            CONJURE_REQUIRE_OK(engine.set_game_cursor_mode(mode));
+            CHECK(enabled());
+            click_menu(editor, workspace, scope, "Play", "Release Mouse");
+            CHECK(window.current_cursor_mode() == platform::cursor_mode::NORMAL);
+            CHECK(engine.game_cursor_mode() == mode);
+            CHECK(editor.context().play().state() == play_state::PLAYING);
+            CHECK_FALSE(enabled());
+            CONJURE_REQUIRE_OK(engine.return_game_cursor());
+        }
+        // A pointer the game only hides is not held.
+        CONJURE_REQUIRE_OK(engine.set_game_cursor_mode(platform::cursor_mode::HIDDEN));
+        CHECK_FALSE(enabled());
+        (void) editor.ok("play.stop");
+    }
+
     TEST_CASE("editor_workspace - Edit > Undo and Redo and Ctrl+Z and Ctrl+Y undo and redo without toolbar buttons") {
         // The owner's ruling of 2026-11-18: the toolbar has no Undo or Redo; the Edit menu and the shortcuts do it.
         editor_test::headless_editor editor = {};
@@ -6134,7 +6208,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         const u64 revision = editor.context().revision();
         {
             const testing::log_capture logs;
-            for (const char *item : {"Pause", "Resume", "Step", "Stop"}) {
+            for (const char *item : {"Pause", "Resume", "Step", "Stop", "Release Mouse"}) {
                 const std::string_view label = item;
                 CAPTURE(label);
                 click_menu(editor, workspace, scope, "Play", item);
@@ -6407,6 +6481,10 @@ TEST_SUITE("editor/ui/editor_workspace") {
                     CHECK(text == "Attach Script...");
                 } else if (key == "Create prefab...") {
                     CHECK(text == "Create Prefab...");
+                } else if (key == "Release Mouse") {
+                    CHECK(text == "Release Mouse Shift+F1");
+                } else if (key == "Default Inspector Mode") {
+                    CHECK(text == "Default Inspector Mode");
                 } else if (key == "ai_session") {
                     CHECK(text == "AI Session");
                 } else if (key == "project_settings") {

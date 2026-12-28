@@ -15,9 +15,8 @@ the engine itself.
 - **The editor tour**: the panels, the viewport and the toolbar, and what each is for.
 - **Your first C# script**: from an empty project to something moving on screen.
 - **Make it yours**: themes, layouts and the settings you can change.
-- **Game UI**: your game's screens and HUDs. It covers UI documents and their elements, fonts, the UI registry,
-  the C# the editor generates for your UI, showing a screen and handling its buttons, UI in a scene with no camera,
-  and building UI with an AI agent.
+- **Game UI** covers documents, elements, fonts, the UI registry, generated C# code, screen and button scripts,
+  [making game menus](game-menus.md), UI in a scene with no camera, and building UI with an AI agent.
 - **Project Settings**, and **Exporting**: the settings your project keeps, and turning it into a game other people
   can play.
 

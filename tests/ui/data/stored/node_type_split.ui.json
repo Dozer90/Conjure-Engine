@@ -1,0 +1,61 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 5,
+  "nextMemberId": 4,
+  "contract": {
+    "name": "Stored",
+    "properties": [
+      {
+        "id": 1,
+        "name": "Count",
+        "kind": "INT",
+        "default": 0
+      },
+      {
+        "id": 3,
+        "name": "Shown",
+        "kind": "BOOL",
+        "default": true
+      }
+    ],
+    "events": [
+      {
+        "id": 2,
+        "name": "Pressed"
+      }
+    ]
+  },
+  "root": {
+    "id": 1,
+    "type": "split",
+    "children": [
+      {
+        "id": 2,
+        "type": "button",
+        "name": "Go"
+      },
+      {
+        "id": 3,
+        "type": "scroll_view",
+        "name": "Details",
+        "axis": "COLUMN",
+        "children": [
+          {
+            "id": 4,
+            "type": "label",
+            "text": "Map"
+          }
+        ]
+      }
+    ],
+    "axis": "ROW",
+    "ratio": 0.65,
+    "minFirst": 480,
+    "minSecond": 320,
+    "divider": 8
+  },
+  "bindings": [],
+  "routes": []
+}

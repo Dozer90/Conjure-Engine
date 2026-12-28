@@ -87,26 +87,33 @@ writers and publication, then handles, instances and contexts, the registry docu
 ## Values
 
 A member's kind is a `value_kind`. The numbers are stable, because the contract hash, the generated C# facades and
-the native API name kinds by them. The store holds six kinds (`is_stored_kind()` is true for them):
+the native API name kinds by them. `value_kind_name()` gives the upper-case name a document uses.
 
 | Kind | Holds | `value_view` |
 |---|---|---|
 | `BOOL` | a `bool` | `of_bool()`, `as_bool()` |
 | `INT` | an `i32` | `of_int()`, `as_int()` |
 | `FLOAT` | an `f32`, bit for bit | `of_float()`, `as_float()` |
+| `ENUM` | the zero-based position of a name in the contract's enum, as a `u32` | `of_enum()`, `as_enum()` |
 | `COLOUR` | linear RGBA as a `math::vec4` | `of_colour()`, `as_colour()` |
 | `STRING` | UTF-8 bytes, at most `MAX_STRING_BYTES` (64 KiB) | `of_string()`, `as_string()` |
+| `LOCALISED_TEXT` | a string-table key and up to four arguments | `of_bytes()`, `bytes()` |
 | `ASSET` | an `assets::asset_id`; the null id is no asset | `of_asset()`, `as_asset()` |
+| `ID` | an opaque `u64` | `of_id()`, `as_id()` |
+| `DATETIME` | `i64` milliseconds since 1970-01-01T00:00:00Z | `of_datetime()`, `as_datetime()` |
+| `ANCHOR` | an entity and an offset | `of_anchor()`, `as_anchor()` |
+| `RECORD` | the fields of one record | `of_bytes()`, `bytes()` |
+| `LIST` | rows of one record type | `of_bytes()`, `bytes()` |
+| `DURATION` | a signed interval in milliseconds, as an `i64` | `of_duration()`, `as_duration()` |
 
-`ENUM`, `LOCALISED_TEXT`, `ID`, `DATETIME`, `ANCHOR`, `RECORD` and `LIST` are declared for later documents; the
-document reader refuses them with `UI_NOT_YET_SUPPORTED`. `value_kind_name()` gives the upper-case name documents
-use.
+A `value_view` is trivially copyable. `views_bytes(kind)` is true for `STRING`, `LOCALISED_TEXT`, `RECORD`,
+and `LIST`. Keep their bytes alive while using the view. For the last three, `of_bytes()` takes the kind and
+the encoding described in `conjure/ui/value_data.h`. The other kinds travel inside the view. A default view
+is `BOOL` false. `zero_of(kind)` gives a kind's zero value.
 
-A `value_view` is a typed view of one value and is trivially copyable. Inline kinds are copied into it; a `STRING`
-views bytes somebody else owns. A default view is `BOOL` false, `zero_of(kind)` is a kind's zero value, and reading a
-view as another kind asserts and returns that kind's zero. `values_equal()` is the equality publication uses: `BOOL`,
-`INT` and `ASSET` compare bitwise, `FLOAT` and `COLOUR` compare bitwise after every NaN becomes one quiet NaN and -0
-becomes +0, `STRING` compares bytes, and values of two kinds are never equal.
+Publication compares values with `values_equal()`. Different kinds never compare equal. A string compares by
+bytes, localised text by key and arguments in order, a record by field, and a list by row. Floats, colours, and
+anchor offsets compare bitwise after every NaN becomes one quiet NaN and -0 becomes +0. Other values compare bitwise.
 
 A member's `member_direction` says who may write it: `SHARED` (both sides), `INPUT` (the backend writes, the frontend
 reads) or `OUTPUT` (the frontend writes, a backend write fails with `READ_ONLY`).
@@ -121,17 +128,15 @@ Every change records where it came from:
 
 ## The presentation store
 
-`presentation_store` holds every member of one instance. It is built once from one `member_layout` per member, in
-member-index order (`defaultValue`, whose kind is the member's kind; `capacity`, the bytes a `STRING` reserves,
-`DEFAULT_STRING_CAPACITY` 256 unless the contract says otherwise; `direction`), and is never resized. Every member
-starts published at its default with origin `DEFAULT`.
+`presentation_store` takes one `member_layout` per value in member-index order. `defaultValue` gives the kind and
+the initial published value, with origin `DEFAULT`. `direction` controls who can write it. Set `enumValues` to the
+number of names for an `ENUM`, or `record` to the type of a `RECORD` or of each `LIST` row.
 
-Each member is a 128-byte `member_slot`. An inline value lives in a 24-byte `value_cell`, and a slot has three: the
-**published** value the frontend sees, the **pending** value a writer staged this frame, and the **previous** value,
-the one published before the last change. A `STRING` member leaves its cells unused: its bytes live in three
-`text_buffers`, `std::string`s that reserve the member's capacity (at least 1 byte, at most `MAX_STRING_BYTES`) when
-the store is built. Publication rotates which buffer is pending, published and previous, so it copies nothing, and a
-steady frame of staging and publishing allocates nothing.
+Each `member_slot` holds three versions of the value. The frontend sees the **published** value. A writer stages
+the **pending** value. The **previous** value is what was published before the last change. Inline values use
+three `inline_value` fields. For kinds that view bytes, `byte_buffers` holds three strings instead. Each reserves
+`capacity` bytes (256 by default), clamped between 1 and `MAX_STRING_BYTES` for strings or `MAX_ENCODED_BYTES`
+for encoded values. Publication rotates the buffers. Staging within the reserved capacity avoids growing them.
 
 A member's state is three `member_flags`:
 
@@ -156,7 +161,7 @@ same member replaces the earlier one. It fails, writing nothing, with:
 | `UNKNOWN_MEMBER` | the index is outside the store |
 | `KIND_MISMATCH` | the value's kind is not the member's |
 | `READ_ONLY` | a `BACKEND` write to an `OUTPUT` member, or a `USER` write to an `INPUT` one |
-| `INVALID_ARGUMENT` | a `STRING` over `MAX_STRING_BYTES` (the message names the member), or the origin `FRONTEND` or `DEFAULT`, which never stage |
+| `INVALID_ARGUMENT` | a value that fails `check_value()`, such as an out-of-range enum or a string over `MAX_STRING_BYTES`, or the origin `FRONTEND` or `DEFAULT` |
 | `INVALID_STATE` | a sink stages inside `publish()` (it also asserts) |
 
 Reads come in three kinds. `read_backend(member)` is the value Game code reads: the staged value while one waits,
@@ -166,8 +171,8 @@ before the last change (the default before any). `last_cause()` and `last_writer
 waits; `last_origin()` and `last_change_frame()` describe the published value.
 
 > [!WARNING]
-> A `STRING` view the store returns points into the member's buffers. It is valid until that member's next stage,
-> frontend write or publication; copy the bytes if you need them longer.
+> For any kind that views bytes, the store returns a view into the member's buffers. Copy the bytes if you need
+> them beyond that member's next stage, frontend write, or publication.
 
 ## Writers and conflicts
 
@@ -200,13 +205,37 @@ from the store's previous publication, and returns the number of changes.
 > the context being published: each of these asserts and is refused with `INVALID_STATE` (a nested `publish()`
 > returns 0).
 
-## Handles and registrations
+## Slider Writes
+
+A local slider reads its pending edit if there is one. A two-way slider reads its source with read-your-writes.
+Left and Right move by `keyStep`. On a stepped range the requested distance becomes at least one whole step,
+rounded to the nearest number of steps. A short final interval still works in both directions. A pointer drag
+snaps to the nearer stop, choosing the higher one on a tie. A zero step lets the pointer move continuously.
+The arithmetic uses double precision before conversion back to `f32`.
+
+1. A successful edit that moves the value runs `user_value_edited` with `DIRECT` and the editing player.
+   An unbound slider keeps the latest edit locally. A two-way slider stages a `USER` write with the node as
+   the cause. A later backend correction can prevent a published change without undoing the edit route.
+2. At publication the local slider runs `value_changed` once if its final value differs. An unconverted
+   binding runs that route when its source publishes a change. A subscribed float property queues its own
+   Changed event with previous and current values. Several edits can therefore give one publication.
+3. For a converted binding, evaluation in step 4 compares the clamped result with the previous slider value.
+   Equal results suppress `value_changed` even when an input changed. For `ratio`, either the source or
+   maximum can supply the cause. Merge methods and players independently. Different methods give `INDIRECT`,
+   different players give `PLAYER_ANY`, and matching information survives.
+
+A script writes a property with method `SCRIPT`. The control clamps to its range without snapping a script
+value to the step grid. NaN places the thumb at the minimum. Neither operation rewrites the script's stored
+value. The next player step starts from the clamped value. A script write can trigger a change route but
+does not count as a player edit. A display-only slider takes no edits or focus.
+
+## Handles And Registrations
 
 `conjure/ui/handles.h` names things without pointers:
 
 | Type | What it is |
 |---|---|
-| `context_id` | `NONE` (0) or `GAME` (1); `GAME_CONTEXT` is the runtime's one game context |
+| `context_id` | `NONE` (0) is invalid. `GAME_CONTEXT` (`GAME`, 1) is the default. `ui_runtime::create_context()` assigns further ids for split-screen players or previews. |
 | `instance_handle` | `index` (the context id in the high 16 bits, the slot in the low `INSTANCE_SLOT_BITS`) and `generation`; `is_valid()`, `context()`, `slot()`, `to_u64()` (the generation in the high 32 bits) and `from_u64()` |
 | `element_handle` | an instance and an element of its tree |
 | `subscription_handle` | a subscription to an event, from `ui_runtime::subscribe()` |
@@ -230,11 +259,11 @@ document, the hash and the `members` span of `member_layout`s its store is built
 
 ## Contexts and the empty surface
 
-A `ui_context` (`conjure/ui/context.h`) owns a surface, its instances, the names they are registered under and the
-list of instances written this frame. A `context_desc` sets the `surface`, the `referenceSize` (1920 x 1080 by
-default), the `safeArea` insets, the render `target`, the `kind` (`GAME`; `PREVIEW` and `PANEL` are later kinds),
-the `scalePolicy` and the `owningPlayer` (`PLAYER_ANY` by default). Only `MATCH_MIN` is laid out: `scale()` is the
-smaller of the layout surface's two axis ratios to the reference size, and 0 before the first non-empty surface.
+A `ui_context` (`conjure/ui/context.h`) owns a surface, instances, registered names, and a dirty list.
+`context_desc` sets the surface, safe area, render target, player, reference size, scale policy, and content
+scale. The runtime accepts `GAME` and `PREVIEW`. `PANEL` is reserved. `owningPlayer` defaults to `PLAYER_ANY`.
+`scale()` returns zero until a non-empty surface is available. See
+[Layout](layout-and-paint.md#layout) for the three scale policies.
 
 | Call | Does |
 |---|---|
@@ -331,10 +360,9 @@ and RASTER fonts and `SDF_TEXT` for SDF fonts; see [Layout and paint](layout-and
 <!-- doc-content:functions:start -->
 | Function | Purpose |
 |---|---|
-| `value_view::of_bool / of_int / of_float / of_colour / of_string / of_asset (value)`, `zero_of(value_kind)` | make a value |
-| `as_bool() / as_int() / as_float() / as_colour() / as_string() / as_asset()`, `kind()` | read a value |
+| [`value_view` constructors and accessors](#values), `zero_of(value_kind)`, `kind()` | make or read a value |
 | `bool values_equal(const value_view &, const value_view &)` | publication's equality |
-| `bool is_stored_kind(value_kind)`, `string_view value_kind_name(value_kind)`, `change_method method_of(change_origin)` | kind and origin helpers |
+| `bool views_bytes(value_kind)`, `string_view value_kind_name(value_kind)`, `change_method method_of(change_origin)` | kind and origin helpers |
 | `explicit presentation_store(span<const member_layout>)` | one member per layout entry, at its default |
 | `result<void> stage(member_index, const value_view &, change_origin, const change_cause &, u32 writerTag = 0)` | stage a write |
 | `result<void> write_frontend(u64 frameIndex, member_index, const value_view &, const change_cause &, u32 writerTag = 0)` | a step-4 write to the published value |

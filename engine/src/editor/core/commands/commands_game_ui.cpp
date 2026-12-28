@@ -892,13 +892,14 @@ namespace conjure::editor::support {
             }
             const std::string edited = document.to_string(true) + "\n";
             std::vector<ui::ui_diagnostic> diagnostics = {};
+            const ui::ui_source_reader bases = editor::game_ui::document_reader(*session.database);
             const core::result<ui::contract> contract =
-              ui::parse_ui_contract(edited, path, diagnostics, document_resolver(*session.database));
+              ui::parse_ui_contract(edited, path, diagnostics, document_resolver(*session.database), bases);
             if (!contract.has_value()) {
                 return diagnostics_error(invocation, contract.get_error(), diagnostics);
             }
             std::vector<ui::ui_diagnostic> ignored = {};
-            const core::result<ui::contract> before = ui::parse_ui_contract(text, path, ignored);
+            const core::result<ui::contract> before = ui::parse_ui_contract(text, path, ignored, {}, bases);
             const bool contractChanged = !before.has_value() || before.value().hash != contract.value().hash;
 
             CONJURE_TRY_ASSIGN(command_inverse undo, restore_request(context, path, text));
@@ -1216,12 +1217,7 @@ namespace conjure::editor::support {
             );
             std::vector<ui::ui_diagnostic> diagnostics = {};
             const core::result<editor::game_ui::codegen_input> input =
-              editor::game_ui::collect_project_sources(
-                *project.database,
-                project.project->description(),
-                project.root,
-                diagnostics
-              );
+              editor::game_ui::collect_project_sources(*project.database, *project.project, diagnostics);
             if (!input.has_value()) {
                 if (diagnostics.empty()) {
                     return wrap(input.get_error());

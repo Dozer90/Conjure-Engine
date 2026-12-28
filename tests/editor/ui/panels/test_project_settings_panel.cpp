@@ -1670,6 +1670,47 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(panel.last_error().find("aspect_ratio") != std::string_view::npos);
     }
 
+    TEST_CASE("project_settings_panel - the UI's scale is a list and a size, and a size the engine refuses stays out") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        panel.show_page("ui");
+        frames(editor, panel, scope, 2);
+        const kit::record_item *policy = field_in(project_settings_panel::field_pointer("ui", "scale_policy"));
+        REQUIRE(policy != nullptr);
+        CHECK(policy->kind == kit::widget_kind::DROPDOWN);
+        CHECK(record().text_of(*policy) == "Fit Width and Height");
+        ImGui::ActivateItemByID(policy->id);
+        frames(editor, panel, scope, 2);
+        ImGuiID physical = 0;
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::LIST_ROW && record().text_of(item) == "Screen's Scale") {
+                physical = item.id;
+            }
+        }
+        REQUIRE(physical != 0);
+        ImGui::ActivateItemByID(physical);
+        frames(editor, panel, scope, 2);
+        CHECK(description(editor).ui.scalePolicy == conjure::ui::scale_policy::PHYSICAL);
+        CHECK(panel.edits_sent() == 1);
+
+        const std::string pointer = project_settings_panel::field_pointer("ui", "reference_size");
+        const kit::record_item *size = field_in(pointer);
+        REQUIRE(size != nullptr);
+        CHECK(size->kind == kit::widget_kind::VECTOR_FIELD);
+        const kit::record_item *width = field_in(pointer, "x");
+        REQUIRE(width != nullptr);
+        CHECK(record().text_of(*width) == "1920");
+        CHECK(field_in(pointer, "y") != nullptr);
+        CHECK(field_in(pointer, "z") == nullptr);
+        CHECK(panel.apply_setting(editor.context(), "ui", "reference_size", core::json::array({1280.0f, 720.0f})));
+        CHECK(description(editor).ui.referenceSize == math::vec2(1280.0f, 720.0f));
+        CHECK_FALSE(panel.apply_setting(editor.context(), "ui", "reference_size", core::json::array({0.0f, 720.0f})));
+        CHECK(description(editor).ui.referenceSize == math::vec2(1280.0f, 720.0f));
+        CHECK(panel.last_error().find("reference_size") != std::string_view::npos);
+    }
+
     TEST_CASE("project_settings_panel - apply_setting edits through project.set_settings, saved and undoable") {
         editor_test::headless_editor editor = {};
         project_settings_panel panel = {};

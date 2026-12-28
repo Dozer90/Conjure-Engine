@@ -1466,10 +1466,14 @@ TEST_SUITE("engine/project") {
         const core::json::document written = bare.value().to_json();
         const core::json::value section = written.root()["ui"];
         REQUIRE(section.is_object());
-        CHECK(section.size() == 4);
+        CHECK(section.size() == 6);
         CHECK(section["registry"].as_string().empty());
         CHECK(section["default_font"].as_string().empty());
         CHECK_FALSE(section["engine_font_fallback"].as_bool(true));
+        CHECK(section["scale_policy"].as_string() == "match_min");
+        REQUIRE(section["reference_size"].size() == 2);
+        CHECK(section["reference_size"][0].as_f64() == 1920.0);
+        CHECK(section["reference_size"][1].as_f64() == 1080.0);
         CHECK(section["text"].size() == 2);
         CHECK(section["text"]["dynamic_pool_pages"].as_u64() == 16);
         CHECK(section["text"]["rasterise_per_frame"].as_u64() == 256);
@@ -1481,6 +1485,41 @@ TEST_SUITE("engine/project") {
         const core::result<project> empty = parse_ui(R"({"registry": "", "default_font": ""})");
         CONJURE_REQUIRE_OK(empty);
         CHECK(empty.value().description().ui == ui_project_settings{});
+    }
+
+    TEST_CASE("project - the ui scale is a policy's name and a size, and what is neither is PROJECT_INVALID") {
+        const core::result<project> parsed =
+          parse_ui(R"({"scale_policy": "Match_Height", "reference_size": [1280, 720.5]})");
+        CONJURE_REQUIRE_OK(parsed);
+        const ui_project_settings &ui = parsed.value().description().ui;
+        CHECK(ui.scalePolicy == ui::scale_policy::MATCH_HEIGHT);
+        CHECK(ui.referenceSize == math::vec2(1280.0f, 720.5f));
+        const core::json::document written = parsed.value().to_json();
+        CHECK(written.root()["ui"]["scale_policy"].as_string() == "match_height");
+        const core::result<project> reread = reparse(parsed.value());
+        CONJURE_REQUIRE_OK(reread);
+        CHECK(reread.value().description().ui == ui);
+        for (const ui::scale_policy policy :
+             {ui::scale_policy::MATCH_MIN, ui::scale_policy::MATCH_HEIGHT, ui::scale_policy::PHYSICAL}) {
+            const core::result<ui::scale_policy> named = parse_scale_policy(to_string(policy));
+            CONJURE_REQUIRE_OK(named);
+            CHECK(named.value() == policy);
+        }
+        CONJURE_CHECK_OK(parse_ui(R"({"reference_size": [1, 16384]})"));
+
+        for (const std::string_view refused : {R"("wide")", R"("")", "1"}) {
+            CAPTURE(refused);
+            const core::result<project> bad = parse_ui(std::format(R"({{"scale_policy": {}}})", refused));
+            CONJURE_CHECK_ERROR(bad, engine_error::PROJECT_INVALID);
+            CHECK(bad.get_error().message().find("ui/scale_policy") != std::string::npos);
+        }
+        for (const std::string_view refused :
+             {"[1920]", "[1920, 1080, 1]", "[0, 1080]", "[1920, 0.5]", "[1920, 16385]", R"([1920, "a"])", "1920"}) {
+            CAPTURE(refused);
+            const core::result<project> bad = parse_ui(std::format(R"({{"reference_size": {}}})", refused));
+            CONJURE_CHECK_ERROR(bad, engine_error::PROJECT_INVALID);
+            CHECK(bad.get_error().message().find("ui/reference_size") != std::string::npos);
+        }
     }
 
     TEST_CASE("project - an unknown member of the ui section parses without a WARN and to_json drops it") {

@@ -2,6 +2,7 @@
 
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_config.h"
+#include "conjure/engine/engine_time.h"
 #include "conjure/engine/log_category.h"
 #include "conjure/engine/project.h"
 
@@ -12,6 +13,7 @@
 #include "conjure/core/log.h"
 #include "conjure/ecs/scheduler.h"
 #include "conjure/ecs/system_phase.h"
+#include "conjure/platform/window.h"
 #include "conjure/text/font_document.h"
 #include "conjure/text/glyph_pool.h"
 #include "conjure/text/text_layout.h"
@@ -35,6 +37,7 @@
 #include <cstddef>
 #include <format>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -357,6 +360,7 @@ void ui_subsystem::shutdown(engine_context &context) {
     mGameListExtracted = false;
     mHadSurface = false;
     mScreenTaken = false;
+    mMissedMove.reset();
 }
 
 bool ui_subsystem::route_event(const platform::event &event) {
@@ -366,15 +370,30 @@ bool ui_subsystem::route_event(const platform::event &event) {
     // The pump has applied every event to the window before the first one is routed, so its screen serves them all.
     refresh_surface();
     mScreenTaken = true;
+    const platform::mouse_move_event *move = platform::event_as<platform::mouse_move_event>(event);
     if (mSurfaceEmpty) {
         // The runtime drops its hover on a cursor leave and an armed press on a focus loss, surface or not.
-        const bool level = platform::event_as<platform::focus_event>(event) != nullptr
-          || platform::event_as<platform::cursor_enter_event>(event) != nullptr;
+        const platform::cursor_enter_event *enter = platform::event_as<platform::cursor_enter_event>(event);
+        if (move != nullptr) {
+            mMissedMove = *move;
+        } else if (enter != nullptr && !enter->entered) {
+            mMissedMove.reset();
+        }
+        // A release or disconnect must still retire a hold from the last visible frame.
+        const auto *key = platform::event_as<platform::key_event>(event);
+        const auto *pad = platform::event_as<platform::gamepad_button_event>(event);
+        const bool level = platform::event_as<platform::focus_event>(event) != nullptr || enter != nullptr ||
+          platform::event_as<platform::gamepad_connection_event>(event) != nullptr ||
+          platform::event_as<platform::gamepad_axis_event>(event) != nullptr ||
+          (key && key->action == platform::button_action::RELEASE) ||
+          (pad && pad->action == platform::button_action::RELEASE);
         return level && mRuntime->route_event(event);
     }
-    if (platform::event_as<platform::mouse_move_event>(event) != nullptr) {
+    if (move != nullptr) {
+        mMissedMove.reset();
         return mRuntime->route_event(to_surface_event(event));
     }
+    route_missed_move();
     return mRuntime->route_event(event);
 }
 
@@ -384,7 +403,19 @@ ui_capture_flags ui_subsystem::settle_capture_flags() {
     }
     refresh_surface();
     mScreenTaken = false;
-    return !mSurfaceEmpty && mRuntime->captures_pointer() ? ui_capture_flags::POINTER : ui_capture_flags::NONE;
+    route_missed_move();
+    if (mSurfaceEmpty) {
+        return ui_capture_flags::NONE;
+    }
+    ui_capture_flags flags = mRuntime->captures_pointer() ? ui_capture_flags::POINTER : ui_capture_flags::NONE;
+    if (mRuntime->captures_navigation()) {
+        flags |= ui_capture_flags::KEYBOARD | ui_capture_flags::GAMEPAD;
+        if (mContext->time != nullptr &&
+            (mContext->app == nullptr || mContext->app->current_simulation_mode() != simulation_mode::PAUSED)) {
+            mRuntime->route_tick(mContext->time->unscaledDeltaTime);
+        }
+    }
+    return flags;
 }
 
 core::result<void> ui_subsystem::start_game(const ui_project_settings &settings) {
@@ -399,9 +430,11 @@ core::result<void> ui_subsystem::start_game(const ui_project_settings &settings)
     assets::asset_manager &assets = *mServices->assetManager;
     const std::optional<assets::asset_id> registryId = assets.find(registryPath);
     if (!registryId.has_value()) {
+        const std::string_view file = mContext != nullptr && mContext->project != nullptr
+          ? std::string_view(mContext->project->file_name()) : "project file";
         return core::make_error(
           core::error_code::NOT_FOUND,
-          std::format("ui: the UI registry '{}' (project.json ui.registry) is not a known asset", registryPath)
+          std::format("ui: the UI registry '{}' ({} ui.registry) is not a known asset", registryPath, file)
         );
     }
     CONJURE_TRY_ASSIGN(
@@ -418,6 +451,7 @@ core::result<void> ui_subsystem::start_game(const ui_project_settings &settings)
     use_default_font(settings.defaultFont);
     hold_default_font();
     hold_engine_font(settings.engineFontFallback);
+    mRuntime->game_context().set_scaling(settings.scalePolicy, settings.referenceSize);
     install_router();
 
     for (const ui::registry_instance &entry : entries->instances) {
@@ -475,6 +509,7 @@ void ui_subsystem::stop_game() {
         mRuntime->destroy_all_instances();
         hold_engine_font(false);
     }
+    mMissedMove.reset();
     mDocuments.clear();
     mRegistry = {};
     mDefaultFontHold = {};
@@ -643,7 +678,17 @@ void ui_subsystem::refresh_surface() noexcept {
     // A context that never had a surface lays out against the whole picture, so a layout exists before the first one.
     mSurfaceRect = mSurfaceEmpty && !mHadSurface ? wholePicture : rect;
     if (mRuntime != nullptr) {
+        if (mServices->window != nullptr) {
+            mRuntime->set_cursor_mode(mServices->window->current_cursor_mode());
+        }
         mRuntime->set_surface(ui::GAME_CONTEXT, mSurfaceEmpty && mHadSurface ? math::rect{} : mSurfaceRect);
+    }
+}
+
+void ui_subsystem::route_missed_move() {
+    if (!mSurfaceEmpty && mMissedMove.has_value()) {
+        CONJURE_UNUSED(mRuntime->route_event(to_surface_event(platform::event(*mMissedMove))));
+        mMissedMove.reset();
     }
 }
 
@@ -689,6 +734,7 @@ void ui_subsystem::handle_asset_event(const assets::asset_event &event) {
 void ui_subsystem::publish(ecs::system_context &systemContext) {
     mScreenTaken = false;
     refresh_surface();
+    mRuntime->set_content_scale(mScreen.uiScale);
     mRuntime->publish(systemContext.frame().frameIndex);
 }
 
@@ -771,36 +817,51 @@ void ui_subsystem::extract(renderer::render_scene &target) {
     } else {
         hasPicture = !mContext->config->editor && mServices->swapchain != nullptr;
     }
-    const ui::draw_data *paint = mRuntime->draw_data_of(ui::GAME_CONTEXT);
-    const bool hasCommands = paint != nullptr && !paint->commands.empty();
-    // With nothing to draw, one empty list clears what the last list drew and then no list is extracted.
-    if (!hasPicture || mSurfaceEmpty || (!hasCommands && !mGameListExtracted)) {
+    if (!hasPicture || mSurfaceEmpty) {
         mGameListExtracted = false;
         return;
     }
-
-    renderer::ui_draw_list &list = target.add_ui_list();
-    list.target = picture;
-    list.gamePicture = true;
-    mGameListExtracted = hasCommands;
-    if (!hasCommands) {
-        return;
+    // A list for each context the picture shows, a player's part of a split screen for one (6.5), in the order they lie
+    // over one another. A preview has a target of its own, which its host draws.
+    const bool hadList = mGameListExtracted;
+    mGameListExtracted = false;
+    for (const ui::context_id id : mRuntime->contexts()) {
+        const ui::ui_context *context = mRuntime->find_context(id);
+        const ui::draw_data *paint = mRuntime->draw_data_of(id);
+        const bool onPicture =
+          context != nullptr && context->desc().kind == ui::context_kind::GAME && !context->desc().target.is_valid();
+        if (onPicture && paint != nullptr && !paint->commands.empty()) {
+            renderer::ui_draw_list &list = target.add_ui_list();
+            list.target = picture;
+            list.gamePicture = true;
+            fill_list(list, *paint);
+            mGameListExtracted = true;
+        }
     }
+    // With nothing to draw, one empty list clears what the last ones drew and then no list is extracted.
+    if (!mGameListExtracted && hadList) {
+        renderer::ui_draw_list &list = target.add_ui_list();
+        list.target = picture;
+        list.gamePicture = true;
+    }
+}
+
+void ui_subsystem::fill_list(renderer::ui_draw_list &list, const ui::draw_data &paint) const {
     // The game lays out from (0, 0); a framed picture starts further into its target.
     const math::uvec2 origin = mPictureTarget == 0 ? mScreen.targetOrigin : math::uvec2(0);
     const math::vec2 offset = math::vec2(origin);
-    list.viewport = paint->viewport;
+    list.viewport = paint.viewport;
     list.viewport.x += origin.x;
     list.viewport.y += origin.y;
-    list.vertices.resize(paint->vertices.size());
-    for (usize index = 0; index < paint->vertices.size(); ++index) {
-        const ui::draw_vertex &source = paint->vertices[index];
+    list.vertices.resize(paint.vertices.size());
+    for (usize index = 0; index < paint.vertices.size(); ++index) {
+        const ui::draw_vertex &source = paint.vertices[index];
         list.vertices[index] = renderer::ui_vertex{source.position + offset, source.uv, source.colour, source.params};
     }
-    list.indices.assign(paint->indices.begin(), paint->indices.end());
-    list.commands.resize(paint->commands.size());
-    for (usize index = 0; index < paint->commands.size(); ++index) {
-        const ui::draw_command &source = paint->commands[index];
+    list.indices.assign(paint.indices.begin(), paint.indices.end());
+    list.commands.resize(paint.commands.size());
+    for (usize index = 0; index < paint.commands.size(); ++index) {
+        const ui::draw_command &source = paint.commands[index];
         renderer::ui_draw_command &command = list.commands[index];
         command = {};
         command.clip = math::rect{source.clip.min + offset, source.clip.max + offset};
@@ -821,8 +882,8 @@ void ui_subsystem::extract(renderer::render_scene &target) {
                     command.texture = mRenderer->ui_glyph_page(source.glyphs.page);
                 }
                 command.nearest = source.glyphs.nearest;
-                if (source.material == ui::draw_material::SDF_TEXT && source.effect < paint->effects.size()) {
-                    command.edgeGain = paint->effects[source.effect].edgeGain;
+                if (source.material == ui::draw_material::SDF_TEXT && source.effect < paint.effects.size()) {
+                    command.edgeGain = paint.effects[source.effect].edgeGain;
                 }
                 break;
         }

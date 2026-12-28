@@ -282,6 +282,7 @@ namespace conjure::editor::game_ui {
                 case ui::value_kind::ANCHOR:
                 case ui::value_kind::RECORD:
                 case ui::value_kind::LIST:
+                case ui::value_kind::DURATION:
                     break;
             }
             return std::nullopt;
@@ -315,27 +316,38 @@ namespace conjure::editor::game_ui {
             return std::format("/contract/{}", list);
         }
 
+        // 'base' is the contract this one extends when it is generated too, and nullptr otherwise. What is wrong with
+        // one of its members alone was said of it; a clash with a member or the name of this contract is this one's.
         void check_member_names(
           const codegen_contract &entry,
+          const ui::contract *base,
           std::vector<ui::ui_diagnostic> &diagnostics
         ) {
             const ui::contract &contract = entry.contract;
+            // A base's members come first among those of their sort.
+            const usize baseProperties = base != nullptr ? base->properties.size() : 0;
+            const usize baseEvents = base != nullptr ? base->events.size() : 0;
+            const usize baseElements = base != nullptr ? base->elements.size() : 0;
             const ui_document_source &source = *entry.source;
-            const auto report = [&](std::string_view list, std::string_view name, std::string message) {
+            const auto report_at = [&](std::string pointer, std::string message) {
                 diagnostics.push_back(make_diagnostic(
                   "UI_MEMBER_RESERVED_NAME",
                   source.assetPath,
-                  member_pointer(source.text, list, name),
+                  std::move(pointer),
                   std::move(message)
                 ));
             };
+            const auto report = [&](std::string_view list, std::string_view name, std::string message) {
+                report_at(member_pointer(source.text, list, name), std::move(message));
+            };
             std::vector<std::string> argumentTypes = {};
-            for (const ui::contract_event &event : contract.events) {
+            for (usize index = 0; index < contract.events.size(); ++index) {
+                const ui::contract_event &event = contract.events[index];
                 std::string argumentType = event.name + "Args";
                 if (argumentType == contract.name) {
-                    report(
-                      "events",
-                      event.name,
+                    report_at(
+                      index < baseEvents ? std::string("/contract/name")
+                                         : member_pointer(source.text, "events", event.name),
                       std::format(
                         "the event '{}' generates the type {}, which is the contract's own name",
                         event.name,
@@ -345,15 +357,60 @@ namespace conjure::editor::game_ui {
                 }
                 argumentTypes.push_back(std::move(argumentType));
             }
-            const auto check = [&](std::string_view name, std::string_view list) {
-                if (std::find(FACADE_MEMBER_NAMES.begin(), FACADE_MEMBER_NAMES.end(), name) !=
-                    FACADE_MEMBER_NAMES.end()) {
+            // Reserve both names for every property now (7.7). Only FLOAT publishes them so far (8.2).
+            // An inherited pair is checked only against names introduced here.
+            for (usize index = 0; index < contract.properties.size(); ++index) {
+                const auto &property = contract.properties[index];
+                const std::string changed = property.name + "Changed";
+                const std::string args = changed + "Args";
+                const auto matches = [&](std::string_view name) { return name == changed || name == args; };
+                const auto collision = [&](std::string_view list, std::string_view name, bool inherited) {
+                    if (!matches(name)) {
+                        return;
+                    }
+                    const std::string message = std::format("The change event for '{}' needs the name '{}'",
+                      property.name, name);
+                    if (!inherited) {
+                        report(list, name, message);
+                    } else if (index >= baseProperties) {
+                        report("properties", property.name, message);
+                    }
+                };
+                if (matches(contract.name)) {
+                    report_at("/contract/name", std::format("The change event for '{}' needs a different contract name",
+                      property.name));
+                }
+                for (usize other = 0; other < contract.properties.size(); ++other) {
+                    collision("properties", contract.properties[other].name, other < baseProperties);
+                }
+                for (usize other = 0; other < contract.events.size(); ++other) {
+                    collision("events", contract.events[other].name, other < baseEvents);
+                }
+            }
+            const auto check = [&](std::string_view name, std::string_view list, bool inherited) {
+                const auto argument = std::find(argumentTypes.begin(), argumentTypes.end(), name);
+                if (inherited) {
+                    // Only against what this contract adds.
+                    const usize event = static_cast<usize>(argument - argumentTypes.begin());
+                    if (argument != argumentTypes.end() && event >= baseEvents) {
+                        report(
+                          "events",
+                          contract.events[event].name,
+                          std::format(
+                            "the event '{}' generates the type {}, which is the name of an inherited member",
+                            contract.events[event].name,
+                            name
+                          )
+                        );
+                    }
+                } else if (std::find(FACADE_MEMBER_NAMES.begin(), FACADE_MEMBER_NAMES.end(), name) !=
+                           FACADE_MEMBER_NAMES.end()) {
                     report(
                       list,
                       name,
                       std::format("'{}' is a member every generated facade already has: rename the member", name)
                     );
-                } else if (std::find(argumentTypes.begin(), argumentTypes.end(), name) != argumentTypes.end()) {
+                } else if (argument != argumentTypes.end()) {
                     report(
                       list,
                       name,
@@ -365,10 +422,12 @@ namespace conjure::editor::game_ui {
                     );
                 }
             };
-            for (const ui::contract_property &property : contract.properties) {
-                check(property.name, "properties");
-                if (!kind_of(property.kind).has_value()) {
-                    // The reader refuses these kinds today; one it admits later must not vanish from the facade.
+            for (usize index = 0; index < contract.properties.size(); ++index) {
+                const ui::contract_property &property = contract.properties[index];
+                const bool inherited = index < baseProperties;
+                check(property.name, "properties", inherited);
+                if (!inherited && !kind_of(property.kind).has_value()) {
+                    // The runtime holds these kinds, so the property must not just be missing from the facade.
                     diagnostics.push_back(make_diagnostic(
                       "UI_SCHEMA",
                       source.assetPath,
@@ -377,8 +436,17 @@ namespace conjure::editor::game_ui {
                     ));
                 }
             }
-            for (const ui::contract_event &event : contract.events) {
-                check(event.name, "events");
+            for (usize index = 0; index < contract.events.size(); ++index) {
+                check(contract.events[index].name, "events", index < baseEvents);
+            }
+            for (usize index = baseElements; index < contract.elements.size(); ++index) {
+                const ui::contract_element &element = contract.elements[index];
+                diagnostics.push_back(make_diagnostic(
+                  "UI_SCHEMA",
+                  source.assetPath,
+                  member_pointer(source.text, "elements", element.name),
+                  std::format("the C# generator cannot write the exposed element '{}' yet", element.name)
+                ));
             }
         }
 
@@ -413,6 +481,48 @@ namespace conjure::editor::game_ui {
               kind.type,
               property.name,
               kind.accessor,
+              property.index
+            );
+        }
+
+        void append_float_change(std::string &out, const ui::contract_property &property) {
+            out += std::format(
+              "    /// <summary>\n"
+              "    /// Raised once when {0} publishes a new value.\n"
+              "    /// </summary>\n"
+              "    public global::Conjure.UiEvent<{0}ChangedArgs> {0}Changed => new(_instance, ContractHash, {1});\n"
+              "\n"
+              "    /// <summary>\n"
+              "    /// What changed in {0} at publication.\n"
+              "    /// </summary>\n"
+              "    public readonly struct {0}ChangedArgs : global::Conjure.IUiEventArgs<{0}ChangedArgs>\n"
+              "    {{\n"
+              "        /// <summary>The instance, player, and cause of this change.</summary>\n"
+              "        public readonly global::Conjure.UiEventInfo Info;\n"
+              "\n"
+              "        /// <summary>The value before publication.</summary>\n"
+              "        public readonly float Previous;\n"
+              "\n"
+              "        /// <summary>The value that won this publication.</summary>\n"
+              "        public readonly float Current;\n"
+              "\n"
+              "        /// <summary>How this change came about.</summary>\n"
+              "        public global::Conjure.UiChangeMethod Method => Info.Method;\n"
+              "\n"
+              "        private {0}ChangedArgs(global::Conjure.UiEventInfo info, float previous, float current)\n"
+              "        {{\n"
+              "            Info = info;\n"
+              "            Previous = previous;\n"
+              "            Current = current;\n"
+              "        }}\n"
+              "\n"
+              "        static {0}ChangedArgs global::Conjure.IUiEventArgs<{0}ChangedArgs>.Read(\n"
+              "            global::Conjure.UiEventInfo info,\n"
+              "            global::System.ReadOnlySpan<byte> payload\n"
+              "        ) => new(info, global::System.BitConverter.ToSingle(payload),\n"
+              "            global::System.BitConverter.ToSingle(payload[sizeof(float)..]));\n"
+              "    }}\n\n",
+              property.name,
               property.index
             );
         }
@@ -495,6 +605,9 @@ namespace conjure::editor::game_ui {
                 const std::optional<codegen_kind> kind = kind_of(property.kind);
                 if (kind.has_value()) {
                     append_property(out, property, *kind);
+                    if (property.kind == ui::value_kind::FLOAT) {
+                        append_float_change(out, property);
+                    }
                 }
             }
             for (const ui::contract_event &event : contract.events) {
@@ -807,10 +920,42 @@ namespace conjure::editor::game_ui {
         std::vector<codegen_contract> contracts = {};
         std::vector<std::string> failedPaths = {};
         std::map<std::string, const ui_document_source *> nameOwners = {};
+        const ui::ui_source_reader bases = [&sources, &input](std::string_view path) -> core::result<std::string> {
+            const auto named = [path](const ui_document_source *source) { return source->assetPath == path; };
+            const auto found = std::find_if(sources.begin(), sources.end(), named);
+            if (found != sources.end()) {
+                return (*found)->text;
+            }
+            if (input.bases) {
+                return input.bases(path);
+            }
+            return core::make_error(ui::ui_error::DOCUMENT_INVALID, "the project has no such UI document");
+        };
+        // All of them first: what is wrong with a base's own members is said of the base alone.
+        struct read_document {
+            const ui_document_source *source = nullptr;
+            std::vector<ui::ui_diagnostic> diagnostics = {};
+            core::result<ui::contract> contract;
+        };
+        std::vector<read_document> read = {};
         for (const ui_document_source *source : sources) {
-            std::vector<ui::ui_diagnostic> documentDiagnostics = {};
+            std::vector<ui::ui_diagnostic> found = {};
             core::result<ui::contract> contract =
-              ui::parse_ui_contract(source->text, source->assetPath, documentDiagnostics, resolver);
+              ui::parse_ui_contract(source->text, source->assetPath, found, resolver, bases);
+            read.push_back(read_document{source, std::move(found), std::move(contract)});
+        }
+        const auto base_of = [&read](const ui::contract &derived) -> const ui::contract * {
+            const auto extended = [&derived](const read_document &each) {
+                return each.contract.has_value() && each.contract.value().hash == derived.ancestors.front().hash;
+            };
+            const auto found =
+              derived.ancestors.empty() ? read.end() : std::find_if(read.begin(), read.end(), extended);
+            return found != read.end() ? &found->contract.value() : nullptr;
+        };
+        for (read_document &document : read) {
+            const ui_document_source *source = document.source;
+            std::vector<ui::ui_diagnostic> &documentDiagnostics = document.diagnostics;
+            const core::result<ui::contract> &contract = document.contract;
             if (!contract.has_value()) {
                 if (documentDiagnostics.empty()) {
                     documentDiagnostics.push_back(make_diagnostic(
@@ -850,8 +995,8 @@ namespace conjure::editor::game_ui {
             }
             codegen_contract entry = {};
             entry.source = source;
-            entry.contract = std::move(contract).value();
-            check_member_names(entry, diagnostics);
+            entry.contract = contract.value();
+            check_member_names(entry, base_of(entry.contract), diagnostics);
             contracts.push_back(std::move(entry));
         }
 
@@ -930,14 +1075,27 @@ namespace conjure::editor::game_ui {
         return files;
     }
 
+    ui::ui_source_reader document_reader(const assets::asset_database &database) {
+        return [&database](std::string_view path) -> core::result<std::string> {
+            const std::optional<assets::asset_id> id = database.find_by_path(path);
+            const std::optional<assets::asset_record> record = id.has_value() ? database.find(*id) : std::nullopt;
+            const std::optional<std::string> filePath = id.has_value() ? database.file_path_of(*id) : std::nullopt;
+            const std::span<const assets::asset_mount> mounts = database.mounts();
+            if (!record.has_value() || !filePath.has_value() || record->mountIndex >= mounts.size()) {
+                return core::make_error(core::error_code::NOT_FOUND, "the project has no such UI document");
+            }
+            return mounts[record->mountIndex].fileSystem->read_text_file(*filePath);
+        };
+    }
+
     core::result<codegen_input> collect_project_sources(
       const assets::asset_database &database,
-      const engine::project_description &project,
-      const std::filesystem::path &projectFolder,
+      const engine::project &project,
       std::vector<ui::ui_diagnostic> &diagnostics
     ) {
         diagnostics.clear();
         codegen_input input = {};
+        input.bases = document_reader(database);
 
         const std::span<const assets::asset_mount> mounts = database.mounts();
         for (const assets::asset_record &record : database.records()) {
@@ -958,14 +1116,14 @@ namespace conjure::editor::game_ui {
             input.documents.push_back(ui_document_source{*assetPath, record.id, std::move(text)});
         }
 
-        const std::string &registryPath = project.ui.registry;
+        const std::string &registryPath = project.description().ui.registry;
         if (!registryPath.empty()) {
             const std::optional<assets::asset_id> id = database.find_by_path(registryPath);
             const std::optional<std::string> filePath = id.has_value() ? database.file_path_of(*id) : std::nullopt;
             if (!filePath.has_value()) {
                 diagnostics.push_back(make_diagnostic(
                   "UI_ASSET_NOT_FOUND",
-                  "project.json",
+                  project.file_name(),
                   "/ui/registry",
                   std::format("ui.registry names {}, which the project does not hold", registryPath)
                 ));
@@ -977,7 +1135,7 @@ namespace conjure::editor::game_ui {
 
         CONJURE_TRY_ASSIGN(
           const std::optional<std::string> projectFile,
-          read_state(projectFolder / std::filesystem::path(engine::GAME_PROJECT_FILE_NAME))
+          read_state(project.root_directory() / std::filesystem::path(engine::GAME_PROJECT_FILE_NAME))
         );
         if (projectFile.has_value()) {
             input.rootNamespace = read_root_namespace(*projectFile);

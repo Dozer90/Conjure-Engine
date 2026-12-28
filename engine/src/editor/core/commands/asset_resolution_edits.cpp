@@ -38,7 +38,10 @@ namespace conjure::editor::resolving {
                 return conflict(use.owner);
             }
             const bool clear = answer.action == "clear";
-            if (use.kind == storage::PATH) {
+            if (clear && use.kind == storage::REQUIRED_PATH) {
+                return conflict(use.owner);
+            }
+            if (use.kind == storage::PATH || use.kind == storage::REQUIRED_PATH) {
                 std::string_view path = answer.destination;
                 if (!clear && !old.as_string().starts_with("assets://")) {
                     path.remove_prefix(9);
@@ -297,7 +300,15 @@ namespace conjure::editor::resolving {
                 if (work.removed.contains(use.owner) || !use.reason.empty()) {
                     continue;
                 }
+                if (use.kind == storage::INHERITED) {
+                    saved.inherited.insert(use.owner.substr(9));
+                    continue;
+                }
                 const auto &answer = work.choices.at(key);
+                // Remove Anyway forgets the missing asset. An empty widget path would break the document.
+                if (entry.missing && use.kind == storage::REQUIRED_PATH && answer.action == "clear") {
+                    continue;
+                }
                 if (!use.entity.empty() && use.kind == storage::INSTANCE) {
                     CONJURE_TRY(unpack_live(context, use, saved));
                 } else if (!use.entity.empty()) {

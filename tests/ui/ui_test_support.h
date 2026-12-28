@@ -74,6 +74,8 @@ namespace conjure::ui::testing {
               {"assets://ui/portrait.png", PORTRAIT_ID},
               {"assets://fonts/ui.font.json", FONT_ID},
             };
+            std::vector<std::string> warnings = {};     // the import report's, of the last import
+            std::vector<std::string> sideFiles = {};    // what the last import read beside its source
 
         public:
             ui_import_fixture() {
@@ -116,7 +118,10 @@ namespace conjure::ui::testing {
                       return std::nullopt;
                   }
                 );
-                return importer->import(context);
+                core::result<assets::import_output> imported = importer->import(context);
+                warnings.assign(context.warnings().begin(), context.warnings().end());
+                sideFiles.assign(context.side_files().begin(), context.side_files().end());
+                return imported;
             }
 
             /// <summary>

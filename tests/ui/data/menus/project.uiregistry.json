@@ -1,0 +1,11 @@
+{
+  "format": "conjure.ui_registry",
+  "version": 1,
+  "instances": [
+    {"name": "Title", "asset": "assets://ui/start.ui.json", "create": "STARTUP"},
+    {"name": "Round", "asset": "assets://ui/hud.ui.json", "create": "STARTUP"},
+    {"name": "Pause", "asset": "assets://ui/pause.ui.json", "create": "STARTUP"},
+    {"name": "Settings", "asset": "assets://ui/settings.ui.json", "create": "STARTUP"},
+    {"name": "Over", "asset": "assets://ui/over.ui.json", "create": "STARTUP"}
+  ]
+}

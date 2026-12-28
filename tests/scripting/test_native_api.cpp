@@ -206,7 +206,8 @@ TEST_SUITE("scripting/native_api") {
         CHECK(find_native_entry("window_set_title") == 161);
         CHECK(find_native_entry("window_set_size") == 162);
         CHECK(find_native_entry("window_set_fullscreen") == 163);
-        CHECK(find_native_entry("render_mesh_set_colour") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 1);
+        CHECK(find_native_entry("render_mesh_set_colour") == 170);
+        CHECK(find_native_entry("ui_present") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 1);
         CHECK(find_native_entry("physics_raycast") > 0);
         CHECK(find_native_entry("no_such_entry") == -1);
         CHECK(find_native_entry("") == -1);

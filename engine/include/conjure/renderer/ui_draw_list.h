@@ -61,9 +61,10 @@ namespace conjure::renderer {
         // Pixels of the target: the intersection of every clip above the element. The scissor is ui_command_scissor
         // of it and the list's bounds; a command whose scissor is empty draws nothing.
         math::rect clip = {};
-        // IMAGE: the image, white while it is not ready (or the id is invalid); SDF_TEXT and COVERAGE_TEXT: the
-        // one-channel page (renderer::upload_glyph_page), sampled bilinearly unless 'nearest' is set, the command
-        // drawing nothing while the page is not ready; SOLID reads none.
+        // IMAGE: the image, by its own filter and with clamped edges whatever its wrap says, white while it is not
+        // ready (or the id is invalid); SDF_TEXT and COVERAGE_TEXT: the one-channel page
+        // (renderer::upload_glyph_page), sampled bilinearly unless 'nearest' is set, the command drawing nothing while
+        // the page is not ready; SOLID reads none.
         gpu_texture_id texture = {};
         u32 firstIndex = 0;
         u32 indexCount = 0;                         // triangles three by three; a remainder of one or two is ignored

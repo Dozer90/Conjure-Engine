@@ -65,6 +65,14 @@ namespace conjure::engine {
 
         public:
             /// <summary>
+            /// Where the pointer was last reported in the window, whoever took the event; nothing while the cursor is
+            /// DISABLED, whose places are none, and before the first move.
+            /// </summary>
+            [[nodiscard]] const std::optional<math::vec2> &pointer() const noexcept {
+                return mPointer;
+            }
+
+            /// <summary>
             /// Runs one frame. 'deltaOverride' replaces the clock and the forced delta for this frame
             /// (application::step_frame(f64), R13), except on frame 0, which begin_frame always runs at
             /// fixedDeltaSeconds. Returns an error only for unrecoverable failures.

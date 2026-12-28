@@ -4,34 +4,36 @@
 <!-- doc-template:chapter -->
 
 <!-- doc-content:purpose:start -->
-A screen is a tree of elements. Its [UI document](ui-documents.md) holds the tree: `root` is one element, and a panel
-or a button holds others in its `children` list. This page describes the four element types, how an element is
-placed and sized, the order elements are drawn in, and how the player clicks a button.
+A [UI document](ui-documents.md) holds a tree of elements. The root holds the rest of the screen. You can place
+each child yourself or let a container arrange its children. This page covers the elements used in the score
+display and [game menus](game-menus.md).
 
 <!-- screenshot: ui-elements/score-hud: the Game panel while playing, showing the score display of the UI documents page (the dark root panel, the light backdrop strip, the yellow icon, "Score 1,250", the green bar a little over half full, "Playing" and the red button at the top right); a project with that document as assets/ui/hud.ui.json, registered as Hud, a script that sets Score to 1250 and MaxScore to 2000 and shows Hud, the scene saved, F5 pressed, Game tab clicked; Midnight theme, 100 % scale, window 1920x1080 -->
 <!-- doc-content:purpose:end -->
 
 <!-- doc-content:body:start -->
-## The four elements
+## Elements For Screens And Menus
 
 | `type` | What it draws | Its own members |
 |---|---|---|
 | `panel` | A rectangle in its `colour`. It holds other elements. | `children` |
 | `image` | A picture stretched over its rectangle, or, with no picture, a rectangle in its `colour`. | `image` |
 | `label` | Text. | `text`, `font`, `size` |
-| `button` | A rectangle in its `colour` that the player clicks. It holds other elements. | `children`, `enabled` |
+| `button` | A control the player can click or confirm. | `children`, `enabled`, `states` |
+| `stack` | Children in a row or column. | `axis`, `gap`, `alignItems`, `justify`, `children` |
+| `slider` | A value along a horizontal track. | `min`, `max`, `value`, `step`, `keyStep`, `enabled`, `states` |
 
 Every element has these members as well:
 
 | Member | Required | What it holds | Default |
 |---|---|---|---|
 | `id` | yes | A whole number, unique among the document's elements ([Ids](ui-documents.md#ids)). | |
-| `type` | yes | One of the four types above. | |
+| `type` | yes | An element type such as `button`. | |
 | `name` | no | A name for the element ([Names](ui-documents.md#names)). Agents use it to find the element. | none |
 | `notes` | no | A string for you; the engine ignores it. | none |
 | `layout` | no | Where the element sits and how big it is ([Layout](#layout)). | it fills its parent |
 | `visible` | no | `false` hides the element and everything inside it. | `true` |
-| `colour` | no | `[r, g, b, a]` in linear colour. | see each type |
+| `colour` | no | `[r, g, b, a]` in linear colour. A stack has none. | see each type |
 
 ### Panel
 
@@ -87,17 +89,29 @@ A label with no width, such as a `FIXED` width of 0 or a stretched axis whose `i
 }
 ```
 
-A button looks like a panel: a rectangle in its `colour`, which defaults to `[0, 0, 0, 0]` (nothing drawn). It has no
-look of its own for hover or press in this version. Put a label in its `children` to give it text.
+Put a label in the button's `children` to give it text. You can change its `opacity`, `fill`, or `outline` while
+the pointer is over the button. For example, add `"states":{"hovered":{"opacity":0.8}}` to the button.
 
 `enabled` (default `true`) set to `false` makes the button, and every button inside it, ignore clicks. A route says
 what a click does ([Routes](ui-documents.md#routes)).
 
-## Sizes on any screen
+### Stack
 
-Every length in a document, such as a position, a size, an inset or a label's `size`, is in reference units. The
-reference screen is 1920 by 1080: on a 1920 by 1080 window, one unit is one pixel. On another window, every length is
-scaled by the smaller of `width / 1920` and `height / 1080`, so the whole screen fits whatever the window's shape:
+Set `axis` to `ROW` or `COLUMN`. A stack places its children in order with a `gap` between them. Set a child's
+size along the stack to `FIXED`, `FIT`, or `FILL`. Children with `FILL` share the space left over according to
+their weights and size limits. [Arrange A Row Or Column](game-menus.md#arrange-a-row-or-column) shows how.
+
+### Slider
+
+`min` and `max` start at 0 and 1. Keep `max` above `min`. The starting `value` defaults to the minimum. Give
+`step` a positive value to snap the slider or leave it at zero for a continuous drag. `keyStep` sets how far a
+key or controller moves the value. It defaults to the larger of `step` and 5% of the range. A one-way binding
+makes a slider display-only. For a volume control use a [two-way binding](ui-documents.md#bindings).
+
+## Sizes On Any Screen
+
+Lengths use reference units. With the [project defaults](project-settings.md#ui), the reference screen is
+1920 by 1080. Multiply each length by the smaller of `width / 1920` and `height / 1080` to get its size in pixels.
 
 | Window | Scale | A 64-unit button |
 |---|---|---|
@@ -108,9 +122,8 @@ scaled by the smaller of `width / 1920` and `height / 1080`, so the whole screen
 
 ## Layout
 
-`layout` places an element inside its parent; the root is placed inside the whole screen. Each axis is placed on its
-own: `x` is across, from the left edge (0) to the right edge (1), and `y` is down, from the top edge (0) to the bottom
-edge (1).
+For a panel or button, `layout` places each child inside its parent. The root uses the whole screen. The `x`
+axis runs from left (0) to right (1), and `y` runs from top (0) to bottom (1).
 
 ```json
 "layout": {
@@ -164,14 +177,14 @@ On an axis anchored at a point, `size` sets the element's size:
 | `max` | The largest size, 0 or more. |
 
 `FIT` measures the content: for a label, its widest line and the height of all its lines at its `size`; for an image,
-its picture at its own size, scaled ([Sizes on any screen](#sizes-on-any-screen)). A panel, a button and an image with
-no picture have no content, so they measure 0.
+its picture at its own size, scaled ([Sizes on any screen](#sizes-on-any-screen)). A panel, a button, or a stack takes
+the room its children need. With no children it measures 0, as a slider and an image with no picture do.
 
 `min` and `max` apply to both kinds of axis. The element grows or shrinks about its pivot.
 
 > [!IMPORTANT]
-> A panel or a button needs a `FIXED` size, or a stretched axis, on both axes. Its `FIT` size is 0, so it draws
-> nothing and the player cannot click it.
+> In a panel, give a button a `FIXED` size or stretch it on each axis where its content would measure zero.
+> In a stack you can also let it grow.
 
 ### Layout problems
 
@@ -180,12 +193,12 @@ These layouts are refused with `UI_LAYOUT_INVALID` when the document is imported
 
 - an `anchor` number outside 0 to 1, or a pair that is not `0 <= start < end <= 1`
 - `insets` on an axis anchored at a point, or `position` on a stretched axis
-- `mode` on a stretched axis, or `"FILL"`, which shares a container's space and no element supports yet
+- `mode` on a stretched axis, or `"FILL"` on an anchored axis
 - `value` without `"FIXED"`
 - a negative size, or `min` above `max`
 - a `pivot` outside 0 to 1
 
-An axis without `anchor`, and `"FIXED"` without `value`, are `UI_SCHEMA`.
+On an anchored layout, supplying an axis without its `anchor`, or `"FIXED"` without `value`, gives `UI_SCHEMA`.
 
 ## Drawing order
 
@@ -197,7 +210,8 @@ then the backdrop over it, then the icon, the labels, the bar and the button.
 
 ## Clicking a button
 
-Only the left mouse button clicks. A click is a press and a release on the same button:
+The player can [choose a focused button](game-menus.md#move-the-focus) or click with the left mouse button.
+A click has two parts:
 
 1. The player presses the left button over a shown, enabled button. The press belongs to the button.
 2. The player releases the left button. If the pointer is still over that button, it is a click: the button's route
@@ -214,16 +228,14 @@ A button that is hidden or disabled while pressed forgets the press, and the rel
 
 ### Clicks and your game's input
 
-A press the UI takes does not reach your scripts' input, so a click on a button does not also fire the player's gun.
-A release always reaches your scripts, and so does a press over anything that is not a shown, enabled button.
-
-`UI.CapturesPointer` is `true` while the pointer is over a button that a press would run. Check it before your own
-mouse handling:
+The UI can take a press on a button or slider. A blocking menu also takes presses and scrolling over empty space.
+Releases and movement still reach the game. `UI.CapturesPointer` covers an interactive target, a slider drag,
+or a blocking layer under the pointer. Check it before handling the mouse yourself.
 
 ```csharp
 if (!UI.CapturesPointer)
 {
-    // The player clicked the game world, not the UI.
+    // Check for a press in the game world here.
 }
 ```
 

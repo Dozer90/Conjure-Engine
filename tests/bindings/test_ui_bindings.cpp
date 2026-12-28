@@ -8,9 +8,12 @@
 #include "conjure/bindings/call_counters.h"
 #include "conjure/bindings/native_api_entries.h"
 #include "conjure/core/jobs/dedicated_thread.h"
+#include "conjure/core/math.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/types.h"
+#include "conjure/core/uuid.h"
 #include "conjure/engine/engine_context.h"
+#include "conjure/platform/event.h"
 #include "conjure/scripting/native_api.h"
 #include "conjure/ui/handles.h"
 #include "conjure/ui/ui_document.h"
@@ -22,6 +25,7 @@
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // ui_* (docs/design/19_ui_system.md 8.2, 8.4, 8.6, 8.8) over the HUD fixture of tests/ui/data in a GAME context:
@@ -429,6 +433,81 @@ TEST_SUITE("bindings/ui_bindings") {
         CHECK(records[0].managedGeneration == 4);
         CHECK(records[0].event == UI_BINDINGS_PAUSE_CLICKED);
         CHECK(api.ui_unsubscribe(second) == 0);
+    }
+
+    TEST_CASE("ui_subscribe - a base's facade subscribes to the base's event on a widget that extends it") {
+        constexpr std::string_view BASE = R"({"format": "conjure.ui", "version": 1, "kind": "WIDGET",
+"nextNodeId": 2, "nextMemberId": 3, "contract": {"name": "Row",
+"properties": [{"id": 1, "name": "Count", "kind": "INT", "default": 3}], "events": [{"id": 2, "name": "Pressed"}]},
+"root": {"id": 1, "type": "button"},
+"routes": [{"node": 1, "on": "clicked", "do": [{"do": "emit", "event": "Pressed"}]}]})";
+        constexpr std::string_view DERIVED = R"({"format": "conjure.ui", "version": 1, "kind": "WIDGET",
+"extends": "assets://ui/row.ui.json", "nextNodeId": 1, "nextMemberId": 2, "contract": {"name": "SliderRow",
+"properties": [{"id": 1, "name": "Value", "kind": "INT", "default": 8}]}})";
+        ui_bindings_rig rig = {};
+        const auto load = [&rig](std::string_view name, std::string_view text) {
+            const assets::imported_asset cooked = rig.documents.cook(name, text);
+            core::result<ui::ui_document> loaded = rig.documents.load<ui::ui_document>(cooked.payload);
+            CONJURE_REQUIRE_OK(loaded);
+            return std::move(loaded).value();
+        };
+        const u64 base = load("row.ui.json", BASE).contract_hash();
+        rig.documents.paths.emplace_back("assets://ui/row.ui.json", core::uuid(0x1002, 1));
+        const ui::ui_document derived = load("slider_row.ui.json", DERIVED);
+        const core::result<ui::instance_handle> row = rig.runtime.create_instance(ui::GAME_CONTEXT, derived);
+        CONJURE_REQUIRE_OK(row);
+
+        // Pressed is the base's member 1, which in the derived contract is the property Value.
+        uint64_t subscription = 0;
+        REQUIRE(rig.api().ui_subscribe(row.value().to_u64(), base, 1, 21, 5, &subscription) == 0);
+        rig.runtime.set_surface(ui::GAME_CONTEXT, {.min = math::vec2(0.0f), .max = math::vec2(1920.0f, 1080.0f)});
+        CONJURE_REQUIRE_OK(rig.runtime.show_screen(row.value()));
+        static_cast<void>(rig.frame());
+        rig.runtime.update(0.0f);
+        const auto route = [&rig](const platform::event &event) { static_cast<void>(rig.runtime.route_event(event)); };
+        route(platform::mouse_move_event{.position = math::vec2(100.0f, 100.0f)});
+        route(platform::mouse_button_event{.action = platform::button_action::PRESS});
+        route(platform::mouse_button_event{.action = platform::button_action::RELEASE});
+        const std::vector<ui::event_delivery> records = rig.frame();
+        REQUIRE(records.size() == 1);
+        CHECK(records[0].managedSlot == 21);
+        CHECK(records[0].event == 1);
+        // A write to Value raises nothing for it.
+        CONJURE_REQUIRE_OK(
+          rig.runtime.set_value(row.value(), derived.contract_hash(), 1, ui::value_view::of_int(9))
+        );
+        static_cast<void>(rig.frame());
+        CHECK(rig.frame().empty());
+    }
+
+    TEST_CASE("ui_present - push and expected pop guard the current menu through the native table") {
+        ui_bindings_rig rig = {};
+        const auto cooked = rig.documents.cook("pause.ui.json", R"({"format":"conjure.ui","version":1,
+"kind":"MODAL","closeOnBack":true,"nextNodeId":2,"nextMemberId":1,"contract":{"name":"Pause"},
+"root":{"id":1,"type":"panel"}})");
+        const auto loaded = rig.documents.load<ui::ui_document>(cooked.payload);
+        CONJURE_REQUIRE_OK(loaded);
+        const auto menu = rig.runtime.create_instance(ui::GAME_CONTEXT, loaded.value());
+        CONJURE_REQUIRE_OK(menu);
+        const u64 id = menu.value().to_u64();
+        auto &api = rig.api();
+        CHECK(api.ui_present(rig.handle(), 0) < 0);
+        CHECK(api.ui_present(id, 99) == to_status(bindings_error::INVALID_ARGUMENT));
+        CHECK(api.ui_present(id, 0) == 1);
+        CHECK(api.ui_present(id, 0) < 0);
+        CHECK(api.ui_present(0, 2) == 0);
+        CHECK(rig.frame().empty());
+        CHECK(rig.runtime.top_modal(ui::GAME_CONTEXT) == menu.value());
+        CHECK(api.ui_present(id, 2) == 1);
+        CHECK(api.ui_present(id, 2) == 0);
+        CHECK(rig.frame().empty());
+        CHECK_FALSE(rig.runtime.top_modal(ui::GAME_CONTEXT).is_valid());
+        CHECK(api.ui_present(id, 0) == 1);
+        CHECK(api.ui_present(0, 1) == 1);
+        CHECK(api.ui_present(id, 0) == 1);
+        CHECK(api.ui_present(id, 3) == 1);
+        CHECK(rig.frame().empty());
+        CHECK_FALSE(rig.runtime.top_modal(ui::GAME_CONTEXT).is_valid());
     }
 
     TEST_CASE("ui_show_screen - presents the instance at the next publication") {

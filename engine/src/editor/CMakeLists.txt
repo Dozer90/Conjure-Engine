@@ -422,8 +422,9 @@ source_group("Source Files/editor/core/themes" FILES ${CONJURE_EDITOR_THEME_FILE
 # conjure_editor_kit (docs/design/04b_editor_widget_kit.md, 04_editor.md D28)
 #------------------------------------------------------------------------------
 # The widget kit: tokens, typography, icons, the painter, widget_scope, the pure layout core, the frame record and the
-# stock style. It depends on conjure_editor_core for the theme and privately on ImGui, never on editor_context; it is
-# whole-archived into conjure_shared like every engine library, so the editor and every module share one kit.
+# stock style. It depends on conjure_editor_core for the theme and privately on ImGui and on conjure_ui (its row_layout
+# places slots with the game UI's arrange_axis), never on editor_context; it is whole-archived into conjure_shared like
+# every engine library, so the editor and every module share one kit.
 set(CONJURE_EDITOR_KIT_PUBLIC_HEADERS
     ${CONJURE_EDITOR_INCLUDE}/kit/catalogue.h
     ${CONJURE_EDITOR_INCLUDE}/kit/colour_picker.h
@@ -520,6 +521,7 @@ conjure_add_module(editor_kit
         conjure::editor_core
         conjure::text
     PRIVATE_DEPS
+        conjure::ui
         conjure::thirdparty::imgui
         conjure::editor_kit_hooks
 )

@@ -36,6 +36,7 @@ set(CONJURE_BINDINGS_TEST_SOURCES
     test_transform_bindings.cpp
     test_ui_bindings.cpp
     test_ui_managed.cpp
+    test_ui_menus.cpp
     test_window_bindings.cpp
 )
 

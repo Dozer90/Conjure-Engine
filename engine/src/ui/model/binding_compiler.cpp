@@ -1,5 +1,7 @@
 #include "binding_compiler.h"
 
+#include "date_pattern.h"
+
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -7,6 +9,7 @@
 #include <format>
 #include <limits>
 #include <optional>
+#include <unordered_set>
 #include <utility>
 
 namespace conjure::ui::detail {
@@ -23,8 +26,8 @@ namespace conjure::ui::detail {
         constexpr std::array<std::string_view, 2> BINDING_SELECT_MEMBERS = {"true", "false"};
 
         // The bindable properties of 18.8 a later wave runs.
-        constexpr std::array<std::string_view, 6> BINDING_TARGETS_LATER = {
-          "font", "layout.x.anchor", "layout.x.anchor.start", "layout.y.anchor", "layout.y.anchor.start", "opacity"
+        constexpr std::array<std::string_view, 4> BINDING_TARGETS_LATER = {
+          "scroll.x.position", "scroll.y.position", "scroll.x.page", "scroll.y.page"
         };
 
         struct binding_target {
@@ -32,28 +35,161 @@ namespace conjure::ui::detail {
             bool valid = false;
         };
 
-        // Whether a node of that type and placement has the property.
-        [[nodiscard]] bool binding_property_suits(const program_node &node, node_property property) noexcept {
+        // A bindable property of a form the program does not hold yet, and its kind where a literal has one.
+        struct binding_stored_target {
+            std::string_view name = {};
+            std::optional<program_kind> kind = {};
+        };
+        constexpr binding_stored_target BINDING_POPUP_TARGET = {"open", program_kind::BOOL};
+        constexpr std::array<binding_stored_target, 7> BINDING_TEXT_INPUT_TARGETS = {{
+          {"text", program_kind::STRING}, {"value", program_kind::FLOAT}, {"maxLength", program_kind::INT},
+          {"filter", std::nullopt}, {"mask", program_kind::BOOL}, {"readOnly", program_kind::BOOL},
+          {"enabled", program_kind::BOOL},
+        }};
+
+        // What a binding or the maximum of a `ratio` names. 'aside' says what it is where no store holds it yet; its
+        // kind may be unknown then.
+        struct binding_source {
+            std::optional<program_kind> kind = {};
+            program_asset_type assetType = program_asset_type::ANY;
+            u16 member = PROGRAM_NONE;
+            std::string_view aside = {};
+        };
+        constexpr std::string_view BINDING_ROW_FIELD = "a binding to a row's field";
+        constexpr std::string_view BINDING_OWN_MEMBER = "a binding to a member below EXPOSED";
+
+        [[nodiscard]] const binding_stored_target *binding_find_stored(
+          const node_facts &facts,
+          std::string_view name
+        ) noexcept {
+            if (facts.popup && name == BINDING_POPUP_TARGET.name) {
+                return &BINDING_POPUP_TARGET;
+            }
+            const auto named = [name](const binding_stored_target &entry) { return entry.name == name; };
+            const auto found =
+              std::find_if(BINDING_TEXT_INPUT_TARGETS.begin(), BINDING_TEXT_INPUT_TARGETS.end(), named);
+            return facts.textInput && found != BINDING_TEXT_INPUT_TARGETS.end() ? &*found : nullptr;
+        }
+
+        // What a node of a repeat's inline template reads of its row (10.2): a field, or the row's place.
+        [[nodiscard]] std::optional<program_kind> binding_row_field(
+          const parsed_document &document,
+          const node_facts &repeat,
+          std::string_view name
+        ) noexcept {
+            if (name == "index" || (repeat.tree && name == "depth")) {
+                return program_kind::INT;
+            }
+            if (repeat.tree && (name == "expanded" || name == "hasChildren")) {
+                return program_kind::BOOL;
+            }
+            if (repeat.prompts) {       // UiPrompt (10.8)
+                return name == "Action" ? std::optional(program_kind::STRING)
+                  : name == "Label"     ? std::optional(program_kind::LOCALISED_TEXT)
+                  : name == "Order"     ? std::optional(program_kind::INT)
+                                        : std::nullopt;
+            }
+            const std::vector<program_record> &records = document.program.contract.records;
+            if (repeat.record < records.size()) {
+                for (const program_field &field : records[repeat.record].fields) {
+                    if (field.name == name) {
+                        return field.kind;
+                    }
+                }
+            }
+            return std::nullopt;
+        }
+
+        // The row first, whose fields hide the document's members from its nodes, then the document.
+        [[nodiscard]] std::optional<binding_source> binding_find_source(
+          const parsed_document &document,
+          u16 node,
+          std::string_view name
+        ) {
+            bool unknownRows = false;       // the repeat was reported, or its rows are of a member that was
+            for (u16 repeat = document.facts[node].templateOf; repeat != PROGRAM_NONE;
+                 repeat = document.facts[repeat].templateOf) {
+                const node_facts &facts = document.facts[repeat];
+                if (const std::optional<program_kind> kind = binding_row_field(document, facts, name)) {
+                    return binding_source{.kind = kind, .aside = BINDING_ROW_FIELD};
+                }
+                unknownRows = unknownRows || (!facts.prompts && facts.record == PROGRAM_NONE);
+            }
+            if (const std::optional<member_facts> member = document.find_property(name)) {
+                return binding_source{
+                  .kind = member->kind,
+                  .assetType = member->assetType,
+                  .member = member->property,
+                  .aside = member->property == PROGRAM_NONE ? BINDING_OWN_MEMBER : std::string_view()
+                };
+            }
+            return unknownRows ? std::optional(binding_source{.aside = BINDING_ROW_FIELD}) : std::nullopt;
+        }
+
+        void binding_set_aside(
+          std::vector<ui_diagnostic> &later,
+          const std::string &pointer,
+          u32 line,
+          std::string_view what
+        ) {
+            later.push_back(ui_diagnostic{
+              .code = "UI_NOT_YET_SUPPORTED",
+              .file = {},
+              .pointer = pointer,
+              .line = line,
+              .message = std::format("{} is not supported in this version of the engine", what),
+            });
+        }
+
+        // Whether a node has the property: by its type, and for an anchor by its placement, which counts only where no
+        // container arranges the node.
+        [[nodiscard]] bool binding_property_suits(
+          const ui_program &program,
+          const program_node &node,
+          node_property property
+        ) noexcept {
+            const bool anchored = node.parent >= program.nodes.size() ||
+              !arranges_children(program.nodes[node.parent].container.kind);
+            const auto placed = [anchored](const axis_placement &axis, axis_placement::mode mode) {
+                return anchored && axis.placement == mode;
+            };
             switch (property) {
                 case node_property::VISIBLE:
-                case node_property::COLOUR:
+                case node_property::OPACITY:
                     return true;
+                case node_property::COLOUR:
+                    return node.container.kind == container_kind::NONE;
                 case node_property::ENABLED:
                     return node.type == node_type::BUTTON;
                 case node_property::LABEL_TEXT:
+                case node_property::FONT:
                     return node.type == node_type::LABEL;
                 case node_property::IMAGE:
                     return node.type == node_type::IMAGE;
+                case node_property::ANCHOR_X:
+                    return placed(node.x, axis_placement::mode::POINT);
+                case node_property::ANCHOR_Y:
+                    return placed(node.y, axis_placement::mode::POINT);
+                case node_property::ANCHOR_START_X:
                 case node_property::ANCHOR_END_X:
-                    return node.x.placement == axis_placement::mode::STRETCH;
+                    return placed(node.x, axis_placement::mode::STRETCH);
+                case node_property::ANCHOR_START_Y:
                 case node_property::ANCHOR_END_Y:
-                    return node.y.placement == axis_placement::mode::STRETCH;
+                    return placed(node.y, axis_placement::mode::STRETCH);
+                case node_property::VALUE:
+                    return node.slider.has_value();
+                case node_property::SPLIT_RATIO:
+                    return node.container.kind == container_kind::SPLIT;
             }
             return false;
         }
 
-        [[nodiscard]] binding_target binding_target_of(const program_node &node, std::string_view name) noexcept {
-            constexpr std::array<std::pair<std::string_view, node_property>, 7> names = {{
+        [[nodiscard]] binding_target binding_target_of(
+          const ui_program &program,
+          const program_node &node,
+          std::string_view name
+        ) noexcept {
+            constexpr std::array<std::pair<std::string_view, node_property>, NODE_PROPERTY_COUNT> names = {{
               {"visible", node_property::VISIBLE},
               {"colour", node_property::COLOUR},
               {"enabled", node_property::ENABLED},
@@ -61,26 +197,83 @@ namespace conjure::ui::detail {
               {"image", node_property::IMAGE},
               {"layout.x.anchor.end", node_property::ANCHOR_END_X},
               {"layout.y.anchor.end", node_property::ANCHOR_END_Y},
+              {"layout.x.anchor", node_property::ANCHOR_X},
+              {"layout.y.anchor", node_property::ANCHOR_Y},
+              {"layout.x.anchor.start", node_property::ANCHOR_START_X},
+              {"layout.y.anchor.start", node_property::ANCHOR_START_Y},
+              {"opacity", node_property::OPACITY},
+              {"font", node_property::FONT},
+              {"ratio", node_property::SPLIT_RATIO},
+              {"value", node_property::VALUE},
             }};
             for (const auto &[entryName, property] : names) {
                 if (entryName == name) {
-                    return binding_target{property, binding_property_suits(node, property)};
+                    return binding_target{property, binding_property_suits(program, node, property)};
                 }
             }
             return {};
+        }
+
+        // Whether an ASSET property may be bound to a node's: a font to a font, a picture to a picture. One that names
+        // no type may hold either.
+        [[nodiscard]] bool binding_asset_suits(node_property property, program_asset_type type) noexcept {
+            const program_asset_type wanted = property == node_property::FONT ? program_asset_type::FONT
+                                                                              : program_asset_type::IMAGE;
+            return type == program_asset_type::ANY || type == wanted;
         }
 
         [[nodiscard]] bool binding_is_number(program_kind kind) noexcept {
             return kind == program_kind::INT || kind == program_kind::FLOAT;
         }
 
-        // A compiled `fmt` pattern: literal text with "{{" and "}}" for braces, and "{0}" or "{0, number}".
-        [[nodiscard]] std::optional<std::vector<format_segment>> binding_parse_format(std::string_view pattern) {
+        // The kinds `fmt` writes.
+        [[nodiscard]] bool binding_is_formatted(program_kind kind) noexcept {
+            return binding_is_number(kind) || kind == program_kind::BOOL || kind == program_kind::STRING;
+        }
+
+        [[nodiscard]] std::string_view binding_trimmed(std::string_view text) noexcept {
+            const usize first = text.find_first_not_of(' ');
+            if (first == std::string_view::npos) {
+                return {};
+            }
+            return text.substr(first, text.find_last_not_of(' ') - first + 1);
+        }
+
+        // A `{0, date, form}`, `{0, time, form}` or `{0, timespan, form}` of a pattern (12.9).
+        struct binding_date {
+            std::string_view type = {};
+            std::string_view form = {};
+        };
+
+        // A `fmt` pattern: literal text with "{{" and "}}" for braces, "{0}" or "{0, number}", and dates, which the
+        // runtime does not write yet.
+        struct binding_pattern {
             std::vector<format_segment> segments = {};
+            std::vector<binding_date> dates = {};
+        };
+
+        // Where a placeholder that opens at 'open' ends: a brace in apostrophes is a date form's text. An apostrophe
+        // with no other takes nothing with it, so that the form's own check names it.
+        [[nodiscard]] usize binding_close_of(std::string_view pattern, usize open) noexcept {
+            const usize first = pattern.find('}', open);
+            bool quoted = false;
+            for (usize index = open; index < pattern.size(); ++index) {
+                if (pattern[index] == '\'') {
+                    quoted = !quoted;
+                } else if (pattern[index] == '}' && !quoted) {
+                    return index;
+                }
+            }
+            return first;
+        }
+
+        // Nothing for a brace that stands alone and for a placeholder of any other form.
+        [[nodiscard]] std::optional<binding_pattern> binding_parse_format(std::string_view pattern) {
+            binding_pattern parsed = {};
             std::string literal = {};
             const auto flush = [&] {
                 if (!literal.empty()) {
-                    segments.push_back(format_segment{.literal = std::move(literal)});
+                    parsed.segments.push_back(format_segment{.literal = std::move(literal)});
                     literal.clear();
                 }
             };
@@ -103,25 +296,155 @@ namespace conjure::ui::detail {
                     ++index;
                     continue;
                 }
-                const usize close = pattern.find('}', index);
+                const usize close = binding_close_of(pattern, index);
                 if (close == std::string_view::npos) {
                     return std::nullopt;
                 }
-                std::string inner = {};
-                for (const char innerCharacter : pattern.substr(index + 1, close - index - 1)) {
-                    if (innerCharacter != ' ') {
-                        inner += innerCharacter;
-                    }
+                const std::string_view inner = pattern.substr(index + 1, close - index - 1);
+                std::string packed(inner);
+                std::erase(packed, ' ');
+                const bool number = packed == "0,number";
+                index = close;
+                if (packed == "0" || number) {
+                    flush();
+                    parsed.segments.push_back(format_segment{.placeholder = true, .number = number});
+                    continue;
                 }
-                if (inner != "0" && inner != "0,number") {
+                const usize first = inner.find(',');
+                const usize second = first != std::string_view::npos ? inner.find(',', first + 1) : first;
+                const std::string_view type =
+                  first != std::string_view::npos ? binding_trimmed(inner.substr(first + 1, second - first - 1)) : "";
+                if (binding_trimmed(inner.substr(0, first)) != "0" ||
+                    (type != "date" && type != "time" && type != "timespan")) {
                     return std::nullopt;
                 }
-                flush();
-                segments.push_back(format_segment{.placeholder = true, .number = inner != "0"});
-                index = close;
+                const std::string_view form =
+                  second != std::string_view::npos ? binding_trimmed(inner.substr(second + 1)) : std::string_view();
+                parsed.dates.push_back(binding_date{.type = type, .form = form});
             }
             flush();
-            return segments;
+            return parsed;
+        }
+
+        // Reads the pattern of a `fmt` on a value of 'kind'; nothing after reporting what is wrong with it. One with a
+        // date is right too, and the caller sets it aside.
+        [[nodiscard]] std::optional<binding_pattern> binding_read_pattern(
+          json_reader &reader,
+          const json_member &member,
+          program_kind kind,
+          const std::string &pointer,
+          u32 line
+        ) {
+            const std::optional<std::string_view> text = reader.read_string(member, pointer);
+            if (!text) {
+                return std::nullopt;
+            }
+            std::optional<binding_pattern> pattern = binding_parse_format(*text);
+            bool plain = false;
+            bool numbers = false;
+            if (pattern) {
+                for (const format_segment &segment : pattern->segments) {
+                    plain = plain || (segment.placeholder && !segment.number);
+                    numbers = numbers || segment.number;
+                }
+            }
+            if (pattern && pattern->dates.empty() && !binding_is_formatted(kind)) {
+                const std::string_view name = program_kind_name(kind);
+                reader.fail(
+                  "UI_KIND_MISMATCH",
+                  pointer,
+                  line,
+                  std::format("'fmt' takes BOOL, INT, FLOAT or STRING, not {}", name)
+                );
+                return std::nullopt;
+            }
+            if (!pattern || (numbers && !binding_is_number(kind)) || (plain && !binding_is_formatted(kind))) {
+                reader.fail(
+                  "UI_FORMAT_INVALID",
+                  pointer,
+                  line,
+                  "a pattern holds text, {{ and }} for braces, {0}, for a number {0, number}, and {0, date, ...}, "
+                  "{0, time, ...} or {0, timespan, ...}"
+                );
+                return std::nullopt;
+            }
+            bool right = true;
+            for (const binding_date &date : pattern->dates) {
+                const bool span = date.type == "timespan";
+                const bool suits = span ? binding_is_number(kind) || kind == program_kind::DURATION
+                                        : kind == program_kind::DATETIME;
+                const std::string_view accepted = span ? "an INT, a FLOAT or a DURATION" : "a DATETIME";
+                std::optional<date_pattern_problem> problem = std::nullopt;
+                if (date.form.empty()) {
+                    const std::string message = std::format("'{}' needs a pattern of its own", date.type);
+                    reader.fail("UI_FORMAT_INVALID", pointer, line, message);
+                    right = false;
+                } else if (!suits) {
+                    reader.fail(
+                      "UI_DATE_ARG_KIND",
+                      pointer,
+                      line,
+                      std::format("'{}' writes {}, not {}", date.type, accepted, program_kind_name(kind))
+                    );
+                    right = false;
+                } else {
+                    problem = span ? check_timespan_pattern(date.form) : check_date_pattern(date.form);
+                }
+                if (problem) {
+                    reader.fail(
+                      problem->code,
+                      pointer,
+                      line,
+                      std::format("'{}' at byte {}: {}", date.form, problem->offset, problem->message)
+                    );
+                    right = false;
+                }
+            }
+            return right ? std::move(pattern) : std::nullopt;
+        }
+
+        constexpr std::string_view BINDING_DATED = "a date, a time or a timespan in a pattern";
+
+        // "convert", an array of at most eight.
+        [[nodiscard]] bool binding_check_converters(
+          json_reader &reader,
+          const json_member &convert,
+          const std::string &pointer,
+          u32 line
+        ) {
+            if (yyjson_is_arr(convert.value) && yyjson_arr_size(convert.value) <= BINDING_MAX_CONVERTERS) {
+                return true;
+            }
+            reader.fail(
+              "UI_SCHEMA",
+              pointer + "/convert",
+              line,
+              std::format("\"convert\" must be an array of at most {} converters", BINDING_MAX_CONVERTERS)
+            );
+            return false;
+        }
+
+        // The names a `select` maps: true and false, or an enum's values. A source that no store holds yet does not say
+        // its enum, so the names are the ones written.
+        [[nodiscard]] std::vector<std::string_view> binding_select_names(
+          const program_contract &contract,
+          const binding_source &source,
+          program_kind kind,
+          yyjson_val *cases
+        ) {
+            if (kind == program_kind::BOOL) {
+                return {BINDING_SELECT_MEMBERS.begin(), BINDING_SELECT_MEMBERS.end()};
+            }
+            if (source.member != PROGRAM_NONE) {
+                const std::vector<std::string> &values = contract.enums[contract.properties[source.member].type].values;
+                return {values.begin(), values.end()};
+            }
+            std::vector<std::string_view> names = {};
+            yyjson_obj_iter iterator = yyjson_obj_iter_with(cases);
+            while (yyjson_val *key = yyjson_obj_iter_next(&iterator)) {
+                names.emplace_back(yyjson_get_str(key), yyjson_get_len(key));
+            }
+            return names;
         }
 
         // Appends 'digits' (an optional '-', integer digits, an optional fraction) with the integer digits grouped.
@@ -197,9 +520,17 @@ namespace conjure::ui::detail {
             case node_property::LABEL_TEXT:
                 return program_kind::STRING;
             case node_property::IMAGE:
+            case node_property::FONT:
                 return program_kind::ASSET;
             case node_property::ANCHOR_END_X:
             case node_property::ANCHOR_END_Y:
+            case node_property::ANCHOR_X:
+            case node_property::ANCHOR_Y:
+            case node_property::ANCHOR_START_X:
+            case node_property::ANCHOR_START_Y:
+            case node_property::OPACITY:
+            case node_property::VALUE:
+            case node_property::SPLIT_RATIO:
                 return program_kind::FLOAT;
         }
         return program_kind::BOOL;
@@ -208,9 +539,10 @@ namespace conjure::ui::detail {
     void compile_bindings(
       json_reader &reader,
       const json_member &bindings,
-      ui_program &program,
-      std::vector<asset_site> &assets
+      parsed_document &document
     ) {
+        ui_program &program = document.program;
+        std::vector<asset_site> &assets = document.assets;
         const u32 arrayLine = reader.line_of(bindings.key, 1);
         if (!yyjson_is_arr(bindings.value)) {
             reader.fail("UI_SCHEMA", "/bindings", arrayLine, "\"bindings\" must be an array");
@@ -229,6 +561,7 @@ namespace conjure::ui::detail {
             return;
         }
         const program_contract &contract = program.contract;
+        std::unordered_set<std::string> bound = {};         // "<node index>/<property>" of each binding that is right
         usize index = 0;
         yyjson_arr_iter iterator = yyjson_arr_iter_with(bindings.value);
         yyjson_val *item = nullptr;
@@ -248,6 +581,7 @@ namespace conjure::ui::detail {
             const u32 line = members.empty() ? arrayLine : reader.line_of(members.front().key, arrayLine);
             program_binding binding = {};
             bool valid = true;
+            bool aside = false;         // right, but of something no store holds yet
 
             // The target: a node and one of its bindable properties.
             const json_member *node = find_member(members, "node");
@@ -262,26 +596,29 @@ namespace conjure::ui::detail {
                 continue;
             }
             const u32 nodeLine = reader.line_of(node->key, line);
-            if (!yyjson_is_uint(node->value)) {
+            const std::optional<u32> nodeId = reader.read_id_value(node->value);
+            if (!nodeId && !yyjson_is_uint(node->value)) {
                 reader.fail("UI_SCHEMA", pointer + "/node", nodeLine, "\"node\" must be a node id");
                 continue;
             }
-            const auto names_node = [node](const program_node &entry) {
-                return yyjson_is_uint(node->value) && entry.id == yyjson_get_uint(node->value);
-            };
-            const auto nodeEntry = std::find_if(program.nodes.begin(), program.nodes.end(), names_node);
-            if (nodeEntry == program.nodes.end()) {
+            const std::optional<u16> nodeIndex = nodeId ? document.find_node(*nodeId) : std::nullopt;
+            if (!nodeIndex) {
                 reader.fail("UI_UNKNOWN_NODE", pointer + "/node", nodeLine, "\"node\" names no node of the document");
                 continue;
             }
-            binding.node = static_cast<u16>(nodeEntry - program.nodes.begin());
+            const program_node &nodeEntry = program.nodes[*nodeIndex];
+            binding.node = *nodeIndex;
             const std::optional<std::string_view> propName = reader.read_string(*prop, pointer + "/prop");
             if (!propName) {
                 continue;
             }
             const u32 propLine = reader.line_of(prop->key, line);
-            const binding_target target = binding_target_of(*nodeEntry, *propName);
-            if (!target.valid) {
+            const binding_target target = binding_target_of(program, nodeEntry, *propName);
+            const binding_stored_target *stored = binding_find_stored(document.facts[*nodeIndex], *propName);
+            if (stored != nullptr) {
+                binding_set_aside(document.later, pointer + "/prop", propLine, std::format("binding '{}'", *propName));
+                aside = true;
+            } else if (!target.valid) {
                 const bool later = std::find(BINDING_TARGETS_LATER.begin(), BINDING_TARGETS_LATER.end(), *propName) !=
                   BINDING_TARGETS_LATER.end();
                 reader.fail(
@@ -294,10 +631,8 @@ namespace conjure::ui::detail {
                 continue;
             }
             binding.property = target.property;
-            const auto same = [&binding](const program_binding &other) {
-                return other.node == binding.node && other.property == binding.property;
-            };
-            if (std::find_if(program.bindings.begin(), program.bindings.end(), same) != program.bindings.end()) {
+            const std::string boundName = std::format("{}/{}", *nodeIndex, *propName);
+            if (bound.contains(boundName)) {
                 reader.fail("UI_DUPLICATE_BINDING", pointer + "/prop", propLine, "the property is already bound");
                 valid = false;
             }
@@ -305,7 +640,9 @@ namespace conjure::ui::detail {
             if (const json_member *mode = find_member(members, "mode")) {
                 if (const std::optional<std::string_view> text = reader.read_string(*mode, pointer + "/mode")) {
                     const u32 modeLine = reader.line_of(mode->key, line);
-                    if (*text == "TWO_WAY" || *text == "REPORT") {
+                    if (*text == "TWO_WAY" && binding.property == node_property::VALUE) {
+                        binding.twoWay = true;
+                    } else if (*text == "TWO_WAY" || *text == "REPORT") {
                         reader.fail(
                           "UI_NOT_YET_SUPPORTED",
                           pointer + "/mode",
@@ -347,8 +684,8 @@ namespace conjure::ui::detail {
                 );
                 continue;
             }
-            const u16 member = contract.find(*sourceName);
-            if (member == PROGRAM_NONE || member >= contract.properties.size()) {
+            const std::optional<binding_source> from = binding_find_source(document, *nodeIndex, *sourceName);
+            if (!from) {
                 reader.fail(
                   "UI_UNKNOWN_MEMBER",
                   pointer + "/source",
@@ -357,20 +694,31 @@ namespace conjure::ui::detail {
                 );
                 continue;
             }
-            binding.source = member;
+            if (from->aside == BINDING_OWN_MEMBER &&
+                deny_access(reader, document.find_own(*sourceName), *sourceName, pointer + "/source", sourceLine)) {
+                continue;
+            }
+            if (!from->aside.empty()) {
+                binding_set_aside(document.later, pointer + "/source", sourceLine, from->aside);
+                aside = true;
+            }
+            binding.source = from->member;
+            if (!from->kind) {
+                continue;
+            }
+            const program_kind sourceKind = *from->kind;
+            const std::optional<program_kind> wanted =
+              stored != nullptr ? stored->kind : std::optional(node_property_kind(binding.property));
+            if (!wanted) {
+                continue;
+            }
 
             // The converters, kind by kind.
-            const program_kind targetKind = node_property_kind(binding.property);
-            program_kind current = contract.properties[member].kind;
+            const program_kind targetKind = *wanted;
+            program_kind current = sourceKind;
             if (const json_member *convert = find_member(members, "convert")) {
                 const u32 convertLine = reader.line_of(convert->key, line);
-                if (!yyjson_is_arr(convert->value) || yyjson_arr_size(convert->value) > BINDING_MAX_CONVERTERS) {
-                    reader.fail(
-                      "UI_SCHEMA",
-                      pointer + "/convert",
-                      convertLine,
-                      std::format("\"convert\" must be an array of at most {} converters", BINDING_MAX_CONVERTERS)
-                    );
+                if (!binding_check_converters(reader, *convert, pointer, convertLine)) {
                     continue;
                 }
                 const usize count = yyjson_arr_size(convert->value);
@@ -413,30 +761,17 @@ namespace conjure::ui::detail {
                     program_converter converter = {};
                     if (entry.name == "fmt") {
                         converter.operation = program_converter::op::FMT;
-                        if (current == program_kind::COLOUR || current == program_kind::ASSET) {
-                            mismatch("BOOL, INT, FLOAT or STRING");
-                            break;
-                        }
-                        const std::optional<std::string_view> pattern = reader.read_string(entry, entryPointer);
-                        std::optional<std::vector<format_segment>> segments = pattern
-                          ? binding_parse_format(*pattern)
-                          : std::nullopt;
-                        const bool numeric = current == program_kind::INT || current == program_kind::FLOAT;
-                        const auto is_number = [](const format_segment &segment) { return segment.number; };
-                        const bool numberUsed = segments && std::any_of(segments->begin(), segments->end(), is_number);
-                        if (pattern && (!segments || (numberUsed && !numeric))) {
-                            reader.fail(
-                              "UI_FORMAT_INVALID",
-                              entryPointer,
-                              entryLine,
-                              "a pattern holds text, {{ and }} for braces, {0} and, for a number, {0, number}"
-                            );
-                        }
-                        if (!segments || (numberUsed && !numeric)) {
+                        std::optional<binding_pattern> pattern =
+                          binding_read_pattern(reader, entry, current, entryPointer, entryLine);
+                        if (!pattern) {
                             valid = false;
                             break;
                         }
-                        converter.format = std::move(*segments);
+                        if (!pattern->dates.empty()) {
+                            binding_set_aside(document.later, entryPointer, entryLine, BINDING_DATED);
+                            aside = true;
+                        }
+                        converter.format = std::move(pattern->segments);
                         current = program_kind::STRING;
                     } else if (entry.name == "ratio") {
                         converter.operation = program_converter::op::RATIO;
@@ -449,13 +784,11 @@ namespace conjure::ui::detail {
                               yyjson_get_str(entry.value),
                               yyjson_get_len(entry.value)
                             );
-                            const u16 maximum = contract.find(maximumName);
-                            const bool numberProperty = maximum < contract.properties.size() &&
-                              (contract.properties[maximum].kind == program_kind::INT ||
-                               contract.properties[maximum].kind == program_kind::FLOAT);
-                            if (!numberProperty) {
+                            const std::optional<binding_source> maximum =
+                              binding_find_source(document, *nodeIndex, maximumName);
+                            if (!maximum || (maximum->kind && !binding_is_number(*maximum->kind))) {
                                 reader.fail(
-                                  maximum < contract.properties.size() ? "UI_KIND_MISMATCH" : "UI_UNKNOWN_MEMBER",
+                                  maximum ? "UI_KIND_MISMATCH" : "UI_UNKNOWN_MEMBER",
                                   entryPointer,
                                   entryLine,
                                   std::format("'{}' is not an INT or FLOAT property of the contract", maximumName)
@@ -463,7 +796,17 @@ namespace conjure::ui::detail {
                                 valid = false;
                                 break;
                             }
-                            converter.ratioMember = maximum;
+                            const own_member *own =
+                              maximum->aside == BINDING_OWN_MEMBER ? document.find_own(maximumName) : nullptr;
+                            if (deny_access(reader, own, maximumName, entryPointer, entryLine)) {
+                                valid = false;
+                                break;
+                            }
+                            if (!maximum->aside.empty()) {
+                                binding_set_aside(document.later, entryPointer, entryLine, maximum->aside);
+                                aside = true;
+                            }
+                            converter.ratioMember = maximum->member;
                         } else if (yyjson_is_num(entry.value) && yyjson_get_num(entry.value) > 0.0 &&
                                    yyjson_get_num(entry.value) <= static_cast<f64>(std::numeric_limits<f32>::max())) {
                             converter.ratioValue = static_cast<f32>(yyjson_get_num(entry.value));
@@ -480,8 +823,8 @@ namespace conjure::ui::detail {
                         current = program_kind::FLOAT;
                     } else {
                         converter.operation = program_converter::op::SELECT;
-                        if (current != program_kind::BOOL) {
-                            mismatch("BOOL");
+                        if (current != program_kind::BOOL && current != program_kind::ENUM) {
+                            mismatch("BOOL or ENUM");
                             break;
                         }
                         if (position + 1 != count) {
@@ -490,18 +833,27 @@ namespace conjure::ui::detail {
                             break;
                         }
                         if (!yyjson_is_obj(entry.value)) {
-                            reader.fail("UI_SCHEMA", entryPointer, entryLine, "\"select\" maps \"true\" and \"false\"");
+                            reader.fail(
+                              "UI_SCHEMA",
+                              entryPointer,
+                              entryLine,
+                              "\"select\" maps \"true\" and \"false\", or each value of an enum"
+                            );
                             valid = false;
                             break;
                         }
+                        const bool named = current == program_kind::ENUM;
+                        const std::vector<std::string_view> names =
+                          binding_select_names(contract, *from, current, entry.value);
                         const std::vector<json_member> cases = reader.members(
                           entry.value,
                           entryPointer,
-                          BINDING_SELECT_MEMBERS,
+                          names,
                           {},
-                          "a BOOL select"
+                          named ? "a select of this enum" : "a BOOL select",
+                          named
                         );
-                        for (const std::string_view caseName : BINDING_SELECT_MEMBERS) {
+                        for (const std::string_view caseName : names) {
                             const json_member *selected = find_member(cases, caseName);
                             if (selected == nullptr) {
                                 reader.fail(
@@ -515,15 +867,17 @@ namespace conjure::ui::detail {
                             }
                             std::optional<program_value> value = read_literal(
                               reader,
+                              contract,
                               selected->value,
-                              targetKind,
-                              PROGRAM_STRING_MAX_BYTES,
+                              literal_type{.kind = targetKind},
                               std::format("{}/{}", entryPointer, caseName),
                               reader.line_of(selected->key, entryLine),
                               assets
                             );
                             if (!value) {
                                 valid = false;
+                            } else if (named) {
+                                converter.cases.push_back(std::move(*value));
                             } else if (caseName == "true") {
                                 converter.whenTrue = std::move(*value);
                             } else {
@@ -535,7 +889,34 @@ namespace conjure::ui::detail {
                     binding.converters.push_back(std::move(converter));
                 }
             }
-            if (valid && current != targetKind) {
+            if (valid && binding.twoWay && !aside) {
+                const auto &sourceProperty = program.contract.properties[binding.source];
+                if (sourceProperty.direction == program_direction::INPUT) {
+                    reader.fail("UI_WRITE_TO_INPUT", pointer + "/source", sourceLine,
+                      "A slider can write to a shared or out property. Use ONE_WAY for an input.");
+                    valid = false;
+                } else if (sourceKind != program_kind::FLOAT || !binding.converters.empty()) {
+                    reader.fail("UI_KIND_MISMATCH", pointer, line, "A two-way slider needs an unconverted FLOAT");
+                    valid = false;
+                }
+            }
+            if (valid && binding.converters.empty() && sourceKind == program_kind::ASSET &&
+                targetKind == program_kind::ASSET && !binding_asset_suits(binding.property, from->assetType)) {
+                reader.fail(
+                  "UI_KIND_MISMATCH",
+                  pointer,
+                  line,
+                  std::format("'{}' holds another type of asset than \"{}\" takes", *sourceName, *propName)
+                );
+                valid = false;
+            }
+            if (valid && current == program_kind::LOCALISED_TEXT && targetKind == program_kind::STRING) {
+                // The string tables that hold its words come with a later version.
+                if (!aside) {
+                    binding_set_aside(document.later, pointer + "/source", sourceLine, "showing a LOCALISED_TEXT");
+                    aside = true;
+                }
+            } else if (valid && current != targetKind) {
                 reader.fail(
                   "UI_KIND_MISMATCH",
                   pointer,
@@ -549,6 +930,17 @@ namespace conjure::ui::detail {
                 valid = false;
             }
             if (valid) {
+                bound.insert(boundName);
+            }
+            if (valid && !aside) {
+                if (binding.property == node_property::FONT) {
+                    // The bound family may be none, which draws in the default one (12.8).
+                    for (program_text_node &textNode : program.textNodes) {
+                        if (textNode.nodeId == nodeEntry.id) {
+                            textNode.source = program_family_source::BOUND;
+                        }
+                    }
+                }
                 program.bindings.push_back(std::move(binding));
             }
         }
@@ -562,19 +954,26 @@ namespace conjure::ui::detail {
         const std::vector<program_property> &properties = program.contract.properties;
         if (binding.node >= program.nodes.size() || binding.source >= properties.size() ||
             binding.converters.size() > BINDING_MAX_CONVERTERS ||
-            !binding_property_suits(program.nodes[binding.node], binding.property)) {
+            !binding_property_suits(program, program.nodes[binding.node], binding.property)) {
             return false;
         }
         const program_kind targetKind = node_property_kind(binding.property);
         program_kind current = properties[binding.source].kind;
+        if (binding.twoWay && (binding.property != node_property::VALUE || current != program_kind::FLOAT ||
+            !binding.converters.empty() || properties[binding.source].direction == program_direction::INPUT)) {
+            return false;
+        }
+        if (binding.converters.empty() && current == program_kind::ASSET && targetKind == program_kind::ASSET &&
+            !binding_asset_suits(binding.property, properties[binding.source].assetType)) {
+            return false;
+        }
         for (usize position = 0; position < binding.converters.size(); ++position) {
             const program_converter &converter = binding.converters[position];
             switch (converter.operation) {
                 case program_converter::op::FMT: {
                     const auto is_number = [](const format_segment &segment) { return segment.number; };
                     const bool numberUsed = std::any_of(converter.format.begin(), converter.format.end(), is_number);
-                    if (current == program_kind::COLOUR || current == program_kind::ASSET ||
-                        (numberUsed && !binding_is_number(current))) {
+                    if (!binding_is_formatted(current) || (numberUsed && !binding_is_number(current))) {
                         return false;
                     }
                     current = program_kind::STRING;
@@ -591,13 +990,25 @@ namespace conjure::ui::detail {
                     current = program_kind::FLOAT;
                     break;
                 }
-                case program_converter::op::SELECT:
-                    if (current != program_kind::BOOL || position + 1 != binding.converters.size() ||
-                        converter.whenTrue.kind != targetKind || converter.whenFalse.kind != targetKind) {
+                case program_converter::op::SELECT: {
+                    if (position + 1 != binding.converters.size()) {
+                        return false;
+                    }
+                    if (current == program_kind::ENUM) {
+                        const u16 type = properties[binding.source].type;       // no converter gives an ENUM
+                        const std::vector<program_enum> &enums = program.contract.enums;
+                        const auto suits = [targetKind](const program_value &each) { return each.kind == targetKind; };
+                        if (type >= enums.size() || converter.cases.size() != enums[type].values.size() ||
+                            !std::all_of(converter.cases.begin(), converter.cases.end(), suits)) {
+                            return false;
+                        }
+                    } else if (current != program_kind::BOOL || converter.whenTrue.kind != targetKind ||
+                               converter.whenFalse.kind != targetKind) {
                         return false;
                     }
                     current = targetKind;
                     break;
+                }
             }
         }
         return current == targetKind;
