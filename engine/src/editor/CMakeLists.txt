@@ -124,6 +124,7 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/editor_error.cpp
     core/editor_module_consumer.cpp
     core/editor_options.cpp
+    core/export_log.cpp
     core/export_note.cpp
     core/editor_ui_host.cpp
     core/entity_ref.cpp

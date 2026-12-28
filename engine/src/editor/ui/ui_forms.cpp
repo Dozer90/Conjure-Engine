@@ -112,6 +112,53 @@ namespace conjure::editor::ui::support {
         });
     }
 
+    void cut_paragraph(
+      std::string_view key,
+      std::string_view text,
+      const kit::rect &area,
+      usize lines,
+      kit::colour_token colour
+    ) {
+        constexpr auto ROLE = kit::type_role::BODY;
+        kit::kit_context &kit = kit::require_kit();
+        const kit::text_metrics &metrics = kit.metrics();
+        bool cut = false;
+        {
+            kit::widget_scope scope(key, area, PARAGRAPH_OPTIONS);
+            scope.describe(kit::colour_token::CLEAR, kit::colour_token::CLEAR, colour, ROLE);
+            kit.record().append_text(scope.record_index(), text);
+            if (!scope.visible() || scope.paint().draw_list() == nullptr) {
+                return;
+            }
+            const kit::painter paint(*scope.paint().draw_list(), kit);
+            const math::vec2 size(area.width(), area.height() / static_cast<f32>(lines));
+            usize line = 0;
+            for_each_line(text, size.x, ROLE, metrics, [&](std::string_view shown) {
+                if (line == lines) {
+                    return;
+                }
+                const auto top = area.min + math::vec2(0.0f, size.y * static_cast<f32>(line));
+                ++line;
+                if (line < lines) {
+                    paint.text_in(ROLE, kit::rect::at(top, size), colour, shown);
+                    return;
+                }
+                // The last line takes what is left of the text, up to its next line break.
+                const auto rest = text.substr(static_cast<usize>(shown.data() - text.data()));
+                std::string last(rest.substr(0, rest.find('\n')));
+                cut = rest.find_first_not_of(" \r\n", last.size()) != std::string_view::npos;
+                if (cut) {
+                    last += "...";
+                }
+                cut = cut || kit::cuts_text(metrics.measure(ROLE, last).x, size.x);
+                paint.text_in(ROLE, kit::rect::at(top, size), colour, last);
+            });
+        }
+        if (cut) {
+            (void) kit::tooltip(text);
+        }
+    }
+
     void section_note(kit::property_section &section, std::string_view text, kit::colour_token colour) {
         const kit::kit_context &kit = kit::require_kit();
         const kit::text_metrics &metrics = kit.metrics();

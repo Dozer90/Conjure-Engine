@@ -213,10 +213,10 @@ namespace {
     /// Looks at a tool start_tool started. With POLL it returns nothing while the tool runs inside its timeout;
     /// with BLOCK it waits for the tool to end. Then: success for exit code 0, else EXPORT_FAILED naming the step
     /// and carrying the end of the tool's output, or saying that it timed out (the tool and what it started are
-    /// killed then). With POLL the output goes to the log line by line as it comes. A tool that has exited while a
-    /// process it started keeps its output open is waited for with POLL too, until the output closes or the timeout
-    /// passes: dotnet runs with MSBuild's node reuse off for that reason, and a cmake generator that leaves a server
-    /// behind is not covered.
+    /// killed then). The output goes to the log line by line: with POLL as it comes, with BLOCK once the tool has
+    /// ended. A tool that has exited while a process it started keeps its output open is waited for with POLL too,
+    /// until the output closes or the timeout passes: dotnet runs with MSBuild's node reuse off for that reason, and a
+    /// cmake generator that leaves a server behind is not covered.
     /// </summary>
     [[nodiscard]] std::optional<core::result<void>> poll_tool(tool_run &tool, export_wait wait) {
         // A timeout that is not positive is no limit, as core::process reads it.
@@ -241,9 +241,7 @@ namespace {
         }
         const core::process_result &result = ended.value();
         tool.output += result.standardOutput;
-        if (wait == export_wait::POLL) {
-            log_output(tool, true);
-        }
+        log_output(tool, true);
         if (result.timedOut) {
             return export_error(
               tool.step,
@@ -2584,6 +2582,11 @@ struct export_run::state {
     /// </summary>
     void end_step(phase next, bool didWork);
 
+    /// <summary>
+    /// The warnings that have no step yet came up in this one.
+    /// </summary>
+    void name_warnings(std::string_view step);
+
     [[nodiscard]] core::result<void> build_module();        // step 1
     [[nodiscard]] core::result<void> cook();                // step 2
     [[nodiscard]] core::result<void> begin_managed();       // step 3
@@ -3009,6 +3012,7 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
 #endif
     initial->shippingModules = shipped_module_names(mContext->modules);
     initial->report.warnings = std::move(warnings);
+    initial->name_warnings("");
     initial->folder = output;
     initial->createdFolders = createdFolders;
     initial->sources = std::move(sources);
@@ -3063,8 +3067,13 @@ usize export_run::state::step_index() const noexcept {
     return export_pipeline::STEP_NAMES.size();
 }
 
+void export_run::state::name_warnings(std::string_view step) {
+    report.warningSteps.resize(report.warnings.size(), std::string(step));
+}
+
 void export_run::state::end_step(phase next, bool didWork) {
     const std::string_view step = export_pipeline::STEP_NAMES[step_index()];
+    name_warnings(step);
     if (didWork) {
         report.steps.emplace_back(step);
     } else {
@@ -3985,7 +3994,9 @@ void export_run::state::advance(export_wait wait) {
                     return;
                 }
                 waitingFor.clear();
+                name_warnings(export_pipeline::STEP_NAMES[5]);
                 startup->finish(false, report);
+                name_warnings("check_startup");
                 current = phase::MOVE;
                 if (report.startupCheck.status != "passed") {
                     const auto review = settings.review.lock();
@@ -4012,6 +4023,7 @@ void export_run::state::advance(export_wait wait) {
                     report.warnings.push_back(
                       std::format("Kept despite the failed startup check. {}", report.startupCheck.cause)
                     );
+                    name_warnings("check_startup");
                 }
                 if (startup && !std::exchange(moveTold, true) && progress) {
                     // The check is over. What fails or waits from here on is about the files.

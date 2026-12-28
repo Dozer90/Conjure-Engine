@@ -5,11 +5,13 @@
 #include "conjure/editor/ui/prompt.h"
 
 #include "conjure/core/api.h"
+#include "conjure/core/clock.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/types.h"
 
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -19,8 +21,9 @@
 // export is always a Distribution export, so there is no configuration to choose (code sweep F650). Each dialog
 // owns its export's state; the event client and response sink it registers are released when the export completes
 // or the dialog is destroyed, whichever comes first. It is drawn with the widget kit alone
-// (docs/design/04b_editor_widget_kit.md 3.16.11). The form becomes the running export's destination and its steps in
-// place, each with what it logged. An export that a client of the AI protocol started is shown the same way.
+// (docs/design/04b_editor_widget_kit.md 3.16.11). The form becomes the running export's steps in place, each with what
+// it logged. The window keeps one height from the export's first frame to its last. An export that a client of the AI
+// protocol started is shown the same way.
 // A folder that holds an exported game is replaced only after a question:
 // the command refuses it first and names it, and Replace sends the command again with "overwrite".
 
@@ -42,6 +45,7 @@ namespace conjure::editor::ui {
             static constexpr std::string_view CLOSE_KEY = "close";
             static constexpr std::string_view KEEP_KEY = "keep";
             static constexpr std::string_view DISCARD_KEY = "discard";
+            static constexpr std::string_view LOG_FILE_KEY = "log_file";
 
             /// <summary>
             /// The kit key of the question whether an exported game may be replaced.
@@ -53,11 +57,16 @@ namespace conjure::editor::ui {
             // Shared with the callbacks the export registers, so a late callback never touches a dead dialog.
             struct export_state;
 
+            // One or more of the export's steps, which go by one title.
             struct step_row {
-                std::string name = "";                  // export_pipeline's
+                std::string_view title = {};
                 step_state state = step_state::WAITING;
                 std::vector<string_builder> log = {};
-                bool open = false;
+                std::set<std::string> problems = {};    // the warnings and errors in it, which a build repeats
+                usize errors = 0;                       // that a tool told of
+                usize warnings = 0;
+                f64 seconds = 0.0;                      // how long it ran, not counting the present time
+                bool open = false;                      // the output shows; never of two rows at once
             };
 
             std::shared_ptr<export_state> mState = nullptr;
@@ -72,10 +81,10 @@ namespace conjure::editor::ui {
             std::weak_ptr<bool> mStopping = {};        // the one task a Cancel answer may stop
             std::string mStatus = "";
             std::string mReplaceFolder = "";            // the exported game the question is about; empty: no question
-            std::vector<std::string> mWarnings = {};    // the last export's warnings, each drawn under the status
-            std::string mDestination = "";
             std::vector<step_row> mSteps = {};
             usize mStep = 0;                            // the row that runs or failed; past the end before the first
+            usize mMostSteps = 0;                       // the window has room for these, also once rows have gone
+            core::stopwatch mStepWatch = {};            // since the running row began
             u64 mLogged = 0;                            // the Console's last line that is in a step's log
             bool mShowsSteps = false;                   // from an export's start until the person leaves its outcome
             bool mUnseen = false;                       // the outcome was not drawn yet: closing the window keeps it
@@ -96,8 +105,8 @@ namespace conjure::editor::ui {
             void decorate(editor_context &context, kit::panel_shell &shell) override;
 
             /// <summary>
-            /// Shows the form, the outcome, or a running export's destination and progress. Only the initiating
-            /// window asks whether to keep an export that failed its startup check.
+            /// Shows the form, or the steps of an export that runs or has ended. Only the initiating window asks
+            /// whether to keep an export that failed its startup check.
             /// </summary>
             void draw_contents(editor_context &context, kit::panel_shell &shell) override;
 
@@ -147,15 +156,36 @@ namespace conjure::editor::ui {
             void begin_step(std::string_view name);
 
             /// <summary>
-            /// The running step failed: its log opens and holds 'cause'.
+            /// The row stops running, and its output closes.
+            /// </summary>
+            void end_step(step_row &row, step_state state);
+
+            /// <summary>
+            /// The running step failed: its output opens, and its last lines say so and 'cause'.
             /// </summary>
             void fail_step(std::string_view cause);
+
+            /// <summary>
+            /// Shows the output of this row alone, or of none.
+            /// </summary>
+            void open_output(step_row *row);
+
+            /// <summary>
+            /// Puts what a finished export says needs attention into the output of the step it came up in, or of the
+            /// last one, and opens it.
+            /// </summary>
+            void show_warnings(const std::vector<export_warning> &warnings);
 
             /// <summary>
             /// True while a failed startup check waits for the person to keep or discard the export.
             /// </summary>
             [[nodiscard]] bool asks_to_keep() const noexcept;
+
+            /// <summary>
+            /// The steps, and below them a text that belongs to none. The buttons after them never move.
+            /// </summary>
             void draw_steps(editor_context &context);
+            void draw_step_note(editor_context &context, const kit::rect &area);
             void leave_steps();
 
             /// <summary>
@@ -171,6 +201,7 @@ namespace conjure::editor::ui {
             void show_export(editor_context &context, bool follows);
             void end_export();
             void draw_buttons(editor_context &context);
+            void draw_log_file_button(editor_context &context);
             void draw_form(editor_context &context);
             void draw_stop_question(editor_context &context);
             void send_export(editor_context &context, bool replaces);

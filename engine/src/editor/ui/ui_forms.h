@@ -59,6 +59,18 @@ namespace conjure::editor::ui::support {
     void paragraph(std::string_view text, kit::type_role role, kit::colour_token colour);
 
     /// <summary>
+    /// A text in an area for 'lines' lines of BODY, wrapped as paragraph() does. The last line ends in an ellipsis when
+    /// there is more, and resting the pointer on the text then shows all of it.
+    /// </summary>
+    void cut_paragraph(
+      std::string_view key,
+      std::string_view text,
+      const kit::rect &area,
+      usize lines,
+      kit::colour_token colour
+    );
+
+    /// <summary>
     /// A note across the body of an open property section, wrapped into lines of whole words at the body's width (the
     /// header's, less PAD_CONTROL at each side; wrap_line_end, the spaces between lines and any empty line left out):
     /// one line of the body as tall as its lines, each a CAPTION label in 'colour' one line height under the last, so

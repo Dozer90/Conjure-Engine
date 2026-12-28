@@ -186,14 +186,25 @@ namespace conjure::editor {
     inline constexpr std::string_view IMPORT_EXPORT_STEP = "import";
 
     /// <summary>
+    /// What a finished export says needs attention.
+    /// </summary>
+    struct export_warning {
+        std::string step = "";              // empty: it is about the whole export
+        std::string text = "";
+    };
+
+    /// <summary>
     /// How far a project.export is, as its last progress event said.
     /// </summary>
     struct export_status {
         std::string step = "";              // IMPORT_EXPORT_STEP or one of export_pipeline::STEP_NAMES, "done" after
                                             // the last; empty: none yet
-        std::string directory = "";         // resolved destination, including the name and any local timecode
         std::string waitingFor = "";        // what the person has to do before the export can go on; empty: nothing
         f32 fraction = 0.0f;
+        bool buildsModule = false;          // the game module is built first
+        std::filesystem::path logFile = {};         // empty: there is none, as the export did not start
+        std::string logProblem = "";                // why the log file could not be written; empty: it could
+        std::vector<export_warning> warnings = {};  // known once the export has worked
     };
 
     /// <summary>

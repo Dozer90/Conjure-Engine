@@ -2,6 +2,7 @@
 #include "editor/core/commands/script_files.h"
 #include "editor/core/commands/starting_objects.h"
 #include "editor/core/component_access.h"
+#include "editor/core/export_log.h"
 #include "editor/core/export_note.h"
 #include "editor/core/project_lists.h"
 #include "editor/core/script_move.h"
@@ -1648,26 +1649,64 @@ namespace conjure::editor::support {
         /// <summary>
         /// Tells the clients how far a project.export is: one progress event for each step, and one more whenever the
         /// export starts to wait for the person. While imports the start put off are left, the pipeline's first step
-        /// has not begun: IMPORT_EXPORT_STEP is told in its place, and the first step once they are done.
+        /// has not begun: IMPORT_EXPORT_STEP is told in its place, and the first step once they are done. The export's
+        /// log file gets all of it.
         /// </summary>
         class export_progress {
             private:
                 editor_context *mContext = nullptr;
                 export_status mStatus = {};
+                export_log mLog;
                 std::string mFirstStep = "";        // told once the imports are done; empty: nothing waits for them
                 u32 mClientId = 0;
 
             public:
                 /// <summary>
-                /// 'context' outlives this: it owns the frame task that exports.
+                /// 'context' outlives this: it owns the frame task that exports. 'steps' are those with work.
                 /// </summary>
-                export_progress(editor_context &context, u32 clientId, const std::filesystem::path &output) :
+                export_progress(
+                  editor_context &context,
+                  u32 clientId,
+                  std::vector<std::string_view> steps,
+                  bool buildsModule
+                ) :
                     mContext(&context),
+                    mLog(std::move(steps)),
                     mClientId(clientId) {
-                    mStatus.directory = display_path(output);
+                    mStatus.buildsModule = buildsModule;
                 }
 
             public:
+                /// <summary>
+                /// The export was not refused: makes its log file.
+                /// </summary>
+                void open_log(std::string_view details) {
+                    mLog.open(mContext->project()->root_directory(), details);
+                    publish();
+                }
+
+                /// <summary>
+                /// The export worked.
+                /// </summary>
+                void finish(std::vector<export_warning> warnings, std::string_view result) {
+                    for (const auto &warning : warnings) {
+                        mLog.write(core::log_level::WARN, warning.text);
+                    }
+                    mLog.end(core::log_level::INFO, result);
+                    mStatus.warnings = std::move(warnings);
+                    publish();
+                }
+
+                /// <summary>
+                /// The export ended without a game.
+                /// </summary>
+                void stop(bool isCancelled, std::string_view reason) {
+                    const auto level = isCancelled ? core::log_level::INFO : core::log_level::ERR;
+                    mLog.stop_step(level, isCancelled ? "stopped" : "failed");
+                    mLog.end(level, std::format("Export {}: {}", isCancelled ? "cancelled" : "failed", reason));
+                    publish();
+                }
+
                 void tell_step(std::string_view step, f32 fraction) {
                     if (mContext->imports().running()) {
                         mFirstStep = step;
@@ -1677,6 +1716,7 @@ namespace conjure::editor::support {
                     mStatus.step = step;
                     mStatus.waitingFor.clear();
                     mStatus.fraction = fraction;
+                    mLog.begin_step(step);
                     emit();
                 }
 
@@ -1701,14 +1741,25 @@ namespace conjure::editor::support {
                 void tell_waiting(std::string_view text) {
                     if (text != mStatus.waitingFor) {
                         mStatus.waitingFor = text;
+                        if (!text.empty()) {
+                            mLog.write(core::log_level::INFO, text);
+                        }
                         emit();
                     }
                 }
 
             private:
-                void emit() const {
-                    // Kept for a panel that begins to look in the middle.
+                /// <summary>
+                /// Kept for a panel that begins to look in the middle.
+                /// </summary>
+                void publish() {
+                    mStatus.logFile = mLog.file();
+                    mStatus.logProblem = mLog.problem();
                     mContext->set_export_status(mStatus);
+                }
+
+                void emit() {
+                    publish();
                     core::json::document data = core::json::object({
                       {"operation", "project.export"},
                       {"fraction", mStatus.fraction},
@@ -1843,6 +1894,7 @@ namespace conjure::editor::support {
                     if (report.has_value()) {
                         succeed(report.value());
                     } else {
+                        const core::error &failure = report.get_error();
                         if (*mCancel) {
                             log_stopped();
                         } else if (!isAnswered) {
@@ -1851,10 +1903,12 @@ namespace conjure::editor::support {
                               LOG_EDITOR,
                               "the export into '{}' did not finish: {}",
                               display_path(mRequest.folder),
-                              report.get_error().message()
+                              failure.message()
                             );
                         }
-                        fail_export(mRequest.reply, report.get_error(), mRequest.folder, &check);
+                        const bool isStopped = *mCancel || failure.generic_code() == core::error_code::CANCELLED;
+                        mProgress->stop(isStopped, failure.message());
+                        fail_export(mRequest.reply, failure, mRequest.folder, &check);
                     }
                     return true;
                 }
@@ -1918,6 +1972,7 @@ namespace conjure::editor::support {
                     mRun.reset();
                     mRequest.note.reset();
                     log_stopped();
+                    mProgress->stop(true, reason);
                     mRequest.reply.fail(protocol_error_code::CANCELLED, std::string(reason), std::move(details));
                 }
 
@@ -1926,19 +1981,25 @@ namespace conjure::editor::support {
                     for (const std::string &step : report.steps) {
                         steps.push_back(std::string_view(step));
                     }
-                    core::json::document warnings = core::json::document::array();
-                    for (const std::string &warning : report.warnings) {
-                        warnings.push_back(std::string_view(warning));
-                        log_unanswered(warning);
+                    std::vector<export_warning> named = {};
+                    for (usize i = 0; i < report.warnings.size(); ++i) {
+                        named.push_back({.step = report.warningSteps[i], .text = report.warnings[i]});
                     }
                     if (!mRequest.missingPlayer.empty()) {
-                        const std::string text = std::format(
-                          "no distribution directory given and no player in '{}'; the runtime executable, library "
-                          "and shaders were not copied (pass distributionDirectory, or --distribution with --export)",
-                          mRequest.missingPlayer
-                        );
-                        warnings.push_back(std::string_view(text));
-                        log_unanswered(text);
+                        named.push_back({
+                          .step = std::string(engine::export_pipeline::STEP_NAMES[4]),
+                          .text = std::format(
+                            "no distribution directory given and no player in '{}'; the runtime executable, library "
+                            "and shaders were not copied (pass distributionDirectory, or --distribution with "
+                            "--export)",
+                            mRequest.missingPlayer
+                          )
+                        });
+                    }
+                    core::json::document warnings = core::json::document::array();
+                    for (const export_warning &warning : named) {
+                        warnings.push_back(std::string_view(warning.text));
+                        log_unanswered(warning.text);
                     }
                     core::json::document result = core::json::object({
                       {"directory", display_path(mRequest.folder)},
@@ -1957,9 +2018,53 @@ namespace conjure::editor::support {
                         const auto path = (mRequest.folder / file).generic_u8string();
                         result.set("runtimePath", std::string(path.begin(), path.end()));
                     }
+                    mProgress->finish(
+                      std::move(named),
+                      std::format(
+                        "Export finished: {} asset(s), {} byte(s) in {:.1f} s",
+                        report.assetCount,
+                        report.packBytes,
+                        mRequest.watch.elapsed_seconds()
+                      )
+                    );
                     mRequest.reply.succeed(std::move(result));
                 }
         };
+
+        /// <summary>
+        /// What the log file of an export says about it, a line each.
+        /// </summary>
+        [[nodiscard]] std::string export_details(
+          const engine::project &game,
+          const engine::export_settings &settings
+        ) {
+            const auto &description = game.description();
+            const auto answer = [](bool value) { return value ? "yes" : "no"; };
+            return std::format(
+              "Project: {} ({})\n"
+              "Destination: {}\n"
+              "Graphics: {}\n"
+              "Build Game Module: {}\n"
+              "Build Scripts: {} ({})\n"
+              "Script Debug Symbols: {}\n"
+              "Player: {}\n"
+              "Check Game Startup: {}\n"
+              "Append Current Timecode: {}\n"
+              "Replace an Earlier Export: {}\n",
+              game.game_name(),
+              display_path(game.root_directory()),
+              display_path(settings.outputDirectory),
+              engine::to_string(description.rendering.backend),
+              answer(settings.buildNativeModule),
+              answer(settings.publishManaged && description.scripting.enabled),
+              engine::to_string(description.scripting.exportMode),
+              answer(description.scripting.exportDebugSymbols),
+              settings.copyRuntime ? display_path(settings.distributionDirectory) : "not copied",
+              answer(settings.checkStartup),
+              answer(settings.requireNewDirectory),
+              answer(settings.replaceEarlierExport)
+            );
+        }
 
         core::result<command_outcome> project_export(command_invocation &invocation) {
             editor_context &context = invocation.context;
@@ -1969,6 +2074,8 @@ namespace conjure::editor::support {
                   "an export is still running: wait for it, or stop it with project.cancel_export"
                 );
             }
+            // One that is refused below has no log file, and must not show the last one's.
+            context.set_export_status({});
             CONJURE_TRY_ASSIGN(const std::string_view directoryText, require_string(invocation.args, "directory"));
             if (directoryText.empty()) {
                 return invalid_args("args.directory: an output directory is required");
@@ -2082,8 +2189,12 @@ namespace conjure::editor::support {
             request.clientId = invocation.clientId;
             request.note =
               std::make_unique<export_note>(context.project()->root_directory(), settings.outputDirectory);
-            const std::shared_ptr<export_progress> progress =
-              std::make_shared<export_progress>(context, invocation.clientId, settings.outputDirectory);
+            const std::shared_ptr<export_progress> progress = std::make_shared<export_progress>(
+              context,
+              invocation.clientId,
+              engine::export_pipeline::steps_with_work(game, context.modules(), settings.buildNativeModule),
+              settings.buildNativeModule
+            );
             engine::export_pipeline pipeline(exportContext);
             core::result<std::unique_ptr<engine::export_run>> started = pipeline.begin(
               settings,
@@ -2095,6 +2206,7 @@ namespace conjure::editor::support {
                 fail_export(invocation.reply, started.get_error(), settings.outputDirectory);
                 return command_outcome{};
             }
+            progress->open_log(export_details(game, settings));
             const std::shared_ptr<bool> cancel = std::make_shared<bool>(false);
             // An agent can ask to overwrite an empty destination. Only promise the previous game
             // survives cancellation if one was there when this export started.

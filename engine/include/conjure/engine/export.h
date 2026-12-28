@@ -331,6 +331,9 @@ namespace conjure::engine {
         std::string runtimeFile = {};                           // UTF-8 leaf, empty if no runtime was copied
         export_startup_check startupCheck = {};
         std::vector<std::string> warnings = {};
+        // The step each warning came up in (export_pipeline::STEP_NAMES or "check_startup"), empty for one about the
+        // whole export. As long as 'warnings' once the export has finished.
+        std::vector<std::string> warningSteps = {};
         // Why an optional piece ships: a default font family a text node uses, an engine font, a runtime component a
         // cooked asset needs. Each is logged at INFO as it is added.
         std::vector<std::string> notes = {};

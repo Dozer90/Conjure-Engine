@@ -84,6 +84,7 @@ namespace conjure::editor::ui {
             /// A quiet note, such as the line numbers after a script's name.
             /// </summary>
             string_builder &append_note(std::string_view text);
+            string_builder &append_warning(std::string_view text);
             string_builder &append_problem(std::string_view text);
 
             /// <summary>
@@ -113,8 +114,6 @@ namespace conjure::editor::ui {
             [[nodiscard]] bool empty() const noexcept {
                 return mPieces.empty();
             }
-
-            [[nodiscard]] bool has_problem() const noexcept;
 
             /// <summary>
             /// The line as plain text.
@@ -159,8 +158,6 @@ namespace conjure::editor::ui {
         usize columns = 1;
         kit::text_align align = kit::text_align::LEFT;
         usize visibleRows = 8;
-        bool follow = false;                    // while it shows its last line it goes on doing so as lines are added
-        std::optional<usize> first = {};        // it scrolls once to this one of its lines
     };
 
     enum class step_state : u8 {
@@ -176,9 +173,11 @@ namespace conjure::editor::ui {
     struct prompt_step {
         std::string name = {};
         step_state state = step_state::WAITING;
-        std::vector<string_builder> log = {};   // what the step has said so far
+        // What the step has said so far. An entry stays on one line, however long it is. What follows a line break in
+        // it is broken between words to fit, and keeps the spaces it starts with.
+        std::vector<string_builder> log = {};
         bool open = false;                      // the log shows
-        usize done = 0;                         // of 'total'; a bar shows them while the step runs
+        usize done = 0;                         // of 'total': how far round the ring of a running step goes
         usize total = 0;                        // 0 when nobody knows how much there is
     };
 
@@ -204,7 +203,6 @@ namespace conjure::editor::ui {
                 TEXT_FIELD,
                 CELL,
                 PROGRESS,
-                PATH,
                 STEP,
                 WIDGETS,
                 BOX,
@@ -247,7 +245,8 @@ namespace conjure::editor::ui {
                 placement placed = {};          // a box's
                 std::shared_ptr<prompt> content = {};
                 step_state state = step_state::WAITING;
-                usize number = 0;               // a step's, also on its bar and its log
+                usize number = 0;               // a step's
+                std::vector<string_builder> log = {};
             };
 
             struct button {
@@ -362,15 +361,16 @@ namespace conjure::editor::ui {
             void add_progress(usize done = 0, usize total = 0);
 
             /// <summary>
-            /// A label and a full path on one line. The wheel or a drag moves a path that is too long for it.
-            /// </summary>
-            void add_path_line(std::string_view label, std::string_view path);
-
-            /// <summary>
-            /// The next of a list of steps: its number, which pulses while the step runs and becomes a check or an X,
-            /// its name, and at the right what shows or hides its log. 'toggled' is told whether the log opens.
+            /// The next of a list of steps: its number, which has a ring while the step runs and becomes a check or an
+            /// X, its name, and at the right what shows or hides its log in a box below it. 'toggled' is told whether
+            /// the log opens. Without it an open log can't be closed.
             /// </summary>
             void add_step(prompt_step step, std::function<void(bool)> toggled);
+
+            /// <summary>
+            /// How tall this many steps are, in pixels, while the log of one of them is open.
+            /// </summary>
+            [[nodiscard]] static f32 steps_height(usize steps);
 
             /// <summary>
             /// Widgets the caller draws at the layout cursor. Not inside a content box.

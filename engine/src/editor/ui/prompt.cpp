@@ -38,6 +38,11 @@ namespace conjure::editor::ui {
         constexpr f32 BOX_SIDE = 10.0f;
         constexpr f32 BOX_TOP = 8.0f;
         constexpr f32 BAR = 6.0f;
+        constexpr f32 RING = 24.0f;             // around the number of a running step
+        constexpr f32 STEP_NAME_GAP = 4.0f;
+        constexpr f32 RUNNING_NAME_GAP = 10.0f;
+        constexpr f32 LOG_BOX = 164.0f;
+        constexpr f32 LOG_LINE = 14.0f;
 
         // Words of one piece on one line, or a whole reference.
         struct text_strip {
@@ -145,6 +150,51 @@ namespace conjure::editor::ui {
                     }
                     ++breaks;
                     lines.remove_prefix(end + 1);
+                }
+            }
+            return wrapped;
+        }
+
+        // An entry of a log is one line. Only what follows a line break in it is broken between words, and each of its
+        // rows keeps the spaces it starts with.
+        [[nodiscard]] wrapped_text wrap_log_entry(const string_builder &entry, f32 width, const kit::kit_context &kit) {
+            constexpr auto ROLE = kit::type_role::LOG;
+            const auto &metrics = kit.metrics();
+            wrapped_text wrapped = {};
+            wrapped.widths.push_back(0.0f);
+            const auto place = [&](usize piece, std::string_view words, f32 x) {
+                const f32 extent = metrics.measure(ROLE, words).x;
+                wrapped.strips.push_back({piece, wrapped.widths.size() - 1, words, x, extent});
+                wrapped.widths.back() = x + extent;
+            };
+            bool broken = false;
+            for (usize i = 0; i < entry.pieces().size(); ++i) {
+                std::string_view rest = entry.pieces()[i].text;
+                while (true) {
+                    const usize end = std::min(rest.find('\n'), rest.size());
+                    const auto part = rest.substr(0, end);
+                    if (!broken || wrapped.widths.back() > 0.0f) {
+                        place(i, part, wrapped.widths.back());
+                    } else {
+                        const usize spaces = std::min(part.find_first_not_of(' '), part.size());
+                        const f32 left = metrics.measure(ROLE, part.substr(0, spaces)).x;
+                        const f32 room = std::max(1.0f, width - left);
+                        bool first = true;
+                        kit::detail::for_each_wrapped_line(
+                          part.substr(spaces), room, metrics, ROLE, [&](std::string_view words) {
+                              if (!std::exchange(first, false)) {
+                                  wrapped.widths.push_back(0.0f);
+                              }
+                              place(i, words, left);
+                          }
+                        );
+                    }
+                    if (end == rest.size()) {
+                        break;
+                    }
+                    rest.remove_prefix(end + 1);
+                    wrapped.widths.push_back(0.0f);
+                    broken = true;
                 }
             }
             return wrapped;
@@ -344,6 +394,13 @@ namespace conjure::editor::ui {
         return *this;
     }
 
+    string_builder &string_builder::append_warning(std::string_view text) {
+        if (!text.empty()) {
+            mPieces.push_back({.text = std::string(text), .colour = kit::colour_token::WARNING});
+        }
+        return *this;
+    }
+
     string_builder &string_builder::append_problem(std::string_view text) {
         if (!text.empty()) {
             mPieces.push_back({.text = std::string(text), .colour = kit::colour_token::ERR});
@@ -390,10 +447,6 @@ namespace conjure::editor::ui {
           .text = std::string(name), .icon = icon, .colour = kit::colour_token::STRONG, .reference = true
         });
         return *this;
-    }
-
-    bool string_builder::has_problem() const noexcept {
-        return std::ranges::find(mPieces, kit::colour_token::ERR, &piece::colour) != mPieces.end();
     }
 
     std::string string_builder::text() const {
@@ -470,8 +523,7 @@ namespace conjure::editor::ui {
                     return text_height(item.text, std::max(1.0f, width - lead), kit);
                 }
                 case line_kind::SUBTITLE: return text_height(item.text, width, kit);
-                case line_kind::PATH: return px(TEXT_LINE);
-                case line_kind::STEP: return kit::height_of(kit::control_height::SMALL, kit.tokens());
+                case line_kind::STEP: return step_height() + (shows_log(item) ? px(LIST_GAP) + px(LOG_BOX) : 0.0f);
                 case line_kind::PROGRESS: return px(BAR) + (item.total != 0 ? px(LIST_GAP + TEXT_LINE) : 0.0f);
                 case line_kind::DROPDOWN:
                 case line_kind::CHECKBOX:
@@ -517,14 +569,71 @@ namespace conjure::editor::ui {
             }
         }
 
+        [[nodiscard]] f32 step_height() const {
+            return kit::height_of(kit::control_height::SMALL, kit.tokens());
+        }
+
+        [[nodiscard]] static bool shows_log(const line &item) {
+            return item.checked && !item.log.empty();
+        }
+
+        void draw_log(const line &item, const kit::rect &area) const {
+            const f32 height = px(LOG_LINE);
+            const f32 room = kit::detail::log_box::room(area.width());
+            std::vector<wrapped_text> entries = {};
+            entries.reserve(item.log.size());
+            math::vec2 size(0.0f, 0.0f);
+            for (const auto &entry : item.log) {
+                entries.push_back(wrap_log_entry(entry, room, kit));
+                const auto &widths = entries.back().widths;
+                size.x = std::max(size.x, std::ranges::max(widths));
+                size.y += height * static_cast<f32>(widths.size());
+            }
+            const kit::detail::log_box box(area, size, static_cast<i32>(item.state));
+            if (!box.open()) {
+                return;
+            }
+            const kit::layout_guard guard;
+            f32 y = 0.0f;
+            for (usize i = 0; i < entries.size(); ++i) {
+                const auto &entry = item.log[i];
+                const math::vec2 extent(size.x, height * static_cast<f32>(entries[i].widths.size()));
+                const auto place = kit::rect::at(box.origin() + math::vec2(0.0f, y), extent);
+                y += extent.y;
+                if (!kit::detail::prompt_box::shows(place)) {
+                    continue;
+                }
+                const kit::id_scope scope(static_cast<u64>(i));
+                kit::widget_scope text("text", place, kit::detail::frame_options(kit::widget_kind::LABEL));
+                const auto colour = entry.empty() ? kit::colour_token::MUTED : entry.pieces().front().colour;
+                text.describe(kit::colour_token::CLEAR, kit::colour_token::CLEAR, colour, kit::type_role::LOG);
+                kit.record().append_text(text.record_index(), entry.text());
+                if (!text.visible() || text.paint().draw_list() == nullptr) {
+                    continue;
+                }
+                const kit::painter paint(*text.paint().draw_list(), kit);
+                for (const auto &strip : entries[i].strips) {
+                    const auto at = place.min + math::vec2(strip.x, height * static_cast<f32>(strip.row));
+                    const auto cell = kit::rect::at(at, {strip.width + 1.0f, height});
+                    paint.text_in(kit::type_role::LOG, cell, entry.pieces()[strip.piece].colour, strip.text);
+                }
+            }
+        }
+
         void draw_step(line &item, const kit::rect &area) const {
+            const kit::rect row{area.min, {area.max.x, area.min.y + step_height()}};
             const f32 text = px(TEXT_LINE);
-            const f32 top = area.min.y + std::floor((area.height() - text) * 0.5f);
-            const auto mark = kit::rect::at({area.min.x, top}, {text, text});
+            const f32 top = row.min.y + std::floor((row.height() - text) * 0.5f);
+            const auto mark = kit::rect::at({row.min.x, top}, {text, text});
             const auto number = std::to_string(item.number);
+            const bool running = item.state == step_state::RUNNING;
             const bool waiting = item.state == step_state::WAITING;
-            if (item.state == step_state::RUNNING) {
-                kit::detail::running_mark(mark, number);
+            if (running) {
+                // The ring is wider than the room of the other marks, which it shares its centre with.
+                const f32 beyond = (text - px(RING)) * 0.5f;
+                const auto share = item.total == 0 ? std::nullopt :
+                  std::optional(static_cast<f32>(item.done) / static_cast<f32>(item.total));
+                kit::detail::running_mark(mark.inset(beyond), number, share);
             } else {
                 const kit::id_scope scope("mark");
                 kit::widget_scope place("text", mark, kit::detail::frame_options(kit::widget_kind::LABEL));
@@ -544,26 +653,32 @@ namespace conjure::editor::ui {
                     );
                 }
             }
-            f32 right = area.max.x;
-            if (item.toggled) {
-                const kit::button_props props = {
-                    .label = item.checked ? "Hide Log" : "Show Log",
-                    .look = kit::button_look::GHOST,
-                    .height = kit::control_height::SMALL
-                };
-                const auto size = kit::measure(props, kit.metrics(), kit.tokens());
-                // The words end where the lines do. The button's own room is beyond.
-                right += kit.tokens().px(kit::metric::PAD_CONTROL) - size.x;
-                if (kit::button("log", props, kit::rect::at({right, area.min.y}, size))) {
+            // Before the toggle, which may be what closes it.
+            const bool logged = shows_log(item);
+            f32 right = row.max.x;
+            if (item.toggled && !item.log.empty()) {
+                constexpr std::string_view LABEL = "Output";
+                right -= kit::detail::disclosure_width(LABEL);
+                if (kit::detail::disclosure("log", LABEL, {{right, row.min.y}, row.max}, item.checked)) {
                     item.checked = !item.checked;
                     item.toggled(item.checked);
                 }
+                right -= px(FORM_GAP);
             }
-            const f32 left = mark.max.x + px(REFERENCE_GAP);
-            const auto name = kit::rect::at({left, top}, {std::max(1.0f, right - left), text});
-            string_builder words = {};
-            waiting ? words.append_note("- " + item.value) : words.append("- " + item.value);
-            draw_text(words, name, kit::text_align::LEFT);
+            {
+                const f32 left = mark.max.x + px(running ? RUNNING_NAME_GAP : STEP_NAME_GAP);
+                const auto place = kit::rect::at({left, top}, {std::max(1.0f, right - left), text});
+                const bool quiet = waiting || item.state == step_state::FAILED;
+                const auto colour = running ? kit::colour_token::STRONG :
+                  quiet ? kit::colour_token::MUTED : kit::colour_token::BODY_TEXT;
+                const auto role = running ? kit::type_role::HEADING : kit::type_role::BODY;
+                kit::widget_scope name("text", place, kit::detail::frame_options(kit::widget_kind::LABEL));
+                name.describe(kit::colour_token::CLEAR, kit::colour_token::CLEAR, colour, role);
+                name.paint().text_in(role, place, colour, item.value);
+            }
+            if (logged) {
+                draw_log(item, {{area.min.x, row.max.y + px(LIST_GAP)}, area.max});
+            }
         }
 
         void draw_line(line &item, const kit::rect &area, f32 label, kit::text_align align) {
@@ -620,9 +735,6 @@ namespace conjure::editor::ui {
                 }
                 case line_kind::CELL:
                     item.cell(rest);
-                    break;
-                case line_kind::PATH:
-                    kit::detail::sliding_text("path", item.value, rest);
                     break;
                 case line_kind::STEP:
                     draw_step(item, area);
@@ -704,11 +816,7 @@ namespace conjure::editor::ui {
             const f32 row = px(TEXT_LINE + LIST_GAP);
             const f32 most = (static_cast<f32>(std::max<usize>(1, box.visibleRows)) + 0.5f) * row;
             const f32 shown = std::min(placed.height, most);
-            const auto start = box.first && *box.first < places.size() ? std::optional(places[*box.first].min.y)
-                                                                       : std::nullopt;
-            const kit::detail::prompt_box frame(
-              placed.height, shown, {side, px(BOX_TOP)}, px(5.0f), box.follow, start
-            );
+            const kit::detail::prompt_box frame(placed.height, shown, {side, px(BOX_TOP)}, px(5.0f));
             if (!frame.open()) {
                 return;
             }
@@ -728,13 +836,12 @@ namespace conjure::editor::ui {
         void draw_lines() {
             auto &lines = owner.mLines;
             const f32 label = outer_label_width();
-            bool afterStep = false;
             u64 count = 0;
             for (usize i = 0; i < lines.size();) {
                 auto &item = lines[i];
-                // What a box holds, and the bar and the log of a step, come and go. The lines after them keep their
-                // ids, and with those what is remembered of them, such as how far a log is scrolled.
-                const u64 id = item.number != 0 ? (static_cast<u64>(item.kind) << 32) | item.number : count++;
+                // What a box holds comes and goes. The lines after it keep their ids, and with those what is
+                // remembered of them, such as how far a log is scrolled.
+                const u64 id = count++;
                 if (item.kind == line_kind::WIDGETS) {
                     // The caller's own widgets keep the keys they were given, and form one block with rows after them.
                     item.widgets();
@@ -754,11 +861,9 @@ namespace conjure::editor::ui {
                     continue;
                 }
                 const bool row = is_row(item);
-                // A list of steps stands as close as rows do, each with its bar and its log.
-                const auto above = i == 0 ? line_kind::WORDS : lines[i - 1].kind;
-                const bool inStep = above == line_kind::STEP || (above == line_kind::PROGRESS && afterStep);
-                afterStep = item.kind == line_kind::STEP || (inStep && item.kind == line_kind::PROGRESS);
-                if ((row && afterRow) || (inStep && !row)) {
+                // A list of steps stands as close as rows do.
+                const bool nextStep = item.kind == line_kind::STEP && i != 0 && lines[i - 1].kind == line_kind::STEP;
+                if ((row && afterRow) || nextStep) {
                     kit::detail::set_line_gap(px(LIST_GAP));
                 }
                 afterRow = row;
@@ -931,42 +1036,25 @@ namespace conjure::editor::ui {
         item.total = total;
     }
 
-    void prompt::add_path_line(std::string_view label, std::string_view path) {
-        auto &item = append_line(line_kind::PATH);
-        item.labelled = !label.empty();
-        item.label.append_note(label);
-        item.value = path;
-    }
-
     void prompt::add_step(prompt_step step, std::function<void(bool)> toggled) {
-        CONJURE_ASSERT(!mBox, "a step shows its own content box");
+        CONJURE_ASSERT(!mBox, "a step shows its own box");
         const auto number = static_cast<usize>(std::ranges::count(mLines, line_kind::STEP, &line::kind)) + 1;
         auto &item = append_line(line_kind::STEP);
         item.number = number;
         item.value = std::move(step.name);
         item.state = step.state;
         item.checked = step.open;
-        const bool logged = !step.log.empty();
-        if (logged) {
-            item.toggled = std::move(toggled);
-        }
-        if (step.state == step_state::RUNNING && step.total != 0) {
-            add_progress(step.done, step.total);
-            mLines.back().number = number;
-        }
-        if (step.open && logged) {
-            content_box box = {.visibleRows = 6, .follow = true};
-            if (step.state == step_state::FAILED) {
-                const auto problem = std::ranges::find_if(step.log, &string_builder::has_problem);
-                box.first = static_cast<usize>(problem - step.log.begin());
-            }
-            begin_content_box(box);
-            mLines.back().number = number;
-            for (auto &text : step.log) {
-                add_text_line(std::move(text));
-            }
-            end_content_box();
-        }
+        item.toggled = std::move(toggled);
+        item.log = std::move(step.log);
+        item.done = step.done;
+        item.total = step.total;
+    }
+
+    f32 prompt::steps_height(usize steps) {
+        const auto &tokens = kit::require_kit().tokens();
+        const f32 gap = kit::popup_px(LIST_GAP, tokens);
+        const f32 step = kit::height_of(kit::control_height::SMALL, tokens) + gap;
+        return step * static_cast<f32>(steps) + kit::popup_px(LOG_BOX, tokens);
     }
 
     void prompt::add_widgets(std::function<void()> draw) {
