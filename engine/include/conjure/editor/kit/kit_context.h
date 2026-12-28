@@ -20,7 +20,7 @@
 #include <vector>
 
 // The kit context (docs/design/04b_editor_widget_kit.md 3.16.1, 3.16.7): what every kit widget draws with. It owns
-// the tokens of the shown theme, the typography of the ten type roles, the icon registry with its mesh cache, the one
+// the tokens of the shown theme, the typography of the type roles, the icon registry with its mesh cache, the one
 // edit session text fields share and the frame record. editor_layer owns one and makes it current while it draws
 // (set_current, current_kit_scope); modules reach the same one through the shared library (3.16.9).
 //
@@ -286,7 +286,7 @@ namespace conjure::editor::kit {
             }
 
             /// <summary>
-            /// The typography of the ten type roles.
+            /// The typography of the twelve type roles.
             /// </summary>
             [[nodiscard]] typography &type() noexcept;
             [[nodiscard]] const typography &type() const noexcept;

@@ -3974,6 +3974,136 @@ TEST_SUITE("editor/kit/containers") {
         frame.kit().set_metrics(nullptr);
     }
 
+    TEST_CASE("panel_shell - set_window opens a centred window that never docks, with a header and a close button") {
+        kit_test::kit_test_frame frame(math::vec2(1200.0f, 800.0f));
+        const fixed_text_metrics metrics{};
+        frame.kit().set_metrics(&metrics);
+        panel_chrome chrome("Preferences", "preferences");
+        bool closed = false;
+        rect side = {};
+        rect page = {};
+        std::string typed = "text";
+        const std::function<void()> body = [&] {
+            panel_shell shell(chrome);
+            shell.set_window(math::vec2(900.0f, 560.0f));
+            REQUIRE(shell.begin());
+            closed = shell.close_requested();
+            REQUIRE(shell.begin_side(200.0f, math::vec2(6.0f, 8.0f)));
+            side = rect::at(layout_cursor(), available_size());
+            (void) nav_row("graphics", {.label = "Graphics", .selected = true});
+            shell.end_side();
+            REQUIRE(shell.begin_content());
+            page = rect::at(layout_cursor(), available_size());
+            (void) text_field("name", typed);
+        };
+        for (int count = 0; count < 3; ++count) {
+            (void) frame.frame(body);
+        }
+        const ImGuiWindow *window = ImGui::FindWindowByName("###preferences");
+        REQUIRE(window != nullptr);
+        CHECK(window->Size.x == 900.0f);
+        CHECK(window->Size.y == 560.0f);
+        CHECK(window->Pos.x == 150.0f);
+        CHECK(window->Pos.y == 120.0f);
+        constexpr ImGuiWindowFlags OWN = ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoTitleBar |
+          ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings;
+        CHECK((window->Flags & OWN) == OWN);
+        CHECK((window->Flags & ImGuiWindowFlags_NoResize) == 0);
+        CHECK((window->Flags & ImGuiWindowFlags_NoMove) == 0);
+        const record_item &header = recorded(frame, WINDOW_HEADER_KEY);
+        CHECK(header.bounds.height() == 28.0f);
+        CHECK(frame.kit().record().text_of(header) == "Preferences");
+        // The column, 200 wide with its padding, then the page with its own.
+        CHECK(side.min == math::vec2(156.0f, 120.0f + 29.0f + 8.0f));
+        CHECK(side.width() == 188.0f);
+        CHECK(page.min == math::vec2(150.0f + 200.0f + 22.0f, 120.0f + 29.0f + 18.0f));
+        CHECK(page.max.x == 150.0f + 900.0f - 22.0f);
+        CHECK_FALSE(closed);
+
+        // The close button asks once.
+        const math::vec2 closeAt = recorded(frame, WINDOW_CLOSE_KEY).bounds.centre();
+        frame.set_mouse(closeAt, false);
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        frame.set_mouse(closeAt, true);
+        (void) frame.frame(body);
+        frame.set_mouse(closeAt, false);
+        (void) frame.frame(body);
+        CHECK(closed);
+        (void) frame.frame(body);
+        CHECK_FALSE(closed);
+
+        // Escape in a field ends the typing; the next one closes the window.
+        click(frame, recorded(frame, "##name").bounds.centre(), body);
+        (void) frame.frame(body);
+        REQUIRE(ImGui::GetIO().WantTextInput);
+        kit_test::key(ImGuiKey_Escape, true);
+        (void) frame.frame(body);
+        CHECK_FALSE(closed);
+        kit_test::key(ImGuiKey_Escape, false);
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        CHECK_FALSE(closed);
+        kit_test::key(ImGuiKey_Escape, true);
+        (void) frame.frame(body);
+        CHECK(closed);
+        kit_test::key(ImGuiKey_Escape, false);
+        (void) frame.frame(body);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("property_grid - a page has its title, 26 px rows 9 apart after a 200 px label, and subheadings") {
+        kit_test::kit_test_frame frame(math::vec2(700.0f, 600.0f));
+        const fixed_text_metrics metrics{};
+        frame.kit().set_metrics(&metrics);
+        rect value = {};
+        bool open = true;
+        const std::function<void()> body = [&] {
+            property_grid grid("page", {.width = 656.0f, .page = true});
+            {
+                property_section section(grid, "graphics", {.title = "Graphics", .defaultOpen = false});
+                open = section.open();
+                {
+                    const property_row row(section, "backend", {.label = "Backend"});
+                    value = row.line(0);
+                }
+                {
+                    const property_row row(section, "validation", {.label = "GPU validation"});
+                }
+                section.subheading("Advanced");
+                {
+                    const property_row row(section, "memory", {.label = "Text memory"});
+                }
+                const property_group group(section, "shadows", {.label = "Shadows", .defaultOpen = true});
+                const property_row row(section, "bias", {.label = "Bias"});
+            }
+            const property_section second(grid, "more", {.title = "More"});
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        // Always open: nothing folds a page.
+        CHECK(open);
+        const record_item &title = recorded(frame, "graphics");
+        CHECK(title.kind == widget_kind::SECTION);
+        CHECK(title.role == type_role::PAGE_TITLE);
+        CHECK(title.fill == colour_token::CLEAR);
+        CHECK(title.bounds == rect{math::vec2(0.0f, 0.0f), math::vec2(656.0f, 20.0f)});
+        CHECK(frame.kit().record().text_of(title) == "Graphics");
+        const record_item &backend = recorded(frame, "backend");
+        CHECK(backend.kind == widget_kind::PROPERTY_ROW);
+        CHECK(backend.bounds == rect{math::vec2(0.0f, 34.0f), math::vec2(656.0f, 60.0f)});
+        CHECK(value == rect{math::vec2(214.0f, 34.0f), math::vec2(656.0f, 60.0f)});
+        CHECK(recorded(frame, "validation").bounds.min.y == 69.0f);
+        // The subheading: 14 px, its 1 px line, 8 px, 16 px of text, then 14 px to the next row.
+        CHECK(recorded(frame, "memory").bounds.min.y == 95.0f + 14.0f + 1.0f + 8.0f + 16.0f + 14.0f);
+        // A group's rows line up with its title's label column.
+        CHECK(recorded(frame, "shadows").role == type_role::HEADING);
+        CHECK(recorded(frame, "bias").bounds.min.x == 0.0f);
+        // A later section is a subheading of the page.
+        CHECK(recorded(frame, "more").role == type_role::HEADING);
+        frame.kit().set_metrics(nullptr);
+    }
+
     TEST_CASE("panel_shell - set_scrollable(false) begins the window without a scrollbar or wheel scrolling") {
         // The Scene view's picture fills its panel and zooms with the wheel: its window must never scroll, whatever
         // lies past its edge. Every other panel keeps both.

@@ -507,6 +507,8 @@ namespace conjure::editor::kit {
         MONO,                   // code 400, 12 px: values, paths
         MONO_SMALL,             // code 400, 11 px (16): guid, stats and cursor chips, Persist paths
         LOG,                    // code 400, 11.5 px (19): console lines
+        PAGE_TITLE,             // UI 600, 15 px (20): the title of a settings window's page
+        GROUP_CAPTION,          // UI 600, 11 px (16): the caption over a group of pages
         COUNT
     };
 

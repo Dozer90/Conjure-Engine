@@ -562,6 +562,87 @@ namespace conjure::editor::kit {
     );
 
     /*-----------------------------------------------------------------------*/
+    // Navigation rows and choice cards
+
+    /// <summary>
+    /// One page in the list at a settings window's left: CONTROL_HEIGHT tall, PAD_CONTROL inside, RADIUS_FIELD, the
+    /// label in BODY. The page shown is 'selected': accentSoft with its label in accentText. Any other is clear at
+    /// rest and takes a ghost button's fills under the pointer.
+    /// </summary>
+    struct nav_row_props {
+        std::string_view label = {};
+        bool selected = false;
+    };
+
+    /// <summary>
+    /// A navigation row's size: its label and the padding; at the cursor it takes the width left on the line. Pure.
+    /// </summary>
+    [[nodiscard]] CONJURE_API math::vec2 measure(
+      const nav_row_props &props,
+      const text_metrics &metrics,
+      const token_set &tokens
+    );
+
+    /// <summary>
+    /// Paints a navigation row in its scope and returns whether it was pressed.
+    /// </summary>
+    CONJURE_API bool draw(widget_scope &scope, const nav_row_props &props);
+
+    /// <summary>
+    /// A navigation row (widget_kind::NAV_ROW); true in the frame it is pressed (the caller shows its page).
+    /// </summary>
+    [[nodiscard]] CONJURE_API bool nav_row(
+      std::string_view key,
+      const nav_row_props &props,
+      const std::optional<rect> &bounds = std::nullopt
+    );
+
+    /// <summary>
+    /// The picture area of a choice card and the card's width, in pixels at 100 %.
+    /// </summary>
+    inline constexpr f32 CHOICE_CARD_WIDTH = 138.0f;
+    inline constexpr math::vec2 CHOICE_CARD_PICTURE = math::vec2(136.0f, 86.0f);
+
+    /// <summary>
+    /// A choice shown as a card: its name in CONTROL over a sunken picture area, on a control fill with RADIUS_GROUP
+    /// corners. The one chosen has an accent edge two lines wide and a strong name; any other a controlLine edge.
+    /// </summary>
+    struct choice_card_props {
+        std::string_view label = {};
+        bool selected = false;
+    };
+
+    /// <summary>
+    /// A choice card's size: CHOICE_CARD_WIDTH by its name, its picture area (CHOICE_CARD_PICTURE's shape in the width
+    /// inside its padding) and the padding. Pure.
+    /// </summary>
+    [[nodiscard]] CONJURE_API math::vec2 measure(
+      const choice_card_props &props,
+      const text_metrics &metrics,
+      const token_set &tokens
+    );
+
+    /// <summary>
+    /// Where a card at 'card' shows its picture. Pure.
+    /// </summary>
+    [[nodiscard]] CONJURE_API rect choice_card_picture(const rect &card, const token_set &tokens) noexcept;
+
+    /// <summary>
+    /// Paints a choice card in its scope, its picture area empty, and returns whether it was pressed.
+    /// </summary>
+    CONJURE_API bool draw(widget_scope &scope, const choice_card_props &props);
+
+    /// <summary>
+    /// A choice card (widget_kind::CHOICE_CARD); true in the frame it is pressed (the caller takes the choice). Paint
+    /// the picture after it, in choice_card_picture().
+    /// </summary>
+    [[nodiscard]] CONJURE_API bool choice_card(
+      std::string_view key,
+      const choice_card_props &props,
+      const std::optional<rect> &bounds = std::nullopt
+    );
+
+    /*-----------------------------------------------------------------------*/
     // Progress
 
     /// <summary>

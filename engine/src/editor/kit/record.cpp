@@ -13,7 +13,7 @@ namespace conjure::editor::kit {
             "asset_slot", "container", "menu", "menu_item", "list_row", "dialog", "tree_row", "table_header",
             "table_row", "log_row", "history_row", "empty_state", "section", "property_row", "property_group",
             "overlay", "picture", "grid_tile", "progress", "sparkline", "colour_picker", "colour_slider",
-            "gradient", "gradient_stop",
+            "gradient", "gradient_stop", "nav_row", "choice_card",
         };
     }
 

@@ -64,6 +64,8 @@ TEST_SUITE("editor/kit/record") {
         CHECK(to_string(widget_kind::COLOUR_SLIDER) == "colour_slider");
         CHECK(to_string(widget_kind::GRADIENT) == "gradient");
         CHECK(to_string(widget_kind::GRADIENT_STOP) == "gradient_stop");
+        CHECK(to_string(widget_kind::NAV_ROW) == "nav_row");
+        CHECK(to_string(widget_kind::CHOICE_CARD) == "choice_card");
         CHECK(to_string(widget_kind::COUNT).empty());
     }
 

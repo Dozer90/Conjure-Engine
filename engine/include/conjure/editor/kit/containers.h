@@ -575,6 +575,7 @@ namespace conjure::editor::kit {
             bool mFooterShown = false;          // the last frame had a footer (begin_content keeps its height free)
             bool mTabMenuRequested = false;     // the last begin saw a right click on the tab or header
             bool mCanUndock = false;            // at the last begin, undocking would take the window out of its node
+            bool mKeysTaken = false;            // the last frame ended with a popup open or a field being typed in
 
             friend class panel_shell;
             friend class dock_chrome;
@@ -712,6 +713,18 @@ namespace conjure::editor::kit {
     inline constexpr f32 FLOATING_PANEL_SHADOW = 8.0f;
 
     /// <summary>
+    /// The least size of a window of its own (panel_shell::set_window), in pixels at 100 %.
+    /// </summary>
+    inline constexpr math::vec2 OWN_WINDOW_LEAST = math::vec2(640.0f, 360.0f);
+
+    /// <summary>
+    /// The keys of a window of its own in the frame record: its header (a CONTAINER with the title as its text) and
+    /// the close button at the header's right.
+    /// </summary>
+    inline constexpr std::string_view WINDOW_HEADER_KEY = "window_header";
+    inline constexpr std::string_view WINDOW_CLOSE_KEY = "window_close";
+
+    /// <summary>
     /// The size and place a panel first opened floating takes (no layout file places its window): 'size' (at 100 %)
     /// at the tokens' scale, held to the work area less a tab bar's height (TAB_BAR) on each side and at least one tab
     /// bar square, centred in the work area. 'workMin' and 'workSize' are the work area's corner and size. Pure.
@@ -746,6 +759,10 @@ namespace conjure::editor::kit {
             bool mFooter = false;
             bool mFlush = false;                // the window begins without padding (set_flush)
             bool mScrollable = true;            // the window may scroll (set_scrollable)
+            bool mOwnWindow = false;            // a window of its own, never docked (set_window)
+            bool mSideOpen = false;             // begin_side() ran and end_side() has not
+            bool mCloseRequested = false;
+            math::vec2 mSideCorner = math::vec2(0.0f);  // where the body goes on, right of the side column
             math::vec2 mFloatingSize = math::vec2(FLOATING_PANEL_WIDTH, FLOATING_PANEL_HEIGHT);
             std::string_view mPromptContent = {};
             f32 mPromptHeight = 0.0f;
@@ -841,6 +858,25 @@ namespace conjure::editor::kit {
             [[nodiscard]] static f32 prompt_room();
 
             /// <summary>
+            /// A window of its own instead of a panel: never docked and without a tab, 'size' pixels at 100 % when it
+            /// first opens, centred in the work area, then where the person puts it and as large as they make it (never
+            /// under OWN_WINDOW_LEAST, never past the work area). No layout file keeps its place. begin() draws its
+            /// header: HEADER high on head, the panel's title, and a close button at its right, over a line2. The body
+            /// below has no padding of its own: begin_side() opens its column at the left, begin_content() the page
+            /// right of it. Without a kit context it stays an ordinary panel. Before begin(), as the decoration (it
+            /// asserts after, and is ignored).
+            /// </summary>
+            void set_window(const math::vec2 &size) noexcept;
+
+            /// <summary>
+            /// After begin(), true in the frame a window of its own (set_window) asks to be closed: its close button,
+            /// or Escape while it has the keyboard, no popup is open and no field is being typed in.
+            /// </summary>
+            [[nodiscard]] bool close_requested() const noexcept {
+                return mCloseRequested;
+            }
+
+            /// <summary>
             /// Begins the panel's window: with the dock chrome, under the name that spells the tab's width (rebuilt
             /// only when the width changes, so a badge of the same width keeps it) in the chrome font and metrics, with
             /// the panel window class; a node whose tab bar a layout file hid gets it back. True when the window's
@@ -902,6 +938,20 @@ namespace conjure::editor::kit {
             [[nodiscard]] bool begin_content(f32 bottomReserve);
 
             /// <summary>
+            /// Opens the column at the left of a window of its own (set_window), 'width' pixels at 100 % wide and as
+            /// tall as the body, on sunken with a line2 at its right. It scrolls by itself and pads its contents by
+            /// 'padding' pixels at 100 %; what is submitted inside stacks without a gap. True when its contents are
+            /// visible. Once per frame, after a visible begin() and before begin_content(); end_side() closes it, also
+            /// when this returned false.
+            /// </summary>
+            [[nodiscard]] bool begin_side(f32 width, const math::vec2 &padding);
+
+            /// <summary>
+            /// Ends the column begin_side() opened. The body goes on at its right.
+            /// </summary>
+            void end_side();
+
+            /// <summary>
             /// The panel's footer (3.16.3): 24 px with a 1 px line2 line above, padding 0 10, 'start' at the left and
             /// 'end' at the right in CAPTION faint, ellipsised. Drawn when the shell ends, under the content child
             /// (begin_content), so call it before begin_content() in the frame it first appears; the texts are copied.
@@ -922,6 +972,7 @@ namespace conjure::editor::kit {
             );
             [[nodiscard]] bool action_bar(rect &bar) const;
             void draw_footer();
+            void draw_window_header();
     };
 
     /// <summary>
@@ -1248,7 +1299,26 @@ namespace conjure::editor::kit {
                                             // (property_section_props::widthKey; 48 px minimum, 3.16.12)
         std::string_view persistScope = {}; // resizable: the width store keeps each choice as "<scope>:<width key>"
                                             // (#352); empty: the session only. Must outlive the grid
+        bool page = false;                  // a page of a settings window instead of a panel's grid: sections have no
+                                            // band, no chevron and no rule and are always open, the first one's title
+                                            // is the page's (PAGE_TITLE) and each later one's a subheading; rows are
+                                            // PAGE_ROW tall and PAGE_ROW_GAP apart with no status column, their label
+                                            // PAGE_LABEL wide; a group is a strong title with a chevron whose rows
+                                            // are not indented. Neither pins nor a dragged label width. The records
+                                            // and their keys are the grid's
     };
+
+    /// <summary>
+    /// The sizes of a page (property_grid_props::page), in pixels at 100 %: a row's height and the gap under it, the
+    /// label column and the gap after it, the line of the page's title, and the gap between the page's blocks (its
+    /// title, its rows, a subheading).
+    /// </summary>
+    inline constexpr f32 PAGE_ROW = 26.0f;
+    inline constexpr f32 PAGE_ROW_GAP = 9.0f;
+    inline constexpr f32 PAGE_LABEL = 200.0f;
+    inline constexpr f32 PAGE_LABEL_GAP = 14.0f;
+    inline constexpr f32 PAGE_TITLE_LINE = 20.0f;
+    inline constexpr f32 PAGE_BLOCK_GAP = 14.0f;
 
     /// <summary>
     /// The space where the slots of a property row land: the status column (the row's pin or its change dot), the
@@ -1321,6 +1391,8 @@ namespace conjure::editor::kit {
             bool mPinColumn = true;
             bool mMet = false;              // the reveal's target was met this frame
             bool mRuleNext = true;          // the next section draws its line above (property_grid_props::firstRule)
+            bool mPage = false;             // a settings window's page (property_grid_props::page)
+            bool mTitled = false;           // the page's title was drawn: the next section is a subheading
             std::string_view mPersistScope = {};
 
             friend class property_section;
@@ -1488,6 +1560,7 @@ namespace conjure::editor::kit {
             bool mOpenRequested = false;
             bool mRowOpen = false;
             bool mRevealHere = false;           // the grid's pending reveal names this section
+            bool mEndsInHeading = false;        // the last line is a subheading, which leaves a block's gap under it
             // An open section's change dot waits for its rows (drawn at the end when none drew one): its place, its
             // tooltip (cut at MAX_CHANGE_LABEL bytes, so the section keeps it whatever the caller's text lives in) and
             // the dots its rows and groups drew.
@@ -1615,7 +1688,18 @@ namespace conjure::editor::kit {
             /// </summary>
             void note(std::string_view text, colour_token colour = colour_token::FAINT);
 
+            /// <summary>
+            /// A heading inside the body: a 1 px line across it, then 'text' in HEADING strong ("Advanced"). Under it
+            /// the rows go on as before.
+            /// </summary>
+            void subheading(std::string_view text);
+
         private:
+            void open_page(std::string_view key, const property_section_props &props);
+            [[nodiscard]] rect heading_line(std::string_view text, f32 top);
+            [[nodiscard]] f32 row_height() const noexcept;
+            [[nodiscard]] f32 row_gap() const noexcept;
+            [[nodiscard]] property_row_slots slots_of(const rect &row) const noexcept;
             [[nodiscard]] f32 indent() const noexcept;
             [[nodiscard]] rect take_line(f32 height);
             void resolve_width(u32 widthScope, std::string_view widthName);
@@ -1844,6 +1928,7 @@ namespace conjure::editor::kit {
             rect mHeader = {};
             std::optional<math::vec2> mAltPinAt = std::nullopt;
             bool mOpen = false;
+            bool mIndents = false;              // its rows are one depth in (open, and not on a page)
             bool mPinPressed = false;
             bool mMenuRequested = false;
             bool mCopyRequested = false;

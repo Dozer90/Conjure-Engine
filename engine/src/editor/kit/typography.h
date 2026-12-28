@@ -22,7 +22,7 @@
 #include <string_view>
 #include <vector>
 
-// The kit's typography (docs/design/04b_editor_widget_kit.md 3.16.2): the ten type roles baked as ImGui fonts, their
+// The kit's typography (docs/design/04b_editor_widget_kit.md 3.16.2): the twelve type roles baked as ImGui fonts, their
 // measurement and their drawing, the code-ligature pass of the mono roles included. This header is the contract
 // between the kit core and the typography implementation: the painter, the kit's text_metrics and kit_context use
 // exactly these declarations, and the implementation (typography.cpp and the text/ folder) owns the members.
@@ -196,7 +196,7 @@ namespace conjure::editor::kit {
     };
 
     /// <summary>
-    /// The baked fonts of the ten type roles and how text is measured and drawn in them. Main thread only.
+    /// The baked fonts of the twelve type roles and how text is measured and drawn in them. Main thread only.
     /// </summary>
     class typography {
         private:

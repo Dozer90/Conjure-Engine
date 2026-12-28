@@ -416,6 +416,8 @@ namespace {
             checked<segment_item>("segment_item"),
             checked<checkbox_props>("checkbox_props"),
             checked<pin_toggle_props>("pin_toggle_props"),
+            checked<nav_row_props>("nav_row_props"),
+            checked<choice_card_props>("choice_card_props"),
             checked<badge_props>("badge_props"),
             checked<dot_props>("dot_props"),
             checked<label_props>("label_props"),
@@ -525,7 +527,7 @@ namespace {
         {.header = "Type", .track = {.kind = slot_kind::FIXED, .size = 80.0f}},
     }};
 
-    const std::array<drawing, 56> DRAWINGS = {{
+    const std::array<drawing, 58> DRAWINGS = {{
         {"button", [](kit_test::kit_test_frame &frame) {
             frames(frame, [] { (void) button("button", {.label = "Layout"}); }, 2);
         }},
@@ -543,6 +545,12 @@ namespace {
         }},
         {"pin_toggle", [](kit_test::kit_test_frame &frame) {
             frames(frame, [] { (void) pin_toggle("pin", {.label = "Keep", .on = true}); }, 2);
+        }},
+        {"nav_row", [](kit_test::kit_test_frame &frame) {
+            frames(frame, [] { (void) nav_row("graphics", {.label = "Graphics", .selected = true}); }, 2);
+        }},
+        {"choice_card", [](kit_test::kit_test_frame &frame) {
+            frames(frame, [] { (void) choice_card("origin", {.label = "Origin", .selected = true}); }, 2);
         }},
         {"badge", [](kit_test::kit_test_frame &frame) {
             frames(frame, [] { badge({.text = "4"}); }, 2);
@@ -974,12 +982,13 @@ namespace {
     /// stack, colour conversions, and the frame machinery a panel and the dock space run on (panel_chrome, dock_chrome,
     /// dockspace_scope, property_reveal).
     /// </summary>
-    constexpr std::array<std::string_view, 78> HELPER_ENTRY_POINTS = {
+    constexpr std::array<std::string_view, 79> HELPER_ENTRY_POINTS = {
         "any_modal_open", "any_popup_open", "arrange", "arrange_colour_picker", "arrange_columns",
         "arrange_empty_state", "arrange_gradient_stops",
         "arrange_grid_tile", "arrange_list_row", "arrange_log_line", "arrange_menu_row", "arrange_overlay",
         "arrange_progress", "arrange_property_row", "arrange_status", "arrange_tree_row", "arrange_vector",
-        "banner_height", "banner_padding", "close_current_popup", "close_popup", "colours_of", "dialog_body_span_of",
+        "banner_height", "banner_padding", "choice_card_picture", "close_current_popup", "close_popup",
+        "colours_of", "dialog_body_span_of",
         "dock_chrome", "dockspace_scope", "dragged_tile", "draw", "drop_tree_row", "dropdown_text",
         "empty_state_text_size", "first_floating_place", "format_number", "gradient_colour", "gradient_handle",
         "grid_columns", "grid_tile_rect", "grid_tile_size",

@@ -131,7 +131,7 @@ namespace {
     /// stored apart from their letter, with and without a character of their own.
     /// </summary>
     constexpr f32 LATIN_PAGE_WIDTH = 860.0f;
-    constexpr f32 LATIN_PAGE_HEIGHT = 700.0f;
+    constexpr f32 LATIN_PAGE_HEIGHT = 840.0f;
     constexpr f32 LATIN_PAGE_MARGIN = 12.0f;
     constexpr f32 LATIN_LINE_HEIGHT = 20.0f;
     constexpr std::array<std::string_view, 3> LATIN_LINES = {

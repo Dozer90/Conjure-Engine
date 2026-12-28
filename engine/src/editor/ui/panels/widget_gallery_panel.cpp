@@ -33,11 +33,18 @@ namespace conjure::editor::ui {
         constexpr f32 STATE_COLUMN = 198.0f;
         constexpr f32 ICON_COLUMN = 28.0f;
 
+        /// <summary>
+        /// The gap between two choice cards, in pixels at 100 %.
+        /// </summary>
+        constexpr f32 CARD_GAP = 8.0f;
+
         /*-------------------------------------------------------------------*/
         // The sections, drawn from the widget catalogue (3.16.9)
 
         constexpr std::array<std::string_view, 1> BUTTON_WIDGETS = {"button"};
-        constexpr std::array<std::string_view, 4> TOGGLE_WIDGETS = {"icon_button", "toggle", "pin_toggle", "checkbox"};
+        constexpr std::array<std::string_view, 6> TOGGLE_WIDGETS = {
+            "icon_button", "toggle", "pin_toggle", "checkbox", "nav_row", "choice_card",
+        };
         constexpr std::array<std::string_view, 1> DROPDOWN_WIDGETS = {"dropdown"};
         constexpr std::array<std::string_view, 11> FIELD_WIDGETS = {
             "text_field", "search_field", "number_field", "vector_field", "angle_field", "enum_field",
@@ -784,6 +791,21 @@ namespace conjure::editor::ui {
                 (void) kit::checkbox("checkbox", box, at_left(cell, measured(box)));
             });
         }
+        for (const bool selected : {false, true}) {
+            const kit::nav_row_props page = {.label = selected ? "Graphics" : "Themes", .selected = selected};
+            const std::string_view title = selected ? "Page, shown" : "Page";
+            state_row(selected ? "page_shown" : "page", title, [&](usize, const kit::rect &cell) {
+                (void) kit::nav_row("page", page, across(cell, measured(page).y));
+            });
+        }
+        // Two cards side by side, the second one chosen: they are far taller than a table row.
+        const kit::choice_card_props card = {.label = "Intersect"};
+        const kit::choice_card_props chosen = {.label = "Origin", .selected = true};
+        const math::vec2 size = measured(card);
+        const kit::rect place = kit::rect::at(kit::layout_cursor(), size);
+        (void) kit::choice_card("card", card, place);
+        const math::vec2 beside(place.max.x + scaled(CARD_GAP), place.min.y);
+        (void) kit::choice_card("card_chosen", chosen, kit::rect::at(beside, size));
     }
 
     void widget_gallery_panel::draw_dropdowns() {
@@ -984,11 +1006,12 @@ namespace conjure::editor::ui {
             const kit::rect area = index == 0 ? at_left(cell, size) : across(cell, size.y);
             kit::separator(props, area);
         });
-        constexpr std::array<std::pair<type_role, std::string_view>, 10> ROLES = {{
+        constexpr std::array<std::pair<type_role, std::string_view>, 12> ROLES = {{
             {type_role::CAPTION, "Caption 11"}, {type_role::BODY, "Body 12"}, {type_role::CONTROL, "Control 12"},
             {type_role::HEADING, "Heading 12"}, {type_role::TITLE, "Title 13"}, {type_role::BADGE, "Badge 10"},
             {type_role::AXIS, "Axis 10"}, {type_role::MONO, "mono -> != 0.5"},
             {type_role::MONO_SMALL, "mono small 1.21 ms"}, {type_role::LOG, "log 12:02:41.118"},
+            {type_role::PAGE_TITLE, "Page title 15"}, {type_role::GROUP_CAPTION, "Group caption 11"},
         }};
         for (usize half = 0; half < 2; ++half) {
             const std::string_view title = half == 0 ? "Type roles" : "";

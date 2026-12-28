@@ -943,6 +943,126 @@ namespace conjure::editor::kit {
 
     /*===========================================================================*/
     /*===========================================================================*/
+    // Navigation rows and choice cards
+
+    namespace {
+        // A choice card, in pixels at 100 %: its padding, the gap under its name and the name's line.
+        constexpr f32 CARD_PADDING = 7.0f;
+        constexpr f32 CARD_GAP = 6.0f;
+        constexpr f32 CARD_NAME_LINE = 16.0f;
+    }
+
+    math::vec2 measure(const nav_row_props &props, const text_metrics &metrics, const token_set &tokens) {
+        const f32 label = metrics.measure(type_role::BODY, props.label).x;
+        return math::vec2(label + tokens.px(metric::PAD_CONTROL) * 2.0f, tokens.px(metric::CONTROL_HEIGHT));
+    }
+
+    bool draw(widget_scope &scope, const nav_row_props &props) {
+        const bool pressed = scope.pressed();
+        if (!scope.visible()) {
+            return pressed;
+        }
+        const token_set &tokens = scope.tokens();
+        const bool disabled = scope.disabled();
+        const detail::state_fills fills = props.selected ? detail::framed_fills(tone::ACCENT) : detail::GHOST_FILLS;
+        const colour_token fill = disabled ? detail::disabled_fill(props.selected) : fills.pick(scope.look());
+        colour_token ink = props.selected ? colour_token::ACCENT_TEXT : colour_token::BODY_TEXT;
+        if (disabled) {
+            ink = colour_token::DISABLED_TEXT;
+        }
+        const painter paint = scope.paint();
+        const rect &bounds = scope.bounds();
+        const f32 radius = tokens.px(metric::RADIUS_FIELD);
+        const f32 padding = tokens.px(metric::PAD_CONTROL);
+        paint.fill(bounds, fill, radius);
+        const rect text{
+          math::vec2(bounds.min.x + padding, bounds.min.y),
+          math::vec2(std::max(bounds.min.x + padding, bounds.max.x - padding), bounds.max.y)
+        };
+        paint.text_in(type_role::BODY, text, ink, props.label);
+        detail::focus_ring(paint, scope.look(), bounds, radius);
+        scope.describe(fill, colour_token::CLEAR, ink, type_role::BODY);
+        return pressed;
+    }
+
+    bool nav_row(std::string_view key, const nav_row_props &props, const std::optional<rect> &bounds) {
+        kit_context &kit = require_kit();
+        math::vec2 size = measure(props, kit.metrics(), kit.tokens());
+        if (!bounds.has_value() && kit.host() == nullptr) {
+            size = detail::fill_size(size, 0.0f);
+        }
+        const widget_options options = detail::options_of(widget_kind::NAV_ROW);
+        return detail::with_scope(key, bounds, size, options, [&](widget_scope &scope) {
+            detail::pointer_cursor(scope);
+            return draw(scope, props);
+        });
+    }
+
+    math::vec2 measure(const choice_card_props &props, const text_metrics &metrics, const token_set &tokens) {
+        (void) props;
+        (void) metrics;
+        const f32 scale = tokens.scale;
+        const f32 width = std::round(CHOICE_CARD_WIDTH * scale);
+        const f32 padding = std::round(CARD_PADDING * scale);
+        const f32 picture = (width - padding * 2.0f) * CHOICE_CARD_PICTURE.y / CHOICE_CARD_PICTURE.x;
+        const f32 name = std::round(CARD_NAME_LINE * scale) + std::round(CARD_GAP * scale);
+        return math::vec2(width, std::round(padding * 2.0f + name + picture));
+    }
+
+    rect choice_card_picture(const rect &card, const token_set &tokens) noexcept {
+        const f32 scale = tokens.scale;
+        const f32 padding = std::round(CARD_PADDING * scale);
+        const f32 top = card.min.y + padding + std::round(CARD_NAME_LINE * scale) + std::round(CARD_GAP * scale);
+        const f32 right = std::max(card.min.x + padding, card.max.x - padding);
+        return rect{math::vec2(card.min.x + padding, top), math::vec2(right, std::max(top, card.max.y - padding))};
+    }
+
+    bool draw(widget_scope &scope, const choice_card_props &props) {
+        const bool pressed = scope.pressed();
+        if (!scope.visible()) {
+            return pressed;
+        }
+        const token_set &tokens = scope.tokens();
+        const bool disabled = scope.disabled();
+        const colour_token fill = disabled ? detail::disabled_fill(true)
+                                           : detail::framed_fills(tone::NONE).pick(scope.look());
+        colour_token line = props.selected ? colour_token::ACCENT : colour_token::CONTROL_LINE;
+        colour_token ink = props.selected ? colour_token::STRONG : colour_token::BODY_TEXT;
+        if (disabled) {
+            line = detail::disabled_line(true);
+            ink = colour_token::DISABLED_TEXT;
+        }
+        const painter paint = scope.paint();
+        const rect &bounds = scope.bounds();
+        const f32 radius = tokens.px(metric::RADIUS_GROUP);
+        const f32 thickness = tokens.px(metric::LINE_WIDTH);
+        const f32 padding = std::round(CARD_PADDING * tokens.scale);
+        paint.fill(bounds, fill, radius);
+        paint.stroke(bounds, line, radius, props.selected ? thickness * 2.0f : thickness);
+        const math::vec2 corner(bounds.min.x + padding, bounds.min.y + padding);
+        const math::vec2 end(
+          std::max(corner.x, bounds.max.x - padding),
+          corner.y + std::round(CARD_NAME_LINE * tokens.scale)
+        );
+        paint.text_in(type_role::CONTROL, rect{corner, end}, ink, props.label);
+        paint.fill(choice_card_picture(bounds, tokens), colour_token::SUNKEN, tokens.px(metric::RADIUS_FIELD));
+        detail::focus_ring(paint, scope.look(), bounds, radius);
+        scope.describe(fill, line, ink, type_role::CONTROL);
+        return pressed;
+    }
+
+    bool choice_card(std::string_view key, const choice_card_props &props, const std::optional<rect> &bounds) {
+        kit_context &kit = require_kit();
+        const math::vec2 size = measure(props, kit.metrics(), kit.tokens());
+        const widget_options options = detail::options_of(widget_kind::CHOICE_CARD);
+        return detail::with_scope(key, bounds, size, options, [&](widget_scope &scope) {
+            detail::pointer_cursor(scope);
+            return draw(scope, props);
+        });
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
     // Progress
 
     namespace {

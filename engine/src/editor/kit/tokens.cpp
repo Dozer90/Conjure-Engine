@@ -118,6 +118,7 @@ namespace conjure::editor::kit {
 
         constexpr std::array<std::string_view, TYPE_ROLE_COUNT> TYPE_ROLE_NAMES = {
             "caption", "body", "control", "heading", "title", "badge", "axis", "mono", "mono_small", "log",
+            "page_title", "group_caption",
         };
 
         constexpr std::array<type_spec, TYPE_ROLE_COUNT> TYPE_SPECS = {{
@@ -131,6 +132,8 @@ namespace conjure::editor::kit {
             {type_face::MONO, 400, 12.0f, 0.0f},
             {type_face::MONO, 400, 11.0f, 16.0f},
             {type_face::MONO, 400, 11.5f, 19.0f},
+            {type_face::UI, 600, 15.0f, 20.0f},
+            {type_face::UI, 600, 11.0f, 16.0f},
         }};
 
         constexpr std::array<std::string_view, 7> TONE_NAMES = {

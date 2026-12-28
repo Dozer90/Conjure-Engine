@@ -113,6 +113,16 @@ namespace conjure::editor::kit {
             {"showLabel", BOOL, "false", {}, FIXED, "Draws the label after the icon; the width then fits it."},
         }};
 
+        constexpr std::array<prop_desc, 2> NAV_ROW_PROPS = {{
+            {"label", STRING, "", {}, BOUND, "The page's name."},
+            {"selected", BOOL, "false", {}, TWO_WAY, "The page shown now: the accent's soft fill."},
+        }};
+
+        constexpr std::array<prop_desc, 2> CHOICE_CARD_PROPS = {{
+            {"label", STRING, "", {}, BOUND, "The choice's name, over its picture."},
+            {"selected", BOOL, "false", {}, TWO_WAY, "The choice taken: an accent edge and a strong name."},
+        }};
+
         constexpr std::array<prop_desc, 2> SEGMENT_ITEM_PROPS = {{
             {"icon", ICON, "", {}, BOUND, "The choice's icon; none when empty."},
             {"label", STRING, "", {}, BOUND, "Drawn without an icon, the accessible name with one."},
@@ -671,7 +681,7 @@ namespace conjure::editor::kit {
             {"status_segment", STATUS_SEGMENT_PROPS, "One segment, leading or trailing."},
         }};
 
-        constexpr std::array<prop_desc, 7> PROPERTY_GRID_PROPS = {{
+        constexpr std::array<prop_desc, 8> PROPERTY_GRID_PROPS = {{
             {"reveal", RECORD, "none", {}, FIXED_NULLABLE, "A request to scroll to a row and highlight it."},
             {"width", NUMBER, "0", {}, FIXED, "The grid's width; 0 takes the width left."},
             {"pinColumn", BOOL, "true", {}, BOUND,
@@ -680,6 +690,7 @@ namespace conjure::editor::kit {
             {"firstRule", BOOL, "true", {}, FIXED, "The first section's rule above its header; false under a rule."},
             {"resizable", BOOL, "false", {}, FIXED, "A rule per section in its label gap: drag, double-click resets."},
             {"persistScope", STRING, "", {}, FIXED, "Keeps dragged widths per user under this scope; empty: none."},
+            {"page", BOOL, "false", {}, FIXED, "A settings window's page: plain titles, taller rows, always open."},
         }};
 
         constexpr std::array<prop_desc, 14> PROPERTY_SECTION_PROPS = {{
@@ -807,7 +818,7 @@ namespace conjure::editor::kit {
         constexpr children_kind WIDGETS = children_kind::WIDGETS;
         constexpr children_kind ITEMS = children_kind::ITEMS;
 
-        constexpr std::array<widget_desc, 56> CATALOGUE = {{
+        constexpr std::array<widget_desc, 58> CATALOGUE = {{
             {"button", 1, widget_kind::BUTTON, {}, CONTROLS_H, "button_props", BUTTON_PROPS, PRESSED, NO_CHILDREN, {},
               "A button with optional icon, detail, shortcut, and chevron. Use the red ERR tone for loss or deletion.",
               "if (kit::button(\"layout\", {.label = \"Layout\", .detail = \"Default\", .dropdown = true})) { ... }"},
@@ -820,6 +831,12 @@ namespace conjure::editor::kit {
             {"segmented", 1, widget_kind::SEGMENTED, {}, CONTROLS_H, "segmented_props", SEGMENTED_PROPS,
               SEGMENTED_EVENTS, ITEMS, SEGMENTED_ITEMS, "A row of exclusive choices on a sunken track.",
               "if (const auto picked = kit::segmented(\"mode\", {.items = modes, .selected = mode})) { ... }"},
+            {"nav_row", 1, widget_kind::NAV_ROW, {}, CONTROLS_H, "nav_row_props", NAV_ROW_PROPS, PRESSED, NO_CHILDREN,
+              {}, "One page in the list at a settings window's left.",
+              "if (kit::nav_row(\"graphics\", {.label = \"Graphics\", .selected = shown})) { ... }"},
+            {"choice_card", 1, widget_kind::CHOICE_CARD, {}, CONTROLS_H, "choice_card_props", CHOICE_CARD_PROPS,
+              PRESSED, NO_CHILDREN, {}, "A choice shown as a card: its name over a picture the caller paints.",
+              "if (kit::choice_card(\"origin\", {.label = \"Origin\", .selected = chosen})) { ... }"},
             {"checkbox", 1, widget_kind::CHECKBOX, {}, CONTROLS_H, "checkbox_props", CHECKBOX_PROPS, PRESSED,
               NO_CHILDREN, {}, "A checkbox with a tick and an optional label.",
               "if (kit::checkbox(\"grid\", {.label = \"Grid\", .checked = showGrid})) { showGrid = !showGrid; }"},

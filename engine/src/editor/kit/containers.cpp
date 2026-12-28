@@ -468,6 +468,10 @@ namespace conjure::editor::kit {
         // The part of a window name from which ImGui takes the window's identity.
         constexpr std::string_view WINDOW_ID_MARKER = "###";
         constexpr const char *CONTENT_CHILD = "##panel_content";
+        constexpr const char *SIDE_CHILD = "##panel_side";
+
+        // The space around the page of a window of its own, in pixels at 100 %.
+        constexpr math::vec2 OWN_WINDOW_PADDING = math::vec2(22.0f, 18.0f);
         constexpr std::string_view FOOTER_KEY = "panel_footer";
 
         // The widest tab a window name spells: far wider than any dock node, so a runaway measure cannot fill the name
@@ -1224,6 +1228,14 @@ namespace conjure::editor::kit {
         if (!mBegun) {
             return;
         }
+        if (mSideOpen) {
+            end_side();
+        }
+        if (mOwnWindow) {
+            // What Escape means in the next frame: a popup or a field that took it is gone by the time begin() asks.
+            mChrome->mKeysTaken = ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() ||
+              ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+        }
         if (mContentOpen) {
             if (mOverlaid != nullptr) {
                 // A flush body's grab, over its contents: the child's clip rectangle covers the bar, which no gutter
@@ -1245,6 +1257,9 @@ namespace conjure::editor::kit {
         ImGui::End();
         if (mPrompt) {
             ImGui::PopStyleVar(2);
+        }
+        if (mOwnWindow) {
+            ImGui::PopStyleVar(3);
         }
     }
 
@@ -1298,6 +1313,14 @@ namespace conjure::editor::kit {
         mFloatingSize = size;
     }
 
+    void panel_shell::set_window(const math::vec2 &size) noexcept {
+        if (!decorating()) {
+            return;
+        }
+        mOwnWindow = true;
+        mFloatingSize = size;
+    }
+
     rect first_floating_place(
       const math::vec2 &size,
       const math::vec2 &workMin,
@@ -1330,7 +1353,9 @@ namespace conjure::editor::kit {
         chrome.mTabMenuRequested = false;
         mKit = current();
         mPrompt = mPrompt && mKit != nullptr;
-        ImFont *chromeFont = !mPrompt && mKit != nullptr && !chrome.mRegistryName.empty()
+        mOwnWindow = mOwnWindow && !mPrompt && mKit != nullptr;
+        const bool docks = !mPrompt && !mOwnWindow;
+        ImFont *chromeFont = docks && mKit != nullptr && !chrome.mRegistryName.empty()
           ? current_chrome_font() : nullptr;
         mChromeOn = chromeFont != nullptr;
         f32 barHeight = 0.0f;
@@ -1373,6 +1398,20 @@ namespace conjure::editor::kit {
         } else if (mKit != nullptr) {
             place_first_float(mKit->tokens(), mFloatingSize);
         }
+        if (mOwnWindow) {
+            // Its own frame, as a popup's: a line2 edge around the panel surface, held to a size its two columns read
+            // at. A small display wins over the least size.
+            const token_set &tokens = mKit->tokens();
+            const ImVec2 most = ImGui::GetMainViewport()->WorkSize;
+            const ImVec2 least(
+              std::min(std::round(OWN_WINDOW_LEAST.x * tokens.scale), most.x),
+              std::min(std::round(OWN_WINDOW_LEAST.y * tokens.scale), most.y)
+            );
+            ImGui::SetNextWindowSizeConstraints(least, most);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, tokens.px(metric::LINE_WIDTH));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, tokens.px(metric::RADIUS_GROUP));
+        }
 
         // The window's bar height and the offset of its contents under the bar are taken at Begin, and so is its
         // padding (none for a flush panel; the windows and popups its body opens keep the global padding).
@@ -1384,6 +1423,11 @@ namespace conjure::editor::kit {
         if (mPrompt) {
             flags |= ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize |
               ImGuiWindowFlags_NoSavedSettings;
+        }
+        if (mOwnWindow) {
+            // Its side column and its page scroll, each by itself.
+            flags |= ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings |
+              ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
         }
         if (!mScrollable) {
             flags |= ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
@@ -1421,6 +1465,9 @@ namespace conjure::editor::kit {
             const ImVec2 mouse = ImGui::GetIO().MousePos;
             chrome.mTabMenuAt = math::vec2(mouse.x, mouse.y);
         }
+        if (mOwnWindow && mVisible) {
+            draw_window_header();
+        }
         return mVisible;
     }
 
@@ -1428,6 +1475,113 @@ namespace conjure::editor::kit {
         // ImGui keeps a window that fits its content this far from the edges.
         const f32 edge = ImGui::GetStyle().DisplaySafeAreaPadding.y;
         return ImGui::GetMainViewport()->WorkSize.y - 2.0f * (edge + prompt_inset(require_kit().tokens()));
+    }
+
+    void panel_shell::draw_window_header() {
+        const token_set &tokens = mKit->tokens();
+        const f32 line = tokens.px(metric::LINE_WIDTH);
+        const f32 height = tokens.px(metric::HEADER);
+        const math::vec2 corner = layout_cursor();
+        const rect header = rect::at(corner, math::vec2(std::max(0.0f, available_width()), height));
+        // Painted and recorded, no item of its own: a press on it is the window's, which it moves.
+        record_item item = {};
+        item.kind = widget_kind::CONTAINER;
+        item.id = widget_id(WINDOW_HEADER_KEY);
+        item.bounds = header;
+        item.fill = colour_token::HEAD;
+        item.text = colour_token::STRONG;
+        item.state = item_state_flags::VISIBLE;
+        const painter paint = painter::window(mKit->record().add(item, WINDOW_HEADER_KEY));
+        paint.fill(header, colour_token::HEAD, tokens.px(metric::RADIUS_GROUP), corner_flags::TOP);
+        paint.fill(
+          rect{math::vec2(header.min.x, header.max.y), math::vec2(header.max.x, header.max.y + line)},
+          colour_token::LINE2
+        );
+        const f32 padding = tokens.px(metric::PAD_TAB);
+        const math::vec2 closeSize = size_of(icon_button_size::HEADER, tokens);
+        const f32 inset = std::floor((height - closeSize.y) * 0.5f);
+        const rect close = rect::at(
+          math::vec2(header.max.x - closeSize.x - inset, centre_in(header.min.y, height, closeSize.y)),
+          closeSize
+        );
+        const rect title{
+          math::vec2(header.min.x + padding, header.min.y),
+          math::vec2(std::max(header.min.x + padding, close.min.x - tokens.px(metric::GAP_HEADER)), header.max.y)
+        };
+        paint.text_in(type_role::HEADING, title, colour_token::STRONG, mChrome->mTitle);
+        {
+            const layout_guard layout;
+            const icon_button_props props = {
+              .icon = "window.close",
+              .label = "Close",
+              .size = icon_button_size::HEADER,
+              .iconSize = metric::ICON_TINY,
+            };
+            mCloseRequested = icon_button(WINDOW_CLOSE_KEY, props, close);
+        }
+        if (mWindow != nullptr) {
+            start_lower(*mWindow, height + line);
+        }
+        // Escape closes the window unless something in it, or a popup, took the key: they are asked as the last frame
+        // left them, since ImGui ends both before the window begins.
+        const bool popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+        if (!mChrome->mKeysTaken && !popup && !ImGui::GetIO().WantTextInput &&
+            ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+            ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            mCloseRequested = true;
+        }
+    }
+
+    bool panel_shell::begin_side(f32 width, const math::vec2 &padding) {
+        CONJURE_ASSERT(mBegun && mVisible && mOwnWindow, "begin_side runs in a visible window of its own");
+        CONJURE_ASSERT(!mSideOpen && !mContentOpen, "a window's side column opens once, before its content");
+        if (!mBegun || !mVisible || !mOwnWindow || mSideOpen || mContentOpen) {
+            return false;
+        }
+        const token_set &tokens = mKit->tokens();
+        const math::vec2 corner = layout_cursor();
+        const math::vec2 extent(
+          std::min(std::round(width * tokens.scale), std::max(1.0f, available_width())),
+          std::max(1.0f, available_size().y)
+        );
+        const rect column = rect::at(corner, extent);
+        const f32 line = tokens.px(metric::LINE_WIDTH);
+        const painter paint = painter::window();
+        paint.fill(column, colour_token::SUNKEN, tokens.px(metric::RADIUS_GROUP), corner_flags::BOTTOM_LEFT);
+        paint.fill(
+          rect{math::vec2(column.max.x - line, column.min.y), column.max},
+          colour_token::LINE2
+        );
+        mSideCorner = math::vec2(column.max.x, column.min.y);
+        mSideOpen = true;
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
+        const math::vec2 inset(std::round(padding.x * tokens.scale), std::round(padding.y * tokens.scale));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(inset.x, inset.y));
+        const bool visible = ImGui::BeginChild(
+          SIDE_CHILD,
+          ImVec2(extent.x, extent.y),
+          ImGuiChildFlags_NavFlattened | ImGuiChildFlags_AlwaysUseWindowPadding,
+          ImGuiWindowFlags_NoScrollbar
+        );
+        ImGui::PopStyleVar();
+        if (ImGuiWindow *child = ImGui::GetCurrentWindowRead(); visible && child != nullptr) {
+            detail::run_overlay_scrollbar(*child);
+        }
+        return visible;
+    }
+
+    void panel_shell::end_side() {
+        CONJURE_ASSERT(mSideOpen, "end_side closes the column begin_side opened");
+        if (!mSideOpen) {
+            return;
+        }
+        mSideOpen = false;
+        if (ImGuiWindow *child = ImGui::GetCurrentWindowRead(); child != nullptr && !child->SkipItems) {
+            detail::paint_overlay_scrollbar(*child);
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::SetCursorScreenPos(ImVec2(mSideCorner.x, mSideCorner.y));
     }
 
     rect panel_shell::body() const noexcept {
@@ -1569,14 +1723,21 @@ namespace conjure::editor::kit {
         mContentOpen = true;
         // A flush body keeps the panel's width while it scrolls: its scrollbar is the kit's, over its right edge
         // (ImGui reserves no gutter for a scrollbar it does not draw, and the wheel scrolls the child still).
-        const ImGuiWindowFlags flags = mFlush ? ImGuiWindowFlags_NoScrollbar : ImGuiWindowFlags_None;
-        const bool visible = ImGui::BeginChild(
-          CONTENT_CHILD,
-          ImVec2(0.0f, height),
-          ImGuiChildFlags_NavFlattened,
-          flags
-        );
-        if (visible && mFlush) {
+        const bool overlaid = mFlush || mOwnWindow;
+        const ImGuiWindowFlags flags = overlaid ? ImGuiWindowFlags_NoScrollbar : ImGuiWindowFlags_None;
+        ImGuiChildFlags childFlags = ImGuiChildFlags_NavFlattened;
+        if (mOwnWindow) {
+            // A window's page keeps its own space around what it shows.
+            const f32 scale = mKit->tokens().scale;
+            const ImVec2 padding(std::round(OWN_WINDOW_PADDING.x * scale), std::round(OWN_WINDOW_PADDING.y * scale));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, padding);
+            childFlags |= ImGuiChildFlags_AlwaysUseWindowPadding;
+        }
+        const bool visible = ImGui::BeginChild(CONTENT_CHILD, ImVec2(0.0f, height), childFlags, flags);
+        if (mOwnWindow) {
+            ImGui::PopStyleVar();
+        }
+        if (visible && overlaid) {
             mOverlaid = ImGui::GetCurrentWindowRead();
             if (mOverlaid != nullptr) {
                 detail::run_overlay_scrollbar(*mOverlaid);
@@ -1885,6 +2046,12 @@ namespace conjure::editor::kit {
         // PAD_CONTROL).
         constexpr f32 SECTION_BODY_TOP = 8.0f;
         constexpr f32 SECTION_BODY_BOTTOM = 10.0f;
+
+        // A subheading, in pixels at 100 %: the room between its line and its text, and the text's own line. A page's
+        // group title is a line of its own height too, shorter than a row.
+        constexpr f32 HEADING_TOP = 8.0f;
+        constexpr f32 HEADING_LINE = 16.0f;
+        constexpr f32 PAGE_GROUP_LINE = 20.0f;
 
         // How far a revealed row's highlight reaches past the row, in pixels at 100 %: across into the body's padding,
         // and down and up into half of the gap to its neighbours (which is 5).
@@ -2594,8 +2761,9 @@ namespace conjure::editor::kit {
         mKit(&require_kit()),
         mReveal(props.reveal),
         mLabelWidth(property_label_width(props.labelWidth, mKit->tokens())),
-        mPinColumn(props.pinColumn),
-        mRuleNext(props.firstRule) {
+        mPinColumn(props.pinColumn && !props.page),
+        mRuleNext(props.firstRule),
+        mPage(props.page) {
         CONJURE_ASSERT(!key.empty(), "a property_grid needs a key");
         mLeft = layout_cursor().x;
         mTop = layout_cursor().y;
@@ -2610,7 +2778,9 @@ namespace conjure::editor::kit {
             // A first click, wherever it lands: no header has it yet (property_section::open_requested).
             ImGui::GetStateStorage()->SetInt(mClickedKey, 0);
         }
-        if (props.resizable) {
+        if (mPage) {
+            mLabelWidth = scaled_px(PAGE_LABEL, mKit->tokens());
+        } else if (props.resizable) {
             // The bounds of a section's dragged width; a narrowed panel clamps what is shown, and keeps the choice
             // for when the panel grows again.
             const token_set &tokens = mKit->tokens();
@@ -2749,6 +2919,10 @@ namespace conjure::editor::kit {
         const f32 padding = tokens.px(metric::PAD_CONTROL);
         const f32 gap = tokens.px(metric::GAP_HEADER);
         mTop = save_layout_state();
+        if (grid.mPage) {
+            open_page(key, props);
+            return;
+        }
         const math::vec2 top = layout_cursor();
         const f32 left = grid.mLeft;
         const f32 right = grid.mLeft + grid.mWidth;
@@ -2971,6 +3145,115 @@ namespace conjure::editor::kit {
         mKit->set_host(this);
     }
 
+    void property_section::open_page(std::string_view key, const property_section_props &props) {
+        const token_set &tokens = mKit->tokens();
+        const math::vec2 top = layout_cursor();
+        mBodyLeft = mGrid->mLeft;
+        mBodyRight = mGrid->mLeft + mGrid->mWidth;
+        mId = widget_id(key);
+        mLabelWidth = mGrid->mLabelWidth;
+        mOpen = true;
+        property_reveal *reveal = mGrid->mReveal;
+        mRevealHere = reveal != nullptr && reveal->wants_section(key);
+
+        // The first section's title is the page's; a later one's reads as a subheading of the page.
+        const bool pageTitle = !mGrid->mTitled;
+        mGrid->mTitled = true;
+        const type_role role = pageTitle ? type_role::PAGE_TITLE : type_role::HEADING;
+        if (pageTitle) {
+            const math::vec2 extent(mGrid->mWidth, scaled_px(PAGE_TITLE_LINE, tokens));
+            mHeader = rect::at(top, extent);
+        } else {
+            mHeader = heading_line({}, top.y + scaled_px(PAGE_BLOCK_GAP, tokens));
+        }
+        mBottom = mHeader.max.y;
+        if (mRevealHere && reveal->mRow.empty()) {
+            mGrid->scroll_to(mHeader);
+            reveal->meet(mId);
+            mGrid->mMet = true;
+        }
+        {
+            widget_options options = detail::options_of(widget_kind::SECTION, true);
+            options.allowOverlap = true;
+            widget_scope scope(key, mHeader, options);
+            mMenuRequested = scope.hovered() && menu_clicked(mHeader);
+            if (mMenuRequested) {
+                const ImVec2 pointer = ImGui::GetIO().MousePos;
+                mMenuAt = math::vec2(pointer.x, pointer.y);
+            }
+            const colour_token ink = scope.disabled() ? colour_token::DISABLED_TEXT : colour_token::STRONG;
+            scope.describe(colour_token::CLEAR, colour_token::CLEAR, ink, role);
+            if (scope.visible()) {
+                mGrid->paint_highlight(mHeader, mId);
+                scope.paint().text_in(role, mHeader, ink, props.title);
+            } else {
+                mKit->record().append_text(scope.record_index(), props.title);
+            }
+        }
+        if (!props.hint.empty()) {
+            (void) tooltip(props.hint);
+        }
+        push_key(key);
+        mCursor = mHeader.max.y + scaled_px(PAGE_BLOCK_GAP, tokens);
+        mPreviousHost = mKit->host();
+        mKit->set_host(this);
+    }
+
+    rect property_section::heading_line(std::string_view text, f32 top) {
+        // A 1 px line across the body, then the heading.
+        const token_set &tokens = mKit->tokens();
+        const f32 line = tokens.px(metric::LINE_WIDTH);
+        const painter paint = painter::window();
+        paint.fill(rect{math::vec2(mBodyLeft, top), math::vec2(mBodyRight, top + line)}, colour_token::LINE);
+        const f32 start = top + line + scaled_px(HEADING_TOP, tokens);
+        const rect area{
+          math::vec2(mBodyLeft, start), math::vec2(mBodyRight, start + scaled_px(HEADING_LINE, tokens))
+        };
+        if (!text.empty()) {
+            label({.text = text, .role = type_role::HEADING, .colour = colour_token::STRONG}, area);
+        }
+        return area;
+    }
+
+    void property_section::subheading(std::string_view text) {
+        CONJURE_ASSERT(mOpen, "a subheading is added to a property_section that is closed");
+        CONJURE_ASSERT(!mRowOpen, "a subheading is added to a property_section while one of its rows is open");
+        const token_set &tokens = mKit->tokens();
+        const f32 blockGap = scaled_px(PAGE_BLOCK_GAP, tokens);
+        const f32 top = mLines > 0 ? mCursor - row_gap() + blockGap : mCursor;
+        const rect area = heading_line(text, top);
+        cover(rect{math::vec2(area.min.x, top), area.max});
+        // What follows is a block of its own; as the section's last line it leaves no more room than a row does.
+        mCursor = area.max.y + blockGap;
+        ++mLines;
+        mEndsInHeading = true;
+    }
+
+    f32 property_section::row_height() const noexcept {
+        const token_set &tokens = mKit->tokens();
+        return mGrid->mPage ? scaled_px(PAGE_ROW, tokens) : tokens.px(metric::ROW);
+    }
+
+    f32 property_section::row_gap() const noexcept {
+        const token_set &tokens = mKit->tokens();
+        return mGrid->mPage ? scaled_px(PAGE_ROW_GAP, tokens) : tokens.px(metric::GAP_SECTION_ROW);
+    }
+
+    property_row_slots property_section::slots_of(const rect &row) const noexcept {
+        const token_set &tokens = mKit->tokens();
+        if (!mGrid->mPage) {
+            return row_slots(row, tokens, mLabelWidth);
+        }
+        // No status column: the label from the row's left edge, then the gap, then the values.
+        property_row_slots slots = {};
+        const f32 labelEnd = std::min(row.min.x + mLabelWidth, row.max.x);
+        const f32 valuesStart = std::min(labelEnd + scaled_px(PAGE_LABEL_GAP, tokens), row.max.x);
+        slots.status = rect{row.min, math::vec2(row.min.x, row.max.y)};
+        slots.label = rect{row.min, math::vec2(labelEnd, row.max.y)};
+        slots.values = rect{math::vec2(valuesStart, row.min.y), row.max};
+        return slots;
+    }
+
     void property_section::resolve_width(u32 widthScope, std::string_view widthName) {
         const token_set &tokens = mKit->tokens();
         const f32 scale = std::max(tokens.scale, MIN_KIT_SCALE);
@@ -3136,7 +3419,9 @@ namespace conjure::editor::kit {
             mKit->set_host(mPreviousHost);
             if (mLines > 0) {
                 const token_set &tokens = mKit->tokens();
-                mBottom = mCursor - tokens.px(metric::GAP_SECTION_ROW) + scaled_px(SECTION_BODY_BOTTOM, tokens);
+                const f32 below = mGrid->mPage ? 0.0f : scaled_px(SECTION_BODY_BOTTOM, tokens);
+                const f32 gap = mEndsInHeading ? scaled_px(PAGE_BLOCK_GAP, tokens) : row_gap();
+                mBottom = mCursor - gap + below;
             }
             if (mWidthKey != 0) {
                 paint_divider();
@@ -3185,8 +3470,9 @@ namespace conjure::editor::kit {
         CONJURE_ASSERT(!mRowOpen, "a line is added to a property_section while one of its rows is open");
         const f32 left = std::min(mBodyLeft + indent(), mBodyRight);
         const rect area{math::vec2(left, mCursor), math::vec2(mBodyRight, mCursor + height)};
-        mCursor += height + mKit->tokens().px(metric::GAP_SECTION_ROW);
+        mCursor += height + row_gap();
         ++mLines;
+        mEndsInHeading = false;
         return area;
     }
 
@@ -3199,8 +3485,8 @@ namespace conjure::editor::kit {
         kit_context &kit = *section.mKit;
         const token_set &tokens = kit.tokens();
         property_grid &grid = *section.mGrid;
-        const f32 gap = tokens.px(metric::GAP_SECTION_ROW);
-        mLineHeight = tokens.px(metric::ROW);
+        const f32 gap = section.row_gap();
+        mLineHeight = section.row_height();
         // The row spans the body from its left edge: only its label moves in under the groups around it.
         const f32 indent = section.indent();
         const u32 lines = std::max(1u, props.lines);
@@ -3209,7 +3495,7 @@ namespace conjure::editor::kit {
         area.min.x = section.mBodyLeft;
         mBounds = area;
         const rect first{area.min, math::vec2(area.max.x, area.min.y + mLineHeight)};
-        mSlots = row_slots(first, tokens, section.mLabelWidth);
+        mSlots = section.slots_of(first);
         mSlots.values.max.y = area.max.y;
         const rect labelColumn = mSlots.label;
         mSlots.label.min.x = std::min(mSlots.label.min.x + indent, mSlots.label.max.x);
@@ -3308,9 +3594,9 @@ namespace conjure::editor::kit {
     }
 
     rect property_row::line(u32 index) const noexcept {
-        const token_set &tokens = mSection->mKit->tokens();
-        const f32 step = mLineHeight + tokens.px(metric::GAP_SECTION_ROW);
-        const f32 lines = std::floor((mBounds.height() + tokens.px(metric::GAP_SECTION_ROW)) / step);
+        const f32 gap = mSection->row_gap();
+        const f32 step = mLineHeight + gap;
+        const f32 lines = std::floor((mBounds.height() + gap) / step);
         const f32 last = std::max(0.0f, lines - 1.0f);
         const f32 top = mSlots.values.min.y + std::min(static_cast<f32>(index), last) * step;
         return rect{math::vec2(mSlots.values.min.x, top), math::vec2(mSlots.values.max.x, top + mLineHeight)};
@@ -3365,10 +3651,11 @@ namespace conjure::editor::kit {
         const token_set &tokens = kit.tokens();
         property_grid &grid = *section.mGrid;
         const f32 indent = section.indent();
-        rect area = section.take_line(tokens.px(metric::ROW));
+        const bool page = grid.mPage;
+        rect area = section.take_line(page ? scaled_px(PAGE_GROUP_LINE, tokens) : section.row_height());
         area.min.x = section.mBodyLeft;
         mHeader = area;
-        property_row_slots slots = row_slots(area, tokens, section.mLabelWidth);
+        property_row_slots slots = section.slots_of(area);
         const rect labelColumn = slots.label;
         slots.label.min.x = std::min(slots.label.min.x + indent, slots.label.max.x);
 
@@ -3397,7 +3684,8 @@ namespace conjure::editor::kit {
         const bool lit = grid.lit(id);
         // The label after the chevron and its gap.
         const f32 tiny = tokens.px(metric::ICON_TINY);
-        const f32 after = std::min(slots.label.min.x + tiny + tokens.px(metric::GAP_ICON_TEXT), slots.label.max.x);
+        const f32 afterChevron = tiny + tokens.px(page ? metric::GAP_HEADER : metric::GAP_ICON_TEXT);
+        const f32 after = std::min(slots.label.min.x + afterChevron, slots.label.max.x);
         const rect labelArea{math::vec2(after, area.min.y), slots.label.max};
 
         section.note_row();
@@ -3419,14 +3707,18 @@ namespace conjure::editor::kit {
             const colour_token chevron = disabled ? colour_token::DISABLED_TEXT : rest;
             // A pinned group's label in persist (editor UX round 2, item 14b); chevron and detail keep the row's ink.
             ink = row_label_ink(props.marks, lit, disabled, tokens);
-            scope.describe(fill, colour_token::CLEAR, ink, type_role::BODY);
+            const type_role role = page ? type_role::HEADING : type_role::BODY;
+            if (page && !disabled) {
+                ink = colour_token::STRONG;
+            }
+            scope.describe(fill, colour_token::CLEAR, ink, role);
             if (scope.visible()) {
                 const painter paint = scope.paint();
                 paint.fill(area, fill, tokens.px(metric::RADIUS_FIELD));
                 const icon_turn turn = mOpen ? icon_turn::NONE : icon_turn::QUARTER;
                 const math::vec2 corner(slots.label.min.x, centre_in(area.min.y, area.height(), tiny));
                 paint.icon("chevron.down", corner, tiny, chevron, turn);
-                paint_property_label(paint, labelArea, ink, props.label);
+                paint.text_in(role, labelArea, ink, props.label);
                 if (!props.detail.empty()) {
                     paint.text_in(type_role::BODY, slots.values, chevron, props.detail);
                 }
@@ -3459,13 +3751,15 @@ namespace conjure::editor::kit {
                 ++section.mChangeDots;
             }
         }
-        if (mOpen) {
+        if (mOpen && !page) {
+            // A page's rows line up under their group's title.
             ++section.mDepth;
+            mIndents = true;
         }
     }
 
     property_group::~property_group() {
-        if (mOpen && mSection->mDepth > 0) {
+        if (mIndents && mSection->mDepth > 0) {
             --mSection->mDepth;
         }
         ImGui::PopID();

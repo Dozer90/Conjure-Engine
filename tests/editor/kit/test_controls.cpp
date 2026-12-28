@@ -2387,6 +2387,82 @@ namespace {
 }
 
 TEST_SUITE("editor/kit/controls") {
+    TEST_CASE("nav_row - fills its line at 26 px, clear at rest, the page shown on accentSoft, a press reports it") {
+        const fixed_text_metrics metrics;
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
+        const nav_row_props page = {.label = "Themes"};
+        CHECK(measure(page, metrics, tokens).x == doctest::Approx(10.0f + 6.0f * CELL + 10.0f));
+        CHECK(measure(page, metrics, tokens).y == 26.0f);
+
+        kit_test::kit_test_frame frame;
+        frame.kit().set_metrics(&metrics);
+        const rect place = rect::at(math::vec2(20.0f, 10.0f), math::vec2(188.0f, 26.0f));
+        bool pressed = false;
+        click(frame, math::vec2(150.0f, 20.0f), [&] {
+            (void) frame.frame([&] {
+                pressed = nav_row("themes", page, place) || pressed;
+                (void) nav_row("graphics", {.label = "Graphics", .selected = true},
+                  rect::at(math::vec2(20.0f, 36.0f), math::vec2(188.0f, 26.0f)));
+            });
+        });
+        CHECK(pressed);
+        frame.set_mouse(math::vec2(700.0f, 500.0f), false);
+        for (int count = 0; count < 2; ++count) {
+            (void) frame.frame([&] {
+                (void) nav_row("themes", page);
+                (void) nav_row("graphics", {.label = "Graphics", .selected = true});
+            });
+        }
+        const record_item &rest = recorded(frame, "themes");
+        CHECK(rest.kind == widget_kind::NAV_ROW);
+        CHECK(rest.fill == colour_token::CLEAR);
+        CHECK(rest.text == colour_token::BODY_TEXT);
+        CHECK(rest.bounds.height() == 26.0f);
+        CHECK(rest.bounds.width() > measure(page, metrics, tokens).x);
+        CHECK(frame.kit().record().text_of(rest) == "Themes");
+        const record_item &shown = recorded(frame, "graphics");
+        CHECK(shown.fill == colour_token::ACCENT_SOFT);
+        CHECK(shown.text == colour_token::ACCENT_TEXT);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("choice_card - 138 px wide around its picture, an accent edge when chosen, a press reports it") {
+        const fixed_text_metrics metrics;
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
+        const choice_card_props card = {.label = "Origin"};
+        const math::vec2 size = measure(card, metrics, tokens);
+        CHECK(size.x == 138.0f);
+        // 7 + the name's 16 + 6 + the picture (124 wide, as tall as 136 x 86 makes it) + 7.
+        CHECK(size.y == std::round(36.0f + 124.0f * 86.0f / 136.0f));
+        const rect place = rect::at(math::vec2(20.0f, 10.0f), size);
+        const rect picture = choice_card_picture(place, tokens);
+        CHECK(picture.min == math::vec2(27.0f, 39.0f));
+        CHECK(picture.max == math::vec2(151.0f, 10.0f + size.y - 7.0f));
+
+        kit_test::kit_test_frame frame;
+        frame.kit().set_metrics(&metrics);
+        bool pressed = false;
+        click(frame, picture.centre(), [&] {
+            (void) frame.frame([&] {
+                pressed = choice_card("origin", card, place) || pressed;
+            });
+        });
+        CHECK(pressed);
+        frame.set_mouse(math::vec2(700.0f, 500.0f), false);
+        for (int count = 0; count < 2; ++count) {
+            (void) frame.frame([&] {
+                (void) choice_card("origin", card, place);
+                (void) choice_card("chosen", {.label = "Intersect", .selected = true},
+                  rect::at(math::vec2(200.0f, 10.0f), size));
+            });
+        }
+        CHECK(recorded(frame, "origin").kind == widget_kind::CHOICE_CARD);
+        CHECK(recorded(frame, "origin").line == colour_token::CONTROL_LINE);
+        CHECK(recorded(frame, "chosen").line == colour_token::ACCENT);
+        CHECK(recorded(frame, "chosen").text == colour_token::STRONG);
+        frame.kit().set_metrics(nullptr);
+    }
+
     TEST_CASE("arrange_progress - the track, the part done, the label at the end, a sweep without a fraction") {
         const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
         const fixed_text_metrics metrics;

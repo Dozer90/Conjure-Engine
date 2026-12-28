@@ -692,8 +692,8 @@ TEST_SUITE("editor/kit/tokens") {
         }
     }
 
-    TEST_CASE("type_role - ten roles with the faces, weights and sizes of 3.16.2") {
-        CHECK(TYPE_ROLE_COUNT == 10);
+    TEST_CASE("type_role - twelve roles with the faces, weights and sizes of 3.16.2") {
+        CHECK(TYPE_ROLE_COUNT == 12);
         CHECK(spec_of(type_role::CAPTION) == type_spec{type_face::UI, 400, 11.0f, 16.0f});
         CHECK(spec_of(type_role::CONTROL) == type_spec{type_face::UI, 500, 12.0f, 0.0f});
         CHECK(spec_of(type_role::HEADING) == type_spec{type_face::UI, 600, 12.0f, 0.0f});
@@ -703,6 +703,8 @@ TEST_SUITE("editor/kit/tokens") {
         CHECK(spec_of(type_role::MONO).face == type_face::MONO);
         CHECK(spec_of(type_role::MONO_SMALL) == type_spec{type_face::MONO, 400, 11.0f, 16.0f});
         CHECK(spec_of(type_role::LOG) == type_spec{type_face::MONO, 400, 11.5f, 19.0f});
+        CHECK(spec_of(type_role::PAGE_TITLE) == type_spec{type_face::UI, 600, 15.0f, 20.0f});
+        CHECK(spec_of(type_role::GROUP_CAPTION) == type_spec{type_face::UI, 600, 11.0f, 16.0f});
         CHECK(spec_of(static_cast<type_role>(50)) == spec_of(type_role::BODY));
         CHECK(to_string(type_role::MONO_SMALL) == "mono_small");
         CHECK(to_string(type_role::COUNT).empty());
