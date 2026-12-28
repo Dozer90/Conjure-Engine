@@ -380,6 +380,41 @@ namespace conjure::editor::moving {
             return roots;
         }
 
+        // The importer finds a font's glyph list by the font's own name, so the list goes along under the new one.
+        // Both are in the history step, whose Undo then names the list itself.
+        [[nodiscard]] core::result<void> add_glyph_lists(
+          editor_context &context,
+          const location &root,
+          std::vector<transfer> &roots
+        ) {
+            const auto chosen = roots.size();
+            for (usize index = 0; index < chosen; ++index) {
+                if (roots[index].folder) {
+                    continue;
+                }
+                CONJURE_TRY_ASSIGN(const auto list, glyph_list_beside(root.assets, roots[index].from));
+                if (list.empty() || std::ranges::find(roots, list, &transfer::from) != roots.end()) {
+                    continue;
+                }
+                const auto to = glyph_list_of(roots[index].to);
+                if (list == to) {
+                    continue;   // only the font's own letter case changes, to the one its list has already
+                }
+                if (std::ranges::find(roots, to, &transfer::to) != roots.end()) {
+                    return invalid_args(std::format("Choose different names for both {} files.", paths::filename(to)));
+                }
+                if (!context.asset_database()->find_by_path("assets://" + list).has_value()) {
+                    return invalid_args(std::format(
+                      "Import or repair {} before moving {}.", list, paths::filename(roots[index].from)
+                    ));
+                }
+                CONJURE_TRY(support::require_writable(context, "assets://" + list));
+                CONJURE_TRY(support::require_writable(context, "assets://" + to));
+                roots.push_back({.from = list, .to = to});
+            }
+            return core::status::success();
+        }
+
         [[nodiscard]] std::string digest(std::vector<std::string> &facts) {
             std::ranges::sort(facts);
             u64 hash = core::hash::FNV1A64_OFFSET_BASIS;
@@ -498,7 +533,9 @@ namespace conjure::editor::moving {
         changes plan = {};
         plan.root = {project->root_directory(), project->assets_directory(), project->file_name()};
         plan.updateScripts = invocation.args["updateScripts"].as_bool();
-        CONJURE_TRY_ASSIGN(const auto roots, selection(context, plan.root, invocation.args["moves"]));
+        CONJURE_TRY_ASSIGN(auto roots, selection(context, plan.root, invocation.args["moves"]));
+        const auto chosen = roots.size();
+        CONJURE_TRY(add_glyph_lists(context, plan.root, roots));
         auto forward = core::json::document::array();
         auto backward = core::json::document::array();
         for (usize index = 0; index < roots.size(); ++index) {
@@ -557,7 +594,7 @@ namespace conjure::editor::moving {
 
         command_outcome outcome = {};
         const bool dry = invocation.args["dryRun"].as_bool();
-        outcome.label = roots.size() > 1 ? std::format("Move {} items", roots.size()) :
+        outcome.label = chosen > 1 ? std::format("Move {} items", chosen) :
           std::format("{} '{}'", paths::parent(roots.front().from) == paths::parent(roots.front().to) ?
             "Rename" : "Move", paths::filename(roots.front().from));
         outcome.result = core::json::object({

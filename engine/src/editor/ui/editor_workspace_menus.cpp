@@ -70,6 +70,33 @@ namespace conjure::editor::ui {
     namespace {
         constexpr std::string_view EDITOR_WORKSPACE_MENUS_ASSETS_SCHEME = "assets://";
 
+        // Where the file a person typed (full, or relative to assets) lies in the assets, relative to them. Nothing for
+        // a file outside of them or one that isn't there.
+        [[nodiscard]] std::optional<std::filesystem::path> file_in_assets(
+          editor_context &context, std::string_view typed
+        ) {
+            if (typed.starts_with(EDITOR_WORKSPACE_MENUS_ASSETS_SCHEME)) {
+                typed.remove_prefix(EDITOR_WORKSPACE_MENUS_ASSETS_SCHEME.size());
+            }
+            if (context.project() == nullptr || typed.empty() || typed.find("://") != std::string_view::npos) {
+                return std::nullopt;
+            }
+            std::error_code error = {};
+            const auto assets = core::canonical_path(context.project()->assets_directory(), error);
+            if (error) {
+                return std::nullopt;
+            }
+            const auto file = core::canonical_path(assets / support::path_from_utf8(typed), error);
+            if (error || !std::filesystem::is_regular_file(core::native_path(file), error)) {
+                return std::nullopt;
+            }
+            const auto inside = file.lexically_relative(assets);
+            if (inside.empty() || inside.is_absolute() || *inside.begin() == "..") {
+                return std::nullopt;
+            }
+            return inside;
+        }
+
         // What a command or a check says, as a sentence. An asset it quotes by its path is shown as a reference.
         [[nodiscard]] string_builder message_line(std::string_view message) {
             std::string text(message);
@@ -1637,14 +1664,34 @@ namespace conjure::editor::ui {
                         const std::string_view chosen = kind == dialog_kind::IMPORT_MUSIC ? "music" : "sound";
                         args.set("options", core::json::object({{"kind", chosen}}));
                     }
+                    const auto inside = file_in_assets(context, source);
+                    const auto name = support::utf8_from_path(
+                      inside ? inside->filename() : support::path_from_utf8(source).filename()
+                    );
                     if (mLocation->chosen()) {
-                        const auto name = support::utf8_from_path(support::path_from_utf8(source).filename());
-                        args.set("destination", spelled_asset_path(context, mLocation->child(name)));
+                        // A file that is in the chosen folder already is imported where it is.
+                        if (!inside || support::utf8_from_path(inside->parent_path()) != mLocation->folder()) {
+                            args.set("destination", spelled_asset_path(context, mLocation->child(name)));
+                            if (inside) {
+                                // Only by its full path is a file of the project copied to another folder.
+                                const auto file = context.project()->assets_directory() / *inside;
+                                args.set("source", support::utf8_from_path(file));
+                            }
+                        }
                     } else {
                         const auto to = import_destination(context, source, mLocation->folder());
                         if (to.has_value()) {
                             args.set("destination", std::string_view(*to));
                         }
+                    }
+                    const auto destination = args.root()["destination"].as_string();
+                    const auto target = std::format(
+                      "{}{}", EDITOR_WORKSPACE_MENUS_ASSETS_SCHEME, destination.empty() ? name : destination
+                    );
+                    const bool copies = !inside || !destination.empty();
+                    if (copies && !name.empty() && context.filesystem().exists(target)) {
+                        mDialogProblem = "There is already a file with this name in that folder.";
+                        return false;
                     }
                     seed_model_collision(context, args);
                     const auto imported = support::run_status(context, "asset.import", std::move(args));

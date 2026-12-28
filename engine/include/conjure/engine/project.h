@@ -217,6 +217,7 @@ namespace conjure::engine {
             /// <summary>
             /// Selects one existing .cnjr file or project.json, without opening or logging. An explicit filename
             /// selects just that file. A folder must have at most one .cnjr, which takes priority over project.json.
+            /// A link to a folder stands for that folder; a link in place of the file itself is refused.
             /// </summary>
             [[nodiscard]] static core::result<std::filesystem::path> locate(const std::filesystem::path &path);
 

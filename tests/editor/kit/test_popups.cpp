@@ -2071,69 +2071,6 @@ TEST_SUITE("editor/kit/popups") {
     /*=======================================================================*/
     // Modal dialogs
 
-    TEST_CASE("modal_dialog - folder decoration stays on the specified line and follows a wrapped name") {
-        kit_test::kit_test_frame frame;
-        load_fonts(frame);
-        const std::string name = "folder " + std::string(132, 'a');
-        const std::string support = "A folder and a file";
-        bool wrap = false;
-        SUBCASE("the supporting sentence happens to mention the same folder") {}
-        SUBCASE("the marked name spans lines of the supporting sentence") {
-            wrap = true;
-        }
-        const std::function<void()> body = [&] {
-            if (button("open", {.label = "Open"}, rect::at(math::vec2(20, 20), math::vec2(100, 26)))) {
-                open_popup("folder");
-            }
-            modal_dialog prompt("folder");
-            if (prompt.open()) {
-                if (wrap) {
-                    prompt.headline("Move?", name, prompt_sign::NONE, {}, {0, name.size()});
-                } else {
-                    prompt.headline("Delete folder?", support, prompt_sign::NONE, {7, 6});
-                }
-                (void) prompt.buttons({.cancel = "Cancel"});
-            }
-        };
-        open_dialog(frame, body);
-        const auto &line = CONJURE_REQUIRE_NOT_NULL(label_with(frame, wrap ? name : support));
-        const auto &window = CONJURE_REQUIRE_NOT_NULL(popup_window(kit_id("folder")));
-        const auto ink = frame.kit().tokens().colour(colour_token::STRONG);
-        if (wrap) {
-            REQUIRE(line.bounds.height() >= 34.0f);
-            const auto last = rect::at({line.bounds.min.x, line.bounds.max.y - 16.0f}, {line.bounds.width(), 16.0f});
-            CHECK(vertices_in(*window.DrawList, ink, last) > 0);
-        } else {
-            CHECK(vertices_in(*window.DrawList, ink, line.bounds.inset(1.0f)) == 0);
-        }
-    }
-
-    TEST_CASE("modal_dialog - only the subject of a question uses the strong ink") {
-        kit_test::kit_test_frame frame;
-        load_fonts(frame);
-        const std::string_view question = "Save your changes to Untitled?";
-        const std::function<void()> body = [&] {
-            if (button("open", {.label = "Open"}, rect::at(math::vec2(20, 20), math::vec2(100, 26)))) {
-                open_popup("save");
-            }
-            modal_dialog prompt("save");
-            if (prompt.open()) {
-                prompt.message(question, {question.find("Untitled"), 8});
-                (void) prompt.buttons({.confirm = "Save", .cancel = "Cancel"});
-            }
-        };
-        open_dialog(frame, body);
-        const auto &line = CONJURE_REQUIRE_NOT_NULL(label_with(frame, question));
-        const auto &window = CONJURE_REQUIRE_NOT_NULL(popup_window(kit_id("save")));
-        const auto &tokens = frame.kit().tokens();
-        const auto &metrics = frame.kit().metrics();
-        const f32 offset = metrics.measure(type_role::TITLE, "Save your changes to ").x;
-        const auto prefix = rect::at(line.bounds.min, {offset - 3.0f, line.bounds.height()});
-        CHECK(vertices_in(*window.DrawList, tokens.colour(colour_token::BODY_TEXT), prefix) > 0);
-        CHECK(vertices_in(*window.DrawList, tokens.colour(colour_token::STRONG), prefix) == 0);
-        CHECK(vertices_in(*window.DrawList, tokens.colour(colour_token::STRONG), line.bounds) > 0);
-    }
-
     TEST_CASE("prompt_size - binary steps with decimal labels trim only a trailing zero") {
         constexpr u64 MB = 1024 * 1024;
         constexpr u64 GB = 1024 * MB;
@@ -2145,10 +2082,9 @@ TEST_SUITE("editor/kit/popups") {
         CHECK(core::str::format_bytes(4 * GB) == "4.0 GiB");
     }
 
-    TEST_CASE("modal_dialog - a prompt aligns fields and facts and never confirms a warning with Enter") {
+    TEST_CASE("modal_dialog - a prompt aligns its fields and never confirms a warning with Enter") {
         kit_test::kit_test_frame frame;
         enable_keyboard();
-        bool checked = false;
         dialog_choice answer = dialog_choice::NONE;
         const std::function<void()> body = [&] {
             if (button("open", {.label = "Open"}, rect::at(math::vec2(20, 20), math::vec2(100, 26)))) {
@@ -2158,13 +2094,11 @@ TEST_SUITE("editor/kit/popups") {
             if (!prompt.open()) {
                 return;
             }
-            prompt.headline("Delete ui?", "This can't be undone.", prompt_sign::WARNING, {7, 2});
-            prompt.facts({{"Needs", "2 GB"}, {"Your limit", "1 GB"}});
+            prompt.title("Delete ui?", "asset.problem", colour_token::WARNING, true);
             prompt.form_row("Name");
             (void) button("first", {.label = "One"});
             prompt.form_row("Location");
             (void) button("second", {.label = "Two"});
-            prompt.choice("again", "Don't ask again", checked, "Use this choice next time.");
             const auto result = prompt.buttons({
               .confirm = "Delete", .alternative = "Change Limit...", .cancel = "Cancel",
               .destructive = true, .alternativeLeft = true
@@ -2183,20 +2117,17 @@ TEST_SUITE("editor/kit/popups") {
         const auto *action = find(frame, "confirm");
         const auto *other = find(frame, "alternative");
         const auto *cancel = find(frame, "cancel");
-        const auto *choice = find(frame, "again");
         REQUIRE(first != nullptr);
         REQUIRE(second != nullptr);
         REQUIRE(action != nullptr);
         REQUIRE(other != nullptr);
         REQUIRE(cancel != nullptr);
-        REQUIRE(choice != nullptr);
         CHECK(first->bounds.min.x == window->Pos.x + 16 + 90 + 14);
         CHECK(first->bounds.min.x == second->bounds.min.x);
         CHECK(second->bounds.min.y == first->bounds.max.y + 5);
         CHECK(action->text == colour_token::ERR);
         CHECK(other->bounds.min.x == window->Pos.x + 16);
         CHECK(action->bounds.max.x < cancel->bounds.min.x);
-        CHECK(choice->bounds.max.x == cancel->bounds.max.x);
         REQUIRE(ImGui::GetCurrentContext()->NavId == cancel->id);
         SUBCASE("Enter cannot confirm") {
             press(frame, ImGuiKey_Enter, body);
@@ -2232,7 +2163,7 @@ TEST_SUITE("editor/kit/popups") {
             }
             modal_dialog prompt("question");
             if (prompt.open()) {
-                prompt.headline("Proceed?", {}, red ? prompt_sign::NONE : prompt_sign::WARNING);
+                prompt.title("Proceed?", {}, colour_token::STRONG, !red);
                 const auto result = prompt.buttons({.confirm = "Proceed", .cancel = "Cancel", .destructive = red});
                 if (result != dialog_choice::NONE) {
                     answer = result;
@@ -2250,10 +2181,9 @@ TEST_SUITE("editor/kit/popups") {
         }
     }
 
-    TEST_CASE("modal_dialog - opening a folded list question focuses the action and Tab reaches the list") {
+    TEST_CASE("modal_dialog - the keyboard starts on the action that is preferred to the body") {
         kit_test::kit_test_frame frame;
         enable_keyboard();
-        const std::array<std::string, 2> files = {"a.cs", "b.cs"};
         dialog_choice answer = dialog_choice::NONE;
         const std::function<void()> body = [&] {
             if (button("open", {.label = "Open"}, rect::at(math::vec2(20, 20), math::vec2(100, 26)))) {
@@ -2261,38 +2191,64 @@ TEST_SUITE("editor/kit/popups") {
             }
             modal_dialog prompt("move");
             if (prompt.open()) {
-                prompt.headline("Move Scripts?");
-                prompt.files("show", files, "2 Scripts");
-                const auto result = prompt.buttons({.confirm = "Move", .cancel = "Not Now"});
+                (void) button("show", {.label = "Show the 2 Scripts"});
+                const auto result = prompt.buttons({.confirm = "Move", .cancel = "Not Now", .focusConfirm = true});
                 if (result != dialog_choice::NONE) {
                     answer = result;
                 }
             }
         };
         open_dialog(frame, body);
-        auto &context = *ImGui::GetCurrentContext();
-        REQUIRE(context.NavId == CONJURE_REQUIRE_NOT_NULL(find(frame, "confirm")).id);
-        CHECK(text_of(frame, "show") == "Show the 2 Scripts");
+        REQUIRE(ImGui::GetCurrentContext()->NavId == CONJURE_REQUIRE_NOT_NULL(find(frame, "confirm")).id);
         SUBCASE("Enter") {
             press(frame, ImGuiKey_Enter, body);
             CHECK(answer == dialog_choice::CONFIRM);
-            CHECK(text_of(frame, "show") == "Show the 2 Scripts");
         }
         SUBCASE("Escape") {
             press(frame, ImGuiKey_Escape, body);
             CHECK(answer == dialog_choice::CANCEL);
         }
-        SUBCASE("Tab then Enter opens the disclosure") {
-            const auto show = CONJURE_REQUIRE_NOT_NULL(find(frame, "show")).id;
-            for (int i = 0; i < 5 && context.NavId != show; ++i) {
-                press(frame, ImGuiKey_Tab, body);
-            }
-            REQUIRE(context.NavId == show);
-            press(frame, ImGuiKey_Enter, body);
-            frames(frame, body, 2);
-            CHECK(text_of(frame, "show") == "Hide the 2 Scripts");
-            CHECK(answer == dialog_choice::NONE);
+    }
+
+    TEST_CASE("modal_dialog - Enter presses the safe action beside a destructive one, never that one") {
+        kit_test::kit_test_frame frame;
+        enable_keyboard();
+        dialog_buttons row = {
+            .confirm = "Discard", .alternative = "Keep", .cancel = "Cancel", .destructive = true,
+            .primaryAlternative = true
+        };
+        dialog_choice expected = dialog_choice::ALTERNATIVE;
+        SUBCASE("with a way out") {}
+        SUBCASE("without one") {
+            row.cancel = {};
         }
+        SUBCASE("a disabled one takes no Enter") {
+            row.alternativeEnabled = false;
+            row.cancel = {};
+            expected = dialog_choice::NONE;
+        }
+        dialog_choice answer = dialog_choice::NONE;
+        const std::function<void()> body = [&] {
+            if (button("open", {.label = "Open"}, rect::at(math::vec2(20, 20), math::vec2(100, 26)))) {
+                open_popup("recovery");
+            }
+            modal_dialog prompt("recovery");
+            if (prompt.open()) {
+                prompt.title("File Recovery", {}, colour_token::STRONG);
+                const auto result = prompt.buttons(row);
+                if (result != dialog_choice::NONE) {
+                    answer = result;
+                }
+            }
+        };
+        open_dialog(frame, body);
+        const auto &keep = CONJURE_REQUIRE_NOT_NULL(find(frame, "alternative"));
+        CHECK(keep.has(item_state_flags::DISABLED) == !row.alternativeEnabled);
+        if (row.alternativeEnabled) {
+            CHECK(ImGui::GetCurrentContext()->NavId == keep.id);
+        }
+        press(frame, ImGuiKey_Enter, body);
+        CHECK(answer == expected);
     }
 
     TEST_CASE("modal_dialog - opens centred and dims behind it, the kit's title row, body and buttons fit content") {

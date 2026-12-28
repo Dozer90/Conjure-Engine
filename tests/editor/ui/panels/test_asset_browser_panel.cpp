@@ -750,6 +750,63 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(uuid_of(editor, "prefabs/cell 2.prefab.json") == copy);
     }
 
+    TEST_CASE("asset_browser_panel - a finished Duplicate leaves a selection made while it ran alone") {
+        editor_test::headless_editor editor = {};
+        make_prefab(editor);
+        for (const std::string_view name : {"one.png", "three.png", "two.png"}) {
+            const auto source = std::format("box/{}", name);
+            (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / std::filesystem::path(source));
+            (void) editor.ok("asset.import", core::json::object({{"source", source}}));
+        }
+        editor.context().user_settings().assetsView = assets_view::LIST;
+        std::string_view original = "";
+        SUBCASE("in another folder") {
+            original = "prefabs/cell.prefab.json";
+        }
+        SUBCASE("in the same folder") {
+            original = "box/three.png";
+        }
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        click(editor, panel, scope, row_of(editor, panel, scope, original));
+        const auto before = editor.context().undo().cursor();
+        auto &io = ImGui::GetIO();
+        const auto control = io.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+        const auto press = [&](ImGuiKey key) {
+            io.AddKeyEvent(control, true);
+            move_key(editor, panel, scope, key);
+            io.AddKeyEvent(control, false);
+            frames(scope, panel, editor, 2);
+        };
+        press(ImGuiKey_D);
+        // The copy runs in the context's ticks, and the draws up to here tick nothing.
+        click(editor, panel, scope, row_of(editor, panel, scope, "box/one.png"));
+        io.AddKeyEvent(control, true);
+        click(editor, panel, scope, row_of(editor, panel, scope, "box/two.png"));
+        io.AddKeyEvent(control, false);
+        frames(scope, panel, editor, 2);
+        REQUIRE(editor.context().undo().cursor() == before);
+        REQUIRE(editor_test::step_until([&] {
+            editor.pump(1);
+            draw_frame(scope, panel, editor);
+        }, [&] {
+            return editor.context().undo().cursor() == before + 1;
+        }));
+        editor.pump(2);
+        frames(scope, panel, editor, 3);
+        CHECK(panel.import_folder(editor.context()) == "box");
+        CHECK(panel.selected_path() == "assets://box/two.png");
+        // Cut takes both, as it would have before the copy was there.
+        press(ImGuiKey_X);
+        for (const std::string_view name : {"one.png", "two.png"}) {
+            const auto row = listed_row(name);
+            REQUIRE(row.has_value());
+            CHECK(record().text_of(items_of(kit::widget_kind::TABLE_ROW)[*row]).ends_with("Cut"));
+        }
+    }
+
     TEST_CASE("asset_browser_panel - F2 edits just the prefab stem in List and Tiles and Escape cancels") {
         editor_test::headless_editor editor = {};
         make_prefab(editor);
@@ -3718,6 +3775,45 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         (void) editor.ok("history.undo");
         CHECK(std::filesystem::exists(file));
         CHECK(editor.ok("component.get", field).root()["value"].as_string() == asset);
+    }
+
+    TEST_CASE("asset_browser_panel - a refused deletion of a used file keeps its question open") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor_test::write_tiny_png(editor.project_directory() / "assets/sky.png");
+        const auto imported = editor.ok("asset.import", core::json::object({{"source", "sky.png"}}));
+        const auto asset = imported.root()["uuid"].as_string();
+        const auto use = [&](std::string_view name) {
+            (void) editor.ok("component.add", core::json::object({
+              {"entity", editor.create_entity(name)}, {"type", "sprite"},
+              {"value", core::json::object({{"texture", asset}})}
+            }));
+        };
+        use("First");
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        panel.request_delete(editor.context(), asset, "assets://sky.png");
+        frames(scope, panel, editor, 3);
+        const auto press = [&](std::string_view key) {
+            ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find(key)).id);
+            frames(scope, panel, editor, 3);
+        };
+        press("resolution");
+        press("clear_file");
+        // A client uses the file once more, which the choice made knows nothing of.
+        use("Second");
+        const auto steps = editor.context().undo().cursor();
+        press("confirm");
+        CHECK(std::filesystem::exists(file));
+        CHECK(editor.context().undo().cursor() == steps);
+        CHECK(record().find("resolution") != nullptr);
+        // It takes no other press before something is chosen again, and Cancel closes it.
+        press("confirm");
+        CHECK(record().find("resolution") != nullptr);
+        press("cancel");
+        CHECK(record().find("resolution") == nullptr);
+        CHECK(std::filesystem::exists(file));
     }
 
     TEST_CASE("asset_browser_panel - keeping every used file leaves Delete disabled") {

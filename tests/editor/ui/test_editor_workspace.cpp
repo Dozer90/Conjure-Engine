@@ -6,6 +6,7 @@
 
 #include "editor_test_support.h"
 
+#include "editor/core/scene_autosave.h"
 #include "editor/core/script_build.h"
 #include "editor/kit/item_probe.h"
 #include "editor/ui/display_text.h"
@@ -2339,6 +2340,55 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(saved.value().find(library.entries().front().id) != std::string::npos);
     }
 
+    TEST_CASE("regression - an own layout says whether a panel is open whose module is loaded later") {
+        const testing::temp_directory shared = {};
+        layout_node view = {.tabs = {{"viewport", true}}, .front = "viewport"};
+        bool open = false;
+        SUBCASE("open") {
+            open = true;
+            view.tabs.push_back({std::string(PLUGIN_PANEL), true});
+        }
+        SUBCASE("closed") {
+            view.tabs.push_back({std::string(PLUGIN_PANEL), false});
+        }
+        SUBCASE("not in the layout") {
+            open = false;
+        }
+        own_layouts library = {};
+        CONJURE_REQUIRE_OK(library.load(shared.path()));
+        layout_snapshot data = {};
+        data.dock.children = {view, {.tabs = {{"console", true}}, .front = "console"}};
+        CONJURE_REQUIRE_OK(library.save("Coding", data));
+
+        editor_test::headless_editor editor = {};
+        editor.context().set_user_config_directory(shared.path());
+        // The project remembers the opposite, and the panel opens by default.
+        write_layout_file(editor, std::format("[ConjurePanels][Open]\n{}={}\n\n", PLUGIN_PANEL, open ? 0 : 1));
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        const auto &record = uiKit.kit().record();
+        const auto frames = [&] {
+            for (int frame = 0; frame < 5; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+        };
+        frames();
+        click_dialog_item(editor, workspace, scope, CONJURE_REQUIRE_NOT_NULL(record.find("layout")).id);
+        frames();
+        click_dialog_item(editor, workspace, scope, CONJURE_REQUIRE_NOT_NULL(record.find("layout.0")).id);
+        frames();
+        CONJURE_REQUIRE_OK(workspace.save_layout(editor.context()));
+        const auto saved = editor_test::read_text_file(layout_path(editor));
+        CHECK(saved.find(std::format("{}={}", PLUGIN_PANEL, open ? 1 : 0)) != std::string::npos);
+
+        CONJURE_REQUIRE_OK(editor.context().modules()->load(add_plugin(editor)));
+        frames();
+        REQUIRE(workspace.panels().find(PLUGIN_PANEL) != nullptr);
+        CHECK(plugin_panel_hidden(workspace) != open);
+    }
+
     TEST_CASE("editor_workspace - a damaged layout library is reported and survives project layout saves") {
         const testing::temp_directory shared = {};
         CONJURE_REQUIRE_OK(shared.write_text("layouts.json", "{broken"));
@@ -2666,6 +2716,55 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(workspace.save_as_pending());
         CHECK(ImGui::FindWindowDisplayIndex(game) > ImGui::FindWindowDisplayIndex(history));
         (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("regression - a click on a file's name in a prompt shows Assets and leaves the prompt open") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        (void) editor.create_entity("Unsaved");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        const auto settle = [&] {
+            for (int frame = 0; frame < 5; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+        };
+        settle();
+        bool floats = false;
+        SUBCASE("a tab behind another one") {
+            REQUIRE(workspace.show_panel("history"));
+            settle();
+            REQUIRE_FALSE(shown_in_node("assets"));
+        }
+        SUBCASE("a closed panel") {
+            CONJURE_REQUIRE_NOT_NULL(workspace.find_panel("assets")).set_open(false);
+            settle();
+        }
+        SUBCASE("a floating window") {
+            floats = true;
+            ImGui::DockBuilderDockWindow("###assets", 0);
+            settle();
+            REQUIRE(CONJURE_REQUIRE_NOT_NULL(panel_window("assets")).DockNode == nullptr);
+        }
+        workspace.request_new_scene(editor.context());
+        REQUIRE(popup_open(editor, workspace, scope, "unsaved_changes"));
+        settle();
+        uiKit.kit().follow_link("assets/scenes/test.scene.json");
+        settle();
+        CHECK(popup_open(editor, workspace, scope, "unsaved_changes"));
+        CHECK(workspace.unsaved_prompt_pending());
+        ImGuiWindow *assets = panel_window("assets");
+        REQUIRE(assets != nullptr);
+        CHECK(assets->Active);
+        if (floats) {
+            ImGuiWindow *dialog = ImGui::GetTopMostPopupModal();
+            REQUIRE(dialog != nullptr);
+            CHECK(ImGui::FindWindowDisplayIndex(dialog) > ImGui::FindWindowDisplayIndex(assets));
+        } else {
+            CHECK(shown_in_node("assets"));
+        }
     }
 
     TEST_CASE("editor_workspace - #495 a narrow Game header leaves every neighbouring tab accessible") {
@@ -4531,6 +4630,31 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(editor.context().filesystem().exists(original));
     }
 
+    TEST_CASE("regression - Save Scene As refuses a name whose ending would lead it to another scene's file") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const auto other = editor_test::test_scene_file(editor);
+        const auto before = editor_test::read_text_file(other);
+        (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/open"}}));
+        (void) editor.create_entity("Unsaved");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        workspace.request_save_scene_as(editor.context());
+        REQUIRE(popup_open(editor, workspace, scope, "save_scene_as"));
+        // The command drops ".json" and adds the whole ending, which gives test.scene.json.
+        type_into_dialog(editor, workspace, scope, "save_scene_as", "path", "test.json", true);
+        CHECK(editor_test::read_text_file(other) == before);
+        CHECK(editor.context().scene_path() == "assets://scenes/open.scene.json");
+        REQUIRE(popup_open(editor, workspace, scope, "save_scene_as"));
+        CHECK_FALSE(dialog_button_enabled("save_scene_as", "confirm"));
+        CHECK_FALSE(workspace.save_as_error().empty());
+        type_into_dialog(editor, workspace, scope, "save_scene_as", "path", "free", true);
+        CHECK(editor.context().scene_path() == "assets://scenes/free.scene.json");
+    }
+
     TEST_CASE("editor_workspace - New folder and New material create what was typed and keep a refusal in the dialog") {
         constexpr const char *FOLDER_DIALOG = "new_folder";
         constexpr const char *MATERIAL_DIALOG = "new_material";
@@ -4631,6 +4755,47 @@ TEST_SUITE("editor/ui/editor_workspace") {
               editor.project_directory() / "assets" / "imported" / "cell.png.meta"
             ));
         }
+    }
+
+    TEST_CASE("regression - Import takes a file of the project to the chosen folder, however its path was typed") {
+        constexpr const char *IMPORT_DIALOG = "import_asset";
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path assets = editor.project_directory() / "assets";
+        const auto source = editor_test::write_tiny_png(assets / "textures" / "cell.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "textures/cell.png"}}));
+        const auto picture = editor_test::read_text_file(source);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        const auto import_into = [&](const std::string &typed, const char *folder) {
+            click_menu(editor, workspace, scope, "Assets", "Import...");
+            type_into_dialog(editor, workspace, scope, IMPORT_DIALOG, "file", typed.c_str(), false);
+            pick_location(editor, workspace, scope, IMPORT_DIALOG, folder);
+            click_dialog_button(editor, workspace, scope, IMPORT_DIALOG, "confirm");
+        };
+        SUBCASE("relative to assets, into another folder") {
+            import_into("textures/cell.png", "scenes");
+            CHECK(workspace.dialog_problem().empty());
+            CHECK_FALSE(popup_open(editor, workspace, scope, IMPORT_DIALOG));
+            CHECK(std::filesystem::is_regular_file(assets / "scenes" / "cell.png"));
+        }
+        SUBCASE("in full, into the folder it is in") {
+            import_into(source.generic_string(), "textures");
+            CHECK(workspace.dialog_problem().empty());
+            CHECK_FALSE(popup_open(editor, workspace, scope, IMPORT_DIALOG));
+            CHECK_FALSE(std::filesystem::exists(assets / "cell.png"));
+        }
+        SUBCASE("another file of the same name stays") {
+            const auto taken = assets / "scenes" / "cell.png";
+            editor_test::write_file_with_folders(taken, "mine");
+            import_into("textures/cell.png", "scenes");
+            CHECK(popup_open(editor, workspace, scope, IMPORT_DIALOG));
+            CHECK_FALSE(workspace.dialog_problem().empty());
+            CHECK(editor_test::read_text_file(taken) == "mine");
+        }
+        CHECK(editor_test::read_text_file(source) == picture);
     }
 
     TEST_CASE("editor_workspace - Create > Audio imports an audio file as music or as a sound, and no other file") {
@@ -11372,6 +11537,93 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(editor.context().scene_path() == scene);
         CHECK(editor.context().undo().has_open_transaction());
         CHECK(editor.context().scene_dirty());
+    }
+
+    TEST_CASE("editor_workspace - show() asks one prompt after the other, also on the start screen") {
+        editor_test::headless_editor_options options = {};
+        SUBCASE("with a project") {
+            options.withProject = true;
+        }
+        SUBCASE("on the start screen") {
+            options.withProject = false;
+        }
+        editor_test::headless_editor editor(options);
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        std::vector<std::string> answers = {};
+        for (const char *name : {"first", "second"}) {
+            prompt question("Question");
+            question.add_text_line(name);
+            question.add_button("OK", button_look::PRIMARY, [&answers, name] { answers.emplace_back(name); });
+            workspace.show(std::move(question));
+        }
+        for (const usize answered : {usize{1}, usize{2}}) {
+            CAPTURE(answered);
+            for (int frame = 0; frame < 3; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+            REQUIRE(popup_open(editor, workspace, scope, "prompt"));
+            click_dialog_button(editor, workspace, scope, "prompt", "confirm");
+            CHECK(answers.size() == answered);
+        }
+        CHECK(answers == std::vector<std::string>{"first", "second"});
+        draw_frame(editor, workspace, scope);
+        CHECK_FALSE(popup_open(editor, workspace, scope, "prompt"));
+    }
+
+    TEST_CASE("regression - #459 a recovery copy replaces a scene somebody has worked on only after Keep") {
+        editor_test::headless_editor editor = {};
+        editor_context &context = editor.context();
+        const std::string menu = std::string(context.scene_path());
+        (void) editor.ok("scene.save");
+        // What a crash leaves of another scene: its copy, and nobody who holds it.
+        (void) editor.ok("scene.new", core::json::object({{"name", "level"}, {"path", "scenes/level"}}));
+        (void) editor.ok("scene.save");
+        scene_autosave::begin(context);
+        (void) editor.create_entity("Recovered");
+        scene_autosave::get(context)->tick(context, true);
+        (void) scene_autosave::detach(context);
+        (void) editor.ok("scene.open", core::json::object({{"path", menu}, {"discard", true}}));
+
+        scene_autosave::begin(context);
+        REQUIRE(scene_autosave::get(context)->offer() != nullptr);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        // Edited before the copy could open, as while the imports of the start run, and saved after that.
+        (void) editor.create_entity("Mine");
+        draw_frame(editor, workspace, scope);
+        CHECK(context.scene_path() == menu);
+        (void) editor.ok("scene.save");
+        REQUIRE(popup_open(editor, workspace, scope, "scene-recovery"));
+        REQUIRE(popup_open(editor, workspace, scope, "scene-recovery"));
+        CHECK(context.scene_path() == menu);
+        CHECK(scene_autosave::get(context)->offer() != nullptr);
+        const auto holds = [&editor](std::string_view name) {
+            std::vector<ecs::entity> found = {};
+            editor.scene().find_by_name(core::string_id(name), found);
+            return !found.empty();
+        };
+        CHECK(holds("Mine"));
+
+        SUBCASE("Keep opens the copy") {
+            click_dialog_button(editor, workspace, scope, "scene-recovery", "alternative");
+            CHECK(context.scene_path() == "assets://scenes/level.scene.json");
+            CHECK(context.scene_dirty());
+            CHECK(holds("Recovered"));
+        }
+        SUBCASE("Discard removes the copy and leaves the scene") {
+            click_dialog_button(editor, workspace, scope, "scene-recovery", "confirm");
+            CHECK(context.scene_path() == menu);
+            CHECK_FALSE(context.scene_dirty());
+            CHECK(holds("Mine"));
+        }
+        CHECK(scene_autosave::get(context)->offer() == nullptr);
+        CHECK_FALSE(popup_open(editor, workspace, scope, "scene-recovery"));
     }
 
     TEST_CASE("editor_workspace - a large asset deleted in the Assets panel asks, and only the answer deletes it") {

@@ -1055,6 +1055,17 @@ namespace {
     }
 
     /// <summary>
+    /// True for the project's own module, whose module.json lies in the project's folder.
+    /// </summary>
+    [[nodiscard]] bool is_game_module(
+      const modules::module_registry &registry,
+      modules::module_id id,
+      const project &loaded
+    ) {
+        return registry.root_directory(id).lexically_normal() == loaded.root_directory().lexically_normal();
+    }
+
+    /// <summary>
     /// The content folder the engine mounts as modules://<name>/: the first of those the manifest lists.
     /// </summary>
     [[nodiscard]] std::filesystem::path content_folder(
@@ -2395,10 +2406,8 @@ namespace {
                 continue;
             }
             const std::string &name = registry.manifest(id).name;
-            const bool isGameModule =
-              registry.root_directory(id).lexically_normal() == loaded.root_directory().lexically_normal();
-            const bool isRequired =
-              isGameModule || std::find(required.begin(), required.end(), name) != required.end();
+            const bool isRequired = is_game_module(registry, id, loaded)
+              || std::find(required.begin(), required.end(), name) != required.end();
             const std::string reason = missing_module_reason(registry, id, isRequired, projectModules);
             if (!reason.empty()) {
                 missing += reason + "; ";
@@ -2470,15 +2479,14 @@ struct export_review::destination {
 
     [[nodiscard]] core::status verify(const std::filesystem::path &folder) const {
         const auto now = core::vfs::identify_native_directory(folder);
-        if (path != folder || !now.has_value() || now->volume != root.volume || now->file != root.file
-            || !files.verify(folder, true).has_value()) {
+        if (path != folder || !now.has_value() || now->volume != root.volume || now->file != root.file) {
             return core::make_error(
               core::error_code::IO_FAILURE,
               "The export folder '{}' has changed. Check its contents and export again.",
               display_utf8(folder)
             );
         }
-        return core::status::success();
+        return files.verify(folder, true);
     }
 };
 
@@ -2653,7 +2661,8 @@ std::string export_pipeline::runtime_executable_name() {
 
 std::vector<std::string_view> export_pipeline::steps_with_work(
   const project &loaded,
-  const modules::module_manager *manager
+  const modules::module_manager *manager,
+  bool buildsModule
 ) {
     bool ships = false;
     if (manager != nullptr) {
@@ -2664,7 +2673,7 @@ std::vector<std::string_view> export_pipeline::steps_with_work(
     }
     std::vector<std::string_view> steps = {};
     const std::array<bool, STEP_NAMES.size()> works = {
-        has_native_module(loaded), true, loaded.description().scripting.enabled, ships, true, true
+        buildsModule && has_native_module(loaded), true, loaded.description().scripting.enabled, ships, true, true
     };
     for (usize index = 0; index < works.size(); ++index) {
         if (works[index]) {
@@ -2914,8 +2923,9 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
             auto held = std::make_shared<export_review::destination>();
             held->path = output;
             CONJURE_TRY_ASSIGN(held->root, core::vfs::identify_native_directory(output));
-            if (!held->files.record(output, true).has_value()) {
-                return export_error("prepare", "The export folder contains links or unreadable files.");
+            const auto recorded = held->files.record(output, true);
+            if (!recorded.has_value()) {
+                return export_error("prepare", recorded.get_error().message());
             }
             review->mDestination = std::move(held);
         }
@@ -3083,9 +3093,10 @@ core::result<void> export_run::state::build_module() {
         if (settings.buildNativeModule && has_native_module(loaded)) {
             const std::string preset = build_preset_of(loaded);
             if (preset.empty()) {
-                report.warnings.emplace_back(
-                  "the game module declares a binary but project.json has no extensions.build preset; not built"
-                );
+                report.warnings.push_back(std::format(
+                  "the game module declares a binary but {} has no extensions.build preset; not built",
+                  loaded.file_name()
+                ));
             } else {
                 CONJURE_TRY_ASSIGN(
                   tool,
@@ -3570,6 +3581,12 @@ core::result<void> export_run::state::export_modules() {
                 if (!binary.empty()) {
                     moduleBinaries.push_back(binary);
                 }
+                // With a build asked for, step 1 has built it or said why not.
+                if (!settings.buildNativeModule && is_game_module(registry, id, loaded) && has_native_module(loaded)) {
+                    report.warnings.emplace_back(
+                      "The game module was not built by this export; the last Distribution build was copied."
+                    );
+                }
             }
         }
     }
@@ -3862,7 +3879,7 @@ core::result<void> export_run::state::move_into_place(export_wait wait) {
         if (!verified.has_value()) {
             report.startupCheck.status = "failed";
             report.startupCheck.cause = verified.get_error().message();
-            return export_error("check_startup", verified.get_error());
+            return export_error("check_startup", report.startupCheck.cause);
         }
     }
     const core::result<void> moved = work->move_into_place(move, report.warnings);

@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/folder_link.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
 
@@ -12,6 +13,7 @@
 
 #include "conjure/core/json/document.h"
 #include "conjure/editor/editor_application.h"
+#include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/editor_options.h"
 #include "conjure/editor/kit/kit.h"
@@ -508,6 +510,63 @@ TEST_SUITE("editor/ui/start_screen") {
             CHECK(screen.open_problem() == application.startup_problem());
         }
         application.shutdown();
+    }
+
+    TEST_CASE("start_screen - the host's problem is taken again after the question about renaming an old project") {
+        // The rename runs after the frame of the answer. When it fails the editor stays on this screen, and only the
+        // host knows why.
+        testing::log_capture logs = {};
+        testing::temp_directory directory = {};
+        CONJURE_REQUIRE_OK(directory.write_text("old/project.json", R"({"name":"Older Game"})"));
+        editor_options options = editor_test::scratch_editor_options(directory.path() / "user_config");
+        options.projectPath = directory.path() / "nowhere";
+        options.fallBackToStartScreen = true;
+        editor_application application = {};
+        CONJURE_REQUIRE_OK(application.initialise(options, {}));
+        logs.allow_errors();
+        {
+            editor_context &context = application.context();
+            context.set_trust_prompt_enabled(true);
+            start_screen screen = {};
+            imgui_frame_scope scope{};
+            const auto draw = [&]() {
+                scope.begin_frame();
+                screen.draw(context);
+                scope.end_frame();
+            };
+            draw();
+            REQUIRE_FALSE(application.startup_problem().empty());
+            CHECK(screen.open_problem() == application.startup_problem());
+            CONJURE_REQUIRE_OK(screen.open_project(context, (directory.path() / "old").generic_string()));
+            REQUIRE(context.rename_prompt() != nullptr);
+            draw();
+            CHECK(screen.open_problem().empty());
+            context.dismiss_trust_prompt();
+            draw();
+            CHECK(screen.open_problem() == application.startup_problem());
+            // Once: the next attempt's own outcome stays.
+            CHECK_FALSE(screen.open_project(context, "relative/path").has_value());
+            draw();
+            CHECK(screen.open_problem().find("full path") != std::string::npos);
+        }
+        application.shutdown();
+    }
+
+    TEST_CASE("start_screen - a recent project behind a link is listed with its file and opens") {
+        testing::temp_directory directory = {};
+        CONJURE_REQUIRE_OK(directory.write_text("real/Game.cnjr", R"({"name":"Linked"})"));
+        const auto link = directory.path() / "link";
+        const std::string refused = testing::link_folder(directory.path() / "real", link);
+        REQUIRE_MESSAGE(refused.empty(), "cannot link a folder: " << refused);
+        editor_test::headless_editor editor(without_project(settings_listing({{link.generic_string(), "Linked"}})));
+        editor.trust_project(link);
+        start_screen screen = {};
+        screen.refresh(editor.context());
+        REQUIRE(screen.entries().size() == 1);
+        CHECK(screen.entries()[0].fileText == (link / "Game.cnjr").generic_string());
+        CONJURE_REQUIRE_OK(screen.open_recent(editor.context(), 0));
+        editor.pump();
+        CHECK(CONJURE_REQUIRE_NOT_NULL(editor.context().project()).description().name == "Linked");
     }
 
     TEST_CASE("start_screen - a column of kit widgets centred in the work area: Open, New, then the recent projects") {

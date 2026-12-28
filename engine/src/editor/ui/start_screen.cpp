@@ -223,7 +223,13 @@ namespace conjure::editor::ui {
     // Private methods
 
     void start_screen::take_startup_problem(editor_context &context) {
-        // Once: an Open attempt afterwards replaces the sentence with its own outcome.
+        // An attempt that asks about renaming an old project has no outcome yet. The rename runs after the frame of the
+        // answer, and when it fails only the host says why, so its problem is taken again once the question is gone.
+        if (context.rename_prompt()) {
+            mStartupProblemTaken = false;
+            return;
+        }
+        // Otherwise once: an Open attempt afterwards replaces the sentence with its own outcome.
         if (mStartupProblemTaken) {
             return;
         }

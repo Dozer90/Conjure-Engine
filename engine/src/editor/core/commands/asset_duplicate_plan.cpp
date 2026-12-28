@@ -132,42 +132,51 @@ namespace conjure::editor::duplicating {
             value.insert(first, 1, '1');
         }
 
-        [[nodiscard]] core::result<void> choose_root(
-          plan &work, editor_context &context, const std::string &name, names &taken
+        // The copies wait in the project's own Undo folder. A rename can't take them past a link or a project's edge.
+        [[nodiscard]] core::result<void> check_assets_folder(const moving::location &location) {
+            const auto relative = location.assets.lexically_relative(location.project);
+            bool inside = !relative.empty() && *relative.begin() != "..";
+            auto folder = location.project;
+            for (auto part = relative.begin(); inside && part != relative.end(); ++part) {
+                if (part->empty()) {
+                    continue;   // assets_root can end in a separator
+                }
+                folder /= *part;
+                CONJURE_TRY_ASSIGN(const auto type, vfs::native_kind_of(folder));
+                inside = type == kind::DIRECTORY;
+            }
+            if (!inside) {
+                return invalid_args(
+                  "The assets folder is a link or lies outside the project, so Undo can't keep the copies."
+                );
+            }
+            return core::status::success();
+        }
+
+        // The folder listing and the records answer first. The disk has the last word on what counts as one name.
+        [[nodiscard]] core::result<bool> name_is_free(
+          const std::filesystem::path &base, const std::string &name, const names &taken
         ) {
-            auto &database = *context.asset_database();
-            const auto base = work.location.assets;
-            CONJURE_TRY(support::require_writable(context, "assets://" + name));
-            const auto parent = paths::parent(name);
-            for (auto part = parent; !part.empty(); part = paths::parent(part)) {
-                CONJURE_TRY(moving::identity(base / native(part), true));
+            const auto key = core::str::fold_case_unicode(name);
+            if (taken.contains(key) || taken.contains(key + ".meta")) {
+                return false;
             }
-            CONJURE_TRY_ASSIGN(const auto type, vfs::native_kind_of(base / native(name)));
-            const bool folder = type == kind::DIRECTORY;
-            CONJURE_TRY_ASSIGN(const auto entries, vfs::list_native_directory((base / native(name)).parent_path()));
-            bool found = false;
-            for (const auto &entry : entries) {
-                const auto spelling = text(entry.path.lexically_relative(base));
-                found = found || spelling == name;
-                taken.insert(core::str::to_lower(spelling));
-            }
-            if (!found) {
-                return changed(name);
-            }
-            const auto stem = folder ? std::string(paths::filename(name)) : moving::stem(database, name);
-            auto candidate = stem;
-            std::string to = {};
-            for (;;) {
-                advance_suffix(candidate, false);
-                to = name;
-                to.replace(name.size() - paths::filename(name).size(), stem.size(), candidate);
-                const auto key = core::str::to_lower(to);
-                if (!taken.contains(key) && !taken.contains(key + ".meta")) {
-                    taken.insert(key);
-                    taken.insert(key + ".meta");
-                    break;
+            for (const auto &entry : {name, name + ".meta"}) {
+                const auto occupant = vfs::native_kind_of(base / native(entry));
+                if (occupant.has_value()) {
+                    return false;
+                }
+                if (occupant.get_error().generic_code() != core::error_code::NOT_FOUND) {
+                    return occupant.get_error();
                 }
             }
+            return true;
+        }
+
+        [[nodiscard]] core::result<void> add_root(
+          plan &work, editor_context &context, const std::string &name, const std::string &to, bool folder
+        ) {
+            const auto &base = work.location.assets;
             CONJURE_TRY(support::require_writable(context, "assets://" + to));
             CONJURE_TRY(vfs::move_native_entry_below(base, native(name), native(to), vfs::native_move::CHECK));
             auto &roots = work.saved->roots;
@@ -186,6 +195,55 @@ namespace conjure::editor::duplicating {
             return core::status::success();
         }
 
+        // A font's glyph list, when there is one, gets the font's own number: the importer finds it by that name.
+        [[nodiscard]] core::result<void> choose_root(
+          plan &work, editor_context &context, const std::string &name, const std::string &glyphList, names &taken
+        ) {
+            auto &database = *context.asset_database();
+            const auto base = work.location.assets;
+            CONJURE_TRY(support::require_writable(context, "assets://" + name));
+            const auto parent = paths::parent(name);
+            for (auto part = parent; !part.empty(); part = paths::parent(part)) {
+                CONJURE_TRY(moving::identity(base / native(part), true));
+            }
+            CONJURE_TRY_ASSIGN(const auto type, vfs::native_kind_of(base / native(name)));
+            const bool folder = type == kind::DIRECTORY;
+            CONJURE_TRY_ASSIGN(const auto entries, vfs::list_native_directory((base / native(name)).parent_path()));
+            bool found = false;
+            for (const auto &entry : entries) {
+                const auto spelling = text(entry.path.lexically_relative(base));
+                found = found || spelling == name;
+                taken.insert(core::str::fold_case_unicode(spelling));
+            }
+            if (!found) {
+                return changed(name);
+            }
+            const auto stem = folder ? std::string(paths::filename(name)) : moving::stem(database, name);
+            auto candidate = stem;
+            std::string to = {};
+            for (;;) {
+                advance_suffix(candidate, false);
+                to = name;
+                to.replace(name.size() - paths::filename(name).size(), stem.size(), candidate);
+                CONJURE_TRY_ASSIGN(bool available, name_is_free(base, to, taken));
+                if (available && !glyphList.empty()) {
+                    CONJURE_TRY_ASSIGN(available, name_is_free(base, moving::glyph_list_of(to), taken));
+                }
+                if (available) {
+                    break;
+                }
+            }
+            CONJURE_TRY(add_root(work, context, name, to, folder));
+            taken.insert(core::str::fold_case_unicode(to));
+            if (!glyphList.empty()) {
+                const auto listTo = moving::glyph_list_of(to);
+                CONJURE_TRY(support::require_writable(context, "assets://" + glyphList));
+                CONJURE_TRY(add_root(work, context, glyphList, listTo, false));
+                taken.insert(core::str::fold_case_unicode(listTo));
+            }
+            return core::status::success();
+        }
+
         [[nodiscard]] core::result<core::json::document> document(const plan &work, const std::string &name) {
             vfs::native_file_system files(work.location.assets, true);
             CONJURE_TRY_ASSIGN(const auto bytes, files.read_file(name));
@@ -193,7 +251,13 @@ namespace conjure::editor::duplicating {
             if (text.starts_with("\xef\xbb\xbf")) {
                 text.remove_prefix(3);
             }
-            return core::json::document::parse(text);
+            auto parsed = core::json::document::parse(text);
+            if (!parsed.has_value()) {
+                return invalid_args(std::format(
+                  "Repair {} before duplicating it. {}", name, parsed.get_error().message()
+                ));
+            }
+            return parsed;
         }
 
         [[nodiscard]] std::string signature(const core::json::document &doc) {
@@ -241,14 +305,17 @@ namespace conjure::editor::duplicating {
             return core::status::success();
         }
 
-        [[nodiscard]] core::result<names> contracts(const plan &work, const assets::asset_database &database) {
+        // A document that can't be read names no contract, so it doesn't stand in the way of a healthy one.
+        [[nodiscard]] names contracts(const plan &work, const assets::asset_database &database) {
             names used = {};
             for (const auto &row : database.records()) {
                 if (!row.is_sub_asset() && database.mounts()[row.mountIndex].name == "assets" &&
                     core::str::iends_with(row.relativePath, ".ui.json") &&
                     row.status != assets::asset_record_status::MISSING_SOURCE) {
-                    CONJURE_TRY_ASSIGN(const auto ui, document(work, row.relativePath));
-                    used.insert(core::str::to_lower(ui.root()["contract"]["name"].as_string()));
+                    const auto ui = document(work, row.relativePath);
+                    if (ui.has_value()) {
+                        used.insert(core::str::to_lower(ui.value().root()["contract"]["name"].as_string()));
+                    }
                 }
             }
             return used;
@@ -267,7 +334,7 @@ namespace conjure::editor::duplicating {
                 ++work.saved->files;
                 if (core::str::iends_with(item.path, ".ui.json")) {
                     if (used.empty()) {
-                        CONJURE_TRY_ASSIGN(used, contracts(work, database));
+                        used = contracts(work, database);
                     }
                     CONJURE_TRY_ASSIGN(auto ui, document(work, item.path));
                     const auto name = ui.root()["contract"]["name"].as_string();
@@ -357,7 +424,6 @@ namespace conjure::editor::duplicating {
             work.location.assets != context.project()->assets_directory()) {
             return changed("the project");
         }
-        const vfs::native_file_system inputs(work.location.assets);
         const auto pending = ", " + context.pending_import_files() + ", ";
         for (const auto &item : work.saved->roots) {
             if (pending.find(", assets://" + item.from + ", ") != std::string::npos ||
@@ -374,7 +440,7 @@ namespace conjure::editor::duplicating {
         for (const auto &item : work.sources) {
             const auto path = work.location.assets / native(item.path);
             CONJURE_TRY_ASSIGN(const auto now, moving::identity(path, item.folder));
-            if (now != work.original.find(item.path)->second || is_read_only_file(inputs, item.path)) {
+            if (now != work.original.find(item.path)->second) {
                 return changed(item.path);
             }
             if (item.folder) {
@@ -386,9 +452,13 @@ namespace conjure::editor::duplicating {
                 }
             } else if (!core::str::iends_with(item.path, ".meta")) {
                 const auto id = database.find_by_path("assets://" + item.path);
-                if (id.value_or(assets::asset_id{}) != item.originalId ||
-                    (id && context.has_scene() && context.is_open_scene(*id) && context.scene_dirty())) {
+                if (id.value_or(assets::asset_id{}) != item.originalId) {
                     return changed(item.path);
+                }
+                if (id && context.has_scene() && context.is_open_scene(*id) && context.scene_dirty()) {
+                    return invalid_args(std::format(
+                      "Save {} before duplicating it.", moving::stem(database, item.path)
+                    ));
                 }
                 if (id) {
                     CONJURE_TRY_ASSIGN(const auto meta, database.read_meta(*id));
@@ -398,7 +468,7 @@ namespace conjure::editor::duplicating {
                 }
                 if (core::str::iends_with(item.path, ".ui.json")) {
                     if (used.empty()) {
-                        CONJURE_TRY_ASSIGN(used, contracts(work, database));
+                        used = contracts(work, database);
                     }
                     CONJURE_TRY_ASSIGN(const auto ui, core::json::document::parse(item.replacement));
                     if (used.contains(core::str::to_lower(ui.root()["contract"]["name"].as_string()))) {
@@ -414,6 +484,7 @@ namespace conjure::editor::duplicating {
         CONJURE_TRY(check_available(context));
         const auto &project = *context.project();
         work.location = {project.root_directory(), project.assets_directory(), project.file_name()};
+        CONJURE_TRY(check_assets_folder(work.location));
         names roots = {};
         for (const auto value : pathsToCopy) {
             const auto path = value.as_string();
@@ -431,12 +502,24 @@ namespace conjure::editor::duplicating {
         names taken = {};
         for (const auto &row : database.records()) {
             if (!row.is_sub_asset() && database.mounts()[row.mountIndex].name == "assets") {
-                taken.insert(core::str::to_lower(row.relativePath));
+                taken.insert(core::str::fold_case_unicode(row.relativePath));
             }
+        }
+        std::map<std::string, std::string> glyphLists = {};
+        for (const auto &name : roots) {
+            if (!selected(roots, paths::parent(name))) {
+                CONJURE_TRY_ASSIGN(auto list, moving::glyph_list_beside(work.location.assets, name));
+                if (!list.empty()) {
+                    glyphLists.emplace(name, std::move(list));
+                }
+            }
+        }
+        for (const auto &[font, list] : glyphLists) {
+            roots.erase(list);
         }
         for (const auto &name : roots) {
             if (!selected(roots, paths::parent(name))) {
-                CONJURE_TRY(choose_root(work, context, name, taken));
+                CONJURE_TRY(choose_root(work, context, name, glyphLists[name], taken));
             }
         }
         CONJURE_TRY(assign_ids(work, database));

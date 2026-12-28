@@ -5,8 +5,12 @@
 #include "editor/core/undo_payload_store.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/editor_context.h"
+#include "conjure/editor/log_category.h"
 
 #include "conjure/core/hash.h"
+#include "conjure/core/log.h"
+#include "conjure/core/native_path.h"
+#include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/engine/project.h"
 
@@ -14,6 +18,7 @@
 #include <charconv>
 #include <format>
 #include <optional>
+#include <system_error>
 #include <utility>
 
 namespace conjure::editor::resolving {
@@ -23,6 +28,9 @@ namespace conjure::editor::resolving {
         namespace vfs = core::vfs;
         using moving::native;
         using moving::text;
+
+        // The files hold nothing by this name, so it can stand for the open scene beside them.
+        constexpr auto OPEN_SCENE = "open scene";
 
         [[nodiscard]] core::error changed(std::string_view path) {
             return core::make_error(protocol_error_code::STALE_STATE,
@@ -35,7 +43,9 @@ namespace conjure::editor::resolving {
           history &saved, const std::set<std::string> &keep, const std::string &name
         ) {
             if (!moving::valid_name(name)) {
-                return changed(name);
+                return support::invalid_args(std::format(
+                  "Rename 'assets://{}' first. Only the whole folder can go with a file of that name.", name
+                ));
             }
             if (keep.contains(name) || std::ranges::any_of(saved.transfers, [&](const auto &item) {
                 return item.first == name;
@@ -45,6 +55,11 @@ namespace conjure::editor::resolving {
             const auto path = saved.root.assets / native(name);
             CONJURE_TRY_ASSIGN(const auto kind, vfs::native_kind_of(path));
             const bool folder = kind == vfs::native_entry_kind::DIRECTORY;
+            if (kind == vfs::native_entry_kind::LINK) {
+                return support::invalid_args(std::format(
+                  "Delete the link 'assets://{}' first. Only the whole folder can go with a link in it.", name
+                ));
+            }
             if (!folder && kind != vfs::native_entry_kind::REGULAR_FILE) {
                 return changed(name);
             }
@@ -61,10 +76,61 @@ namespace conjure::editor::resolving {
             return core::status::success();
         }
 
+        // The files that stay where they are, with their sidecars. Moved ones leave before the rest goes.
+        [[nodiscard]] std::set<std::string> staying(const plan &work) {
+            std::set<std::string> keep = {};
+            for (const auto &path : work.retained) {
+                if (!work.moves.names.contains(path.substr(9))) {
+                    keep.insert(path.substr(9));
+                    keep.insert(path.substr(9) + ".meta");
+                }
+            }
+            return keep;
+        }
+
+        // One index update can take a whole parked folder. A folder that a file moves out of needs one for each
+        // part, since the index still has that file at its old place then.
+        [[nodiscard]] std::string record_root(
+          const std::set<std::string> &parked, const std::set<std::string> &moved, const std::string &name
+        ) {
+            bool inside = false;
+            for (auto slash = name.find('/'); slash != std::string::npos; slash = name.find('/', slash + 1)) {
+                const auto folder = name.substr(0, slash);
+                inside = inside || parked.contains(folder);
+                const auto at = moved.lower_bound(folder + "/");
+                if (inside && (at == moved.end() || !at->starts_with(folder + "/"))) {
+                    return folder;
+                }
+            }
+            return name;
+        }
+
         [[nodiscard]] core::result<void> route(const history &saved, const std::string &name) {
             const auto path = (saved.root.assets / native(name)).lexically_relative(saved.root.project);
             return vfs::move_native_entry_below(saved.root.project, path,
               path.parent_path() / core::uuid::generate().to_string(), vfs::native_move::CHECK);
+        }
+
+        // A link goes with its folder. Only its own target text is read, never what is there.
+        [[nodiscard]] core::result<void> inspect_parked(
+          duplicating::inventory &files, const std::filesystem::path &path, const std::string &key
+        ) {
+            CONJURE_TRY_ASSIGN(const auto kind, vfs::native_kind_of(path));
+            if (kind == vfs::native_entry_kind::LINK) {
+                std::error_code error = {};
+                const auto target = std::filesystem::read_symlink(core::native_path(path), error);
+                files.emplace(key, "link " + (error ? std::string{} : text(target)));
+                return core::status::success();
+            }
+            if (kind != vfs::native_entry_kind::DIRECTORY) {
+                return duplicating::inspect_contents(files, path, key);
+            }
+            files.emplace(key, "folder");
+            CONJURE_TRY_ASSIGN(const auto children, vfs::list_native_directory(path));
+            for (const auto &child : children) {
+                CONJURE_TRY(inspect_parked(files, child.path, key + "/" + text(child.path.filename())));
+            }
+            return core::status::success();
         }
 
         [[nodiscard]] core::result<duplicating::inventory> contents(
@@ -77,38 +143,89 @@ namespace conjure::editor::resolving {
                     CONJURE_TRY(route(saved, name));
                 }
                 const auto path = undo ? stage / std::to_string(index) : saved.root.assets / native(name);
-                CONJURE_TRY(duplicating::inspect_contents(files, path, name));
+                CONJURE_TRY(inspect_parked(files, path, name));
             }
             for (const auto &[from, to] : saved.transfers) {
                 const auto &live = undo ? to : from;
                 CONJURE_TRY(route(saved, live));
-                CONJURE_TRY(duplicating::inspect_contents(files, saved.root.assets / native(live), from));
-                // A moved owner is checked byte for byte in the journal, against its current side.
-                if (std::ranges::find(saved.documents, from, &moving::replacement::name) != saved.documents.end()) {
-                    files[from] = "edited";
-                }
+                // Someone may work on a moved file by now. It follows the step with whatever it holds. The journal
+                // still checks a moved document byte for byte.
+                files[from] = "moved";
             }
             return files;
         }
 
-        [[nodiscard]] u64 references(const inventory &items, std::string_view closed) {
-            std::vector<std::string> facts = {};
+        // The places that name the items, a digest for each file. The open scene's own places are apart from its
+        // file, which can change its name or lag behind.
+        [[nodiscard]] std::map<std::string, u64> references(const inventory &items, bool openScene) {
+            std::map<std::string, std::vector<std::string>> facts = {};
             for (const auto &[key, entry] : items) {
-                facts.push_back(key + ":" + entry.path);
+                facts[OPEN_SCENE].push_back(key + ":" + entry.path);
                 for (const auto &use : entry.sites) {
-                    if (use.owner != closed) {
-                        facts.push_back(std::format("{} {} {} {} {} {}", key, use.owner,
+                    const bool live = !use.entity.empty();
+                    if (!live || openScene) {
+                        facts[live ? OPEN_SCENE : use.owner].push_back(std::format("{} {} {} {} {}", key,
                           use.entity, use.component, use.pointer, use.reason));
                     }
                 }
             }
-            std::ranges::sort(facts);
-            auto digest = core::hash::FNV1A64_OFFSET_BASIS;
-            for (const auto &fact : facts) {
-                digest = core::hash::fnv1a64(std::format("{}:{}", fact.size(), fact), digest);
+            std::map<std::string, u64> digests = {};
+            for (auto &[owner, uses] : facts) {
+                std::ranges::sort(uses);
+                auto digest = core::hash::FNV1A64_OFFSET_BASIS;
+                for (const auto &fact : uses) {
+                    digest = core::hash::fnv1a64(std::format("{}:{}", fact.size(), fact), digest);
+                }
+                digests.emplace(owner, digest);
             }
-            return digest;
+            return digests;
         }
+
+        // Scripts are edited outside Conjure all the time. One that the step updated follows the move with whatever
+        // else it says by now, as it does in asset.move.
+        [[nodiscard]] bool follow_script(
+          editor_context &context, const history &saved,
+          const std::vector<std::pair<std::string, std::string>> &moves, moving::replacement &script
+        ) {
+            const auto now = moving::read_document(saved.root, script.name);
+            const auto id = context.asset_database()->find_by_path("assets://" + script.name);
+            if (!now.has_value() || id != script.scriptId) {
+                return false;
+            }
+            if (now.value() == script.before) {
+                return true;
+            }
+            moving::changes update = {};
+            for (const auto &[from, to] : moves) {
+                update.names.try_emplace(from, to);
+            }
+            moving::visit_paths(update, script.name, now.value());
+            if (update.scripts.empty()) {
+                return false;
+            }
+            script.before = std::move(update.scripts.front().before);
+            script.after = std::move(update.scripts.front().after);
+            return true;
+        }
+
+        // Every index update asks for the database file to be written. Once is enough, after the last.
+        struct snapshot_hold {
+            assets::asset_database &database;
+
+            explicit snapshot_hold(assets::asset_database &held) : database(held) {
+                database.hold_snapshot();
+            }
+
+            ~snapshot_hold() {
+                const auto written = database.release_snapshot();
+                if (!written.has_value()) {
+                    CONJURE_LOG_WARN(LOG_EDITOR, "{}", written.get_error().message());
+                }
+            }
+
+            snapshot_hold(const snapshot_hold &) = delete;
+            snapshot_hold &operator=(const snapshot_hold &) = delete;
+        };
 
         [[nodiscard]] core::result<void> index(
           assets::asset_database &database, const assets::asset_database::folder_records &records, bool restore
@@ -118,7 +235,7 @@ namespace conjure::editor::resolving {
 
         [[nodiscard]] core::result<void> run_batch(
           command_invocation &invocation, const history &saved, const std::filesystem::path &stage,
-          bool undo, bool first
+          bool undo, bool first, bool savedOver
         ) {
             auto &context = invocation.context;
             auto &store = context.undo_payloads();
@@ -177,18 +294,24 @@ namespace conjure::editor::resolving {
                 CONJURE_TRY(vfs::move_native_entry_below(root.project, from, to, vfs::native_move::CHECK));
                 CONJURE_TRY_ASSIGN(entry.identity, moving::identity(root.project / from, entry.folder));
             }
-            // Saving the open scene rewrites its file. Its live components are the current version then: they carry the
-            // change, and the next save writes it.
-            const auto openScene = std::ranges::find_if(documents, [&](const auto &doc) {
-                return !saved.scene.empty() && "assets://" + doc.name == saved.scene;
+            // Saving the open scene rewrites its file, or writes another one. Its live components are the current
+            // version then: they carry the change, and the next save writes it.
+            const auto &openScene = context.scene_path();
+            const bool edits = std::ranges::any_of(documents, [&](const auto &doc) {
+                return "assets://" + doc.name == saved.scene;
             });
-            bool unsaved = saved.dirty || openScene == documents.end();
-            if (!first && openScene != documents.end() && context.scene_path() == saved.scene) {
-                CONJURE_TRY_ASSIGN(const auto current, moving::read_document(root, openScene->name));
-                if (current != openScene->before) {
-                    documents.erase(openScene);
-                    unsaved = true;
+            bool unsaved = saved.dirty || openScene != saved.scene || !edits;
+            for (auto doc = documents.begin(); !first && doc != documents.end();) {
+                const auto path = "assets://" + doc->name;
+                bool applies = true;
+                if (core::str::iends_with(doc->name, ".cs")) {
+                    applies = follow_script(context, saved, files, *doc);
+                } else if (path == openScene || (savedOver && path == saved.scene)) {
+                    CONJURE_TRY_ASSIGN(const auto current, moving::read_document(root, doc->name));
+                    applies = current == doc->before;
+                    unsaved = unsaved || !applies;
                 }
+                doc = applies ? doc + 1 : documents.erase(doc);
             }
             std::vector<std::string> rewritten = {};
             std::optional<core::file_lock> lock = {};
@@ -210,6 +333,7 @@ namespace conjure::editor::resolving {
             }
             usize completed = 0;
             bool live = false;
+            const snapshot_hold hold(database);
             const moving::copy_batch batch = {
                 saved.slot->name(),
                 [&]() -> core::result<void> {
@@ -251,6 +375,19 @@ namespace conjure::editor::resolving {
 
     }   // namespace
 
+    core::result<void> check_rest(const plan &work) {
+        const auto keep = staying(work);
+        if (work.folder.empty() || keep.empty()) {
+            return core::status::success();
+        }
+        history trial = {};
+        trial.root = work.moves.root;
+        for (const auto &entry : work.moves.entries) {
+            trial.transfers.emplace_back(entry.from, entry.to);
+        }
+        return select_roots(trial, keep, work.folder.substr(9));
+    }
+
     core::result<void> prepare_files(editor_context &context, plan &work, history &saved) {
         auto &database = *context.asset_database();
         saved.targets = std::move(work.targets);
@@ -259,13 +396,7 @@ namespace conjure::editor::resolving {
         for (const auto &entry : work.moves.entries) {
             saved.transfers.emplace_back(entry.from, entry.to);
         }
-        std::set<std::string> keep = {};
-        for (const auto &path : work.retained) {
-            if (!work.moves.names.contains(path.substr(9))) {
-                keep.insert(path.substr(9));
-                keep.insert(path.substr(9) + ".meta");
-            }
-        }
+        const auto keep = staying(work);
         for (const auto &[key, item] : work.items) {
             saved.names.insert(item.path);
             if (key != item.path) {
@@ -286,14 +417,27 @@ namespace conjure::editor::resolving {
         if (!work.folder.empty()) {
             CONJURE_TRY(select_roots(saved, keep, work.folder.substr(9)));
         }
+        std::set<std::string> parked = {};
+        for (const auto &item : saved.parked) {
+            parked.insert(item.name);
+        }
+        std::set<std::string> moved = {};
+        for (const auto &item : saved.transfers) {
+            moved.insert(item.first);
+        }
+        std::set<std::string> captured = {};
         for (const auto &path : work.removed) {
             const auto name = path.substr(9);
             const auto id = database.find_by_path(path);
             if (id && !work.items.contains(id->to_string())) {
                 return changed(path);
             }
-            CONJURE_TRY_ASSIGN(auto record, database.capture_folder(path));
-            saved.records.push_back(std::move(record));
+            // A name with '#' never has a record, and capture_folder() takes none.
+            const auto place = record_root(parked, moved, name);
+            if (place.find('#') == std::string::npos && captured.insert(place).second) {
+                CONJURE_TRY_ASSIGN(auto record, database.capture_folder("assets://" + place));
+                saved.records.push_back(std::move(record));
+            }
             for (const auto &leaf : {name + ".meta", name}) {
                 const auto checked = route(saved, leaf);
                 if (!checked.has_value()) {
@@ -304,17 +448,18 @@ namespace conjure::editor::resolving {
                     continue;
                 }
                 CONJURE_TRY_ASSIGN(const auto kind, vfs::native_kind_of(root.assets / native(leaf)));
-                if (kind != vfs::native_entry_kind::REGULAR_FILE) {
+                const bool link = kind == vfs::native_entry_kind::LINK && !work.folder.empty();
+                if (kind != vfs::native_entry_kind::REGULAR_FILE && !link) {
                     return changed(leaf);
                 } else if (work.folder.empty()) {
                     CONJURE_TRY(select_roots(saved, keep, leaf));
                 }
             }
         }
-        saved.uses = references(work.items, saved.closeScene ? saved.scene : "");
+        saved.uses = references(work.items, !saved.closeScene);
         CONJURE_TRY_ASSIGN(saved.contents, contents(saved, {}, false));
         for (const auto &[name, stamp] : saved.contents) {
-            if (!work.moves.names.contains(name) && stamp != "folder") {
+            if (stamp != "moved" && stamp != "folder" && !stamp.starts_with("link ")) {
                 u64 size = 0;
                 const auto length = std::from_chars(stamp.data(), stamp.data() + stamp.size(), size);
                 if (length.ec != std::errc{}) {
@@ -334,6 +479,7 @@ namespace conjure::editor::resolving {
             context.project()->file_name() != root.projectFile || saved.slot->stored() != undo) {
             return changed(root.projectFile);
         }
+        bool savedOver = undo;
         if (!first && !undo) {
             // A prior close never gives permission to discard a scene opened after Undo.
             for (const auto &id : saved.ids) {
@@ -353,8 +499,17 @@ namespace conjure::editor::resolving {
                     return changed(target.path);
                 }
             }
-            const auto now = inspect(context, saved.ids, saved.names);
-            if (references(now, saved.closeScene ? saved.scene : "") != saved.uses) {
+            auto before = saved.uses;
+            auto now = references(inspect(context, saved.ids, saved.names), true);
+            // The open scene's components stand for its file. After a save under another name, the earlier file
+            // needs no edit once it names nothing that goes.
+            before.erase(context.scene_path());
+            now.erase(context.scene_path());
+            savedOver = !now.contains(saved.scene);
+            if (savedOver) {
+                before.erase(saved.scene);
+            }
+            if (now != before) {
                 return changed(saved.folder.empty() ? *saved.names.begin() : saved.folder);
             }
         }
@@ -376,7 +531,7 @@ namespace conjure::editor::resolving {
         if (!undo) {
             CONJURE_TRY(vfs::create_native_directory(stage));
         }
-        const auto applied = run_batch(invocation, saved, stage, undo, first);
+        const auto applied = run_batch(invocation, saved, stage, undo, first, savedOver);
         if (undo == applied.has_value()) {
             duplicating::clean_stage(root.project, stage, false);
         }

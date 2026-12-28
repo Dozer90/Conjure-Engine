@@ -131,6 +131,76 @@ def subcase_return_hides_siblings(checker, root: pathlib.Path) -> None:
     assert lines == ["3", "4", "5", "7", "9"], result.findings
 
 
+def subcase_return_between_siblings(checker, root: pathlib.Path) -> None:
+    write(root, "tests/foo/test_paths.cpp",
+          'TEST_CASE("paths - an exit between two siblings hides the second at any level") {\n'
+          '    SUBCASE("outer") {\n'
+          '        SUBCASE("nested") {}\n'
+          '        if (blocked) { return; }\n'
+          '        SUBCASE("last nested") {}\n'
+          '    }\n'
+          '}\n'
+          'TEST_CASE("paths - the test case itself") {\n'
+          '    SUBCASE("first") {}\n'
+          '    if (!available) {\n'
+          '        return;\n'
+          '    }\n'
+          '    SUBCASE("last") {}\n'
+          '    if (done) { return; }\n'
+          '}\n')
+    result = run(checker, root)
+    assert result.code == 1, result.errors
+    lines = [line.split(":")[1] for line in result.of_rule("subcase-return")]
+    assert lines == ["4", "11"], result.findings
+
+
+def subcase_return_in_loop(checker, root: pathlib.Path) -> None:
+    write(root, "tests/foo/test_paths.cpp",
+          'TEST_CASE("paths - an exit hides the next round") {\n'
+          '    for (const auto &name : names(folder(1))) {\n'
+          '        SUBCASE(name.c_str()) {\n'
+          '            for (const int part : parts) { if (part < 0) { return; } }\n'
+          '        }\n'
+          '    }\n'
+          '}\n'
+          'TEST_CASE("paths - an exit before the subcase of a later round") {\n'
+          '    while (next()) {\n'
+          '        if (broken) { return; }\n'
+          '        SUBCASE(name()) {}\n'
+          '    }\n'
+          '}\n'
+          'TEST_CASE("paths - an exit after the subcase") {\n'
+          '    do {\n'
+          '        SUBCASE(name()) {}\n'
+          '        if (broken) { return; }\n'
+          '    } while (next());\n'
+          '}\n')
+    result = run(checker, root)
+    assert result.code == 1, result.errors
+    lines = [line.split(":")[1] for line in result.of_rule("subcase-return")]
+    assert lines == ["4", "10", "17"], result.findings
+
+
+def subcase_return_that_hides_nothing(checker, root: pathlib.Path) -> None:
+    write(root, "tests/foo/test_paths.cpp",
+          'TEST_CASE("paths - the whole case is left out on purpose") {\n'
+          '    if (!available) { return; }\n'
+          '    for (const int part : parts) { if (part < 0) { return; } }\n'
+          '    SUBCASE("first") {}\n'
+          '    SUBCASE("last") {\n'
+          '        for (const int part : parts) { if (part < 0) { return; } }\n'
+          '    }\n'
+          '    for (const int part : parts) { if (part < 0) { return; } }\n'
+          '}\n'
+          'TEST_CASE("paths - a lambda in a loop returns to it") {\n'
+          '    for (const auto &name : names) {\n'
+          '        SUBCASE(name.c_str()) { check([&] { return name.size(); }); }\n'
+          '    }\n'
+          '}\n')
+    result = run(checker, root)
+    assert result.code == 0, result.findings
+
+
 def subcase_return_in_lambda_or_last_branch(checker, root: pathlib.Path) -> None:
     write(root, "tests/foo/test_paths.cpp",
           'TEST_CASE("paths - the caller reaches its sibling") {\n'
@@ -1077,6 +1147,9 @@ CASES = [
     ("strip_comments - newlines inside literals are kept", literal_newlines_kept),
     ("test-case-name - adjacent literals form one CTest name", adjacent_case_names),
     ("subcase-return - an exit hides siblings of the subcase or an ancestor", subcase_return_hides_siblings),
+    ("subcase-return - an exit between two siblings hides the second", subcase_return_between_siblings),
+    ("subcase-return - an exit in a loop hides the subcases of its next rounds", subcase_return_in_loop),
+    ("subcase-return - an exit with no subcase left to hide is allowed", subcase_return_that_hides_nothing),
     ("subcase-return - lambdas and the last branch may return", subcase_return_in_lambda_or_last_branch),
     ("windows-macro - an enum after a digit separator is still checked", enum_after_digit_separator),
     ("third-party-include - any non-standard angle include in a public header is reported",

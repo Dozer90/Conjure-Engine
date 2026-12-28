@@ -798,6 +798,10 @@ namespace conjure::editor {
         }
         // Hold the old copy until the switch succeeds. On failure the fallback can offer it.
         auto autosave = mContext ? scene_autosave::detach(*mContext) : nullptr;
+        // Let go of the copies nobody has answered for. Opening the same project again looks for them.
+        while (autosave && autosave->offer()) {
+            autosave->later();
+        }
         mEngine->shutdown();
         // Opening the same project or falling back to it repairs pending moves before rebind().
         // End the old history now so that repair can acquire this editor's own session lock.

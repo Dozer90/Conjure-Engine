@@ -55,6 +55,13 @@ namespace conjure::editor::moving {
     };
 
     [[nodiscard]] std::string stem(const assets::asset_database &database, std::string_view name);
+    // The glyph list the importer looks for beside a font: 'title.glyphs.json' for 'title.font.json'.
+    // Empty for any other name.
+    [[nodiscard]] std::string glyph_list_of(std::string_view name);
+    // That list with its spelling on disk, or empty when the font has none.
+    [[nodiscard]] core::result<std::string> glyph_list_beside(
+      const std::filesystem::path &assets, std::string_view name
+    );
     [[nodiscard]] std::string destination(const changes &plan, std::string_view relative);
     [[nodiscard]] core::result<void> gather_references(editor_context &context, changes &plan);
     [[nodiscard]] core::result<std::string> splice_document(

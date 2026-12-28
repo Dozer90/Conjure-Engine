@@ -16,6 +16,7 @@
     #include "conjure/core/image.h"
     #include "conjure/core/jobs/job_system.h"
     #include "conjure/core/json/document.h"
+    #include "conjure/editor/ui/editor_workspace.h"
     #include "conjure/editor/ui/imgui_frame_scope.h"
     #include "conjure/editor/ui/panels/asset_browser_panel.h"
     #include "conjure/editor/ui/panels/asset_properties_panel.h"
@@ -34,6 +35,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -493,6 +495,53 @@ TEST_SUITE("editor/ui/asset_pictures") {
         CHECK(project.context().user_settings().assetsView == assets_view::LIST);
         CHECK(imgui.texture_count() == before);
         CHECK_FALSE(draws_picture());
+    }
+
+    TEST_CASE("asset_browser_panel - the question about a missing texture gives the pictures of its choices back") {
+        picture_project project = {};
+        project.import("gone.png", 64, core::rgba8{200, 10, 30, 255});
+        project.import("grass.png", 128, core::rgba8{10, 200, 30, 255});
+        const auto gone = project.record("gone.png").id;
+        const auto choice = asset_pictures::picture_id(project.record("grass.png").id, false, true);
+        const auto sprite = core::json::object({{"texture", gone.to_string()}});
+        (void) project.editor().ok("entity.create", core::json::object({
+          {"name", "Sprite"},
+          {"components", core::json::object({{"conjure.renderer.sprite", sprite}})},
+        }));
+        std::error_code failure = {};
+        REQUIRE(std::filesystem::remove(project.directory() / "assets" / "gone.png", failure));
+        imgui_frame_scope scope(math::vec2(1920.0f, 1500.0f));
+        editor_test::ui_kit uiKit;
+        // In a workspace, whose fields and questions share one picker.
+        editor_workspace workspace = {};
+        workspace.create_default_panels(project.context());
+        const auto draw = [&] {
+            workspace.update(project.context());
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame kitFrame(project.context());
+                workspace.draw(project.context());
+            }
+            scope.end_frame();
+            project.editor().end_frame();
+        };
+        draw();
+        draw();
+        auto &panel = CONJURE_REQUIRE_NOT_NULL(
+          dynamic_cast<asset_browser_panel *>(workspace.find_panel(asset_browser_panel::REGISTRY_NAME))
+        );
+        panel.request_delete(project.context(), gone.to_string(), "assets://gone.png");
+        REQUIRE(panel.has_pending_missing_delete());
+        draw();
+        draw();
+        ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(uiKit.kit().record().find("alternative")).id);
+        REQUIRE(editor_test::step_until(draw, [&] {
+            return project.renderer().find_texture(choice).is_valid();
+        }));
+        panel.cancel_missing_delete();
+        draw();
+        draw();
+        CHECK_FALSE(project.renderer().find_texture(choice).is_valid());
     }
 }
 

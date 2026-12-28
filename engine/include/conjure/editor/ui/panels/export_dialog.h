@@ -78,6 +78,8 @@ namespace conjure::editor::ui {
             usize mStep = 0;                            // the row that runs or failed; past the end before the first
             u64 mLogged = 0;                            // the Console's last line that is in a step's log
             bool mShowsSteps = false;                   // from an export's start until the person leaves its outcome
+            bool mUnseen = false;                       // the outcome was not drawn yet: closing the window keeps it
+            bool mUnasked = false;                      // the startup check failed while the window was closed
             bool mRunning = false;                      // an export runs: this dialog's, or with mFollows a client's
             bool mFollows = false;
             bool mWaiting = false;                      // mStatus says what the person has to do for the export to end
@@ -145,7 +147,7 @@ namespace conjure::editor::ui {
             void begin_step(std::string_view name);
 
             /// <summary>
-            /// The running step failed: its log opens and ends with 'cause'.
+            /// The running step failed: its log opens and holds 'cause'.
             /// </summary>
             void fail_step(std::string_view cause);
 
@@ -163,9 +165,10 @@ namespace conjure::editor::ui {
             void follow_export(editor_context &context);
 
             /// <summary>
-            /// Listens to the progress events and shows an export at its first step.
+            /// Listens to the progress events and shows an export at its first step: this window's own, or one that it
+            /// only follows.
             /// </summary>
-            void show_export(editor_context &context);
+            void show_export(editor_context &context, bool follows);
             void end_export();
             void draw_buttons(editor_context &context);
             void draw_form(editor_context &context);

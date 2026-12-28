@@ -998,6 +998,59 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK_FALSE(editor.application().trust().is_trusted(root));
     }
 
+    TEST_CASE("project.create - an empty folder reached through a link takes a project, and open finds it there") {
+        testing::temp_directory parent = {};
+        editor_test::headless_editor editor = {};
+        const auto real = parent.path() / "real";
+        const auto link = parent.path() / "link";
+        std::error_code error = {};
+        REQUIRE(std::filesystem::create_directory(real, error));
+        const auto failure = testing::link_folder(real, link);
+        REQUIRE_MESSAGE(failure.empty(), failure);
+        const auto args = core::json::object({{"path", link.generic_string()}, {"name", "Game"}, {"scene", "empty"}});
+        const auto reply = editor.ok("project.create", args);
+        CHECK(reply.root()["projectFile"].as_string() == (link / "Game.cnjr").generic_string());
+        CHECK(std::filesystem::is_regular_file(real / "Game.cnjr"));
+        CHECK(std::filesystem::is_regular_file(real / "assets/scenes/main.scene.json"));
+        editor.trust_project(link);
+        (void) editor.ok("project.open", core::json::object({{"path", link.generic_string()}}));
+        editor.pump();
+        const auto &opened = CONJURE_REQUIRE_NOT_NULL(editor.context().project());
+        CHECK(opened.file_path() == link / "Game.cnjr");
+    }
+
+    TEST_CASE("project.create - a failed creation takes its empty folders away, so that the name can be tried again") {
+        testing::temp_directory parent = {};
+        editor_test::headless_editor editor = {};
+        const auto project = parent.path() / "Game";
+        const auto args = core::json::object({
+          {"path", project.generic_string()}, {"name", "Game"}, {"scene", "empty"},
+        });
+        std::filesystem::path blocked = {};
+        SUBCASE("the folder of the lock is taken") {
+            blocked = project / ".conjure";
+        }
+        SUBCASE("the folder of the scripts is taken") {
+            blocked = project / "assets/scripts";
+        }
+        editor_test::write_file_with_folders(blocked, "mine");
+        const auto refusal = editor.send("project.create", args);
+        CHECK_FALSE(refusal.ok);
+        CHECK(refusal.errorCode == protocol_error_code::IO_ERROR);
+        CHECK(editor_test::read_text_file(blocked) == "mine");
+        CHECK_FALSE(std::filesystem::exists(project / "assets/scenes"));
+        CHECK_FALSE(std::filesystem::exists(project / "assets/prefabs"));
+        CHECK_FALSE(std::filesystem::is_directory(project / ".conjure"));
+        CHECK_FALSE(std::filesystem::exists(project / "Game.cnjr"));
+        // With the obstacle gone the same request goes through.
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(blocked, error));
+        (void) editor.ok("project.create", args);
+        CHECK(std::filesystem::is_regular_file(project / "Game.cnjr"));
+        CHECK(std::filesystem::is_regular_file(project / "assets/scenes/main.scene.json"));
+        CHECK(std::filesystem::is_directory(project / "assets/scripts"));
+    }
+
     TEST_CASE("project.create - a chosen file can differ from the title, without taking an occupied name") {
         editor_test::headless_editor editor = {};
         testing::temp_directory parent = {};

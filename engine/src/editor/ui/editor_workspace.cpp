@@ -303,6 +303,7 @@ namespace conjure::editor::ui {
             draw_dialogs(context);
             // A project that nobody answered for is asked about over the start screen: the editor starts without it.
             draw_trust_prompt(context);
+            draw_prompts();
             paint_dock_chrome();
             retire_closed_tabs();
             ++mFramesDrawn;
@@ -384,11 +385,13 @@ namespace conjure::editor::ui {
                 browser->reveal_file(context, file);
             }
         }
-        // A click on a file's name, also one in a prompt, which stays open.
+        // A click on a file's name, also one in a prompt, which stays open. The focus would close it, so there the
+        // panel comes forward without.
         if (auto *kit = kit::current(); kit != nullptr) {
             const auto link = kit->take_link();
-            if (!link.empty() && show_panel(asset_browser_panel::REGISTRY_NAME)) {
-                auto *browser = dynamic_cast<asset_browser_panel *>(find_panel(asset_browser_panel::REGISTRY_NAME));
+            constexpr auto name = asset_browser_panel::REGISTRY_NAME;
+            if (!link.empty() && (kit::any_modal_open() ? bring_forward(name) : show_panel(name))) {
+                auto *browser = dynamic_cast<asset_browser_panel *>(find_panel(name));
                 if (browser != nullptr) {
                     browser->reveal_path(context, link);
                 }
@@ -675,18 +678,45 @@ namespace conjure::editor::ui {
               !asks_person(context) && !context.rename_prompt() && !assets_importing() &&
               !context.imports().running() && !context.imports().has_waiting_action() &&
               !context.script_compile_pending() && context.play().is_editing() && !context.scene_dirty() &&
-              !context.undo().has_open_transaction() &&
+              !context.undo().has_open_transaction() && !context.engine().is_quit_requested() &&
               (!context.host() || !context.host()->has_pending_project_open()) &&
               context.pending_import_files().empty() && context.pending_list_question().empty() &&
               !kit::any_popup_open();
             if (!ready) {
                 return;
             }
-            // The scene comes back first, as unsaved changes. Its file stays as it is until the next save.
             mRecovery = std::make_unique<prompts::recovery>();
             mRecovery->files = {{copy->path.empty() ? copy->name : copy->path, copy->local_time()}};
-            const auto opened = autosave->open_copy(context);
-            mRecoveryError = opened ? std::string() : opened.get_error().message();
+            mRecoveryError.clear();
+            const auto openCopy = [this, &context] {
+                const auto opened = scene_autosave::get(context)->open_copy(context);
+                mRecoveryError = opened ? std::string() : opened.get_error().message();
+                return opened.has_value();
+            };
+            if (autosave->untouched(context)) {
+                // The scene comes back first, as unsaved changes. Its file stays as it is until the next save.
+                (void) openCopy();
+            } else {
+                // The person has worked on a scene since the project opened. Only their answer may replace it.
+                mRecovery->keep = [this, openCopy] {
+                    if (!openCopy()) {
+                        return false;
+                    }
+                    mRecovery.reset();
+                    return true;
+                };
+                mRecovery->discard = [this, &context] {
+                    auto *waiting = scene_autosave::get(context);
+                    const auto discarded = waiting->discard_copy();
+                    if (!discarded) {
+                        // Kept for the next start, as Later does.
+                        waiting->later();
+                        show_message(discarded.get_error().message());
+                    }
+                    mRecovery.reset();
+                    return true;
+                };
+            }
             mRecoveryScene = context.moment().generation;
             kit::open_popup(KEY);
         }
@@ -706,7 +736,13 @@ namespace conjure::editor::ui {
         if (failed) {
             prompt question("File Recovery", icons::FAILED);
             string_builder line("The unsaved changes to ");
-            question.add_text_line(std::move(line.append_asset_ref(file.path).append(" could not be opened.")));
+            if (const auto *copy = autosave->offer(); copy != nullptr && copy->path.empty()) {
+                // A scene that was never saved has only its name.
+                line.append_name(copy->name.empty() ? "Untitled" : copy->name, icons::SCENE);
+            } else {
+                line.append_asset_ref(file.path);
+            }
+            question.add_text_line(std::move(line.append(" could not be opened.")));
             question.add_text_line(mRecoveryError);
             question.add_button("Discard", button_look::DESTRUCTIVE, [&] {
                 const auto discarded = autosave->discard_copy();
@@ -721,6 +757,11 @@ namespace conjure::editor::ui {
             return;
         }
         auto request = *mRecovery;
+        if (request.keep) {
+            // The copy still waits and brought its answers.
+            prompts::recovery_prompt(std::move(request)).draw(KEY);
+            return;
+        }
         request.keep = [&] {
             mRecovery.reset();
             return true;
@@ -936,7 +977,6 @@ namespace conjure::editor::ui {
         std::string_view name = {};
         if (const auto quote = action.find(" '"); quote != std::string_view::npos && action.ends_with("'")) {
             name = action.substr(quote + 2, action.size() - quote - 3);
-            name.remove_prefix(name.find_last_of('/') + 1);
             action = action.substr(0, quote);
         }
         prompt question(asked.deletes ? "Permanently Delete" : "Continue Without Undo", icons::IMPORTANT);
@@ -947,8 +987,11 @@ namespace conjure::editor::ui {
         } else {
             line.append("The change ").append_strong(action);
         }
-        if (!name.empty()) {
-            line.append(" ").append_asset_ref(name);
+        // Only an asset is named by its path. The rest are entities, modules, or scripts, which no link leads to.
+        if (name.starts_with("assets://")) {
+            line.append(" ").append_asset_ref(name, action.ends_with("folder") ? icons::FOLDER : icons::of_asset(name));
+        } else if (!name.empty()) {
+            line.append(" ").append_strong(name);
         }
         question.add_text_line(std::move(line.append(" can't be undone. It also clears your undo history.")));
         if (asked.neededBytes != 0) {

@@ -56,7 +56,8 @@ namespace conjure::editor::ui {
             return piece.strong ? kit::type_role::HEADING : kit::type_role::BODY;
         }
 
-        // Wrap the pieces as one text. A reference stays whole, and is cut only when it is wider than a row.
+        // Wrap the pieces as one text, which also breaks at its line breaks. A reference stays whole, and is cut only
+        // when it is wider than a row.
         [[nodiscard]] wrapped_text wrap_pieces(const string_builder &text, f32 width, const kit::kit_context &kit) {
             const auto &metrics = kit.metrics();
             const auto &tokens = kit.tokens();
@@ -64,9 +65,15 @@ namespace conjure::editor::ui {
             wrapped_text wrapped = {};
             wrapped.widths.push_back(0.0f);
             f32 x = 0.0f;
+            usize breaks = 0;       // that wait for the words after them: one at the very end starts no row
             const auto next_row = [&] {
                 wrapped.widths.push_back(0.0f);
                 x = 0.0f;
+            };
+            const auto take_breaks = [&] {
+                for (; breaks != 0; --breaks) {
+                    next_row();
+                }
             };
             const auto place = [&](usize piece, std::string_view words, f32 extent) {
                 const usize row = wrapped.widths.size() - 1;
@@ -88,6 +95,7 @@ namespace conjure::editor::ui {
                 const auto &piece = text.pieces()[i];
                 const auto role = role_of(piece);
                 if (piece.reference) {
+                    take_breaks();
                     const f32 extent = lead + metrics.measure(role, piece.text).x;
                     if (x > 0.0f && x + extent > width) {
                         next_row();
@@ -95,29 +103,47 @@ namespace conjure::editor::ui {
                     place(i, piece.text, std::min(extent, width));
                     continue;
                 }
-                std::string_view rest = piece.text;
-                while (!rest.empty()) {
-                    const usize start = std::min(rest.find_first_not_of(' '), rest.size());
-                    const usize end = std::min(rest.find(' ', start), rest.size());
-                    const auto word = rest.substr(0, end);
-                    const f32 extent = metrics.measure(role, word).x;
-                    if (x + extent <= width) {
-                        place(i, word, extent);
-                    } else {
-                        if (x > 0.0f) {
-                            next_row();
-                        }
-                        // A path without spaces can be wider than a row.
-                        kit::detail::for_each_wrapped_line(
-                          word.substr(start), width, metrics, role, [&](std::string_view part) {
-                              if (x > 0.0f) {
-                                  next_row();
+                const auto wrap_line = [&](std::string_view rest) {
+                    while (!rest.empty()) {
+                        const usize start = std::min(rest.find_first_not_of(' '), rest.size());
+                        const usize end = std::min(rest.find(' ', start), rest.size());
+                        const auto word = rest.substr(0, end);
+                        const f32 extent = metrics.measure(role, word).x;
+                        if (x + extent <= width) {
+                            place(i, word, extent);
+                        } else {
+                            if (x > 0.0f) {
+                                next_row();
+                            }
+                            // A path without spaces can be wider than a row.
+                            kit::detail::for_each_wrapped_line(
+                              word.substr(start), width, metrics, role, [&](std::string_view part) {
+                                  if (x > 0.0f) {
+                                      next_row();
+                                  }
+                                  place(i, part, metrics.measure(role, part).x);
                               }
-                              place(i, part, metrics.measure(role, part).x);
-                          }
-                        );
+                            );
+                        }
+                        rest.remove_prefix(end);
                     }
-                    rest.remove_prefix(end);
+                };
+                std::string_view lines = piece.text;
+                while (!lines.empty()) {
+                    const usize end = std::min(lines.find('\n'), lines.size());
+                    auto textLine = lines.substr(0, end);
+                    if (textLine.ends_with('\r')) {
+                        textLine.remove_suffix(1);
+                    }
+                    if (!textLine.empty()) {
+                        take_breaks();
+                        wrap_line(textLine);
+                    }
+                    if (end == lines.size()) {
+                        break;
+                    }
+                    ++breaks;
+                    lines.remove_prefix(end + 1);
                 }
             }
             return wrapped;
@@ -135,6 +161,11 @@ namespace conjure::editor::ui {
         [[nodiscard]] f32 text_height(const string_builder &text, f32 width, const kit::kit_context &kit) {
             const usize rows = is_reference(text) ? 1 : wrap_pieces(text, width, kit).widths.size();
             return kit::popup_px(TEXT_LINE, kit.tokens()) * static_cast<f32>(rows);
+        }
+
+        // An asset, or a file by its path from the project's folder that lies in the assets.
+        [[nodiscard]] bool is_asset_path(std::string_view path) noexcept {
+            return path == "assets" || path.starts_with("assets/") || path.starts_with("assets://");
         }
 
         void draw_text(const string_builder &text, const kit::rect &area, kit::text_align align) {
@@ -178,14 +209,16 @@ namespace conjure::editor::ui {
                 if (piece.path.empty() || !pointer || !cell.contains(*pointer) || !scope.hovered()) {
                     continue;
                 }
-                const bool exists = kit.link_exists(piece.path);
-                if (exists) {
+                // The Assets panel, where a link leads, shows no file outside the assets.
+                const bool asset = is_asset_path(piece.path);
+                const bool link = asset && kit.link_exists(piece.path);
+                if (link) {
                     kit::detail::show_link_pointer();
                 }
-                if (exists && kit::mouse_clicked(kit::mouse_button::LEFT)) {
+                if (link && kit::mouse_clicked(kit::mouse_button::LEFT)) {
                     kit.follow_link(piece.path);
                 } else if (kit::tooltip_due()) {
-                    kit::show_tooltip(exists ? piece.path : "Missing: " + piece.path);
+                    kit::show_tooltip(link || !asset ? piece.path : "Missing: " + piece.path);
                 }
             }
         }
@@ -202,17 +235,26 @@ namespace conjure::editor::ui {
             return path.empty() ? std::string(ROOT) : std::format("{}/{}", ROOT, path);
         }
 
-        [[nodiscard]] std::string_view folder_of(std::string_view path) noexcept {
+        // The folder a file is in, "" for none. That of an asset starts below the assets folder unless it is 'whole'.
+        [[nodiscard]] std::string folder_of(std::string_view path, bool whole) {
             constexpr std::string_view ASSETS = "assets/";
-            if (path.starts_with(ASSETS)) {
-                path.remove_prefix(ASSETS.size());
+            while (path.size() > 1 && path.ends_with('/')) {
+                path.remove_suffix(1);
             }
-            const auto slash = path.find_last_of("/\\");
-            return slash == std::string_view::npos ? std::string_view{} : path.substr(0, slash);
+            std::string folder = is_asset_path(path) ? place_of(path) : std::string(path);
+            const auto slash = folder.find_last_of("/\\");
+            folder.resize(slash == std::string::npos ? 0 : slash + 1);
+            if (!whole && folder.starts_with(ASSETS)) {
+                folder.erase(0, ASSETS.size());
+            }
+            if (!folder.empty()) {
+                folder.pop_back();
+            }
+            return folder;
         }
 
-        // Lines that each hold one reference: files of one name are told apart by their folders.
-        void name_folders_of_doubles(std::span<string_builder> lines) {
+        // Lines that each hold the name of one of these files: those of one name are told apart by their folders.
+        void name_folders_of_doubles(std::span<string_builder> lines, std::span<const std::string> paths) {
             std::map<std::string_view, usize> counts = {};
             for (const auto &text : lines) {
                 ++counts[text.pieces().front().text];
@@ -223,8 +265,10 @@ namespace conjure::editor::ui {
                     doubles.push_back(i);
                 }
             }
+            // "scripts" outside the assets and "assets/scripts" are two folders.
+            const bool whole = !std::ranges::all_of(paths, is_asset_path);
             for (const usize i : doubles) {
-                const std::string folder(folder_of(lines[i].pieces().front().path));
+                const auto folder = folder_of(paths[i], whole);
                 if (!folder.empty()) {
                     lines[i].append_note("   " + folder);
                 }
@@ -329,6 +373,14 @@ namespace conjure::editor::ui {
           .colour = kit::colour_token::STRONG,
           .reference = true
         });
+        return *this;
+    }
+
+    string_builder &string_builder::append_file_ref(std::string_view path) {
+        append_asset_ref(path);
+        if (!is_asset_path(path)) {
+            mPieces.back().path = path;
+        }
         return *this;
     }
 
@@ -657,8 +709,12 @@ namespace conjure::editor::ui {
             const f32 label = outer_label_width();
             bool afterRow = false;
             bool afterStep = false;
+            u64 count = 0;
             for (usize i = 0; i < lines.size();) {
                 auto &item = lines[i];
+                // What a box holds, and the bar and the log of a step, come and go. The lines after them keep their
+                // ids, and with those what is remembered of them, such as how far a log is scrolled.
+                const u64 id = item.number != 0 ? (static_cast<u64>(item.kind) << 32) | item.number : count++;
                 if (item.kind == line_kind::WIDGETS) {
                     // The caller's own widgets keep the keys they were given, and form one block with rows after them.
                     item.widgets();
@@ -667,7 +723,7 @@ namespace conjure::editor::ui {
                     ++i;
                     continue;
                 }
-                const kit::id_scope scope(static_cast<u64>(i));
+                const kit::id_scope scope(id);
                 const bool row = is_row(item);
                 // A list of steps stands as close as rows do, each with its bar and its log.
                 const auto above = i == 0 ? line_kind::WORDS : lines[i - 1].kind;
@@ -762,7 +818,7 @@ namespace conjure::editor::ui {
     }
 
     void prompt::add_asset_lines(const std::vector<std::string> &paths) {
-        append_names(paths, [](string_builder &shown, std::string_view path) { shown.append_asset_ref(path); });
+        append_names(paths, [](string_builder &shown, std::string_view path) { shown.append_file_ref(path); });
     }
 
     void prompt::add_name_lines(const std::vector<std::string> &names) {
@@ -779,7 +835,7 @@ namespace conjure::editor::ui {
         for (usize i = 0; i < shown; ++i) {
             append(lines[i], names[i]);
         }
-        name_folders_of_doubles(lines);
+        name_folders_of_doubles(lines, std::span(names).first(shown));
         mLines.reserve(mLines.size() + shown + 1);
         for (auto &text : lines) {
             append_line(line_kind::WORDS).text = std::move(text);
@@ -855,9 +911,9 @@ namespace conjure::editor::ui {
 
     void prompt::add_step(prompt_step step, std::function<void(bool)> toggled) {
         CONJURE_ASSERT(!mBox, "a step shows its own content box");
-        const auto number = std::ranges::count(mLines, line_kind::STEP, &line::kind) + 1;
+        const auto number = static_cast<usize>(std::ranges::count(mLines, line_kind::STEP, &line::kind)) + 1;
         auto &item = append_line(line_kind::STEP);
-        item.number = static_cast<usize>(number);
+        item.number = number;
         item.value = std::move(step.name);
         item.state = step.state;
         item.checked = step.open;
@@ -867,6 +923,7 @@ namespace conjure::editor::ui {
         }
         if (step.state == step_state::RUNNING && step.total != 0) {
             add_progress(step.done, step.total);
+            mLines.back().number = number;
         }
         if (step.open && logged) {
             content_box box = {.visibleRows = 6, .follow = true};
@@ -875,6 +932,7 @@ namespace conjure::editor::ui {
                 box.first = static_cast<usize>(problem - step.log.begin());
             }
             begin_content_box(box);
+            mLines.back().number = number;
             for (auto &text : step.log) {
                 add_text_line(std::move(text));
             }
@@ -967,7 +1025,8 @@ namespace conjure::editor::ui {
           .cancel = text(leave),
           .confirmEnabled = main != none && main->enabled,
           .destructive = destructive != none,
-          .primaryAlternative = destructive != none && primary != none
+          .primaryAlternative = destructive != none && primary != none,
+          .alternativeEnabled = other == none || other->enabled
         });
         auto pressed = none;
         switch (choice) {
@@ -1022,7 +1081,9 @@ namespace conjure::editor::ui {
             for (usize i = 0; i < names.size(); ++i) {
                 append_name(lines[i], names[i], words);
             }
-            name_folders_of_doubles(lines);
+            if (words.file) {
+                name_folders_of_doubles(lines, names);
+            }
             for (auto &line : lines) {
                 question.add_text_line(std::move(line));
             }

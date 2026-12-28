@@ -6,6 +6,7 @@
 #include "conjure/assets/asset_database.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/core/vfs/path_utils.h"
 #include "conjure/engine/project.h"
 #include "conjure/ui/ui_document.h"
@@ -505,6 +506,7 @@ namespace conjure::editor::moving {
         ) {
             const auto &name = record.relativePath;
             const auto moved = destination(plan, name);
+            const auto glyphList = core::str::fold_case_unicode(glyph_list_of(name));
             const auto unsupported = [&](std::string_view other) {
                 return support::invalid_args(std::format("Keep {} and {} together. Moving them breaks a path.",
                   name, other));
@@ -516,6 +518,16 @@ namespace conjure::editor::moving {
                         continue;
                     }
                     const auto next = side_destination(plan, relative);
+                    if (!glyphList.empty() && core::str::fold_case_unicode(relative) == glyphList) {
+                        // The importer asks for this one by the font's name, also while there is none.
+                        const bool follows = core::str::fold_case_unicode(next) ==
+                          core::str::fold_case_unicode(glyph_list_of(moved));
+                        CONJURE_TRY_ASSIGN(const auto present, glyph_list_beside(plan.root.assets, name));
+                        if (!follows && !present.empty()) {
+                            return unsupported(relative);
+                        }
+                        continue;
+                    }
                     if (core::str::fold_case_unicode(relative_to(name, relative)) !=
                         core::str::fold_case_unicode(relative_to(moved, next))) {
                         return unsupported(relative);
@@ -556,6 +568,45 @@ namespace conjure::editor::moving {
             return support::invalid_args(std::format("Cannot safely edit '{}'", name));
         }
         return std::move(rewrite.output);
+    }
+
+    std::string glyph_list_of(std::string_view name) {
+        constexpr std::string_view FONT = ".font.json";
+        if (paths::filename(name).size() <= FONT.size() || !iends_with(name, FONT)) {
+            return {};
+        }
+        return std::string(name.substr(0, name.size() - FONT.size())) + ".glyphs.json";
+    }
+
+    core::result<std::string> glyph_list_beside(const std::filesystem::path &assets, std::string_view name) {
+        const auto wanted = glyph_list_of(name);
+        if (wanted.empty()) {
+            return std::string{};
+        }
+        const auto file = assets / native(wanted);
+        const auto type = core::vfs::native_kind_of(file);
+        if (!type.has_value()) {
+            if (type.get_error().generic_code() == core::error_code::NOT_FOUND) {
+                return std::string{};
+            }
+            return type.get_error();
+        }
+        if (type.value() == core::vfs::native_entry_kind::DIRECTORY) {
+            return std::string{};
+        }
+        // A volume that ignores case also finds another spelling. The records use the one on disk.
+        CONJURE_TRY_ASSIGN(const auto entries, core::vfs::list_native_directory(file.parent_path()));
+        std::string found = wanted;
+        for (const auto &entry : entries) {
+            const auto spelled = paths::join(paths::parent(wanted), text(entry.path.filename()));
+            if (spelled == wanted) {
+                return wanted;
+            }
+            if (core::str::fold_case_unicode(spelled) == core::str::fold_case_unicode(wanted)) {
+                found = spelled;
+            }
+        }
+        return found;
     }
 
     std::string destination(const changes &plan, std::string_view relative) {

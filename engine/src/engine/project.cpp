@@ -895,7 +895,10 @@ core::result<std::filesystem::path> project::locate(const std::filesystem::path 
     if (!kind.has_value() && kind.get_error().generic_code() != core::error_code::NOT_FOUND) {
         return kind.get_error();
     }
-    const bool directory = kind.has_value() && kind.value() == native_entry_kind::DIRECTORY;
+    // A link to a folder stands for that folder and keeps its own spelling. A link is never a project file itself.
+    const bool directory = kind.has_value() && (kind.value() == native_entry_kind::DIRECTORY ||
+      (kind.value() == native_entry_kind::LINK &&
+       std::filesystem::is_directory(core::native_path(requested), error)));
     const auto name = project_path_text(requested.filename());
     const bool source = core::str::iends_with(name, PROJECT_EXTENSION);
     const bool legacy = name == PROJECT_FILE_NAME;

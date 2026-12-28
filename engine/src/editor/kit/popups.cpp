@@ -20,7 +20,6 @@
 #include <array>
 #include <cfloat>
 #include <cmath>
-#include <format>
 #include <optional>
 
 // The kit's popups (docs/design/04b_editor_widget_kit.md 3.16.5): the menu bar, menus, menu items, separators,
@@ -1985,6 +1984,7 @@ namespace conjure::editor::kit {
             row[1].key = "alternative";
             row[1].props.label = buttons.alternative;
             row[1].choice = dialog_choice::ALTERNATIVE;
+            row[1].enabled = buttons.alternativeEnabled;
             row[2].key = "cancel";
             row[2].props.label = buttons.cancel;
             row[2].choice = dialog_choice::CANCEL;
@@ -2145,6 +2145,9 @@ namespace conjure::editor::kit {
         const text_metrics &metrics = mKit->metrics();
         const f32 padding = popup_px(mPrompt ? 16.0f : DIALOG_PADDING, tokens);
         const math::vec2 natural = measure(row, metrics, tokens);
+        // Beside a destructive button the safe primary one is the default.
+        const bool safeDefault = row.destructive && row.primaryAlternative && !row.alternative.empty() &&
+          row.alternativeEnabled && !mWarning;
         dialog_choice choice = dialog_choice::NONE;
         if (natural.x > 0.0f) {
             // DIALOG_PADDING below the body's last item, which left the body's spacing below it.
@@ -2182,11 +2185,11 @@ namespace conjure::editor::kit {
                     !(guarded && enter)) {
                     choice = button.choice;
                 }
-                // A file list is information. Start on the action, leaving the disclosure reachable by Tab.
                 const bool protect = row.destructive || mWarning;
-                if ((protect && button.choice == dialog_choice::CANCEL) ||
-                    (!protect && (mFileList || row.focusConfirm) && button.enabled &&
-                      button.choice == dialog_choice::CONFIRM)) {
+                const auto first = safeDefault ? dialog_choice::ALTERNATIVE :
+                  protect ? dialog_choice::CANCEL :
+                  row.focusConfirm && button.enabled ? dialog_choice::CONFIRM : dialog_choice::NONE;
+                if (button.choice == first) {
                     ImGui::SetItemDefaultFocus();
                 }
             }
@@ -2215,105 +2218,55 @@ namespace conjure::editor::kit {
         // Enter goes to the default button unless an item took it: a button of the row the keyboard focused pressed
         // above, and any other item ImGui's activation pressed, or a field that started or goes on editing, is the
         // active item now. A field whose edit Enter ended has let go of it, so typing and Enter confirms. A destructive
-        // default is never Enter's: an Enter meant to dismiss the dialog must not destroy what it asks about.
+        // button is never Enter's: an Enter meant to dismiss the dialog must not destroy what it asks about.
         const bool hasDefault = !row.confirm.empty() && row.confirmEnabled && !row.destructive && !mWarning;
-        if (enter_pressed() && context.ActiveId == 0 && hasDefault) {
-            return dialog_choice::CONFIRM;
+        if (enter_pressed() && context.ActiveId == 0 && (hasDefault || safeDefault)) {
+            return safeDefault ? dialog_choice::ALTERNATIVE : dialog_choice::CONFIRM;
         }
         return dialog_choice::NONE;
     }
 
     namespace {
-        // Draw through the kit's typography, including its fallback fonts. Only the heading is
-        // larger than the normal semibold face and its line wraps at that same magnification.
-        void prompt_text(
-          painter paint,
-          type_role role,
-          math::vec2 origin,
-          colour_token ink,
-          std::string_view text,
-          f32 scale
-        ) {
-            ImDrawList *list = paint.draw_list();
-            const int first = list->VtxBuffer.Size;
-            paint.text(role, origin, ink, text);
-            if (scale != 1.0f) {
-                for (int i = first; i < list->VtxBuffer.Size; ++i) {
-                    ImVec2 &at = list->VtxBuffer[i].pos;
-                    at.x = origin.x + (at.x - origin.x) * scale;
-                    at.y = origin.y + (at.y - origin.y) * scale;
-                }
-            }
-        }
-
-        void prompt_line(
+        // A heading larger than the normal semibold face, after an optional icon. It is drawn through the kit's
+        // typography, including its fallback fonts, and its lines wrap at that same magnification.
+        void prompt_title(
           kit_context &kit,
           std::string_view key,
           std::string_view text,
-          type_role role,
-          prompt_span span,
-          prompt_sign sign,
-          bool supporting = false
+          std::string_view icon = {},
+          colour_token colour = colour_token::STRONG
         ) {
+            constexpr f32 SCALE = 1.25f;
+            constexpr type_role ROLE = type_role::HEADING;
             const token_set &tokens = kit.tokens();
             const text_metrics &metrics = kit.metrics();
-            const bool heading = role == type_role::HEADING;
-            const f32 scale = heading ? 1.25f : 1.0f;
-            const f32 height = popup_px(heading ? 20.0f : supporting ? 17.0f : 19.0f, tokens);
-            const f32 icon = popup_px(heading ? 17.0f : 14.0f, tokens);
-            const f32 pad = popup_px(4.0f, tokens);
-            const f32 indent = sign == prompt_sign::NONE ? 0.0f : popup_px(28.0f, tokens);
-            const f32 width = std::max(1.0f, available_width() - indent);
-            const bool subject = role == type_role::TITLE && span.length != 0;
-            const usize pos = std::min(span.start, text.size());
-            const usize limit = pos + std::min(span.length, text.size() - pos);
-            const f32 reserve = subject || pos == limit ? 0.0f : icon + 3.0f * pad;
-            const f32 wrap = std::max(1.0f, (width - reserve) / scale);
+            const f32 height = popup_px(20.0f, tokens);
+            const f32 side = popup_px(18.0f, tokens);
+            const f32 lead = icon.empty() ? 0.0f : side + popup_px(8.0f, tokens);
+            const f32 width = std::max(1.0f, available_width() - lead);
             usize count = 0;
-            detail::for_each_wrapped_line(text, wrap, metrics, role, [&](std::string_view) { ++count; });
-            const math::vec2 size(width + indent, height * static_cast<f32>(count));
-            const auto kind = heading ? widget_kind::DIALOG : widget_kind::LABEL;
-            widget_scope scope(key, size, detail::frame_options(kind));
-            const colour_token ink = supporting || subject ? colour_token::BODY_TEXT : colour_token::STRONG;
-            scope.describe(colour_token::CLEAR, colour_token::CLEAR, ink, role);
+            detail::for_each_wrapped_line(text, width / SCALE, metrics, ROLE, [&](std::string_view) { ++count; });
+            const math::vec2 size(lead + width, height * static_cast<f32>(std::max(usize{1}, count)));
+            widget_scope scope(key, size, detail::frame_options(widget_kind::DIALOG));
+            scope.describe(colour_token::CLEAR, colour_token::CLEAR, colour_token::STRONG, ROLE);
             kit.record().append_text(scope.record_index(), text);
             if (!scope.visible() || scope.paint().draw_list() == nullptr) {
                 return;
             }
-            const painter paint(*scope.paint().draw_list(), kit);
+            ImDrawList &list = *scope.paint().draw_list();
+            const painter paint(list, kit);
             math::vec2 at = scope.bounds().min;
-            if (!supporting && sign != prompt_sign::NONE) {
-                const auto colour = sign == prompt_sign::WARNING ? colour_token::WARNING : colour_token::ERR;
-                paint.icon("asset.problem", at, popup_px(18.0f, tokens), colour);
+            if (!icon.empty()) {
+                paint.icon(icon, {at.x, at.y + (height - side) * 0.5f}, side, colour);
             }
-            at.x += indent;
-            bool marked = false;
-            detail::for_each_wrapped_line(text, wrap, metrics, role, [&](std::string_view line) {
-                const usize offset = static_cast<usize>(line.data() - text.data());
-                const usize first = std::max(pos, offset);
-                const usize last = std::min(limit, offset + line.size());
-                if (first < last) {
-                    const auto prefix = line.substr(0, first - offset);
-                    const auto name = line.substr(prefix.size(), last - first);
-                    prompt_text(paint, role, at, ink, prefix, scale);
-                    math::vec2 part(at.x + metrics.measure(role, prefix).x * scale, at.y);
-                    if (!subject && !marked) {
-                        part.x += pad;
-                        paint.icon("asset.folder", part, icon, colour_token::STRONG);
-                        part.x += icon + pad;
-                        marked = true;
-                    }
-                    const type_role nameRole = subject ? type_role::HEADING : role;
-                    prompt_text(paint, nameRole, part, colour_token::STRONG, name, scale);
-                    const f32 end = part.x + metrics.measure(nameRole, name).x * scale;
-                    if (!subject) {
-                        const f32 base = part.y + height;
-                        paint.line({part.x, base}, {end, base}, colour_token::STRONG);
-                    }
-                    const auto suffix = line.substr(prefix.size() + name.size());
-                    prompt_text(paint, role, {subject ? end : end + pad, at.y}, ink, suffix, scale);
-                } else {
-                    prompt_text(paint, role, at, ink, line, scale);
+            at.x += lead;
+            detail::for_each_wrapped_line(text, width / SCALE, metrics, ROLE, [&](std::string_view line) {
+                const int first = list.VtxBuffer.Size;
+                paint.text(ROLE, at, colour_token::STRONG, line);
+                for (int i = first; i < list.VtxBuffer.Size; ++i) {
+                    ImVec2 &point = list.VtxBuffer[i].pos;
+                    point.x = at.x + (point.x - at.x) * SCALE;
+                    point.y = at.y + (point.y - at.y) * SCALE;
                 }
                 at.y += height;
             });
@@ -2331,228 +2284,11 @@ namespace conjure::editor::kit {
 
     void modal_dialog::title(std::string_view text, std::string_view icon, colour_token colour, bool guarded) {
         mWarning = guarded;
-        constexpr f32 SCALE = 1.25f;
-        constexpr type_role ROLE = type_role::HEADING;
-        const token_set &tokens = mKit->tokens();
-        const text_metrics &metrics = mKit->metrics();
-        const f32 height = popup_px(20.0f, tokens);
-        const f32 side = popup_px(18.0f, tokens);
-        const f32 lead = icon.empty() ? 0.0f : side + popup_px(8.0f, tokens);
-        const f32 width = std::max(1.0f, available_width() - lead);
-        usize count = 0;
-        detail::for_each_wrapped_line(text, width / SCALE, metrics, ROLE, [&](std::string_view) { ++count; });
-        const math::vec2 size(lead + width, height * static_cast<f32>(std::max(usize{1}, count)));
-        widget_scope scope(mPromptKey, size, detail::frame_options(widget_kind::DIALOG));
-        scope.describe(colour_token::CLEAR, colour_token::CLEAR, colour_token::STRONG, ROLE);
-        mKit->record().append_text(scope.record_index(), text);
-        if (!scope.visible() || scope.paint().draw_list() == nullptr) {
-            return;
-        }
-        const painter paint(*scope.paint().draw_list(), *mKit);
-        math::vec2 at = scope.bounds().min;
-        if (!icon.empty()) {
-            paint.icon(icon, {at.x, at.y + (height - side) * 0.5f}, side, colour);
-        }
-        at.x += lead;
-        detail::for_each_wrapped_line(text, width / SCALE, metrics, ROLE, [&](std::string_view line) {
-            prompt_text(paint, ROLE, at, colour_token::STRONG, line, SCALE);
-            at.y += height;
-        });
-    }
-
-    void modal_dialog::headline(
-      std::string_view text,
-      std::string_view line,
-      prompt_sign sign,
-      prompt_span folder,
-      prompt_span lineFolder
-    ) {
-        mWarning = sign == prompt_sign::WARNING;
-        prompt_line(*mKit, mPromptKey, text, type_role::HEADING, folder, sign);
-        if (!line.empty()) {
-            prompt_gap(3.0f, mKit->tokens());
-            prompt_line(*mKit, {}, line, type_role::BODY, lineFolder, sign, true);
-        }
-    }
-
-    void modal_dialog::message(std::string_view text, prompt_span subject) {
-        prompt_line(*mKit, mPromptKey, text, type_role::TITLE, subject, prompt_sign::NONE);
+        prompt_title(*mKit, mPromptKey, text, icon, colour);
     }
 
     void prompt_heading(std::string_view key, std::string_view text) {
-        prompt_line(require_kit(), key, text, type_role::HEADING, {}, prompt_sign::NONE);
-    }
-
-    void modal_dialog::facts(std::initializer_list<prompt_fact> values) {
-        prompt_facts(values);
-    }
-
-    void prompt_facts(std::initializer_list<prompt_fact> values) {
-        const auto &metrics = require_kit().metrics();
-        const auto &tokens = require_kit().tokens();
-        const f32 gap = popup_px(28.0f, tokens);
-        const f32 pad = popup_px(8.0f, tokens);
-        const f32 row = popup_px(16.0f, tokens);
-        const f32 width = std::max(1.0f, available_width());
-        const f32 room = std::max(1.0f, width - 2 * pad);
-        const f32 folder = popup_px(18.0f, tokens);
-        const auto role = [](const prompt_fact &fact) {
-            return fact.label.empty() ? type_role::MONO : type_role::BODY;
-        };
-        const auto offset = [&](const prompt_fact &fact) {
-            return fact.label.empty() ? 0.0f : metrics.measure(type_role::BODY, fact.label).x + pad;
-        };
-        const auto span = [&](const prompt_fact &fact) {
-            return offset(fact) + (fact.folder ? folder : 0.0f) + metrics.measure(role(fact), fact.value).x;
-        };
-        f32 total = 0.0f;
-        for (const auto &fact : values) {
-            total += (total == 0.0f ? 0.0f : gap) + span(fact);
-        }
-        const bool stack = total > room;
-        const auto lines = [&](auto each) {
-            for (const auto &fact : values) {
-                const f32 lead = offset(fact) + (fact.folder ? folder : 0.0f);
-                bool first = true;
-                const f32 space = std::max(1.0f, room - lead);
-                detail::for_each_wrapped_line(fact.value, space, metrics, role(fact), [&](std::string_view line) {
-                    each(fact, line, first);
-                    first = false;
-                });
-            }
-        };
-        usize count = 0;
-        lines([&](const prompt_fact &, std::string_view, bool) { ++count; });
-        const f32 height = 2 * pad + row * (stack ? static_cast<f32>(count) : 1.0f);
-        widget_scope frame("facts", math::vec2(width, height), detail::frame_options(widget_kind::CONTAINER));
-        const bool singlePath = values.size() == 1 && values.begin()->label.empty();
-        if (singlePath) {
-            // Record the path once, without spaces at visual line breaks.
-            require_kit().record().append_text(frame.record_index(), values.begin()->value);
-        }
-        frame.describe(colour_token::SUNKEN, colour_token::CLEAR, colour_token::STRONG, type_role::BODY);
-        if (!frame.visible()) {
-            return;
-        }
-        const painter paint = singlePath ? painter(*frame.paint().draw_list(), require_kit()) : frame.paint();
-        const rect area = frame.bounds();
-        paint.fill(area, colour_token::SUNKEN, popup_px(5.0f, tokens));
-        f32 x = area.min.x + (width - total) * 0.5f;
-        f32 y = area.min.y + pad;
-        lines([&](const prompt_fact &fact, std::string_view line, bool first) {
-            const f32 text = metrics.measure(role(fact), line).x;
-            if (stack) {
-                const f32 lead = first ? offset(fact) + (fact.folder ? folder : 0.0f) : 0.0f;
-                x = area.min.x + (width - lead - text) * 0.5f;
-            }
-            if (first && !fact.label.empty()) {
-                paint.text(type_role::BODY, {x, y}, colour_token::MUTED, fact.label);
-                x += offset(fact);
-            }
-            if (first && fact.folder) {
-                paint.icon("asset.folder", {x, y}, popup_px(14.0f, tokens), colour_token::STRONG);
-                x += folder;
-            }
-            paint.text(role(fact), {x, y}, colour_token::STRONG, line);
-            x += text + gap;
-            if (stack) {
-                y += row;
-            }
-        });
-    }
-
-    void modal_dialog::fact_table(std::initializer_list<prompt_fact> values) {
-        const auto &metrics = mKit->metrics();
-        const auto &tokens = mKit->tokens();
-        const f32 width = std::max(1.0f, available_width());
-        const f32 pad = popup_px(8.0f, tokens);
-        const f32 row = popup_px(18.0f, tokens);
-        f32 column = 0.0f;
-        for (const auto &fact : values) {
-            column = std::max(column, metrics.measure(type_role::BODY, fact.label).x + 2 * pad);
-        }
-        const f32 room = std::max(1.0f, width - 2 * pad - column);
-        const auto rows = [&](const prompt_fact &fact) {
-            usize count = 0;
-            detail::for_each_wrapped_line(fact.value, room, metrics, type_role::BODY, [&](auto) { ++count; });
-            return static_cast<f32>(std::max(usize{1}, count)) * row;
-        };
-        f32 height = 2 * pad;
-        for (const auto &fact : values) {
-            height += rows(fact);
-        }
-        widget_scope frame("facts", math::vec2(width, height), detail::frame_options(widget_kind::CONTAINER));
-        frame.describe(colour_token::SUNKEN, colour_token::CLEAR, colour_token::STRONG, type_role::BODY);
-        frame.paint().fill(frame.bounds(), colour_token::SUNKEN, popup_px(5.0f, tokens));
-        const layout_guard guard;
-        math::vec2 at = frame.bounds().min + math::vec2(pad, pad);
-        for (const auto &fact : values) {
-            const rect area = rect::at(at, {column + room, rows(fact)});
-            widget_scope item("fact", area, detail::frame_options(widget_kind::CONTAINER));
-            item.describe(colour_token::CLEAR, colour_token::CLEAR, colour_token::STRONG, type_role::BODY);
-            const auto paint = item.paint();
-            paint.text(type_role::BODY, at, colour_token::MUTED, fact.label);
-            math::vec2 value(at.x + column, at.y);
-            detail::for_each_wrapped_line(fact.value, room, metrics, type_role::BODY, [&](std::string_view line) {
-                paint.text(type_role::BODY, value, colour_token::STRONG, line);
-                value.y += row;
-            });
-            at.y = area.max.y;
-        }
-    }
-
-    void modal_dialog::skipped(std::string_view heading, std::span<const prompt_fact> reasons) {
-        const auto &tokens = mKit->tokens();
-        const auto &metrics = mKit->metrics();
-        const f32 pad = popup_px(10.0f, tokens);
-        const f32 icon = popup_px(14.0f, tokens);
-        const f32 gap = popup_px(6.0f, tokens);
-        const f32 height = popup_px(17.0f, tokens);
-        const f32 width = available_width();
-        const f32 room = std::max(1.0f, width - pad * 2 - icon - gap);
-        const auto lines = [&](auto each) {
-            const auto wrap = [&](std::string_view text, type_role role, f32 x) {
-                detail::for_each_wrapped_line(text, room - x, metrics, role, [&](std::string_view line) {
-                    each(line, role, x);
-                });
-            };
-            wrap(heading, type_role::TITLE, 0.0f);
-            for (const auto &reason : reasons) {
-                wrap(reason.label, type_role::MONO, 0.0f);
-                if (!reason.value.empty()) {
-                    const f32 offset = metrics.measure(type_role::MONO, reason.label).x + pad;
-                    const bool fits = offset + metrics.measure(type_role::BODY, reason.value).x <= room;
-                    wrap(reason.value, type_role::BODY, fits ? offset : 0.0f);
-                }
-            }
-        };
-        f32 total = 2 * pad;
-        lines([&](std::string_view, type_role, f32 x) {
-            if (x == 0.0f) {
-                total += height;
-            }
-        });
-        widget_scope box("skipped", math::vec2(width, total), detail::frame_options(widget_kind::CONTAINER));
-        box.describe(colour_token::SUNKEN, colour_token::WARNING, colour_token::STRONG, type_role::BODY);
-        const auto area = box.bounds();
-        const auto paint = box.paint();
-        const f32 radius = popup_px(5.0f, tokens);
-        paint.fill(area, colour_token::SUNKEN, radius);
-        auto tint = tokens.colour(colour_token::WARNING);
-        tint.a = 23;
-        paint.fill_colour(area, tint, radius);
-        paint.stroke(area, colour_token::WARNING, radius);
-        paint.icon("asset.problem", area.min + math::vec2(pad, pad), icon, colour_token::WARNING);
-        const layout_guard guard;
-        f32 y = area.min.y + pad - height;
-        lines([&](std::string_view line, type_role role, f32 x) {
-            if (x == 0.0f) {
-                y += height;
-            }
-            const math::vec2 at(area.min.x + pad + icon + gap + x, y);
-            const auto bounds = rect::at(at, math::vec2(room - x, height));
-            label({.text = line, .role = role, .colour = colour_token::STRONG}, bounds);
-        });
+        prompt_title(require_kit(), key, text);
     }
 
     void modal_dialog::form_row(std::string_view name) {
@@ -2568,112 +2304,6 @@ namespace conjure::editor::kit {
         const math::vec2 size(popup_px(90.0f, tokens), tokens.px(metric::CONTROL_HEIGHT));
         label({.text = name, .colour = colour_token::MUTED}, rect::at(layout_cursor(), size));
         ImGui::SameLine(0.0f, popup_px(14.0f, tokens));
-    }
-
-    void modal_dialog::choice(std::string_view key, std::string_view text, bool &checked, std::string_view help) {
-        if (mChoice) {
-            return;
-        }
-        mChoice = true;
-        const checkbox_props props = {.label = text, .checked = checked};
-        const auto size = measure(props, mKit->metrics(), mKit->tokens());
-        math::vec2 origin = layout_cursor();
-        origin.x += std::max(0.0f, available_width() - size.x);
-        if (checkbox(key, props, rect::at(origin, size))) {
-            checked = !checked;
-        }
-        (void) tooltip(help);
-    }
-
-    void modal_dialog::files(std::string_view key, std::span<const std::string> names, std::string_view counted) {
-        if (names.empty()) {
-            return;
-        }
-        const auto &tokens = mKit->tokens();
-        mFileList = true;
-        if (!counted.empty()) {
-            ImGuiStorage &state = *ImGui::GetStateStorage();
-            const ImGuiID id = ImHashStr("expanded", 0, popup_id(key));
-            bool expanded = !mAppearing && state.GetBool(id);
-            const auto text = std::format("{} the {}", expanded ? "Hide" : "Show", counted);
-            const f32 arrow = tokens.px(metric::ICON_TINY);
-            const f32 gap = tokens.px(metric::GAP_ROW);
-            const f32 width = arrow + gap + mKit->metrics().measure(type_role::CONTROL, text).x;
-            const math::vec2 size(width, tokens.px(metric::CONTROL_HEIGHT));
-            {
-                widget_scope toggle(key, size, detail::options_of(widget_kind::BUTTON));
-                detail::pointer_cursor(toggle);
-                const auto ink = toggle.hovered() ? colour_token::STRONG : colour_token::MUTED;
-                const auto fill = detail::ghost_fills(tone::NONE).pick(toggle.look());
-                toggle.describe(fill, colour_token::CLEAR, ink, type_role::CONTROL);
-                const painter paint = toggle.paint();
-                const rect bounds = toggle.bounds();
-                const f32 radius = tokens.px(metric::RADIUS_CONTROL);
-                paint.fill(bounds, fill, radius);
-                detail::focus_ring(paint, toggle.look(), bounds, radius);
-                const math::vec2 at(bounds.min.x, bounds.centre().y - arrow * 0.5f);
-                paint.icon("chevron.down", at, arrow, ink, expanded ? icon_turn::NONE : icon_turn::QUARTER);
-                const math::vec2 start(bounds.min.x + arrow + gap, bounds.min.y);
-                paint.text_in(type_role::CONTROL, {start, bounds.max}, ink, text);
-                if (toggle.pressed()) {
-                    expanded = !expanded;
-                }
-            }
-            state.SetBool(id, expanded);
-            if (!expanded) {
-                return;
-            }
-            prompt_gap(5.0f, tokens);
-        }
-        // Half a row at the end shows that there are more below.
-        const f32 row = popup_px(20.0f, tokens);
-        const f32 height = std::min(static_cast<f32>(names.size()), 5.5f) * row;
-        const f32 pad = popup_px(6.0f, tokens);
-        const f32 side = popup_px(10.0f, tokens);
-        const id_scope scope(key);
-        const math::vec2 size(available_width(), height + 2 * pad);
-        widget_scope box("list", size, detail::frame_options(widget_kind::CONTAINER));
-        box.describe(colour_token::SUNKEN, colour_token::CLEAR, colour_token::STRONG, type_role::MONO);
-        const rect area = box.bounds();
-        box.paint().fill(area, colour_token::SUNKEN, popup_px(5.0f, tokens));
-        detail::view_frame *view = detail::acquire_view_frame();
-        if (view == nullptr) {
-            return;
-        }
-        const layout_guard guard;
-        ImGui::SetCursorScreenPos(ImVec2(area.min.x, area.min.y + pad));
-        if (detail::open_view(*view, "files", {area.width(), height}, colour_token::CLEAR, row, names.size())) {
-            while (detail::step_rows(*view)) {
-                for (usize i = detail::run_first(*view); i < detail::run_last(*view); ++i) {
-                    const id_scope index(i);
-                    const rect bounds = detail::next_row(*view);
-                    widget_scope item("row", bounds, detail::field_options(widget_kind::TREE_ROW));
-                    item.describe(colour_token::CLEAR, colour_token::CLEAR, colour_token::STRONG, type_role::MONO);
-                    const rect text{bounds.min + math::vec2(side, 0.0f), bounds.max - math::vec2(side, 0.0f)};
-                    const painter paint = item.paint();
-                    paint.text_in(type_role::MONO, text, colour_token::STRONG, names[i]);
-                    detail::focus_ring(paint, item.look(), bounds, tokens.px(metric::RADIUS_FIELD));
-                    if (mKit->metrics().measure(type_role::MONO, names[i]).x > text.width()) {
-                        (void) tooltip(names[i]);
-                    }
-                }
-            }
-        }
-        detail::close_view(*view);
-        detail::release_view_frame(view);
-    }
-
-    void modal_dialog::progress(usize done, usize total) {
-        progress_props props = {};
-        if (total != 0) {
-            props.fraction = static_cast<f32>(done) / static_cast<f32>(total);
-        }
-        const math::vec2 size(available_width(), popup_px(6.0f, mKit->tokens()));
-        kit::progress(props, rect::at(layout_cursor(), size));
-        if (total != 0) {
-            prompt_gap(5.0f, mKit->tokens());
-            label({.text = std::format("{} of {}", done, total), .colour = colour_token::MUTED});
-        }
     }
 
     void modal_dialog::close() {

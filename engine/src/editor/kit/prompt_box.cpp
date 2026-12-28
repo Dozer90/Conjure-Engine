@@ -41,6 +41,9 @@ namespace conjure::editor::kit::detail {
         ImGui::SetCursorScreenPos({area.min.x, mOrigin.y});
         // Rows one pixel high: they only give the view its height, as the lines in it differ in theirs.
         const auto rows = static_cast<usize>(std::ceil(height));
+        // Lines that are scrolled out are not submitted. Without the whole height ImGui would take the last line in
+        // view for the end, and scroll no further.
+        ImGui::SetNextWindowContentSize({0.0f, std::ceil(height)});
         mOpen = open_view(*mView, "lines", {area.width(), shown}, colour_token::CLEAR, 1.0f, rows, follow);
         if (mOpen) {
             mOrigin = {layout_cursor().x + inset.x, layout_cursor().y};

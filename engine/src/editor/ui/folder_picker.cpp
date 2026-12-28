@@ -294,6 +294,11 @@ namespace conjure::editor::ui::support {
             if (!suffix.empty() && core::str::iends_with(name, suffix)) {
                 return std::format("Leave off {}.", suffix);
             }
+            // The commands for scenes and prefabs drop this ending too, so the file would get a name nobody checked.
+            constexpr std::string_view JSON = ".json";
+            if (suffix.ends_with(JSON) && core::str::iends_with(name, JSON)) {
+                return std::format("Leave off {}.", JSON);
+            }
             const std::string file = under(folder, name) + std::string(suffix);
             const auto path = context.project()->assets_directory() / path_from_utf8(file);
             if (!missing(path)) {

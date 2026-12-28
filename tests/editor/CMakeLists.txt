@@ -45,6 +45,7 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_commands_render.cpp
     test_commands_scene_project.cpp
     test_project_lists.cpp
+    test_project_rename.cpp
     test_commands_script.cpp
     test_commands_theme.cpp
     test_commands_view.cpp
@@ -77,6 +78,7 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_reflection_commands.cpp
     test_reflection_path.cpp
     test_scene_assets.cpp
+    test_scene_autosave.cpp
     test_scene_view.cpp
     test_schema_validator.cpp
     test_screenshot_service.cpp
@@ -154,6 +156,7 @@ if(TARGET conjure::editor_ui)
         ui/picture_test_support.cpp
         ui/picture_test_support.h
         ui/test_asset_pictures.cpp
+        ui/test_prompt.cpp
         ui/test_property_drawer.cpp
         ui/test_scene_overlays.cpp
         ui/test_scene_picture.cpp

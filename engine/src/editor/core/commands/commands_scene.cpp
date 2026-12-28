@@ -162,7 +162,11 @@ namespace conjure::editor::support {
             register_scene_file(context, path);
             set_first_startup_scene(context, path);
             release_unreferenced_assets(context);
+            const bool renamed = path != context.scene_path();
             context.set_scene_path(path);
+            if (renamed) {
+                scene_autosave::set_loaded_path(context, path);
+            }
             if (autosave) {
                 autosave->reset_scene(context);
             }

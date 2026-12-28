@@ -9,6 +9,7 @@
 
 #include "conjure/core/executable_path.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/log.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 #include "conjure/editor/command_dispatcher.h"
@@ -130,6 +131,43 @@ namespace {
             editor.pump(1);
             dialog.update(editor.context());
         }
+    }
+
+    /// <summary>
+    /// What a stand-in for project.export got: the case answers it.
+    /// </summary>
+    struct parked_export {
+        async_reply reply = {};
+        std::weak_ptr<engine::export_review> review = {};
+        core::json::document args = {};
+    };
+
+    [[nodiscard]] std::shared_ptr<parked_export> park_exports(editor_test::headless_editor &editor) {
+        command_registry &registry = editor.context().registry();
+        REQUIRE(registry.remove("project.export"));
+        const auto parked = std::make_shared<parked_export>();
+        command_descriptor waiting = {};
+        waiting.name = "project.export";
+        waiting.summary = "A stand-in that the case answers.";
+        waiting.argsSchema = R"({"type":"object","additionalProperties":true})";
+        waiting.resultSchema = R"({"type":"object"})";
+        waiting.flags = command_flags::ASYNC;
+        waiting.owner = "test";
+        waiting.handler = [parked](command_invocation &invocation) -> core::result<command_outcome> {
+            parked->reply = invocation.reply;
+            parked->review = invocation.context.export_review_for(invocation.clientId);
+            parked->args = core::json::document::from_value(invocation.args);
+            return command_outcome{};
+        };
+        CONJURE_REQUIRE_OK(registry.add(std::move(waiting)));
+        return parked;
+    }
+
+    void tell_step(editor_test::headless_editor &editor, std::string_view step) {
+        editor.context().events().emit(
+          editor_event::PROGRESS,
+          core::json::object({{"operation", "project.export"}, {"fraction", 0.5}, {"message", step}})
+        );
     }
 }
 
@@ -735,6 +773,157 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         REQUIRE(parked->is_valid());
         parked->succeed(core::json::object({{"assetCount", 1}, {"bytes", 10}, {"directory", "out"}}));
         finish_export(editor, dialog);
+    }
+
+    TEST_CASE("export_dialog - how an export ended is kept until a window closed meanwhile has shown it") {
+        testing::log_capture logs = {};
+        editor_test::headless_editor editor = {};
+        const auto parked = park_exports(editor);
+        export_dialog dialog = {};
+        dialog.set_open(true);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        const auto frames = [&] {
+            draw_dialog(editor, dialog, scope);
+            draw_dialog(editor, dialog, scope);
+        };
+        dialog.start_export(editor.context());
+        tell_step(editor, "cook_assets");
+        frames();
+        dialog.set_open(false);
+        dialog.update(editor.context());
+        REQUIRE(dialog.is_running());
+        REQUIRE(parked->reply.is_valid());
+        bool failed = true;
+        std::string_view shown = {};
+        SUBCASE("it failed") {
+            shown = "The disk is full.";
+            parked->reply.fail(protocol_error_code::IO_ERROR, "export step 'cook_assets' failed: The disk is full.");
+        }
+        SUBCASE("it worked, with a warning") {
+            failed = false;
+            shown = "Look at this.";
+            parked->reply.succeed(core::json::object({
+              {"assetCount", 1}, {"bytes", 64}, {"warnings", core::json::array({"Look at this."})}
+            }));
+        }
+        SUBCASE("the game failed its startup check, and nobody could be asked") {
+            shown = "Startup cause.";
+            const auto review = parked->review.lock();
+            REQUIRE(review != nullptr);
+            tell_step(editor, "check_startup");
+            engine::export_startup_check check = {};
+            check.status = "failed";
+            check.cause = shown;
+            review->failure = check;
+            dialog.update(editor.context());
+            CHECK(review->keep == false);
+            parked->reply.fail(protocol_error_code::CANCELLED, "The staged export was discarded.");
+        }
+        finish_export(editor, dialog);
+        REQUIRE_FALSE(dialog.is_running());
+        dialog.update(editor.context());
+        dialog.update(editor.context());
+        CHECK(dialog.failed() == failed);
+        dialog.set_open(true);
+        frames();
+        CHECK(find_text(kit::widget_kind::LABEL, shown) != nullptr);
+        CHECK(dialog.failed() == failed);
+
+        // Once shown it goes with the window.
+        dialog.set_open(false);
+        dialog.update(editor.context());
+        CHECK_FALSE(dialog.failed());
+        CHECK(dialog.status().empty());
+    }
+
+    TEST_CASE("export_dialog - an export that fails after the startup check says what failed") {
+        // The window blamed the game's start, also for a game that had started.
+        testing::log_capture logs = {};
+        editor_test::headless_editor editor = {};
+        const auto parked = park_exports(editor);
+        export_dialog dialog = {};
+        dialog.set_open(true);
+        dialog.start_export(editor.context());
+        tell_step(editor, "write_project");
+        tell_step(editor, "check_startup");
+        dialog.update(editor.context());
+        std::string_view step = "write_project";
+        std::string_view cause = "Moving the export into place: the disk is full.";
+        SUBCASE("the game started, but its files could not be moved") {}
+        SUBCASE("the game started and left a file in its own folder") {
+            step = "check_startup";
+            cause = "The game added a file to its own folder during startup: game.log.";
+        }
+        SUBCASE("the person kept an export that failed its check") {
+            step = "check_startup";
+            cause = "The game added a file to its own folder during startup: crash.log.";
+            const auto review = parked->review.lock();
+            REQUIRE(review != nullptr);
+            engine::export_startup_check check = {};
+            check.status = "failed";
+            check.cause = "The game exited with code 3.";
+            review->failure = check;
+            dialog.update(editor.context());
+            CHECK_FALSE(review->keep.has_value());
+            review->keep = true;
+        }
+        REQUIRE(parked->reply.is_valid());
+        parked->reply.fail(
+          protocol_error_code::INTERNAL,
+          std::format("export step '{}' failed: {}", step, cause)
+        );
+        finish_export(editor, dialog);
+        REQUIRE_FALSE(dialog.is_running());
+        CHECK(dialog.failed());
+        CHECK(dialog.status() == cause);
+    }
+
+    TEST_CASE("export_dialog - a step's log has the last line however many came in one frame") {
+        testing::log_capture logs = {};
+        editor_test::headless_editor editor = {};
+        const auto parked = park_exports(editor);
+        export_dialog dialog = {};
+        dialog.set_open(true);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        dialog.start_export(editor.context());
+        tell_step(editor, "cook_assets");
+        // Lines that only name a step are not in the log, so the last one is the only one.
+        for (u32 line = 0; line < 1500; ++line) {
+            editor.context().console().push(core::log_level::INFO, "engine", "export: cook_assets (2/6)");
+        }
+        const std::string_view last = "The very last line";
+        editor.context().console().push(core::log_level::ERR, "engine", last);
+        REQUIRE(parked->reply.is_valid());
+        parked->reply.fail(protocol_error_code::INTERNAL, "export step 'cook_assets' failed: 'tool' exited with 1");
+        finish_export(editor, dialog);
+        REQUIRE(dialog.failed());
+        draw_dialog(editor, dialog, scope);
+        draw_dialog(editor, dialog, scope);
+        CHECK(find_text(kit::widget_kind::LABEL, last) != nullptr);
+    }
+
+    TEST_CASE("export_dialog - a pasted folder goes out without its blanks and quotes") {
+        // "Copy as path" puts quotes around it, and the export took the quoted path for a relative one.
+        testing::log_capture logs = {};
+        editor_test::headless_editor editor = {};
+        const auto parked = park_exports(editor);
+        export_dialog dialog = {};
+        SUBCASE("a path") {
+            dialog.set_directory("  \"games/My Game\" ");
+            dialog.start_export(editor.context());
+            REQUIRE(dialog.is_running());
+            CHECK(parked->args.root()["directory"].as_string("") == "games/My Game");
+            parked->reply.succeed(core::json::object({{"assetCount", 1}, {"bytes", 64}}));
+            finish_export(editor, dialog);
+        }
+        SUBCASE("nothing between the quotes") {
+            dialog.set_directory(" \"\" ");
+            dialog.start_export(editor.context());
+            CHECK_FALSE(dialog.is_running());
+            CHECK_FALSE(parked->reply.is_valid());
+        }
     }
 
     TEST_CASE("export_dialog - Cancel stops the running export, which is no failure") {

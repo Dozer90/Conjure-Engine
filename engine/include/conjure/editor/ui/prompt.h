@@ -94,6 +94,13 @@ namespace conjure::editor::ui {
             string_builder &append_asset_ref(std::string_view path, prompt_icon icon);
 
             /// <summary>
+            /// The same for a file that can lie outside the assets, by its path from the project's folder
+            /// ("scripts/Swing.cs", "assets/a/b.png") or its asset path. The Assets panel doesn't show one outside, so
+            /// that one has its tooltip and no link.
+            /// </summary>
+            string_builder &append_file_ref(std::string_view path);
+
+            /// <summary>
             /// The name of something that is no file of the project: an entity, a theme, a file still to import.
             /// </summary>
             string_builder &append_name(std::string_view name, prompt_icon icon);
@@ -221,7 +228,7 @@ namespace conjure::editor::ui {
                 content_box box = {};
                 usize count = 0;                // the lines after a box that belong to it
                 step_state state = step_state::WAITING;
-                usize number = 0;               // a step's
+                usize number = 0;               // a step's, also on its bar and its log
             };
 
             struct button {
@@ -285,7 +292,8 @@ namespace conjure::editor::ui {
             void add_label_line(std::string_view label, string_builder text);
 
             /// <summary>
-            /// One line for each path, as a reference. After MAX_ASSET_LINES a last line says how many more there are.
+            /// One line for each path, as string_builder::append_file_ref() shows it. After MAX_ASSET_LINES a last line
+            /// says how many more there are.
             /// </summary>
             void add_asset_lines(const std::vector<std::string> &paths);
 

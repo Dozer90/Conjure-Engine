@@ -178,6 +178,7 @@ namespace conjure::editor::resolving {
         for (const auto &[key, entry] : work.items) {
             std::set<std::string> users = {};
             std::string why = "";
+            bool instances = false;
             for (const auto &use : entry.sites) {
                 facts.push_back(std::format("{}:{}:{}:{}:{}:{}:{}", key, use.owner, use.entity, use.component,
                   use.pointer, use.stamp, use.reason));
@@ -185,6 +186,7 @@ namespace conjure::editor::resolving {
                     continue;
                 }
                 users.insert(use.owner);
+                instances = instances || use.kind == storage::INSTANCE;
                 if (!use.reason.empty()) {
                     why = use.reason;
                 }
@@ -214,11 +216,17 @@ namespace conjure::editor::resolving {
                 if (!why.empty()) {
                     return invalid_args(std::format("{}: {}", entry.path, why));
                 }
+                if (instances && answer.action == "replace") {
+                    return invalid_args(std::format(
+                      "{}: Its instances can't take another prefab. Clear the references to unpack them.", entry.path
+                    ));
+                }
             }
             auto row = core::json::object({
               {"asset", key}, {"path", entry.path}, {"part", entry.part}, {"type", entry.type},
               {"users", paths}, {"action", answer.action}, {"to", answer.to}, {"reason", why},
-              {"canMove", !work.folder.empty() && !entry.missing && !entry.type.empty()}
+              {"canMove", !work.folder.empty() && !entry.missing && !entry.type.empty()},
+              {"canReplace", why.empty() && !instances && !entry.type.empty()}
             });
             rows.push_back(row);
         }
@@ -267,6 +275,9 @@ namespace conjure::editor::resolving {
             return item.second.action == "keep";
         });
         work.ready = complete && !allKept && (!work.removed.empty() || !moved.empty());
+        if (work.ready) {
+            CONJURE_TRY(check_rest(work));
+        }
         outcome.result.set("referenceRows", rows);
         outcome.result.set("ready", work.ready);
         outcome.result.set("referenceRevision", revision);

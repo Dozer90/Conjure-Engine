@@ -13,8 +13,10 @@
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/engine/project.h"
 
+#include <algorithm>
 #include <format>
 #include <fstream>
+#include <span>
 #include <utility>
 
 namespace conjure::editor::duplicating {
@@ -84,6 +86,42 @@ namespace conjure::editor::duplicating {
             return contents;
         }
 
+        // Import side by side, like the sources that wait at project start, and with their limit on the bytes that
+        // one batch may hold. All the ids are new, so nothing has loaded them or failed to.
+        [[nodiscard]] core::result<void> import_copies(
+          editor_context &context, assets::asset_database &database, std::span<const assets::asset_id> ids
+        ) {
+            auto *jobs = context.engine_context().jobs;
+            if (jobs == nullptr) {
+                return support::not_available("no job system to import with");
+            }
+            constexpr u64 BATCH_BYTES = assets::deferred_import_limits{}.sourceBytes;
+            while (!ids.empty()) {
+                usize count = 0;
+                u64 bytes = 0;
+                while (count < ids.size()) {
+                    const auto record = database.find(ids[count]);
+                    const u64 size = record ? record->sourceSize : 0;
+                    if (count != 0 && size > BATCH_BYTES - bytes) {
+                        break;
+                    }
+                    bytes += std::min(size, BATCH_BYTES);
+                    ++count;
+                }
+                const auto batch = ids.first(count);
+                ids = ids.subspan(count);
+                const auto imported = database.import(batch, *jobs);
+                if (!imported.has_value()) {
+                    return support::wrap(imported.get_error());
+                }
+                if (!imported.value().failures.empty()) {
+                    const auto &failure = imported.value().failures.front();
+                    return invalid_args(std::format("import of '{}' failed: {}", failure.assetPath, failure.message));
+                }
+            }
+            return core::status::success();
+        }
+
         [[nodiscard]] core::result<void> register_copies(plan &work, editor_context &context) {
             auto &database = *context.asset_database();
             // Register all identities before cooking, so a generated prefab can find its model.
@@ -99,6 +137,7 @@ namespace conjure::editor::duplicating {
                 }
             }
             for (const bool prefabs : {false, true}) {
+                std::vector<assets::asset_id> ids = {};
                 for (const auto &file : work.sources) {
                     if (file.id.is_null() || core::str::iends_with(file.path, ".prefab.json") != prefabs) {
                         continue;
@@ -108,9 +147,10 @@ namespace conjure::editor::duplicating {
                         return changed(file.target);
                     }
                     if (record->status != assets::asset_record_status::NO_IMPORTER) {
-                        CONJURE_TRY(support::import_now(context, database, file.id));
+                        ids.push_back(file.id);
                     }
                 }
+                CONJURE_TRY(import_copies(context, database, ids));
             }
             return core::status::success();
         }
@@ -211,7 +251,18 @@ namespace conjure::editor::duplicating {
                     return core::status::success();
                 }
             };
+            // Until the note is gone, a start after a crash moves the copies back into their slot. The saved index
+            // must not name them before that. Holding it also writes it once instead of twice for every file.
+            if (first) {
+                database.hold_snapshot();
+            }
             const auto applied = moving::apply(store, base, moves, {}, &batch);
+            if (first) {
+                const auto written = database.release_snapshot();
+                if (!written.has_value()) {
+                    CONJURE_LOG_WARN(LOG_EDITOR, "{}", written.get_error().message());
+                }
+            }
             if (!applied.has_value()) {
                 if (moving::pending(stage.parent_path())) {
                     // Recovery now owns the slot, even if the failed history step is dropped.

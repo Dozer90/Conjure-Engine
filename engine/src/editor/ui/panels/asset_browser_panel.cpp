@@ -335,7 +335,6 @@ namespace conjure::editor::ui {
             core::json::document request = core::json::document::object();
             core::json::document preview = core::json::document::object();
             std::string problem = "";
-            asset_picker assets = {};
             support::folder_picker folders = {};
 
             [[nodiscard]] bool folder() const {
@@ -429,7 +428,11 @@ namespace conjure::editor::ui {
             }
 
             void action_cell(
-              editor_context &context, const core::json::value &row, const kit::rect &area, std::string_view browser
+              editor_context &context,
+              asset_picker &picker,
+              const core::json::value &row,
+              const kit::rect &area,
+              std::string_view browser
             ) {
                 const kit::id_scope key(row["asset"].as_string());
                 if (!folder() && !row["reason"].as_string().empty()) {
@@ -460,7 +463,7 @@ namespace conjure::editor::ui {
                             }
                         }
                         if (row["reason"].as_string().empty()) {
-                            if (!row["type"].as_string().empty()) {
+                            if (row["canReplace"].as_bool()) {
                                 replace = kit::menu_item("replace_file", {.label = "Replace with..."});
                             }
                             kit::menu_separator();
@@ -476,15 +479,18 @@ namespace conjure::editor::ui {
                 if (folder() && folders.destination(context, area, browser, exclude.substr(9), move)) {
                     (void) choose(context, row, "move", "assets://" + folders.folder());
                 }
-                if (const auto id = assets.replacement(row["type"].as_string(), exclude, area, replace)) {
+                if (const auto id = picker.replacement(row["type"].as_string(), exclude, area, replace)) {
                     (void) choose(context, row, "replace", *id);
                 }
             }
 
             /// <summary>
-            /// A row for each asset in use: its name, what to do with it, and which files use it.
+            /// A row for each asset in use: its name, what to do with it, and which files use it. 'picker' is the
+            /// panel's: it outlives the question, so it gives its pictures back once no list shows them.
             /// </summary>
-            void add_rows(prompt &question, editor_context &context, std::string_view browser) {
+            void add_rows(
+              prompt &question, editor_context &context, asset_picker &picker, std::string_view browser
+            ) {
                 question.begin_content_box({.visibleRows = 14});
                 std::set<std::string> warnings = {};
                 // A choice replaces the preview while its row is still drawn.
@@ -506,9 +512,10 @@ namespace conjure::editor::ui {
                     const prompt_icon icon = {look_of_asset(item["type"].as_string()).icon};
                     // A part of a file, such as a mesh of a model, has no place of its own.
                     part.empty() ? name.append_asset_ref(path, icon) : name.append_name(part, icon);
-                    question.add_cell(std::move(name), [this, shown, index, &context, browser](const kit::rect &area) {
-                        action_cell(context, shown->root()["referenceRows"][index], area, browser);
-                    });
+                    const auto choice = [this, shown, index, &context, &picker, browser](const kit::rect &area) {
+                        action_cell(context, picker, shown->root()["referenceRows"][index], area, browser);
+                    };
+                    question.add_cell(std::move(name), choice);
                     ++index;
                     const auto users = item["users"];
                     string_builder used = {};
@@ -567,6 +574,17 @@ namespace conjure::editor::ui {
             std::string key = "";     // the selected record's uuid or a folder's full path
         };
 
+        /// <summary>
+        /// The open folder and what is selected in it and in the tree.
+        /// </summary>
+        struct shown_selection {
+            std::string folder = "";
+            std::set<std::string, std::less<>> keys = {};
+            std::optional<std::string> treeFolder = std::nullopt;
+
+            [[nodiscard]] bool operator==(const shown_selection &) const = default;
+        };
+
         enum class phase : u8 {
             IDLE,
             CHECKING,
@@ -593,6 +611,7 @@ namespace conjure::editor::ui {
         bool duplicateKey = false;
         bool duplicateTree = false;
         std::unique_ptr<support::tracked_command> duplicate = {};
+        shown_selection duplicateFrom = {};
         std::set<std::string> copies = {};
         bool pasteKey = false;
         bool cancelled = false;
@@ -755,7 +774,13 @@ namespace conjure::editor::ui {
             finish_rename(kit::text_field("asset_stem", buffer, props, area));
         }
 
-        void start_duplicate(editor_context &context, const std::string &key, bool inTree) {
+        [[nodiscard]] shown_selection selection_of(const asset_browser_panel &panel) const {
+            return {.folder = panel.mFolder, .keys = picked, .treeFolder = panel.mTreeSelection};
+        }
+
+        void start_duplicate(
+          editor_context &context, const asset_browser_panel &panel, const std::string &key, bool inTree
+        ) {
             auto items = capture(context, key);
             if (items.empty() || duplicate) {
                 return;
@@ -766,6 +791,7 @@ namespace conjure::editor::ui {
             }
             duplicate = std::make_unique<support::tracked_command>();
             duplicateTree = inTree;
+            duplicateFrom = selection_of(panel);
             problem.clear();
             const auto sent = duplicate->start(context, "asset.duplicate", core::json::object({{"assets", paths}}));
             if (!sent.has_value()) {
@@ -781,6 +807,9 @@ namespace conjure::editor::ui {
                 if (!answer || !answer->ok) {
                     problem = answer ? answer->errorMessage : "Duplicate did not complete.";
                     return;
+                }
+                if (selection_of(panel) != duplicateFrom) {
+                    return;     // Something else was opened or selected while the copy ran: that stays.
                 }
                 picked.clear();
                 anchor.clear();
@@ -811,7 +840,12 @@ namespace conjure::editor::ui {
         }
 
         void actions(
-          editor_context &context, const std::string &itemKey, bool inTree, bool menu, bool script = false
+          editor_context &context,
+          const asset_browser_panel &panel,
+          const std::string &itemKey,
+          bool inTree,
+          bool menu,
+          bool script = false
         ) {
             if (context.project() == nullptr || step != phase::IDLE) {
                 return;
@@ -845,7 +879,7 @@ namespace conjure::editor::ui {
                     kit::tooltip("A second class with the same name would not compile. Create a new script instead.");
                 }
                 if (pressed) {
-                    start_duplicate(context, itemKey, inTree);
+                    start_duplicate(context, panel, itemKey, inTree);
                     duplicateKey = false;
                 }
             }
@@ -1464,7 +1498,7 @@ namespace conjure::editor::ui {
         if (keys && (mMove->cutKey || mMove->renameKey || mMove->duplicateKey)) {
             const auto selected = std::ranges::find(mRows, mSelectedKey, &asset_row::key);
             if (selected != mRows.end()) {
-                mMove->actions(context, selected->selection_key(), false, false);
+                mMove->actions(context, *this, selected->selection_key(), false, false);
             }
         }
     }
@@ -1934,6 +1968,7 @@ namespace conjure::editor::ui {
         }
         mMove->picked.clear();
         mMove->anchor.clear();
+        mMove->copies.clear();      // copies not listed yet are not to be selected on a later visit
         mMove->rename.reset();
         mFolder = std::move(folder);
         mFolderOpened = true;
@@ -2095,11 +2130,11 @@ namespace conjure::editor::ui {
                 return;
             }
             const auto path = std::string(ASSET_PATH_SCHEME) + mTreeMenuPath;
-            mMove->actions(context, path, true, true);
+            mMove->actions(context, *this, path, true, true);
             draw_folder_delete(context, path);
         } else if (keys && (mMove->renameKey || mMove->cutKey || mMove->pasteKey || mMove->duplicateKey) &&
                    mTreeSelection && visible(*mTreeSelection)) {
-            mMove->actions(context, std::string(ASSET_PATH_SCHEME) + *mTreeSelection, true, false);
+            mMove->actions(context, *this, std::string(ASSET_PATH_SCHEME) + *mTreeSelection, true, false);
         } else if (keys && deletePressed && mMove->can_delete() && mTreeSelection && visible(*mTreeSelection)) {
             request_folder_delete(context, std::string(ASSET_PATH_SCHEME) + *mTreeSelection);
         }
@@ -2405,7 +2440,7 @@ namespace conjure::editor::ui {
     }
 
     void asset_browser_panel::draw_menu_items(editor_context &context, const asset_row &row) {
-        mMove->actions(context, row.selection_key(), false, true, row.script);
+        mMove->actions(context, *this, row.selection_key(), false, true, row.script);
         if (row.folder) {
             draw_folder_delete(context, row.path);
             return;
@@ -2522,8 +2557,8 @@ namespace conjure::editor::ui {
     }
 
     void asset_browser_panel::confirm_folder_delete(editor_context &context) {
-        const auto question = std::move(mPendingFolder);
-        const auto &choices = question->choices;
+        auto question = std::move(mPendingFolder);
+        auto &choices = question->choices;
         const auto preview = choices.preview.root();
         const bool resolve = preview["referenceRows"].size() != 0;
         const std::string path(preview["path"].as_string());
@@ -2542,8 +2577,15 @@ namespace conjure::editor::ui {
             request.allowUnrecorded = preview["permanent"].as_bool();
         }
         const auto result = support::run_request(context, request);
-        if (!result.has_value() || !result.value().root()["folder"].as_bool() ||
-            result.value().root()["retained"].as_bool()) {
+        if (!result.has_value()) {
+            // Not when the window asks about the missing undo: that question sends the same request again.
+            if (resolve && !context.unrecorded_prompt().has_value()) {
+                choices.problem = result.get_error().message();
+                mPendingFolder = std::move(question);
+            }
+            return;
+        }
+        if (!result.value().root()["folder"].as_bool() || result.value().root()["retained"].as_bool()) {
             return;
         }
         const auto relative = path.substr(ASSET_PATH_SCHEME.size());
@@ -2606,7 +2648,7 @@ namespace conjure::editor::ui {
         }
         question.add_text_line(std::move(line));
         if (used != 0) {
-            choices.add_rows(question, context, mFolder);
+            choices.add_rows(question, context, asset_fields(context), mFolder);
         }
         if (mPendingFolder->closesScene) {
             question.add_text_line(context.scene_dirty() ?
@@ -2654,14 +2696,14 @@ namespace conjure::editor::ui {
             confirmed = true;
         }, enabled);
         question.add_button("Cancel");
-        choices.assets.begin(context);
-        const bool answered = question.draw(dialog);
-        (void) choices.assets.end();
-        if (!answered) {
+        if (!question.draw(dialog)) {
             return;
         }
         if (confirmed) {
             confirm_folder_delete(context);
+            if (mPendingFolder) {
+                return;     // Refused: the question stays, with the reason and the choices made.
+            }
         } else {
             mPendingFolder.reset();
         }
@@ -2754,7 +2796,7 @@ namespace conjure::editor::ui {
         const auto row = choices.preview.root()["referenceRows"][0];
         const auto why = row["reason"].as_string();
         const bool canRemove = editing && why.empty() && !state.taken;
-        const bool canReplace = canRemove && !row["type"].as_string().empty();
+        const bool canReplace = canRemove && row["canReplace"].as_bool();
         bool replace = false;
         bool remove = false;
         prompts::broken_reference broken = {.missing = path, .users = state.users};
@@ -2788,9 +2830,9 @@ namespace conjure::editor::ui {
             return;
         }
         if (canReplace) {
-            choices.assets.begin(context);
-            const auto id = choices.assets.replacement(row["type"].as_string(), path, std::nullopt, replace);
-            (void) choices.assets.end();
+            const auto id = asset_fields(context).replacement(
+              row["type"].as_string(), path, std::nullopt, replace
+            );
             if (id && choices.choose(context, row, "replace", *id) && choices.ready()) {
                 support::fire_command(context, "asset.delete", choices.confirmed());
                 cancel_missing_delete();
@@ -2824,7 +2866,14 @@ namespace conjure::editor::ui {
           plan.blockedFolders.size();
         const usize count = plan.files.size();
         prompt question("Import Files", limits.canImport ? icons::NONE : icons::FAILED);
-        if (limits.canImport) {
+        if (limits.canImport && count == 0) {
+            // Nothing but empty folders is left of the drop.
+            question.add_text_line(plan.newFolders.size() == 1 ? "The following folder will be created:" :
+              "The following folders will be created:");
+            question.begin_content_box();
+            question.add_name_lines(plan.newFolders);
+            question.end_content_box();
+        } else if (limits.canImport) {
             const auto size = core::str::format_short_bytes(plan.bytes);
             const usize inPlace = count - std::min<usize>(count, plan.copied);
             string_builder line(count == 1 ? "The following file" : "The following files");

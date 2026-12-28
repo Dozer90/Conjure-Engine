@@ -3,10 +3,12 @@
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/json/document.h"
 
+#include <filesystem>
 #include <map>
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace conjure::editor {
@@ -19,6 +21,7 @@ namespace conjure::editor {
             ASSET,
             SCRIPT,
             PATH,
+            INSTANCE,   // of a prefab: it can be unpacked, but never take another prefab
             UNCERTAIN
         };
 
@@ -43,6 +46,16 @@ namespace conjure::editor {
         };
 
         using inventory = std::map<std::string, item, std::less<>>;
+
+        // A model may name its side files in another letter case, which a case-insensitive volume finds as well.
+        // Finds the one listed file such a spelling stands for, unless a file of its own has that spelling.
+        struct other_spellings {
+            std::filesystem::path assets = {};
+            std::map<std::string, std::string> files = {};
+
+            void add(const std::string &path);
+            [[nodiscard]] std::string find(std::string_view path) const;
+        };
 
         [[nodiscard]] inventory inspect(
           editor_context &context, std::span<const assets::asset_id> ids, const std::set<std::string> &files = {}

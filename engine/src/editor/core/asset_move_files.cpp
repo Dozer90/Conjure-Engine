@@ -51,6 +51,11 @@ namespace conjure::editor::moving {
             return std::as_bytes(std::span(data));
         }
 
+        // The project keeps a separator that ends its assets_root. The names in a note never double it.
+        [[nodiscard]] std::filesystem::path without_separator(const std::filesystem::path &folder) {
+            return folder.has_filename() || !folder.has_relative_path() ? folder : folder.parent_path();
+        }
+
         [[nodiscard]] std::filesystem::path target(const location &root, std::string_view name) {
             return name.empty() ? root.project / native(root.projectFile) : root.assets / native(name);
         }
@@ -366,6 +371,7 @@ namespace conjure::editor::moving {
       std::vector<std::string> *startupWarnings
     ) {
         location root = folders;
+        root.assets = without_separator(root.assets);
         CONJURE_TRY_ASSIGN(const auto directory, vfs::native_kind_of(root.assets));
         if (directory != file_kind::DIRECTORY) {
             return changed(text(root.assets));
@@ -374,7 +380,10 @@ namespace conjure::editor::moving {
         CONJURE_TRY_ASSIGN(const auto note, core::json::document::parse(raw));
         const auto names = note.root()["moves"];
         const auto documents = note.root()["documents"];
-        const auto assets = note.root()["assets"].as_string();
+        const auto assets = text(without_separator(native(note.root()["assets"].as_string())));
+        const auto assetsName = text(root.assets.lexically_relative(root.project));
+        // An assets_root of "." is the project folder itself, whose files have no folder in front.
+        const auto assetsPrefix = assetsName == "." ? std::string() : assetsName + "/";
         // Recover only the file that was originally edited, even after opening a sibling project.
         if (note.root().contains("projectFile")) {
             const auto leaf = note.root()["projectFile"].as_string();
@@ -384,7 +393,7 @@ namespace conjure::editor::moving {
             }
             root.projectFile = leaf;
         }
-        if ((assets != text(root.assets.lexically_relative(root.project)) && assets != text(root.assets)) ||
+        if ((assets != assetsName && assets != text(root.assets)) ||
             !names.is_array() || !documents.is_array()) {
             return changed(text(session));
         }
@@ -411,10 +420,9 @@ namespace conjure::editor::moving {
             const auto wanted = from == sidecar ? side : restore_side::ORIGINAL;
             std::string reason = {};
             if (!slot.empty()) {
-                const auto prefix = text(root.assets.lexically_relative(root.project)) + "/";
                 const auto permitted = [&](std::string_view name) {
                     return native(name).parent_path() == slot ||
-                      (name.starts_with(prefix) && valid_name(name.substr(prefix.size())));
+                      (name.starts_with(assetsPrefix) && valid_name(name.substr(assetsPrefix.size())));
                 };
                 if (!permitted(from) || !permitted(row["to"].as_string())) {
                     return changed(text(session));
@@ -436,8 +444,7 @@ namespace conjure::editor::moving {
                 return changed(text(session));
             }
             const auto original = session / backup(index);
-            const auto prefix = resolution ? text(root.assets.lexically_relative(root.project)) + "/" : "";
-            const auto found = disputes.find(prefix + std::string(name));
+            const auto found = disputes.find((resolution ? assetsPrefix : "") + std::string(name));
             if (found != disputes.end()) {
                 // The old name may now belong to another file, even if its contents happen to match.
                 found->second += std::format(". Backup: '{}'", text(original));

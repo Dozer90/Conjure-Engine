@@ -422,7 +422,7 @@ namespace conjure::editor::kit {
             {"title", STRING, "", {}, BOUND, "The title row."},
             {"minWidth", NUMBER, "360", {}, FIXED, "The narrowest it is, at 100 %."},
             {"note", STRING, "", {}, BOUND, "One muted line between the content and the buttons."},
-            {"prompt", BOOL, "false", {}, FIXED, "A 420 px prompt with a headline or plain question and no title bar."},
+            {"prompt", BOOL, "false", {}, FIXED, "A prompt at least 420 px wide, its title in the body, not in a bar."},
         }};
 
         constexpr std::array<event_desc, 1> DIALOG_EVENTS = {{
@@ -910,8 +910,8 @@ namespace conjure::editor::kit {
               POPUP_LIST_EVENTS, ITEMS, POPUP_LIST_ITEMS, "A list of rows under its opener.",
               "if (const auto row = kit::popup_list(\"scenes\", rows, {.empty = \"No scenes\"})) { ... }"},
             {"modal_dialog", 1, widget_kind::DIALOG, {}, POPUPS_H, "dialog_props", DIALOG_PROPS, DIALOG_EVENTS,
-              WIDGETS, {}, "Headline, facts, lists, a choice, and actions. Enter never confirms a deletion.",
-              "kit::modal_dialog dialog(\"save\"); if (dialog.open()) { dialog.message(\"Save changes?\"); }"},
+              WIDGETS, {}, "A title, its content, and a row of buttons. Enter never confirms a deletion.",
+              "kit::modal_dialog dialog(\"save\", {.title = \"Unsaved Changes\"}); if (dialog.open()) { ... }"},
             {"tooltip", 1, widget_kind::LABEL, {}, POPUPS_H, "", TOOLTIP_PROPS, {}, NO_CHILDREN, {},
               "A tooltip over the item submitted before it.", "(void) kit::tooltip(\"Frame the selection (F)\");"},
             {"show_tooltip", 1, widget_kind::LABEL, {}, POPUPS_H, "", SHOW_TOOLTIP_PROPS, {}, NO_CHILDREN, {},

@@ -50,7 +50,8 @@ Checks every C++ file under engine/, editor/, runtime/, tests/ and samples/ for:
                         and contain no ';' or unbalanced '[' / ']' (doctest_discover_tests splits them as
                         a CMake list)
   subcase-return        a return must not keep doctest from discovering a later sibling SUBCASE, including
-                        a sibling of an enclosing subcase. A return from a lambda stays local to it.
+                        a sibling of an enclosing subcase and one of a loop's next round. A return before the
+                        first SUBCASE skips the whole case and may stay. One from a lambda stays local to it.
   forbidden-in-tests    test code (tests/) creates no std::thread / std::jthread, never sleeps with
                         sleep_for, never reads a real clock (standard clocks, core::stopwatch, core::default_clock)
                         and never reads environment variables (getenv); files allowed to, with their reason,
@@ -253,6 +254,8 @@ SUBCASE_TOKEN_PATTERN = re.compile(
     r"(?:->[^;{}]+)?\{)"
     r"|\breturn\b|[{}]"
 )
+LOOP_HEAD_PATTERN = re.compile(r"\b(?:for|while)\s*$")
+DO_PATTERN = re.compile(r"\bdo\s*$")
 USING_NAMESPACE_PATTERN = re.compile(r"^\s*using\s+namespace\s+[A-Za-z_:][A-Za-z0-9_:]*\s*;")
 # The enumeration name is optional: the enumerators of an anonymous enum collide with the macros just the same.
 ENUM_PATTERN = re.compile(
@@ -596,39 +599,83 @@ def check_test_case_names(path: pathlib.Path, code: str, literals: str, findings
                 f"'{name}' contains ';' or unbalanced brackets, which break CTest discovery"))
 
 
+def opens_loop(code: str, brace: int) -> bool:
+    """Whether the '{' at this offset opens the body of a for, while or do."""
+    end = brace
+    while end > 0 and code[end - 1].isspace():
+        end -= 1
+    if end == 0 or code[end - 1] != ")":
+        return DO_PATTERN.search(code, max(0, end - 16), end) is not None
+    depth = 0
+    while end > 0:
+        end -= 1
+        depth += (code[end] == ")") - (code[end] == "(")
+        if depth == 0:
+            break
+    return LOOP_HEAD_PATTERN.search(code, max(0, end - 32), end) is not None
+
+
+class subcase_level:
+    """The SUBCASEs directly in one test case, subcase or lambda body. The blocks in that body share the object."""
+
+    def __init__(self) -> None:
+        self.opened = False
+        self.pending: set[int] = set()      # returns that hide the next SUBCASE of this level
+
+
+class subcase_scope:
+    """One pair of braces: a test case, a subcase, a lambda ("callback"), a loop, another block, or "outer" code."""
+
+    def __init__(self, kind: str, level: subcase_level) -> None:
+        self.kind = kind
+        self.level = level
+        self.returns: set[int] = set()      # of a loop: every return in it that leaves the test case
+        self.repeats = False                # of a loop: it opens a SUBCASE in each round
+
+
 def check_subcase_returns(path: pathlib.Path, code: str, findings: list[finding]) -> None:
-    """A return hides a sibling only if another SUBCASE follows in the same scope."""
+    """A return after a SUBCASE of the same run hides each SUBCASE that would follow it, in the text or in a loop."""
     if "SUBCASE" not in code or "return" not in code:
         return
 
-    # Save returns at each enclosing subcase's parent until we see another child there. The same return
-    # can hide siblings at more than one level. Report it once at its own line.
-    scopes: list[tuple[str, set[int]]] = [("outer", set())]
+    # Save returns at each enclosing level that has opened a SUBCASE until we see another one there. The same
+    # return can hide siblings at more than one level. Report it once at its own line.
+    scopes = [subcase_scope("outer", subcase_level())]
     hidden: set[int] = set()
     for token in SUBCASE_TOKEN_PATTERN.finditer(code):
         if token[0] == "}":
             if len(scopes) > 1:
-                scopes.pop()
+                closed = scopes.pop()
+                if closed.repeats:
+                    hidden.update(closed.returns)
         elif token[0] == "return":
-            for index in range(len(scopes) - 1, 0, -1):
-                kind = scopes[index][0]
-                if kind in ("callback", "test"):
+            for scope in reversed(scopes):
+                if scope.kind == "loop":
+                    scope.returns.add(token.start())
+                if scope.level.opened:
+                    scope.level.pending.add(token.start())
+                if scope.kind in ("callback", "test"):
                     break
-                if kind == "subcase":
-                    scopes[index - 1][1].add(token.start())
-        elif token.lastgroup is None and scopes[-1][0] != "outer":
+        elif token.lastgroup is None and scopes[-1].kind != "outer":
             # A loop or conditional around a subcase adds no level to doctest's tree.
-            scopes.append(("block", scopes[-1][1]))
+            kind = "loop" if opens_loop(code, token.start()) else "block"
+            scopes.append(subcase_scope(kind, scopes[-1].level))
         else:
             if token.lastgroup == "subcase":
-                pending = scopes[-1][1]
-                hidden.update(pending)
-                pending.clear()
-            scopes.append((token.lastgroup or "outer", set()))
+                level = scopes[-1].level
+                hidden.update(level.pending)
+                level.pending.clear()
+                level.opened = True
+                for scope in reversed(scopes):
+                    if scope.level is not level:
+                        break
+                    scope.repeats = scope.kind == "loop"
+            scopes.append(subcase_scope(token.lastgroup or "outer", subcase_level()))
     for offset in sorted(hidden):
         findings.append(finding(
             path, line_of(code, offset), "subcase-return",
-            "return hides a later SUBCASE from doctest. Guard the rest of this subcase instead."))
+            "return hides a later SUBCASE, or one of the loop's next round, from doctest. Guard the code after it "
+            "instead."))
 
 
 def check_forbidden_in_tests(path: pathlib.Path, code: str, findings: list[finding]) -> None:

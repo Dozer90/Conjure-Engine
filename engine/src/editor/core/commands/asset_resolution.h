@@ -36,6 +36,7 @@ namespace conjure::editor::resolving {
         bool ready = false;
     };
 
+    // An empty side means that the entity has no such component then.
     struct component_change {
         core::uuid entity = {};
         std::string type = "";
@@ -62,7 +63,7 @@ namespace conjure::editor::resolving {
         std::shared_ptr<undo_payload> slot = {};
         std::string folder = "";
         std::string scene = "";
-        u64 uses = 0;
+        std::map<std::string, u64> uses = {};   // a digest for each file, and one for the open scene
         u64 bytes = 0;
         bool dirty = false;
         bool closeScene = false;
@@ -75,6 +76,8 @@ namespace conjure::editor::resolving {
     [[nodiscard]] core::result<u64> target_stamp(const moving::location &root, const std::string &path);
     [[nodiscard]] core::result<void> collect_edits(editor_context &context, plan &work, history &saved);
     [[nodiscard]] core::result<void> apply_live(editor_context &context, const history &saved, bool undo);
+    // Whether the rest of the folder can go while some of its files stay.
+    [[nodiscard]] core::result<void> check_rest(const plan &work);
     [[nodiscard]] core::result<void> prepare_files(editor_context &context, plan &work, history &saved);
     [[nodiscard]] core::result<void> exchange(
       command_invocation &invocation, const history &saved, bool undo, bool first

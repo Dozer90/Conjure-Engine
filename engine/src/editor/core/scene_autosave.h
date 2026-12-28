@@ -55,6 +55,8 @@ namespace conjure::editor {
             std::string mCapturedPath = "";
             u64 mCaptured = 0;
             f64 mDue = 0.0;
+            u64 mFirstScene = 0;        // the scene generation the project opened with
+            u64 mFirstEdits = 0;        // and its edits
             bool mScheduled = false;
             bool mDragging = false;
             bool mWarned = false;
@@ -72,6 +74,12 @@ namespace conjure::editor {
             [[nodiscard]] static scene_autosave *get(editor_context &context);
             [[nodiscard]] static std::unique_ptr<scene_autosave> detach(editor_context &context);
 
+            /// <summary>
+            /// The file the open scene now belongs to, which scripts read as Scene.ActivePath. Its record keeps the
+            /// name it was loaded from until then. Only while editing. A new scene has no record.
+            /// </summary>
+            static void set_loaded_path(editor_context &context, const std::string &path);
+
             void tick(editor_context &context, bool beforePlay = false);
             void reset_scene(editor_context &context);
             void retire();
@@ -88,6 +96,12 @@ namespace conjure::editor {
             [[nodiscard]] const recovery *offer() const noexcept {
                 return mOffers.empty() ? nullptr : &mOffers.back().details;
             }
+
+            /// <summary>
+            /// True while the scene is the one the project opened with and nobody has edited it. A copy may take its
+            /// place without asking first.
+            /// </summary>
+            [[nodiscard]] bool untouched(const editor_context &context) const noexcept;
 
             [[nodiscard]] core::result<void> open_copy(editor_context &context);
             [[nodiscard]] core::result<void> discard_copy();

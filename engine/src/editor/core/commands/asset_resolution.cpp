@@ -85,6 +85,9 @@ namespace conjure::editor::resolving {
         for (const auto &[name, stamp] : contents) {
             total += sizeof(decltype(contents)::value_type) + 4 * sizeof(void *) + name.capacity() + stamp.capacity();
         }
+        for (const auto &[name, digest] : uses) {
+            total += sizeof(decltype(uses)::value_type) + 4 * sizeof(void *) + name.capacity();
+        }
         return total;
     }
 

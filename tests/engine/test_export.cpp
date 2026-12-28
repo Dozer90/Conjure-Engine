@@ -1797,9 +1797,47 @@ TEST_SUITE("engine/export") {
         CONJURE_REQUIRE_OK(ran);
         CHECK_FALSE(ran.value().nativeModuleBuilt);
         check_steps(ran.value(), {"build_game_module", "publish_managed", "copy_runtime"});
-        CHECK(count_warnings(ran.value(), "no extensions.build preset") == 1);
+        // It names the file the preset goes into.
+        CHECK(count_warnings(ran.value(), loaded.file_name() + " has no extensions.build preset") == 1);
         CHECK_FALSE(std::filesystem::exists(projectDir / STUB_CALLS_FILE));
         CHECK(std::filesystem::is_regular_file(outputDir / "project.json"));
+    }
+
+    TEST_CASE("export_pipeline - an export that ships the game module without building it says so") {
+        // The binary of the last build went into the game without a word, however old it was.
+        log_capture logs = {};
+        const temp_directory directory("engine_export_unbuilt_module");
+        const std::filesystem::path projectDir = directory.path() / "project";
+        const project loaded = engine_test::write_project(projectDir, "unbuilt");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/module.json",
+          R"({"schema": 1, "name": "native_game", "version": "1.0.0", "kind": "game", "engine": "*"})"
+        ));
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        usize expected = 0;
+        SUBCASE("a module with a binary") {
+            // Written once the module is loaded: the application would try to load the binary (export_native).
+            CONJURE_REQUIRE_OK(directory.write_text("project/module.json", NATIVE_MODULE_MANIFEST));
+            expected = 1;
+        }
+        SUBCASE("a module without one has nothing to build") {}
+        const auto copying = export_pipeline::steps_with_work(loaded, app.context().modules, false);
+        const auto building = export_pipeline::steps_with_work(loaded, app.context().modules, true);
+        CHECK(copying.front() == "cook_assets");
+        CHECK(building.front() == (expected == 1 ? "build_game_module" : "cook_assets"));
+
+        export_settings settings = {};
+        settings.outputDirectory = directory.path() / "out";
+        settings.buildNativeModule = false;
+        settings.publishManaged = false;
+        settings.copyRuntime = false;
+        const core::result<export_report> ran = export_pipeline(app.context()).run(settings);
+        app.shutdown();
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(ran.value().modulesExported == 1);
+        CHECK(count_warnings(ran.value(), "The game module was not built by this export") == expected);
     }
 
     TEST_CASE("export_pipeline - copy_runtime ships the shader indexes and blobs, not depfiles or editor fonts") {
@@ -6954,7 +6992,9 @@ TEST_SUITE("engine/export") {
         settings.replaceEarlierExport = true;
         SUBCASE("a changed pack while deciding") {
             CONJURE_REQUIRE_OK(directory.write_text("out/cooked/content.cpak", "outside edit"));
-            CHECK_FALSE(pipeline.begin(settings).has_value());
+            const auto refused = pipeline.begin(settings);
+            REQUIRE_FALSE(refused.has_value());
+            CHECK(refused.get_error().message().find("out/cooked/content.cpak") != std::string::npos);
             CHECK(file_text(folder / "cooked/content.cpak") == "outside edit");
         }
         SUBCASE("a moved destination must not be recreated") {
@@ -7036,6 +7076,50 @@ TEST_SUITE("engine/export") {
         CONJURE_REQUIRE_OK(before.verify(stage));
     }
 
+    TEST_CASE("startup_files - what is wrong in the destination has a name and other words than the staged game") {
+        // The window said that the folder holds links or unreadable files, or has changed, and never which file.
+        temp_directory directory("startup_destination");
+        CONJURE_REQUIRE_OK(directory.write_text("out/project.json", "{}"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/saves/slot.sav", "1"));
+        const auto folder = directory.path() / "out";
+        startup_files files = {};
+        CONJURE_REQUIRE_OK(files.record(folder, true));
+        CONJURE_REQUIRE_OK(files.verify(folder, true));
+        std::string_view named = {};
+        SUBCASE("a link") {
+            CONJURE_REQUIRE_OK(directory.write_text("elsewhere/other.sav", "2"));
+            const auto failure = link_folder(directory.file("elsewhere"), folder / "saves" / "linked");
+            REQUIRE_MESSAGE(failure.empty(), failure);
+            named = "out/saves/linked";
+            startup_files again = {};
+            const auto recorded = again.record(folder, true);
+            CONJURE_CHECK_ERROR(recorded, core::error_code::IO_FAILURE);
+            REQUIRE_FALSE(recorded.has_value());
+            CHECK(recorded.get_error().message().find(named) != std::string::npos);
+        }
+        SUBCASE("a changed file") {
+            CONJURE_REQUIRE_OK(directory.write_text("out/saves/slot.sav", "changed"));
+            named = "out/saves/slot.sav";
+        }
+        SUBCASE("a new file") {
+            CONJURE_REQUIRE_OK(directory.write_text("out/saves/slot2.sav", "2"));
+            named = "out/saves/slot2.sav";
+        }
+        SUBCASE("a file that is gone") {
+            std::error_code error = {};
+            REQUIRE(std::filesystem::remove(folder / "saves" / "slot.sav", error));
+            named = "out/saves/slot.sav";
+        }
+        const auto verified = files.verify(folder, true);
+        CONJURE_CHECK_ERROR(verified, core::error_code::IO_FAILURE);
+        REQUIRE_FALSE(verified.has_value());
+        const std::string message = verified.get_error().message();
+        CAPTURE(message);
+        CHECK(message.find(named) != std::string::npos);
+        CHECK(message.find("staged") == std::string::npos);
+        CHECK(message.find("startup") == std::string::npos);
+    }
+
     TEST_CASE("export_pipeline - a failed player check waits only for the local export and keeps the same stage") {
         log_capture logs = {};
         temp_directory directory("review_export");
@@ -7060,6 +7144,7 @@ TEST_SUITE("engine/export") {
             run.advance(export_wait::POLL);
         }
         bool keep = false;
+        std::string_view refused = {};
         SUBCASE("cancel during the check") {
             run.cancel();
         }
@@ -7088,6 +7173,8 @@ TEST_SUITE("engine/export") {
             SUBCASE("even Keep cannot ship outside edits") {
                 CONJURE_REQUIRE_OK(directory.write_text("out/.conjure_export/new/extra", "foreign"));
                 review->keep = true;
+                refused = "export step 'check_startup' failed: The game added a file to its own folder during "
+                          "startup: extra";
             }
             run.advance(export_wait::POLL);
             if (keep) {
@@ -7099,6 +7186,10 @@ TEST_SUITE("engine/export") {
         CHECK(result.has_value() == keep);
         if (!keep) {
             CHECK(file_text(folder / "project.json") == R"({"cooked": true})");
+        }
+        if (!refused.empty()) {
+            REQUIRE_FALSE(result.has_value());
+            CHECK(result.get_error().message() == refused);
         }
         CHECK_FALSE(std::filesystem::exists(folder / ".conjure_export"));
         app.shutdown();

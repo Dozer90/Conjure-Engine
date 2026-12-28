@@ -58,7 +58,7 @@ def run(editor: str, folder: pathlib.Path) -> list[str]:
     """Runs the session and returns what is wrong with it."""
     project = folder / "project"
     (project / "assets").mkdir(parents=True)
-    (project / "project.json").write_text(
+    (project / "piped.cnjr").write_text(
         json.dumps({"schema_version": 1, "name": "piped", "assets_root": "assets"}), encoding="utf-8"
     )
     # editor.schema answers the whole command catalogue, a line longer than the output pipe.

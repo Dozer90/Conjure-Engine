@@ -614,6 +614,58 @@ TEST_SUITE("editor/asset_move") {
         CHECK(project.description().ui.registry == "assets://ui/project.uiregistry.json");
     }
 
+    TEST_CASE("asset.move - a renamed font takes its glyph list along, and Undo brings both back") {
+        constexpr std::string_view LIST =
+          R"({"format":"conjure.font_glyphs","version":1,"characters":[97],"sizesPx":[16],"outlinesPx":[]})";
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        options.beforeStart = [&](const std::filesystem::path &project) {
+            const auto fonts = project / "assets/fonts";
+            write_file_with_folders(
+              fonts / "title.font.json",
+              R"({"format":"conjure.font","version":1,"faces":{"regular":"face.ttf"},"render":{"mode":"DYNAMIC"}})"
+            );
+            write_file_with_folders(fonts / "title.glyphs.json", LIST);
+            std::error_code error = {};
+            std::filesystem::copy_file(
+              core::executable_directory() / "engine/fonts/inter/Inter-Regular.ttf", fonts / "face.ttf", error
+            );
+            REQUIRE_FALSE(error);
+        };
+        headless_editor editor(options);
+        const auto fonts = editor.project_directory() / "assets/fonts";
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        const auto list = database.find_by_path("assets://fonts/title.glyphs.json");
+        REQUIRE(list.has_value());
+        const auto before = editor_test::project_file_snapshot(editor.project_directory());
+        auto args = move_args("assets://fonts/title.font.json", "assets://fonts/heading.font.json");
+        SUBCASE("the font alone") {}
+        SUBCASE("both in one request") {
+            args = core::json::object({{"moves", core::json::array({
+              core::json::object({
+                {"from", "assets://fonts/title.font.json"}, {"to", "assets://fonts/heading.font.json"}
+              }),
+              core::json::object({
+                {"from", "assets://fonts/title.glyphs.json"}, {"to", "assets://fonts/heading.glyphs.json"}
+              }),
+            })}});
+        }
+        const auto moved = editor.ok("asset.move", args);
+        CHECK(moved.root()["files"].as_u64() == 2);
+        CHECK(std::filesystem::exists(fonts / "heading.font.json"));
+        CHECK(read_text_file(fonts / "heading.glyphs.json") == LIST);
+        CHECK_FALSE(std::filesystem::exists(fonts / "title.glyphs.json"));
+        CHECK(database.find_by_path("assets://fonts/heading.glyphs.json") == list);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::project_file_snapshot(editor.project_directory()) == before);
+        (void) editor.ok("history.redo");
+        CHECK(read_text_file(fonts / "heading.glyphs.json") == LIST);
+        // The list without its font would be lost to it.
+        CHECK_FALSE(editor.send(
+          "asset.move", move_args("assets://fonts/heading.glyphs.json", "assets://fonts/other.glyphs.json")
+        ).ok);
+    }
+
     TEST_CASE("asset.move - a broken UI file outside the selection warns but moving it is refused") {
         headless_editor editor = {};
         const auto root = editor.project_directory() / "assets";

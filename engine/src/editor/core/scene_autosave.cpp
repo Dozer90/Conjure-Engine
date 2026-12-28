@@ -209,7 +209,8 @@ namespace conjure::editor {
             if (!safe_folder(file.parent_path())) {
                 return io_error("The folder for recovery copies changed.");
             }
-            if (checksum.empty() && absent(file)) {
+            if (absent(file)) {
+                // Not written yet, or deleted from outside. There is nothing to protect.
                 return core::status::success();
             }
             CONJURE_TRY_ASSIGN(const auto content, read_copy(file));
@@ -266,7 +267,9 @@ namespace conjure::editor {
     scene_autosave::scene_autosave(editor_context &context) :
         mProject(context.project()->root_directory()),
         mFolder(mProject / ".conjure/autosave"),
-        mProjectFile(context.project()->file_name()) {
+        mProjectFile(context.project()->file_name()),
+        mFirstScene(context.scene_generation()),
+        mFirstEdits(context.scene_edits()) {
         const auto computer = core::computer_name();
         if (!computer.empty()) {
             mComputer = std::format("{} {}", CONJURE_PLATFORM_NAME, computer);
@@ -292,6 +295,20 @@ namespace conjure::editor {
             context.mAutosave->finish(context);
         }
         return std::move(context.mAutosave);
+    }
+
+    void scene_autosave::set_loaded_path(editor_context &context, const std::string &path) {
+        auto &scenes = context.scene_manager();
+        auto records = scenes.capture_records();
+        if (records.scenes.empty()) {
+            return;
+        }
+        // The first one is the scene the editor shows, as in bind_engine(). Like a scene loaded from a file, it has
+        // a path and no asset.
+        auto &shown = records.scenes.front().info;
+        shown.path = path;
+        shown.asset = {};
+        scenes.restore_records(records);
     }
 
     void scene_autosave::discover() {
@@ -379,7 +396,7 @@ namespace conjure::editor {
             finish(context);
         }
         if (!context.has_scene() || !context.scene_dirty() || !context.play().is_editing() ||
-            context.undo().has_open_transaction() || (!beforePlay && mDragging)) {
+            (!beforePlay && mDragging)) {
             return;
         }
         if (mCaptured == context.scene_edits() && mCapturedPath == context.scene_path() &&
@@ -391,13 +408,20 @@ namespace conjure::editor {
             mDue = now + INTERVAL_SECONDS;
             mScheduled = true;
         }
-        if (!beforePlay && now < mDue) {
+        // A connected program can keep a group of changes open for as long as it likes. The copy waits one more
+        // interval for its end. Half a group is better than no copy.
+        const auto due = context.undo().has_open_transaction() ? mDue + INTERVAL_SECONDS : mDue;
+        if (!beforePlay && now < due) {
             return;
         }
         mDue = now + INTERVAL_SECONDS;
         const auto result = capture(context);
         if (!result.has_value()) {
             warn(result.get_error().message());
+        }
+        if (beforePlay) {
+            // The game may crash the editor as it starts, so the copy is on disk before any of its code runs.
+            finish(context);
         }
     }
 
@@ -407,6 +431,13 @@ namespace conjure::editor {
         }
         core::json::writer writer = {};
         CONJURE_TRY(scene::scene_serializer::save_scene(context.scene(), writer));
+        if (mActive.lock.held() && absent(mActive.lock.path())) {
+            // Somebody emptied the folder, which only Windows prevents for a file in use. Without its name the lock
+            // protects nothing, so the copy starts again under a new one.
+            (void) remove(mActive);
+            mActive.lock.release();
+            mActive.checksum.clear();
+        }
         if (!mActive.lock.held()) {
             const auto parent = mFolder.parent_path();
             if (absent(parent)) {
@@ -466,14 +497,19 @@ namespace conjure::editor {
         if (!record.lock.held()) {
             return core::status::success();
         }
-        if (!safe_folder(mFolder)) {
+        // What somebody deleted from outside needs no removing.
+        if (!absent(mFolder) && !safe_folder(mFolder)) {
             return io_error("The folder for recovery copies changed.");
         }
-        if (!record.checksum.empty()) {
+        if (!record.checksum.empty() && !absent(record.file)) {
             CONJURE_TRY(verify_copy(record.file, record.checksum));
             CONJURE_TRY(vfs::remove_native_entry_below(
               mProject, record.file.lexically_relative(mProject), vfs::native_cleanup::ENTRY
             ));
+        }
+        if (absent(record.lock.path())) {
+            record.lock.release();
+            return core::status::success();
         }
         return record.lock.release_and_remove();
     }
@@ -517,8 +553,16 @@ namespace conjure::editor {
         return core::status::success();
     }
 
+    bool scene_autosave::untouched(const editor_context &context) const noexcept {
+        return context.scene_generation() == mFirstScene && context.scene_edits() == mFirstEdits;
+    }
+
     core::result<void> scene_autosave::open_copy(editor_context &context) {
-        if (mOffers.empty() || context.scene_dirty() || !context.play().is_editing() ||
+        // A copy opened while the editor quits would count as the scene that was open, and be removed with it.
+        if (mOffers.empty() || context.engine().is_quit_requested()) {
+            return support::invalid_args("The recovery copy cannot be opened now.");
+        }
+        if (context.scene_dirty() || !context.play().is_editing() ||
             context.undo().has_open_transaction() || !context.pending_import_files().empty() ||
             !context.pending_list_question().empty() || context.imports().running() ||
             (context.host() && context.host()->has_pending_project_open())) {
@@ -534,6 +578,7 @@ namespace conjure::editor {
         vfs::memory_file_system files;
         CONJURE_TRY(files.write_text_file("copy.scene.json", payload(record)));
         CONJURE_TRY(context.scene_manager().load_file(files, "copy.scene.json", scene::load_mode::REPLACE));
+        set_loaded_path(context, matches ? details.path : "");
         context.undo().clear();
         context.selection().clear();
         context.set_scene_state(true, matches ? details.path : "");
@@ -594,7 +639,9 @@ namespace conjure::editor {
             (void) vfs::remove_native_entry_below(root, stage, vfs::native_cleanup::ENTRY);
             return io_error("The destination changed. The recovered scene is still unsaved.");
         }
-        const auto moved = vfs::move_native_entry_below(root, stage, relative);
+        // STORE, because some Linux drives (NFS) have no rename that refuses a taken name, and no name could be saved
+        // there. On those it checks the name once more and renames. Elsewhere it is the same move as COMMIT.
+        const auto moved = vfs::move_native_entry_below(root, stage, relative, vfs::native_move::STORE);
         if (!moved.has_value()) {
             (void) vfs::remove_native_entry_below(root, stage, vfs::native_cleanup::ENTRY);
             return moved.get_error();

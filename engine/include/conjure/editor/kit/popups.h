@@ -8,7 +8,6 @@
 #include "conjure/core/math.h"
 #include "conjure/core/types.h"
 
-#include <initializer_list>
 #include <optional>
 #include <span>
 #include <string>
@@ -676,45 +675,14 @@ namespace conjure::editor::kit {
     // Modal dialogs
 
     /// <summary>
-    /// A prompt marks an irreversible action or unsafe code with a warning and a failure with a red sign.
-    /// </summary>
-    enum class prompt_sign : u8 {
-        NONE = 0,
-        WARNING,
-        FAILURE
-    };
-
-    /// <summary>
     /// A compact size for a prompt. Counts in 1024s, with labels such as 100 MB and 5.2 GB.
     /// </summary>
     [[nodiscard]] CONJURE_API std::string prompt_size(u64 bytes);
 
     /// <summary>
-    /// A byte range in one UTF-8 prompt sentence. Start and end on character boundaries.
-    /// </summary>
-    struct prompt_span {
-        usize start = 0;
-        usize length = 0;
-    };
-
-    /// <summary>
-    /// A fact in a prompt. A path or name on its own has no label.
-    /// </summary>
-    struct prompt_fact {
-        std::string_view label = {};
-        std::string_view value = {};
-        bool folder = false;
-    };
-
-    /// <summary>
-    /// A heading inside a prompt-style panel, drawn the same way as a modal headline.
+    /// A heading inside a prompt-style panel, drawn the same way as a prompt's title.
     /// </summary>
     CONJURE_API void prompt_heading(std::string_view key, std::string_view text);
-
-    /// <summary>
-    /// A sunken group of facts, wrapping long paths inside the prompt.
-    /// </summary>
-    CONJURE_API void prompt_facts(std::initializer_list<prompt_fact> values);
 
     /// <summary>
     /// Starts a labelled prompt row. Only the first row keeps the normal gap above it.
@@ -729,7 +697,7 @@ namespace conjure::editor::kit {
         f32 minWidth = DIALOG_MIN_WIDTH;        // at 100 %
         std::string_view note = {};             // one quiet line under the body, BODY in MUTED. buttons() draws it, so
                                                 // its text has to live until then
-        bool prompt = false;                    // headline in the body instead of a title bar
+        bool prompt = false;                    // title() in the body instead of a title bar
     };
 
     /// <summary>
@@ -746,7 +714,10 @@ namespace conjure::editor::kit {
                                                 // the keyboard starts on Cancel
         bool alternativeLeft = false;           // another way out, such as changing the limit
         bool focusConfirm = false;              // prefer this to the scrolling body when safe
-        bool primaryAlternative = false;        // put a safe primary action before a destructive confirmation
+        bool primaryAlternative = false;        // the alternative is the safe primary action beside a destructive
+                                                // confirm: it stands first, Enter presses it and the keyboard starts
+                                                // on it
+        bool alternativeEnabled = true;         // false: the alternative is disabled
     };
 
     /// <summary>
@@ -798,14 +769,12 @@ namespace conjure::editor::kit {
             bool mPrompt = false;
             bool mWarning = false;
             bool mForm = false;
-            bool mChoice = false;
-            bool mFileList = false;
             std::string mPromptKey = {};
             std::string_view mNote = {};    // dialog_props::note, which buttons() draws
 
         public:
             /// <summary>
-            /// Opens a prompt without a title bar, ready for headline() or message().
+            /// Opens a prompt without a title bar, ready for title().
             /// </summary>
             explicit modal_dialog(std::string_view key);
 
@@ -843,8 +812,8 @@ namespace conjure::editor::kit {
             /// The dialog's note as the body's last line, when it has one, and the button row, DIALOG_PADDING below
             /// the body: kit buttons keyed "confirm", "alternative" and "cancel".
             /// Returns the button pressed, or CONFIRM on Enter (when the default button is enabled and not
-            /// destructive) and CANCEL on Escape, as long as the dialog has the keyboard and nothing was open above it
-            /// when the frame began:
+            /// destructive; ALTERNATIVE when that is the safe primary action beside a destructive one) and CANCEL on
+            /// Escape, as long as the dialog has the keyboard and nothing was open above it when the frame began:
             /// Enter on another item the keyboard focused (a button of the row or of the body) presses that one
             /// instead, Enter or Escape that a field being edited takes ends the edit (Enter commits it and then
             /// confirms; Escape only cancels the edit), and the key that opened the dialog or closed a popup above it
@@ -860,55 +829,9 @@ namespace conjure::editor::kit {
             void title(std::string_view text, std::string_view icon, colour_token colour, bool guarded = false);
 
             /// <summary>
-            /// The action and optional consequence. A folder named in either sentence is marked inline.
-            /// </summary>
-            void headline(
-              std::string_view text,
-              std::string_view line = {},
-              prompt_sign sign = prompt_sign::NONE,
-              prompt_span folder = {},
-              prompt_span lineFolder = {}
-            );
-
-            /// <summary>
-            /// A question or message with an optional subject to emphasise.
-            /// </summary>
-            void message(std::string_view text, prompt_span subject = {});
-
-            /// <summary>
-            /// Centred values in a sunken strip. Long facts wrap to keep the whole value visible.
-            /// </summary>
-            void facts(std::initializer_list<prompt_fact> values);
-
-            /// <summary>
-            /// One inset of labelled facts with the values aligned and continuations in the value column.
-            /// </summary>
-            void fact_table(std::initializer_list<prompt_fact> values);
-
-            /// <summary>
-            /// Show skipped names and reasons together, outside any folded list. The action remains available.
-            /// </summary>
-            void skipped(std::string_view heading, std::span<const prompt_fact> reasons);
-
-            /// <summary>
             /// A labelled row. The next field takes the rest of the line.
             /// </summary>
             void form_row(std::string_view label);
-
-            /// <summary>
-            /// The one optional check above the buttons. Its explanation appears on hover.
-            /// </summary>
-            void choice(std::string_view key, std::string_view label, bool &checked, std::string_view help);
-
-            /// <summary>
-            /// A scrolling list. Pass the counted noun ("3 Files") for a disclosure, or leave it open.
-            /// </summary>
-            void files(std::string_view key, std::span<const std::string> names, std::string_view counted = {});
-
-            /// <summary>
-            /// A moving bar, or a measured fraction and its count when total is known.
-            /// </summary>
-            void progress(usize done = 0, usize total = 0);
 
             /// <summary>
             /// Closes the dialog (from inside its scope); the focus goes back to the window that had it.

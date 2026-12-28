@@ -1,9 +1,11 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/folder_link.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
 #include "engine_test_support.h"
 
+#include "conjure/core/error.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/json.h"
 #include "conjure/core/log.h"
@@ -21,6 +23,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 // project.h (docs/design/06_engine_loop.md 2.10, R39, R52, R53): load, validation errors, extensions
@@ -302,6 +305,33 @@ TEST_SUITE("engine/project") {
         SUBCASE("missing explicit file") {
             CONJURE_CHECK_ERROR(project::load(directory.path() / "Gone.cnjr"), engine_error::PROJECT_NOT_FOUND);
         }
+    }
+
+    TEST_CASE("project - a folder opens through a link under the link's own path, and a broken link does not") {
+        temp_directory directory("engine_project_link");
+        CONJURE_REQUIRE_OK(directory.write_text("real/Game.cnjr", R"({"name":"Linked"})"));
+        const auto real = directory.path() / "real";
+        const auto link = directory.path() / "link";
+        const std::string refused = link_folder(real, link);
+        REQUIRE_MESSAGE(refused.empty(), "cannot link a folder: " << refused);
+        const auto found = project::locate(link);
+        CONJURE_REQUIRE_OK(found);
+        CHECK(found.value() == link / "Game.cnjr");
+        const auto opened = project::load(link);
+        CONJURE_REQUIRE_OK(opened);
+        CHECK(opened.value().game_name() == "Linked");
+        CHECK(opened.value().root_directory() == link);
+        CHECK(opened.value().file_path() == link / "Game.cnjr");
+        // A link inside the folder is no project file, whatever it is called.
+        const std::string second = link_folder(real, real / "Other.cnjr");
+        REQUIRE_MESSAGE(second.empty(), "cannot link a folder: " << second);
+        CONJURE_CHECK_ERROR(project::locate(link), core::error_code::IO_FAILURE);
+        std::error_code error = {};
+        std::filesystem::remove(real / "Other.cnjr", error);
+        REQUIRE_FALSE(error);
+        REQUIRE(std::filesystem::remove(real / "Game.cnjr", error));
+        REQUIRE(std::filesystem::remove(real, error));
+        CONJURE_CHECK_ERROR(project::locate(link), core::error_code::IO_FAILURE);
     }
 
     TEST_CASE("project_file_name - portable names keep their spaces and unsafe ones use the game stem") {

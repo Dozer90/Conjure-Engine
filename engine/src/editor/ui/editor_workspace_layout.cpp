@@ -492,9 +492,28 @@ namespace conjure::editor::ui {
         }
         mDefaultLayoutPending = false;
         state.active = entry->id;
-        mSavedOpenStates.clear();
         for (auto &instance : mInstances) {
             instance.panel->set_open(false);
+        }
+        // A panel whose module is not loaded takes its state from the layout as well, for when the module loads. One
+        // the layout does not name is closed, as the loaded ones are.
+        std::erase_if(mSavedOpenStates, [this](const auto &saved) { return mPanels.find(saved.first) != nullptr; });
+        for (auto &saved : mSavedOpenStates) {
+            saved.second = false;
+        }
+        const auto remember = [&](auto &&self, const layout_node &node) -> void {
+            for (const auto &tab : node.tabs) {
+                if (!known(tab)) {
+                    remember_open_state(tab.name, tab.open);
+                }
+            }
+            for (const auto &child : node.children) {
+                self(self, child);
+            }
+        };
+        remember(remember, entry->data.dock);
+        for (const auto &box : entry->data.floating) {
+            remember(remember, box.tree);
         }
         const auto place = [&](auto &&self, const layout_node &node, ImGuiID dock) -> void {
             if (!node.children.empty()) {
@@ -727,9 +746,13 @@ namespace conjure::editor::ui {
         }
         const ImGuiDockNode *root = node != nullptr ? ImGui::DockNodeGetRootNode(node) : nullptr;
         if (root == nullptr || root->IsFloatingNode()) {
-            // Loose, or in a floating node: in front of the other windows, the focus left where it is (its tab, if
-            // it has one, is selected below).
-            ImGui::BringWindowToDisplayFront(window->RootWindowDockTree);
+            // Loose, or in a floating node: in front of the other windows but never over an open dialog, the focus
+            // left where it is (its tab, if it has one, is selected below).
+            if (ImGuiWindow *modal = ImGui::FindBlockingModal(window); modal != nullptr) {
+                ImGui::BringWindowToDisplayBehind(window->RootWindowDockTree, modal);
+            } else {
+                ImGui::BringWindowToDisplayFront(window->RootWindowDockTree);
+            }
         }
         if (node == nullptr) {
             mFrontFrames = 0;

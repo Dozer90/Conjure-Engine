@@ -3,10 +3,15 @@
 #include "editor_test_support.h"
 
 #include "conjure/testing/folder_link.h"
+#include "conjure/testing/temp_directory.h"
 
 #include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_extension_desc.h"
+#include "conjure/assets/asset_importer.h"
 #include "conjure/assets/asset_meta.h"
+#include "conjure/assets/binary_asset.h"
 #include "conjure/core/clock.h"
+#include "conjure/core/executable_path.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/types.h"
 #include "conjure/editor/background_imports.h"
@@ -14,11 +19,18 @@
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/engine/project.h"
+#include "conjure/modules/module_context.h"
+#include "conjure/modules/module_entry.h"
+#include "conjure/modules/module_manager.h"
+#include "conjure/modules/module_registrar.h"
 #include "editor/core/asset_move_files.h"
 #include "editor/core/undo_payload_store.h"
 
+#include <array>
 #include <filesystem>
+#include <format>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -52,6 +64,60 @@ namespace {
 
     constexpr std::string_view STONE_PATH = "assets://Stone.png";
     constexpr std::string_view COPY_PATH = "assets://Stone 2.png";
+
+    // The saved index as a start after a crash would find it, read while a source is being imported. A case imports
+    // one source at a time, which happens on the main thread.
+    struct index_reading {
+        std::filesystem::path file = {};
+        std::vector<std::string> seen = {};
+    };
+
+    index_reading &probed_index() {
+        static index_reading sReading = {};
+        return sReading;
+    }
+
+    class index_probe_importer final : public assets::asset_importer {
+        private:
+            std::array<std::string_view, 1> mExtensions = {".probe"};
+
+        public:
+            index_probe_importer() {}
+            ~index_probe_importer() override {}
+
+            [[nodiscard]] std::string_view id() const noexcept override {
+                return "test.asset_duplicate.probe";
+            }
+            [[nodiscard]] u32 version() const noexcept override {
+                return 1;
+            }
+            [[nodiscard]] std::span<const std::string_view> extensions() const noexcept override {
+                return mExtensions;
+            }
+            [[nodiscard]] core::result<assets::import_output> import(assets::import_context &context) const override {
+                if (!probed_index().file.empty()) {
+                    probed_index().seen.push_back(read_text_file(probed_index().file));
+                }
+                assets::imported_asset cooked = {};
+                cooked.type = assets::asset_type_traits<assets::binary_asset>::id();
+                cooked.payload.assign(context.source_bytes().begin(), context.source_bytes().end());
+                assets::import_output output = {};
+                output.assets.push_back(std::move(cooked));
+                return output;
+            }
+    };
+
+    [[nodiscard]] std::unique_ptr<assets::asset_importer> create_index_probe() {
+        return std::make_unique<index_probe_importer>();
+    }
+
+    modules::module_entry_status index_probe_entry(modules::module_context &context) {
+        assets::importer_extension_desc importer = {};
+        importer.id = "test.asset_duplicate.probe";
+        importer.create = &create_index_probe;
+        context.registrar().register_extension(importer);
+        return modules::module_entry_status::OK;
+    }
 }
 
 TEST_SUITE("editor/asset_duplicate") {
@@ -376,6 +442,242 @@ TEST_SUITE("editor/asset_duplicate") {
             CHECK_FALSE(std::filesystem::exists(live));
             CHECK(read_text_file(session / slot / "0.meta") == "meta");
         }
+    }
+
+    TEST_CASE("asset.duplicate - recovery accepts each spelling of the assets folder that project.json can hold") {
+        headless_editor editor = {};
+        const auto project = editor.project_directory();
+        const auto session = project / ".conjure/undo/interrupted";
+        const std::string slot = "0000000000000001.tmp";
+        auto folder = project / "assets/";
+        std::string noted = "assets/";
+        std::string copy = "assets/Copy.png";
+        SUBCASE("a closing separator") {}
+        SUBCASE("in the note alone") {
+            folder = project / "assets";
+        }
+        SUBCASE("in the project alone") {
+            noted = "assets";
+        }
+        SUBCASE("the project folder itself") {
+            folder = project / "";
+            noted = ".";
+            copy = "Copy.png";
+        }
+        const auto live = project / copy;
+        write_file_with_folders(session / slot / "0.meta", "meta");
+        write_file_with_folders(live, "source");
+        const auto id = moving::identity(live, false);
+        CONJURE_REQUIRE_OK(id);
+        const auto names = core::json::array({core::json::object({
+          {"from", ".conjure/undo/interrupted/" + slot + "/0"}, {"to", copy}, {"dir", false}, {"id", id.value()}
+        })});
+        const auto note = core::json::object({
+          {"assets", noted}, {"copySlot", slot}, {"moves", names}, {"documents", core::json::document::array()}
+        });
+        write_file_with_folders(session / "asset-move.json", note.to_string());
+        std::vector<std::string> warnings = {};
+        CONJURE_REQUIRE_OK(moving::recover({project, folder}, session, &warnings));
+        CHECK(warnings.empty());
+        CHECK_FALSE(moving::pending(session));
+        CHECK_FALSE(std::filesystem::exists(live));
+        CHECK(read_text_file(session / slot / "0") == "source");
+    }
+
+    TEST_CASE("asset.duplicate - a failed import leaves no copy, no record, and no interrupted move") {
+        headless_editor editor = {};
+        editor.log().allow_errors();   // The import of the copy fails on purpose.
+        add_stone(editor);
+        SUBCASE("the usual assets folder") {}
+        SUBCASE("an assets folder written with a closing separator") {
+            (void) editor.ok("project.set_settings", core::json::object({
+              {"settings", core::json::object({{"assets_root", "assets/"}})}
+            }));
+        }
+        auto &context = editor.context();
+        const auto root = editor.project_directory() / "assets";
+        write_file_with_folders(root / "Stone.png", "not a picture");
+        const auto before = project_file_snapshot(editor.project_directory());
+        CHECK_FALSE(editor.send("asset.duplicate", duplicate_args(STONE_PATH)).ok);
+        CHECK(project_file_snapshot(editor.project_directory()) == before);
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        CHECK_FALSE(database.find_by_path(COPY_PATH).has_value());
+        CHECK_FALSE(database.has_open_batch());
+        const auto session = context.undo_payloads().move_session();
+        CONJURE_REQUIRE_OK(session);
+        CHECK_FALSE(moving::pending(session.value()));
+        // An interrupted move would refuse every later one.
+        write_file_with_folders(root / "Map.txt", "loose");
+        (void) editor.ok("asset.duplicate", duplicate_args("assets://Map.txt"));
+        CHECK(read_text_file(root / "Map 2.txt") == "loose");
+    }
+
+    TEST_CASE("asset.duplicate - the files of a folder are imported together") {
+        headless_editor editor = {};
+        const auto root = editor.project_directory();
+        for (const auto *name : {"a", "b", "c"}) {
+            write_file_with_folders(root / std::format("assets/Pack/{}.dat", name), name);
+            (void) editor.ok("asset.import", core::json::object({{"source", std::format("Pack/{}.dat", name)}}));
+        }
+        (void) editor.ok("asset.duplicate", duplicate_args("assets://Pack"));
+        // The log holds the last import only.
+        CHECK(read_text_file(root / ".conjure/cache/import_log.txt").starts_with("imported 3 source(s)"));
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        for (const auto *name : {"a", "b", "c"}) {
+            const auto copy = database.find_by_path(std::format("assets://Pack 2/{}.dat", name));
+            REQUIRE(copy.has_value());
+            CHECK_FALSE(database.is_stale(*copy));
+        }
+    }
+
+    TEST_CASE("asset.duplicate - the saved index names a copy only once the move is complete") {
+        modules::static_module_desc desc = {};
+        desc.identifier = "asset_duplicate_probe";
+        desc.manifestJson =
+          R"({"schema": 1, "name": "test.asset_duplicate_probe", "version": "1.0.0", "kind": "plugin", "engine": "*"})";
+        desc.entry = modules::detail::static_entry<&index_probe_entry>();
+        headless_editor editor = {};
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().modules());
+        const auto added = manager.add_static_module(desc);
+        CONJURE_REQUIRE_OK(added);
+        CONJURE_REQUIRE_OK(manager.load(added.value()));
+        write_file_with_folders(editor.project_directory() / "assets/Thing.probe", "thing");
+        (void) editor.ok("asset.import", core::json::object({{"source", "Thing.probe"}}));
+        const auto index = editor.project_directory() / ".conjure/cache/db.bin";
+        probed_index() = {.file = index};
+        const auto answer = editor.send("asset.duplicate", duplicate_args("assets://Thing.probe"));
+        const auto seen = probed_index().seen;
+        probed_index() = {};
+        REQUIRE_MESSAGE(answer.ok, answer.errorMessage);
+        REQUIRE_FALSE(seen.empty());
+        CHECK(seen.front().find("Thing.probe") != std::string::npos);
+        CHECK(seen.front().find("Thing 2.probe") == std::string::npos);
+        CHECK(read_text_file(index).find("Thing 2.probe") != std::string::npos);
+    }
+
+    TEST_CASE("asset.duplicate - an assets folder that Undo can't reach refuses before anything is copied") {
+        const testing::temp_directory temp("duplicate_assets");
+        const auto project = temp.path() / "project";
+        const auto shared = temp.path() / "shared";
+        write_file_with_folders(shared / "Map.txt", "shared");
+        std::string_view folder = "../shared";
+        SUBCASE("outside the project") {}
+        SUBCASE("a link") {
+            folder = "assets";
+            write_file_with_folders(project / "note.txt", "makes the project folder");
+            const auto made = testing::link_folder(shared, project / "assets");
+            REQUIRE_MESSAGE(made.empty(), made);
+        }
+        write_file_with_folders(project / "project.cnjr", std::format(
+          R"({{"schema_version":1,"name":"External","assets_root":"{}"}})", folder
+        ));
+        headless_editor editor = {};
+        editor.trust_project(project);
+        (void) editor.ok("project.open", core::json::object({{"path", project.generic_string()}, {"discard", true}}));
+        editor.pump(2);
+        REQUIRE(editor.ok("project.info").root()["name"].as_string() == "External");
+        editor_test::parked_client client(editor);
+        const auto refused = client.dispatch("asset.duplicate", duplicate_args("assets://Map.txt"));
+        REQUIRE(refused.has_value());
+        CHECK_FALSE(refused->ok);
+        CHECK(refused->errorMessage.find("assets folder") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(shared / "Map 2.txt"));
+    }
+
+    TEST_CASE("asset.duplicate - a read-only source gives a copy that can be written") {
+        headless_editor editor = {};
+        const auto root = editor.project_directory() / "assets";
+        write_file_with_folders(root / "Map.txt", "kept");
+        constexpr auto WRITE = std::filesystem::perms::owner_write;
+        std::error_code error = {};
+        std::filesystem::permissions(root / "Map.txt", std::filesystem::perms::owner_read, error);
+        REQUIRE_FALSE(error);
+        const auto answer = editor.send("asset.duplicate", duplicate_args("assets://Map.txt"));
+        std::filesystem::permissions(root / "Map.txt", WRITE, std::filesystem::perm_options::add, error);
+        REQUIRE_FALSE(error);
+        REQUIRE_MESSAGE(answer.ok, answer.errorMessage);
+        CHECK(read_text_file(root / "Map 2.txt") == "kept");
+        CHECK((std::filesystem::status(root / "Map 2.txt", error).permissions() & WRITE) == WRITE);
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(root / "Map 2.txt"));
+    }
+
+    TEST_CASE("asset.duplicate - an unsaved open scene asks to be saved") {
+        headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        (void) editor.create_entity("Unsaved");
+        const auto refused = editor.send("asset.duplicate", duplicate_args(editor_test::TEST_SCENE));
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorMessage == "Save test before duplicating it.");
+        (void) editor.ok("scene.save");
+        (void) editor.ok("asset.duplicate", duplicate_args(editor_test::TEST_SCENE));
+    }
+
+    TEST_CASE("asset.duplicate - a broken UI document is named, and doesn't stop the copy of another") {
+        headless_editor editor = {};
+        editor.log().allow_errors();   // The watcher may import the broken document meanwhile.
+        (void) editor.ok("ui.create", core::json::object({{"path", "ui/hud"}, {"kind", "SCREEN"}}));
+        (void) editor.ok("ui.create", core::json::object({{"path", "ui/old"}, {"kind", "SCREEN"}}));
+        const auto root = editor.project_directory() / "assets/ui";
+        write_file_with_folders(root / "old.ui.json", "{\n<<<<<<< ours\n}");
+        (void) editor.ok("asset.duplicate", duplicate_args("assets://ui/hud.ui.json"));
+        CHECK(std::filesystem::exists(root / "hud 2.ui.json"));
+        const auto refused = editor.send("asset.duplicate", duplicate_args("assets://ui/old.ui.json"));
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorMessage.find("ui/old.ui.json") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(root / "old 2.ui.json"));
+    }
+
+    TEST_CASE("asset.duplicate - a number taken in another letter case is skipped beyond ASCII too") {
+        headless_editor editor = {};
+        const auto root = editor.project_directory() / "assets";
+        const std::string lower = "\xC3\xA9t\xC3\xA9";
+        const std::string upper = "\xC3\x89t\xC3\xA9";
+        write_file_with_folders(root / moving::native(lower + ".txt"), "source");
+        write_file_with_folders(root / moving::native(upper + " 2.txt"), "keep");
+        (void) editor.ok("asset.duplicate", duplicate_args("assets://" + lower + ".txt"));
+        CHECK(read_text_file(root / moving::native(lower + " 3.txt")) == "source");
+        CHECK(read_text_file(root / moving::native(upper + " 2.txt")) == "keep");
+    }
+
+    TEST_CASE("asset.duplicate - a font and its glyph list get the same free number") {
+        constexpr std::string_view LIST =
+          R"({"format":"conjure.font_glyphs","version":1,"characters":[97],"sizesPx":[16],"outlinesPx":[]})";
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        options.beforeStart = [&](const std::filesystem::path &project) {
+            const auto fonts = project / "assets/fonts";
+            write_file_with_folders(
+              fonts / "title.font.json",
+              R"({"format":"conjure.font","version":1,"faces":{"regular":"face.ttf"},"render":{"mode":"DYNAMIC"}})"
+            );
+            write_file_with_folders(fonts / "title.glyphs.json", LIST);
+            write_file_with_folders(fonts / "title 2.glyphs.json", "held");
+            std::error_code error = {};
+            std::filesystem::copy_file(
+              core::executable_directory() / "engine/fonts/inter/Inter-Regular.ttf", fonts / "face.ttf", error
+            );
+            REQUIRE_FALSE(error);
+        };
+        headless_editor editor(options);
+        const auto fonts = editor.project_directory() / "assets/fonts";
+        auto args = duplicate_args("assets://fonts/title.font.json");
+        SUBCASE("the font alone") {}
+        SUBCASE("both selected") {
+            args = core::json::object({{"assets", core::json::array({
+              "assets://fonts/title.font.json", "assets://fonts/title.glyphs.json"
+            })}});
+        }
+        const auto copies = editor.ok("asset.duplicate", args);
+        CHECK(copies.root()["files"].as_u64() == 2);
+        CHECK(std::filesystem::exists(fonts / "title 3.font.json"));
+        CHECK(read_text_file(fonts / "title 3.glyphs.json") == LIST);
+        CHECK(read_text_file(fonts / "title 2.glyphs.json") == "held");
+        CHECK_FALSE(std::filesystem::exists(fonts / "title 2.font.json"));
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(fonts / "title 3.font.json"));
+        CHECK_FALSE(std::filesystem::exists(fonts / "title 3.glyphs.json"));
+        CHECK(read_text_file(fonts / "title.glyphs.json") == LIST);
     }
 
     TEST_CASE("asset.duplicate - the UI copy has a unique contract and the original stays intact") {

@@ -70,7 +70,7 @@ namespace conjure::editor::ui {
             std::string mNewProblem = "";
             std::string mRecentProblem = "";
             bool mListed = false;
-            bool mStartupProblemTaken = false;              // the host's startup problem became mOpenProblem once
+            bool mStartupProblemTaken = false;              // the host's startup problem became mOpenProblem
 
         public:
             start_screen();
@@ -83,8 +83,9 @@ namespace conjure::editor::ui {
             /// <summary>
             /// Draws the screen over the main viewport's work area (between the menu bar and the status bar). Does
             /// nothing outside an ImGui frame. The first draw in a frame takes the host's startup problem (why
-            /// --project could not be opened) as the Open problem, so the screen says it until the next Open attempt;
-            /// drawing needs a current kit context, without which nothing is drawn.
+            /// --project could not be opened) as the Open problem, so the screen says it until the next Open attempt,
+            /// and the first draw after a question about renaming an old project takes it again (why the rename
+            /// failed); drawing needs a current kit context, without which nothing is drawn.
             /// </summary>
             void draw(editor_context &context);
 

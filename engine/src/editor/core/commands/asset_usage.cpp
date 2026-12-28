@@ -10,6 +10,7 @@
 #include "conjure/assets/asset_type_registry.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/jobs/job_system.h"
+#include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/path_utils.h"
 #include "conjure/ecs/serialization.h"
@@ -23,6 +24,7 @@
 
 #include <algorithm>
 #include <format>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -31,7 +33,9 @@ namespace conjure::editor::resolving {
     namespace {
 
         constexpr std::string_view SCRIPT_TYPE = "conjure.scripting.script_component";
+        constexpr std::string_view INSTANCE_TYPE = "conjure.scene.prefab_instance";
         constexpr std::string_view UNVERIFIED = "The field type is unknown. Keep this file or move it safely.";
+        constexpr std::string_view NEEDED_BY_SOURCE = "Another source file needs this file.";
 
         [[nodiscard]] std::string token(std::string_view name) {
             return core::str::replace_all(core::str::replace_all(name, "~", "~0"), "/", "~1");
@@ -42,6 +46,7 @@ namespace conjure::editor::resolving {
             inventory items = {};
             std::map<std::string, std::string, std::less<>> keys = {};
             std::multimap<u64, std::string> classes = {};
+            other_spellings spellings = {};
             site here = {};
 
             void add(item &asset, const std::string &pointer, storage kind, std::string_view reason = {}) const {
@@ -140,6 +145,10 @@ namespace conjure::editor::resolving {
                     }
                     return;
                 }
+                if (name == INSTANCE_TYPE) {
+                    scalar(value["prefab"], prefix + "/prefab", storage::INSTANCE);
+                    return;
+                }
                 const auto &registry = context.components();
                 const auto id = registry.find(core::string_id(name));
                 if (id.is_valid()) {
@@ -173,6 +182,7 @@ namespace conjure::editor::resolving {
 
             void document(const std::string &name, const std::string &source) {
                 if (name.empty() || moving::editable(name) || core::str::iends_with(name, ".cs")) {
+                    const bool model = core::str::iends_with(name, ".gltf");
                     moving::changes probe = {};
                     probe.root.projectFile = context.project()->file_name();
                     probe.observe = [&](std::string_view path, std::string_view pointer) {
@@ -187,6 +197,9 @@ namespace conjure::editor::resolving {
                                 const auto id = core::uuid::parse(pair.second);
                                 return id && context.names_asset(full, *id);
                             });
+                        }
+                        if (found == keys.end() && model) {
+                            found = keys.find(spellings.find(full));
                         }
                         if (found != keys.end()) {
                             const bool known = !pointer.empty();
@@ -282,6 +295,32 @@ namespace conjure::editor::resolving {
         };
     }
 
+    void other_spellings::add(const std::string &path) {
+        const auto [entry, added] = files.try_emplace(core::str::fold_case_unicode(path), path);
+        if (!added && entry->second != path) {
+            entry->second.clear();   // two files share it, so only the exact spelling can tell them apart
+        }
+    }
+
+    std::string other_spellings::find(std::string_view path) const {
+        constexpr std::string_view SCHEME = "assets://";
+        const auto entry = files.find(core::str::fold_case_unicode(path));
+        if (entry == files.end() || entry->second.empty() || entry->second == path || !path.starts_with(SCHEME)) {
+            return {};
+        }
+        const auto file = [&](std::string_view name) {
+            return assets / moving::native(name.substr(SCHEME.size()));
+        };
+        const auto named = file(path);
+        const auto listed = file(entry->second);
+        std::error_code error = {};
+        if (std::filesystem::exists(core::native_path(named), error) &&
+            !std::filesystem::equivalent(core::native_path(named), core::native_path(listed), error)) {
+            return {};
+        }
+        return entry->second;
+    }
+
     inventory inspect(
       editor_context &context, std::span<const assets::asset_id> ids, const std::set<std::string> &files
     ) {
@@ -315,6 +354,10 @@ namespace conjure::editor::resolving {
         if (scan.items.empty()) {
             return {};
         }
+        scan.spellings.assets = root.assets;
+        for (const auto &[path, key] : scan.keys) {
+            scan.spellings.add(path);
+        }
         for (auto &[key, entry] : scan.items) {
             if (!entry.part.empty()) {
                 continue;
@@ -332,7 +375,22 @@ namespace conjure::editor::resolving {
             for (const auto &owner : database.owners_of_side_file(entry.path)) {
                 if (const auto path = database.asset_path_of(owner)) {
                     scan.here = {.owner = *path};
-                    scan.add(entry, "", storage::UNCERTAIN, "Another source file needs this file.");
+                    scan.add(entry, "", storage::UNCERTAIN, NEEDED_BY_SOURCE);
+                }
+            }
+        }
+        const auto records = database.records();
+        for (const auto &record : records) {
+            if (record.is_sub_asset()) {
+                continue;
+            }
+            for (const auto &side : database.side_files_of(record.id)) {
+                const auto file = scan.keys.contains(side) ? std::string{} : scan.spellings.find(side);
+                const auto found = scan.keys.find(file);
+                const auto path = found == scan.keys.end() ? std::nullopt : database.asset_path_of(record.id);
+                if (path) {
+                    scan.here = {.owner = *path};
+                    scan.add(scan.items.at(found->second), "", storage::UNCERTAIN, NEEDED_BY_SOURCE);
                 }
             }
         }
@@ -341,7 +399,6 @@ namespace conjure::editor::resolving {
             scan.here = {.owner = project.file_name(), .stamp = core::hash::fnv1a64(projectText.value())};
             scan.document("", projectText.value());
         }
-        const auto records = database.records();
         std::vector<source_text> sources(records.size());
         const auto read = [&](usize begin, usize end) {
             for (usize index = begin; index < end; ++index) {

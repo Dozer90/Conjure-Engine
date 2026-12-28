@@ -3742,6 +3742,22 @@ namespace conjure::editor::support {
             };
             std::ranges::for_each(listing.files, collectOwners);
             std::ranges::for_each(listing.linkNames, collectOwners);
+            resolving::other_spellings spellings = {.assets = context.project()->assets_directory()};
+            std::ranges::for_each(listing.files, [&](const auto &file) { spellings.add(file); });
+            std::ranges::for_each(listing.linkNames, [&](const auto &file) { spellings.add(file); });
+            for (const auto &record : records) {
+                const auto name = record.is_sub_asset() ? std::nullopt : database.asset_path_of(record.id);
+                if (!name.has_value() || inside(*name)) {
+                    continue;
+                }
+                for (const auto &side : database.side_files_of(record.id)) {
+                    const bool exact = listing.files.contains(side) || listing.linkNames.contains(side);
+                    const auto file = exact ? std::string{} : spellings.find(side);
+                    if (!file.empty()) {
+                        note(file, *name);
+                    }
+                }
+            }
             const auto collect = [&](
               const std::string &user,
               const std::unordered_set<assets::asset_id> &ids,

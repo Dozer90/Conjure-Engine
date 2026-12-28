@@ -147,18 +147,35 @@ bool startup_watch::confirms(core::json::value report, bool scene, bool scripts)
 
 core::status startup_files::record(const std::filesystem::path &stage, bool destination) {
     using kind = core::vfs::native_entry_kind;
+    // The staged game is the export's own work. In the destination a person has to find the file.
+    const auto refuse = [destination](const std::filesystem::path &entry, const core::error &cause) {
+        if (!destination) {
+            return cause;
+        }
+        return core::make_error(
+          core::error_code::IO_FAILURE,
+          "The export folder contains a link or an unreadable file: '{}'",
+          startup_path(entry)
+        );
+    };
     complete = false;
     entries.clear();
     std::vector<std::filesystem::path> folders = {stage};
     while (!folders.empty()) {
         const auto folder = std::move(folders.back());
         folders.pop_back();
-        CONJURE_TRY_ASSIGN(const auto type, core::vfs::native_kind_of(folder));
-        if (type != kind::DIRECTORY) {
-            return core::error(core::error_code::IO_FAILURE, "The staged game folder changed.");
+        const auto type = core::vfs::native_kind_of(folder);
+        if (!type.has_value()) {
+            return refuse(folder, type.get_error());
         }
-        CONJURE_TRY_ASSIGN(const auto contents, core::vfs::list_native_directory(folder));
-        for (const auto &entry : contents) {
+        if (*type != kind::DIRECTORY) {
+            return refuse(folder, core::error(core::error_code::IO_FAILURE, "The staged game folder changed."));
+        }
+        const auto contents = core::vfs::list_native_directory(folder);
+        if (!contents.has_value()) {
+            return refuse(folder, contents.get_error());
+        }
+        for (const auto &entry : *contents) {
             if (destination && folder == stage && entry.path.filename() == EXPORT_WORK_DIRECTORY) {
                 continue;
             }
@@ -166,14 +183,14 @@ core::status startup_files::record(const std::filesystem::path &stage, bool dest
                 entries.emplace(entry.path, std::nullopt);
                 folders.push_back(entry.path);
             } else if (entry.kind == kind::REGULAR_FILE) {
-                CONJURE_TRY_ASSIGN(const auto identity, core::vfs::identify_native_file(entry.path));
-                entries.emplace(entry.path, identity);
+                const auto identity = core::vfs::identify_native_file(entry.path);
+                if (!identity.has_value()) {
+                    return refuse(entry.path, identity.get_error());
+                }
+                entries.emplace(entry.path, *identity);
             } else {
-                return core::make_error(
-                  core::error_code::IO_FAILURE,
-                  "Unexpected entry in the staged game: {}",
-                  startup_path(entry.path)
-                );
+                const auto text = std::format("Unexpected entry in the staged game: {}", startup_path(entry.path));
+                return refuse(entry.path, core::error(core::error_code::IO_FAILURE, text));
             }
         }
     }
@@ -187,11 +204,21 @@ core::status startup_files::verify(const std::filesystem::path &stage, bool dest
     }
     startup_files now = {};
     CONJURE_TRY(now.record(stage, destination));
+    const auto changed = [](const std::filesystem::path &entry) {
+        return core::make_error(
+          core::error_code::IO_FAILURE,
+          "The export folder has changed at '{}'. Check its contents and export again.",
+          startup_path(entry)
+        );
+    };
     for (const auto &[path, before] : entries) {
         const auto found = now.entries.find(path);
         // A scan may change attributes alone. Keep the file identity, size, and last write checks.
         if (found == now.entries.end() || before.has_value() != found->second.has_value()
             || (before && !before->same_file_and_time(*found->second))) {
+            if (destination) {
+                return changed(path);
+            }
             return core::make_error(core::error_code::IO_FAILURE, "The staged game changed: {}", startup_path(path));
         }
     }
@@ -200,6 +227,9 @@ core::status startup_files::verify(const std::filesystem::path &stage, bool dest
         for (const auto &[path, file] : now.entries) {
             if (entries.contains(path)) {
                 continue;
+            }
+            if (destination) {
+                return changed(path);
             }
             if (file) {
                 return core::make_error(

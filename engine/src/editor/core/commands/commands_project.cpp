@@ -13,6 +13,7 @@
 #include "conjure/assets/asset_meta.h"
 #include "core/foundation/local_time.h"
 #include "conjure/core/clock.h"
+#include "conjure/core/file_lock.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/math/transform.h"
@@ -220,6 +221,17 @@ namespace conjure::editor::support {
             return out.finish();
         }
 
+        /// <summary>
+        /// Whether the entry at 'path', of the kind 'kind', can hold a project. A link to a folder stands for that
+        /// folder, as it does when a project is opened.
+        /// </summary>
+        [[nodiscard]] bool holds_projects(const std::filesystem::path &path, core::vfs::native_entry_kind kind) {
+            using core::vfs::native_entry_kind;
+            std::error_code ignored = {};
+            return kind == native_entry_kind::DIRECTORY ||
+              (kind == native_entry_kind::LINK && std::filesystem::is_directory(core::native_path(path), ignored));
+        }
+
         [[nodiscard]] core::result<void> check_creation_folder(const std::filesystem::path &root) {
             const auto kind = core::vfs::native_kind_of(root);
             if (!kind.has_value()) {
@@ -228,7 +240,7 @@ namespace conjure::editor::support {
                 }
                 return io_error(std::string(kind.get_error().message()));
             }
-            if (kind.value() != core::vfs::native_entry_kind::DIRECTORY) {
+            if (!holds_projects(root, kind.value())) {
                 return io_error(std::format("Not a project folder: '{}'", shown_path(root)));
             }
             const auto entries = core::vfs::list_native_directory(root);
@@ -244,7 +256,98 @@ namespace conjure::editor::support {
             return core::status::success();
         }
 
-        // The files become visible only by an exclusive rename. A neighbour created after preflight always wins.
+        /// <summary>
+        /// What project.create makes before it writes the project's files. A creation that fails takes it away again
+        /// as long as it is still empty, so that the same name can be tried once more. What was there before stays.
+        /// </summary>
+        class new_project_folders {
+            private:
+                std::filesystem::path mRoot = {};
+                std::vector<std::filesystem::path> mMade = {};      // below mRoot, parents first
+                core::file_lock mLock = {};
+                bool mFreshRoot = false;
+                bool mFreshState = false;                           // .conjure came with the lock
+                bool mKept = false;
+
+            public:
+                /// <summary>
+                /// 'fresh' when the call that creates the project made the folder 'root' as well.
+                /// </summary>
+                new_project_folders(std::filesystem::path root, bool fresh);
+                ~new_project_folders();
+
+                new_project_folders(const new_project_folders &) = delete;
+                new_project_folders &operator=(const new_project_folders &) = delete;
+
+            public:
+                /// <summary>
+                /// Keeps other editors from writing a project in the folder. Before make(), so that nobody else uses
+                /// what this call makes.
+                /// </summary>
+                [[nodiscard]] core::result<void> lock();
+
+                /// <summary>
+                /// Makes the folder 'relative' below the root, unless it is there.
+                /// </summary>
+                [[nodiscard]] core::result<void> make(const std::filesystem::path &relative);
+
+                /// <summary>
+                /// The project is written: everything stays.
+                /// </summary>
+                void keep() noexcept;
+        };
+
+        new_project_folders::new_project_folders(std::filesystem::path root, bool fresh) :
+            mRoot(std::move(root)),
+            mFreshRoot(fresh) {}
+
+        new_project_folders::~new_project_folders() {
+            if (mKept) {
+                return;
+            }
+            // A folder that holds something by now refuses to go, and stays.
+            constexpr auto ENTRY = core::vfs::native_cleanup::ENTRY;
+            for (auto made = mMade.rbegin(); made != mMade.rend(); ++made) {
+                (void) core::vfs::remove_native_entry_below(mRoot, *made, ENTRY);
+            }
+            if (mFreshState) {
+                if (mLock.held()) {
+                    (void) mLock.release_and_remove();
+                }
+                (void) core::vfs::remove_native_entry_below(mRoot, ".conjure", ENTRY);
+            }
+            if (mFreshRoot) {
+                (void) core::vfs::remove_native_entry_below(mRoot.parent_path(), mRoot.filename(), ENTRY);
+            }
+        }
+
+        core::result<void> new_project_folders::lock() {
+            const auto state = core::vfs::native_kind_of(mRoot / ".conjure");
+            mFreshState = !state.has_value() && state.get_error().generic_code() == core::error_code::NOT_FOUND;
+            CONJURE_TRY_ASSIGN(mLock, lock_project_settings(mRoot));
+            return core::status::success();
+        }
+
+        core::result<void> new_project_folders::make(const std::filesystem::path &relative) {
+            const auto made = core::vfs::create_native_directory(mRoot / relative);
+            if (made.has_value()) {
+                mMade.push_back(relative);
+                return core::status::success();
+            }
+            const auto present = core::vfs::native_kind_of(mRoot / relative);
+            if (present.has_value() && present.value() == core::vfs::native_entry_kind::DIRECTORY) {
+                return core::status::success();
+            }
+            return made.get_error();
+        }
+
+        void new_project_folders::keep() noexcept {
+            mKept = true;
+        }
+
+        // The files become visible only by a rename that replaces nothing: a neighbour created after preflight wins.
+        // A drive without such a rename (NFS, some shares) looks at the name once more and then renames, which STORE
+        // allows and COMMIT does not. No project could be created there otherwise.
         [[nodiscard]] core::result<core::vfs::native_file_identity> publish_new(
           const std::filesystem::path &root,
           const std::filesystem::path &relative,
@@ -263,7 +366,7 @@ namespace conjure::editor::support {
                     // Another project could have appeared while the scene was being written.
                     CONJURE_TRY(check_creation_folder(root));
                 }
-                CONJURE_TRY(vfs::move_native_entry_below(root, draft, relative, vfs::native_move::COMMIT));
+                CONJURE_TRY(vfs::move_native_entry_below(root, draft, relative, vfs::native_move::STORE));
                 return id;
             };
             auto outcome = publish();
@@ -315,7 +418,7 @@ namespace conjure::editor::support {
             }
             const auto requestedLeaf = shown_path(requested.filename());
             const bool asFile = core::str::iends_with(requestedLeaf, engine::PROJECT_EXTENSION) &&
-              (!kind.has_value() || kind.value() != core::vfs::native_entry_kind::DIRECTORY);
+              (!kind.has_value() || !holds_projects(requested, kind.value()));
             const auto leaf = asFile ? requestedLeaf : engine::project_file_name(name);
             if (leaf.size() <= engine::PROJECT_EXTENSION.size() || leaf.size() > 255 ||
                 !core::vfs::path_utils::is_portable_name(leaf)) {
@@ -371,18 +474,18 @@ namespace conjure::editor::support {
                 return io_error(std::format("cannot create '{}': {}", shown_path(root),
                   core::system_error_message(createFailure)));
             }
-            for (const auto &directory : {assetsRoot, assetsRoot / "scenes", assetsRoot / "prefabs",
-                                         engine::default_scripts_folder(assetsRoot)}) {
-                const auto made = core::vfs::create_native_directory(directory);
+            new_project_folders folders(folder, freshFolder);
+            CONJURE_TRY(folders.lock());
+            const std::filesystem::path assets = "assets";
+            for (const auto &directory : {assets, assets / "scenes", assets / "prefabs",
+                                         engine::default_scripts_folder(assets)}) {
+                const auto made = folders.make(directory);
                 if (!made.has_value()) {
-                    const auto present = core::vfs::native_kind_of(directory);
-                    if (!present.has_value() || present.value() != core::vfs::native_entry_kind::DIRECTORY) {
-                        const auto target = choice.is_valid() ? assetsRoot / MAIN_SCENE : root / fileName;
-                        return io_error(std::format(
-                          "Cannot write '{}'. Could not create '{}': {}", shown_path(target), shown_path(directory),
-                          made.get_error().message()
-                        ));
-                    }
+                    const auto target = choice.is_valid() ? assetsRoot / MAIN_SCENE : root / fileName;
+                    return io_error(std::format(
+                      "Cannot write '{}'. Could not create '{}': {}", shown_path(target), shown_path(root / directory),
+                      made.get_error().message()
+                    ));
                 }
             }
             // Built as a document so any name (quotes, backslashes, control characters) serialises correctly.
@@ -399,8 +502,7 @@ namespace conjure::editor::support {
                 return wrap(project.get_error());
             }
             // publish_new refuses a file that appeared at the destination meanwhile.
-            CONJURE_TRY_ASSIGN(const auto lock, lock_project_settings(root));
-            const auto relative = std::filesystem::path("assets") / MAIN_SCENE;
+            const auto relative = assets / MAIN_SCENE;
             std::optional<core::vfs::native_file_identity> scene = {};
             if (choice.is_valid()) {
                 const auto written = publish_new(root, relative, sceneText);
@@ -424,6 +526,7 @@ namespace conjure::editor::support {
                 }
                 return io_error(std::format("cannot write {}: {}", leaf, saved.get_error().message()));
             }
+            folders.keep();
             // A project the editor wrote into a folder it made holds nothing but what the editor put there, so it
             // is trusted without a question (decision D27). One created in a folder that was already there, empty
             // or not, is not: what is or will be in it is somebody else's.
