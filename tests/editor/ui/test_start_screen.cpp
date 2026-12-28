@@ -342,7 +342,9 @@ TEST_SUITE("editor/ui/start_screen") {
         screen.refresh(editor.context());
         CONJURE_CHECK_ERROR(screen.open_recent(editor.context(), 5), core::error_code::OUT_OF_RANGE);
         CONJURE_CHECK_ERROR(screen.open_recent(editor.context(), 1), core::error_code::NOT_FOUND);
-        CHECK(screen.recent_problem().find("no longer holds a project") != std::string::npos);
+        // The path reads as in the project's row.
+        const std::string gone = support::native_path_text(present.path() / "gone");
+        CHECK(screen.recent_problem().starts_with(std::format("'{}' no longer holds a project.", gone)));
         editor.trust_project(present.path());
         CONJURE_REQUIRE_OK(screen.open_recent(editor.context(), 0));
         CHECK(screen.recent_problem().empty());

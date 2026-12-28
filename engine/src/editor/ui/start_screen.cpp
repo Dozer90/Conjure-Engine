@@ -448,7 +448,7 @@ namespace conjure::editor::ui {
               core::make_error(
                 core::error_code::NOT_FOUND,
                 "'{}' no longer holds a project. Remove it from the list, or put the project back and try again.",
-                entry.rootText
+                support::native_path_text(entry.root)
               ),
               mRecentProblem
             );
