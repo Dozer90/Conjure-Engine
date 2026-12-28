@@ -694,8 +694,10 @@ TEST_SUITE("editor/kit/fields") {
 
     TEST_CASE("text_field - #469 a suffix stands after the value at rest and is no part of it") {
         kit_test::kit_test_frame frame;
-        const fixed_text_metrics metrics;
-        frame.kit().set_metrics(&metrics);
+        // The bundled fonts: fixed metrics give a text its size but draw no letters.
+        const theme &midnight = kit_test::builtin("Midnight");
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        CONJURE_REQUIRE_OK(frame.kit().type().try_rebuild(midnight, 1.0f, folders));
         const rect bounds = rect::at(math::vec2(20.0f, 40.0f), math::vec2(320.0f, 26.0f));
         std::string value = "/games";
         std::string_view suffix = "/My Game";
@@ -713,7 +715,7 @@ TEST_SUITE("editor/kit/fields") {
         REQUIRE(shown.width() > 0.0f);
         // Straight after the value, as wide as the metrics say, inside the field.
         const f32 valueEnd = bounds.min.x + frame.kit().tokens().px(metric::PAD_FIELD) +
-          metrics.measure(type_role::MONO, value).x;
+          frame.kit().metrics().measure(type_role::MONO, value).x;
         CHECK(shown.min.x >= valueEnd - 1.0f);
         CHECK(shown.min.x <= valueEnd + 6.0f);
         CHECK(shown.max.x <= bounds.max.x);
@@ -735,7 +737,6 @@ TEST_SUITE("editor/kit/fields") {
         suffix = "/My Game";
         value = std::string(200, 'a');
         CHECK(faint().width() == 0.0f);
-        frame.kit().set_metrics(nullptr);
     }
 
     TEST_CASE("text_field - disabled it never edits, read-only it selects but never changes") {
@@ -5273,8 +5274,10 @@ TEST_SUITE("editor/kit/fields") {
 
     TEST_CASE("path_field - #469 its suffix is its text field's, never in the path the picker is asked with") {
         kit_test::kit_test_frame frame;
-        const fixed_text_metrics metrics;
-        frame.kit().set_metrics(&metrics);
+        // The bundled fonts: fixed metrics give a text its size but draw no letters.
+        const theme &midnight = kit_test::builtin("Midnight");
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        CONJURE_REQUIRE_OK(frame.kit().type().try_rebuild(midnight, 1.0f, folders));
         std::string asked = {};
         frame.kit().set_picker({.pick = [&](const path_request &request) {
             asked = std::string(request.folder);
@@ -5293,7 +5296,6 @@ TEST_SUITE("editor/kit/fields") {
         click_at(frame, math::vec2(bounds.max.x - 4.0f, bounds.centre().y), draw);
         CHECK(asked == "/games");
         CHECK(value == "/other");
-        frame.kit().set_metrics(nullptr);
     }
 
     TEST_CASE("path_field - with no picker, an unavailable one or READ_ONLY, the button is disabled and never asks") {
