@@ -220,6 +220,8 @@ namespace conjure::editor::kit {
             layout_host *mHost = nullptr;                           // the container placing measured widgets
             width_store mWidths = {};
             path_picker mPicker = {};                               // what a path field's "..." asks
+            std::function<bool(std::string_view)> mLinkCheck = {};  // whether the file a name stands for is there
+            std::string mLink = {};                                 // the name that was clicked, until it is taken
             item_state_flags mPreviewLook = item_state_flags::NONE; // what a state_preview_scope shows
             u64 mFrame = 0;
             stock_style mStockStyle = DEFAULT_STOCK_STYLE;
@@ -475,6 +477,35 @@ namespace conjure::editor::kit {
             /// </summary>
             [[nodiscard]] usize splitter_depth() const noexcept {
                 return mSplitterDepth;
+            }
+
+            /// <summary>
+            /// Sets how a text finds out whether the file or folder it names is still there.
+            /// </summary>
+            void set_link_check(std::function<bool(std::string_view target)> check) {
+                mLinkCheck = std::move(check);
+            }
+
+            /// <summary>
+            /// False for a file or folder that is gone. Without a check everything counts as there.
+            /// </summary>
+            [[nodiscard]] bool link_exists(std::string_view target) const {
+                return !mLinkCheck || mLinkCheck(target);
+            }
+
+            /// <summary>
+            /// Notes that the person clicked the name of a file or folder. Whoever owns the panels takes the note and
+            /// shows the file there. A second click before that replaces the first.
+            /// </summary>
+            void follow_link(std::string target) noexcept {
+                mLink = std::move(target);
+            }
+
+            /// <summary>
+            /// What was clicked since the last call. Empty for nothing.
+            /// </summary>
+            [[nodiscard]] std::string take_link() noexcept {
+                return std::exchange(mLink, {});
             }
 
         private:

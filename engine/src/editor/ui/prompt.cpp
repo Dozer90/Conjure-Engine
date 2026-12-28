@@ -171,17 +171,31 @@ namespace conjure::editor::ui {
                 paint.icon(piece.icon.name, {at.x, at.y + (height - icon) * 0.5f}, icon, piece.icon.colour);
                 const kit::rect name{{at.x + lead, at.y}, {cell.max.x + 1.0f, cell.max.y}};
                 paint.text_in(role_of(piece), name, piece.colour, strip.text);
-                const f32 base = cell.max.y - kit::popup_px(2.0f, tokens);
-                paint.line({name.min.x, base}, {cell.max.x, base}, kit::colour_token::FAINT);
-                if (pointer && cell.contains(*pointer) && scope.hovered() && kit::tooltip_due() &&
-                    piece.path != piece.text) {
-                    kit::show_tooltip(piece.path);
+                if (piece.path.empty() || !pointer || !cell.contains(*pointer) || !scope.hovered()) {
+                    continue;
+                }
+                if (kit::mouse_clicked(kit::mouse_button::LEFT) && kit.link_exists(piece.path)) {
+                    kit.follow_link(piece.path);
+                } else if (kit::tooltip_due()) {
+                    kit::show_tooltip(kit.link_exists(piece.path) ? piece.path : "Missing: " + piece.path);
                 }
             }
         }
 
+        // Where an asset is, as a person says it: "assets/textures/door.png".
+        [[nodiscard]] std::string place_of(std::string_view path) {
+            constexpr std::string_view SCHEME = "assets://";
+            constexpr std::string_view ROOT = "assets";
+            if (path.starts_with(SCHEME)) {
+                path.remove_prefix(SCHEME.size());
+            } else if (path == ROOT || path.starts_with("assets/")) {
+                return std::string(path);
+            }
+            return path.empty() ? std::string(ROOT) : std::format("{}/{}", ROOT, path);
+        }
+
         [[nodiscard]] std::string_view folder_of(std::string_view path) noexcept {
-            constexpr std::string_view ASSETS = "assets://";
+            constexpr std::string_view ASSETS = "assets/";
             if (path.starts_with(ASSETS)) {
                 path.remove_prefix(ASSETS.size());
             }
@@ -235,8 +249,8 @@ namespace conjure::editor::ui {
             std::string_view icon = {};
         };
         constexpr std::array ENDINGS = {
-            ending{".scene.json", "entity.scene"}, ending{".prefab.json", "entity.prefab"},
-            ending{".cs", "component.script"}, ending{".cmat", "tile.material"},
+            ending{".scene.json", "tile.scene"}, ending{".prefab.json", "tile.prefab"},
+            ending{".cs", SCRIPT_TILE_ICON}, ending{".cmat", "tile.material"},
             ending{".ui.json", "tile.ui"}, ending{".font.json", "tile.font"}, ending{".ttf", "tile.font"},
             ending{".otf", "tile.font"}, ending{".gltf", "tile.model"}, ending{".glb", "tile.model"},
             ending{".png", TEXTURE_TILE_ICON}, ending{".jpg", TEXTURE_TILE_ICON},
@@ -251,7 +265,7 @@ namespace conjure::editor::ui {
                 return {icon};
             }
         }
-        return name.find('.') == std::string_view::npos ? FOLDER : prompt_icon{"asset.file"};
+        return name.find('.') == std::string_view::npos ? FOLDER : prompt_icon{"tile.file"};
     }
 
     string_builder::string_builder() = default;
@@ -299,12 +313,20 @@ namespace conjure::editor::ui {
                 name.remove_suffix(suffix.size());
             }
         }
+        auto place = place_of(path);
         mPieces.push_back({
-          .text = std::string(name),
-          .path = std::string(path),
+          .text = name.empty() ? place : std::string(name),
+          .path = std::move(place),
           .icon = icon,
           .colour = kit::colour_token::STRONG,
           .reference = true
+        });
+        return *this;
+    }
+
+    string_builder &string_builder::append_name(std::string_view name, prompt_icon icon) {
+        mPieces.push_back({
+          .text = std::string(name), .icon = icon, .colour = kit::colour_token::STRONG, .reference = true
         });
         return *this;
     }
@@ -664,19 +686,30 @@ namespace conjure::editor::ui {
     }
 
     void prompt::add_asset_lines(const std::vector<std::string> &paths) {
+        append_names(paths, [](string_builder &line, std::string_view path) { line.append_asset_ref(path); });
+    }
+
+    void prompt::add_name_lines(const std::vector<std::string> &names) {
+        append_names(names, [](string_builder &line, std::string_view name) {
+            line.append_name(name.substr(name.find_last_of("/\\") + 1), icons::of_asset(name));
+        });
+    }
+
+    template <typename Append>
+    void prompt::append_names(const std::vector<std::string> &names, Append &&append) {
         // The prompt is laid out again in every frame, so a list of thousands stops where nobody reads on.
-        const usize shown = std::min(paths.size(), MAX_ASSET_LINES);
-        std::vector<string_builder> names(shown);
+        const usize shown = std::min(names.size(), MAX_ASSET_LINES);
+        std::vector<string_builder> lines(shown);
         for (usize i = 0; i < shown; ++i) {
-            names[i].append_asset_ref(paths[i]);
+            append(lines[i], names[i]);
         }
-        name_folders_of_doubles(names);
+        name_folders_of_doubles(lines);
         mLines.reserve(mLines.size() + shown + 1);
-        for (auto &name : names) {
-            append_line(line_kind::WORDS).text = std::move(name);
+        for (auto &line : lines) {
+            append_line(line_kind::WORDS).text = std::move(line);
         }
-        if (shown < paths.size()) {
-            append_line(line_kind::WORDS).text.append_note(std::format("and {} more", paths.size() - shown));
+        if (shown < names.size()) {
+            append_line(line_kind::WORDS).text.append_note(std::format("and {} more", names.size() - shown));
         }
     }
 
@@ -840,17 +873,18 @@ namespace conjure::editor::ui {
             std::string_view one = {};
             std::string_view many = {};
             prompt_icon icon = {};      // for a name that is no path
+            bool file = true;
         };
 
         [[nodiscard]] subject_words words_of(prompt_subject subject) noexcept {
             switch (subject) {
                 case prompt_subject::FOLDER: return {"Folder", "Folders", icons::FOLDER};
                 case prompt_subject::ASSET: return {"Asset", "Assets"};
-                case prompt_subject::SCENE: return {"Scene", "Scenes", {"entity.scene"}};
-                case prompt_subject::SCRIPT: return {"Script", "Scripts", {"component.script"}};
-                case prompt_subject::ENTITY: return {"Entity", "Entities", {"component.transform"}};
-                case prompt_subject::THEME: return {"Theme", "Themes", {"tile.ui"}};
-                case prompt_subject::LAYOUT: return {"Layout", "Layouts", {"tile.ui"}};
+                case prompt_subject::SCENE: return {"Scene", "Scenes", icons::SCENE};
+                case prompt_subject::SCRIPT: return {"Script", "Scripts", icons::SCRIPT};
+                case prompt_subject::ENTITY: return {"Entity", "Entities", {"component.transform"}, false};
+                case prompt_subject::THEME: return {"Theme", "Themes", {"tile.ui"}, false};
+                case prompt_subject::LAYOUT: return {"Layout", "Layouts", {"tile.ui"}, false};
                 case prompt_subject::FILE: break;
             }
             return {"File", "Files"};
@@ -859,6 +893,8 @@ namespace conjure::editor::ui {
         void append_name(string_builder &line, std::string_view name, const subject_words &words) {
             if (words.icon.name.empty()) {
                 line.append_asset_ref(name);
+            } else if (!words.file) {
+                line.append_name(name, words.icon);
             } else {
                 line.append_asset_ref(name, words.icon);
             }

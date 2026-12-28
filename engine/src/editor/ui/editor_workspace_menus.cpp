@@ -1704,20 +1704,9 @@ namespace conjure::editor::ui {
                     close = true;
                     break;
                 }
-                std::string_view scene = without_assets_scheme(context.scene_path());
-                if (scene.empty()) {
-                    scene = context.has_scene() ? context.scene().name() : std::string_view();
-                }
-                if (scene.ends_with(".scene.json")) {
-                    scene.remove_suffix(std::string_view(".scene.json").size());
-                }
-                const usize slash = scene.find_last_of('/');
-                if (slash != std::string_view::npos) {
-                    scene.remove_prefix(slash + 1);
-                }
-                const std::string_view subject = scene.empty() ? "Untitled" : scene;
                 string_builder line("Save your changes to ");
-                question.add_text_line(std::move(line.append_asset_ref(subject, icons::SCENE).append("?")));
+                support::append_open_scene(line, context);
+                question.add_text_line(std::move(line.append("?")));
                 question.add_problem(mDialogProblem);
                 // resolve_unsaved_prompt ends the dialog (mDialog moves on), which closes the popup below; a failed
                 // save keeps it up with the reason.
@@ -1787,9 +1776,7 @@ namespace conjure::editor::ui {
                 question.set_title_icon(icons::FAILED);
                 question.add_text_line(std::format("There is no project called {} in this folder anymore:", mMessage));
                 question.begin_content_box();
-                question.add_text_line(
-                  string_builder().append_asset_ref(support::utf8_from_path(mMissingRecent), icons::FOLDER)
-                );
+                question.add_text_line(string_builder().append_strong(support::utf8_from_path(mMissingRecent)));
                 question.end_content_box();
                 question.add_button("Remove from List", button_look::PRIMARY, [&] {
                     const auto removed = mStartScreen.remove_recent(context, mMissingRecent);

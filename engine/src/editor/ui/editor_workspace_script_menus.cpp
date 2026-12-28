@@ -525,8 +525,8 @@ namespace conjure::editor::ui {
             const auto folder = context.project() == nullptr ? std::string("assets") :
               support::utf8_from_path(context.project()->description().assetsRoot);
             string_builder line = {};
-            line.append_asset_ref(support::utf8_from_path(mLocate.picked.filename()), icons::SCRIPT);
-            line.append(" is outside ").append_asset_ref(folder, icons::FOLDER);
+            line.append_strong(support::utf8_from_path(mLocate.picked.filename()));
+            line.append(" is outside ").append_name(folder, icons::FOLDER);
             line.append(". Conjure only uses scripts in there, so a copy goes to ");
             question.add_text_line(std::move(line.append_asset_ref(mLocate.folder, icons::FOLDER).append(".")));
         } else if (!valid) {
@@ -852,7 +852,7 @@ namespace conjure::editor::ui {
             );
         } else if (hasScripts) {
             string_builder line("Conjure only uses scripts in ");
-            line.append_asset_ref(assetsFolder, icons::FOLDER).append(". The following files will be moved there:");
+            line.append_name(assetsFolder, icons::FOLDER).append(". The following files will be moved there:");
             question.add_text_line(std::move(line));
         } else {
             question.add_text_line("The following file will be moved to the project's folder:");

@@ -494,6 +494,11 @@ namespace conjure::editor::ui {
             void reveal_file(editor_context &context, const assets::asset_id &id);
 
             /// <summary>
+            /// Shows a file or folder by its place from the assets folder on ("assets/textures/door.png").
+            /// </summary>
+            void reveal_path(editor_context &context, std::string_view place);
+
+            /// <summary>
             /// Builds mFolders from the folders the listed paths (relative to assets://) lie in and those on the disk.
             /// </summary>
             void collect_folders(std::span<const listed_asset> listed, std::span<const std::string_view> pending);

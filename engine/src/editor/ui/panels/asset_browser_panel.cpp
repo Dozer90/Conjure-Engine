@@ -503,7 +503,9 @@ namespace conjure::editor::ui {
                     const auto path = item["path"].as_string();
                     const auto part = item["part"].as_string();
                     string_builder name = {};
-                    name.append_asset_ref(part.empty() ? path : part, {look_of_asset(item["type"].as_string()).icon});
+                    const prompt_icon icon = {look_of_asset(item["type"].as_string()).icon};
+                    // A part of a file, such as a mesh of a model, has no place of its own.
+                    part.empty() ? name.append_asset_ref(path, icon) : name.append_name(part, icon);
                     question.add_cell(std::move(name), [this, shown, index, &context, browser](const kit::rect &area) {
                         action_cell(context, shown->root()["referenceRows"][index], area, browser);
                     });
@@ -1770,6 +1772,24 @@ namespace conjure::editor::ui {
         }
     }
 
+    void asset_browser_panel::reveal_path(editor_context &context, std::string_view place) {
+        const auto *database = context.asset_database();
+        if (database == nullptr) {
+            return;
+        }
+        constexpr std::string_view ROOT = "assets";
+        if (!place.starts_with(ROOT)) {
+            return;
+        }
+        place.remove_prefix(std::min(ROOT.size() + 1, place.size()));
+        if (const auto id = database->find_by_path(std::format("{}{}", ASSET_PATH_SCHEME, place)); id) {
+            reveal_file(context, *id);
+            return;
+        }
+        mFilter.clear();
+        open_folder(std::string(place), true);
+    }
+
     void asset_browser_panel::select(const asset_row *row) {
         if (row != nullptr && !row->folder && (!mPropertiesRequest || !mPropertiesRequest->open)) {
             mPropertiesRequest = properties_request{row->uuid};
@@ -2676,10 +2696,13 @@ namespace conjure::editor::ui {
         prompt question(gone ? "Remove Open Scene" : "Delete Open Scene", lost ? icons::IMPORTANT : icons::NONE);
         string_builder line = {};
         if (gone) {
-            line.append("The file of ").append_asset_ref(context.scene().name(), icons::SCENE);
+            line.append("The file of ");
+            support::append_open_scene(line, context);
             line.append(" is gone, so the open scene is the only copy left. Save writes the file back.");
         } else {
-            line.append("Deleting ").append_asset_ref(context.scene().name(), icons::SCENE).append(" closes it.");
+            line.append("Deleting ");
+            support::append_open_scene(line, context);
+            line.append(" closes it.");
             line.append(lost ? " Its unsaved changes are lost, even if you undo." : "");
         }
         question.add_text_line(std::move(line));
@@ -2814,7 +2837,7 @@ namespace conjure::editor::ui {
             }
             question.add_text_line(std::move(line));
             question.begin_content_box();
-            question.add_asset_lines(plan.reviewNames);
+            question.add_name_lines(plan.reviewNames);
             question.end_content_box();
             if (inPlace != 0 && inPlace != count) {
                 question.add_text_line(std::format("{} of them stay where they are.", inPlace));
@@ -2828,7 +2851,7 @@ namespace conjure::editor::ui {
             const auto show = [&](const auto &names, std::string_view why) {
                 for (const auto &name : names) {
                     string_builder line = {};
-                    line.append_asset_ref(name);
+                    line.append_name(name.substr(name.find_last_of("/\\") + 1), icons::of_asset(name));
                     if (!why.empty()) {
                         line.append_note(std::format("   {}", why));
                     }

@@ -33,9 +33,8 @@ namespace conjure::editor::ui {
         inline constexpr prompt_icon IMPORTANT = {"asset.problem", kit::colour_token::WARNING};
         inline constexpr prompt_icon FAILED = {"asset.problem", kit::colour_token::ERR};
         inline constexpr prompt_icon FOLDER = {"asset.folder"};
-        inline constexpr prompt_icon SCRIPT = {"entity.script"};
-        inline constexpr prompt_icon SCENE = {"entity.scene"};
-        inline constexpr prompt_icon PROJECT = {"asset.file"};
+        inline constexpr prompt_icon SCRIPT = {"tile.script"};
+        inline constexpr prompt_icon SCENE = {"tile.scene"};
 
         /// <summary>
         /// The icon the Assets panel shows for a file with this name, told by its ending. A name without one is a
@@ -49,13 +48,13 @@ namespace conjure::editor::ui {
 
     /// <summary>
     /// One line of text for a prompt, put together from pieces: plain words, words that stand out, and references to
-    /// assets, each an icon and the file's underlined name. Any text converts to one.
+    /// assets, each an icon and the file's name. Any text converts to one.
     /// </summary>
     class CONJURE_API string_builder final {
         public:
             struct piece {
                 std::string text = {};
-                std::string path = {};          // a reference's whole path, shown when the pointer rests on its name
+                std::string path = {};          // a reference's place from the assets folder on, "assets/a/b.png"
                 prompt_icon icon = {};
                 kit::colour_token colour = kit::colour_token::BODY_TEXT;
                 bool strong = false;
@@ -87,10 +86,17 @@ namespace conjure::editor::ui {
             string_builder &append_problem(std::string_view text);
 
             /// <summary>
-            /// An asset, a file or a folder by its path: its icon and its name. The name is never split between lines.
+            /// A file or folder of the project's assets, by its path ("assets://a/b.png", "a/b.png"): its icon and its
+            /// name. The name is never split between lines. Resting the pointer on it shows the path, a click shows the
+            /// file in the Assets panel. A path outside the assets is plain text instead (append_strong).
             /// </summary>
             string_builder &append_asset_ref(std::string_view path);
             string_builder &append_asset_ref(std::string_view path, prompt_icon icon);
+
+            /// <summary>
+            /// The name of something that is no file of the project: an entity, a theme, a file still to import.
+            /// </summary>
+            string_builder &append_name(std::string_view name, prompt_icon icon);
 
             [[nodiscard]] const std::vector<piece> &pieces() const noexcept {
                 return mPieces;
@@ -257,6 +263,11 @@ namespace conjure::editor::ui {
             void add_asset_lines(const std::vector<std::string> &paths);
 
             /// <summary>
+            /// The same for files that are not in the project, such as those of an import: names without a link.
+            /// </summary>
+            void add_name_lines(const std::vector<std::string> &names);
+
+            /// <summary>
             /// A dropdown after its label. 'placeholder' shows until something is chosen. A label that is a reference
             /// keeps the room and the dropdown goes to the right.
             /// </summary>
@@ -356,6 +367,8 @@ namespace conjure::editor::ui {
         private:
             void append_button(std::string_view label, button_look look, bool enabled, prompt_action action);
             line &append_line(line_kind kind);
+            template <typename Append>
+            void append_names(const std::vector<std::string> &names, Append &&append);
     };
 
     /*-----------------------------------------------------------------------*/

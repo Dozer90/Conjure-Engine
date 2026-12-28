@@ -42,6 +42,7 @@
 
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
+#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/scene/scene.h"
 
 #include <algorithm>
@@ -353,6 +354,18 @@ namespace conjure::editor::ui {
             inspector->mObjects.reveal.clear();
         }
         mAssetPicker->begin(context);
+        if (auto *kit = kit::current(); kit != nullptr) {
+            kit->set_link_check([&context](std::string_view place) {
+                constexpr std::string_view ROOT = "assets";
+                const auto *project = context.project();
+                if (project == nullptr || !place.starts_with(ROOT)) {
+                    return true;
+                }
+                place.remove_prefix(std::min(ROOT.size() + 1, place.size()));
+                const auto file = project->assets_directory() / support::path_from_utf8(place);
+                return core::vfs::native_kind_of(file).has_value();
+            });
+        }
         // By index, never by iterator: a panel may open another one while it draws (open_panel appends).
         for (usize index = 0; index < mInstances.size(); ++index) {
             draw_panel(context, mInstances[index]);
@@ -369,6 +382,16 @@ namespace conjure::editor::ui {
             auto *browser = dynamic_cast<asset_browser_panel *>(find_panel(asset_browser_panel::REGISTRY_NAME));
             if (browser != nullptr) {
                 browser->reveal_file(context, file);
+            }
+        }
+        // A click on a file's name, also one in a prompt, which stays open.
+        if (auto *kit = kit::current(); kit != nullptr) {
+            const auto link = kit->take_link();
+            if (!link.empty() && show_panel(asset_browser_panel::REGISTRY_NAME)) {
+                auto *browser = dynamic_cast<asset_browser_panel *>(find_panel(asset_browser_panel::REGISTRY_NAME));
+                if (browser != nullptr) {
+                    browser->reveal_path(context, link);
+                }
             }
         }
         if (dropOffered && !withdraw_dropped_files()) {
@@ -774,7 +797,7 @@ namespace conjure::editor::ui {
         if (askRename) {
             prompt question("Project Update");
             string_builder line("The project file will be renamed to ");
-            line.append_asset_ref(support::utf8_from_path(rename->target.filename()), icons::PROJECT);
+            line.append_strong(support::utf8_from_path(rename->target.filename()));
             question.add_text_line(std::move(line.append(". Older editors can't open it.")));
             question.add_button("Open", button_look::PRIMARY, [&] {
                 mConfirmedRename = rename;
@@ -795,7 +818,7 @@ namespace conjure::editor::ui {
         const std::string path = support::utf8_from_path(namesFile ? asks.parent_path() : asks);
         prompt question("Trust This Project", icons::IMPORTANT);
         string_builder line("The project in ");
-        line.append_asset_ref(path, icons::FOLDER).append(" can run any code on your computer.");
+        line.append_strong(path).append(" can run any code on your computer.");
         question.add_text_line(std::move(line));
         question.add_text_line("Only open it if you know where it comes from.");
         question.add_problem(mTrustPromptError);

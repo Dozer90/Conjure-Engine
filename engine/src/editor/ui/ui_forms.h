@@ -16,8 +16,16 @@
 // tools/check_style.py may include this header; ui_forms.cpp defines it. Main thread, inside an ImGui frame and window,
 // with a current kit context.
 
+namespace conjure::editor {
+    class editor_context;
+}
+
 namespace conjure::editor::kit {
     class property_section;
+}
+
+namespace conjure::editor::ui {
+    class string_builder;
 }
 
 namespace conjure::editor::ui::support {
@@ -64,6 +72,11 @@ namespace conjure::editor::ui::support {
     /// text.
     /// </summary>
     void problem_line(std::string_view text);
+
+    /// <summary>
+    /// Names the open scene in a prompt's line: its file, or "Untitled" for one that was never saved.
+    /// </summary>
+    void append_open_scene(string_builder &line, const editor_context &context);
 
     /// <summary>
     /// A sentence that says what to do or what a field takes, wrapped (BODY in MUTED).

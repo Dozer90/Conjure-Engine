@@ -1,10 +1,12 @@
 #include "editor/ui/ui_forms.h"
 
+#include "conjure/editor/editor_context.h"
 #include "conjure/editor/kit/containers.h"
 #include "conjure/editor/kit/controls.h"
 #include "conjure/editor/kit/fields.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/popups.h"
+#include "conjure/editor/ui/prompt.h"
 
 #include <algorithm>
 
@@ -141,6 +143,15 @@ namespace conjure::editor::ui::support {
             return;
         }
         paragraph(text, kit::type_role::BODY, kit::colour_token::ERR);
+    }
+
+    void append_open_scene(string_builder &line, const editor_context &context) {
+        if (!context.scene_path().empty()) {
+            line.append_asset_ref(context.scene_path());
+            return;
+        }
+        const std::string_view name = context.has_scene() ? context.scene().name() : std::string_view();
+        line.append_name(name.empty() ? "Untitled" : name, icons::SCENE);
     }
 
     void hint_line(std::string_view text) {
