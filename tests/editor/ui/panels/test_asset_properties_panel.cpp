@@ -800,6 +800,61 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
         CONJURE_REQUIRE_OK(restored);
         CHECK_FALSE(restored->settings.root().contains("collision"));
     }
+
+    TEST_CASE("asset_properties_panel - Use default gives a model's Collision Exact, and nothing before that") {
+        using testing::gltf_builder::gltf_test_builder;
+        properties_view view = {};
+        auto &context = view.editor.context();
+        auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        gltf_test_builder builder = {};
+        builder.add_node({.mesh = builder.add_mesh(gltf_test_builder::cube())});
+        CONJURE_REQUIRE_OK(context.filesystem().write_text_file("assets://crate.gltf", builder.build_embedded()));
+        (void) view.editor.ok("asset.import", core::json::object({{"source", "crate.gltf"}}));
+        const auto model = database.find_by_path("assets://crate.gltf");
+        REQUIRE(model.has_value());
+        // As projects from before the setting have it: nothing in the sidecar, which means none.
+        auto original = database.read_meta(*model);
+        CONJURE_REQUIRE_OK(original);
+        (void) original->settings.erase("collision");
+        SUBCASE("a sidecar without the setting") {}
+        SUBCASE("None chosen by a person") {
+            original->settings.set("collision", "none");
+        }
+        CONJURE_REQUIRE_OK(database.write_meta(*model, *original));
+        (void) view.editor.ok("asset.reimport", core::json::object({{"asset", "crate.gltf"}}));
+        (void) view.editor.ok("history.clear");
+        const auto stored = [&] {
+            const auto meta = database.read_meta(*model);
+            CONJURE_REQUIRE_OK(meta);
+            return meta->settings.to_string();
+        };
+        const auto before = stored();
+        const auto &record = view.uiKit.kit().record();
+        const auto open_menu = [&](std::string_view key) {
+            const auto at = CONJURE_REQUIRE_NOT_NULL(record.find(key)).bounds.centre();
+            editor_ui_test::right_click_row(at, [&view] { view.frame(); });
+        };
+        view.panel.show(*model, true);
+        view.wait_for("None");
+        open_menu("collision_value");
+        REQUIRE(view.shows("Use default (Exact)"));
+        CHECK_FALSE(CONJURE_REQUIRE_NOT_NULL(record.find("default")).has(kit::item_state_flags::DISABLED));
+        CHECK(stored() == before);
+        view.activate("default");
+        view.wait_for("1 change");
+        CHECK(stored() == before);
+        REQUIRE(view.panel.apply_all(context));
+        view.wait_for("Exact");
+        const auto applied = database.read_meta(*model);
+        CONJURE_REQUIRE_OK(applied);
+        CHECK(applied->settings.root()["collision"].as_string() == "exact");
+        CHECK(database.find_by_path("assets://crate.gltf#collision/0").has_value());
+        // It is Exact now, so there is nothing left to set.
+        open_menu("collision_value");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(record.find("default")).has(kit::item_state_flags::DISABLED));
+        (void) view.editor.ok("history.undo");
+        CHECK(stored() == before);
+    }
 #endif
 
     TEST_CASE("asset_properties_panel - model paint is read-only and opens its separate numbered copy") {

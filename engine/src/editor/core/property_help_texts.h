@@ -29,7 +29,8 @@ namespace conjure::editor::help {
           "Exact keeps openings for static or kinematic objects. Simplified wraps each mesh for moving objects "
           "and fills holes and hollows. Split an arch into posts and a lintel, or use Exact for a fixed arch. "
           "With Exact, a thin sheet stops rigid bodies only from the front even if drawn on both sides, "
-          "so give walls thickness."},
+          "so give walls thickness.\n"
+          "New models start with Exact, and Use default sets it again."},
         {"conjure.renderer.gltf", "scale", "Multiplies the size of the model. Use a number above zero."},
         {"conjure.renderer.gltf", "generateTangents", "Builds directions for normal maps from the texture layout."},
         {"conjure.renderer.gltf", "importCameras", "Adds the cameras from the model to the prefab."},

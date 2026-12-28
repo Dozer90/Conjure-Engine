@@ -31,8 +31,8 @@ namespace conjure::editor::ui {
 
         public:
             /// <summary>
-            /// Stage one value, or JSON null for Use default. Going back to the stored value clears that row.
-            /// The base is the settings object from the sidecar, which can omit any of the defaults.
+            /// Stage one value, or JSON null to leave the setting out of the sidecar. Going back to the stored value
+            /// clears that row. The base is the settings object from the sidecar, which can omit any of the defaults.
             /// </summary>
             void edit(
               assets::asset_id id,

@@ -60,10 +60,11 @@ namespace {
 TEST_SUITE("editor/commands_asset_properties") {
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-    TEST_CASE("asset.importers - Exact help explains why a double-sided sheet needs thickness") {
+    TEST_CASE("asset.importers - Exact help explains why a double-sided sheet needs thickness, and names the default") {
         const auto help = import_setting_help("conjure.renderer.gltf", "collision");
         CHECK(help.find("front") != std::string_view::npos);
         CHECK(help.find("thickness") != std::string_view::npos);
+        CHECK(help.find("New models start with Exact, and Use default sets it again.") != std::string_view::npos);
     }
 #endif
 

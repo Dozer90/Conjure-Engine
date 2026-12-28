@@ -6,6 +6,7 @@
 #include "editor/ui/asset_pictures.h"
 #include "editor/ui/cooked_files.h"
 #include "editor/ui/display_text.h"
+#include "editor/ui/panels/asset_drop.h"
 #include "editor/ui/panels/asset_tile.h"
 #include "editor/ui/panels/import_changes.h"
 #include "editor/ui/panels/material_properties.h"
@@ -838,9 +839,15 @@ namespace conjure::editor::ui {
                     if (kit::menu_item("copy", {.label = "Copy setting name"})) {
                         kit::set_clipboard_text(key);
                     }
-                    const bool canReset = editable && (base->root().contains(key) || changed);
-                    if (kit::menu_item("default", {.label = "Use default", .enabled = canReset})) {
-                        (void) panel.stage(context, key, core::json::init_value(nullptr).to_document());
+                    // Null takes the setting out of the sidecar. A Collision that is left out means none.
+                    const auto fallback = default_import_value(requested.importerId, key);
+                    const bool named = !fallback.root().is_null();
+                    const bool canReset = editable && (named ? enabled && value != fallback.root() :
+                      base->root().contains(key) || changed);
+                    const std::string text = named ?
+                      std::format("Use default ({})", property_text(field, fallback.root(), choices)) : "Use default";
+                    if (kit::menu_item("default", {.label = text, .enabled = canReset})) {
+                        (void) panel.stage(context, key, fallback);
                     }
                 }
             }

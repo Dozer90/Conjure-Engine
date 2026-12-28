@@ -17,6 +17,9 @@
 #include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/engine/project.h"
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/gltf_importer.h"
+#endif
 
 #include <algorithm>
 #include <filesystem>
@@ -356,6 +359,18 @@ namespace conjure::editor::ui {
         return in_folder(folder, name);
     }
 
+    core::json::document default_import_value(std::string_view importer, std::string_view key) {
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS && defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (importer == renderer::GLTF_IMPORTER_ID && key == "collision") {
+            return core::json::init_value("exact").to_document();
+        }
+#else
+        (void) importer;
+        (void) key;
+#endif
+        return core::json::init_value(nullptr).to_document();
+    }
+
     void seed_model_collision(editor_context &context, core::json::document &args) {
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS && defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         const auto source = args.root()["source"].as_string();
@@ -382,7 +397,9 @@ namespace conjure::editor::ui {
         }
         if (!database->find_by_path(path) && !context.filesystem().exists(path) &&
           !context.filesystem().exists(assets::meta_path_of(path))) {
-            args.set("options", core::json::object({{"collision", "exact"}}));
+            args.set("options", core::json::object({
+              {"collision", default_import_value(renderer::GLTF_IMPORTER_ID, "collision")}
+            }));
         }
 #else
         (void) context;

@@ -564,6 +564,11 @@ TEST_SUITE("editor/ui/panels/asset_drop") {
         auto fresh = core::json::object({{"source", "elsewhere/other.GLB"}});
         seed_model_collision(context, fresh);
         CHECK(fresh.root()["options"]["collision"].as_string() == "exact");
+        // Use default in Properties goes back to the same value. Other settings are left out of the sidecar.
+        const auto collision = default_import_value("conjure.renderer.gltf", "collision");
+        CHECK(collision.root() == fresh.root()["options"]["collision"]);
+        CHECK(default_import_value("conjure.renderer.gltf", "scale").root().is_null());
+        CHECK(default_import_value("conjure.renderer.texture", "filter").root().is_null());
         REQUIRE(outside.write_text("other.gltf", TRIANGLE_GLTF).has_value());
         (void) editor.ok("asset.import", core::json::object({
           {"source", dropped_path(outside.path() / "other.gltf")}

@@ -106,6 +106,13 @@ namespace conjure::editor::ui {
       std::string_view folder
     );
 
+    /// <summary>
+    /// What Use default sets an import setting to. The Collision of a model becomes Exact, as in a model a person
+    /// brings in. Any other setting is left out of the sidecar, which JSON null stands for. A model whose sidecar
+    /// names no Collision has none, so nothing changes in a project until somebody asks.
+    /// </summary>
+    [[nodiscard]] core::json::document default_import_value(std::string_view importer, std::string_view key);
+
     /// <summary>Give only a fresh model copied in by a person the Exact import option.</summary>
     void seed_model_collision(editor_context &context, core::json::document &args);
 
