@@ -47,6 +47,14 @@ namespace conjure::editor::support {
         constexpr std::string_view CMAKE_EXECUTABLE = "cmake";
 
         /// <summary>
+        /// The path as UTF-8 with '/', for a result: generic_string() would give the ANSI code page on Windows.
+        /// </summary>
+        [[nodiscard]] std::string module_path_text(const std::filesystem::path &path) {
+            const std::u8string text = path.generic_u8string();
+            return std::string(text.begin(), text.end());
+        }
+
+        /// <summary>
         /// A default-constructed core::error is "no error".
         /// </summary>
         [[nodiscard]] bool has_error(const core::error &error) noexcept {
@@ -119,8 +127,8 @@ namespace conjure::editor::support {
               {"kind", modules::to_string(manifest.kind)},
               {"state", modules::to_string(registry.state(id))},
               {"lastError", has_error(lastError) ? lastError.message() : std::string("")},
-              {"root", registry.root_directory(id).generic_string()},
-              {"binary", registry.binary_path(id).generic_string()},
+              {"root", module_path_text(registry.root_directory(id))},
+              {"binary", module_path_text(registry.binary_path(id))},
               {"hasBinary", !manifest.binary.empty()},
               {"editorOnly", manifest.editorOnly},
               {"loadCount", registry.load_count(id)},
@@ -316,7 +324,7 @@ namespace conjure::editor::support {
             core::json::document rejected = core::json::document::array();
             for (const modules::discover_rejection &rejection : report.rejected) {
                 rejected.push_back(core::json::object({
-                  {"manifest", rejection.manifest.generic_string()},
+                  {"manifest", module_path_text(rejection.manifest)},
                   {"code", rejection.reason.code_name()},
                   {"message", rejection.reason.message()},
                 }));
@@ -326,7 +334,7 @@ namespace conjure::editor::support {
                 warning.append(rejection.reason.message());
             }
             core::json::document result = core::json::object({
-              {"directory", directory.generic_string()},
+              {"directory", module_path_text(directory)},
               {"added", report.added},
               {"rejected", rejected},
             });

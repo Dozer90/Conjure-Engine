@@ -323,7 +323,7 @@ namespace {
         if (error) {
             return export_error(
               step,
-              std::format("copying '{}': {}", source.generic_string(), core::system_error_message(error))
+              std::format("copying '{}': {}", display_utf8(source), core::system_error_message(error))
             );
         }
         copied.push_back(display_utf8(destination.lexically_relative(outputDirectory)));
@@ -435,7 +435,7 @@ namespace {
         if (error) {
             return export_error(
               step,
-              std::format("reading '{}': {}", source.generic_string(), core::system_error_message(error))
+              std::format("reading '{}': {}", display_utf8(source), core::system_error_message(error))
             );
         }
         // A directory lists its files in the file system's order; in the byte order of their names the report
@@ -451,7 +451,7 @@ namespace {
         msvc_runtime_copy outcome = {};
         outcome.copiedCount = names.size();
         for (const std::filesystem::path &name : debugNames) {
-            outcome.debugLibraries.push_back(name.generic_string());
+            outcome.debugLibraries.push_back(display_utf8(name));
         }
         return outcome;
     }
@@ -487,7 +487,7 @@ namespace {
         if (error) {
             return export_error(
               step,
-              std::format("creating '{}': {}", destination.generic_string(), core::system_error_message(error))
+              std::format("creating '{}': {}", display_utf8(destination), core::system_error_message(error))
             );
         }
         // The explicit iterator: the range-for increments with the throwing operator++ (CONVENTIONS 3).
@@ -512,7 +512,7 @@ namespace {
                       step,
                       std::format(
                         "creating '{}': {}",
-                        target.parent_path().generic_string(),
+                        display_utf8(target.parent_path()),
                         core::system_error_message(error)
                       )
                     );
@@ -528,7 +528,7 @@ namespace {
                       step,
                       std::format(
                         "copying '{}': {}",
-                        (source / relative).generic_string(),
+                        display_utf8(source / relative),
                         core::system_error_message(error)
                       )
                     );
@@ -539,10 +539,10 @@ namespace {
         if (error) {
             return export_error(
               step,
-              std::format("reading '{}': {}", source.generic_string(), core::system_error_message(error))
+              std::format("reading '{}': {}", display_utf8(source), core::system_error_message(error))
             );
         }
-        copied.push_back(destination.lexically_relative(outputDirectory).generic_string());
+        copied.push_back(display_utf8(destination.lexically_relative(outputDirectory)));
         return core::result<void>::success();
     }
 
@@ -1187,7 +1187,7 @@ namespace {
               engine_error::BAD_ARGUMENTS,
               std::format(
                 "export output '{}' is the project directory; choose a separate folder",
-                output.generic_string()
+                display_utf8(output)
               )
             );
         }
@@ -1196,8 +1196,8 @@ namespace {
               engine_error::BAD_ARGUMENTS,
               std::format(
                 "export output '{}' lies inside the assets root '{}'; the exported files would be imported as assets",
-                output.generic_string(),
-                loaded.assets_directory().generic_string()
+                display_utf8(output),
+                display_utf8(loaded.assets_directory())
               )
             );
         }
@@ -3228,7 +3228,7 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
           "prepare",
           std::format(
             "resolving '{}': {}",
-            settings.outputDirectory.generic_string(),
+            display_utf8(settings.outputDirectory),
             core::system_error_message(fsError)
           )
         );
@@ -3324,7 +3324,7 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
         remove_created_folders(createdFolders);
         return export_error(
           "prepare",
-          std::format("creating '{}': {}", output.generic_string(), core::system_error_message(fsError))
+          std::format("creating '{}': {}", display_utf8(output), core::system_error_message(fsError))
         );
     }
     if (settings.requireNewDirectory) {
