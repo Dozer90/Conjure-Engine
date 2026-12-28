@@ -240,9 +240,19 @@ TEST_SUITE("engine/project") {
         const auto ambiguous = project::load(directory.path());
         REQUIRE_FALSE(ambiguous.has_value());
         CONJURE_CHECK_ERROR(ambiguous, engine_error::PROJECT_INVALID);
-        const auto &message = ambiguous.get_error().message();
-        CHECK(message.find("A.cnjr") < message.find(leaf));
-        CHECK(message.find(leaf) != std::string::npos);
+        CHECK(
+          ambiguous.get_error().message() ==
+          std::format("This folder contains 'A.cnjr' and '{}'. Choose a project file.", leaf)
+        );
+        CONJURE_REQUIRE_OK(directory.write_text("B.cnjr", R"({"name":"Third"})"));
+        const auto three = project::load(directory.path());
+        REQUIRE_FALSE(three.has_value());
+        CHECK(
+          three.get_error().message() ==
+          std::format("This folder contains 'A.cnjr', 'B.cnjr', and '{}'. Choose a project file.", leaf)
+        );
+        std::error_code cleared = {};
+        REQUIRE(std::filesystem::remove(directory.path() / "B.cnjr", cleared));
         auto chosen = project::load(file);
         CONJURE_REQUIRE_OK(chosen);
         auto edited = chosen.value().reparse(R"({"name":"Another Title"})");

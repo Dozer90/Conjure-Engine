@@ -955,11 +955,11 @@ core::result<std::filesystem::path> project::locate(const std::filesystem::path 
     if (projects.size() > 1) {
         std::sort(projects.begin(), projects.end());
         std::string list = {};
-        for (const auto &file : projects) {
-            if (!list.empty()) {
-                list += ", ";
+        for (usize index = 0; index < projects.size(); ++index) {
+            if (index != 0) {
+                list += index + 1 < projects.size() ? ", " : projects.size() > 2 ? ", and " : " and ";
             }
-            list += std::format("'{}'", project_path_text(file.filename()));
+            list += std::format("'{}'", project_path_text(projects[index].filename()));
         }
         return core::make_error(
           engine_error::PROJECT_INVALID, "This folder contains {}. Choose a project file.", list
