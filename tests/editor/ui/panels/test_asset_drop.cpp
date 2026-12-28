@@ -168,7 +168,7 @@ TEST_SUITE("editor/ui/panels/asset_drop") {
         // What is left out is said.
         drop_plan partial = made_up_plan(THRESHOLD + 1, 1);
         partial.taken = 3;
-        partial.unreadable = {"/x/locked: access denied", "/x/other: access denied"};
+        partial.unreadable = {"/x/locked", "/x/other"};
         partial.folderLinks = {"/x/link"};
         const drop_question said = question_for(partial, CAP);
         CHECK(said.lines.size() == 4);
@@ -191,7 +191,7 @@ TEST_SUITE("editor/ui/panels/asset_drop") {
             plan.unnamable = {"tile#1.png"};
         }
         SUBCASE("unreadable folder") {
-            plan.unreadable = {"textures: access denied"};
+            plan.unreadable = {"textures"};
         }
         SUBCASE("folder link") {
             plan.folderLinks = {"textures"};

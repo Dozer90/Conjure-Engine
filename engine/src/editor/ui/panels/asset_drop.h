@@ -45,7 +45,7 @@ namespace conjure::editor::ui {
         std::vector<drop_file> files = {};          // to import: by rank, by asset path inside a rank
         std::vector<std::string> newFolders = {};   // asset paths of the folders to make, outermost first: those the
                                                     // copies need and the dropped folders that hold nothing
-        std::vector<std::string> unreadable = {};   // folders that cannot be listed: "path: reason"
+        std::vector<std::string> unreadable = {};   // folders that cannot be listed (a WARN says why)
         std::vector<std::string> folderLinks = {};  // links to folders, left out (never followed)
         std::vector<std::string> unnamable = {};    // files and folders left out because '#' is in their path
         usize unnamableFolders = 0;                // among unnamable, a whole folder is one skip

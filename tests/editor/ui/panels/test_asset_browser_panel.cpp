@@ -2491,8 +2491,9 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(says("grid.png"));
         CHECK(says("more.png") == copies);
         CHECK(label_holds(" will be copied to art:") == copies);
-        CHECK(label_holds("1 of them ") == copies);
-        CHECK(label_holds(" will be imported where ") == !copies);
+        CHECK(says("1 of them stays where it is.") == copies);
+        CHECK(label_holds("The following file (") == !copies);
+        CHECK(label_holds(" will be imported where it is:") == !copies);
         CHECK(says("Will Not Be Imported"));
         CHECK(says("C# art   A path cannot contain '#'"));
         CHECK_FALSE(std::filesystem::exists(assets / "art/more.png"));
@@ -3407,7 +3408,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             imgui_frame_scope scope{};
             editor_test::ui_kit uiKit;
             frames(scope, panel, editor, 2);
-            named = says("Will Not Be Imported") && label_holds("locked");
+            named = says("Will Not Be Imported") && says("locked   Can't be read");
             ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).id);
             frames(scope, panel, editor, 2);
         }

@@ -235,7 +235,7 @@ namespace conjure::editor::ui {
                       shown,
                       listed.get_error().message()
                     );
-                    plan.unreadable.push_back(std::format("{}: {}", shown, listed.get_error().message()));
+                    plan.unreadable.push_back(shown);
                     plan.reported = true;
                     continue;
                 }

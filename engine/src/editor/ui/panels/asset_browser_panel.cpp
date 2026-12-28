@@ -839,7 +839,7 @@ namespace conjure::editor::ui {
                 string_builder line(count == 1 ? "The following file" : "The following files");
                 line.append_note(std::format(" ({})", size));
                 if (inPlace == count) {
-                    line.append(" will be imported where they are:");
+                    line.append(count == 1 ? " will be imported where it is:" : " will be imported where they are:");
                 } else {
                     line.append(" will be copied to ");
                     line.append_asset_ref(plan.folder.empty() ? "assets" : plan.folder, icons::FOLDER).append(":");
@@ -849,7 +849,8 @@ namespace conjure::editor::ui {
                 list->add_name_lines(plan.reviewNames, plan.reviewNames.size());
                 list->end_content_box();
                 if (inPlace != 0 && inPlace != count) {
-                    list->add_text_line(std::format("{} of them stay where they are.", inPlace));
+                    list->add_text_line(inPlace == 1 ? std::string("1 of them stays where it is.") :
+                      std::format("{} of them stay where they are.", inPlace));
                 }
             } else {
                 for (const auto &line : limits.lines) {
@@ -865,9 +866,7 @@ namespace conjure::editor::ui {
                 for (const auto &name : names) {
                     string_builder line = {};
                     line.append_name(name.substr(name.find_last_of("/\\") + 1), icons::of_asset(name));
-                    if (!why.empty()) {
-                        line.append_note(std::format("   {}", why));
-                    }
+                    line.append_note(std::format("   {}", why));
                     list->add_text_line(std::move(line));
                 }
             };
@@ -875,7 +874,7 @@ namespace conjure::editor::ui {
             list->add_subtitle("Will Not Be Imported");
             show(plan.takenNames, "This name is already taken");
             show(plan.unavailable, "Not a file or folder");
-            show(plan.unreadable, {});
+            show(plan.unreadable, "Can't be read");
             show(plan.unnamable, "A path cannot contain '#'");
             show(plan.folderLinks, "Link to a folder");
             show(plan.blockedFiles, "The destination contains '#'");
