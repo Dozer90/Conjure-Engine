@@ -2420,6 +2420,92 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         draw();
         CHECK(context.selection().primary().to_string() == guid);
     }
+
+    TEST_CASE("viewport_panel - a particle emitter's spray is plain at rest, in accent on a disc when selected, and "
+      "half as strong when off") {
+        editor_test::headless_editor editor = {};
+        const auto parent = editor.create_entity("Fountain");
+        const auto guid = editor.create_entity("Sparks");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "particle_emitter"}}));
+        (void) editor.ok("entity.set_parent", core::json::object({{"entity", guid}, {"parent", parent}}));
+        place_level_camera(editor);
+        auto &context = editor.context();
+        context.debug_draw().grid = false;
+        context.debug_draw().gizmos = false;
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        for (const f32 scale : {1.0f, 1.25f, 1.5f}) {
+            CAPTURE(scale);
+            uiKit.kit().apply_theme(context.themes().active(), scale);
+            const theme_colour plain = token(kit::colour_token::BODY_TEXT);
+            const theme_colour accent = token(kit::colour_token::ACCENT);
+            const theme_colour plate = token(kit::colour_token::OVERLAY);
+            const auto halved = [](theme_colour colour) {
+                colour.a = static_cast<u8>(colour.a / 2);
+                return colour;
+            };
+            usize ink = 0;
+            for (const f32 distance : {10.0f, 500.0f}) {
+                CAPTURE(distance);
+                context.selection().clear();
+                context.camera().set_look_at(math::vec3(0.0f, 0.0f, distance), math::vec3(0.0f));
+                draw();
+                const auto centre = picture_of(panel).centre();
+                const kit::rect area{centre - math::vec2(16.0f * scale), centre + math::vec2(16.0f * scale)};
+
+                // At rest: the drawing's 21 of 24 units each way, about the emitter, however far away it is.
+                const kit::rect drawn = bounds_in(panel, plain, area);
+                CHECK(drawn.width() > 19.0f * scale);
+                CHECK(drawn.width() < 22.0f * scale);
+                CHECK(drawn.height() > 18.5f * scale);
+                CHECK(drawn.height() < 22.0f * scale);
+                CHECK(std::abs(drawn.centre().x - centre.x) < 1.0f * scale);
+                CHECK(std::abs(drawn.centre().y - centre.y) < 1.0f * scale);
+                CHECK(vertices_in(panel, plate, area) == 0);
+                ink = vertices_in(panel, plain, area);
+
+                // Selected: every shape of it in accent, on a disc of 30 px at 100 %.
+                context.selection().set(guids_of(guid));
+                draw();
+                CHECK(vertices_in(panel, plain, area) == 0);
+                CHECK(vertices_in(panel, accent, area) >= ink);
+                const kit::rect disc = bounds_in(panel, plate, area);
+                CHECK(disc.width() > 28.0f * scale);
+                CHECK(disc.width() < 31.0f * scale);
+            }
+
+            // Off, by its own switch or its parent's: as strong as half of what it would be, selected or not.
+            const auto centre = picture_of(panel).centre();
+            const kit::rect area{centre - math::vec2(16.0f * scale), centre + math::vec2(16.0f * scale)};
+            const auto check_off = [&] {
+                context.selection().set(guids_of(guid));
+                draw();
+                CHECK(vertices_in(panel, halved(accent), area) >= ink);
+                context.selection().clear();
+                draw();
+                CHECK(vertices_in(panel, halved(plain), area) == ink);
+                CHECK(vertices_in(panel, plain, area) == 0);
+            };
+            const auto enable_emitter = [&](bool on) {
+                (void) editor.ok("component.set_enabled", core::json::object({
+                  {"entity", guid}, {"type", "particle_emitter"}, {"enabled", on},
+                }));
+            };
+            const auto enable_parent = [&](bool on) {
+                (void) editor.ok("entity.set_enabled", core::json::object({{"entity", parent}, {"enabled", on}}));
+            };
+            enable_emitter(false);
+            check_off();
+            enable_emitter(true);
+            enable_parent(false);
+            check_off();
+            enable_parent(true);
+            draw();
+            CHECK(vertices_in(panel, plain, area) == ink);
+        }
+    }
 #endif
 
 #if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO

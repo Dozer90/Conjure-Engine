@@ -2332,6 +2332,55 @@ TEST_SUITE("editor/kit/icons") {
         }
     }
 
+    TEST_CASE("icon_registry - the particle spray is six dots, three jets, and a base, apart at every scale") {
+        // Drawn as in the Scene view, 24 px at 100 %: what the approved drawing shows light is light, and the gaps that
+        // keep its shapes apart are dark.
+        kit_test::kit_test_frame frame;
+        constexpr std::array<math::vec2, 6> DOTS = {
+            math::vec2(3.0f, 9.0f), math::vec2(7.0f, 4.0f), math::vec2(12.0f, 8.0f), math::vec2(16.0f, 2.75f),
+            math::vec2(20.75f, 7.0f), math::vec2(18.5f, 12.5f),
+        };
+        constexpr std::array<math::vec2, 6> LINES = {
+            // The middles of the left, the upright, and the right jet, then the base from end to end.
+            math::vec2(8.25f, 15.0f), math::vec2(12.0f, 15.0f), math::vec2(14.75f, 16.0f),
+            math::vec2(9.0f, 21.0f), math::vec2(12.0f, 21.0f), math::vec2(14.9f, 21.0f),
+        };
+        constexpr std::array<math::vec2, 9> GAPS = {
+            // Between the dots, over the upright jet, between the jets, over the base, and outside.
+            math::vec2(9.5f, 5.5f), math::vec2(14.25f, 5.0f), math::vec2(18.5f, 9.5f), math::vec2(7.0f, 8.0f),
+            math::vec2(12.0f, 11.0f), math::vec2(9.75f, 13.5f), math::vec2(12.0f, 19.0f),
+            math::vec2(3.0f, 21.0f), math::vec2(21.0f, 21.0f),
+        };
+        constexpr f32 DARK = 0.35f;
+        constexpr f32 LIGHT = 0.6f;
+        for (const f32 size : {24.0f, 30.0f, 36.0f, 48.0f}) {
+            CAPTURE(size);
+            const u32 side = raster_side(size);
+            const drawn_mesh mesh = drawn_mesh_of(frame, "entity.particles", size, math::vec2(RASTER_MARGIN));
+            const mesh_raster drawn = rasterise_mesh(mesh, side);
+            CHECK(drawn.stats.outOfRangeTriangles == 0);
+            const auto coverage = [&](const math::vec2 &place) {
+                const math::vec2 pixel = glm::floor(math::vec2(RASTER_MARGIN) + place * (size / 24.0f));
+                return drawn.coverage[static_cast<usize>(pixel.y) * side + static_cast<usize>(pixel.x)];
+            };
+            for (const math::vec2 &dot : DOTS) {
+                CAPTURE(dot.x);
+                CAPTURE(dot.y);
+                CHECK(coverage(dot) >= LIGHT);
+            }
+            for (const math::vec2 &line : LINES) {
+                CAPTURE(line.x);
+                CAPTURE(line.y);
+                CHECK(coverage(line) >= LIGHT);
+            }
+            for (const math::vec2 &gap : GAPS) {
+                CAPTURE(gap.x);
+                CAPTURE(gap.y);
+                CHECK(coverage(gap) <= DARK);
+            }
+        }
+    }
+
     TEST_CASE("icon_registry - the reference raster covers a known square and disc (self-check)") {
         // editor UX round 2, UPDATE Tests: the reference the owner's icons are judged by is itself checked on shapes
         // whose coverage is known exactly or by area.
