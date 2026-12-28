@@ -111,7 +111,7 @@ namespace conjure::editor::ui {
 
     /// <summary>
     /// The default layout's sizes at 100 % UI scale (3.14): the left column (Hierarchy), the right column
-    /// (Inspector, Project settings), the bottom row and the share of its width the left half takes (Assets, Persist,
+    /// (Inspector, Properties), the bottom row and the share of its width the left half takes (Assets, Persist,
     /// Profiler, History; Console and AI session take the rest), the mockup's "1.45fr 1fr" either side of the 1 px
     /// splitter (946 of the 1599 px a 1600 px row leaves). They scale with the UI (the font size over 13 px).
     /// </summary>

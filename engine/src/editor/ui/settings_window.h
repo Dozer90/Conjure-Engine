@@ -67,6 +67,13 @@ namespace conjure::editor::ui {
             /// </summary>
             [[nodiscard]] bool finds(std::initializer_list<std::string_view> texts) const;
 
+            /// <summary>
+            /// Whether the page shown was only found by some of its rows: the others are left out.
+            /// </summary>
+            [[nodiscard]] bool narrowed() const noexcept {
+                return !mWholePage;
+            }
+
             void select(std::string_view key);
 
             [[nodiscard]] std::string_view selected() const noexcept {

@@ -1537,7 +1537,7 @@ TEST_SUITE("editor/commands_scene_project") {
         REQUIRE(warnings.size() == 1);
         CHECK(warnings.front().data.root()["path"].as_string() == "assets://scenes/tset.scene.json");
         CHECK(warnings.front().data.root()["message"].as_string().find("startup scene") != std::string::npos);
-        // The Console says the same, for whoever typed the path into the Project settings panel: an event reaches
+        // The Console says the same, for whoever typed the path into the Project Settings window: an event reaches
         // protocol clients only.
         CHECK(logs.contains(core::log_level::WARN, warnings.front().data.root()["message"].as_string()));
         CHECK(unknown_startup_scene_lines(logs) == 1);

@@ -30,7 +30,7 @@
 #include <utility>
 #include <vector>
 
-// property_help.h: every property of the Inspector and the Project settings says what it does, in words for people
+// property_help.h: every property of the Inspector and the Project Settings says what it does, in words for people
 // making a game. A new field without a text turns these red, by its name, and so does a text whose field is gone.
 
 using namespace conjure;
@@ -130,6 +130,10 @@ namespace {
         }
         if (!file.root().contains("runtime_components")) {
             add("runtime_components", "");      // an exported game's file has the list
+        }
+        // The two numbers of the text section have a row each, in people's units.
+        for (const std::string_view key : {"dynamic_pool_pages", "rasterise_per_frame"}) {
+            add("ui/text", key);
         }
         const std::vector<std::string> physics = physics_keys();
         CHECK(physics.size() >= 22);
@@ -305,7 +309,7 @@ TEST_SUITE("editor/property_help") {
         CHECK(missing_of(texts) == "");
     }
 
-    TEST_CASE("property_help - every setting the Project settings show has a text") {
+    TEST_CASE("property_help - every setting the Project Settings show has a text") {
         editor_test::headless_editor editor = {};
         REQUIRE(editor.context().project() != nullptr);
         const std::vector<named_text> texts = setting_texts(*editor.context().project());

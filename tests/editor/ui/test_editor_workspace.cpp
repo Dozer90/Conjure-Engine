@@ -99,6 +99,7 @@
 #include <fstream>
 #include <functional>
 #include <initializer_list>
+#include <map>
 #include <memory>
 #include <optional>
 #include <semaphore>
@@ -1244,10 +1245,15 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(workspace.panels().find("toolbar") == nullptr);
         REQUIRE(workspace.panels().find("viewport") != nullptr);
         CHECK(workspace.panels().find("viewport")->title == "Scene");
-        // The Game, Project settings and Persist panels open with the Scene panel (3.14).
+        // Project Settings is a window of its own (#492), opened from the Window menu.
+        const panel_descriptor &settings = CONJURE_REQUIRE_NOT_NULL(workspace.panels().find("project_settings"));
+        CHECK(settings.title == "Project Settings");
+        CHECK(settings.window);
+        CHECK_FALSE(settings.openByDefault);
+        CHECK(workspace.find_panel("project_settings") == nullptr);
+        // The Game and Persist panels open with the Scene panel (3.14).
         for (const auto &[name, title] : {
           std::pair<const char *, std::string_view>{"game", "Game"},
-          std::pair<const char *, std::string_view>{"project_settings", "Project settings"},
           std::pair<const char *, std::string_view>{"persist", "Persist"},
         }) {
             CAPTURE(name);
@@ -1980,16 +1986,13 @@ TEST_SUITE("editor/ui/editor_workspace") {
         check_near(hierarchy->DockNode->Size.x, DEFAULT_LEFT_WIDTH, 2.0f);
         check_near(hierarchy->DockNode->Pos.y, above, 0.5f);
 
-        // Right: Inspector and Project settings as tabs, 340 px, the Inspector shown.
+        // Right: the Inspector, 340 px.
         const ImGuiWindow *inspector = panel_window("inspector");
-        const ImGuiWindow *settings = panel_window("project_settings");
         REQUIRE(inspector != nullptr);
         REQUIRE(inspector->DockNode != nullptr);
         check_near(inspector->DockNode->Size.x, DEFAULT_RIGHT_WIDTH, 2.0f);
         check_near(inspector->DockNode->Pos.x + inspector->DockNode->Size.x, 1280.0f, 0.5f);
-        if (settings != nullptr) {
-            CHECK(settings->DockNode == inspector->DockNode);
-        }
+        CHECK(panel_window("project_settings") == nullptr);
         CHECK(inspector->DockNode->VisibleWindow == inspector);
 
         // Centre: Scene and Game as tabs in the central node, the Scene shown first.
@@ -2417,7 +2420,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         editor_test::headless_editor editor = {};
         bool closed = false;
         SUBCASE("open neighbour moved to another column") {}
-        SUBCASE("closed neighbour in the right column") {
+        SUBCASE("closed neighbour in the bottom row") {
             closed = true;
         }
         ImGuiID expected = 0;
@@ -2428,29 +2431,29 @@ TEST_SUITE("editor/ui/editor_workspace") {
             set_up(editor, workspace);
             draw_frame(editor, workspace, scope);
             draw_frame(editor, workspace, scope);
-            const ImGuiWindow &target = CONJURE_REQUIRE_NOT_NULL(panel_window(closed ? "inspector" : "hierarchy"));
+            const ImGuiWindow &target = CONJURE_REQUIRE_NOT_NULL(panel_window(closed ? "assets" : "hierarchy"));
             expected = CONJURE_REQUIRE_NOT_NULL(target.DockNode).ID;
             if (closed) {
-                workspace.find_panel("inspector")->set_open(false);
+                workspace.find_panel("assets")->set_open(false);
             } else {
-                ImGui::DockBuilderDockWindow("###inspector", expected);
+                ImGui::DockBuilderDockWindow("###assets", expected);
             }
             draw_frame(editor, workspace, scope);
             draw_frame(editor, workspace, scope);
             CONJURE_REQUIRE_OK(workspace.save_layout(editor.context()));
         }
-        // Stand in for an editor before Project settings existed. Keep the rest of the real ini.
+        // Stand in for an editor before Persist existed. Keep the rest of the real ini.
         std::string layout = editor_test::read_text_file(layout_path(editor));
-        const usize name = layout.find("###project_settings]");
+        const usize name = layout.find("###persist]");
         REQUIRE(name != std::string::npos);
         const usize start = layout.rfind("[Window]", name);
         const usize end = layout.find("\n\n", name);
         REQUIRE(start != std::string::npos);
         REQUIRE(end != std::string::npos);
         layout.erase(start, end + 2 - start);
-        const usize state = layout.find("project_settings=1");
+        const usize state = layout.find("persist=1");
         REQUIRE(state != std::string::npos);
-        layout.erase(state, std::string_view("project_settings=1\n").size());
+        layout.erase(state, std::string_view("persist=1\n").size());
         write_layout_file(editor, layout);
 
         imgui_frame_scope scope{};
@@ -2460,9 +2463,124 @@ TEST_SUITE("editor/ui/editor_workspace") {
         draw_frame(editor, workspace, scope);
         draw_frame(editor, workspace, scope);
         CHECK(workspace.default_layouts_built() == 0);
-        const ImGuiWindow &opened = CONJURE_REQUIRE_NOT_NULL(panel_window("project_settings"));
+        const ImGuiWindow &opened = CONJURE_REQUIRE_NOT_NULL(panel_window("persist"));
         CHECK(CONJURE_REQUIRE_NOT_NULL(opened.DockNode).ID == expected);
-        CHECK(CONJURE_REQUIRE_NOT_NULL(workspace.find_panel("inspector")).is_open() == !closed);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(workspace.find_panel("assets")).is_open() == !closed);
+    }
+
+    TEST_CASE("editor_workspace - Project Settings opens as a window that can't be docked and has no tab") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        for (int frame = 0; frame < 3; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        CHECK(workspace.find_panel("project_settings") == nullptr);
+        CHECK(panel_window("project_settings") == nullptr);
+        click_menu(editor, workspace, scope, "Window", "project_settings");
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        const ImGuiWindow &window = CONJURE_REQUIRE_NOT_NULL(panel_window("project_settings"));
+        CHECK(window.Active);
+        CHECK(window.DockId == 0);
+        CHECK(window.DockNode == nullptr);
+        CHECK((window.Flags & ImGuiWindowFlags_NoDocking) != 0);
+        // It is no part of the layout: neither its place nor whether it is open is written with the panels.
+        CONJURE_REQUIRE_OK(workspace.save_layout(editor.context()));
+        const std::string layout = editor_test::read_text_file(layout_path(editor));
+        CHECK(layout.find("inspector=1") != std::string::npos);
+        CHECK(layout.find("project_settings=") == std::string::npos);
+        // Reset layout leaves it as it is.
+        workspace.request_layout_reset();
+        for (int frame = 0; frame < 4; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        CHECK(CONJURE_REQUIRE_NOT_NULL(workspace.find_panel("project_settings")).is_open());
+        CHECK(window.DockId == 0);
+    }
+
+    TEST_CASE("editor_workspace - an old layout with the Project settings tab keeps every other panel's place") {
+        editor_test::headless_editor editor = {};
+        std::map<std::string, ImGuiID> docks = {};
+        {
+            imgui_frame_scope scope{};
+            editor_test::ui_kit uiKit;
+            editor_workspace workspace = {};
+            set_up(editor, workspace);
+            draw_frame(editor, workspace, scope);
+            draw_frame(editor, workspace, scope);
+            for (const std::string_view name : {"viewport", "hierarchy", "inspector", "assets", "persist", "console"}) {
+                docks[std::string(name)] = CONJURE_REQUIRE_NOT_NULL(panel_window(name)).DockId;
+            }
+            CONJURE_REQUIRE_OK(workspace.save_layout(editor.context()));
+        }
+        // What an editor wrote whose Project settings were a tab in front of the Inspector's.
+        std::string layout = editor_test::read_text_file(layout_path(editor));
+        const usize states = layout.find("inspector=1\n");
+        REQUIRE(states != std::string::npos);
+        layout.insert(states, "project_settings=1\n");
+        layout.insert(0, std::format(
+          "[Window][###project_settings]\nPos=940,68\nSize=340,393\nCollapsed=0\nDockId=0x{:08X},1\n\n",
+          docks["inspector"]
+        ));
+        write_layout_file(editor, layout);
+
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        for (int frame = 0; frame < 4; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        CHECK(workspace.default_layouts_built() == 0);
+        for (const auto &[name, dock] : docks) {
+            CAPTURE(name);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(panel_window(name)).DockId == dock);
+        }
+        // The tab doesn't come back, and the window opens afloat when asked for.
+        const editor_panel *settings = workspace.find_panel("project_settings");
+        CHECK((settings == nullptr || !settings->is_open()));
+        CHECK(shown_in_node("inspector"));
+        REQUIRE(workspace.show_panel("project_settings"));
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        const ImGuiWindow &window = CONJURE_REQUIRE_NOT_NULL(panel_window("project_settings"));
+        CHECK(window.Active);
+        CHECK(window.DockId == 0);
+        CHECK(shown_in_node("inspector"));
+    }
+
+    TEST_CASE("editor_workspace - an own layout that names Project Settings places the other panels") {
+        const testing::temp_directory shared = {};
+        editor_test::headless_editor editor = {};
+        editor.context().set_user_config_directory(shared.path());
+        own_layouts library = {};
+        CONJURE_REQUIRE_OK(library.load(shared.path()));
+        layout_snapshot data = {};
+        data.dock.children = {
+          {.tabs = {{"viewport", true}}, .front = "viewport"},
+          {.tabs = {{"inspector", true}, {"project_settings", true}}, .front = "project_settings"},
+        };
+        CONJURE_REQUIRE_OK(library.save("Coding", data));
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto &record = uiKit.kit().record();
+        for (int frame = 0; frame < 5; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        click_dialog_item(editor, workspace, scope, CONJURE_REQUIRE_NOT_NULL(record.find("layout")).id);
+        click_dialog_item(editor, workspace, scope, CONJURE_REQUIRE_NOT_NULL(record.find("layout.0")).id);
+        for (int frame = 0; frame < 10; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        CHECK(shown_in_node("viewport"));
+        CHECK(shown_in_node("inspector"));
+        CHECK(workspace.find_panel("project_settings") == nullptr);
+        CHECK_FALSE(CONJURE_REQUIRE_NOT_NULL(workspace.find_panel("console")).is_open());
     }
 
     TEST_CASE("editor_workspace - the default layout scales its sizes with the kit's scale") {
@@ -2828,14 +2946,14 @@ TEST_SUITE("editor/ui/editor_workspace") {
             CHECK(in_front(name));
         }
         // The user brings other tabs forward in every region, Persist last (it keeps the focus).
-        for (const std::string_view name : {"game", "project_settings", "ai_session", "history", "persist"}) {
+        for (const std::string_view name : {"game", "asset_properties", "ai_session", "history", "persist"}) {
             REQUIRE(workspace.show_panel(name));
             draw_frame(editor, workspace, scope);
             draw_frame(editor, workspace, scope);
         }
         REQUIRE(in_front("persist"));
         REQUIRE(in_front("game"));
-        REQUIRE(in_front("project_settings"));
+        REQUIRE(in_front("asset_properties"));
         REQUIRE(in_front("ai_session"));
         REQUIRE(ImGui::GetCurrentContext()->NavWindow == panel_window("persist"));
 
@@ -5803,6 +5921,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
                     CHECK(text == "Create Prefab...");
                 } else if (key == "ai_session") {
                     CHECK(text == "AI Session");
+                } else if (key == "project_settings") {
+                    CHECK(text == "Project Settings");
                 } else {
                     CHECK(sentence_case(text));
                 }
@@ -8161,12 +8281,15 @@ TEST_SUITE("editor/ui/editor_workspace") {
         for (int frame = 0; frame < 3; ++frame) {
             draw_frame(editor, workspace, scope);
         }
+        REQUIRE(workspace.open_panel("asset_properties"));
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
         const ImGuiWindow *inspector = panel_window("inspector");
-        const ImGuiWindow *settings = panel_window("project_settings");
+        const ImGuiWindow *properties = panel_window("asset_properties");
         REQUIRE(inspector != nullptr);
-        REQUIRE(settings != nullptr);
+        REQUIRE(properties != nullptr);
         REQUIRE(inspector->DockNode != nullptr);
-        REQUIRE(inspector->DockNode == settings->DockNode);
+        REQUIRE(inspector->DockNode == properties->DockNode);
         (void) editor.ok("play.start");
         (void) editor.ok("play.persist", core::json::object({{"entity", thing}, {"path", "transform.position"}}));
         editor.context().selection().clear();
@@ -8184,11 +8307,11 @@ TEST_SUITE("editor/ui/editor_workspace") {
             }
         };
 
-        // Project settings in front of the Inspector, as the user may leave it: the row brings the Inspector forward.
-        CHECK(workspace.show_panel("project_settings"));
+        // Properties in front of the Inspector, as the user may leave it: the row brings the Inspector forward.
+        CHECK(workspace.show_panel("asset_properties"));
         draw_frame(editor, workspace, scope);
         draw_frame(editor, workspace, scope);
-        REQUIRE(settings->DockNode->VisibleWindow == settings);
+        REQUIRE(properties->DockNode->VisibleWindow == properties);
         choose_first_row();
         REQUIRE(editor.context().selection().size() == 1);
         CHECK(editor.context().selection().primary().to_string() == thing);
@@ -8204,7 +8327,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(editor.context().selection().primary().to_string() == thing);
         REQUIRE(workspace.find_panel("inspector")->is_open());
         REQUIRE(inspector->DockNode != nullptr);
-        CHECK(inspector->DockNode == settings->DockNode);
+        CHECK(inspector->DockNode == properties->DockNode);
         CHECK(inspector->DockNode->VisibleWindow == inspector);
         (void) editor.ok("play.stop");
     }
@@ -11364,6 +11487,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(popup_open(editor, workspace, scope, "trust_project"));
         CHECK_FALSE(editor.context().has_project());
     }
+
     TEST_CASE("editor_workspace - Edit has one Preferences... item, on the start screen too") {
         for (const bool withProject : {true, false}) {
             CAPTURE(withProject);
@@ -11999,19 +12123,22 @@ TEST_SUITE("editor/ui/editor_workspace") {
         for (int frame = 0; frame < 3; ++frame) {
             draw_frame(editor, workspace, scope);
         }
+        REQUIRE(workspace.open_panel("asset_properties"));
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
         const ImGuiWindow *inspector = panel_window("inspector");
-        const ImGuiWindow *settings = panel_window("project_settings");
+        const ImGuiWindow *properties = panel_window("asset_properties");
         REQUIRE(inspector != nullptr);
-        REQUIRE(settings != nullptr);
+        REQUIRE(properties != nullptr);
         REQUIRE(inspector->DockNode != nullptr);
-        REQUIRE(inspector->DockNode == settings->DockNode);
-        // Project settings in front of the Inspector, as the user may leave it.
-        CHECK(workspace.show_panel("project_settings"));
-        CHECK(workspace.panel_to_show() == "project_settings");
+        REQUIRE(inspector->DockNode == properties->DockNode);
+        // Properties in front of the Inspector, as the user may leave it.
+        CHECK(workspace.show_panel("asset_properties"));
+        CHECK(workspace.panel_to_show() == "asset_properties");
         draw_frame(editor, workspace, scope);
         CHECK(workspace.panel_to_show().empty());
         draw_frame(editor, workspace, scope);
-        REQUIRE(settings->DockNode->VisibleWindow == settings);
+        REQUIRE(properties->DockNode->VisibleWindow == properties);
         // The Inspector comes forward.
         CHECK(workspace.show_panel("inspector"));
         draw_frame(editor, workspace, scope);
@@ -12025,7 +12152,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         draw_frame(editor, workspace, scope);
         draw_frame(editor, workspace, scope);
         REQUIRE(inspector->DockNode != nullptr);
-        CHECK(inspector->DockNode == settings->DockNode);
+        CHECK(inspector->DockNode == properties->DockNode);
         CHECK(inspector->DockNode->VisibleWindow == inspector);
         // An unknown panel is refused and asks for nothing.
         CHECK_FALSE(workspace.show_panel("no_such_panel"));

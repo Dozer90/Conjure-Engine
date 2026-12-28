@@ -73,6 +73,7 @@ namespace {
             REQUIRE(workspace.show_panel("project_settings"));
             auto *settings = dynamic_cast<project_settings_panel *>(workspace.find_panel("project_settings"));
             REQUIRE(settings != nullptr);
+            settings->show_page(project_settings_panel::LAYERS_PAGE);
             for (int count = 0; count < 5; ++count) {
                 frame();
             }

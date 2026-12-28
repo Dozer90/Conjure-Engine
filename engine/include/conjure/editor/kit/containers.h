@@ -1287,7 +1287,7 @@ namespace conjure::editor::kit {
                                             // pin can exist: editing); rows reserve no pin slot either way
         f32 labelWidth = 0.0f;              // the rows' label slot in pixels at 100 % (the kit's scale applies);
                                             // 0, under LABEL_WIDTH or not finite keeps LABEL_WIDTH (78): a grid of
-                                            // long labels (Project settings) widens it to its widest
+                                            // long labels (the Themes panel) widens it to its widest
         bool firstRule = true;              // the first section draws its line2 above its header; false for a grid
                                             // right under a rule already (a tool row's): one rule, not two
         bool resizable = false;             // each open section of rows has its own label width and its own 1 px

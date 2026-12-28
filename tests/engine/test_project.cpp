@@ -555,7 +555,7 @@ TEST_SUITE("engine/project") {
           project::parse(R"({"schema_version": 1, "name": "bare"})", std::filesystem::path("."));
         CONJURE_REQUIRE_OK(bare);
         CHECK(bare.value().description().alwaysInclude.empty());
-        // Written also when it is empty, so that Project settings shows the row.
+        // Written also when it is empty, so that Project Settings shows the row.
         const core::json::document empty = bare.value().to_json();
         CHECK(empty.root()["assets"]["always_include"].is_array());
         CHECK(empty.root()["assets"]["always_include"].size() == 0);

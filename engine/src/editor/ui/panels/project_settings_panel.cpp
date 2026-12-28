@@ -6,6 +6,7 @@
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_tile.h"
 #include "editor/ui/panels/project_list_sections.h"
+#include "editor/ui/settings_window.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 
@@ -51,20 +52,44 @@
 namespace conjure::editor::ui {
 
     namespace {
-        // Top-level members of project.json shown but not edited: the versions are the file's and the engine's,
-        // the editor's file system is mounted on the two roots while the project is open, and "cooked" marks an
-        // exported build.
-        constexpr std::array<std::string_view, 5> READ_ONLY_MEMBERS = {
-            "schema_version", "engine_version", "assets_root", "cooked_root", "cooked",
-        };
+        // The Project page's members: the ones a person edits, then those shown under About This Project after the
+        // folder. The editor's file system is mounted on the two roots while the project is open, so they only show.
+        constexpr std::array<std::string_view, 3> PROJECT_MEMBERS = {"name", "version", "startup_scene"};
+        constexpr std::array<std::string_view, 3> ABOUT_MEMBERS = {"engine_version", "assets_root", "cooked_root"};
 
         // Opaque per-module sections are the modules' business: shown, never edited here.
         constexpr std::string_view EXTENSIONS_SECTION = "extensions";
 
         constexpr std::string_view FOLDER_KEY = "folder";
-        constexpr auto APPLY_NOTE =
-          "Apply saves layer and sound group lists together. Other edits save to {} at once. "
-          "Most settings take effect when the project opens next.";
+        constexpr std::string_view PHYSICS_LAYERS_KEY = "physics_layers";
+        constexpr std::string_view RUNTIME_SECTION = "runtime_components";
+        constexpr std::string_view TEXT_SECTION = "ui/text";
+
+        // The pages in the order of the list. A page of the Modules group is the settings object of the file with its
+        // key; Layers and Sound Groups are drawn by project_list_sections.
+        constexpr std::array<settings_page, 12> PAGES = {{
+            {project_settings_panel::PROJECT_SECTION_KEY, "Project"},
+            {"window", "Window"},
+            {"time", "Time"},
+            {project_settings_panel::LAYERS_PAGE, "Layers"},
+            {"extensions", "Extensions"},
+            {"modules", "All Modules", "Modules"},
+            {"assets", "Assets", "Modules"},
+            {"audio", "Audio", "Modules"},
+            {"physics", "Physics", "Modules"},
+            {"rendering", "Rendering", "Modules"},
+            {"scripting", "Scripting", "Modules"},
+            {"ui", "UI", "Modules"},
+        }};
+
+        // The fields' widths at 100 % UI scale.
+        constexpr f32 TEXT_WIDTH = 260.0f;
+        constexpr f32 SHORT_TEXT_WIDTH = 90.0f;
+        constexpr f32 NUMBER_WIDTH = 90.0f;
+        constexpr f32 CHOICE_WIDTH = 160.0f;
+
+        // A page of drawn letters is 512 x 512 pixels of one byte: four of them are a megabyte.
+        constexpr f64 TEXT_PAGES_PER_MB = 4.0;
 
         // What an empty section (no member, no layer name) and an empty list say, one way for every one of them: a
         // value in the values column (an empty section's row has no label).
@@ -73,7 +98,6 @@ namespace conjure::editor::ui {
 
         // The help of other lists the panel only shows.
         constexpr std::string_view LIST_EDIT_HINT = "To change it, close the project and edit the project file.";
-        constexpr std::string_view LAYERS_SECTION = "layers";
 
         // A read-only flag, as the Profiler's read: an editable one is a checkbox.
         constexpr std::string_view YES_TEXT = "Yes";
@@ -103,24 +127,7 @@ namespace conjure::editor::ui {
 
         [[nodiscard]] choice_list choices_of(std::string_view section, std::string_view key) noexcept {
             choice_list choices = {};
-            if (section == "rendering" && key == "backend") {
-                // Not the null device: nothing with a window starts with it, and a run without one ignores the setting.
-                choices.options = {
-                    engine::to_string(engine::rhi_backend_choice::AUTO),
-                    engine::to_string(engine::rhi_backend_choice::D3D12),
-                    engine::to_string(engine::rhi_backend_choice::VULKAN),
-                };
-                choices.labels = {"Auto", "D3D12", "Vulkan"};
-                choices.count = 3;
-            } else if (section == "rendering" && key == "gpu_validation") {
-                choices.options = {
-                    engine::to_string(engine::gpu_validation_level::OFF),
-                    engine::to_string(engine::gpu_validation_level::DEBUG_LAYER),
-                    engine::to_string(engine::gpu_validation_level::GPU_BASED),
-                };
-                choices.labels = {"Off", "Debug layer", "GPU based"};
-                choices.count = 3;
-            } else if (section == "audio" && key == "backend") {
+            if (section == "audio" && key == "backend") {
                 choices.options = {
                     engine::to_string(engine::audio_backend_choice::AUTO),
                     engine::to_string(engine::audio_backend_choice::MINIAUDIO),
@@ -229,8 +236,32 @@ namespace conjure::editor::ui {
             return help.empty() ? std::string(LIST_EDIT_HINT) : std::format("{}\n{}", help, LIST_EDIT_HINT);
         }
 
-        [[nodiscard]] bool is_read_only_member(std::string_view key) noexcept {
-            return std::find(READ_ONLY_MEMBERS.begin(), READ_ONLY_MEMBERS.end(), key) != READ_ONLY_MEMBERS.end();
+        /// <summary>
+        /// Members of the file that no page shows. The first two mark the file itself; a module is switched off in the
+        /// file alone; and the backend and its validation are each computer's own choice in Preferences, the file's
+        /// backend being the one an export starts from.
+        /// </summary>
+        [[nodiscard]] bool is_hidden(std::string_view section, std::string_view key) noexcept {
+            if (section.empty()) {
+                return key == "schema_version" || key == "cooked";
+            }
+            return key == "enabled" || (section == "rendering" && (key == "backend" || key == "gpu_validation"));
+        }
+
+        /// <summary>
+        /// A member's label: its name in sentence words, except where people know it by another one.
+        /// </summary>
+        [[nodiscard]] std::string label_of(std::string_view section, std::string_view key) {
+            if (section.empty() && key == "engine_version") {
+                return "Made with";
+            }
+            if (section == TEXT_SECTION && key == "dynamic_pool_pages") {
+                return "Text memory";
+            }
+            if (section == TEXT_SECTION && key == "rasterise_per_frame") {
+                return "New characters per frame";
+            }
+            return display::field_title(key);
         }
 
         /// <summary>
@@ -250,7 +281,7 @@ namespace conjure::editor::ui {
         }
 
         [[nodiscard]] const engine::ui_text_field *text_field_of(std::string_view section, std::string_view key) {
-            if (section == "ui/text") {
+            if (section == TEXT_SECTION) {
                 for (const auto &field : engine::ui_text_fields()) {
                     if (field.key == key) {
                         return &field;
@@ -258,40 +289,6 @@ namespace conjure::editor::ui {
                 }
             }
             return nullptr;
-        }
-
-        /// <summary>
-        /// The width of the widest label the rows draw (BODY: the folder's, every top-level member's and every member
-        /// of a settings object; a list's numbered rows are shorter), in pixels at 100 % as
-        /// kit::property_grid_props::labelWidth takes it, so the kit's rounding of it at its scale never cuts it.
-        /// </summary>
-        [[nodiscard]] f32 widest_label(const core::json::value &root, const kit::kit_context &kit) {
-            const kit::text_metrics &metrics = kit.metrics();
-            f32 widest = metrics.measure(kit::type_role::BODY, display::field_title(FOLDER_KEY)).x;
-            const auto measure = [&](std::string_view key) {
-                widest = std::max(widest, metrics.measure(kit::type_role::BODY, display::field_title(key)).x);
-            };
-            for (const auto [key, item] : root.members()) {
-                if (item.is_object()) {
-                    for (const auto [member, value] : item.members()) {
-                        measure(member);
-                        if (key == "ui" && member == "text") {
-                            const auto &tokens = kit.tokens();
-                            const f32 indent =
-                              tokens.px(kit::metric::ICON_TINY) + tokens.px(kit::metric::GAP_ICON_TEXT);
-                            for (const auto &field : value.members()) {
-                                const auto label = display::field_title(field.key);
-                                widest = std::max(widest, indent + metrics.measure(kit::type_role::BODY, label).x);
-                            }
-                        }
-                    }
-                } else if (!item.is_array()) {
-                    measure(key);
-                }
-            }
-            // Half a pixel more, so the slot the kit rounds (labelWidth x scale to whole pixels) holds the label.
-            const f32 scale = kit.tokens().scale;
-            return std::ceil((widest + 0.5f) / scale);
         }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
@@ -316,12 +313,10 @@ namespace conjure::editor::ui {
             return pointer;
         }
 
-        constexpr std::string_view DEFAULTS_TITLE = "Defaults";
-
         // The Defaults groups' titles in render_settings_group order: the words people read, where the file's keys
         // are the engine's ("ssao" is the ambient occlusion).
         constexpr std::array<std::string_view, renderer::SETTINGS_GROUP_COUNT> GROUP_TITLES = {
-            "Post process", "Shadows", "Ambient occlusion", "Anti-aliasing",
+            "Post Process", "Shadows", "Ambient Occlusion", "Anti-Aliasing",
         };
 
         // The MSAA sample count is a choice of the four counts the renderer knows, never a number to drag: a drag
@@ -552,10 +547,16 @@ namespace conjure::editor::ui {
 #endif
 
     project_settings_panel::project_settings_panel() :
-        editor_panel("Project settings"),
+        editor_panel("Project Settings"),
+        mWindow(std::make_unique<settings_window>()),
         mLists(std::make_unique<project_list_sections>()) {}
 
     project_settings_panel::~project_settings_panel() = default;
+
+    void project_settings_panel::show_page(std::string_view key) {
+        mWindow->select(key);
+        mWindow->set_query({});
+    }
 
     bool project_settings_panel::lists_focused() const noexcept {
         return is_open() && mFocused && mLists->pending();
@@ -725,7 +726,7 @@ namespace conjure::editor::ui {
 
     void project_settings_panel::decorate(editor_context &context, kit::panel_shell &shell) {
         (void) context;
-        shell.set_flush(true);
+        shell.set_window(settings_window::SIZE);
     }
 
     void project_settings_panel::draw_contents(editor_context &context, kit::panel_shell &shell) {
@@ -733,43 +734,27 @@ namespace conjure::editor::ui {
         mFocused = kit::window_focused();
         // A stock ImGui widget here would show the canary (04b 3.16.7): the panel draws with the kit alone.
         const kit::stock_canary_scope canary;
-        if (!shell.begin_content()) {
-            return;
-        }
         const engine::project *project = context.project();
         if (project == nullptr) {
             end_edit();
-            (void) kit::empty_state(NO_PROJECT_KEY, {.text = "No project is open"});
+            if (shell.begin_content()) {
+                (void) kit::empty_state(NO_PROJECT_KEY, {.text = "No project is open"});
+            }
             return;
         }
         const core::json::document file = project->to_json();
+        const settings_page *page = mWindow->begin(shell, PAGES, [&](const settings_page &candidate) {
+            return page_matches(context, candidate.key, file);
+        });
         mEditSeen = false;
-        {
-            // No pins in project settings: the section headers show none. The labels are sentences ("Max fixed steps
-            // per frame"): the slot is as wide as the widest, as long as the values keep 190 px, which a
-            // vector's three fields need; a label the slot cuts (at the default 340 px dock "Max frame delta seconds")
-            // ends after a whole word and shows whole while the pointer rests on it.
-            const kit::kit_context &kit = kit::require_kit();
-            const f32 room = kit::property_label_room(std::max(0.0f, kit::available_width()), kit.tokens());
-            const f32 labelWidth = std::min(widest_label(file.root(), kit), room);
-            // The divider between labels and values drags (#327), from the widest label on.
-            kit::property_grid grid(
-              GRID_KEY,
-              {.pinColumn = false, .labelWidth = labelWidth, .resizable = true, .persistScope = "project_settings"}
-            );
-            draw_project_section(context, grid, file);
-            mLists->draw(context, grid);
-            for (const auto [key, item] : file.root().members()) {
-                if (key == LAYERS_SECTION) {
-                    continue;
-                }
-                if (item.is_object() || item.is_array()) {
-                    draw_section(context, grid, key, item);
-                }
-            }
+        if (page != nullptr) {
+            kit::property_grid grid(GRID_KEY, {.page = true});
+            mLists->begin(context);
+            draw_page(context, grid, page->key, page->title, file);
+            mLists->end(context, grid);
         }
         if (!mEditSeen) {
-            // The dragged field stopped being drawn (its section was closed, its member went): its edit ends with it.
+            // The dragged field stopped being drawn (another page shows, its member went): its edit ends with it.
             end_edit();
         }
     }
@@ -778,6 +763,120 @@ namespace conjure::editor::ui {
     /*===========================================================================*/
     // Private methods
 
+    bool project_settings_panel::finds(std::string_view section, std::string_view key) const {
+        return mWindow->finds({label_of(section, key), help::setting_text(section, key), file_key(section, key)});
+    }
+
+    bool project_settings_panel::shows(std::string_view section, std::string_view key) const {
+        return !mWindow->narrowed() || finds(section, key);
+    }
+
+    std::string project_settings_panel::group_key(std::string_view key) const {
+        // A search opens the groups that hold a match, and leaves what the person opened or closed alone.
+        return mWindow->narrowed() ? std::format("found/{}", key) : std::string(key);
+    }
+
+    bool project_settings_panel::finds_render_default(usize group) const {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        const renderer::render_settings settings = {};
+        const auto settingsGroup = static_cast<renderer::render_settings_group>(group);
+        const std::string_view key = renderer::to_string(settingsGroup);
+        if (mWindow->finds({GROUP_TITLES[group], key})) {
+            return true;
+        }
+        const group_view view = group_of(settings, settingsGroup);
+        return view.type != nullptr && std::any_of(
+          view.type->fields.begin(), view.type->fields.end(), [&](const core::reflect::field_info &field) {
+              return mWindow->finds({display::field_title(field.name), help::field_text(*view.type, field)});
+          }
+        );
+#else
+        (void) group;
+        return false;
+#endif
+    }
+
+    bool project_settings_panel::page_matches(
+      const editor_context &context,
+      std::string_view page,
+      const core::json::document &file
+    ) const {
+        if (page == PROJECT_SECTION_KEY) {
+            const auto found = [this](std::string_view key) {
+                return finds({}, key);
+            };
+            return finds({}, FOLDER_KEY) || std::any_of(PROJECT_MEMBERS.begin(), PROJECT_MEMBERS.end(), found) ||
+              std::any_of(ABOUT_MEMBERS.begin(), ABOUT_MEMBERS.end(), found);
+        }
+        const engine::project_description &description = context.project()->description();
+        if (page == LAYERS_PAGE) {
+            return mWindow->finds({"Object Layers", "Collision Layers", "Collides With"}) ||
+              std::any_of(description.layers.begin(), description.layers.end(), [this](const std::string &name) {
+                  return mWindow->finds({name});
+              });
+        }
+        for (const auto [key, item] : file.root()[page].members()) {
+            if (is_hidden(page, key)) {
+                continue;
+            }
+            if (finds(page, key)) {
+                return true;
+            }
+            if (page == "ui" && key == "text") {
+                for (const engine::ui_text_field &field : engine::ui_text_fields()) {
+                    if (finds(TEXT_SECTION, field.key)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        if (page == "audio") {
+            return finds_sound_groups(context);
+        }
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (draws_render_defaults(context, page)) {
+            for (usize group = 0; group < renderer::SETTINGS_GROUP_COUNT; ++group) {
+                if (finds_render_default(group)) {
+                    return true;
+                }
+            }
+        }
+#endif
+        return false;
+    }
+
+    bool project_settings_panel::finds_sound_groups(const editor_context &context) const {
+        const auto &groups = context.project()->description().audio.groups;
+        return mWindow->finds({"Sound Groups"}) || std::any_of(groups.begin(), groups.end(), [this](const auto &group) {
+            return mWindow->finds({group.name});
+        });
+    }
+
+    void project_settings_panel::draw_page(
+      editor_context &context,
+      kit::property_grid &grid,
+      std::string_view page,
+      std::string_view title,
+      const core::json::document &file
+    ) {
+        if (page == PROJECT_SECTION_KEY) {
+            draw_project_section(context, grid, file);
+            return;
+        }
+        if (page == LAYERS_PAGE) {
+            mLists->draw_layers(grid);
+            return;
+        }
+        draw_section(context, grid, page, title, file.root()[page]);
+        if (page == "audio" && (!mWindow->narrowed() || finds_sound_groups(context))) {
+            mLists->draw_sound_groups(grid);
+        }
+        if (page == EXTENSIONS_SECTION && file.root().contains(RUNTIME_SECTION) && !mWindow->narrowed()) {
+            // An exported game's list.
+            draw_section(context, grid, RUNTIME_SECTION, "Runtime Components", file.root()[RUNTIME_SECTION]);
+        }
+    }
+
     void project_settings_panel::draw_project_section(
       editor_context &context,
       kit::property_grid &grid,
@@ -785,23 +884,42 @@ namespace conjure::editor::ui {
     ) {
         const engine::project *project = context.project();
         kit::property_section section(grid, PROJECT_SECTION_KEY, {.title = "Project"});
-        if (!section.open()) {
+        for (const std::string_view key : PROJECT_MEMBERS) {
+            if (shows({}, key)) {
+                draw_row(context, section, {}, key, file.root()[key], true);
+            }
+        }
+        const bool about = shows({}, FOLDER_KEY) ||
+          std::any_of(ABOUT_MEMBERS.begin(), ABOUT_MEMBERS.end(), [this](std::string_view key) {
+              return shows({}, key);
+          });
+        if (!about) {
             return;
         }
-        // Wrapped, so it is read whole however narrow the panel.
-        support::section_note(section, std::format(APPLY_NOTE, project->file_name()), kit::colour_token::FAINT);
-        {
-            const std::string label = display::field_title(FOLDER_KEY);
+        section.subheading("About This Project");
+        if (shows({}, FOLDER_KEY)) {
+            const std::string label = label_of({}, FOLDER_KEY);
             const std::string_view hint = help::setting_text({}, FOLDER_KEY);
             const kit::property_row row(section, field_pointer({}, FOLDER_KEY), {.label = label, .hint = hint});
-            draw_read_only(row, support::utf8_from_path(project->root_directory()));
+            draw_read_only(row, support::utf8_from_path(project->root_directory()), kit::type_role::MONO);
             ++mFieldsDrawn;
         }
-        for (const auto [key, item] : file.root().members()) {
-            if (item.is_object() || item.is_array()) {
+        for (const std::string_view key : ABOUT_MEMBERS) {
+            if (!shows({}, key)) {
                 continue;
             }
-            draw_row(context, section, {}, key, item, !is_read_only_member(key));
+            const std::string label = label_of({}, key);
+            const kit::property_row row(
+              section, field_pointer({}, key), {.label = label, .hint = help::setting_text({}, key)}
+            );
+            const std::string_view value = file.root()[key].as_string();
+            if (key == "engine_version") {
+                draw_read_only(row, std::format("Conjure {}", value));
+            } else {
+                draw_read_only(row, value, kit::type_role::MONO);
+            }
+            draw_copy_name_menu(row.menu_requested(), COPY_SETTING_NAME_ITEM, key);
+            ++mFieldsDrawn;
         }
     }
 
@@ -809,20 +927,10 @@ namespace conjure::editor::ui {
       editor_context &context,
       kit::property_grid &grid,
       std::string_view section,
+      std::string_view title,
       const core::json::value &members
     ) {
-        const std::string title = display::sentence_words(section);
         kit::property_section body(grid, section, {.title = title});
-        if (!body.open()) {
-            return;
-        }
-        if (members.size() == 0) {
-            // An empty section, a list or an object alike (no layer named, no module's extension), says so as an empty
-            // list member does: None in the values column (the v11 images: a section note beside a row's value).
-            const kit::property_row row(body, field_pointer(section, EMPTY_ROW_KEY), {});
-            draw_read_only(row, EMPTY_TEXT);
-            return;
-        }
         if (members.is_array()) {
             const std::string_view hint = help::setting_text(section, {});
             for (usize index = 0; index < members.size(); ++index) {
@@ -836,18 +944,28 @@ namespace conjure::editor::ui {
             return;
         }
         const bool editable = section != EXTENSIONS_SECTION;
-        if (section == "window" && !members.contains("title")) {
+        usize entries = 0;
+        if (section == "window" && !members.contains("title") && shows(section, "title")) {
             const auto inherited = core::json::init_value(context.project()->game_name()).to_document();
             draw_row(context, body, section, "title", inherited.root(), editable);
         }
         // The rendering defaults are no read-only object while the renderer publishes them: after the engine keys,
-        // their own group, a row per reflected field.
+        // a group per settings group, a row per reflected field.
         const bool renderDefaults = draws_render_defaults(context, section);
         for (const auto [key, item] : members.members()) {
-            if (renderDefaults && key == DEFAULTS_KEY) {
+            if (is_hidden(section, key) || (renderDefaults && key == DEFAULTS_KEY)) {
                 continue;
             }
-            if ((section == "audio" && key == "groups") || (section == EXTENSIONS_SECTION && key == "physics_layers")) {
+            if ((section == "audio" && key == "groups") ||
+                (section == EXTENSIONS_SECTION && key == PHYSICS_LAYERS_KEY)) {
+                continue;
+            }
+            ++entries;
+            if (section == "ui" && key == "text") {
+                draw_text_limits(context, body, item);
+                continue;
+            }
+            if (!shows(section, key)) {
                 continue;
             }
             if (section == "assets" && key == "always_include") {
@@ -858,6 +976,28 @@ namespace conjure::editor::ui {
         }
         if (renderDefaults) {
             draw_render_defaults(context, body, members[DEFAULTS_KEY]);
+        } else if (entries == 0) {
+            // A page without a member (no module's extension) says so as an empty list member does.
+            const kit::property_row row(body, field_pointer(section, EMPTY_ROW_KEY), {});
+            draw_read_only(row, EMPTY_TEXT);
+        }
+    }
+
+    void project_settings_panel::draw_text_limits(
+      editor_context &context,
+      kit::property_section &section,
+      const core::json::value &stored
+    ) {
+        bool titled = false;
+        for (const auto [key, item] : stored.members()) {
+            if (!shows(TEXT_SECTION, key)) {
+                continue;
+            }
+            if (!titled) {
+                section.subheading("Advanced");
+                titled = true;
+            }
+            draw_row(context, section, TEXT_SECTION, key, item, true);
         }
     }
 
@@ -869,7 +1009,7 @@ namespace conjure::editor::ui {
         constexpr std::string_view POINTER = "/assets/always_include";
         constexpr std::string_view NAME = "assets.always_include";
         const std::string_view hint = help::setting_text("assets", "always_include");
-        const kit::property_group group(section, "always_include", {
+        const kit::property_group group(section, group_key("always_include"), {
           .label = "Always include",
           .hint = hint,
           .defaultOpen = true,
@@ -1032,8 +1172,8 @@ namespace conjure::editor::ui {
     ) {
         const std::string pointer = field_pointer(sectionKey, key);
         if (editable && stored.is_object() && !(sectionKey == "rendering" && key == DEFAULTS_KEY)) {
-            const auto label = display::field_title(key);
-            const kit::property_group group(section, pointer, {
+            const std::string label = label_of(sectionKey, key);
+            const kit::property_group group(section, group_key(pointer), {
               .label = label,
               .hint = help::setting_text(sectionKey, key),
               .defaultOpen = true,
@@ -1049,19 +1189,22 @@ namespace conjure::editor::ui {
         {
             // The label in sentence words ("Max fixed steps per frame"); the row's tooltip says what the setting does,
             // and its menu copies the member's name in the file ("time.max_fixed_steps_per_frame").
-            const std::string label = display::field_title(key);
+            const std::string label = label_of(sectionKey, key);
             const std::string_view text = help::setting_text(sectionKey, key);
             // A list or an object of the engine's settings has no field here (a vector of three numbers has).
             const bool listed = (stored.is_array() || stored.is_object()) && !is_vector3(stored);
             std::string hint = editable && listed ? with_edit_hint(text) : std::string(text);
             if (const auto *field = text_field_of(sectionKey, key)) {
                 const engine::ui_text_settings defaults = {};
+                const bool memory = field->member == &engine::ui_text_settings::dynamicPoolPages;
+                const f64 unit = memory ? TEXT_PAGES_PER_MB : 1.0;
                 hint = std::format(
-                  "{} From {} to {}. The default is {}. Applies when the project opens next.",
-                  field->help,
-                  field->minimum,
-                  field->maximum,
-                  defaults.*field->member
+                  "{} From {} to {}{}. The default is {}. Applies when the project opens next.",
+                  text,
+                  static_cast<f64>(field->minimum) / unit,
+                  static_cast<f64>(field->maximum) / unit,
+                  memory ? " MB" : "",
+                  static_cast<f64>(defaults.*field->member) / unit
                 );
             }
             kit::property_row row(section, pointer, {.label = label, .hint = hint});
@@ -1110,7 +1253,8 @@ namespace conjure::editor::ui {
             const auto found = std::find(names.begin(), names.end(), text);
             usize selected = static_cast<usize>(found - names.begin());
             const kit::enum_field_props props = {.names = choices.shown(), .placeholder = text};
-            if (kit::enum_field(VALUE_KEY, selected, props, slot).committed && selected < names.size()) {
+            const kit::rect field = setting_slot(row, CHOICE_WIDTH);
+            if (kit::enum_field(VALUE_KEY, selected, props, field).committed && selected < names.size()) {
                 const std::string option(names[selected]);
                 (void) apply_setting(context, section, key, core::json::init_value(option).to_document());
             }
@@ -1132,16 +1276,18 @@ namespace conjure::editor::ui {
                 refusal = "Choose a font document.";
             }
             bool committed = false;
+            const bool isShort = section.empty() && key == "version";
+            const kit::rect field = setting_slot(row, isShort ? SHORT_TEXT_WIDTH : TEXT_WIDTH);
             if (!type.empty()) {
                 const kit::asset_slot_props props = {
                   .icon = look_of_asset(type).icon, .placeholder = "None", .refusal = refusal,
                 };
                 const auto edit = asset_fields(context).draw(
-                  VALUE_KEY, text, props, slot, {.type = type, .path = true}
+                  VALUE_KEY, text, props, field, {.type = type, .path = true}
                 );
                 committed = edit != asset_picker::change::NONE;
             } else {
-                committed = kit::text_field(VALUE_KEY, text, {}, slot).committed;
+                committed = kit::text_field(VALUE_KEY, text, {}, field).committed;
             }
             if (committed) {
                 (void) apply_setting(context, section, key, core::json::init_value(text).to_document());
@@ -1149,14 +1295,33 @@ namespace conjure::editor::ui {
             return;
         }
         const std::string_view unit = unit_of(section, key);
+        const kit::rect field = setting_slot(row, NUMBER_WIDTH);
+        if (const auto *limits = text_field_of(section, key);
+            limits != nullptr && limits->member == &engine::ui_text_settings::dynamicPoolPages && current.is_number()) {
+            // The file counts pages of letters, which say nothing to a person: megabytes here, whole pages there.
+            f64 megabytes = static_cast<f64>(current.as_i64()) / TEXT_PAGES_PER_MB;
+            const kit::number_field_props props = {
+              .speed = 1.0 / TEXT_PAGES_PER_MB,
+              .minimum = static_cast<f64>(limits->minimum) / TEXT_PAGES_PER_MB,
+              .maximum = static_cast<f64>(limits->maximum) / TEXT_PAGES_PER_MB,
+              .unit = "MB",
+            };
+            const kit::edit_result edit = kit::number_field(VALUE_KEY, megabytes, props, field);
+            const i64 pages = std::llround(megabytes * TEXT_PAGES_PER_MB);
+            const core::json::document edited = core::json::init_value(pages).to_document();
+            if (track_number_edit(edit, pointer, edited)) {
+                (void) apply_setting(context, section, key, edited);
+            }
+            return;
+        }
         if (current.is_number() && current.is_integer()) {
             i64 number = current.as_i64();
             kit::number_field_props props = {.speed = INTEGER_SPEED, .unit = unit};
-            if (const auto *field = text_field_of(section, key)) {
-                props.minimum = field->minimum;
-                props.maximum = field->maximum;
+            if (const auto *limits = text_field_of(section, key)) {
+                props.minimum = limits->minimum;
+                props.maximum = limits->maximum;
             }
-            const kit::edit_result edit = kit::number_field(VALUE_KEY, number, props, slot);
+            const kit::edit_result edit = kit::number_field(VALUE_KEY, number, props, field);
             const core::json::document edited = core::json::init_value(number).to_document();
             if (track_number_edit(edit, pointer, edited)) {
                 (void) apply_setting(context, section, key, edited);
@@ -1166,7 +1331,7 @@ namespace conjure::editor::ui {
         if (current.is_number()) {
             f64 number = current.as_f64();
             const kit::number_field_props props = {.speed = PROJECT_SETTINGS_PANEL_FLOAT_SPEED, .unit = unit};
-            const kit::edit_result edit = kit::number_field(VALUE_KEY, number, props, slot);
+            const kit::edit_result edit = kit::number_field(VALUE_KEY, number, props, field);
             const core::json::document edited = core::json::init_value(number).to_document();
             if (track_number_edit(edit, pointer, edited)) {
                 (void) apply_setting(context, section, key, edited);
@@ -1176,7 +1341,8 @@ namespace conjure::editor::ui {
         if (is_vector3(current)) {
             std::array<f32, 3> vector = {current[0].as_f32(), current[1].as_f32(), current[2].as_f32()};
             const kit::vector_field_props props = {.number = {.speed = PROJECT_SETTINGS_PANEL_FLOAT_SPEED}};
-            const kit::edit_result edit = kit::vector_field(VALUE_KEY, vector, props, slot);
+            const kit::edit_result edit =
+              kit::vector_field(VALUE_KEY, vector, props, setting_slot(row, TEXT_WIDTH));
             const core::json::document edited = core::json::array({vector[0], vector[1], vector[2]});
             if (track_number_edit(edit, pointer, edited)) {
                 (void) apply_setting(context, section, key, edited);
@@ -1186,12 +1352,16 @@ namespace conjure::editor::ui {
         draw_read_only(row, display_text(current));
     }
 
-    void project_settings_panel::draw_read_only(const kit::property_row &row, std::string_view text) {
+    void project_settings_panel::draw_read_only(
+      const kit::property_row &row,
+      std::string_view text,
+      kit::type_role role
+    ) {
         // Text, not a field: nothing here takes an edit. A value the slot cuts shows whole while the pointer rests on
         // it.
         const kit::rect slot = row.line(0);
-        kit::label({.text = text, .colour = kit::colour_token::MUTED}, slot);
-        if (kit::require_kit().metrics().measure(kit::type_role::BODY, text).x > slot.width()) {
+        kit::label({.text = text, .role = role, .colour = kit::colour_token::MUTED}, slot);
+        if (kit::require_kit().metrics().measure(role, text).x > slot.width()) {
             (void) kit::tooltip(text);
         }
     }
@@ -1216,27 +1386,20 @@ namespace conjure::editor::ui {
         const renderer::render_settings &live = context.engine_context().renderDefaults->get();
         const renderer::render_settings engineDefaults = {};
         const std::string defaultsName = file_key(RENDERING_SECTION, DEFAULTS_KEY);
-        const std::string_view defaultsHelp = help::setting_text(RENDERING_SECTION, DEFAULTS_KEY);
-        const kit::property_group_props defaultsProps = {
-          .label = DEFAULTS_TITLE,
-          .hint = defaultsHelp,
-          .defaultOpen = true,
-        };
-        const kit::property_group defaults(section, DEFAULTS_KEY, defaultsProps);
-        draw_copy_name_menu(defaults.menu_requested(), COPY_SETTING_NAME_ITEM, defaultsName);
         draw_defaults_notes(section, defaults_pointer(), false);
-        if (!defaults.open()) {
-            return;
-        }
         for (usize index = 0; index < renderer::SETTINGS_GROUP_COUNT; ++index) {
             const renderer::render_settings_group group = static_cast<renderer::render_settings_group>(index);
             const std::string_view groupKey = renderer::to_string(group);
+            if (mWindow->narrowed() && !finds_render_default(index)) {
+                continue;
+            }
             const kit::property_group_props bodyProps = {
               .label = GROUP_TITLES[index],
               .hint = help::setting_text(defaultsName, groupKey),
-              .defaultOpen = true,
+              .defaultOpen = mWindow->narrowed() || group == renderer::render_settings_group::ANTI_ALIASING,
             };
-            const kit::property_group body(section, groupKey, bodyProps);
+            const kit::property_group body(section, group_key(groupKey), bodyProps);
+            const bool wholeGroup = !mWindow->narrowed() || mWindow->finds({GROUP_TITLES[index], groupKey});
             draw_copy_name_menu(body.menu_requested(), COPY_SETTING_NAME_ITEM, file_key(defaultsName, groupKey));
             draw_defaults_notes(section, defaults_pointer(groupKey), false);
             const group_view view = group_of(live, group);
@@ -1252,6 +1415,9 @@ namespace conjure::editor::ui {
                 row.group = group;
                 row.field = &field;
                 row.help = help::field_text(*view.type, field);
+                if (!wholeGroup && !mWindow->finds({display::field_title(field.name), row.help})) {
+                    continue;
+                }
                 row.groupKey = groupKey;
                 row.fileKey = file_key_of(group, field.name);
                 row.pointer = defaults_pointer(groupKey, row.fileKey);
@@ -1329,6 +1495,8 @@ namespace conjure::editor::ui {
         mEditSeen = mEditSeen || held;
         const core::json::value current = held ? mEditValue.root() : row.live;
         const kit::rect slot = propertyRow.line(0);
+        const kit::rect choiceSlot = setting_slot(propertyRow, CHOICE_WIDTH);
+        const kit::rect numberSlot = setting_slot(propertyRow, NUMBER_WIDTH);
         if (is_msaa_row(row.group, field.name)) {
             // Off, 2x, 4x or 8x: the count sends at once, as any choice does. The counts this machine cannot render
             // are greyed; the count in effect shows, whichever it is.
@@ -1342,7 +1510,7 @@ namespace conjure::editor::ui {
                 enabled[index] = (here & MSAA_COUNTS[index]) != 0;
             }
             const kit::enum_field_props props = {.names = MSAA_NAMES, .enabled = enabled, .placeholder = shown};
-            if (kit::enum_field(VALUE_KEY, selected, props, slot).committed && selected < MSAA_COUNTS.size()) {
+            if (kit::enum_field(VALUE_KEY, selected, props, choiceSlot).committed && selected < MSAA_COUNTS.size()) {
                 const core::json::document chosen = core::json::init_value(MSAA_COUNTS[selected]).to_document();
                 (void) apply_render_default(context, row.groupKey, field.name, chosen);
             }
@@ -1376,7 +1544,7 @@ namespace conjure::editor::ui {
             usize selected = static_cast<usize>(found - names.begin());
             const std::string placeholder = display::sentence_words(text);
             const kit::enum_field_props props = {.names = shown, .placeholder = placeholder};
-            if (kit::enum_field(VALUE_KEY, selected, props, slot).committed && selected < names.size()) {
+            if (kit::enum_field(VALUE_KEY, selected, props, choiceSlot).committed && selected < names.size()) {
                 const core::json::document chosen = core::json::init_value(names[selected]).to_document();
                 (void) apply_render_default(context, row.groupKey, field.name, chosen);
             }
@@ -1392,7 +1560,7 @@ namespace conjure::editor::ui {
               .minimum = minimum,
               .maximum = maximum,
             };
-            const kit::edit_result edit = kit::number_field(VALUE_KEY, number, props, slot);
+            const kit::edit_result edit = kit::number_field(VALUE_KEY, number, props, numberSlot);
             const core::json::document edited = core::json::init_value(decimal_f64(number)).to_document();
             if (track_number_edit(edit, row.pointer, edited)) {
                 (void) apply_render_default(context, row.groupKey, field.name, edited);
@@ -1403,7 +1571,7 @@ namespace conjure::editor::ui {
             // The cascade count: whole steps.
             i64 number = current.as_i64();
             const kit::number_field_props props = {.speed = INTEGER_SPEED, .minimum = minimum, .maximum = maximum};
-            const kit::edit_result edit = kit::number_field(VALUE_KEY, number, props, slot);
+            const kit::edit_result edit = kit::number_field(VALUE_KEY, number, props, numberSlot);
             const core::json::document edited = core::json::init_value(number).to_document();
             if (track_number_edit(edit, row.pointer, edited)) {
                 (void) apply_render_default(context, row.groupKey, field.name, edited);

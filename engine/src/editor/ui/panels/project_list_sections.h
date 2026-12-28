@@ -14,7 +14,7 @@ namespace conjure::editor {
 
 namespace conjure::editor::ui {
 
-    /// One private draft for the three movable list sections. No references into an editor project
+    /// One private draft for the three movable lists, which two pages show. No references into an editor project
     /// survive a draw. Apply, including Apply on exit, always goes through the settings command.
     class project_list_sections {
         private:
@@ -28,8 +28,19 @@ namespace conjure::editor::ui {
             usize mDragging = 0;
             f64 mGain = 0.0;
 
+            // Of the draw between begin() and end().
+            project_lists mShown = {};
+            project_lists mNext = {};
+            std::string mProblem = {};      // the file's lists can't be read
+            bool mRunning = false;
+
         public:
-            void draw(editor_context &context, kit::property_grid &grid);
+            /// Every frame a page is drawn: begin(), at most one of the two pages' lists, then end(), which takes the
+            /// edit and shows Undo, Revert, and Apply on any page while the draft waits.
+            void begin(editor_context &context);
+            void draw_layers(kit::property_grid &grid);
+            void draw_sound_groups(kit::property_grid &grid);
+            void end(editor_context &context, kit::property_grid &grid);
             [[nodiscard]] bool pending() const noexcept;
             [[nodiscard]] std::string question(editor_context &context) const;
             bool undo();

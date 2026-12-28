@@ -1001,7 +1001,7 @@ TEST_SUITE("editor/kit/golden") {
 
     TEST_CASE("kit_golden - the Widget gallery's enum list with a disabled name in six themes at 100 and 150 % matches "
       "[kit_visual]") {
-        // The gallery's "Enum, a name disabled" field opened: its list with 8x greyed, as the Project settings MSAA row
+        // The gallery's "Enum, a name disabled" field opened: its list with 8x greyed, as the Project Settings MSAA row
         // shows on a GPU without 8x. The list is a popup, which the section goldens never show open: this golden is
         // the opener and its list together. It is opened by ImGui's activation and closed without the keyboard, so no
         // keyboard navigation (and no focus ring it would draw in later variants) is turned on.

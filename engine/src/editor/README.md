@@ -927,7 +927,7 @@ The shell after editor UX round 2 (2026-12-09):
   just below its header to the bottom of its section (never in a header, stopped by a full-width note), the same
   colour under the pointer and while dragged; dragging it resizes that component's rows alone, kept by the component's
   type (a script's by its class) for the session whichever entity is selected; double-click puts it back on the
-  default. Project settings, Themes and Profiler resize per section the same way, the Assets and Persist tables by the
+  default. Themes and Profiler resize per section the same way, the Assets and Persist tables by the
   ruled grips in their headers, and the Console and AI session columns by the rules between them, all in line2.
   Script enums and their list elements use the class's signed values. Flag checkboxes preserve unnamed bits.
   Each choice gets a separate Undo step. Missing enum metadata leaves the field read-only.

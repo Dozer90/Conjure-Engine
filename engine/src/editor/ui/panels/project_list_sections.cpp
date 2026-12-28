@@ -516,99 +516,101 @@ void project_list_sections::draw_groups(
     }
 }
 
-void project_list_sections::draw(editor_context &context, kit::property_grid &grid) {
+void project_list_sections::begin(editor_context &context) {
     const auto &project = *context.project();
     if (mRoot != project.root_directory()) {
         discard();
         mRoot = project.root_directory();
         mPage = 0;
     }
-    const bool running = !context.play().is_editing();
-    auto shown = mDraft;
-    if (running || !pending()) {
-        const auto current = project_lists::read(project.description());
-        if (!current.has_value()) {
-            kit::property_section error(grid, "list_error", {.title = "Project Lists"});
-            if (error.open()) {
-                support::section_note(error, current.get_error().message(), kit::colour_token::ERR);
+    mRunning = !context.play().is_editing();
+    mProblem.clear();
+    mShown = mDraft;
+    if (mRunning || !pending()) {
+        auto current = project_lists::read(project.description());
+        if (current.has_value()) {
+            mShown = std::move(current).value();
+            if (!pending()) {
+                mBase = mShown;
+                mDraft = mBase;
             }
+        } else {
+            mProblem = current.get_error().message();
+        }
+    }
+    mNext = mShown;
+}
+
+void project_list_sections::draw_layers(kit::property_grid &grid) {
+    const usize perPage = kit::available_width() >= 480.0f * kit::require_kit().tokens().scale ? 12 : 4;
+    {
+        kit::property_section section(grid, "layers", {.title = "Layers"});
+        if (!mProblem.empty()) {
+            support::section_note(section, mProblem, kit::colour_token::ERR);
             return;
         }
-        shown = current.value();
-        if (!pending()) {
-            mBase = shown;
-            mDraft = mBase;
+        section.subheading("Object Layers");
+        if (mRunning) {
+            section.note(RUNNING_NOTE);
         }
+        const kit::disabled_scope locked(mRunning);
+        draw_objects(section, mShown, mNext);
     }
-
-    auto next = shown;
-    {
-        kit::property_section section(grid, "layers", {.title = "Object Layers"});
-        if (section.open()) {
-            if (running) {
-                section.note(RUNNING_NOTE);
-            }
-            const kit::disabled_scope locked(running);
-            draw_objects(section, shown, next);
-        }
-    }
-    const usize perPage = kit::available_width() >= 480.0f * kit::require_kit().tokens().scale ? 12 : 4;
-    bool showPairs = false;
     {
         kit::property_section section(grid, "collision_layers", {.title = "Collision Layers"});
-        if (section.open()) {
-            showPairs = true;
-            if (running) {
-                section.note(RUNNING_NOTE);
+        if (mRunning) {
+            section.note(RUNNING_NOTE);
+        }
+        {
+            const kit::disabled_scope locked(mRunning);
+            draw_collisions(section, mShown, mNext);
+        }
+        const usize count = mShown.collisions.size() - mShown.retired.count();
+        const usize pages = (count + perPage - 1) / perPage;
+        mPage = std::min(mPage, pages - 1);
+        section.note("Collides With", kit::colour_token::BODY_TEXT);
+        if (pages > 1) {
+            const auto line = list_line(section);
+            if (kit::button("back", {.label = "Previous", .fill = true}, list_part(line, 0, 3))) {
+                mPage = mPage == 0 ? pages - 1 : mPage - 1;
             }
-            {
-                const kit::disabled_scope locked(running);
-                draw_collisions(section, shown, next);
-            }
-            const usize count = shown.collisions.size() - shown.retired.count();
-            const usize pages = (count + perPage - 1) / perPage;
-            mPage = std::min(mPage, pages - 1);
-            section.note("Collides With", kit::colour_token::BODY_TEXT);
-            if (pages > 1) {
-                const auto line = list_line(section);
-                if (kit::button("back", {.label = "Previous", .fill = true}, list_part(line, 0, 3))) {
-                    mPage = mPage == 0 ? pages - 1 : mPage - 1;
-                }
-                const auto page = std::format("{} of {}", mPage + 1, pages);
-                kit::label({.text = page}, list_part(line, 1, 3));
-                if (kit::button("next", {.label = "Next", .fill = true}, list_part(line, 2, 3))) {
-                    mPage = (mPage + 1) % pages;
-                }
+            const auto page = std::format("{} of {}", mPage + 1, pages);
+            kit::label({.text = page}, list_part(line, 1, 3));
+            if (kit::button("next", {.label = "Next", .fill = true}, list_part(line, 2, 3))) {
+                mPage = (mPage + 1) % pages;
             }
         }
     }
-    if (showPairs) {
-        const kit::disabled_scope locked(running);
-        draw_pairs(shown, next, perPage);
+    const kit::disabled_scope locked(mRunning);
+    draw_pairs(mShown, mNext, perPage);
+}
+
+void project_list_sections::draw_sound_groups(kit::property_grid &grid) {
+    kit::property_section section(grid, "sound_groups", {.title = "Sound Groups"});
+    if (!mProblem.empty()) {
+        support::section_note(section, mProblem, kit::colour_token::ERR);
+        return;
     }
-    {
-        kit::property_section section(grid, "sound_groups", {.title = "Sound Groups"});
-        if (section.open()) {
-            if (running) {
-                section.note(RUNNING_NOTE);
-            }
-            const kit::disabled_scope locked(running);
-            draw_groups(section, shown, next);
-        }
+    if (mRunning) {
+        section.note(RUNNING_NOTE);
     }
-    if (!running) {
-        record(std::move(next));
+    const kit::disabled_scope locked(mRunning);
+    draw_groups(section, mShown, mNext);
+}
+
+void project_list_sections::end(editor_context &context, kit::property_grid &grid) {
+    if (!mRunning && mProblem.empty()) {
+        record(std::move(mNext));
     }
-    if (pending() || !mError.empty()) {
-        kit::property_section section(grid, "list_changes", {.title = "List Changes"});
-        if (section.open()) {
-            if (running) {
-                support::section_note(section, "Your list changes are waiting until you stop the game.",
-                  kit::colour_token::FAINT);
-            } else {
-                actions(context, section);
-            }
-        }
+    if (!pending() && mError.empty()) {
+        return;
+    }
+    kit::property_section section(grid, "list_changes", {.title = "List Changes"});
+    if (mRunning) {
+        support::section_note(section, "Your list changes are waiting until you stop the game.",
+          kit::colour_token::FAINT);
+    } else {
+        actions(context, section);
     }
 }
 }

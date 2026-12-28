@@ -87,7 +87,7 @@ namespace {
 #endif
 
     // The panels migrated in phase 4a, brought in front of their nodes in turn: Game (the Scene view's node), Project
-    // settings (the inspector's), Assets (the bottom left's) and AI session (the bottom right's), then History (the
+    // Settings (a window of its own), Assets (the bottom left's) and AI session (the bottom right's), then History (the
     // bottom left's again).
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     constexpr std::array<std::string_view, 4> PHASE_4A_PANELS = {"game", "project_settings", "assets", "ai_session"};
@@ -700,7 +700,7 @@ TEST_SUITE("editor/ui/default_layout") {
         // 3.16.7 item 5 for the whole default layout: the hierarchy with pins, changes and a dimmed row, the inspector
         // with several components and a prefab instance, the Scene view playing and paused, Persist with pins (one
         // skipped at Stop) and its last stop's report, the console with a line of every level, the Persist panel row's
-        // reveal, and every other panel in front in turn: Game, Project settings, Assets, AI session, History, the
+        // reveal, and every other panel in front in turn: Game, Project Settings, Assets, AI session, History, the
         // Profiler, the Theme editor and the Widget gallery.
         const std::filesystem::path fonts = editor_test::bundled_font_folder();
         editor_test::headless_editor_options options = {};
@@ -749,12 +749,14 @@ TEST_SUITE("editor/ui/default_layout") {
             probe.reset();
             session.frame();
             check_clean();
-            // Game's picture, Project settings' sections, the asset table's rows and the AI session's request strip.
+            // Game's picture, Project Settings' first page, the asset table's rows and the AI session's request strip.
             CHECK(session.find(kit::widget_kind::PICTURE, "game_surface") != nullptr);
             CHECK(session.find(kit::widget_kind::SECTION, project_settings_panel::PROJECT_SECTION_KEY) != nullptr);
             CHECK(session.count(kit::widget_kind::PROPERTY_ROW) >= 1);
             CHECK(session.count(kit::widget_kind::TABLE_ROW) >= 1);
             CHECK(session.find(kit::widget_kind::BUTTON, ai_session_panel::SEND_KEY) != nullptr);
+            // The window lies over the panels until it is closed.
+            REQUIRE(workspace.close_panel("project_settings"));
             REQUIRE(workspace.show_panel(HISTORY_PANEL));
             session.frames(2);
             probe.reset();
@@ -1532,9 +1534,12 @@ TEST_SUITE("editor/ui/default_layout") {
         REQUIRE(tab.GetWidth() > 0.0f);
         pointer(math::vec2(tab.GetCenter().x, tab.GetCenter().y), false, 4);
         away();
-        // A scrolling body's overlay scrollbar: Project settings in the inspector's node, its grab (at the top) under
-        // the pointer, then held.
+        // A scrolling body's overlay scrollbar: the Physics page of Project Settings, its grab (at the top) under the
+        // pointer, then held.
         REQUIRE(workspace.show_panel("project_settings"));
+        auto *pages = dynamic_cast<project_settings_panel *>(workspace.find_panel("project_settings"));
+        REQUIRE(pages != nullptr);
+        pages->show_page("physics");
         frames(3);
         const ImGuiWindow *settings = window_of("project_settings");
         const ImGuiWindow *body = nullptr;
@@ -1554,6 +1559,7 @@ TEST_SUITE("editor/ui/default_layout") {
         pointer(grab, true, 3);
         pointer(grab, false, 2);
         away();
+        REQUIRE(workspace.close_panel("project_settings"));
         REQUIRE(workspace.show_panel("inspector"));
         frames(2);
         // A text field's text selected: a field with text, activated from the keyboard, selects all of it.

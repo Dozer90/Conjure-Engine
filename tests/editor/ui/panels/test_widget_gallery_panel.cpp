@@ -886,7 +886,7 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
         sweep();
         close();
 
-        // The enum field's list with a name disabled, as the Project settings MSAA row on a GPU without 8x.
+        // The enum field's list with a name disabled, as the Project Settings MSAA row on a GPU without 8x.
         ImGui::ActivateItemByID(cell_id("Widget gallery", "popups", "choices", 0, "msaa"));
         bench.draw();
         bench.draw();

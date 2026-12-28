@@ -142,7 +142,7 @@ namespace {
 
     // The panels the default layout docks (3.14).
     constexpr std::string_view DEFAULT_PANELS[] = {
-        "viewport", "game", "hierarchy", "inspector", "project_settings", "assets", "persist", "console",
+        "viewport", "game", "hierarchy", "inspector", "assets", "persist", "console",
     };
 
     // The canary (3.16.7): magenta, the alpha the kit gives it; Text and TextDisabled take it too, since nothing ImGui
@@ -1331,6 +1331,8 @@ TEST_SUITE("editor/ui/editor_panel") {
     TEST_CASE("editor_panel - a narrow column shrinks its tabs and ImGui still draws no ink, ellipsis or tooltip") {
         chrome_bench bench{};
         bench.frames(4);
+        REQUIRE(bench.workspace().open_panel("asset_properties"));
+        bench.frames(2);
         const ImGuiWindow &inspector = bench.window("inspector");
         REQUIRE(inspector.DockNode != nullptr);
         const ImGuiID column = inspector.DockNode->ID;
@@ -1349,13 +1351,13 @@ TEST_SUITE("editor/ui/editor_panel") {
         CHECK(ink_in_bar(*node).magenta == 0);
         CHECK(bench.canary_ink_in_bars() == 0);
         // The kit's label gives way to the shrunk tab with its own ellipsis: nothing of it leaves the tab.
-        const ImRect settings = bench.window("project_settings").DC.DockTabItemRect;
+        const ImRect properties = bench.window("asset_properties").DC.DockTabItemRect;
         const kit::token_set &tokens = bench.kit().tokens();
-        const ImRect beyond(settings.Max.x, settings.Min.y, settings.Max.x + 200.0f, settings.Max.y);
+        const ImRect beyond(properties.Max.x, properties.Min.y, properties.Max.x + 200.0f, properties.Max.y);
         CHECK(vertices_of(beyond, packed(tokens, kit::colour_token::MUTED)) == 0);
         // Resting on a clipped tab shows no tooltip (it would be an empty box: the label is spacers).
         for (int frame = 0; frame < 90; ++frame) {
-            bench.mouse(settings.GetCenter(), false);
+            bench.mouse(properties.GetCenter(), false);
         }
         const ImGuiWindow *tooltip = ImGui::FindWindowByName("##Tooltip_00");
         CHECK((tooltip == nullptr || !tooltip->Active));
@@ -1781,6 +1783,12 @@ TEST_SUITE("editor/ui/editor_panel") {
                 CHECK((window.Flags & ImGuiWindowFlags_NoTitleBar) != 0);
                 continue;
             }
+            if (descriptor.window) {
+                // A window of its own (#492): never in a node.
+                CHECK(window.DockNode == nullptr);
+                CHECK((window.Flags & ImGuiWindowFlags_NoDocking) != 0);
+                continue;
+            }
             CHECK(panel.chrome().spacer_name());
             // In a node, with the chrome's bar: none has ImGui's title bar or buttons.
             REQUIRE(window.DockNode != nullptr);
@@ -1893,7 +1901,7 @@ TEST_SUITE("editor/ui/editor_panel") {
         const std::string logged = bench.logged_frame();
         // ImGui logs the window names it lays the tabs out with, which are spacers; the kit logs the titles it paints.
         constexpr std::string_view TITLES[] = {
-          "Scene", "Game", "Hierarchy", "Inspector", "Project settings", "Console",
+          "Scene", "Game", "Hierarchy", "Inspector", "Console",
         };
         for (const std::string_view title : TITLES) {
             CAPTURE(title);
@@ -2014,7 +2022,7 @@ TEST_SUITE("editor/ui/editor_panel") {
         CHECK(bench.panel("persist").is_open());
         CHECK_FALSE(bench.panel("assets").is_open());
         constexpr std::string_view UNTOUCHED[] = {
-          "viewport", "game", "hierarchy", "inspector", "project_settings", "console",
+          "viewport", "game", "hierarchy", "inspector", "console",
         };
         for (const std::string_view name : UNTOUCHED) {
             CAPTURE(name);
@@ -2031,10 +2039,12 @@ TEST_SUITE("editor/ui/editor_panel") {
     TEST_CASE("editor_panel - Undock takes a panel into a floating node a bar lower, its old node keeping the rest") {
         chrome_bench bench{};
         bench.frames(4);
+        REQUIRE(bench.workspace().open_panel("asset_properties"));
+        bench.frames(2);
         const ImGuiWindow &inspector = bench.window("inspector");
         const ImGuiDockNode *column = inspector.DockNode;
         REQUIRE(column != nullptr);
-        REQUIRE(bench.window("project_settings").DockNode == column);
+        REQUIRE(bench.window("asset_properties").DockNode == column);
         const ImVec2 before = inspector.Pos;
         const ImVec2 size = inspector.SizeFull;
         (void) open_tab_menu(bench, "inspector");
@@ -2053,9 +2063,9 @@ TEST_SUITE("editor/ui/editor_panel") {
         CHECK(inspector.DockNode->Windows.Size == 1);
         CHECK(bench.panel("inspector").chrome().dock_node() == inspector.DockNode->ID);
         CHECK_FALSE(bench.panel("inspector").chrome().can_undock());
-        // The column keeps Project settings, now its shown tab.
-        CHECK(bench.window("project_settings").DockNode == column);
-        CHECK(column->VisibleWindow == &bench.window("project_settings"));
+        // The column keeps Properties, now its shown tab.
+        CHECK(bench.window("asset_properties").DockNode == column);
+        CHECK(column->VisibleWindow == &bench.window("asset_properties"));
         // A bar lower and to the right as far as the work area holds it: the column ends at the display's edge, so
         // only the move down shows there.
         const f32 bar = bench.kit().tokens().px(kit::metric::TAB_BAR);

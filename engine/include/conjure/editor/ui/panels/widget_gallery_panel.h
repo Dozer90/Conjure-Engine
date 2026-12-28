@@ -35,7 +35,7 @@
 //   menu row has (rest, hovered, held, focused, disabled, checked, with an icon, in the error tone, a separator and a
 //   submenu), the popup list with a value row and a note row, the popup list without rows, a modal dialog, a context
 //   menu (a panel tab's rows) that a right click on its button opens, and an enum field whose list has a name disabled
-//   (8x greyed, as the Project settings MSAA row shows on a GPU without 8x). A row shows in a popup at the popup's
+//   (8x greyed, as the Project Settings MSAA row shows on a GPU without 8x). A row shows in a popup at the popup's
 //   width, which a table cell cannot give it.
 // - The data views (phase 3): the mockup's hierarchy as a tree in play (depths, a count, pins and change dots in
 //   their own columns, a dimmed row, the selected row, a row being renamed and a drop line, tree_view::preview_drop),

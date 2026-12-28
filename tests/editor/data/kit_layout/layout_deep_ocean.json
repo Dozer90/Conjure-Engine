@@ -302,21 +302,6 @@
             }
         },
         {
-            "name": "Inspector: the Project settings tab",
-            "select": {
-                "kind": "container",
-                "key": "project_settings"
-            },
-            "rect": {
-                "y": 68,
-                "h": 28
-            },
-            "tokens": {
-                "fill": "tabbar",
-                "text": "muted"
-            }
-        },
-        {
             "name": "Bottom left: the Assets tab",
             "select": {
                 "kind": "container",

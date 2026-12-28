@@ -15,63 +15,66 @@
 #include <string_view>
 #include <vector>
 
-// The Project settings panel (docs/design/04_editor.md 3.14; docs/design/04b_editor_widget_kit.md 3.16.5, 3.16.11;
-// registry name "project_settings"), drawn with the widget kit alone: the open project's project.json, as project.info
-// and the file describe it, in a kit::property_grid. The first section, Project, is the project itself (its folder,
-// name, version, engine version, startup scene, asset and cooked roots, under a note, wrapped to the panel's width,
-// that says when a change applies), then one section per settings object of the file (window, time, physics,
-// rendering, audio, assets, scripting, modules, extensions) and one for the scene's layer names. Sections and rows read
-// as people read them, in sentence words (display_text.h: "Window", "Max fixed steps per frame"). A row's tooltip says
-// what the setting does (editor/core/property_help.h); a right click on the row offers "Copy name in project.json", its
-// member's name in the file ("time.max_fixed_steps_per_frame"). A section without a member (no
-// layer named, no module's extension) says "None", as an empty list does. The body runs from edge to edge
-// (kit::panel_shell::set_flush), as the Inspector's in the same dock node.
+// The Project Settings window (docs/design/04_editor.md 3.14; docs/design/04b_editor_widget_kit.md 3.16.5, 3.16.11;
+// registry name "project_settings"), drawn with the widget kit alone: the open project's project.json in a window of
+// its own (kit::panel_shell::set_window) with a search and a list of pages at its left. Project is the project itself
+// (its name, version, and startup scene, then its folder, the engine it was made with, and its two roots); Window,
+// Time, Layers, and Extensions follow; and the Modules group has a page per settings object of a module, Sound Groups
+// being on Audio's. A row's tooltip says what the setting does (editor/core/property_help.h); a right click on the row
+// offers "Copy name in project.json", its member's name in the file ("time.max_fixed_steps_per_frame"). A page without
+// a member says "None", as an empty list does.
 //
-// Object and collision layers, collision pairs, and sound groups share a draft. Apply sends one settings patch.
-// Other edits send one project.set_settings request merging the member that changed ({"window": {"width": 1920}}),
-// from the UI client: the engine's own parser validates it, the file is saved, and the change is undoable like any
-// other command. Text and number fields send when the edit is committed (Enter, the field losing focus, or the end of a
+// Not shown, and kept in the file as they are: the file's schema version and "cooked"; each module's "enabled"; and the
+// rendering section's backend and GPU validation, which are each computer's own choice in Preferences (the file's
+// backend is the one an export starts from).
+//
+// Object and collision layers, collision pairs, and sound groups share a draft. Apply sends one settings patch. Other
+// edits send one project.set_settings request merging the member that changed ({"window": {"width": 1920}}), from the
+// UI client: the engine's own parser validates it, the file is saved, and the change is undoable like any other
+// command. Text and number fields send when the edit is committed (Enter, the field losing focus, or the end of a
 // number's drag, which shows the value live meanwhile), check boxes and choices at once; a list of three numbers
 // (physics.gravity) is a vector field whose components send on commit the same way; an edit that leaves the value as it
 // was sends nothing. A refused edit keeps the stored value and shows the error, wrapped, under the row it is about.
-// Read only, as text: the project folder, the schema and engine versions, the asset and cooked roots (the editor's file
-// system is mounted on them), "cooked", other extensions, and lists such as module paths.
-// Nested settings such as ui.text have a group with one indented row per member. The Always include group edits
-// export roots as paths, with asset drops, a blank slot to append and a row menu to reorder or remove.
+// Read only, as text: the project folder, the engine version, the asset and cooked roots (the editor's file system is
+// mounted on them), other extensions, and lists such as module paths. The memory for letters drawn while the game runs
+// (ui.text.dynamic_pool_pages) is edited in megabytes, four pages each. The Always include group edits export roots as
+// paths, with asset drops, a blank slot to append and a row menu to reorder or remove.
 //
 // The rendering section's "defaults" (render-settings design 2.4, 5) is no read-only object while the renderer is in
-// the build and publishes its live defaults (engine_context::renderDefaults): after the engine keys a Defaults group
-// holds one group per settings group (Post process, Shadows, Ambient occlusion, Anti-aliasing) with a row for every
-// reflected field, whether the file has its key or not, showing the live value. A row's tooltip is the setting's
-// help, then the engine's default while the file has no key. Each edit is one
-// apply_render_default (one snake_case leaf through project.set_settings, which updates the live defaults); a row
-// whose key is in the file offers "Use engine default" in its menu as well, which removes the key. The MSAA
-// sample count is a choice of Off, 2x, 4x and 8x, the counts this machine cannot render greyed (all but Off in an
-// editor without a renderer); while any count is greyed the row's tooltip adds MSAA_LIMIT_HINT after the help.
-// FXAA subpixel shows only while the post filter is FXAA or the file holds its key. The problems the editor's lenient
-// load found in the file's defaults (renderer::read_render_settings) show under their rows, or under the group or the
-// Defaults header a problem names, until the file is fixed. Each fix is taken on its own while the file's other
-// problems stay (project.set_settings never fails worse).
+// the build and publishes its live defaults (engine_context::renderDefaults): the page has one group per settings group
+// (Post Process, Shadows, Ambient Occlusion, and Anti-Aliasing, the one that starts open) with a row for every
+// reflected field, whether the file has its key or not, showing the live value. A row's tooltip is the setting's help,
+// then the engine's default while the file has no key. Each edit is one apply_render_default (one snake_case leaf
+// through project.set_settings, which updates the live defaults); a row whose key is in the file offers "Use engine
+// default" in its menu as well, which removes the key. The MSAA sample count is a choice of Off, 2x, 4x and 8x, the
+// counts this machine cannot render greyed (all but Off in an editor without a renderer); while any count is greyed the
+// row's tooltip adds MSAA_LIMIT_HINT after the help. FXAA subpixel shows only while the post filter is FXAA or the file
+// holds its key. The problems the editor's lenient load found in the file's defaults (renderer::read_render_settings)
+// show under their rows, under the group a problem names, or above the groups, until the file is fixed. Each fix is
+// taken on its own while the file's other problems stay (project.set_settings never fails worse).
 
 namespace conjure::editor::ui {
 
     class project_list_sections;
+    class settings_window;
 
     class CONJURE_API project_settings_panel final : public editor_panel {
         public:
             /// <summary>
             /// The keys of the panel's kit containers (tests and automation find them in the frame record): the grid,
-            /// the project's own section (each other section is keyed by its member's name, "window") and the empty
-            /// state shown without a project. A row is keyed by field_pointer() and its field by VALUE_KEY inside it.
+            /// the project's own page (each other page and its section are keyed by the member's name, "window") and
+            /// the empty state shown without a project. A row is keyed by field_pointer() and its field by VALUE_KEY
+            /// inside it.
             /// </summary>
             static constexpr std::string_view GRID_KEY = "settings";
             static constexpr std::string_view PROJECT_SECTION_KEY = "project";
+            static constexpr std::string_view LAYERS_PAGE = "layers";
             static constexpr std::string_view VALUE_KEY = "value";
             static constexpr std::string_view NO_PROJECT_KEY = "no_project";
 
             /// <summary>
-            /// The rendering section's Defaults group (keyed by its member's name; each of its groups by its project
-            /// key, "ssao"), the context menu a right click on a Defaults row opens, and its item for a row whose key
+            /// The rendering section's defaults (each of their groups is keyed by its project key, "ssao"), the context
+            /// menu a right click on a Defaults row opens, and its item for a row whose key
             /// is in the file.
             /// </summary>
             static constexpr std::string_view DEFAULTS_KEY = "defaults";
@@ -101,6 +104,7 @@ namespace conjure::editor::ui {
             /// </summary>
             struct default_row;
 
+            std::unique_ptr<settings_window> mWindow{};
             std::unique_ptr<project_list_sections> mLists{};
             bool mFocused = false;
 
@@ -119,6 +123,11 @@ namespace conjure::editor::ui {
         public:
             project_settings_panel();
             ~project_settings_panel() override;
+
+            /// <summary>
+            /// Shows the page with this key ("window") when the panel is next drawn, without a search.
+            /// </summary>
+            void show_page(std::string_view key);
 
             /// <summary>
             /// Whether this panel's draft takes Undo before the global history while it has focus.
@@ -146,9 +155,6 @@ namespace conjure::editor::ui {
             void discard_lists();
 
         public:
-            /// <summary>
-            /// The body begins at the window's edges (kit::panel_shell::set_flush): the sections fill across the panel.
-            /// </summary>
             void decorate(editor_context &context, kit::panel_shell &shell) override;
 
             void draw_contents(editor_context &context, kit::panel_shell &shell) override;
@@ -205,8 +211,8 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
-            /// Rows drawn in the last frame (editable or not, the folder's, each layer name's and each rendering
-            /// Defaults field's included; the Defaults group headers are no rows); 0 without a project.
+            /// Rows drawn in the last frame on the page shown (editable or not, each rendering default's included;
+            /// group headers are no rows, and the layer and sound group lists count their own); 0 without a project.
             /// </summary>
             [[nodiscard]] u32 fields_drawn() const noexcept {
                 return mFieldsDrawn;
@@ -219,6 +225,33 @@ namespace conjure::editor::ui {
             [[nodiscard]] static std::string field_pointer(std::string_view section, std::string_view key);
 
         private:
+            /// <summary>
+            /// Whether the search finds a member by its label, its help, or its name in the file; and whether its row
+            /// is drawn, which it is on every page the search does not narrow.
+            /// </summary>
+            [[nodiscard]] bool finds(std::string_view section, std::string_view key) const;
+            [[nodiscard]] bool shows(std::string_view section, std::string_view key) const;
+            [[nodiscard]] bool finds_render_default(usize group) const;
+            [[nodiscard]] bool finds_sound_groups(const editor_context &context) const;
+            [[nodiscard]] bool page_matches(
+              const editor_context &context,
+              std::string_view page,
+              const core::json::document &file
+            ) const;
+            [[nodiscard]] std::string group_key(std::string_view key) const;
+
+            void draw_page(
+              editor_context &context,
+              kit::property_grid &grid,
+              std::string_view page,
+              std::string_view title,
+              const core::json::document &file
+            );
+            void draw_text_limits(
+              editor_context &context,
+              kit::property_section &section,
+              const core::json::value &stored
+            );
             void draw_project_section(
               editor_context &context,
               kit::property_grid &grid,
@@ -228,6 +261,7 @@ namespace conjure::editor::ui {
               editor_context &context,
               kit::property_grid &grid,
               std::string_view section,
+              std::string_view title,
               const core::json::value &members
             );
             void draw_includes(
@@ -251,7 +285,11 @@ namespace conjure::editor::ui {
               std::string_view label,
               const core::json::value &stored
             );
-            void draw_read_only(const kit::property_row &row, std::string_view text);
+            void draw_read_only(
+              const kit::property_row &row,
+              std::string_view text,
+              kit::type_role role = kit::type_role::BODY
+            );
             [[nodiscard]] bool draws_render_defaults(const editor_context &context, std::string_view section) const;
             void draw_render_defaults(
               editor_context &context,

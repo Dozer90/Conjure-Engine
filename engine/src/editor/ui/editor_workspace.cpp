@@ -94,7 +94,7 @@ namespace conjure::editor::ui {
             {"hierarchy", "Hierarchy", true, &make_panel<hierarchy_panel>},
             {"inspector", "Inspector", true, &make_panel<inspector_panel>},
             {asset_properties_panel::REGISTRY_NAME, "Properties", false, &make_panel<asset_properties_panel>},
-            {"project_settings", "Project settings", true, &make_panel<project_settings_panel>},
+            {"project_settings", "Project Settings", false, &make_panel<project_settings_panel>, true},
             // Opened from the Edit menu, which is there without a project too.
             {preferences_panel::REGISTRY_NAME, "Preferences", false, &make_panel<preferences_panel>, true, false},
             {asset_browser_panel::REGISTRY_NAME, "Assets", true, &make_panel<asset_browser_panel>},

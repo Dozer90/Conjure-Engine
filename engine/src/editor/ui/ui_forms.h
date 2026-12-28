@@ -11,7 +11,7 @@
 
 // The form helpers of the surfaces drawn with the widget kit (docs/design/04b_editor_widget_kit.md 3.16.11): the
 // sentences and the labelled fields of the workspace's dialogs, the start screen and the Export dialog, and the wrapped
-// notes of a property section (Project settings, the Theme editor). They draw with
+// notes of a property section (Project Settings, the Theme editor). They draw with
 // the kit alone, at the layout cursor of the current window, so a surface held to the kit-only rule of
 // tools/check_style.py may include this header; ui_forms.cpp defines it. Main thread, inside an ImGui frame and window,
 // with a current kit context.

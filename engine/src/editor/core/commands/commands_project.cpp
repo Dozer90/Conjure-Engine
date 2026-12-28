@@ -936,7 +936,7 @@ namespace conjure::editor::support {
         /// and names none the editor knows, or one it knows that is no scene. The change is kept, because the scene
         /// may be about to be created, but never silently: unless a scene is there by then, the next start of the
         /// project has no scene to load. The same words are logged at WARN, so the Console shows them to whoever
-        /// typed the path into the Project settings panel: the event alone reaches protocol clients only.
+        /// typed the path into the Project Settings window: the event alone reaches protocol clients only.
         /// </summary>
         void warn_about_unknown_startup_scene(editor_context &context, const std::filesystem::path &previous) {
             const std::filesystem::path &scene = context.project()->description().startupScene;
@@ -1167,7 +1167,7 @@ namespace conjure::editor::support {
             }
 #endif
             command_outcome outcome = {};
-            outcome.label = "Project settings";
+            outcome.label = "Project Settings";
             outcome.result = describe_project(*project);
             outcome.inverse = command_inverse{"project.set_settings", std::move(file.inverse)};
             // Both directions need the actual endpoints. A patch alone cannot say which keys changed or

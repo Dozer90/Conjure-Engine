@@ -89,8 +89,8 @@ namespace conjure::editor::help {
         {"conjure.scene.tag", "value",
           "A word for what the entity is, such as Enemy. Scripts can find every entity with the same tag."},
         {"conjure.scene.layer", "index",
-          "The number of the entity's group, 0 to 31, which scripts can search by. The Project settings show each "
-          "group's name under Layers. What a camera draws and what collides have layers of their own."},
+          "The number of the entity's group, 0 to 31, which scripts can search by. Project Settings shows each "
+          "group's name on its Layers page. What a camera draws and what collides have layers of their own."},
         {"conjure.scene.guid", "value",
           "The entity's permanent id. It stays the same when the entity is renamed or moved."},
         {"conjure.scene.parent", "value",
@@ -526,7 +526,7 @@ namespace conjure::editor::help {
     }};
 
     // Project settings, by section ("" for the project's own members) and key ("" for every entry of a list).
-    inline constexpr std::array<help_entry, 77> SETTING_TEXTS = {{
+    inline constexpr std::array<help_entry, 79> SETTING_TEXTS = {{
         // project
         {"", "folder",
           "Where the project is on this PC."},
@@ -735,9 +735,12 @@ namespace conjure::editor::help {
           "Characters that a text's own fonts lack are drawn with Inter, the engine's font, instead of as boxes. An "
           "export that contains another font then contains Inter too. Applies the next time you press Play."},
         {"ui", "text",
-          "Two limits for fonts that draw their letters while the game runs: the pages that hold drawn letters, and "
-          "the new letters drawn in one frame. Raise the pages when the Console asks for it. Applies when the "
-          "project opens next."},
+          "Two limits for fonts that draw their letters while the game runs: the memory for drawn letters, and the "
+          "new letters drawn in one frame. Applies when the project opens next."},
+        {"ui/text", "dynamic_pool_pages",
+          "The memory for letters drawn while the game runs. Raise it when the Console asks for more."},
+        {"ui/text", "rasterise_per_frame",
+          "How many new letters can be drawn in one frame. Lower it to spread the work over more frames."},
         // runtime_components
         {"runtime_components", "",
           "A file this exported game may load, or a part it takes from the player's PC. The export writes this list."},
