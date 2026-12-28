@@ -161,7 +161,7 @@ TEST_SUITE("bindings/native_api_entries") {
         const std::set<std::string_view> groups = owned_groups();
         const std::set<std::string_view> expected = {
           "transform", "entity", "scene", "prefab", "physics", "audio", "input", "asset", "diagnostics", "modules",
-          "camera", "render", "rendering", "time", "ui", "save", "application", "window"
+          "camera", "render", "rendering", "time", "ui", "save", "application", "window", "sprite_animation"
         };
         CHECK(groups == expected);
         CHECK(groups.size() == BINDINGS_GROUP_COUNT);
@@ -183,6 +183,8 @@ TEST_SUITE("bindings/native_api_entries") {
         CHECK(CONJURE_BINDINGS_OWNS_GROUP(camera) == 1);
         CHECK(CONJURE_BINDINGS_OWNS_GROUP(render) == 1);
         CHECK(CONJURE_BINDINGS_GROUP_COMPILED(render) == 1);
+        CHECK(CONJURE_BINDINGS_OWNS_GROUP(sprite_animation) == 1);
+        CHECK(CONJURE_BINDINGS_GROUP_COMPILED(sprite_animation) == 1);
         CHECK(CONJURE_BINDINGS_OWNS_GROUP(rendering) == 1);
         CHECK(CONJURE_BINDINGS_GROUP_COMPILED(rendering) == 1);
         CHECK(CONJURE_BINDINGS_OWNS_GROUP(time) == 1);
@@ -527,6 +529,17 @@ TEST_SUITE("bindings/native_api_entries") {
         engineContext.renderDefaults = &defaults;
         CHECK(binding_context::from(engineContext).renderDefaults == &defaults);
 #endif
+    }
+
+    TEST_CASE("native_api_entries - Sprite Animation needs only the world") {
+        bare_fixture fixture = {};
+        binding_context worldOnly = {};
+        worldOnly.world = &fixture.world;
+        CHECK(group_available("sprite_animation", worldOnly));
+        CHECK_FALSE(group_available("sprite_animation", binding_context{}));
+        CHECK(is_implementation_installed(fixture.api(), native_function_id::sprite_animation_play));
+        CHECK(is_implementation_installed(fixture.api(), native_function_id::sprite_animation_stop));
+        CHECK(is_implementation_installed(fixture.api(), native_function_id::sprite_animation_is_playing));
     }
 
     TEST_CASE("native_api_entries - the camera group needs the world and the scenes and follows the renderer") {

@@ -371,6 +371,40 @@ prefab it made from a model there, as `modelPrefab`). Helpers:
 `write_meta()`: they also refresh the record, mark the source stale when its importer or settings change (even
 for two importers of the same version) and refuse a uuid change.
 
+### Sprite Sheet Settings
+
+To import four poses from a 128 × 32 pixel file at the root of the project's assets, pass these
+arguments to `asset.import`.
+
+```json
+{
+  "source": "Runner.png",
+  "options": {
+    "pixelsPerUnit": 32,
+    "spriteSheet": {
+      "mode": "grid",
+      "x": 4,
+      "y": 1,
+      "names": ["Stand", "Push", "Reach", "Land"],
+      "clips": [{"name": "Run", "first": 1, "last": 4, "fps": 8}]
+    }
+  }
+}
+```
+
+For the same importer, `options` merges into the saved settings. Arrays replace their old contents.
+A change to the column count can invalidate the saved names or clips. Supply replacements in the
+same edit, or send `null` for the keys to remove. When switching from cell sizes to a grid, clear
+any non-zero `margin` and `spacing` that way too. Sending `"spriteSheet": null` removes an existing
+sheet setting. The [texture importer](../../renderer/guides/renderer-assets.md#sprite-sheets)
+checks the layout against the decoded image.
+
+`entity.create` with `"kind": "sprite"` and `"texture": "Runner.png"` needs a current primary texture.
+It checks the source size and timestamp, the sidecar's asset and importer IDs, and the settings hash
+before using the cooked dimensions. The initial size in metres is the cell size in pixels divided by
+`pixelsPerUnit` (default 100, range 1 to 16,384). Here the editor adds `sprite_animation` and makes
+a one-metre square. A plain texture uses the full image dimensions and gets just the Sprite.
+
 ## Adding an asset type
 
 A type needs three things: a payload struct declared as an asset type, an **importer** (source bytes to cooked

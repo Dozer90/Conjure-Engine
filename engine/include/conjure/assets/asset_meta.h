@@ -89,7 +89,8 @@ namespace conjure::assets {
 
     /// <summary>
     /// Hash of the canonical form of a settings value (sorted keys, minified): independent of key
-    /// order and whitespace. An invalid value hashes like an empty object.
+    /// order and whitespace. An invalid value hashes like an empty object. A spriteSheet object also
+    /// includes the cut texture payload version, so older editors recook it too.
     /// </summary>
     [[nodiscard]] CONJURE_API u64 canonical_settings_hash(const core::json::value &settings);
 }

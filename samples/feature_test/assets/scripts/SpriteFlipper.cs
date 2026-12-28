@@ -8,9 +8,8 @@ namespace Game;
 /// On AnimatedSprite, a sprite showing sprites.jxl (a sheet of 4 x 4 frames): plays the sheet by writing the sprite's
 /// UV rectangle every FramesPerCell updates (component_get and component_set; writing the sprite back binds its
 /// texture reference again, asset_ref_bind) and mirrors it horizontally every FlipEvery updates by swapping the
-/// rectangle's u bounds. The engine has no sprite animation component, so the script is the animation. Frame 1 checks
-/// the sprite and its texture; frame 30 checks the cell shown; frame 90, the first mirrored update after frame 60,
-/// checks the mirroring.
+/// rectangle's u bounds. Sprite Animation is switched off so this script still controls the UVs. Frame 1 checks
+/// the texture and exercises both clip calls. Frames 30 and 90 check the cell and the mirroring.
 /// </summary>
 public sealed class SpriteFlipper : FeatureScript
 {
@@ -30,6 +29,11 @@ public sealed class SpriteFlipper : FeatureScript
             FeatureCheck.Run("SpriteFlipper.sprite", () =>
             {
                 Sprite sprite = self.GetComponent<Sprite>();
+                if (self.HasComponent<SpriteAnimationData>())
+                {
+                    self.SpriteAnimation.Play("Flip");
+                    self.SpriteAnimation.Stop();
+                }
                 return FeatureCheck.That(sprite.Texture.IsValid, "the sprite has no texture");
             });
         }

@@ -80,7 +80,7 @@ Types, fields, and state are described in the reference sections below.
 | Type name | C++ type | Source | Importer | Notes |
 |---|---|---|---|---|
 | `conjure.renderer.mesh` | `mesh_asset` | sub-asset of a glTF | glTF | packed vertex streams, submeshes, bounds; positions and indices stay resident for CPU picking |
-| `conjure.renderer.texture` | `texture_asset` | `.png .jpg .jpeg .tga .bmp .jxl` | `texture_importer` (`texture_import_settings`: colour space, mips, filter, wrap) | RGBA8, sRGB or linear, full mip chain |
+| `conjure.renderer.texture` | `texture_asset` | `.png .jpg .jpeg .tga .bmp .jxl` | `texture_importer` with `texture_import_settings` | RGBA8, sRGB or linear, optional mips, filter, wrap, pixels per unit, and optional [sprite sheet](#sprite-sheets) |
 | `conjure.renderer.material` | `material_asset` | `.cmat` (JSON) or a glTF sub-asset | `material_importer` | `material_desc` below |
 | `conjure.renderer.model` | `model_asset` | `.gltf .glb` (the primary asset) | `gltf_asset_importer` | the node tree; the scene module turns it into a prefab |
 | `conjure.renderer.environment` | `environment_asset` | `.hdr` (a JPEG XL through "import as") | `environment_importer` (`environment_bake_options`) | sky cubemap, prefiltered specular mips, SH9 irradiance, baked on the CPU at import |
@@ -122,6 +122,33 @@ size allows and an RGBA8 format that matches the colour space (`RGBA8_SRGB` for 
 A game UI `IMAGE` command samples its texture with the texture's `sampler_filter` and `texture_wrap`. The UI's text
 does not: the `SDF_TEXT` and `COVERAGE_TEXT` materials sample their glyph page bilinearly with clamped edges, or
 nearest where a `COVERAGE_TEXT` command asks for it, whatever the page's entry says ([The game UI's draw path](rendering-a-frame.md#the-game-uis-draw-path)).
+
+### Sprite Sheets
+
+A sheet uses one texture for all its frames. See the
+[import example](../../assets/guides/database-and-import.md#sprite-sheet-settings) for the JSON.
+`sprite_sheet::from_json` in `conjure/renderer/sprite_sheet.h` checks the settings. Call
+`layout(width, height)` with the oriented image dimensions to resolve a `sprite_grid`.
+
+- In `grid` mode (the default), `x` and `y` count columns and rows. They must divide the image exactly.
+- In `cell` mode, `x` and `y` give one cell's width and height in pixels. Skip `margin` pixels on
+  the left and top and `spacing` pixels between cells. At least one whole cell must fit.
+  `unusedRight` and `unusedBottom` count the remaining pixels.
+- Both dimensions default to 1 and accept integers from 1 to 16,384. Margin and spacing accept
+  integers from 0 to 16,384 and default to zero. A grid requires both to be zero.
+
+Frames run from left to right, then top to bottom, up to 4,096 in all. Supply a name per frame or
+omit `names` for `Frame 1`, `Frame 2`, and so on. Each of up to 128 clips selects an inclusive,
+one-based range (`first` through `last`) and an integer `fps` from 1 to 120 (default 12).
+Frame and clip names have separate sets of unique, non-zero hashes. Use nonblank UTF-8 names of
+up to 64 bytes without ASCII control characters. A `#` followed by 16 bytes that the scene reader
+can parse as an unsigned hexadecimal value is reserved.
+
+On a plain `texture_asset` (`conjure/renderer/texture_asset.h`), `sheet()` and `grid()` return null.
+On a sheet, `sheet_index(key, clip)` searches the sorted hashes of frame names or, when `clip` is true,
+clip names. It returns a one-based index or zero for a miss. Pass a **zero-based frame index** to
+`sprite_grid::uv(index, linear)`. Point sampling uses the cell edges. Linear sampling moves each
+edge in by half a texel. The importer builds any mips from the whole image before applying the cut.
 
 ### Materials
 

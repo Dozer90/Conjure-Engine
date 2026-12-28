@@ -497,6 +497,13 @@ thread. Importers must be deterministic (no clocks, no hash-map iteration order 
 Loads never import: a missing blob at load time is `CACHE_MISS`, which the hot reload controller
 repairs on its next update (re-import, then reload).
 
+The texture importer keeps the sheet layout, frame names, and clips in the primary texture.
+A frame has no separate UUID or cache file. The cache key includes the settings hash, so adding
+`spriteSheet` invalidates that texture's entry while unchanged textures keep theirs.
+The importer stays at version 2. The `.ctex` payload uses version 1 for plain textures and version 2
+for sheets. After the mip data, a sheet stores a length-prefixed JSON string. The loader limits
+it to 2 MiB and checks the cut against the texture dimensions before publishing the texture.
+
 Amended 2026-12-23 (#83, A9-4). A sub-asset uuid belongs to one asset, and uuids are never rewritten for the user. When
 two metas name one (a copied `.meta` whose top uuid alone was changed), the owner is, in this order: a read-only mount's
 meta, even over the asset that had the uuid; the asset whose record had the uuid before the scan, while its source is

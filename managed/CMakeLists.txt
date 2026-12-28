@@ -110,6 +110,7 @@ set(CONJURE_MANAGED_SDK_SOURCES
     Conjure.Managed/Api/UI/UiInstanceNotAliveException.cs
     Conjure.Managed/Api/UI/UiInstances.cs
     Conjure.Managed/Api/UI/UiSubscription.cs
+    Conjure.Managed/Api/SpriteAnimation.cs
     Conjure.Managed/Interop/TypeForwards.cs
 )
 

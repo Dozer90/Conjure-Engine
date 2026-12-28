@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -43,7 +44,7 @@ namespace conjure::editor::ui {
         /// The empty state still takes a root drop. Without an open scene the shared handler explains why
         /// it cannot place the asset.
         /// </summary>
-        void empty_tree_drop(editor_context &context) {
+        void empty_tree_drop(editor_context &context, const std::shared_ptr<core::uuid> &dropped) {
             const auto asset = dragged_asset();
             const auto mouse = kit::mouse_position();
             if (!asset.has_value() || !mouse.has_value()) {
@@ -57,7 +58,7 @@ namespace conjure::editor::ui {
             kit::painter::window().stroke(area, kit::colour_token::DROP_LINE, 0.0f, width);
             if (kit::mouse_released(kit::mouse_button::LEFT)) {
                 kit::focus_window();        // from Assets, whose Del would delete the file just dropped
-                place_asset(context, *asset, {});
+                place_asset(context, *asset, {.reveal = dropped});
             }
         }
 
@@ -164,6 +165,9 @@ namespace conjure::editor::ui {
 
         // A primary selected outside the tree (a viewport pick, a protocol client) is revealed and scrolled to.
         const core::uuid primary = context.selection().primary();
+        if (!mDropped->is_null() && std::exchange(*mDropped, core::uuid{}) == primary) {
+            reveal_created(context);
+        }
         if (primary != mLastPrimary) {
             mLastPrimary = primary;
             const ecs::entity entity = primary.is_null() ? ecs::entity{} : context.scene().find_guid(primary);
@@ -195,7 +199,7 @@ namespace conjure::editor::ui {
         mRowsDrawn = 0;
         draw_add_menu(context, shell);
         if (!context.has_scene()) {
-            empty_tree_drop(context);
+            empty_tree_drop(context, mDropped);
             (void) kit::empty_state(NO_SCENE_KEY, {.icon = "entity.scene", .text = "No scene open"});
             return;
         }
@@ -207,7 +211,7 @@ namespace conjure::editor::ui {
             return;
         }
         if (!mCache.filter().empty() && mCache.rows().empty()) {
-            empty_tree_drop(context);
+            empty_tree_drop(context, mDropped);
             // The filter hides every entity: one action brings them back.
             const kit::empty_state_props props = {
               .icon = "search",
@@ -616,6 +620,7 @@ namespace conjure::editor::ui {
         keys = tree.has_keyboard();
         if (asset.has_value() && pointer.has_value() && kit::mouse_released(kit::mouse_button::LEFT)) {
             kit::focus_window();            // from Assets, whose Del would delete the file just dropped
+            placement.reveal = mDropped;
             place_asset(context, *asset, placement);
         }
     }

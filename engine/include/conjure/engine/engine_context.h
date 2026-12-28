@@ -50,6 +50,7 @@ namespace conjure::renderer {
     class renderer;
     class render_defaults;
     class debug_draw;
+    struct sprite_playbacks;
 }
 
 namespace conjure::physics {
@@ -134,5 +135,7 @@ namespace conjure::engine {
         // being edited, a paused game); nothing else does, so a game that pauses itself still starts sounds. Main
         // thread only.
         bool audioStartsHeld = false;
+        // Main thread. Owned by the renderer subsystem even in a headless game.
+        conjure::renderer::sprite_playbacks *spritePlaybacks = nullptr;
     };
 }

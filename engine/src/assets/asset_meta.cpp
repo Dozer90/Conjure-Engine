@@ -221,5 +221,9 @@ u64 conjure::assets::canonical_settings_hash(const core::json::value &settings) 
     if (!settings.is_valid()) {
         return detail::fnv1a64("{}");
     }
-    return detail::fnv1a64(core::json::to_canonical_string(settings));
+    const u64 hash = detail::fnv1a64(core::json::to_canonical_string(settings));
+    // An older importer ignored the cut and cooked a plain picture from the very same .meta.
+    // Separate their keys in both directions without invalidating any uncut texture.
+    constexpr u64 SHEET_PAYLOAD = detail::fnv1a64("spriteSheet.ctex.2");
+    return settings["spriteSheet"].is_object() ? detail::fnv1a64_u64(SHEET_PAYLOAD, hash) : hash;
 }

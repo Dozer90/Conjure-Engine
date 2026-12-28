@@ -447,6 +447,7 @@ in the frame the button goes up:
   finds its triangles. In 2D the instance keeps its own z. With Snap on, x and z are rounded to the Move step in 3D,
   and the height of the surface stays; in 2D x and y are.
 - **The Hierarchy** supplies a parent, or none for a root, and the prefab keeps its local transform.
+- **A texture** creates a selected sprite sized from the image or the first cell of its sheet and the pixels per unit.
 - **A model** stands for its prefab: the sibling whose stamp names the model, edited or not, else the only other prefab
   with such a stamp, else a new one from `prefab.create`. Several others without a sibling are refused.
 

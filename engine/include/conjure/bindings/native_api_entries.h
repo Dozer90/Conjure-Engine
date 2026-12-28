@@ -17,10 +17,10 @@
 //
 // Filtered X-macro (B2): CONJURE_BINDINGS_FOR_EACH_ENTRY(X) expands X(group, name, ret, (args)) for the
 // entries of the bindings groups (transform, the hierarchy half of entity, scene, prefab, physics,
-// audio, input, asset, diagnostics, modules, camera, render, rendering, time, ui; R26/R64) and nothing for the core
-// entries of scripting. It is the generated CONJURE_NATIVE_API_FOR_EACH_BINDINGS_ENTRY of native_api_hash.h, which the
-// generator cuts at the `// --- bindings (R26) ---` marker of native_api.inl, so a line added there without an
-// implementation here is a link error, never a null slot.
+// audio, input, asset, diagnostics, modules, camera, render, rendering, time, ui, save, application, window, and
+// sprite_animation) and nothing for the core entries of scripting. The generator cuts the table at the
+// `// --- bindings (R26) ---` marker in native_api.inl to produce CONJURE_NATIVE_API_FOR_EACH_BINDINGS_ENTRY in
+// native_api_hash.h. An entry with no implementation here fails at link time.
 //
 // The real implementations live in entries::<group>_<name> (one entries_<group>.cpp each); the stubs that
 // answer -NOT_SUPPORTED for a compiled-out or disabled subsystem are stubs::stub_thunk<Id, Fn>::invoke.
@@ -63,14 +63,14 @@
 #define CONJURE_BINDINGS_OWNS_GROUP_save 1
 #define CONJURE_BINDINGS_OWNS_GROUP_application 1
 #define CONJURE_BINDINGS_OWNS_GROUP_window 1
+#define CONJURE_BINDINGS_OWNS_GROUP_sprite_animation 1
 
 /// <summary>
-/// 1 when the module behind a group is part of this build; the physics, audio and camera groups follow
-/// CONJURE_WITH_PHYSICS, _AUDIO and _RENDERER, every other group is always compiled in. The render and rendering
-/// groups are compiled in without the renderer too (entries_render.cpp): the render entry then answers
-/// -NOT_SUPPORTED itself, and the rendering entries answer as they do without a renderer instance (one sample, the
-/// default anti-aliasing, a set that only validates). No configuration compiles the no-renderer branches of the
-/// camera, render and rendering groups today:
+/// 1 when the module behind a group is part of this build. The physics, audio, and camera groups follow
+/// CONJURE_WITH_PHYSICS, _AUDIO, and _RENDERER. Every other group is always compiled in. Without the renderer,
+/// the render and sprite_animation entries answer -NOT_SUPPORTED themselves, and the rendering entries answer
+/// as they do without a renderer instance (one sample, the default anti-aliasing, a set that only validates).
+/// No configuration compiles the no-renderer branches of camera, render, sprite_animation, and rendering today.
 /// CONJURE_WITH_RENDERER OFF also drops rhi, and with it the engine and the bindings
 /// (engine/src/rhi/CMakeLists.txt, engine/src/engine/CMakeLists.txt).
 /// </summary>
@@ -105,6 +105,7 @@
 #define CONJURE_BINDINGS_GROUP_COMPILED_save 1
 #define CONJURE_BINDINGS_GROUP_COMPILED_application 1
 #define CONJURE_BINDINGS_GROUP_COMPILED_window 1
+#define CONJURE_BINDINGS_GROUP_COMPILED_sprite_animation 1
 
 namespace conjure::core::jobs {
     class job_system;
@@ -139,6 +140,7 @@ namespace conjure::platform {
 
 namespace conjure::renderer {
     class renderer;
+    struct sprite_playbacks;
     class debug_draw;
     class render_defaults;
 }
@@ -186,7 +188,7 @@ namespace conjure::bindings {
     /// <summary>
     /// Number of groups the bindings own (R64).
     /// </summary>
-    inline constexpr u32 BINDINGS_GROUP_COUNT = 18;
+    inline constexpr u32 BINDINGS_GROUP_COUNT = 19;
 
     /// <summary>
     /// The real implementations, one per owned entry, with the exact ABI signature of native_api.inl.
@@ -264,6 +266,8 @@ namespace conjure::bindings {
         const engine::project *project = nullptr;
         const engine::engine_config *config = nullptr;
         detail::mesh_assignments *meshAssignments = nullptr;   // script-owned visual references in this world
+
+        renderer::sprite_playbacks *spritePlaybacks = nullptr;  // main thread, even with no graphics device
 
         /// <summary>
         /// The view of an engine_context (every pointer copied). debugDraw is the engine's drawer, which

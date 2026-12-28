@@ -798,6 +798,10 @@ namespace conjure::editor::ui {
             const auto &automatic = fromAuto && !thresholdChanged ? facts : unknown;
             const auto &kindFacts = !patch.root().contains("storage") && !thresholdChanged ? facts : unknown;
             for (const auto field : fields.root()) {
+                // A sheet is an object. Never send it through the generic numeric editor.
+                if (field["kind"].as_string() == "spriteSheet") {
+                    continue;
+                }
                 const auto key = field["key"].as_string();
                 const auto label = field["label"].as_string();
                 const auto value = property_value(values.root(), defaults.root(), key);

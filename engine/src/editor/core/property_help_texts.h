@@ -58,6 +58,10 @@ namespace conjure::editor::help {
           "What is drawn past the edge: the texture again, its last pixels, or the texture mirrored."},
         {"conjure.renderer.texture", "generateMips",
           "Smaller copies for when it is far away. Without them it shimmers. Takes a third more memory."},
+        {"conjure.renderer.texture", "pixelsPerUnit",
+          "Pixels per metre on a new sprite. Changing this leaves placed sprites at their current sizes."},
+        {"conjure.renderer.texture", "spriteSheet",
+          "Cut this picture into named frames and clips shared by all sprites using it."},
     });
 
     inline constexpr std::string_view STREAMED_HELP =
@@ -76,7 +80,7 @@ namespace conjure::editor::help {
     }};
 
     // Component fields and the fields of the structs inside them, by registered type name.
-    inline constexpr std::array<help_entry, 181> FIELD_TEXTS = {{
+    inline constexpr std::array<help_entry, 185> FIELD_TEXTS = {{
         // Scene
         {"conjure.scene.local_transform", "position",
           "Where the entity is, in metres, measured from its parent, or from the centre of the world without one."},
@@ -539,6 +543,14 @@ namespace conjure::editor::help {
         {"conjure.physics.mesh_collider", "oneWay",
           "Choose the local side that stops bodies and characters. Triggers detect both sides. Dropping through "
           "a shelf leaves lower shelves solid, even on this mesh."},
+        {"conjure.renderer.sprite_animation", "frame",
+          "The still frame on this sprite sheet. Leave it empty for the first frame."},
+        {"conjure.renderer.sprite_animation", "clip",
+          "The clip to play instead of the still frame. Leave it empty to show the still frame."},
+        {"conjure.renderer.sprite_animation", "speed",
+          "A multiplier for the clip's frames per second, from 0 (paused) to 16."},
+        {"conjure.renderer.sprite_animation", "loop",
+          "Start again after the last frame. Turn off to hold the last frame."},
     }};
 
     // Project settings, by section ("" for the project's own members) and key ("" for every entry of a list).

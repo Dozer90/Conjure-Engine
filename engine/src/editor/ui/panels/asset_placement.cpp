@@ -1,6 +1,8 @@
 #include "editor/ui/panels/asset_placement.h"
 
 #include "editor/core/commands/command_support.h"
+#include "editor/core/commands/starting_objects.h"
+#include "editor/ui/panels/entity_menu.h"
 
 #include "conjure/editor/background_imports.h"
 #include "conjure/editor/command_dispatcher.h"
@@ -15,22 +17,129 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/core/result.h"
+#include "conjure/core/string_id.h"
+#include "conjure/core/types.h"
+#include "conjure/ecs/component_registry.h"
+#include "conjure/ecs/world.h"
+#include "conjure/scene/components.h"
+#include "conjure/scene/hierarchy.h"
 #include "conjure/scene/register.h"
 #include "conjure/scene/scene.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/components.h"
     #include "conjure/renderer/gltf_importer.h"
+    #include "conjure/renderer/texture_asset.h"
 #endif
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <format>
 #include <functional>
 #include <optional>
+#include <string>
 #include <utility>
 
 namespace conjure::editor::ui {
 
     namespace {
+
+        // Before the first cook the importer is already known. The command checks the actual file, sidecar,
+        // and cooked dimensions on delivery, including after a wait for imports.
+        [[nodiscard]] bool picture_for_drop(editor_context &context, const core::uuid &id) {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            const auto *database = context.asset_database();
+            const auto record = database != nullptr ? database->find(id) : std::nullopt;
+            return record.has_value() && !record->is_sub_asset() && record->importerId == renderer::TEXTURE_IMPORTER_ID;
+#else
+            (void) context;
+            (void) id;
+            return false;
+#endif
+        }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        // Use the projected quad rather than its bounding box. A rotated sprite may miss the point
+        // even when its bounds contain it. The Z translation is immaterial in the 2D view.
+        [[nodiscard]] bool covers(const math::mat4 &matrix, math::vec2 size, math::vec2 point) {
+            const math::vec2 x(matrix[0]);
+            const math::vec2 y(matrix[1]);
+            const math::vec2 offset = point - math::vec2(matrix[3]);
+            const f32 area = std::abs(x.x * y.y - x.y * y.x);
+            return area > 0.0f &&
+              std::abs(offset.x * y.y - offset.y * y.x) <= 0.5f * std::abs(size.x) * area &&
+              std::abs(x.x * offset.y - x.y * offset.x) <= 0.5f * std::abs(size.y) * area;
+        }
+
+        [[nodiscard]] i32 picture_order(const scene::scene &scene, math::vec2 point) {
+            const auto &world = scene.world();
+            const auto type = world.registry().find(core::string_id(renderer::SPRITE_COMPONENT_TYPE_NAME));
+            if (!type.is_valid() || world.instance_count(type) == 0) {
+                return 0;
+            }
+            // Evaluate local poses in hierarchy order even when an edit has not reached propagation yet.
+            std::optional<i32> highest = std::nullopt;
+            const auto visit = [&](auto &self, ecs::entity entity, const math::mat4 &parent, u32 depth) -> void {
+                if (depth >= scene::MAX_HIERARCHY_DEPTH || !scene.is_active(entity)) {
+                    return;
+                }
+                const auto local = scene.local_transform_of(entity);
+                const auto pose = local ? parent * local->to_matrix() : parent;
+                if (world.is_component_enabled(entity, type)) {
+                    const auto *sprite = static_cast<const renderer::sprite_component *>(world.get_raw(entity, type));
+                    if (sprite != nullptr && sprite->space == renderer::sprite_space::WORLD && sprite->layer == 0 &&
+                      (!highest || sprite->order > *highest) && covers(pose, sprite->size, point)) {
+                        highest = sprite->order;
+                    }
+                }
+                for (const auto child : scene.tree().children_of(entity)) {
+                    self(self, child, pose, depth + 1);
+                }
+            };
+            for (const auto &root : scene.roots()) {
+                visit(visit, root.entity, math::mat4(1.0f), 0);
+            }
+            return highest ? std::min(*highest + 1, 32767) : 0;
+        }
+#endif
+
+        // Expand once at delivery so the height, Order, and pixels used by Undo all come from the
+        // same validated import. No drag-only fields enter the entity.create protocol or the history.
+        [[nodiscard]] bool place_picture(editor_context &context, const core::uuid &id, const asset_placement &target) {
+            auto args = core::json::object({{"kind", "sprite"}, {"texture", id.to_string()}});
+            if (!target.parent.is_null()) {
+                args.set("parent", target.parent.to_string());
+            }
+            auto expanded = editor::support::expand_kind(context, args.root());
+            if (!expanded.has_value()) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "ui: entity.create failed: {}", expanded.get_error().message());
+                return false;
+            }
+            if (target.position.has_value()) {
+                auto point = *target.position;
+                auto parts = core::json::document::from_value(expanded.value().root()["components"]);
+                if (target.keepDepth) {
+                    point.z = 0.0f;
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+                    auto sprite = core::json::document::from_value(parts.root()["sprite"]);
+                    sprite.set("order", picture_order(context.scene(), math::vec2(point)));
+                    parts.set("sprite", sprite);
+#endif
+                } else if (target.supported) {
+                    point.y += parts.root()["sprite"]["size"][1].as_f32() * 0.5f;
+                }
+                parts.set("transform", core::json::object({{"position", editor::support::vec3_json(point)}}));
+                expanded.value().set("components", parts);
+            }
+            return entity_menu::create_and_select(context, std::move(expanded).value());
+        }
+
+        void request_reveal(const asset_placement &target, const core::uuid &selected) {
+            if (auto dropped = target.reveal.lock()) {
+                *dropped = selected;
+            }
+        }
 
         /// <summary>
         /// Resolve the delivery against today's files. The row, selection and folder can all change during a drag.
@@ -47,7 +156,10 @@ namespace conjure::editor::ui {
             }
             const auto record = database->find(id);
             if (!record.has_value() || record->is_sub_asset()) {
-                return editor::support::invalid_args("the dragged asset is no longer listed");
+                const auto path = context.dragged_asset_path(id);
+                return editor::support::invalid_args(std::format(
+                  "the dragged asset '{}' is no longer listed", path.empty() ? id.to_string() : std::string(path)
+                ));
             }
             if (record->importerId == scene::PREFAB_IMPORTER_ID) {
                 return id;
@@ -79,11 +191,13 @@ namespace conjure::editor::ui {
                 }
                 return *saved;
             }
+            constexpr auto CHOICES = "a prefab, a model, or a picture";
 #else
             (void) batch;
+            constexpr auto CHOICES = "a prefab or a model";
 #endif
             return editor::support::invalid_args(
-              std::format("'{}' cannot be placed in a scene. Drag a prefab or a model", record->relativePath)
+              std::format("'{}' cannot be placed in a scene. Drag {}", record->relativePath, CHOICES)
             );
         }
 
@@ -153,27 +267,60 @@ namespace conjure::editor::ui {
     }
 
     void wait_to_place(editor_context &context, const core::uuid &id, std::function<void()> place) {
-        const auto place_late = [&context, place = std::move(place), meant = context.moment()]() {
-            if (context.moment() == meant) {
-                place();
+        const bool picture = picture_for_drop(context, id);
+        const auto *database = context.asset_database();
+        const auto path = database != nullptr ? database->asset_path_of(id).value_or(id.to_string()) : id.to_string();
+        const auto placeLate = [&context, id, path, picture, place = std::move(place), meant = context.moment()]() {
+            if (context.moment() != meant) {
+                context.imports().refuse_action(std::format(
+                  "The {} was not placed because another scene opened or Play began or ended during import. "
+                  "Place '{}' again to put it in what is open now.", picture ? "picture" : "prefab", path
+                ));
                 return;
             }
-            context.imports().refuse_action(
-              "The prefab was not placed: another scene was opened, or Play began or ended, while its files were "
-              "imported. Place it again to put it in what is open now."
-            );
+            const auto *current = context.asset_database();
+            if (picture && (current == nullptr || !current->find(id))) {
+                context.imports().refuse_action(std::format("'{}' is no longer in the project.", path));
+                return;
+            }
+            if (picture != picture_for_drop(context, id)) {
+                context.imports().refuse_action(picture ?
+                  std::format("The asset changed type during import: '{}'. Place it again.", path) :
+                  "The asset changed type during import. Place it again.");
+                return;
+            }
+            place();
         };
         auto &imports = context.imports();
-        if (!imports.wait_for("Importing assets before placing the prefab", id, place_late)) {
-            imports.refuse_action("Another action is waiting for imports. Place the prefab again when it finishes.");
+        const auto title = picture ? "Importing the Picture" : "Importing assets before placing the prefab";
+        if (!imports.wait_for(title, id, placeLate)) {
+            imports.refuse_action(std::format(
+              "Another action is waiting for imports. '{}' was not placed. Place the {} again when it finishes.",
+              path, picture ? "picture" : "prefab"
+            ));
         }
     }
 
-    void place_asset(editor_context &context, const core::uuid &id, const asset_placement &target) {
-        // Keep only the delivered id and coordinates. The panel and its selection can be gone by the next tick.
-        const auto retry = [&context, id, target]() { place_asset(context, id, target); };
+    static void deliver_asset(
+      editor_context &context, const core::uuid &id, const asset_placement &target, bool multiple
+    ) {
+        // Snapshot the selection size at release. Never retain the panel or rely on a later selection.
+        const auto retry = [&context, id, target, multiple]() { deliver_asset(context, id, target, multiple); };
         if (context.has_scene() && context.imports().needs_imports(id)) {
             wait_to_place(context, id, retry);
+            return;
+        }
+        if (context.has_scene() && picture_for_drop(context, id)) {
+            if (place_picture(context, id, target)) {
+                request_reveal(target, context.selection().primary());
+                if (multiple) {
+                    const auto record = context.asset_database()->find(id);
+                    CONJURE_LOG_INFO(
+                      LOG_EDITOR, "Only '{}' was placed. Drag one picture at a time.",
+                      record ? record->relativePath : id.to_string()
+                    );
+                }
+            }
             return;
         }
         const editor_context::editing_work work(context);
@@ -198,6 +345,11 @@ namespace conjure::editor::ui {
         const std::array<core::uuid, 1> selection = {placed.value()};
         context.selection().set(selection);
         context.selection().rebuild(context.scene());
+        request_reveal(target, placed.value());
+    }
+
+    void place_asset(editor_context &context, const core::uuid &id, const asset_placement &target) {
+        deliver_asset(context, id, target, context.is_multiple_asset_drag(id));
     }
 
 }

@@ -2,7 +2,9 @@
 #include "assets_test_support.h"
 
 #include "conjure/assets/asset_meta.h"
+#include "conjure/core/hash.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/json/json.h"
 #include "conjure/core/vfs/memory_file_system.h"
 
 #include <string>
@@ -152,6 +154,19 @@ TEST_SUITE("assets/asset_meta") {
         asset_meta meta = {};
         meta.id = test_id(1);
         CONJURE_CHECK_ERROR(write_asset_meta(fileSystem, "x.meta", meta), assets_error::IO_ERROR);
+    }
+
+    TEST_CASE("canonical_settings_hash - only a cut picture needs a new key for the sheet payload") {
+        auto options = core::json::object({{"pixelsPerUnit", 64}});
+        const auto legacy = [&] { return core::hash::fnv1a64(core::json::to_canonical_string(options.root())); };
+        CHECK(canonical_settings_hash(options.root()) == legacy());
+        options.set("spriteSheet", nullptr);
+        CHECK(canonical_settings_hash(options.root()) == legacy());
+        options.set("spriteSheet", core::json::object({{"x", 2}}));
+        const u64 cut = canonical_settings_hash(options.root());
+        CHECK(cut != legacy());
+        options.set("spriteSheet", core::json::object({{"x", 4}}));
+        CHECK(canonical_settings_hash(options.root()) != cut);
     }
 
     TEST_CASE("canonical_settings_hash - is independent of key order and whitespace") {

@@ -308,6 +308,9 @@ namespace {
         if (group == "ui") {
             return context.ui != nullptr;
         }
+        if (group == "sprite_animation") {
+            return context.world != nullptr;
+        }
         return false;
     }
 }
@@ -328,6 +331,7 @@ binding_context binding_context::from(const engine::engine_context &context) noe
     result.input = context.input;
     result.window = context.window;
     result.renderer = context.renderer;
+    result.spritePlaybacks = context.spritePlaybacks;
     result.debugDraw = context.debugDraw;
     result.checks = context.checks;
     result.modules = context.modules != nullptr ? &context.modules->registry() : nullptr;
@@ -368,7 +372,7 @@ bool conjure::bindings::group_compiled(std::string_view group) noexcept {
     return group == "transform" || group == "entity" || group == "scene" || group == "prefab" || group == "input"
       || group == "asset" || group == "diagnostics" || group == "modules" || group == "render"
       || group == "rendering" || group == "time" || group == "ui" || group == "save"
-      || group == "application" || group == "window";
+      || group == "application" || group == "window" || group == "sprite_animation";
 }
 
 

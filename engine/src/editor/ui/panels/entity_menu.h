@@ -14,6 +14,7 @@ namespace conjure::editor::ui::entity_menu {
 
     // True only when the command has finished and its new objects are selected.
     [[nodiscard]] bool create(editor_context &context, core::uuid parent = {}, math::vec3 position = math::vec3(0.0f));
+    [[nodiscard]] bool create_and_select(editor_context &context, core::json::document args);
     [[nodiscard]] bool duplicate(editor_context &context);
     [[nodiscard]] bool select_copy(editor_context &context, const core::json::document &answer);
     void destroy_selection(editor_context &context, core::uuid menuTarget = {});

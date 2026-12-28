@@ -95,6 +95,31 @@ namespace conjure::editor::support {
         return io_error(std::move(message));
     }
 
+    /// <summary>
+    /// A uuid string or an asset path.
+    /// </summary>
+    core::result<assets::asset_id> resolve_asset(assets::asset_database &database, std::string_view text) {
+        if (text.empty()) {
+            return invalid_args("an asset reference must not be empty");
+        }
+        const std::optional<core::uuid> parsed = core::uuid::parse(text);
+        if (parsed.has_value()) {
+            if (!database.contains(*parsed)) {
+                return core::make_error(
+                  protocol_error_code::ASSET_NOT_FOUND,
+                  std::format("no asset {}", parsed->to_string())
+                );
+            }
+            return *parsed;
+        }
+        const std::string path = normalise_asset_path(text);
+        const std::optional<assets::asset_id> found = database.find_by_path(path);
+        if (!found.has_value()) {
+            return core::make_error(protocol_error_code::ASSET_NOT_FOUND, std::format("no asset at '{}'", path));
+        }
+        return *found;
+    }
+
     source_presence presence_of(editor_context &context, const assets::asset_id &id) {
         const assets::asset_database *database = context.asset_database();
         if (database == nullptr) {

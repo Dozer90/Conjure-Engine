@@ -13,7 +13,9 @@
 #include "conjure/assets/asset_payload.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/assets/assets_error.h"
+#include "conjure/core/hash.h"
 #include "conjure/core/image.h"
+#include "conjure/core/string_id.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/types.h"
@@ -170,7 +172,9 @@ TEST_SUITE("renderer/texture_asset") {
         const core::json::document defaults = importer.default_settings();
         const core::json::document descriptions = importer.describe_settings();
         const core::json::value rows = descriptions.root();
-        constexpr std::array<std::string_view, 4> KEYS = {"colourSpace", "filter", "wrap", "generateMips"};
+        constexpr std::array<std::string_view, 6> KEYS = {
+          "colourSpace", "filter", "wrap", "generateMips", "pixelsPerUnit", "spriteSheet"
+        };
         REQUIRE(rows.size() == KEYS.size());
         CHECK(defaults.root().size() == KEYS.size());
         for (usize index = 0; index < KEYS.size(); ++index) {
@@ -184,6 +188,7 @@ TEST_SUITE("renderer/texture_asset") {
         CHECK(rows[1]["choices"][1]["value"].as_string() == "point");
         CHECK(rows[2]["choices"][2]["value"].as_string() == "mirror");
         CHECK(rows[3]["kind"].as_string() == "switch");
+        CHECK(rows[4]["step"].as_f64() == 1.0);
     }
 
     TEST_CASE("texture_importer - facts read only the header and level records within the payload") {
@@ -819,6 +824,87 @@ TEST_SUITE("renderer/texture_asset") {
           {}
         );
         CONJURE_CHECK_ERROR(importer.import(badSettingsContext), assets::assets_error::IMPORT_FAILED);
+    }
+
+    TEST_CASE("texture_asset - a published cut indexes both sets of names and exposes their spellings") {
+        const auto options = core::json::document::parse(
+          R"({"spriteSheet":{"x":2,"names":["Peep_455","Dash_455"],"clips":[)"
+          R"({"name":"Look_455","first":2,"last":2},{"name":"Dance_455","first":1,"last":2}]}})"
+        );
+        CONJURE_REQUIRE_OK(options);
+        core::vfs::memory_file_system files = {};
+        const auto png = png_of(4, 2, core::rgba8{9, 8, 7, 255});
+        assets::sub_asset_table parts = {};
+        assets::import_context context(
+          files, "assets://fox.png", "assets/fox.png", png, options.value().root(), "windows",
+          renderer_support::test_asset_id(5), parts, {}
+        );
+        const auto cooked = texture_importer{}.import(context);
+        CONJURE_REQUIRE_OK(cooked);
+        REQUIRE(cooked.value().assets.size() == 1);
+        const auto texture = texture_asset::parse_blob(cooked.value().assets.front().payload);
+        CONJURE_REQUIRE_OK(texture);
+        const auto &picture = texture.value();
+        CHECK(picture.sheet_index(core::hash::fnv1a64("Peep_455"), false) == 1);
+        CHECK(picture.sheet_index(core::hash::fnv1a64("Dash_455"), false) == 2);
+        CHECK(picture.sheet_index(core::hash::fnv1a64("Look_455"), true) == 1);
+        CHECK(picture.sheet_index(core::hash::fnv1a64("Dance_455"), true) == 2);
+        CHECK(picture.sheet_index(core::hash::fnv1a64("Dash_455"), true) == 0);
+        CHECK(picture.sheet_index(core::hash::fnv1a64("Look_455"), false) == 0);
+        for (const auto name : {"Peep_455", "Dash_455", "Look_455", "Dance_455"}) {
+            CHECK(core::string_id::from_hash(core::hash::fnv1a64(name)).to_string() == name);
+        }
+    }
+
+    TEST_CASE("texture_importer - only sheets carry the frame table and both formats load from cooked bytes") {
+        const texture_importer importer = {};
+        CHECK(importer.default_settings().root()["pixelsPerUnit"].as_f64() == 100.0);
+        CHECK(importer.default_settings().root()["spriteSheet"].is_null());
+        const auto plain = texture_asset::solid_colour({}, texture_colour_space::SRGB, 4, 2).write_blob();
+        REQUIRE(plain.size() > 4);
+        CHECK(plain[4] == std::byte{1});
+        const auto old = texture_asset::parse_blob(plain);
+        CONJURE_REQUIRE_OK(old);
+        CHECK(old.value().sheet() == nullptr);
+        auto options = core::json::document::parse(
+          R"({"pixelsPerUnit":64,"spriteSheet":{"mode":"cell","x":2,"y":2,"names":["Still","Step"],)"
+          R"("clips":[{"name":"Walk","first":1,"last":2,"fps":6}]}})"
+        );
+        CONJURE_REQUIRE_OK(options);
+        const auto settings = texture_import_settings::from_json(options.value().root());
+        CONJURE_REQUIRE_OK(settings);
+        const auto back = texture_import_settings::from_json(settings.value().to_document().root());
+        CONJURE_REQUIRE_OK(back);
+        CHECK(back.value() == settings.value());
+        CHECK(back.value().pixelsPerUnit == 64.0f);
+        core::vfs::memory_file_system files = {};
+        const auto png = png_of(4, 2, core::rgba8{9, 8, 7, 255});
+        assets::sub_asset_table parts = {};
+        assets::import_context context(
+          files, "assets://fox.png", "assets/fox.png", png, options.value().root(), "windows",
+          renderer_support::test_asset_id(5), parts, {}
+        );
+        const auto cooked = importer.import(context);
+        CONJURE_REQUIRE_OK(cooked);
+        REQUIRE(cooked.value().assets.size() == 1);
+        auto bytes = cooked.value().assets.front().payload;
+        REQUIRE(bytes.size() > 4);
+        CHECK(bytes[4] == std::byte{2});
+        const auto loaded = texture_asset::parse_blob(bytes);
+        CONJURE_REQUIRE_OK(loaded);
+        const auto &sheet = CONJURE_REQUIRE_NOT_NULL(loaded.value().sheet());
+        REQUIRE(sheet.names.size() == 2);
+        CHECK(sheet.names[1] == "Step");
+        REQUIRE(sheet.clips.size() == 1);
+        CHECK(sheet.clips[0].name == "Walk");
+        CHECK(sheet.clips[0].fps == 6);
+        CHECK(loaded.value().write_blob() == bytes);
+        counting_file file(bytes);
+        CONJURE_REQUIRE_OK(importer.describe_cooked(&file, 0, bytes.size()));
+        CONJURE_REQUIRE_OK(texture_asset::read_preview(file, 0, 2));
+        bytes.pop_back();
+        CONJURE_CHECK_ERROR(texture_asset::parse_blob(bytes), renderer_error::INVALID_ASSET);
+        CONJURE_CHECK_ERROR(importer.describe_cooked(&file, 0, bytes.size()), renderer_error::INVALID_ASSET);
     }
 
     TEST_CASE("texture_importer - version 2 claims .jxl and cooks JPEG XL by signature, inline or on jobs") {

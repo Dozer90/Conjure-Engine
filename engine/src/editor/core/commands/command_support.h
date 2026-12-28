@@ -429,6 +429,11 @@ namespace conjure::editor::support {
     [[nodiscard]] std::string normalise_asset_path(std::string_view text);
 
     /// <summary>
+    /// Looks up an asset by uuid or by a path, relative to assets:// unless qualified.
+    /// </summary>
+    [[nodiscard]] core::result<assets::asset_id> resolve_asset(assets::asset_database &database, std::string_view text);
+
+    /// <summary>
     /// normalise_asset_path() for a path a command writes or registers: the relative part is canonical and must stay
     /// inside its mount (contained_relative_path).
     /// </summary>

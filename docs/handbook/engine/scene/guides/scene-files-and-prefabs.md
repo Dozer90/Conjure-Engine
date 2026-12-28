@@ -244,6 +244,9 @@ transform under its new parent. For a model, the prefab beside it is used, else 
 wherever it lies. One undo takes everything back, a prefab made for the drag included ([The workspace
 UI](../../../editor/editor/guides/workspace-ui.md#placing-an-asset)).
 
+Dragging a texture from Assets into the Scene view or Hierarchy creates and selects a sprite, which starts on the first
+cell if the texture has a sprite sheet.
+
 ### After a module change
 
 When a code module is unloaded or reloaded, the asset manager takes the values of its component types that are not

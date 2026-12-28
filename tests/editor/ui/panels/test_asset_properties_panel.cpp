@@ -1128,6 +1128,31 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
         view.check_notice("Waiting to import", kit::colour_token::MUTED);
     }
 
+    TEST_CASE("asset_properties_panel - Pixels per Unit applies once without a numeric Sprite Sheet control") {
+        properties_view view = {};
+        view.panel.show(view.add("brick.png"), true);
+        view.wait_for("2 x 2");
+        const auto &record = view.uiKit.kit().record();
+        REQUIRE(record.find("pixelsPerUnit") != nullptr);
+        REQUIRE(record.find("pixelsPerUnit_value") != nullptr);
+        CHECK(record.find("spriteSheet") == nullptr);
+        CHECK(record.find("spriteSheet_value") == nullptr);
+        const auto before = view.meta();
+        view.editor.clear_events();
+        view.change("pixelsPerUnit", 65);
+        view.frame();
+        CHECK(view.meta() == before);
+        view.activate("apply_import");
+        view.frame();
+        view.frame();
+        const auto meta = assets::parse_asset_meta(view.meta());
+        CONJURE_REQUIRE_OK(meta);
+        CHECK(meta.value().settings.root()["pixelsPerUnit"].as_f64() == 65.0);
+        CHECK(std::ranges::count_if(view.editor.events(), [](const auto &event) {
+            return event.name == "asset.imported";
+        }) == 1);
+    }
+
     TEST_CASE("asset_properties_panel - the fold and label width key is shared but value controls belong to a file") {
         properties_view view = {};
         const auto first = view.add("brick.png");

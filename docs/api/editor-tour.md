@@ -410,7 +410,8 @@ Drag a prefab or a model from the list or the tiles into your scene, and let go.
 
 It is one step to undo. The Game panel takes no assets.
 
-Other files, such as a texture or a sound, cannot be placed like this. Nothing happens to your scene then, and the
+A texture can be placed like this too: it becomes a new entity with a **Sprite** ([Sprite Sheets And
+Clips](sprite-sheets.md)). Other files, such as a sound, cannot. Nothing happens to your scene then, and the
 Console says why. It also does when a file is missing or could not be imported, and when no scene is open.
 
 While the game plays, you can place a prefab in the running game; Stop takes it away again. A model works too if it has

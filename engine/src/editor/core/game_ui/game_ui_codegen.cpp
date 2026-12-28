@@ -99,7 +99,9 @@ namespace conjure::editor::game_ui {
             "Conjure.Transform", "Conjure.TransformData", "Conjure.UI", "Conjure.UiChangeMethod",
             "Conjure.UiContractMismatchException", "Conjure.UiEventInfo", "Conjure.UiInstance",
             "Conjure.UiInstanceNotAliveException", "Conjure.UiInstances", "Conjure.UiReadOnlyException",
-            "Conjure.UiSubscription", "Conjure.Components.OneWayFace"
+            "Conjure.UiSubscription", "Conjure.Components.OneWayFace",
+            "Conjure.Components.SpriteAnimationData",
+            "Conjure.SpriteAnimation"
         });
 
         // Names that cannot name the facade's file on Windows, whatever the extension.

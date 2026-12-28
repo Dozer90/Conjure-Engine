@@ -1,5 +1,6 @@
 #include "conjure/renderer/texture_asset.h"
 #include "conjure/renderer/renderer_error.h"
+#include "conjure/renderer/sprite_sheet.h"
 #include "renderer/assets/blob_io.h"
 #include "renderer/import/file_bytes.h"
 #include "renderer/import/image_loader.h"
@@ -8,11 +9,13 @@
 #include "conjure/assets/assets_error.h"
 #include "conjure/core/assert.h"
 #include "conjure/core/error.h"
+#include "conjure/core/string_id.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/path_utils.h"
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <format>
 #include <utility>
@@ -26,6 +29,12 @@ namespace {
     constexpr std::string_view KEY_FILTER = "filter";
     constexpr std::string_view KEY_WRAP = "wrap";
     constexpr std::string_view KEY_GENERATE_MIPS = "generateMips";
+    constexpr std::string_view KEY_PIXELS_PER_UNIT = "pixelsPerUnit";
+    constexpr std::string_view KEY_SHEET = "spriteSheet";
+
+    // Only a cut picture gets this payload version. The settings hash invalidates its cache entry.
+    constexpr u32 SHEET_VERSION = 2;
+    constexpr usize MAX_SHEET_BYTES = 2 * MIB;    // 4096 names of 64 bytes, including JSON escapes and clips
 
     [[nodiscard]] rhi::texture_format format_for(texture_colour_space colourSpace) noexcept {
         return colourSpace == texture_colour_space::SRGB ? rhi::texture_format::RGBA8_SRGB
@@ -220,7 +229,7 @@ core::result<texture_asset> texture_asset::parse_blob(std::span<const std::byte>
     CONJURE_TRY(reader.expect_magic(TEXTURE_MAGIC));
     u32 version = 0;
     CONJURE_TRY_ASSIGN(version, reader.read_u32());
-    if (version != TEXTURE_BLOB_VERSION) {
+    if (version != TEXTURE_BLOB_VERSION && version != SHEET_VERSION) {
         return reader.invalid("unsupported version");
     }
     u8 formatValue = 0;
@@ -291,10 +300,56 @@ core::result<texture_asset> texture_asset::parse_blob(std::span<const std::byte>
         level.pixels.assign(pixelBytes.begin(), pixelBytes.end());
         result.mMips.push_back(std::move(level));
     }
+    if (version == SHEET_VERSION) {
+        CONJURE_TRY_ASSIGN(const auto json, reader.read_string(MAX_SHEET_BYTES));
+        const auto doc = core::json::document::parse(json);
+        if (!doc.has_value()) {
+            return reader.invalid("invalid sprite sheet JSON");
+        }
+        auto sheet = sprite_sheet::from_json(doc.value().root());
+        if (!sheet.has_value() || !result.apply_sheet(std::move(sheet).value()).has_value()) {
+            return reader.invalid("invalid sprite sheet cut");
+        }
+    }
     if (reader.remaining() != 0) {
         return reader.invalid("trailing bytes");
     }
     return result;
+}
+
+u32 texture_asset::sheet_index(u64 key, bool clip) const noexcept {
+    if (!mCut) {
+        return 0;
+    }
+    const auto &names = clip ? mCut->clips : mCut->frames;
+    const auto found = std::ranges::lower_bound(names, key, {}, &sheet_name::key);
+    return found != names.end() && found->key == key ? found->index : 0;
+}
+
+core::result<void> texture_asset::apply_sheet(sprite_sheet sheet) {
+    CONJURE_TRY_ASSIGN(const auto grid, sheet.layout(width(), height()));
+    if (sheet.names.empty()) {
+        const u32 count = grid.columns * grid.rows;
+        sheet.names.reserve(count);
+        for (u32 frame = 1; frame <= count; ++frame) {
+            sheet.names.push_back(std::format("Frame {}", frame));
+        }
+    }
+    auto table = std::make_shared<cut>();
+    table->grid = grid;
+    table->frames.reserve(sheet.names.size());
+    table->clips.reserve(sheet.clips.size());
+    for (u32 i = 0; i < sheet.names.size(); ++i) {
+        table->frames.push_back({core::string_id::intern(sheet.names[i]).hash(), i + 1});
+    }
+    for (u32 i = 0; i < sheet.clips.size(); ++i) {
+        table->clips.push_back({core::string_id::intern(sheet.clips[i].name).hash(), i + 1});
+    }
+    std::ranges::sort(table->frames, {}, &sheet_name::key);
+    std::ranges::sort(table->clips, {}, &sheet_name::key);
+    table->sheet = std::move(sheet);
+    mCut = std::move(table);
+    return core::status::success();
 }
 
 namespace {
@@ -355,7 +410,8 @@ namespace {
         CONJURE_TRY_ASSIGN(nameLength, reader.read_u32());
         const bool enumeratorsOk = colourSpaceValue <= static_cast<u8>(texture_colour_space::LINEAR) &&
           filterValue <= static_cast<u8>(sampler_filter::POINT) && wrapValue <= static_cast<u8>(texture_wrap::MIRROR);
-        if (version != TEXTURE_BLOB_VERSION || !enumeratorsOk || mipCount == 0 || mipCount > 15 ||
+        const bool knownVersion = version == TEXTURE_BLOB_VERSION || version == SHEET_VERSION;
+        if (!knownVersion || !enumeratorsOk || mipCount == 0 || mipCount > 15 ||
           nameLength > detail::MAX_BLOB_NAME_LENGTH) {
             return reader.invalid("invalid texture header");
         }
@@ -418,11 +474,29 @@ namespace {
             }
             position += byteCount;
         }
+        if (allLevels && version == SHEET_VERSION) {
+            std::array<std::byte, 4> length = {};
+            CONJURE_TRY(read_ctex_bytes(file, position, end, length));
+            detail::blob_reader tail(length, "ctex");
+            CONJURE_TRY_ASSIGN(const auto size, tail.read_u32());
+            if (size == 0 || size > MAX_SHEET_BYTES || size > end - position) {
+                return reader.invalid("invalid sprite sheet length");
+            }
+            position += size;
+        }
         if (allLevels && position != end) {
             return reader.invalid("trailing bytes");
         }
         return info;
     }
+}
+
+core::result<math::uvec2> texture_asset::read_dimensions(core::vfs::file &file, u64 offset, u64 size) {
+    if (offset > file.size() || size > file.size() - offset) {
+        return core::make_error(renderer_error::INVALID_ASSET, "truncated texture");
+    }
+    CONJURE_TRY_ASSIGN(const ctex_info info, read_ctex_info(file, offset, offset + size, 0));
+    return math::uvec2(info.width, info.height);
 }
 
 core::result<texture_asset> texture_asset::read_preview(core::vfs::file &file, u64 offset, u32 side) {
@@ -490,7 +564,7 @@ core::result<texture_asset> texture_asset::read_preview(core::vfs::file &file, u
 std::vector<std::byte> texture_asset::write_blob() const {
     detail::blob_writer writer = {};
     writer.write_magic(TEXTURE_MAGIC);
-    writer.write_u32(TEXTURE_BLOB_VERSION);
+    writer.write_u32(mCut ? SHEET_VERSION : TEXTURE_BLOB_VERSION);
     writer.write_u8(static_cast<u8>(mFormat));
     writer.write_u8(static_cast<u8>(mColourSpace));
     writer.write_u8(static_cast<u8>(mFilter));
@@ -502,6 +576,11 @@ std::vector<std::byte> texture_asset::write_blob() const {
         writer.write_u32(level.height);
         writer.write_u64(level.pixels.size());
         writer.write_bytes(level.pixels);
+    }
+    if (mCut) {
+        core::json::writer out = {};
+        mCut->sheet.to_json(out);
+        writer.write_string(out.finish());
     }
     return writer.finish();
 }
@@ -546,7 +625,8 @@ core::rgba8 texture_asset::pixel(u32 x, u32 y) const noexcept {
 
 bool texture_asset::operator==(const texture_asset &other) const noexcept {
     return mFormat == other.mFormat && mColourSpace == other.mColourSpace && mFilter == other.mFilter &&
-      mWrap == other.mWrap && mName == other.mName && mMips == other.mMips;
+      mWrap == other.mWrap && mName == other.mName && mMips == other.mMips &&
+      (mCut == other.mCut || (mCut && other.mCut && mCut->sheet == other.mCut->sheet));
 }
 
 /*===========================================================================*/
@@ -582,6 +662,16 @@ core::result<texture_import_settings> texture_import_settings::from_json(const c
         }
         settings.generateMips = mips.as_bool();
     }
+    if (const auto scale = source[KEY_PIXELS_PER_UNIT]; scale.is_valid()) {
+        const f64 value = scale.as_f64();
+        if (!std::isfinite(value) || value < 1.0 || value > 16384.0) {
+            return invalid_setting("pixelsPerUnit must be between 1 and 16384");
+        }
+        settings.pixelsPerUnit = static_cast<f32>(value);
+    }
+    if (const auto sheet = source[KEY_SHEET]; sheet.is_valid() && !sheet.is_null()) {
+        CONJURE_TRY_ASSIGN(settings.spriteSheet, sprite_sheet::from_json(sheet));
+    }
     return settings;
 }
 
@@ -593,6 +683,14 @@ void texture_import_settings::to_json(core::json::writer &out) const {
     out.value(filter == sampler_filter::LINEAR ? "linear" : "point");
     out.key(KEY_GENERATE_MIPS);
     out.value(generateMips);
+    out.key(KEY_PIXELS_PER_UNIT);
+    out.value(pixelsPerUnit);
+    out.key(KEY_SHEET);
+    if (spriteSheet) {
+        spriteSheet->to_json(out);
+    } else {
+        out.value(nullptr);
+    }
     out.key(KEY_WRAP);
     out.value(wrap == texture_wrap::REPEAT ? "repeat" : (wrap == texture_wrap::CLAMP ? "clamp" : "mirror"));
     out.end_object();
@@ -659,7 +757,12 @@ core::json::document texture_importer::describe_settings() const {
                 object({{"value", "mirror"}, {"title", "Mirror"}})
             })}
         }),
-        object({{"key", KEY_GENERATE_MIPS}, {"label", "Mipmaps"}, {"kind", "switch"}})
+        object({{"key", KEY_GENERATE_MIPS}, {"label", "Mipmaps"}, {"kind", "switch"}}),
+        object({
+            {"key", KEY_PIXELS_PER_UNIT}, {"label", "Pixels per Unit"}, {"kind", "number"},
+            {"min", 1}, {"max", 16384}, {"step", 1}
+        }),
+        object({{"key", KEY_SHEET}, {"label", "Sprite Sheet"}, {"kind", "spriteSheet"}})
     });
 }
 
@@ -700,6 +803,12 @@ core::result<assets::import_output> texture_importer::import(assets::import_cont
         return core::make_error(assets::assets_error::IMPORT_FAILED, decoded.get_error().message());
     }
     texture_asset &texture = decoded.value();
+    if (auto &sheet = settings.value().spriteSheet; sheet.has_value()) {
+        const auto applied = texture.apply_sheet(std::move(*sheet));
+        if (!applied.has_value()) {
+            return core::make_error(assets::assets_error::IMPORT_FAILED, applied.get_error().message());
+        }
+    }
     texture.set_filter(settings.value().filter);
     texture.set_wrap(settings.value().wrap);
     texture.set_name(std::string(core::vfs::path_utils::filename(context.source_path())));

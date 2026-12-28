@@ -303,3 +303,7 @@ CONJURE_NATIVE_FN(physics, shape_cast_all, int32_t,
 CONJURE_NATIVE_FN(audio, fade_to, int32_t, (uint64_t entity, float volume, float seconds))
 CONJURE_NATIVE_FN(audio, set_group_paused, int32_t, (uint64_t groupHash, int32_t paused))
 CONJURE_NATIVE_FN(scene, keep, int32_t, (uint64_t root, int32_t keep))
+// Sprite Animation. Retain the spelling for a diagnostic after a pending picture loads.
+CONJURE_NATIVE_FN(sprite_animation, play, int32_t, (uint64_t entity, const char *utf8, int32_t length, int32_t restart))
+CONJURE_NATIVE_FN(sprite_animation, stop, int32_t, (uint64_t entity))
+CONJURE_NATIVE_FN(sprite_animation, is_playing, int32_t, (uint64_t entity))

@@ -20,6 +20,8 @@
 #include "conjure/core/uuid.h"
 #include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/memory_file_system.h"
+#include "conjure/editor/command_registry.h"
+#include "conjure/editor/editor_command.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/undo_stack.h"
@@ -32,6 +34,7 @@
 
 #include <atomic>
 #include <filesystem>
+#include <initializer_list>
 #include <semaphore>
 #include <set>
 #include <string>
@@ -60,6 +63,20 @@ namespace {
 TEST_SUITE("editor/commands_asset_properties") {
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("asset.importers - both import summaries explain the sprite sheet keys") {
+        editor_test::headless_editor editor = {};
+        for (const auto *name : {"asset.import", "asset.importers"}) {
+            CAPTURE(name);
+            const auto &command = CONJURE_REQUIRE_NOT_NULL(editor.context().registry().find(name));
+            const std::string_view summary = command.summary;
+            for (const auto *part : {"spriteSheet", "mode", "grid", "cell", "x and y", "margin", "spacing",
+                   "names", "clips", "name,", "first", "last", "fps"}) {
+                CAPTURE(part);
+                CHECK(summary.find(part) != std::string_view::npos);
+            }
+        }
+    }
+
     TEST_CASE("asset.importers - Exact help explains why a double-sided sheet needs thickness, and names the default") {
         const auto help = import_setting_help("conjure.renderer.gltf", "collision");
         CHECK(help.find("front") != std::string_view::npos);
@@ -705,6 +722,41 @@ TEST_SUITE("editor/commands_asset_properties") {
         CHECK(editor.context().undo().size() == 1);
         CHECK(editor_test::read_text_file(file) == source);
         CHECK(editor_test::read_text_file(sidecar) == meta);
+    }
+
+    TEST_CASE("asset.import - sheets merge in place and invalid names never replace the sidecar") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor_test::write_tiny_png(editor.project_directory() / "assets/leaf.png");
+        const auto asset = core::json::object({{"asset", "leaf.png"}});
+        (void) editor.ok("asset.import", core::json::object({{"source", "leaf.png"}}));
+        const auto original = editor.ok("asset.info", asset);
+        const auto id = original.root()["uuid"].as_string();
+        REQUIRE_FALSE(id.empty());
+        const auto change = [&](const core::json::document &options) {
+            return core::json::object({
+              {"source", "assets://leaf.png"}, {"options", options}, {"expectedUuid", id},
+              {"expectedImporter", "conjure.renderer.texture"}
+            });
+        };
+        const auto names = core::json::array({"Summer"});
+        const auto grid = core::json::object({{"mode", "grid"}, {"names", names}});
+        const auto options = core::json::object({{"spriteSheet", grid}, {"pixelsPerUnit", 8}});
+        (void) editor.ok("asset.import", change(options));
+        const auto sidecar = file.string() + ".meta";
+        const auto saved = editor_test::read_text_file(sidecar);
+        const auto steps = editor.context().undo().size();
+        const auto invalid = core::json::object({{"spriteSheet", core::json::object({{"x", 2}})}});
+        CHECK(editor.fail("asset.import", change(invalid)) == protocol_error_code::INVALID_ARGS);
+        CHECK(editor.context().undo().size() == steps);
+        CHECK(editor_test::read_text_file(sidecar) == saved);
+        const auto info = editor.ok("asset.info", asset);
+        CHECK(info.root()["uuid"].as_string() == id);
+        CHECK(info.root()["settings"]["spriteSheet"]["names"][0].as_string() == "Summer");
+        CHECK(info.root()["settings"]["pixelsPerUnit"].as_f64() == 8.0);
+        (void) editor.ok("history.undo");
+        CHECK(editor.ok("asset.info", asset).root()["settings"] == original.root()["settings"]);
+        (void) editor.ok("history.redo");
+        CHECK(editor.ok("asset.info", asset).root()["settings"] == info.root()["settings"]);
     }
 
     TEST_CASE("asset.import - a copied texture with a misspelt option never reaches its destination") {

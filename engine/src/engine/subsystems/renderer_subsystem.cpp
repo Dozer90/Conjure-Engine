@@ -19,6 +19,7 @@
     #include "conjure/physics/physics_error.h"
 #endif
 
+#include "conjure/assets/asset_database.h"
 #include "conjure/core/containers/flat_hash_map.h"
 #include "conjure/core/error.h"
 #include "conjure/core/json/document.h"
@@ -26,9 +27,11 @@
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
 #include "conjure/core/reflect/type_registry.h"
+#include "conjure/core/string_id.h"
 #include "conjure/core/uuid.h"
 #include "conjure/ecs/command_buffer.h"
 #include "conjure/ecs/entity.h"
+#include "conjure/ecs/observer.h"
 #include "conjure/ecs/scheduler.h"
 #include "conjure/ecs/system.h"
 #include "conjure/ecs/world.h"
@@ -56,6 +59,8 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -392,6 +397,7 @@ core::result<void> renderer_subsystem::startup(engine_context &context) {
     CONJURE_TRY_ASSIGN(const renderer::render_settings defaults, read_project_defaults(context.project, config.editor));
     mDefaults.set(defaults);
     context.renderDefaults = &mDefaults;
+    context.spritePlaybacks = &mPlaybacks;
 
     // The component types exist whatever the rendering flag says: a headless server still loads the scene.
     CONJURE_TRY(renderer::register_components(core::reflect::registry()));
@@ -405,6 +411,7 @@ core::result<void> renderer_subsystem::startup(engine_context &context) {
     CONJURE_TRY(components.register_component<renderer::environment_component>(SWITCHABLE, "Rendering"));
     CONJURE_TRY(components.register_component<renderer::render_settings_component>(SWITCHABLE, "Rendering"));
     CONJURE_TRY(components.register_component<renderer::post_process_component>(SWITCHABLE, "Rendering"));
+    CONJURE_TRY(components.register_component<renderer::sprite_animation_component>(SWITCHABLE, "Rendering"));
     renderer::gltf_collision_cooker cooker = nullptr;
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
     cooker = &cook_model_collision;
@@ -509,6 +516,102 @@ core::result<void> renderer_subsystem::register_systems(ecs::scheduler &schedule
     );
     bounds.flags = ecs::system_flags::MAIN_THREAD | ecs::system_flags::RUNS_WHILE_PAUSED;
     CONJURE_TRY(scheduler.add_system(std::move(bounds)));
+
+    // An on/off switch removes the active column and adds its opposite (the off tag or
+    // the component) in the same structural move. Transfer the clock only across that
+    // move. Removing either column for good, including a scene unload, leaves no entry.
+    if (mClockObservers.empty() && mServices->world != nullptr) {
+        auto &world = *mServices->world;
+        const auto animation = world.registry().id_of<renderer::sprite_animation_component>();
+        const auto off = world.registry().info(animation).offTag;
+        for (const auto id : {animation, off}) {
+            mClockObservers.push_back(world.observe(
+              id, ecs::component_event::REMOVED,
+              [this](ecs::world &owner, ecs::entity target, ecs::component_id column, ecs::command_buffer &) {
+                  const auto found = mPlaybacks.entries.find(target.to_u64());
+                  if (found != mPlaybacks.entries.end()) {
+                      mSwitch = {target, column, owner.version(), found->second};
+                      mPlaybacks.entries.erase(found);
+                  }
+              }
+            ));
+            mClockObservers.push_back(world.observe(
+              id, ecs::component_event::ADDED,
+              [this](ecs::world &owner, ecs::entity target, ecs::component_id column, ecs::command_buffer &) {
+                  if (target == mSwitch.target && column != mSwitch.column && owner.version() == mSwitch.version) {
+                      mPlaybacks.entries[target.to_u64()] = mSwitch.clock;
+                      mSwitch = {};
+                  }
+              }
+            ));
+        }
+    }
+
+    // Resolve stills even in Edit and headless games. Every view shares the one simulated advance.
+    ecs::system_desc sprites = ecs::make_system<
+      const renderer::sprite_animation_component, const renderer::sprite_component, const scene::name
+    >(
+      core::string_id::intern("engine.sprite_animation"),
+      ecs::system_phase::SYNC,
+      [this, time = context.time](ecs::system_context &sync) {
+          const f32 delta = time != nullptr && time->simulatedThisFrame ? sync.delta_time() : 0.0f;
+          struct warning {
+              ecs::entity example = {};
+              usize count = 0;
+          };
+          // One example per picture, selected name, kind, and cause. The causes are static strings.
+          using warning_key = std::tuple<core::uuid, u64, bool, std::string_view>;
+          std::optional<std::map<warning_key, warning>> issues = std::nullopt;
+          sync.view<const renderer::sprite_animation_component, ecs::maybe<const renderer::sprite_component>>()
+            .without<scene::disabled>()
+            .without<scene::inactive>()
+            .for_each([&](
+              ecs::entity entity,
+              const renderer::sprite_animation_component &animation,
+              const renderer::sprite_component *sprite
+            ) {
+                if (sprite == nullptr && sync.world().has<renderer::sprite_component>(entity)) {
+                    return;
+                }
+                auto &clock = mPlaybacks.entries[entity.to_u64()];
+                const std::string_view problem = clock.advance(animation, sprite, delta);
+                if (!problem.empty()) {
+                    const auto picture = sprite != nullptr ? sprite->texture.id() : core::uuid{};
+                    if (!issues) {
+                        issues.emplace();
+                    }
+                    auto &issue = (*issues)[{picture, clock.selected, clock.usingClip, problem}];
+                    if (issue.count == 0) {
+                        issue.example = entity;
+                    }
+                    ++issue.count;
+                }
+            });
+          if (!issues) {
+              return;
+          }
+          for (const auto &[key, issue] : *issues) {
+              const auto &[pictureId, selected, usingClip, problem] = key;
+              const auto *name = sync.world().get<scene::name>(issue.example);
+              const auto *sprite = sync.world().get<renderer::sprite_component>(issue.example);
+              const auto *texture = sprite != nullptr ? sprite->texture.get() : nullptr;
+              const auto path = mServices->assetDatabase != nullptr && !pictureId.is_null() ?
+                mServices->assetDatabase->asset_path_of(pictureId) : std::optional<std::string>{};
+              const auto picture = path ? *path : texture != nullptr && !texture->name().empty() ?
+                std::string(texture->name()) : pictureId.is_null() ? "no picture" : pictureId.to_string();
+              const auto object = name != nullptr && !name->value.is_null() ?
+                name->value.to_string() : std::format("entity {}", issue.example.index);
+              const auto choice = selected == 0 ? "Frame 1" : core::string_id::from_hash(selected).to_string();
+              CONJURE_LOG_WARN(
+                LOG_ENGINE, "Sprite Animation on {} ({} {}), {} '{}' in '{}': {}",
+                object, issue.count, issue.count == 1 ? "object" : "objects", usingClip ? "clip" : "frame",
+                choice, picture, problem
+              );
+          }
+      }
+    );
+    sprites.flags = ecs::system_flags::MAIN_THREAD | ecs::system_flags::RUNS_WHILE_PAUSED;
+    CONJURE_TRY(scheduler.add_system(std::move(sprites)));
     if (mServices->renderer == nullptr) {
         return core::result<void>::success();
     }
@@ -531,6 +634,13 @@ void renderer_subsystem::begin_frame(engine_context &context) {
 }
 
 void renderer_subsystem::shutdown(engine_context &context) {
+    for (const auto observer : mClockObservers) {
+        mServices->world->unobserve(observer);
+    }
+    mClockObservers.clear();
+    mPlaybacks.entries.clear();
+    mSwitch = {};
+    context.spritePlaybacks = nullptr;
     context.renderer = nullptr;
     context.renderDefaults = nullptr;
     context.debugDraw = nullptr;
@@ -582,6 +692,7 @@ ecs::system_desc renderer_subsystem::describe_extract() {
     ecs::system_desc extract = ecs::make_system<
       const renderer::mesh_renderer_component,
       const renderer::sprite_component,
+      const renderer::sprite_animation_component,
       const renderer::camera_component,
       const renderer::light_component,
       const renderer::environment_component,
@@ -827,10 +938,19 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
       });
 
     // Sprites.
-    context.view<const renderer::sprite_component, const scene::render_world_transform>()
+    context.view<
+      const renderer::sprite_component,
+      const scene::render_world_transform,
+      ecs::maybe<const renderer::sprite_animation_component>
+    >()
       .without<scene::disabled>()
       .without<scene::inactive>()
-      .for_each([&](ecs::entity entity, const renderer::sprite_component &sprite, const render_transform &transform) {
+      .for_each([&](
+        ecs::entity entity,
+        const renderer::sprite_component &sprite,
+        const render_transform &transform,
+        const renderer::sprite_animation_component *animation
+      ) {
           renderer::sprite item = {};
           item.entityId = entity.index;
           item.entityGeneration = entity.generation;
@@ -839,6 +959,12 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
           item.textureKey = static_cast<u32>(hash ^ (hash >> 32)) & 0x7FFF'FFFFu;
           item.worldFromLocal = transform.matrix;
           item.uvRect = sprite.uvRect;
+          if (animation != nullptr) {
+              const auto found = mPlaybacks.entries.find(entity.to_u64());
+              // A UI action can install the object or clear its clock after SYNC.
+              item.uvRect = found != mPlaybacks.entries.end() ?
+                found->second.uv(sprite) : animation->authored_uv(sprite);
+          }
           item.colour = sprite.colour;
           item.size = sprite.size;
           item.space = sprite.space;

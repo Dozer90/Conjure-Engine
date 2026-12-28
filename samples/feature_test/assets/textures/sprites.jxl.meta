@@ -6,7 +6,20 @@
         "colourSpace": "srgb",
         "filter": "linear",
         "generateMips": true,
-        "wrap": "repeat"
+        "wrap": "repeat",
+        "spriteSheet": {
+            "mode": "grid",
+            "x": 4,
+            "y": 4,
+            "clips": [
+                {
+                    "name": "Flip",
+                    "first": 1,
+                    "last": 16,
+                    "fps": 10
+                }
+            ]
+        }
     },
     "subAssets": {},
     "uuid": "9dda2d2e-b1b3-4ad1-9370-86f3278a8dc9"

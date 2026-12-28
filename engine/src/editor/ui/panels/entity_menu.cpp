@@ -305,18 +305,16 @@ namespace conjure::editor::ui::entity_menu {
         }
     }
 
-    namespace {
-        bool create_and_select(editor_context &context, core::json::document args) {
-            const auto made = support::run_command(context, "entity.create", std::move(args));
-            if (made.has_value()) {
-                const auto guid = core::uuid::parse(made.value().root()["guid"].as_string());
-                if (guid.has_value()) {
-                    select_created(context, std::array{*guid});
-                    return true;
-                }
+    bool create_and_select(editor_context &context, core::json::document args) {
+        const auto made = support::run_command(context, "entity.create", std::move(args));
+        if (made.has_value()) {
+            const auto guid = core::uuid::parse(made.value().root()["guid"].as_string());
+            if (guid.has_value()) {
+                select_created(context, std::array{*guid});
+                return true;
             }
-            return false;
         }
+        return false;
     }
 
     bool create(editor_context &context, core::uuid parent, math::vec3 position) {

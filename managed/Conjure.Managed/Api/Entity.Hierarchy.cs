@@ -323,4 +323,9 @@ public readonly partial struct Entity
     /// The audio source facade of this entity.
     /// </summary>
     public AudioSource AudioSource => new AudioSource(this);
+
+    /// <summary>
+    /// Plays and stops clips from this object's sprite sheet.
+    /// </summary>
+    public SpriteAnimation SpriteAnimation => new SpriteAnimation(this);
 }

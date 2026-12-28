@@ -442,6 +442,25 @@ the space changes, so tied sprites with different textures draw as separate runs
 > equal keys, the default 0 included, sprites tied on layer and order keep their input order, and every texture change
 > starts a new run and costs a draw call.
 
+### Sprite Animation
+
+Add `sprite_animation_component` beside `sprite_component` to choose a pose from a
+[sprite sheet](renderer-assets.md#sprite-sheets). In `conjure/renderer/components.h`, `frame`
+and `clip` are string IDs. An empty clip selects the still frame, which defaults to the first cell.
+A named clip starts at its first frame. Looping is on by default. Set `loop` to false to hold the
+last frame at the end. The `speed` multiplier defaults to 1. Speed zero pauses the clip.
+
+The engine advances each active animation in `SYNC`, once for all views. Only simulated frames
+supply elapsed time. A new clip spends its first update on its first cell. Subsequent updates
+advance by elapsed seconds times speed times the clip's frame rate. Reimporting a sheet with
+the same selected clip and frame range preserves the cursor. Changing its range restarts it.
+
+Extraction changes the UV rectangle on the sprite sent to the renderer. It leaves the component's
+rectangle intact, so it can still use that rectangle if the sheet or name is missing. Before the
+first sync, `authored_uv` resolves the saved pose without creating a clock.
+
+### Debug Drawing
+
 `debug_draw_buffer` collects lines (`line`, `box`, `sphere`, `frustum`, `axes`, `grid`); each shape takes a
 `debug_depth` after its colour (after `length` for `axes`; `sphere` takes its segment count after it):
 `debug_depth::TESTED` (the default, hidden behind geometry) or `debug_depth::OVERLAY` (drawn on top).
@@ -688,11 +707,16 @@ is how every renderer test asserts without a GPU.
 
 ## Components
 
-`components.h` declares the reflected structs the engine registers as ECS components and fills the scene from:
-`mesh_renderer_component {asset_ref<mesh_asset> mesh; asset_ref<material_asset> materials[MAX_MATERIAL_SLOTS];
-layerMask; castsShadows; receivesShadows}`, `sprite_component`, `camera_component {camera cameraData; layerMask;
-priority; isMain; postProcess}`, `light_component {light lightData}` and `environment_component`.
+`components.h` declares the reflected structs that the engine registers as ECS components.
 `register_components(core::reflect::type_registry &)` registers their descriptions.
+
+- `mesh_renderer_component` holds the `mesh` reference, `MAX_MATERIAL_SLOTS` entries in `materials`,
+  `layerMask`, `castsShadows`, `receivesShadows`, and `colour`.
+- `sprite_component` supplies the sprite. [`sprite_animation_component`](#sprite-animation) can
+  override its UV rectangle.
+- `camera_component` holds `cameraData`, `layerMask`, `priority`, `isMain`, and `postProcess`.
+- `light_component` holds `lightData`. The scene can also supply `environment_component`,
+  `render_settings_component`, and `post_process_component`.
 
 The engine copies `mesh_renderer_component::layerMask` into each `mesh_instance` and `camera_component::layerMask`
 into each view, so those two masks alone decide which camera draws which mesh. The scene's `layer` component is a

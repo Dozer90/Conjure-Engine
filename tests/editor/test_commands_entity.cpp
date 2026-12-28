@@ -15,6 +15,8 @@
 #include "conjure/scene/hierarchy.h"
 
 #include <array>
+#include <filesystem>
+#include <system_error>
 #include <optional>
 #include <span>
 #include <string>
@@ -56,6 +58,90 @@ TEST_SUITE("editor/commands_entity") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("entity.create - a picture chooses the sprite size and a sheet adds an independent pose") {
+        editor_test::headless_editor editor = {};
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "Scout.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "Scout.png"}}));
+        const auto info = editor.ok("asset.info", core::json::object({{"asset", "Scout.png"}}));
+        const auto picture = info.root()["uuid"].as_string();
+        REQUIRE_FALSE(picture.empty());
+        const auto plain = editor.ok("entity.create", core::json::object({
+          {"kind", "sprite"}, {"texture", "assets://Scout.png"}
+        }));
+        CHECK(plain.root()["name"].as_string() == "Scout");
+        const auto args = core::json::object({{"entity", plain.root()["guid"]}});
+        const auto original = editor.ok("entity.get", args);
+        const auto components = original.root()["components"];
+        const auto sprite = components["conjure.renderer.sprite"];
+        CHECK(sprite["texture"].as_string() == picture);
+        CHECK(sprite["size"][0].as_f32() == doctest::Approx(0.02f));
+        CHECK(sprite["size"][1].as_f32() == doctest::Approx(0.02f));
+        CHECK_FALSE(components.contains("conjure.renderer.sprite_animation"));
+
+        const auto names = core::json::array({"First", "Second"});
+        const auto sheet = core::json::object({{"x", 2}, {"names", names}});
+        const auto settings = core::json::object({{"pixelsPerUnit", 4}, {"spriteSheet", sheet}});
+        (void) editor.ok("asset.import", core::json::object({{"source", "Scout.png"}, {"options", settings}}));
+        const auto created = editor.ok("entity.create", core::json::object({
+          {"kind", "sprite"}, {"name", "Twin"}, {"texture", picture}, {"position", vec3(4.0f, 2.0f, 1.0f)},
+          {"parent", plain.root()["guid"]}
+        }));
+        const auto id = created.root()["guid"].as_string();
+        const auto check = [&]() {
+            const auto current = editor.ok("entity.get", core::json::object({{"entity", id}}));
+            CHECK(current.root()["name"].as_string() == "Twin");
+            CHECK(current.root()["parent"].as_string() == plain.root()["guid"].as_string());
+            const auto all = current.root()["components"];
+            CHECK(all["conjure.scene.local_transform"]["position"][2].as_f32() == 1.0f);
+            CHECK(all["conjure.renderer.sprite"]["size"][0].as_f32() == 0.25f);
+            CHECK(all["conjure.renderer.sprite"]["size"][1].as_f32() == 0.5f);
+            CHECK(all["conjure.renderer.sprite_animation"]["loop"].as_bool());
+        };
+        check();
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().world().entity_count() == 1);
+        (void) editor.ok("history.undo");
+        CHECK(editor.ok("asset.info", core::json::object({{"asset", picture}})).root()["settings"] ==
+          info.root()["settings"]);
+        (void) editor.ok("history.redo");
+        (void) editor.ok("history.redo");
+        check();
+        const auto before = editor.ok("entity.get", args);
+        CHECK(before.root()["components"]["conjure.renderer.sprite"] == sprite);
+        const auto path = core::json::object({{"entity", id}, {"path", "sprite_animation.frame"}});
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", id}, {"path", "sprite_animation.frame"}, {"value", "Second"}
+        }));
+        CHECK(editor.ok("component.get", path).root()["value"].as_string() == "Second");
+    }
+
+    TEST_CASE("entity.create - a missing picture or changed sidecar leaves no sprite or undo step") {
+        editor_test::headless_editor editor = {};
+        const auto path = editor_test::write_tiny_png(editor.project_directory() / "assets" / "Ivy.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "Ivy.png"}}));
+        const auto steps = editor.context().undo().size();
+        const auto args = core::json::object({{"kind", "sprite"}, {"texture", "Ivy.png"}});
+        CHECK(editor.fail("entity.create", core::json::object({{"texture", "Ivy.png"}})) ==
+          protocol_error_code::INVALID_ARGS);
+        CHECK(editor.fail("entity.create", core::json::object({{"kind", "point"}, {"texture", "Ivy.png"}})) ==
+          protocol_error_code::INVALID_ARGS);
+        SUBCASE("removed source") {
+            std::error_code error = {};
+            REQUIRE(std::filesystem::remove(path, error));
+        }
+        SUBCASE("sidecar being edited") {
+            editor_test::write_file_with_folders(path.string() + ".meta", "{");
+        }
+        SUBCASE("source replaced before the next scan") {
+            editor_test::write_file_with_folders(path, "changed");
+        }
+        const auto result = editor.send("entity.create", args);
+        CHECK_FALSE(result.ok);
+        CHECK(result.errorMessage.find("Ivy.png") != std::string::npos);
+        CHECK(editor.context().undo().size() == steps);
+        CHECK(editor.scene().world().entity_count() == 0);
+    }
+
     TEST_CASE("entity.create - only an active main camera counts and Redo keeps the expanded request") {
         editor_test::headless_editor editor = {};
         const auto parent = editor.create_entity("Rig");

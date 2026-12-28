@@ -1,10 +1,13 @@
 #include "bindings/entry_support.h"
 
+#include "conjure/bindings/marshal.h"
+
 #include "conjure/core/platform_detect.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/core/reflect/type_info.h"
     #include "conjure/core/reflect/type_registry.h"
+    #include "conjure/core/string_id.h"
     #include "conjure/core/uuid.h"
     #include "conjure/ecs/chunk_view.h"
     #include "conjure/ecs/query.h"
@@ -343,4 +346,94 @@ uint32_t conjure::bindings::entries::rendering_supported_msaa_sample_counts() {
     }
 #endif
     return 1u;
+}
+
+int32_t conjure::bindings::entries::sprite_animation_play(
+  uint64_t entity, const char *utf8, int32_t length, int32_t restart
+) {
+    constexpr native_function_id ID = native_function_id::sprite_animation_play;
+    CONJURE_BINDINGS_GUARD_STATUS(ID);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    int32_t status = 0;
+    const auto *sprite = named_component_for_read<renderer::sprite_component>(
+      ID, entity, renderer::SPRITE_COMPONENT_TYPE_NAME, "Sprite", status
+    );
+    if (sprite == nullptr) {
+        return status;
+    }
+    const auto *animation = named_component_for_read<renderer::sprite_animation_component>(
+      ID, entity, renderer::SPRITE_ANIMATION_COMPONENT_TYPE_NAME, "Sprite Animation", status
+    );
+    if (animation == nullptr) {
+        return status;
+    }
+    auto *playbacks = active_context().spritePlaybacks;
+    if (playbacks == nullptr) {
+        return unavailable(ID, "sprite animation");
+    }
+    const auto text = marshal::read_utf8(utf8, length);
+    if (!text.has_value()) {
+        return fail_entry(ID, text.get_error());
+    }
+    const auto name = core::string_id::intern(*text);
+    const auto problem = playbacks->entries[entity].play(*animation, *sprite, name, restart != 0);
+    if (!problem.empty()) {
+        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, problem);
+    }
+    return 0;
+#else
+    CONJURE_UNUSED(entity);
+    CONJURE_UNUSED(utf8);
+    CONJURE_UNUSED(length);
+    CONJURE_UNUSED(restart);
+    return unavailable(ID, "renderer");
+#endif
+}
+
+int32_t conjure::bindings::entries::sprite_animation_is_playing(uint64_t entity) {
+    constexpr native_function_id ID = native_function_id::sprite_animation_is_playing;
+    CONJURE_BINDINGS_GUARD_STATUS(ID);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    int32_t status = 0;
+    const auto *animation = named_component_for_read<renderer::sprite_animation_component>(
+      ID, entity, renderer::SPRITE_ANIMATION_COMPONENT_TYPE_NAME, "Sprite Animation", status
+    );
+    if (animation == nullptr) {
+        return status;
+    }
+    const auto *playbacks = active_context().spritePlaybacks;
+    if (playbacks == nullptr) {
+        return unavailable(ID, "sprite animation");
+    }
+    const auto found = playbacks->entries.find(entity);
+    const renderer::sprite_playback empty = {};
+    const auto &clock = found != playbacks->entries.end() ? found->second : empty;
+    return clock.is_playing(*animation) ? 1 : 0;
+#else
+    CONJURE_UNUSED(entity);
+    return unavailable(ID, "renderer");
+#endif
+}
+
+int32_t conjure::bindings::entries::sprite_animation_stop(uint64_t entity) {
+    constexpr native_function_id ID = native_function_id::sprite_animation_stop;
+    CONJURE_BINDINGS_GUARD_STATUS(ID);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    int32_t status = 0;
+    const auto *animation = named_component_for_read<renderer::sprite_animation_component>(
+      ID, entity, renderer::SPRITE_ANIMATION_COMPONENT_TYPE_NAME, "Sprite Animation", status
+    );
+    if (animation == nullptr) {
+        return status;
+    }
+    auto *playbacks = active_context().spritePlaybacks;
+    if (playbacks == nullptr) {
+        return unavailable(ID, "sprite animation");
+    }
+    playbacks->entries[entity].stop(*animation);
+    return 0;
+#else
+    CONJURE_UNUSED(entity);
+    return unavailable(ID, "renderer");
+#endif
 }

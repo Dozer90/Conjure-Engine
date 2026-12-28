@@ -8,7 +8,9 @@
 
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_ref.h"
+#include "conjure/assets/asset_slot.h"
 #include "conjure/assets/asset_source.h"
+#include "conjure/assets/asset_types.h"
 #include "conjure/assets/cooked_blob.h"
 #include "conjure/audio/clip.h"
 #include "conjure/audio/clip_asset.h"
@@ -67,6 +69,8 @@
     #include "conjure/renderer/render_scene.h"
     #include "conjure/renderer/render_settings.h"
     #include "conjure/renderer/renderer.h"
+    #include "conjure/renderer/sprite_sheet.h"
+    #include "conjure/renderer/texture_asset.h"
     #include "engine/subsystems/renderer_components.h"
 #endif
 
@@ -1258,6 +1262,141 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(read().mesh.id() == test_uuid(11));
     }
 
+    TEST_CASE("bindings_managed - Play reports immediately after a high still frame or a missing pose [dotnet]" *
+              doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        const auto picture = renderer::texture_asset::solid_colour({}, renderer::texture_colour_space::SRGB, 200, 1);
+        auto bytes = picture.write_blob();
+        bytes[4] = std::byte{2};
+        constexpr std::string_view SHEET = R"({"x":200,"clips":[{"name":"Run","first":1,"last":2}]})";
+        bytes.push_back(static_cast<std::byte>(SHEET.size()));
+        bytes.insert(bytes.end(), 3, std::byte{0});
+        for (const auto letter : SHEET) {
+            bytes.push_back(static_cast<std::byte>(letter));
+        }
+        auto texture = renderer::texture_asset::parse_blob(bytes);
+        CONJURE_REQUIRE_OK(texture);
+        assets::asset_slot slot = {};
+        slot.id = test_uuid(43);
+        slot.object = &texture.value();
+        slot.state = assets::asset_state::LOADED;
+        renderer::sprite_component sprite = {};
+        sprite.texture = assets::asset_ref<renderer::texture_asset>(slot.id, &slot);
+        managed_fixture fixture = {};
+        auto &context = fixture.app().context();
+        const auto actor = fixture.create("Runner");
+        CONJURE_REQUIRE_OK(context.world->add<renderer::sprite_component>(actor, sprite));
+        renderer::sprite_animation_component animation = {};
+        SUBCASE("still frame 200") {
+            animation.frame = core::string_id::intern("Frame 200");
+        }
+        SUBCASE("missing frame") {
+            animation.frame = core::string_id::intern("Gone");
+        }
+        CONJURE_REQUIRE_OK(context.world->add<renderer::sprite_animation_component>(actor, animation));
+        fixture.step(1);
+        const auto &clocks = CONJURE_REQUIRE_NOT_NULL(context.spritePlaybacks).entries;
+        const auto found = clocks.find(actor.to_u64());
+        REQUIRE(found != clocks.end());
+        if (animation.frame == core::string_id::intern("Frame 200")) {
+            REQUIRE(found->second.index == 200);
+        } else {
+            REQUIRE(found->second.index > renderer::sprite_sheet::MAX_FRAMES);
+            REQUIRE(logs.contains(core::log_level::WARN, "Frame missing from the sprite sheet."));
+        }
+        const auto probe = fixture.attach(actor, "Conjure.TestScripts.ImmediateSpritePlayProbe");
+        REQUIRE(fixture.field_string(probe, "Error") == "none");
+        CHECK(fixture.field_i64(probe, "Before") == 0);
+        CHECK(fixture.field_i64(probe, "ImmediatelyAfter") == 1);
+    }
+
+    TEST_CASE("bindings_managed - a pending sprite request retains the script spelling for a later warning [dotnet]" *
+              doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        auto bytes = renderer::texture_asset::solid_colour({}, renderer::texture_colour_space::SRGB, 4, 2).write_blob();
+        bytes[4] = std::byte{2};
+        constexpr std::string_view SHEET = R"({"x":2,"clips":[{"name":"Run","first":1,"last":2}]})";
+        bytes.push_back(static_cast<std::byte>(SHEET.size()));
+        bytes.insert(bytes.end(), 3, std::byte{0});
+        for (const auto letter : SHEET) {
+            bytes.push_back(static_cast<std::byte>(letter));
+        }
+        auto texture = renderer::texture_asset::parse_blob(bytes);
+        CONJURE_REQUIRE_OK(texture);
+        assets::asset_slot slot = {};
+        slot.id = test_uuid(42);
+        slot.state = assets::asset_state::LOADING;
+        renderer::sprite_component sprite = {};
+        sprite.texture = assets::asset_ref<renderer::texture_asset>(slot.id, &slot);
+        managed_fixture fixture = {};
+        const auto actor = fixture.create("Hero");
+        auto &world = *fixture.app().context().world;
+        CONJURE_REQUIRE_OK(world.add<renderer::sprite_component>(actor, sprite));
+        CONJURE_REQUIRE_OK(world.add<renderer::sprite_animation_component>(actor));
+        const auto probe = fixture.attach(actor, "Conjure.TestScripts.PendingSpriteNameProbe", 2);
+        REQUIRE(fixture.field_string(probe, "Error") == "none");
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "Clip missing from the sprite sheet."));
+        slot.object = &texture.value();
+        slot.state = assets::asset_state::LOADED;
+        ++slot.version;
+        fixture.step(1);
+        // Plain text here. Interning the spelling from C++ would hide a lost name in Play.
+        CHECK(logs.contains(core::log_level::WARN, "clip 'Jmup_455_É'"));
+        CHECK(logs.contains(core::log_level::WARN, "Clip missing from the sprite sheet."));
+    }
+
+    TEST_CASE("bindings_managed - Sprite Animation plays independently on live and reserved objects [dotnet]" *
+              doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_fixture fixture = {};
+        // A cooked texture from a pack, without a source or metadata file.
+        auto bytes = renderer::texture_asset::solid_colour({}, renderer::texture_colour_space::SRGB, 4, 2).write_blob();
+        bytes[4] = std::byte{2};
+        constexpr std::string_view SHEET = R"({"x":2,"clips":[{"name":"Run","first":1,"last":2,"fps":4}]})";
+        bytes.push_back(static_cast<std::byte>(SHEET.size()));
+        bytes.insert(bytes.end(), 3, std::byte{0});
+        for (const auto letter : SHEET) {
+            bytes.push_back(static_cast<std::byte>(letter));
+        }
+        auto source = std::make_unique<assets::memory_asset_source>();
+        assets::cooked_blob_header header = {};
+        header.type = assets::asset_type_traits<renderer::texture_asset>::id();
+        header.typeVersion = renderer::TEXTURE_BLOB_VERSION;
+        header.importerVersion = renderer::TEXTURE_IMPORTER_VERSION;
+        header.id = test_uuid(41);
+        source->add(assets::make_cooked_blob(header, {}, std::move(bytes)), "assets://hero.png");
+        auto &context = fixture.app().context();
+        context.assets->add_source(std::move(source));
+        const auto actor = fixture.create("Hero");
+        const auto probe = fixture.attach(actor, "Conjure.TestScripts.SpriteAnimationProbe", 5);
+        REQUIRE(fixture.field_string(probe, "Error") == "none");
+        CHECK(fixture.field_i64(probe, "DuringQuery") == 0);
+        const auto &world = *context.world;
+        const auto copy = ecs::entity::from_u64(static_cast<u64>(fixture.field_i64(probe, "CopyId")));
+        REQUIRE_FALSE(copy.is_null());
+        const auto &playing = CONJURE_REQUIRE_NOT_NULL(world.get<renderer::sprite_animation_component>(copy));
+        CHECK(playing.loop);
+        CHECK(playing.speed == 1.0f);
+        auto &clocks = CONJURE_REQUIRE_NOT_NULL(context.spritePlaybacks).entries;
+        CHECK(clocks[copy.to_u64()].requested == core::hash::fnv1a64("Run"));
+        CHECK(fixture.field_i64(probe, "Pending") == 1);
+        CHECK(fixture.field_i64(probe, "SurvivedWrite") == 1);
+        CHECK(fixture.field_string(probe, "MissingDetail").find("Unknown") != std::string::npos);
+        CHECK(fixture.field_i64(probe, "Active") == 1);
+        CHECK(fixture.field_i64(probe, "ReservedStopped") == 1);
+        CHECK(fixture.field_i64(probe, "ReservedRunning") == 1);
+        CHECK(fixture.field_string(probe, "BlankInQuery") == "ArgumentException");
+        CHECK(fixture.field_i64(probe, "BeforeSync") == 1);
+        CHECK(fixture.field_i64(probe, "AfterSync") == 0);
+        CHECK(fixture.field_string(probe, "Missing") == "ArgumentException");
+        CHECK(fixture.field_string(probe, "Empty") == "ArgumentException");
+        REQUIRE(world.get<renderer::sprite_animation_component>(actor) != nullptr);
+        CHECK_FALSE(clocks[actor.to_u64()].playing);
+        CHECK(clocks[copy.to_u64()].playing);
+    }
+
     TEST_CASE("bindings_managed - #445 the Mesh Renderer keeps its slots and switches independent [dotnet]" *
               doctest::timeout(120)) {
         CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
@@ -1379,8 +1518,8 @@ TEST_SUITE("bindings/bindings_managed") {
         const scripting::script_entry_id probe = fixture.attach(entity, MIRROR_PROBE);
         const i64 total = fixture.field_i64(probe, "Total");
         // 21 scene, physics and audio mirrors, then Inactive, Sprite, CameraSettings, Light, RenderSettingsData and
-        // PostProcessData.
-        CHECK(total >= 27);
+        // PostProcessData, plus SpriteAnimationData.
+        CHECK(total >= 28);
         CHECK(fixture.field_i64(probe, "LocalTransformRead") == 1);
         CHECK(fixture.field_i64(probe, "RigidBodyAdded") == 1);
         CHECK(fixture.field_i64(probe, "PlatformDefaults") == 1);
@@ -1388,12 +1527,13 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(fixture.field_i64(probe, "CameraExists") == 0);
         CHECK(logs.count(core::log_level::ERR) == 0);
 #if !defined(CONJURE_WITH_RENDERER) || !CONJURE_WITH_RENDERER
-        // Without the renderer its components are never registered: the five mirrors resolve to 0, the Sprite
+        // Without the renderer its components are never registered: the six mirrors resolve to 0, the Sprite
         // round trip throws, Camera.Exists stays false instead of throwing and the camera entries are stubs.
         MESSAGE("this build has no renderer: its mirrors must stay unresolved; the Sprite round trip is skipped");
-        CHECK(fixture.field_i64(probe, "Resolved") == total - 5);
+        CHECK(fixture.field_i64(probe, "Resolved") == total - 6);
         CHECK(
-          fixture.field_string(probe, "Unresolved") == "Sprite CameraSettings Light RenderSettingsData PostProcessData "
+          fixture.field_string(probe, "Unresolved") ==
+          "Sprite CameraSettings Light RenderSettingsData PostProcessData SpriteAnimationData "
         );
         CHECK(fixture.field_string(probe, "Errors").starts_with("InvalidOperationException"));
         CHECK(fixture.field_string(probe, "MainRay") == "NotSupportedException");

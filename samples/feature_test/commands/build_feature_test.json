@@ -2479,8 +2479,12 @@
             0.25,
             0.25
           ]
-        }
-      }
+        },
+        "conjure.renderer.sprite_animation": {}
+      },
+      "switchedOff": [
+        "conjure.renderer.sprite_animation"
+      ]
     }
   },
   {

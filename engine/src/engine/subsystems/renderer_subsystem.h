@@ -15,6 +15,9 @@
 #include "conjure/core/image.h"
 #include "conjure/core/math.h"
 #include "conjure/ecs/command_buffer.h"
+#include "conjure/ecs/component.h"
+#include "conjure/ecs/entity.h"
+#include "conjure/ecs/observer.h"
 #include "conjure/ecs/system.h"
 #include "conjure/ecs/system_phase.h"
 #include "conjure/renderer/components.h"
@@ -96,6 +99,15 @@ namespace conjure::engine {
             engine_services *mServices = nullptr;
             const application *mApplication = nullptr;      // whose game screen sizes debug text; set with the systems
             assets::asset_subscription mSubscription = {};
+            struct clock_transfer {
+                ecs::entity target = {};
+                ecs::component_id column = {};
+                u64 version = 0;
+                renderer::sprite_playback clock = {};
+            };
+            renderer::sprite_playbacks mPlaybacks = {};
+            std::vector<ecs::observer_id> mClockObservers = {};
+            clock_transfer mSwitch = {};
             render_extract_stats mStats = {};
             renderer::render_defaults mDefaults = {};       // project.json "rendering.defaults" (renderDefaults)
             // Emptied after every extraction so it never holds a component pointer across frames.

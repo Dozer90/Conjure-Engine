@@ -532,6 +532,7 @@ public sealed class BindingMirrorProbe : ScriptBehaviour
         Check<Light>();
         Check<RenderSettingsData>();
         Check<PostProcessData>();
+        Check<SpriteAnimationData>();
         LocalTransformRead = HasComponent<LocalTransform>() && GetComponent<LocalTransform>().Scale == Vector3.One ? 1 : 0;
         RigidBodyData body = RigidBodyData.Default;
         body.MotionType = MotionType.Static;
@@ -1881,5 +1882,114 @@ public sealed class PrefabLifecycleProbe : ScriptBehaviour
     protected override void OnDestroy()
     {
         _ = Prefab.Find(Path).Instantiate();
+    }
+}
+
+public sealed class ImmediateSpritePlayProbe : ScriptBehaviour
+{
+    public int Before = -1;
+    public int ImmediatelyAfter = -1;
+    public string Error = "";
+
+    protected override void OnCreate()
+    {
+        Before = Entity.SpriteAnimation.IsPlaying ? 1 : 0;
+        Error = ProbeSupport.Catch(() => Entity.SpriteAnimation.Play("Run"));
+        ImmediatelyAfter = Entity.SpriteAnimation.IsPlaying ? 1 : 0;
+    }
+}
+
+public sealed class PendingSpriteNameProbe : ScriptBehaviour
+{
+    public string Error = "";
+
+    protected override void OnCreate()
+    {
+        Error = ProbeSupport.Catch(() => Entity.SpriteAnimation.Play("Jmup_455_É"));
+    }
+}
+
+public sealed class SpriteAnimationProbe : ScriptBehaviour
+{
+    private Entity _reserved;
+    private Entity _running;
+    public int Updates;
+    public long CopyId;
+    public int DuringQuery = -1;
+    public int Pending = -1;
+    public int SurvivedWrite = -1;
+    public string MissingDetail = "";
+    public int Active = -1;
+    public int ReservedStopped = -1;
+    public int ReservedRunning = -1;
+    public string BlankInQuery = "";
+    public int BeforeSync = -1;
+    public int AfterSync = -1;
+    public string Missing = "";
+    public string Empty = "";
+    public string Error = "";
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        ++Updates;
+        if (Updates == 1)
+        {
+            Error = ProbeSupport.Catch(CreateSprites);
+        }
+        else if (Updates == 2)
+        {
+            Active = Entity.SpriteAnimation.IsPlaying ? 1 : 0;
+            ReservedStopped = _reserved.IsAlive && !_reserved.SpriteAnimation.IsPlaying ? 1 : 0;
+            ReservedRunning = _running.SpriteAnimation.IsPlaying ? 1 : 0;
+            SpriteAnimationData fresh = SpriteAnimationData.Default;
+            fresh.Speed = 2.0f;
+            _running.SetComponent(fresh);
+            try
+            {
+                Entity.SpriteAnimation.Play("Unknown");
+            }
+            catch (ArgumentException e)
+            {
+                MissingDetail = e.Message;
+            }
+            Missing = ProbeSupport.Catch(() => Entity.SpriteAnimation.Play("Unknown"));
+            Empty = ProbeSupport.Catch(() => Entity.SpriteAnimation.Play(""));
+            Entity.SpriteAnimation.Stop();
+            BeforeSync = Entity.SpriteAnimation.IsPlaying ? 1 : 0;
+        }
+        else if (Updates == 3)
+        {
+            AfterSync = Entity.SpriteAnimation.IsPlaying ? 1 : 0;
+            SurvivedWrite = _running.SpriteAnimation.IsPlaying ? 1 : 0;
+            _reserved.SpriteAnimation.Play("Run", restart: true);
+        }
+    }
+
+    private void CreateSprites()
+    {
+        Sprite sprite = Sprite.Default;
+        sprite.Texture = AssetRef<TextureAsset>.Find("assets://hero.png");
+        sprite.Texture.LoadBlocking();
+        Entity.AddComponent(sprite);
+        Entity.AddComponent(SpriteAnimationData.Default);
+        Entity.SpriteAnimation.Play("Run");
+        Pending = Entity.SpriteAnimation.IsPlaying ? 1 : 0;
+        Entity.SetComponent(SpriteAnimationData.Default);
+        using (ComponentQuery query = ComponentQuery.Begin<LocalTransform>())
+        {
+            _reserved = Conjure.Entity.Create("Copy");
+            CopyId = (long)_reserved.Id;
+            _reserved.AddComponent(sprite);
+            _reserved.AddComponent(SpriteAnimationData.Default);
+            BlankInQuery = ProbeSupport.Catch(() => _reserved.SpriteAnimation.Play(" "));
+            _reserved.SpriteAnimation.Play("Run");
+            _reserved.SpriteAnimation.Stop();
+            DuringQuery = _reserved.SpriteAnimation.IsPlaying ? 1 : 0;
+            _running = Conjure.Entity.Create("Running");
+            _running.AddComponent(sprite);
+            _running.AddComponent(SpriteAnimationData.Default);
+            _running.SpriteAnimation.Stop();
+            _running.SpriteAnimation.Play("Run");
+        }
     }
 }

@@ -37,6 +37,7 @@ set(CONJURE_RENDERER_PUBLIC_HEADERS
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/renderer/renderer_error.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/renderer/shader_asset.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/renderer/sprite_batch.h
+    ${PROJECT_SOURCE_DIR}/engine/include/conjure/renderer/sprite_sheet.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/renderer/texture_asset.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/renderer/ui_draw_list.h
 )
@@ -46,6 +47,7 @@ set(CONJURE_RENDERER_SOURCES
     binding_layouts.h
     camera.cpp
     components.cpp
+    sprite_animation.cpp
     culling.cpp
     culling.h
     debug_draw.cpp
@@ -83,6 +85,7 @@ set(CONJURE_RENDERER_SOURCES
     shader_program_loader.cpp
     shader_program_loader.h
     sprite_batcher.cpp
+    assets/sprite_sheet.cpp
     timer_ring.cpp
     timer_ring.h
     transient_pool.cpp

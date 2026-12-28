@@ -10,6 +10,7 @@
 #include "conjure/renderer/render_scene.h"
 #include "conjure/renderer/render_settings.h"
 #include "conjure/renderer/sprite_batch.h"
+#include "conjure/renderer/texture_asset.h"
 
 #include "conjure/assets/asset_ref.h"
 #include "conjure/assets/asset_slot.h"
@@ -21,6 +22,7 @@
 #include "conjure/core/reflect/reflect.h"
 #include "conjure/core/reflect/type_registry.h"
 #include "conjure/core/random.h"
+#include "conjure/core/string_id.h"
 #include "conjure/core/uuid.h"
 
 #include <array>
@@ -214,7 +216,311 @@ TEST_SUITE("renderer/components") {
         CHECK(core::reflect::reflect_traits<light>::NAME == "conjure.renderer.light_data");
     }
 
-    TEST_CASE("register_components - registers the enums, the nested structs and the seven components once") {
+    TEST_CASE("sprite_animation - only the four authored fields survive a scene round trip") {
+        const sprite_animation_component initial = {};
+        CHECK(initial.frame.is_null());
+        CHECK(initial.clip.is_null());
+        CHECK(initial.speed == 1.0f);
+        CHECK(initial.loop);
+        core::reflect::type_registry registry = {};
+        CONJURE_REQUIRE_OK(register_components(registry));
+        const auto &type = CONJURE_REQUIRE_NOT_NULL(registry.find(SPRITE_ANIMATION_COMPONENT_TYPE_NAME));
+        REQUIRE(type.fields.size() == 4);
+        CHECK(type.fields[0].offset == offsetof(sprite_animation_component, frame));
+        CHECK(type.fields[1].offset == offsetof(sprite_animation_component, clip));
+        CHECK(type.fields[2].offset == offsetof(sprite_animation_component, speed));
+        CHECK(type.fields[2].attributes.min == std::optional(0.0));
+        CHECK(type.fields[2].attributes.max == std::optional(16.0));
+        CHECK(type.fields[3].offset == offsetof(sprite_animation_component, loop));
+        sprite_animation_component authored = {};
+        authored.frame = core::string_id::intern("Jump");
+        authored.clip = core::string_id::intern("Run");
+        authored.loop = false;
+        authored.speed = 3.0f;
+        sprite_playback clock = {};
+        clock.stop(authored);
+        REQUIRE(clock.stopped);
+        const auto data = core::reflect::to_json_document(authored);
+        CONJURE_REQUIRE_OK(data);
+        CHECK(data.value().root().size() == 4);
+        CHECK(data.value().root()["clip"].as_string() == "Run");
+        sprite_animation_component back = {};
+        CONJURE_REQUIRE_OK(core::reflect::from_json(back, data.value().root()));
+        CHECK(back.frame == authored.frame);
+        CHECK(back.clip == authored.clip);
+        CHECK(back.speed == authored.speed);
+        CHECK_FALSE(back.loop);
+        const sprite_playback fresh = {};
+        CHECK_FALSE(fresh.stopped);
+        CHECK(fresh.is_playing(back));
+        CHECK(sizeof(sprite_animation_component) == 24);
+    }
+
+    TEST_CASE("sprite_animation - named poses and clip requests wrap, hold, restart, and follow reimport") {
+        // The sheet trailer of a cooked 4 x 2 picture, loaded in the same format a pack supplies.
+        auto bytes = texture_asset::solid_colour({}, texture_colour_space::SRGB, 4, 2).write_blob();
+        bytes[4] = std::byte{2};
+        constexpr std::string_view SHEET =
+          R"({"x":2,"names":["Idle","Jump"],"clips":[{"name":"Run","first":1,"last":2,"fps":4}]})";
+        bytes.push_back(static_cast<std::byte>(SHEET.size()));
+        bytes.insert(bytes.end(), 3, std::byte{0});
+        for (const auto letter : SHEET) {
+            bytes.push_back(static_cast<std::byte>(letter));
+        }
+        auto texture = texture_asset::parse_blob(bytes);
+        CONJURE_REQUIRE_OK(texture);
+        texture.value().set_filter(sampler_filter::POINT);
+        assets::asset_slot slot = {};
+        slot.id = core::uuid(41, 42);
+        slot.type = assets::asset_type_traits<texture_asset>::id();
+        slot.version = 1;
+        sprite_component sprite = {};
+        sprite.texture = assets::asset_ref<texture_asset>(slot.id, &slot);
+        const math::vec4 first(0.0f, 0.0f, 0.5f, 1.0f);
+        const math::vec4 last(0.5f, 0.0f, 1.0f, 1.0f);
+        const auto run = core::string_id::intern("Run");
+        sprite_animation_component animation = {};
+        sprite_playback clock = {};
+        animation.frame = core::string_id::intern("Jump");
+        slot.state = assets::asset_state::LOADING;
+        CHECK(clock.advance(animation, &sprite, 1.0f).empty());
+        CHECK(clock.uv(sprite) == sprite.uvRect);
+        slot.object = &texture.value();
+        slot.state = assets::asset_state::LOADED;
+        CHECK(clock.advance(animation, &sprite, 0.0f).empty());
+        CHECK(clock.uv(sprite) == last);
+        animation.clip = run;
+        CHECK(clock.advance(animation, &sprite, 0.0f).empty());
+        CHECK(clock.uv(sprite) == first);
+        animation.speed = 2.0f;
+        CHECK(clock.advance(animation, &sprite, 0.125f).empty());
+        CHECK(clock.uv(sprite) == last);
+        CHECK(clock.play(animation, sprite, run, false).empty());
+        CHECK_FALSE(clock.play(animation, sprite, core::string_id::intern("Absent"), true).empty());
+        CHECK(clock.advance(animation, &sprite, 0.0f).empty());
+        CHECK(clock.uv(sprite) == last);
+        CHECK(clock.advance(animation, &sprite, 0.375f).empty());
+        CHECK(clock.uv(sprite) == first);
+        animation.loop = false;
+        CHECK(clock.advance(animation, &sprite, 0.25f).empty());
+        CHECK_FALSE(clock.playing);
+        CHECK(clock.uv(sprite) == last);
+        CHECK(clock.play(animation, sprite, run, false).empty());
+        CHECK(clock.advance(animation, &sprite, 0.0f).empty());
+        CHECK(clock.playing);
+        CHECK(clock.uv(sprite) == first);
+        animation.speed = 0.0f;
+        CHECK(clock.advance(animation, &sprite, 4.0f).empty());
+        CHECK(clock.uv(sprite) == first);
+        animation.speed = 1.0f;
+        CHECK(clock.advance(animation, &sprite, 0.25f).empty());
+        slot.version = 2;
+        CHECK(clock.advance(animation, &sprite, 0.0f).empty());
+        CHECK(clock.uv(sprite) == last);   // publishing the same frames preserves the running clip
+        CHECK(clock.advance(animation, &sprite, 0.25f).empty());
+        CHECK(clock.play(animation, sprite, run, true).empty());
+        CHECK(clock.advance(animation, &sprite, 0.0f).empty());
+        CHECK(clock.uv(sprite) == first);
+        clock.stop(animation);
+        CHECK(clock.playing);   // the last sync, until the next one applies Stop
+        CHECK(clock.play(animation, sprite, run, false).empty());
+        CHECK(clock.advance(animation, &sprite, 0.0f).empty());
+        CHECK(clock.playing);   // Play after Stop in one script update must take effect
+        CHECK(clock.uv(sprite) == first);
+        clock.stop(animation);
+        CHECK(clock.advance(animation, &sprite, 0.0f).empty());
+        CHECK_FALSE(clock.playing);
+        CHECK(clock.uv(sprite) == last);
+        animation.frame = core::string_id::intern("Removed");
+        CHECK_FALSE(clock.advance(animation, &sprite, 0.0f).empty());
+        CHECK(clock.advance(animation, &sprite, 0.0f).empty());
+        CHECK(clock.uv(sprite) == sprite.uvRect);
+        CHECK_FALSE(clock.advance(animation, nullptr, 0.0f).empty());
+        CHECK(clock.advance(animation, nullptr, 0.0f).empty());
+    }
+
+    TEST_CASE("sprite_playback - changing a request twice keeps the running clip and the first sync shows frame one") {
+        auto bytes = texture_asset::solid_colour({}, texture_colour_space::SRGB, 4, 2).write_blob();
+        bytes[4] = std::byte{2};
+        constexpr std::string_view SHEET = R"({"x":2,"clips":[{"name":"Run","first":1,"last":2,"fps":120},)"
+          R"({"name":"Wait","first":2,"last":2}]})";
+        bytes.push_back(static_cast<std::byte>(SHEET.size()));
+        bytes.insert(bytes.end(), 3, std::byte{0});
+        for (const auto letter : SHEET) {
+            bytes.push_back(static_cast<std::byte>(letter));
+        }
+        auto texture = texture_asset::parse_blob(bytes);
+        CONJURE_REQUIRE_OK(texture);
+        texture.value().set_filter(sampler_filter::POINT);
+        assets::asset_slot slot = {};
+        slot.id = core::uuid(41, 43);
+        slot.state = assets::asset_state::LOADING;
+        sprite_component sprite = {};
+        sprite.texture = assets::asset_ref<texture_asset>(slot.id, &slot);
+        const auto run = core::string_id::intern("Run");
+        const auto wait = core::string_id::intern("Wait");
+        const math::vec4 first(0.0f, 0.0f, 0.5f, 1.0f);
+        const math::vec4 last(0.5f, 0.0f, 1.0f, 1.0f);
+        sprite_animation_component data = {.clip = run, .loop = false};
+        sprite_playback clock = {};
+        CHECK(clock.is_playing(data));                         // before the game's first SYNC
+        CHECK(clock.advance(data, &sprite, 1.0f).empty());
+        CHECK(clock.is_playing(data));
+        slot.object = &texture.value();
+        slot.state = assets::asset_state::LOADED;
+        CHECK(clock.advance(data, &sprite, 1.0f).empty());
+        CHECK(clock.is_playing(data));
+        CHECK(clock.uv(sprite) == first);
+        CHECK(clock.advance(data, &sprite, 0.01f).empty());
+        CHECK(clock.uv(sprite) == last);
+        CHECK(clock.play(data, sprite, wait, false).empty());
+        CHECK(clock.play(data, sprite, run, false).empty());
+        CHECK(clock.advance(data, &sprite, 0.0f).empty());
+        CHECK(clock.uv(sprite) == last);
+        CHECK(clock.advance(data, &sprite, 1.0f).empty());
+        CHECK_FALSE(clock.is_playing(data));
+        ++slot.version;
+        CHECK(clock.advance(data, &sprite, 1.0f).empty());
+        CHECK_FALSE(clock.is_playing(data));
+        CHECK(clock.uv(sprite) == last);
+        data.loop = true;
+        CHECK(clock.advance(data, &sprite, 0.01f).empty());
+        CHECK(clock.is_playing(data));
+        CHECK(clock.uv(sprite) == first);
+        data.clip = wait;
+        CHECK(clock.advance(data, &sprite, 0.0f).empty());
+        CHECK(clock.uv(sprite) == last);
+        clock.stop(data);
+        data.clip = run;
+        CHECK(clock.advance(data, &sprite, 1.0f).empty());
+        CHECK(clock.is_playing(data));
+        CHECK(clock.uv(sprite) == first);
+        sprite.uvRect = math::vec4(1, 0, 0, 1);
+        CHECK(clock.uv(sprite) == math::vec4(0.5f, 0, 0, 1));
+        sprite.uvRect = math::vec4(0, 1, 1, 0);
+        CHECK(clock.uv(sprite) == math::vec4(0, 1, 0.5f, 0));
+
+        data.frame = core::string_id::intern("Gone");
+        clock.stop(data);
+        CHECK_FALSE(clock.advance(data, &sprite, 0.0f).empty());
+        clock.stop(data);
+        CHECK(clock.advance(data, &sprite, 0.0f).empty());
+        CHECK_FALSE(clock.is_playing(data));
+        CHECK_FALSE(clock.play(data, sprite, data.frame, false).empty());
+    }
+
+    TEST_CASE("sprite_playback - restart follows the final name while repeated Play retains a requested restart") {
+        auto bytes = texture_asset::solid_colour({}, texture_colour_space::SRGB, 4, 2).write_blob();
+        bytes[4] = std::byte{2};
+        constexpr std::string_view SHEET = R"({"x":2,"clips":[{"name":"Run","first":1,"last":2,"fps":4},)"
+          R"({"name":"Idle","first":2,"last":2}]})";
+        bytes.push_back(static_cast<std::byte>(SHEET.size()));
+        bytes.insert(bytes.end(), 3, std::byte{0});
+        for (const auto letter : SHEET) {
+            bytes.push_back(static_cast<std::byte>(letter));
+        }
+        auto texture = texture_asset::parse_blob(bytes);
+        CONJURE_REQUIRE_OK(texture);
+        assets::asset_slot slot = {};
+        slot.id = core::uuid(61, 62);
+        slot.state = assets::asset_state::LOADED;
+        slot.object = &texture.value();
+        sprite_component sprite = {};
+        sprite.texture = assets::asset_ref<texture_asset>(slot.id, &slot);
+        sprite_animation_component data = {};
+        sprite_playback clock = {};
+        const auto run = core::string_id::intern("Run");
+        const auto idle = core::string_id::intern("Idle");
+        REQUIRE(clock.play(data, sprite, run, false).empty());
+        REQUIRE(clock.advance(data, &sprite, 0.0f).empty());
+        REQUIRE(clock.advance(data, &sprite, 0.375f).empty());
+        REQUIRE(clock.cursor == 1.5);
+        const auto before = clock.uv(sprite);
+        CHECK(clock.play(data, sprite, idle, true).empty());
+        CHECK(clock.play(data, sprite, run, false).empty());
+        CHECK(clock.advance(data, &sprite, 0.0f).empty());
+        CHECK(clock.cursor == 1.5);
+        CHECK(clock.uv(sprite) == before);
+        CHECK(clock.play(data, sprite, run, true).empty());
+        CHECK(clock.play(data, sprite, run, false).empty());
+        CHECK(clock.advance(data, &sprite, 0.375f).empty());
+        CHECK(clock.cursor == 0.0);
+        CHECK(clock.uv(sprite) != before);
+        CHECK(clock.advance(data, &sprite, 0.25f).empty());
+        CHECK(clock.cursor == 1.0);
+    }
+
+    TEST_CASE("sprite_playback - only pending loads wait and a later load recovers an unloaded request") {
+        assets::asset_slot slot = {};
+        slot.id = core::uuid(63, 64);
+        sprite_component sprite = {};
+        sprite.texture = assets::asset_ref<texture_asset>(slot.id, &slot);
+        sprite_animation_component data = {};
+        sprite_playback clock = {};
+        const auto run = core::string_id::intern("Run");
+        REQUIRE(clock.play(data, sprite, run, false).empty());
+        CHECK(clock.advance(data, &sprite, 0.1f) == "The picture is not loaded.");
+        CHECK_FALSE(clock.is_playing(data));
+        CHECK(clock.advance(data, &sprite, 0.1f).empty());
+        CHECK_FALSE(clock.is_playing(data));
+        for (const auto state : {assets::asset_state::QUEUED, assets::asset_state::LOADING,
+          assets::asset_state::FINALISING, assets::asset_state::RELOADING}) {
+            slot.state = state;
+            CHECK(clock.advance(data, &sprite, 0.1f).empty());
+            CHECK(clock.is_playing(data));
+        }
+        slot.state = assets::asset_state::FAILED;
+        CHECK(clock.advance(data, &sprite, 0.1f) == "The picture failed to load.");
+        CHECK_FALSE(clock.is_playing(data));
+        sprite.texture = assets::asset_ref<texture_asset>(slot.id);  // no slot bound
+        CHECK(clock.advance(data, &sprite, 0.1f) == "The picture is not loaded.");
+        CHECK_FALSE(clock.is_playing(data));
+        auto bytes = texture_asset::solid_colour({}, texture_colour_space::SRGB).write_blob();
+        bytes[4] = std::byte{2};
+        constexpr std::string_view SHEET = R"({"x":1,"clips":[{"name":"Run","first":1,"last":1}]})";
+        bytes.push_back(static_cast<std::byte>(SHEET.size()));
+        bytes.insert(bytes.end(), 3, std::byte{0});
+        for (const auto letter : SHEET) {
+            bytes.push_back(static_cast<std::byte>(letter));
+        }
+        auto texture = texture_asset::parse_blob(bytes);
+        CONJURE_REQUIRE_OK(texture);
+        slot.state = assets::asset_state::LOADED;
+        slot.object = &texture.value();
+        ++slot.version;
+        sprite.texture = assets::asset_ref<texture_asset>(slot.id, &slot);
+        CHECK(clock.advance(data, &sprite, 0.1f).empty());
+        CHECK(clock.is_playing(data));
+        CHECK(clock.index == 1);
+    }
+
+    TEST_CASE("sprite_playback - pending requests wait for publication and distinguish failure from no sheet") {
+        assets::asset_slot slot = {};
+        slot.id = core::uuid(42, 43);
+        sprite_component sprite = {};
+        sprite.texture = assets::asset_ref<texture_asset>(slot.id, &slot);
+        sprite_animation_component data = {};
+        sprite_playback clock = {};
+        const auto run = core::string_id::intern("Run");
+        CHECK_FALSE(clock.is_playing(data));
+        slot.state = assets::asset_state::LOADING;
+        CHECK(clock.play(data, sprite, run, false).empty());
+        CHECK(clock.is_playing(data));
+        CHECK(clock.advance(data, &sprite, 0.25f).empty());
+        CHECK(clock.is_playing(data));
+        slot.state = assets::asset_state::FAILED;
+        CHECK_FALSE(clock.advance(data, &sprite, 0.25f).empty());
+        CHECK_FALSE(clock.is_playing(data));
+        CHECK(clock.play(data, sprite, run, false).find("failed to load") != std::string_view::npos);
+        auto plain = texture_asset::solid_colour({}, texture_colour_space::SRGB);
+        slot.object = &plain;
+        slot.state = assets::asset_state::LOADED;
+        CHECK(clock.play(data, sprite, run, false).find("no sprite sheet") != std::string_view::npos);
+        CHECK_FALSE(clock.advance(data, &sprite, 0.25f).empty());
+        CHECK_FALSE(clock.is_playing(data));
+    }
+
+    TEST_CASE("register_components - registers the enums, the nested structs and the eight components once") {
         core::reflect::type_registry registry = {};
         CONJURE_REQUIRE_OK(register_components(registry));
         CHECK(registry.find(MESH_RENDERER_COMPONENT_TYPE_NAME) != nullptr);
@@ -231,11 +537,12 @@ TEST_SUITE("renderer/components") {
         CHECK(registry.find_enum("conjure.renderer.sprite_space") != nullptr);
         CHECK(registry.find(RENDER_SETTINGS_COMPONENT_TYPE_NAME) != nullptr);
         CHECK(registry.find(POST_PROCESS_COMPONENT_TYPE_NAME) != nullptr);
-        // Two nested camera and light structs, five settings structs (the four groups and render_settings) and seven
-        // components; nine enums.
+        // Two nested camera and light structs, five settings structs (the four groups and render_settings) and eight
+        // components and nine enums.
         const usize types = registry.type_count();
         const usize enums = registry.enum_count();
-        CHECK(types == 14);
+        CHECK(registry.find(SPRITE_ANIMATION_COMPONENT_TYPE_NAME) != nullptr);
+        CHECK(types == 15);
         CHECK(enums == 9);
         // Registering again is harmless and adds nothing.
         CONJURE_REQUIRE_OK(register_components(registry));

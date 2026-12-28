@@ -4,6 +4,7 @@
 #include "conjure/core/uuid.h"
 
 #include <functional>
+#include <memory>
 #include <optional>
 
 namespace conjure::editor {
@@ -13,12 +14,14 @@ namespace conjure::editor {
 namespace conjure::editor::ui {
 
     /// <summary>
-    /// A Hierarchy drop keeps the prefab's local transform. A Scene drop supplies a point in world space.
+    /// A Hierarchy drop keeps the local transform. A Scene drop supplies a point in world space.
     /// </summary>
     struct asset_placement {
         core::uuid parent = {};
         std::optional<math::vec3> position = std::nullopt;
         bool keepDepth = false;
+        bool supported = false;
+        std::weak_ptr<core::uuid> reveal = {};    // the receiving tree may close during import
     };
 
     /// <summary>
@@ -32,7 +35,7 @@ namespace conjure::editor::ui {
     void wait_to_place(editor_context &context, const core::uuid &id, std::function<void()> place);
 
     /// <summary>
-    /// On release, create a model's missing prefab if necessary, instantiate, position and select the root.
+    /// On release, place and select one sprite or prefab instance. A model creates its prefab if necessary.
     /// </summary>
     void place_asset(editor_context &context, const core::uuid &id, const asset_placement &target);
 

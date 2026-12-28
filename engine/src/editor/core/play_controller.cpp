@@ -27,6 +27,7 @@
 #endif
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/components.h"
     #include "conjure/renderer/renderer.h"
 #endif
 
@@ -228,6 +229,12 @@ namespace conjure::editor {
         // scale whatever the last one left (19_ui_system.md 4.6).
         mContext->engine().restore_configured_time_scale();
         remember_mix_groups();
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        // As in a fresh game, the first sync must show the first frame even if Edit already drew it.
+        if (auto *playbacks = mContext->engine_context().spritePlaybacks) {
+            playbacks->entries.clear();
+        }
+#endif
         set_script_mode(true);
         mContext->engine().set_simulation_mode(engine::simulation_mode::RUNNING);
         mState = play_state::PLAYING;
@@ -292,6 +299,9 @@ namespace conjure::editor {
         // After OnDestroy, which may set it again: a script's Time.TimeScale ends with the play session.
         mContext->engine().restore_configured_time_scale();
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (auto *playbacks = mContext->engine_context().spritePlaybacks) {
+            playbacks->entries.clear();
+        }
         // After OnDestroy, which may set it again: a script's Rendering.AntiAliasing override ends with the play
         // session, the project's and the scene's group render again from the next frame, and the scene's
         // render_settings components come back with the snapshot restored below.

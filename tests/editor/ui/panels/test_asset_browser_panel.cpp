@@ -22,6 +22,7 @@
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/json/value.h"
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
 #include "conjure/core/platform_detect.h"
@@ -31,6 +32,7 @@
 #include "conjure/editor/background_imports.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/editor_camera.h"
+#include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/kit/icons.h"
 #include "conjure/editor/kit/kit_context.h"
@@ -51,6 +53,7 @@
 #include "conjure/scene/components.h"
 #include "conjure/scene/hierarchy.h"
 #include "conjure/scene/register.h"
+#include "conjure/scene/scene.h"
 #include "conjure/scene/scene_serializer.h"
 #include "conjure/ui/register.h"
 
@@ -5986,7 +5989,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(editor.context().scene_path() == TEST_SCENE);
     }
 
-    TEST_CASE("asset_browser_panel - asset placement explains a scene or texture drop and changes nothing") {
+    TEST_CASE("asset_browser_panel - asset placement refuses scenes and needs renderer support for pictures") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");
         (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "ivy.png");
@@ -5996,17 +5999,254 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         editor_test::ui_kit uiKit;
         const usize steps = editor.context().undo().size();
         const usize roots = editor.scene().roots().size();
-        for (std::string_view path : {std::string_view("ivy.png"), std::string_view(TEST_SCENE)}) {
+        for (std::string_view path : {std::string_view(TEST_SCENE), std::string_view("ivy.png")}) {
             const testing::log_capture logs;
-            editor_ui_test::drop_asset(editor, panel, scope, uuid_of(editor, path), math::vec2(170.0f, 380.0f));
-            CHECK(logs.contains(core::log_level::WARN, "cannot be placed in a scene"));
+            const auto id = uuid_of(editor, path);
+            editor_ui_test::drop_asset(editor, panel, scope, id, math::vec2(170.0f, 380.0f));
             CHECK(editor.context().scene_path() == TEST_SCENE);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            if (path == "ivy.png") {
+                CHECK_FALSE(logs.contains(core::log_level::WARN, "cannot be placed in a scene"));
+                REQUIRE(editor.scene().roots().size() == roots + 1);
+                CHECK(editor.context().undo().size() == steps + 1);
+                REQUIRE(editor.context().selection().size() == 1);
+                const auto selected = editor.context().selection().primary();
+                CHECK(editor.scene().find_guid(selected) == editor.scene().roots().back().entity);
+                const auto info = editor.ok("entity.get", core::json::object({{"entity", selected.to_string()}}));
+                CHECK(info.root()["name"].as_string() == "ivy");
+                const auto components = info.root()["components"];
+                const auto sprite = components["conjure.renderer.sprite"];
+                CHECK(sprite["texture"].as_string() == id);
+                CHECK(sprite["size"][0].as_f32() == doctest::Approx(0.02f));
+                CHECK(sprite["size"][1].as_f32() == doctest::Approx(0.02f));
+                CHECK_FALSE(components.contains("conjure.renderer.sprite_animation"));
+                continue;
+            }
+#endif
+            CHECK(logs.contains(core::log_level::WARN, "cannot be placed in a scene"));
             CHECK(editor.scene().roots().size() == roots);
             CHECK(editor.context().undo().size() == steps);
         }
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("asset_browser_panel - a waiting picture checks the source and importer again on delivery") {
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        auto &context = editor.context();
+        auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        auto &imports = context.imports();
+        editor_test::put_off_pictures(editor, 1);
+        const auto id = database.find_by_path("assets://picture_0.png");
+        REQUIRE(id.has_value());
+        REQUIRE(imports.needs_imports(*id));
+        const usize steps = context.undo().size();
+        {
+            hierarchy_panel panel = {};
+            imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+            editor_test::ui_kit uiKit;
+            editor_ui_test::drop_asset(editor, panel, scope, id->to_string(), math::vec2(150.0f, 420.0f));
+        }
+        REQUIRE(imports.has_waiting_action());
+        CHECK(editor.scene().roots().empty());
+        CHECK(context.undo().size() == steps);
+        // Finish the cook but hold back delivery while a client is busy. The receiving panel is gone.
+        imports.tick(true);
+        REQUIRE_FALSE(imports.needs_imports(*id));
+        REQUIRE(imports.has_waiting_action());
+        const testing::log_capture logs;
+        bool shouldPlace = false;
+        bool changedType = false;
+        SUBCASE("the cooked picture still matches") {
+            shouldPlace = true;
+        }
+        SUBCASE("another file replaced the picture") {
+            CONJURE_REQUIRE_OK(context.filesystem().write_text_file("assets://picture_0.png", "changed"));
+        }
+        SUBCASE("the picture disappeared") {
+            std::error_code failure = {};
+            REQUIRE(std::filesystem::remove(editor.project_directory() / "assets" / "picture_0.png", failure));
+        }
+        SUBCASE("the sidecar is being edited") {
+            editor_test::write_file_with_folders(editor.project_directory() / "assets" / "picture_0.png.meta", "{");
+        }
+        SUBCASE("another importer took the same id") {
+            changedType = true;
+            auto meta = database.read_meta(*id);
+            CONJURE_REQUIRE_OK(meta);
+            meta.value().importerId = "absent.plugin";
+            CONJURE_REQUIRE_OK(database.write_meta(*id, meta.value()));
+        }
+        imports.tick(false);
+        REQUIRE_FALSE(imports.has_waiting_action());
+        imports.tick(false);
+        if (shouldPlace) {
+            REQUIRE(editor.scene().roots().size() == 1);
+            CHECK(context.undo().size() == steps + 1);
+            REQUIRE(context.selection().size() == 1);
+            CHECK(editor.scene().find_guid(context.selection().primary()) == editor.scene().roots().front().entity);
+        } else {
+            CHECK(editor.scene().roots().empty());
+            CHECK(context.selection().empty());
+            CHECK(context.undo().size() == steps);
+            if (changedType) {
+                CHECK(imports.take_refusal().starts_with("The asset changed type"));
+            } else {
+                CHECK(logs.contains(core::log_level::WARN, "entity.create failed"));
+            }
+        }
+    }
+
+    TEST_CASE("asset_browser_panel - a record lost during a drag is named on release") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "Ivy.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "Ivy.png"}}));
+        const auto id = database.find_by_path("assets://Ivy.png");
+        REQUIRE(id.has_value());
+        std::string expected = id->to_string();
+        SUBCASE("the source supplied only the identifier") {
+        }
+        SUBCASE("Assets saw the picture at the start of the drag") {
+            context.set_asset_drag(*id, false);
+            expected = "assets://Ivy.png";
+        }
+        CONJURE_REQUIRE_OK(database.delete_assets(std::array{*id}));
+        REQUIRE_FALSE(database.find(*id).has_value());
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        const testing::log_capture logs;
+        editor_ui_test::drop_asset(editor, panel, scope, id->to_string(), math::vec2(150.0f, 420.0f));
+        CHECK(logs.contains(core::log_level::WARN, std::format("'{}' is no longer listed", expected)));
+        CHECK(editor.scene().roots().empty());
+    }
+
+    TEST_CASE("asset_browser_panel - a picture removed before delivery is named and not mistaken for a new type") {
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        auto &context = editor.context();
+        auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        editor_test::put_off_pictures(editor, 1);
+        const auto id = database.find_by_path("assets://picture_0.png");
+        REQUIRE(id.has_value());
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        editor_ui_test::drop_asset(editor, panel, scope, id->to_string(), math::vec2(150.0f, 420.0f));
+        auto &imports = context.imports();
+        REQUIRE(imports.has_waiting_action());
+        imports.tick(true);
+        REQUIRE_FALSE(imports.needs_imports(*id));
+        CONJURE_REQUIRE_OK(database.delete_assets(std::array{*id}));
+        REQUIRE_FALSE(database.find(*id).has_value());
+        imports.tick(false);
+        const auto message = imports.take_refusal();
+        CHECK(message.find("picture_0.png") != std::string::npos);
+        CHECK(message.find("no longer in the project") != std::string::npos);
+        CHECK(editor.scene().roots().empty());
+    }
+
+    TEST_CASE("asset_browser_panel - a second picture cannot replace a waiting drop or revive it on cancel") {
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        auto &context = editor.context();
+        auto &imports = context.imports();
+        auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        editor_test::put_off_pictures(editor, 2);
+        const auto first = database.find_by_path("assets://picture_0.png");
+        const auto next = database.find_by_path("assets://picture_1.png");
+        REQUIRE(first.has_value());
+        REQUIRE(next.has_value());
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        const auto point = math::vec2(150.0f, 420.0f);
+        editor_ui_test::drop_asset(editor, panel, scope, first->to_string(), point);
+        REQUIRE(imports.has_waiting_action());
+        editor_ui_test::drop_asset(editor, panel, scope, next->to_string(), point);
+        const auto refusal = imports.take_refusal();
+        CHECK(refusal.find("Place the picture again") != std::string::npos);
+        CHECK(refusal.find("picture_1.png") != std::string::npos);
+        CHECK(editor.scene().roots().empty());
+        SUBCASE("keep the first drop") {
+            imports.tick(false);
+            REQUIRE(context.selection().size() == 1);
+            const auto selected = context.selection().primary();
+            const auto info = editor.ok("entity.get", core::json::object({{"entity", selected.to_string()}}));
+            CHECK(info.root()["components"]["conjure.renderer.sprite"]["texture"].as_string() == first->to_string());
+            CHECK(editor.scene().roots().size() == 1);
+            CHECK(context.undo().size() == 1);
+        }
+        SUBCASE("cancel the first drop") {
+            imports.cancel_wait();
+            REQUIRE(editor_test::pump_until(editor, [&] { return !imports.running(); }));
+            CHECK(editor.scene().roots().empty());
+            CHECK(context.undo().size() == 0);
+        }
+        CHECK_FALSE(imports.has_waiting_action());
+    }
+
+    TEST_CASE("asset_browser_panel - a failed picture reimport cannot place its old pixels") {
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        auto &context = editor.context();
+        auto &imports = context.imports();
+        auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        const auto path = editor_test::write_tiny_png(editor.project_directory() / "assets" / "Broken.png");
+        const auto imported = editor.ok("asset.import", core::json::object({{"source", "Broken.png"}}));
+        const auto id = core::uuid::parse(imported.root()["uuid"].as_string());
+        REQUIRE(id.has_value());
+        REQUIRE(database.status_of(*id) == assets::asset_record_status::OK);
+        const auto steps = context.undo().size();
+        editor_test::write_file_with_folders(path, "not a picture");
+        editor_test::put_off_pictures(editor, 0);
+        REQUIRE(imports.needs_imports(*id));
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        editor_ui_test::drop_asset(editor, panel, scope, id->to_string(), math::vec2(150.0f, 420.0f));
+        REQUIRE(imports.has_waiting_action());
+        const testing::log_capture logs;
+        imports.tick(false);
+        REQUIRE_FALSE(imports.has_waiting_action());
+        CHECK(database.status_of(*id) == assets::asset_record_status::IMPORT_FAILED);
+        CHECK(logs.contains(core::log_level::WARN, "entity.create failed"));
+        CHECK(logs.contains(core::log_level::WARN, "'Broken.png' could not be imported"));
+        CHECK(context.selection().empty());
+        CHECK(editor.scene().roots().empty());
+        CHECK(context.undo().size() == steps);
+    }
+
+    TEST_CASE("asset_browser_panel - deferred picture delivery cannot cross scenes or enter Play") {
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        editor_test::loopback_session session(editor);
+        editor_test::put_off_pictures(editor, 1);
+        auto &context = editor.context();
+        auto &imports = context.imports();
+        const auto id = CONJURE_REQUIRE_NOT_NULL(context.asset_database()).find_by_path("assets://picture_0.png");
+        REQUIRE(id.has_value());
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        editor_ui_test::drop_asset(editor, panel, scope, id->to_string(), math::vec2(150.0f, 420.0f));
+        REQUIRE(imports.has_waiting_action());
+        SUBCASE("a different scene") {
+            const auto other = core::json::object({{"name", "other"}, {"path", "scenes/other.scene.json"}});
+            REQUIRE(session.request("scene.new", other).ok);
+        }
+        SUBCASE("Play starts") {
+            REQUIRE(session.request("play.start").ok);
+        }
+        REQUIRE(editor_test::pump_until(editor, [&] { return !imports.has_waiting_action(); }));
+        const auto refusal = imports.take_refusal();
+        CHECK(refusal.starts_with("The picture was not placed"));
+        CHECK(refusal.find("picture_0.png") != std::string::npos);
+        CHECK(imports.take_refusal().empty());
+        CHECK(editor.scene().roots().empty());
+        CHECK(context.undo().size() == 0);
+        if (!context.play().is_editing()) {
+            (void) editor.ok("play.stop");
+        }
+    }
+
     TEST_CASE("asset_browser_panel - asset placement waits for the model and its independently edited prefab") {
         editor_test::headless_editor editor(editor_test::one_worker_options());
         (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
@@ -6253,6 +6493,81 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         (void) editor.ok("history.undo");
         CHECK_FALSE(editor.context().filesystem().exists("assets://elm.prefab.json"));
         CHECK(editor.context().filesystem().exists("assets://elm.gltf"));
+    }
+
+    TEST_CASE("asset_browser_panel - a multi-picture drag names the single picture placed under the pointer") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        context.user_settings().assetsView = assets_view::LIST;
+        for (const auto name : {"one.png", "two.png"}) {
+            (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / name);
+            (void) editor.ok("asset.import", core::json::object({{"source", name}}));
+        }
+        asset_browser_panel assetsPanel = {};
+        viewport_panel scenePanel = {};
+        imgui_frame_scope scope(math::vec2(1800.0f, 720.0f));
+        editor_test::ui_kit uiKit;
+        const auto frame = [&](math::vec2 at, bool held) {
+            scope.set_mouse(at, held);
+            assetsPanel.update(context);
+            scenePanel.update(context);
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame kitFrame(context);
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(900.0f, 500.0f), ImGuiCond_Always);
+                assetsPanel.draw(context);
+                ImGui::SetNextWindowPos(ImVec2(920.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(800.0f, 600.0f), ImGuiCond_Always);
+                scenePanel.draw(context);
+            }
+            scope.end_frame();
+        };
+        const math::vec2 away(400.0f, 640.0f);
+        frame(away, false);
+        frame(away, false);
+        REQUIRE(editor_test::step_until([&] { frame(away, false); }, [&] { return lists_disk_folders(editor); }));
+        const auto first = listed_row("one.png");
+        const auto second = listed_row("two.png");
+        REQUIRE(first.has_value());
+        REQUIRE(second.has_value());
+        const auto one = row_point(*first);
+        const auto two = row_point(*second);
+        auto &io = ImGui::GetIO();
+        const auto control = io.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+        bool multiple = false;
+        SUBCASE("only one picture selected") {
+        }
+        SUBCASE("two selected pictures") {
+            multiple = true;
+            frame(one, false);
+            frame(one, true);
+            frame(one, false);
+            io.AddKeyEvent(control, true);
+        }
+        frame(two, false);
+        frame(two, true);
+        frame(two, false);
+        io.AddKeyEvent(control, false);
+        frame(two, false);
+        frame(two, false);
+        const auto target = scenePanel.rect_min() + scenePanel.rect_size() * 0.5f;
+        const testing::log_capture logs;
+        frame(two, true);
+        frame(two + math::vec2(30.0f, 0.0f), true);
+        frame(target, true);
+        frame(target, true);
+        REQUIRE(kit::dragged_tile() == uuid_of(editor, "two.png"));
+        const auto dragged = core::uuid::parse(*kit::dragged_tile());
+        REQUIRE(dragged.has_value());
+        CHECK(context.dragged_asset_path(*dragged) == "assets://two.png");
+        frame(target, false);
+        frame(target, false);
+        REQUIRE(editor.scene().roots().size() == 1);
+        CHECK(editor.scene().name_of(editor.scene().roots().front().entity).view() == "two");
+        CHECK(std::ranges::count_if(logs.messages(), [](const auto &line) {
+            return line.find("Only 'two.png'") != std::string::npos;
+        }) == (multiple ? 1 : 0));
     }
 
     TEST_CASE("asset_browser_panel - asset placement from List or Tiles into Scene creates and places once") {

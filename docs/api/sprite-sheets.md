@@ -1,0 +1,98 @@
+[Create with Conjure](index.md)
+
+# Sprite Sheets And Clips
+<!-- doc-template:chapter -->
+
+<!-- doc-content:purpose:start -->
+A sprite sheet stores several frames in one image. Give each pose a name, then play a range of
+frames as a clip. Two objects can use the same sheet and play at different speeds.
+<!-- doc-content:purpose:end -->
+
+<!-- doc-content:body:start -->
+## Set Up A Four-Frame Run
+
+Start with a 128 × 32 pixel strip of four running poses in your project's **Assets**. To set up the
+sheet through an agent connected to the editor, give it the file name and a request like this.
+
+> Import Runner.png as a texture with 32 pixels per unit. Use a sprite sheet grid of four columns
+> and one row. Name the frames Stand, Push, Reach, and Land. Add a clip called Run from frame 1
+> through frame 4 at 8 frames per second.
+
+The editor command is `asset.import`, which you can also send yourself from the
+[AI session](editor-tour.md#ai-session) panel. Its `options.spriteSheet` setting describes the layout, names,
+and clips, as in [this complete example](../handbook/engine/assets/guides/database-and-import.md#sprite-sheet-settings).
+If the sheet has no names yet, you can omit them to get `Frame 1`, `Frame 2`, and so on.
+
+1. Drag the imported texture from **Assets** into the **Scene** view. To make the new object a child of
+   another one, drop it on that object's row in the **Hierarchy** instead.
+2. The editor selects the new object. It has **Sprite** and **Sprite animation**, and starts on the
+   first frame. At 32 pixels per unit each 32 × 32 cell makes a sprite one metre wide and one metre tall.
+3. In the Inspector, set **Frame** to `Stand`. Leave **Clip** empty for a still pose, or enter `Run`
+   and press **Play** to watch the cycle. Four frames at eight frames per second take half a second.
+
+A plain texture drops as a single **Sprite** sized from the whole image. **Pixels per Unit** defaults
+to 100 and accepts 1 to 16,384. To change it, right-click the texture in **Assets**, choose **Properties**,
+and press **Apply** after your edit. Changing the import settings leaves existing sprite sizes alone.
+To use a sheet on an existing Sprite, assign its texture and use **Add Component** to add
+**Sprite animation**.
+
+## Choose The Frames
+
+Frames start at 1 in the top left. Count across each row before moving down to the next.
+
+- **Grid** (mode `grid`) uses column and row counts. Both must divide the image exactly.
+- **Cell size** (mode `cell`) uses the width and height of one frame in pixels. A margin skips pixels at the left
+  and top. Spacing skips pixels between cells. Both default to zero. Only complete cells count, so
+  the right and bottom strips can be left over. At least one cell must fit.
+
+A sheet can hold up to 4,096 frames and 128 clips. If you supply names, give every frame one.
+Frame names must be unique within the sheet, and clip names must be unique among clips. Match case
+and spaces exactly. Use nonblank names of up to 64 UTF-8 bytes (an accented letter takes two) without
+control characters such as tabs. The importer rejects names such as `#0123456789abcdef` that a scene
+reads as a numeric identifier.
+
+A clip plays from its first frame through its last, including both. Its rate is a whole number from
+1 to 120 frames per second, with 12 as the default. The Inspector's **Speed** multiplier defaults to
+1. Use 0 to pause, 0.5 for half speed, or up to 16 for faster playback. **Loop** starts on.
+Turn it off to hold the last frame when the clip finishes.
+
+## Play A Clip From C#
+
+Attach this [script](first-csharp-script.md) to the sprite from the example. Leave **Clip** empty.
+The script plays `Run` once at twice its usual speed.
+
+```csharp
+using Conjure;
+using Conjure.Components;
+
+public sealed class RunOnce : ScriptBehaviour
+{
+    protected override void OnStart()
+    {
+        var settings = Entity.GetComponent<SpriteAnimationData>();
+        settings.Loop = false;
+        settings.Speed = 2.0f;
+        Entity.SetComponent(settings);
+        Entity.SpriteAnimation.Play("Run");
+    }
+}
+```
+
+Calling `Play("Run")` on the same active clip lets it continue. To start again from its
+first frame, call `Entity.SpriteAnimation.Play("Run", restart: true)`.
+`Entity.SpriteAnimation.Stop()` returns to **Frame**. A blank **Frame** uses the first cell.
+The change shows in the same frame, once all scripts have run.
+
+`Entity.SpriteAnimation.IsPlaying` stays true while a running clip is paused at speed zero.
+It can also be true just after `Play`, before the clip shows, or while the texture loads.
+It becomes false when a non-looping clip finishes, even though its last frame stays on screen.
+
+## If A Name Goes Missing
+
+If the saved frame or clip cannot be found, check the warning in the Console. The sprite uses its
+ordinary **UV rect**, the rectangle of the texture it would draw without animation. By default that
+shows the whole sheet. Restore the name on the sheet or update the component to use an existing name.
+
+Calling `Play` with an unknown clip on a loaded sheet throws `ArgumentException` and leaves the current
+clip alone. If the texture is still loading, the name is checked when it arrives.
+<!-- doc-content:body:end -->

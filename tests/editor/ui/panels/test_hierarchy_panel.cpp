@@ -21,8 +21,11 @@
 #include "conjure/core/string_id.h"
 #include "conjure/core/uuid.h"
 #include "conjure/core/vfs/file_system.h"
+#include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/world.h"
+#include "conjure/editor/background_imports.h"
 #include "conjure/editor/command_registry.h"
+#include "conjure/editor/editor_context.h"
 #include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/record.h"
@@ -35,8 +38,14 @@
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/hierarchy_panel.h"
 #include "conjure/editor/undo_stack.h"
+#include "conjure/engine/engine_context.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/hierarchy.h"
+#include "conjure/scene/scene.h"
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/components.h"
+#endif
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -841,6 +850,9 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         CHECK(editor.scene().tree().parent_of(placed) == expected);
         const auto *instance = editor.scene().world().get<scene::prefab_instance>(placed);
         CHECK(CONJURE_REQUIRE_NOT_NULL(instance).prefab.id().to_string() == id);
+        frames(editor, panel, scope, 2);
+        CHECK(panel.cache().filter().empty());
+        CHECK(panel.cache().find_row(placed).has_value());
         (void) editor.ok("history.undo");
         CHECK(editor.scene().find_guid(guid).is_null());
     }
@@ -865,6 +877,152 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("hierarchy_panel - a sheet on a row selects one natural first cell in Edit or Play") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto parent = editor.create_entity("Room");
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", parent}, {"position", core::json::array({20, 30, 40})},
+        }));
+        CONJURE_REQUIRE_OK(context.filesystem().write_file("assets://Runner.png", editor_test::tiny_png_bytes()));
+        const auto sheet = core::json::object({{"x", 2}, {"names", core::json::array({"First", "Second"})}});
+        const auto settings = core::json::object({{"pixelsPerUnit", 4}, {"filter", "point"}, {"spriteSheet", sheet}});
+        const auto imported = editor.ok("asset.import", core::json::object({
+          {"source", "Runner.png"}, {"options", settings}
+        }));
+        const auto id = core::uuid::parse(imported.root()["uuid"].as_string());
+        REQUIRE(id.has_value());
+        const usize steps = context.undo().size();
+        SUBCASE("Edit") {
+        }
+        SUBCASE("Play") {
+            (void) editor.ok("play.start");
+        }
+        select(editor, parent);
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        editor_ui_test::drop_asset(
+          editor, panel, scope, id->to_string(), row_point("Room"), math::vec2(400.0f, 600.0f)
+        );
+        REQUIRE(context.selection().size() == 1);
+        const auto selected = context.selection().primary();
+        CHECK(selected.to_string() != parent);
+        const auto check_cell = [&]() {
+            auto &manager = CONJURE_REQUIRE_NOT_NULL(context.assets());
+            REQUIRE(editor_test::pump_until(editor, [&] {
+                return manager.state_of(*id) == assets::asset_state::LOADED;
+            }));
+            editor.pump(2);
+            const auto &world = editor.scene().world();
+            REQUIRE(world.entity_count() == 2);
+            const auto placed = editor.scene().find_guid(selected);
+            REQUIRE_FALSE(placed.is_null());
+            CHECK(editor.scene().tree().parent_of(placed) == entity_of(editor, parent));
+            const auto local = editor.scene().local_transform_of(placed);
+            REQUIRE(local.has_value());
+            CHECK(local->position == math::vec3(0.0f));
+            const auto type = context.components().find(core::string_id(renderer::SPRITE_COMPONENT_TYPE_NAME));
+            const auto poseName = core::string_id(renderer::SPRITE_ANIMATION_COMPONENT_TYPE_NAME);
+            const auto pose = context.components().find(poseName);
+            REQUIRE(type.is_valid());
+            REQUIRE(pose.is_valid());
+            const auto &sprite = CONJURE_REQUIRE_NOT_NULL(
+              static_cast<const renderer::sprite_component *>(world.get_raw(placed, type))
+            );
+            const auto &animation = CONJURE_REQUIRE_NOT_NULL(
+              static_cast<const renderer::sprite_animation_component *>(world.get_raw(placed, pose))
+            );
+            CHECK(sprite.texture.id() == *id);
+            CHECK(sprite.size == math::vec2(0.25f, 0.5f));
+            CHECK(animation.frame.is_null());
+            const auto &clocks = CONJURE_REQUIRE_NOT_NULL(context.engine_context().spritePlaybacks).entries;
+            const auto clock = clocks.find(placed.to_u64());
+            REQUIRE(clock != clocks.end());
+            CHECK(clock->second.uv(sprite) == math::vec4(0.0f, 0.0f, 0.5f, 1.0f));
+        };
+        check_cell();
+        if (context.play().is_editing()) {
+            CHECK(context.undo().size() == steps + 1);
+            (void) editor.ok("history.undo");
+            CHECK(editor.scene().find_guid(selected).is_null());
+            CHECK(editor.scene().world().entity_count() == 1);
+            (void) editor.ok("history.redo");
+            check_cell();
+        } else {
+            (void) editor.ok("play.stop");
+            CHECK(editor.scene().find_guid(selected).is_null());
+            CHECK(editor.scene().world().entity_count() == 1);
+            CHECK(context.undo().size() == steps);
+        }
+    }
+
+    TEST_CASE("hierarchy_panel - a late picture reveals its row through a filter") {
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        auto &context = editor.context();
+        (void) editor.create_entity("Room");
+        editor_test::put_off_pictures(editor, 1);
+        const auto id = CONJURE_REQUIRE_NOT_NULL(context.asset_database()).find_by_path("assets://picture_0.png");
+        REQUIRE(id.has_value());
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        math::vec2 at = {};
+        SUBCASE("over the filtered parent") {
+            panel.cache().set_filter("room");
+            frames(editor, panel, scope, 2);
+            at = row_point("Room");
+        }
+        SUBCASE("over the empty state") {
+            panel.cache().set_filter("missing");
+            frames(editor, panel, scope, 2);
+            at = CONJURE_REQUIRE_NOT_NULL(record().find(hierarchy_panel::NO_MATCH_KEY)).bounds.centre();
+        }
+        editor_ui_test::drop_asset(editor, panel, scope, id->to_string(), at, math::vec2(400.0f, 600.0f));
+        REQUIRE(context.imports().has_waiting_action());
+        CHECK_FALSE(panel.cache().filter().empty());
+        REQUIRE(editor_test::pump_until(editor, [&] { return !context.imports().has_waiting_action(); }));
+        frames(editor, panel, scope, 2);
+        REQUIRE(context.selection().size() == 1);
+        CHECK(panel.cache().filter().empty());
+        const auto entity = editor.scene().find_guid(context.selection().primary());
+        CHECK(panel.cache().find_row(entity).has_value());
+        CHECK(editor.scene().name_of(entity).view() == "picture_0");
+    }
+
+    TEST_CASE("hierarchy_panel - a pending picture cannot attach to a replacement parent") {
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        const auto parent = editor.create_entity("Room");
+        auto &context = editor.context();
+        editor_test::put_off_pictures(editor, 1);
+        const auto id = CONJURE_REQUIRE_NOT_NULL(context.asset_database()).find_by_path("assets://picture_0.png");
+        REQUIRE(id.has_value());
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        editor_ui_test::drop_asset(
+          editor, panel, scope, id->to_string(), row_point("Room"), math::vec2(400.0f, 600.0f)
+        );
+        auto &imports = context.imports();
+        REQUIRE(imports.has_waiting_action());
+        imports.tick(true);
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", parent}}));
+        const auto replacement = editor.create_entity("Room");
+        REQUIRE(replacement != parent);
+        select(editor, replacement);
+        const usize steps = context.undo().size();
+        REQUIRE(imports.has_waiting_action());
+        const testing::log_capture logs;
+        imports.tick(false);
+        CHECK_FALSE(imports.has_waiting_action());
+        CHECK(logs.contains(core::log_level::WARN, "entity.create failed"));
+        CHECK(editor.scene().world().entity_count() == 1);
+        CHECK(context.selection().primary().to_string() == replacement);
+        CHECK(context.undo().size() == steps);
+    }
+
     TEST_CASE("hierarchy_panel - asset placement reuses the model prefab id after both files were deleted outside") {
         editor_test::headless_editor editor = {};
         const auto parent = editor.create_entity("Park");

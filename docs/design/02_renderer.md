@@ -603,6 +603,10 @@ into `render_stats::spritesDropped`, once per frame and whether or not a view dr
 order, so the overflow drops the front-most world sprites and UI never vanishes under a burst of world sprites
 (sweep-2026-11-12 F386).
 
+A sheet shares the texture and sort key across frames. Changing the selected cell changes the
+sprite's UVs and leaves its vertex and index counts alone. See [Sprite Animation](#sprite-animation)
+for the lifetime of the playback state.
+
 `sprite::textureKey` (amended 2026-12-23, foundation sweep L-perf-2) is the low 31 bits of the texture asset's uuid hash
 folded to 32 bits, which extraction fills, so sprites tied on space, layer and order stack the same way whichever GPU
 slot their textures took; the key was the slot index, which follows upload order and slot reuse. Runs still split on the
@@ -1049,7 +1053,8 @@ next compiled backend and finally `NULL_DEVICE` in headless mode.
 | `shader_asset.h` | `struct shader_program_desc { std::string name, vertexEntry, pixelEntry, computeEntry, pixelDefines, vertexDefines; }`, `class shader_asset` (v1: built-in programs only: `built_in_programs()` is the list the renderer loads (R18), `find_built_in(name, pixelDefines, vertexDefines)`, `validate(rhi::shader_library&)`) |
 | `model_asset.h` | `struct model_node`, `class model_asset` (glTF node tree that `scene` turns into a prefab) |
 | `gltf_importer.h` | `struct gltf_import_options`, `struct gltf_import_result`, `class gltf_importer` |
-| `components.h` | `mesh_renderer_component`, `sprite_component`, `camera_component`, `light_component`, `environment_component`, `register_components()` |
+| `components.h` | `mesh_renderer_component`, `sprite_component`, `camera_component`, `light_component`, `environment_component`, `render_settings_component`, `post_process_component`, `sprite_animation_component`, `sprite_playback`, `sprite_playbacks`, and `register_components()` |
+| `sprite_sheet.h` | `sprite_grid`, `sprite_clip`, and `sprite_sheet` |
 | `debug_draw.h` | `struct debug_vertex`, `class debug_draw_buffer`, `class debug_draw` (facade with timed entries) |
 | `sprite_batch.h` | `struct sprite_vertex`, `struct sprite_run`, `class sprite_batcher` |
 | `ui_draw_list.h` | as built (U0, 19_ui_system.md 13.1-13.3): `enum class ui_material`, `struct ui_vertex`, `struct ui_draw_command`, `struct ui_draw_list`, `UI_MAX_EDGE_GAIN`, `ui_target_is_display_referred`, `ui_command_scissor` (`render_scene::add_ui_list` / `ui_lists` fill and read the scene's lists); since U1 `ui_material::COVERAGE_TEXT` and `ui_draw_list::gamePicture` (19_ui_system.md 13.1, 13.4) |
@@ -1288,6 +1293,23 @@ defaults as `sprite`); `camera_component` (`camera cameraData`, `layerMask = 0xF
 `environment_component` (`asset_ref<environment_asset> environment`, `intensity = 1.0f`,
 `rotationRadians = 0.0f`). The engine's extraction system maps these 1:1 onto the `render_scene`
 structs (2.3), resolving asset refs to gpu ids through `renderer::find_*`.
+
+#### Sprite Animation
+
+`sprite_animation_component` stores 24 bytes of authored data per object. The frame and clip
+are string IDs. Speed is a multiplier from 0 to 16, and looping is a switch.
+The renderer subsystem keeps a separate `sprite_playback` per animated entity in `sprite_playbacks`.
+The key includes the entity generation, so reusing a slot cannot revive the old clock. An on/off
+switch transfers the clock between the component and its off tag. Removing the component or
+unloading the scene drops the entry.
+
+`engine.sprite_animation` runs in `SYNC` on the main thread, even while paused or without a rendering
+device. It resolves names with zero elapsed time on frames without simulation. A changed selection
+or explicit restart starts a clip at its first frame. The last play request before sync decides the
+clip. A reload of that clip preserves playback if its first and last frame numbers still match.
+Warnings group failures by texture, selected name, frame or clip, and cause. Extraction reads the
+clock or resolves the authored pose directly if the object arrived after sync. A missing name
+falls back to `sprite_component::uvRect`.
 
 ### 4.3 Files
 

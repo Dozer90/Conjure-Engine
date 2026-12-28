@@ -52,6 +52,8 @@
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/gltf_importer.h"
     #include "conjure/renderer/material_asset.h"
+    #include "conjure/renderer/sprite_sheet.h"
+    #include "conjure/renderer/texture_asset.h"
 #endif
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
@@ -676,31 +678,6 @@ namespace conjure::editor::support {
                 return not_available("the asset database is not available (cooked project or no project)");
             }
             return database;
-        }
-
-        /// <summary>
-        /// A uuid string or an asset path.
-        /// </summary>
-        core::result<assets::asset_id> resolve_asset(assets::asset_database &database, std::string_view text) {
-            if (text.empty()) {
-                return invalid_args("an asset reference must not be empty");
-            }
-            const std::optional<core::uuid> parsed = core::uuid::parse(text);
-            if (parsed.has_value()) {
-                if (!database.contains(*parsed)) {
-                    return core::make_error(
-                      protocol_error_code::ASSET_NOT_FOUND,
-                      std::format("no asset {}", parsed->to_string())
-                    );
-                }
-                return *parsed;
-            }
-            const std::string path = normalise_asset_path(text);
-            const std::optional<assets::asset_id> found = database.find_by_path(path);
-            if (!found.has_value()) {
-                return core::make_error(protocol_error_code::ASSET_NOT_FOUND, std::format("no asset at '{}'", path));
-            }
-            return *found;
         }
 
         core::json::document describe_record(
@@ -1794,6 +1771,9 @@ namespace conjure::editor::support {
                 return true;    // JSON Merge Patch removes a member, so the importer's default takes over.
             }
             const auto kind = field["kind"].as_string();
+            if (kind == "spriteSheet") {
+                return value.is_object();
+            }
             if (kind == "switch") {
                 return value.is_bool();
             }
@@ -1856,6 +1836,20 @@ namespace conjure::editor::support {
                     ));
                 }
             }
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            if (importer->id() == renderer::TEXTURE_IMPORTER_ID && options["spriteSheet"].is_object()) {
+                // Merge before validation. A change of columns can invalidate previously saved names or clips.
+                auto merged = afterSwitch == nullptr && current.is_object() ?
+                  core::json::document::from_value(current) : core::json::document::object();
+                if (!merged.merge_patch(options)) {
+                    return invalid_args("args.options.spriteSheet: could not merge the cut");
+                }
+                const auto sheet = renderer::sprite_sheet::from_json(merged.root()["spriteSheet"]);
+                if (!sheet.has_value()) {
+                    return invalid_args(sheet.get_error().message());
+                }
+            }
+#endif
             return core::status::success();
         }
 
@@ -5913,6 +5907,9 @@ namespace conjure::editor::support {
             "settings. A null value removes a key, including an unknown key present in the .meta. For described "
             "settings, other unknown keys and invalid values are refused by name. expectedUuid and expectedImporter "
             "guard an in-place edit against a changed target. "
+            "For textures, options.spriteSheet takes mode grid (x and y count columns and rows) or cell "
+            "(x and y are pixel dimensions, with optional margin and spacing in pixels), names (one string per "
+            "frame), and clips (objects with name, first, last, and fps). Frame numbers start at 1 and include last. "
             "source is an asset path or a file on disk; a relative one that is no asset is looked up "
             "under the project root. A file that comes back for an asset whose source is missing is that asset again, "
             "with its uuid. importer names the importer to use instead of the one chosen by extension "
@@ -5969,7 +5966,10 @@ namespace conjure::editor::support {
           make_command(
             "asset.importers",
             "List Importers",
-            "Registered importers, their extensions, defaults and ordered settings with labels, help and limits.",
+            "Registered importers, their extensions, defaults, and ordered settings with labels, help, and limits. "
+            "The texture setting spriteSheet takes mode grid (x and y count columns and rows) or cell "
+            "(x and y are pixel dimensions, with optional margin and spacing in pixels), names (one string per "
+            "frame), and clips (objects with name, first, last, and fps). Frame numbers start at 1 and include last.",
             R"({"type":"object"})",
             R"({"type":"object","properties":{"importers":{"type":"array"},"count":{"type":"integer"}}})",
             command_flags::REQUIRES_PROJECT | command_flags::READ_ONLY,

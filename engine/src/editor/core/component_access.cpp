@@ -41,7 +41,7 @@ namespace conjure::editor::access {
             std::string_view name = "";
         };
 
-        constexpr std::array<alias_entry, 24> ALIASES = {
+        constexpr std::array<alias_entry, 25> ALIASES = {
             alias_entry{"transform", "conjure.scene.local_transform"},
             alias_entry{"local_transform", "conjure.scene.local_transform"},
             alias_entry{"name", "conjure.scene.name"},
@@ -66,6 +66,7 @@ namespace conjure::editor::access {
             alias_entry{"character_controller", "conjure.physics.character_controller"},
             alias_entry{"script", "conjure.scripting.script_component"},
             alias_entry{"script_component", "conjure.scripting.script_component"},
+            alias_entry{"sprite_animation", "conjure.renderer.sprite_animation"},
         };
 
         /// <summary>

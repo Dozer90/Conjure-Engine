@@ -1190,7 +1190,9 @@ namespace conjure::editor::ui {
                 kit::focus_window();        // from Assets, whose Del would delete the file just dropped
                 const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
                 const auto position = placement_position(context, (*mouse - picture.min) / mRectSize, twoD, mGizmo);
-                place_asset(context, *asset, {.position = position.point, .keepDepth = twoD});
+                place_asset(context, *asset, {
+                  .position = position.point, .keepDepth = twoD, .supported = position.supported
+                });
             }
         }
 

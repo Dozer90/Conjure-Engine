@@ -9,11 +9,14 @@
 
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_ref.h"
+#include "conjure/assets/asset_slot.h"
 #include "conjure/assets/asset_source.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/assets/cooked_blob.h"
 #include "conjure/core/error.h"
 #include "conjure/core/executable_path.h"
+#include "conjure/core/json/document.h"
+#include "conjure/core/json/writer.h"
 #include "conjure/core/image.h"
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
@@ -23,13 +26,16 @@
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/entity.h"
 #include "conjure/ecs/scheduler.h"
+#include "conjure/ecs/serialization.h"
 #include "conjure/ecs/system_phase.h"
 #include "conjure/ecs/world.h"
+#include "conjure/ecs/world_hash.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/application_desc.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/engine_error.h"
+#include "conjure/engine/engine_time.h"
 #include "conjure/engine/model_prefab.h"
 #include "conjure/engine/project.h"
 #include "conjure/renderer/components.h"
@@ -42,6 +48,7 @@
 #include "conjure/renderer/render_settings.h"
 #include "conjure/renderer/render_target.h"
 #include "conjure/renderer/renderer.h"
+#include "conjure/renderer/texture_asset.h"
 #include "conjure/renderer/ui_draw_list.h"
 #include "conjure/rhi/backend.h"
 #include "conjure/rhi/device.h"
@@ -62,6 +69,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <filesystem>
 #include <format>
 #include <initializer_list>
@@ -452,14 +460,15 @@ TEST_SUITE("engine/renderer_subsystem") {
         application app(engine_test::make_desc(engine_test::inline_config()));
         CONJURE_REQUIRE_OK(app.initialise());
         const ecs::component_registry &registry = *app.context().components;
-        constexpr std::array<std::string_view, 7> TYPES = {
+        constexpr std::array<std::string_view, 8> TYPES = {
             renderer::MESH_RENDERER_COMPONENT_TYPE_NAME,
             renderer::SPRITE_COMPONENT_TYPE_NAME,
             renderer::CAMERA_COMPONENT_TYPE_NAME,
             renderer::LIGHT_COMPONENT_TYPE_NAME,
             renderer::ENVIRONMENT_COMPONENT_TYPE_NAME,
             renderer::RENDER_SETTINGS_COMPONENT_TYPE_NAME,
-            renderer::POST_PROCESS_COMPONENT_TYPE_NAME
+            renderer::POST_PROCESS_COMPONENT_TYPE_NAME,
+            renderer::SPRITE_ANIMATION_COMPONENT_TYPE_NAME
         };
         for (const std::string_view type : TYPES) {
             CAPTURE(type);
@@ -833,6 +842,250 @@ TEST_SUITE("engine/renderer_subsystem") {
         CHECK(view.viewport.width == 0);
         CHECK(view.viewport.height == 0);
         CHECK(view.debugMode == renderer_subsystem::to_view_debug_mode(debugView));
+    }
+
+    TEST_CASE("renderer_subsystem - only the authored animation changes the world hash and saved data") {
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        ecs::world &world = *app.context().world;
+        const auto id = world.registry().id_of<renderer::sprite_animation_component>();
+        REQUIRE(id.is_valid());
+        const auto entity = world.create_entity();
+        CONJURE_REQUIRE_OK(entity);
+        CONJURE_REQUIRE_OK(world.add<renderer::sprite_animation_component>(entity.value()));
+        auto &animation = CONJURE_REQUIRE_NOT_NULL(world.get<renderer::sprite_animation_component>(entity.value()));
+        const auto empty = ecs::world_hash(world);
+        animation.clip = core::string_id::intern("Fly");
+        const auto before = ecs::world_hash(world);
+        CHECK(empty != before);
+        auto &clocks = CONJURE_REQUIRE_NOT_NULL(app.context().spritePlaybacks).entries;
+        clocks[entity.value().to_u64()].stop(animation);
+        REQUIRE(clocks[entity.value().to_u64()].stopped);
+        CHECK(ecs::world_hash(world) == before);
+        core::json::writer out = {};
+        CONJURE_REQUIRE_OK(ecs::component_to_json(world, entity.value(), id, out));
+        const auto saved = core::json::document::parse(out.finish());
+        CONJURE_REQUIRE_OK(saved);
+        CHECK(saved.value().root().size() == 4);
+        const auto copy = world.create_entity();
+        CONJURE_REQUIRE_OK(copy);
+        CONJURE_REQUIRE_OK(world.add<renderer::sprite_animation_component>(copy.value()));
+        CONJURE_REQUIRE_OK(ecs::component_from_json(world, copy.value(), id, saved.value().root()));
+        const auto &loaded = CONJURE_REQUIRE_NOT_NULL(world.get<renderer::sprite_animation_component>(copy.value()));
+        CHECK(loaded.clip == core::string_id::intern("Fly"));
+        CHECK_FALSE(clocks[copy.value().to_u64()].stopped);
+    }
+
+    TEST_CASE("renderer_subsystem - sprite clocks survive switches and end with the component or object") {
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &world = *app.context().world;
+        auto &clocks = CONJURE_REQUIRE_NOT_NULL(app.context().spritePlaybacks).entries;
+        const auto id = world.registry().id_of<renderer::sprite_animation_component>();
+        const auto initial = world.create_entity();
+        CONJURE_REQUIRE_OK(initial);
+        const auto actor = initial.value();
+        const renderer::sprite_animation_component authored = {.clip = core::string_id::intern("Fly")};
+        CONJURE_REQUIRE_OK(world.add<renderer::sprite_animation_component>(actor, authored));
+        clocks[actor.to_u64()].stop(authored);
+        CONJURE_REQUIRE_OK(world.set_component_enabled(actor, id, false));
+        CONJURE_REQUIRE_OK(world.set_component_enabled(actor, id, true));
+        CHECK(clocks[actor.to_u64()].stopped);
+        CONJURE_REQUIRE_OK(world.remove<renderer::sprite_animation_component>(actor));
+        CHECK(clocks.find(actor.to_u64()) == clocks.end());
+        CONJURE_REQUIRE_OK(world.add<renderer::sprite_animation_component>(actor, authored));
+        CHECK(clocks[actor.to_u64()].is_playing(authored));
+        clocks[actor.to_u64()].stop(authored);
+        CONJURE_REQUIRE_OK(world.set_component_enabled(actor, id, false));
+        CONJURE_REQUIRE_OK(world.destroy_entity(actor));
+        CHECK(clocks.find(actor.to_u64()) == clocks.end());
+        const auto reused = world.create_entity();
+        CONJURE_REQUIRE_OK(reused);
+        REQUIRE(reused.value().index == actor.index);
+        CHECK(reused.value().generation != actor.generation);
+        CONJURE_REQUIRE_OK(world.add<renderer::sprite_animation_component>(reused.value(), authored));
+        CHECK(clocks[reused.value().to_u64()].is_playing(authored));
+        world.clear();
+        CHECK(clocks.empty());
+    }
+
+    TEST_CASE("renderer_subsystem - duplicating a finished effect starts a new animation") {
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &scene = app.context().scenes->active();
+        auto &world = scene.world();
+        auto &clocks = CONJURE_REQUIRE_NOT_NULL(app.context().spritePlaybacks).entries;
+        const auto source = scene.create_entity(core::string_id::intern("Flash"));
+        CONJURE_REQUIRE_OK(source);
+        auto bytes = renderer::texture_asset::solid_colour({}, renderer::texture_colour_space::SRGB, 4, 2).write_blob();
+        bytes[4] = std::byte{2};
+        constexpr std::string_view SHEET = R"({"x":2,"clips":[{"name":"Pop","first":1,"last":2}]})";
+        bytes.push_back(static_cast<std::byte>(SHEET.size()));
+        bytes.insert(bytes.end(), 3, std::byte{0});
+        for (const auto letter : SHEET) {
+            bytes.push_back(static_cast<std::byte>(letter));
+        }
+        auto texture = renderer::texture_asset::parse_blob(bytes);
+        CONJURE_REQUIRE_OK(texture);
+        texture.value().set_filter(renderer::sampler_filter::POINT);
+        assets::asset_slot slot = {};
+        slot.id = core::uuid(3, 89);
+        slot.state = assets::asset_state::LOADED;
+        slot.object = &texture.value();
+        renderer::sprite_component sprite = {};
+        sprite.texture = assets::asset_ref<renderer::texture_asset>(slot.id, &slot);
+        const renderer::sprite_animation_component data = {.clip = core::string_id::intern("Pop"), .loop = false};
+        CONJURE_REQUIRE_OK(world.add<renderer::sprite_component>(source.value(), sprite));
+        CONJURE_REQUIRE_OK(world.add<renderer::sprite_animation_component>(source.value(), data));
+        auto &old = clocks[source.value().to_u64()];
+        CHECK(old.advance(data, &sprite, 0.0f).empty());
+        CHECK(old.advance(data, &sprite, 1.0f).empty());
+        CHECK_FALSE(old.is_playing(data));
+        const auto twin = scene.duplicate_subtree(source.value());
+        CONJURE_REQUIRE_OK(twin);
+        const auto &copy = CONJURE_REQUIRE_NOT_NULL(world.get<renderer::sprite_animation_component>(twin.value()));
+        auto &fresh = clocks[twin.value().to_u64()];
+        CHECK(fresh.is_playing(copy));
+        CHECK(fresh.advance(copy, &sprite, 1.0f).empty());
+        CHECK(fresh.is_playing(copy));
+        CHECK(fresh.uv(sprite) == math::vec4(0.0f, 0.0f, 0.5f, 1.0f));
+        CHECK_FALSE(clocks[source.value().to_u64()].is_playing(data));
+    }
+
+    TEST_CASE("renderer_subsystem - sprite warnings keep the kind and the cause separate for the same name") {
+        log_capture logs = {};
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &scene = app.context().scenes->active();
+        const auto run = core::string_id::intern("Run");
+        // One picture id (null) and name, but three different problems. Two instances of the
+        // same problem should still share a warning.
+        for (const auto name : {"No Sprite", "No Texture", "No Texture Either", "Still"}) {
+            const auto object = scene.create_entity(core::string_id::intern(name));
+            CONJURE_REQUIRE_OK(object);
+            const std::string_view label = name;
+            renderer::sprite_animation_component data = {};
+            if (label == "Still") {
+                data.frame = run;
+            } else {
+                data.clip = run;
+            }
+            if (label != "No Sprite") {
+                CONJURE_REQUIRE_OK(scene.world().add<renderer::sprite_component>(object.value()));
+            }
+            CONJURE_REQUIRE_OK(scene.world().add<renderer::sprite_animation_component>(object.value(), data));
+        }
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(count_warnings(logs, "frame 'Run'") == 1);
+        CHECK(count_warnings(logs, "clip 'Run'") == 2);
+        CHECK(count_warnings(logs, "Add a Sprite to this object.") == 1);
+        CHECK(count_warnings(logs, "Choose a picture with a sprite sheet.") == 2);
+        CHECK(count_warnings(logs, "2 objects") == 1);
+    }
+
+    TEST_CASE("renderer_subsystem - missing poses report the picture and an example object once per name") {
+        log_capture logs = {};
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &scene = app.context().scenes->active();
+        auto image = renderer::texture_asset::solid_colour({}, renderer::texture_colour_space::SRGB);
+        image.set_name("actors.png");
+        assets::asset_slot slot = {};
+        slot.id = core::uuid(8, 25);
+        slot.state = assets::asset_state::LOADED;
+        slot.object = &image;
+        renderer::sprite_component sprite = {};
+        sprite.texture = assets::asset_ref<renderer::texture_asset>(slot.id, &slot);
+        for (const auto name : {"Rocket One", "Rocket Two", "Rocket Three"}) {
+            const auto object = scene.create_entity(core::string_id::intern(name));
+            CONJURE_REQUIRE_OK(object);
+            renderer::sprite_animation_component data = {};
+            data.clip = core::string_id::intern(name == std::string_view("Rocket Three") ? "Launch" : "Fly");
+            CONJURE_REQUIRE_OK(scene.world().add<renderer::sprite_component>(object.value(), sprite));
+            CONJURE_REQUIRE_OK(scene.world().add<renderer::sprite_animation_component>(object.value(), data));
+        }
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(count_warnings(logs, "actors.png") == 2);
+        CHECK(count_warnings(logs, "2 objects") == 1);
+        CHECK(count_warnings(logs, "'Fly'") == 1);
+        CHECK(count_warnings(logs, "'Launch'") == 1);
+        CHECK(count_warnings(logs, "Rocket") == 2);
+    }
+
+    TEST_CASE("renderer_subsystem - a sheet advances once in sync and honours both component switches") {
+        log_capture logs = {};
+        direct_offscreen_startup fixture(math::uvec2(48, 24), rhi::device_desc{}.nullMaxTextureDimension2d);
+        CONJURE_REQUIRE_OK(fixture.started);
+        engine_time clock = {};
+        fixture.context.time = &clock;
+        auto bytes = renderer::texture_asset::solid_colour({}, renderer::texture_colour_space::SRGB, 4, 2).write_blob();
+        bytes[4] = std::byte{2};
+        constexpr std::string_view SHEET = R"({"x":2,"clips":[{"name":"Run","first":1,"last":2,"fps":4}]})";
+        bytes.push_back(static_cast<std::byte>(SHEET.size()));
+        bytes.insert(bytes.end(), 3, std::byte{0});
+        for (const auto letter : SHEET) {
+            bytes.push_back(static_cast<std::byte>(letter));
+        }
+        auto texture = renderer::texture_asset::parse_blob(bytes);
+        CONJURE_REQUIRE_OK(texture);
+        texture.value().set_filter(renderer::sampler_filter::POINT);
+        assets::asset_slot slot = {};
+        slot.id = core::uuid(3, 88);
+        slot.type = assets::asset_type_traits<renderer::texture_asset>::id();
+        slot.state = assets::asset_state::LOADED;
+        slot.object = &texture.value();
+        ecs::world world(*fixture.services.components);
+        const auto entity = world.create_entity();
+        CONJURE_REQUIRE_OK(entity);
+        renderer::sprite_component sprite = {};
+        sprite.texture = assets::asset_ref<renderer::texture_asset>(slot.id, &slot);
+        renderer::sprite_animation_component animation = {};
+        animation.clip = core::string_id::intern("Run");
+        CONJURE_REQUIRE_OK(world.add<renderer::sprite_component>(entity.value(), sprite));
+        CONJURE_REQUIRE_OK(world.add<renderer::sprite_animation_component>(entity.value(), animation));
+        CONJURE_REQUIRE_OK(world.add<scene::render_world_transform>(entity.value()));
+
+        ecs::scheduler scheduler(world, nullptr, ecs::scheduler_desc{});
+        CONJURE_REQUIRE_OK(fixture.subsystem->register_systems(scheduler, fixture.context));
+        CONJURE_REQUIRE_OK(scheduler.finalise());
+        ecs::frame_info info = {};
+        info.deltaTime = 0.25f;
+        const auto sync = [&](bool simulated) {
+            clock.simulatedThisFrame = simulated;
+            scheduler.run_phase(ecs::system_phase::SYNC, info);
+        };
+        const auto extract = [&]() {
+            renderer::render_scene target = {};
+            fixture.services.extractTarget = &target;
+            scheduler.run_phase(ecs::system_phase::EXTRACT, info);
+            fixture.services.extractTarget = nullptr;
+            REQUIRE(target.sprites.size() == 1);
+            return target.sprites[0].uvRect;
+        };
+        const auto spriteId = world.registry().id_of<renderer::sprite_component>();
+        const auto animationId = world.registry().id_of<renderer::sprite_animation_component>();
+        const math::vec4 first(0.0f, 0.0f, 0.5f, 1.0f);
+        const math::vec4 last(0.5f, 0.0f, 1.0f, 1.0f);
+        sync(false);
+        CHECK(extract() == first);
+        sync(true);
+        CHECK(extract() == last);
+        CHECK(extract() == last);
+        sync(false);
+        CHECK(extract() == last);
+        CONJURE_REQUIRE_OK(world.set_component_enabled(entity.value(), animationId, false));
+        sync(true);
+        CHECK(extract() == sprite.uvRect);
+        CONJURE_REQUIRE_OK(world.set_component_enabled(entity.value(), animationId, true));
+        CONJURE_REQUIRE_OK(world.set_component_enabled(entity.value(), spriteId, false));
+        sync(true);
+        CONJURE_REQUIRE_OK(world.set_component_enabled(entity.value(), spriteId, true));
+        sync(false);
+        CHECK(extract() == last);
+        sync(true);
+        CHECK(extract() == first);
     }
 
     TEST_CASE("renderer_subsystem - a sprite retains its entity slot and generation for Scene selection") {

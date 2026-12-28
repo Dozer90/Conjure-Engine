@@ -13,10 +13,12 @@
 
 #include "conjure/assets/asset_ref.h"
 #include "conjure/core/api.h"
+#include "conjure/core/containers/flat_hash_map.h"
 #include "conjure/core/math.h"
 #include "conjure/core/reflect/reflect.h"
 #include "conjure/core/reflect/type_registry.h"
 #include "conjure/core/result.h"
+#include "conjure/core/string_id.h"
 #include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
 
@@ -27,7 +29,7 @@
 
 // Component data for the ECS (docs/design/02_renderer.md 4.2, R7). Plain reflected structs; this module
 // never includes ecs. The engine's renderer_subsystem registers the mesh renderer, sprite, camera, light,
-// environment, render_settings and post_process components. Its extraction system maps the first five 1:1 onto
+// environment, render_settings, post_process, and sprite_animation. Extraction maps the first five 1:1 onto
 // the render_scene structs, resolving asset references through renderer::find_*, and resolves the two
 // rendering-settings components through the pure functions below (choose_scene_settings, resolve_scene_settings,
 // make_camera_view), which any other caller with ECS access can use; the editor and the bindings call
@@ -118,6 +120,82 @@ namespace conjure::renderer {
         [[nodiscard]] bool operator==(const post_process_component &other) const noexcept = default;
     };
 
+    /// <summary>
+    /// A named pose or clip from the Sprite's own sheet. Contains only the four authored fields.
+    /// </summary>
+    struct CONJURE_API sprite_animation_component {
+        core::string_id frame = {};
+        core::string_id clip = {};
+        f32 speed = 1.0f;
+        bool loop = true;
+
+        /// <summary>
+        /// First cell of the authored clip, or the named still, before the first sync.
+        /// </summary>
+        [[nodiscard]] math::vec4 authored_uv(const sprite_component &sprite) const noexcept;
+
+        [[nodiscard]] bool operator==(const sprite_animation_component &other) const noexcept = default;
+    };
+
+    /// <summary>
+    /// Runtime clock owned by one world and entity. Never part of an authored value or entity archive.
+    /// No pointer into the picture survives a publication.
+    /// </summary>
+    struct CONJURE_API sprite_playback {
+        u64 authored = 0;
+        u64 requested = 0;
+        u64 selected = 0;
+        u64 textureKey = 0;
+        f64 cursor = 0.0;
+        u32 version = 0;
+        u32 index = 0;
+        u32 first = 0;
+        u32 last = 0;
+        bool playing = false;
+        bool stopped = false;
+        bool usingClip = false;
+        bool restartRequested = false;
+
+        /// <summary>
+        /// Empty on success. An invalid request leaves the previous choice alone.
+        /// </summary>
+        [[nodiscard]] std::string_view play(
+          const sprite_animation_component &data, const sprite_component &sprite, core::string_id name, bool restart
+        ) noexcept;
+
+        /// <summary>
+        /// Returns to the authored frame at the next sync.
+        /// </summary>
+        void stop(const sprite_animation_component &data) noexcept;
+
+        /// <summary>
+        /// Includes clips awaiting their first sync or texture.
+        /// </summary>
+        [[nodiscard]] bool is_playing(const sprite_animation_component &data) const noexcept;
+
+        /// <summary>
+        /// Resolves changes and advances by simulated seconds. A diagnostic is returned once per invalid choice.
+        /// </summary>
+        [[nodiscard]] std::string_view advance(
+          const sprite_animation_component &data, const sprite_component *sprite, f32 delta
+        ) noexcept;
+
+        /// <summary>
+        /// Gets the current pose for drawing, or the Sprite's original UVs when the sheet is unavailable.
+        /// </summary>
+        [[nodiscard]] math::vec4 uv(const sprite_component &sprite) const noexcept;
+    };
+
+    /// <summary>
+    /// One entry per animated object, keyed by the complete entity handle. Main thread only.
+    /// </summary>
+    struct sprite_playbacks {
+        core::flat_hash_map<u64, sprite_playback> entries = {};
+    };
+
+    static_assert(std::is_trivially_copyable_v<sprite_animation_component>);
+    static_assert(sizeof(sprite_animation_component) == 24);
+
     static_assert(std::is_trivially_copyable_v<mesh_renderer_component>, "components are memcpy relocated");
     static_assert(std::is_trivially_copyable_v<sprite_component>, "components are memcpy relocated");
     static_assert(std::is_trivially_copyable_v<camera_component>, "components are memcpy relocated");
@@ -133,6 +211,7 @@ namespace conjure::renderer {
     inline constexpr std::string_view ENVIRONMENT_COMPONENT_TYPE_NAME = "conjure.renderer.environment";
     inline constexpr std::string_view RENDER_SETTINGS_COMPONENT_TYPE_NAME = "conjure.renderer.render_settings";
     inline constexpr std::string_view POST_PROCESS_COMPONENT_TYPE_NAME = "conjure.renderer.post_process";
+    inline constexpr std::string_view SPRITE_ANIMATION_COMPONENT_TYPE_NAME = "conjure.renderer.sprite_animation";
 
     /// <summary>
     /// The layer a resolved group came from.
@@ -292,3 +371,5 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::post_process_component, "conjure.rende
     CONJURE_FIELD(overridePostProcess),
     CONJURE_FIELD(overrideSsao),
     CONJURE_FIELD(postProcess), CONJURE_FIELD(ssao));
+CONJURE_REFLECT_STRUCT(conjure::renderer::sprite_animation_component, "conjure.renderer.sprite_animation",
+    CONJURE_FIELD(frame), CONJURE_FIELD(clip), CONJURE_FIELD(speed, .min = 0.0, .max = 16.0), CONJURE_FIELD(loop));

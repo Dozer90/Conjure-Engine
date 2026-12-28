@@ -79,6 +79,7 @@ nav:
       - api/getting-conjure.md
       - api/editor-tour.md
       - api/first-csharp-script.md
+      - api/sprite-sheets.md
       - api/make-it-yours.md
       - Game UI:
           - api/ui-documents.md

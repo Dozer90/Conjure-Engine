@@ -65,6 +65,7 @@ set(CONJURE_RENDERER_TEST_SOURCES
     test_shadow_atlas_allocator.cpp
     test_shadow_lookup_reference.cpp
     test_sprite_batch.cpp
+    test_sprite_sheet.cpp
     test_texture_asset.cpp
     test_tonemap_reference.cpp
     test_transient_pool.cpp

@@ -2,21 +2,31 @@
 
 #include "editor/core/commands/command_support.h"
 
+#include "conjure/editor/background_imports.h"
 #include "conjure/editor/editor_context.h"
 
+#include "conjure/assets/asset_cache.h"
+#include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_meta.h"
+#include "conjure/assets/cooked_blob.h"
+#include "conjure/core/math.h"
 #include "conjure/core/reflect/json_conversion.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/vfs/file_system.h"
+#include "conjure/core/vfs/path_utils.h"
 #include "conjure/ecs/world.h"
 #include "conjure/engine/main_camera.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/components.h"
+    #include "conjure/renderer/texture_asset.h"
 #endif
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <format>
+#include <span>
 #include <string>
 
 namespace conjure::editor::support {
@@ -80,6 +90,95 @@ namespace conjure::editor::support {
 #endif
     }
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    namespace {
+        // Use one open file from the cache identity through the mip headers. A large sheet costs no pixel reads.
+        [[nodiscard]] core::result<math::uvec2> sprite_picture_size(
+          const assets::asset_cache &cache,
+          const assets::asset_record &record
+        ) {
+            CONJURE_TRY_ASSIGN(auto file, cache.vfs().open_read(cache.blob_path(record.id)));
+            std::array<std::byte, assets::cooked_blob_header::SIZE> bytes = {};
+            CONJURE_TRY_ASSIGN(const auto count, file->read_at(0, bytes));
+            CONJURE_TRY_ASSIGN(const auto header, assets::parse_cooked_blob_header(std::span(bytes).first(count)));
+            const u64 offset = header.payload_offset();
+            if (header.id != record.id || header.type != assets::asset_type_traits<renderer::texture_asset>::id() ||
+              header.importerVersion != record.importerVersion || header.sourceHash != record.sourceHash ||
+              header.settingsHash != record.settingsHash || header.payloadHash != record.payloadHash ||
+              offset > file->size() || header.payloadSize != file->size() - offset) {
+                return invalid_args("The cooked picture changed. Reimport it first.");
+            }
+            return renderer::texture_asset::read_dimensions(*file, offset, header.payloadSize);
+        }
+
+        [[nodiscard]] core::result<void> add_picture(
+          editor_context &context,
+          std::string_view reference,
+          std::string &name,
+          core::json::document &components
+        ) {
+            auto *database = context.asset_database();
+            if (database == nullptr || database->cache() == nullptr) {
+                return not_available("Open a project before placing a picture.");
+            }
+            CONJURE_TRY_ASSIGN(const auto id, resolve_asset(*database, reference));
+            const auto record = database->find(id);
+            const auto path = database->asset_path_of(id);
+            if (!record || !path) {
+                return invalid_args(std::format("'{}' is no longer in the project.", reference));
+            }
+            const auto &file = record->relativePath;
+            if (context.imports().needs_imports(id)) {
+                return core::make_error(protocol_error_code::BUSY, std::format("Import '{}' before placing it.", file));
+            }
+            if (record->is_sub_asset() || record->importerId != renderer::TEXTURE_IMPORTER_ID) {
+                return invalid_args(std::format("'{}' is not an imported picture.", file));
+            }
+            if (presence_of(context, id) != source_presence::THERE) {
+                return invalid_args(std::format("'{}' is missing or unreadable.", file));
+            }
+            if (record->status != assets::asset_record_status::OK) {
+                return invalid_args(std::format("'{}' could not be imported. Fix or reimport it first.", file));
+            }
+            CONJURE_TRY_ASSIGN(const bool blocked, model_path_blocked(context, *path));
+            if (blocked) {
+                return invalid_args(std::format("'{}' or its sidecar is not a regular file.", file));
+            }
+            const auto source = context.filesystem().stat(*path);
+            if (!source.has_value() || !source.value().isRegular || source.value().size != record->sourceSize ||
+              static_cast<i64>(source.value().writeTimeNanoseconds) != record->sourceWriteTime) {
+                return invalid_args(std::format("'{}' changed. Reimport it first.", file));
+            }
+            const auto meta = database->read_meta(id);
+            if (!meta.has_value() || meta.value().id != id || meta.value().importerId != record->importerId ||
+              assets::canonical_settings_hash(meta.value().settings.root()) != record->settingsHash) {
+                return invalid_args(std::format("Import settings changed for '{}'. Reimport it first.", file));
+            }
+            const auto settings = renderer::texture_import_settings::from_json(meta.value().settings.root());
+            const auto size = sprite_picture_size(*database->cache(), *record);
+            if (!settings.has_value() || !size.has_value()) {
+                const auto &error = !settings.has_value() ? settings.get_error() : size.get_error();
+                return invalid_args(std::format("Cannot read '{}'. {} Reimport it first.", file, error.message()));
+            }
+            auto pixels = size.value();
+            if (settings.value().spriteSheet.has_value()) {
+                const auto grid = settings.value().spriteSheet->layout(pixels.x, pixels.y);
+                if (!grid.has_value()) {
+                    return invalid_args(std::format("'{}': {}", file, grid.get_error().message()));
+                }
+                pixels = math::uvec2(grid.value().width, grid.value().height);
+                components.set("sprite_animation", core::json::document::object());
+            }
+            const math::vec2 metres = math::vec2(pixels) / settings.value().pixelsPerUnit;
+            components.set("sprite", core::json::object({
+              {"texture", id.to_string()}, {"size", core::json::array({metres.x, metres.y})}
+            }));
+            name = core::vfs::path_utils::stem(record->relativePath);
+            return core::result<void>::success();
+        }
+    }
+#endif
+
     core::result<core::json::document> expand_kind(editor_context &context, const core::json::value &args) {
         if (args.contains("components")) {
             return invalid_args("Choose either kind or components");
@@ -93,7 +192,15 @@ namespace conjure::editor::support {
             return invalid_args(std::format("{} {}", object->name, object->unavailable));
         }
         auto components = core::json::document::object();
-        if (object->group == "Shape") {
+        std::string pictureName = {};
+        if (args.contains("texture")) {
+            if (kind != "sprite") {
+                return invalid_args("args.texture requires the sprite kind");
+            }
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            CONJURE_TRY(add_picture(context, args["texture"].as_string(), pictureName, components));
+#endif
+        } else if (object->group == "Shape") {
             CONJURE_TRY_ASSIGN(components, shape_components(context, kind));
         } else if (object->group == "Light") {
             const char *type = kind == "point" ? "POINT" : (kind == "spot" ? "SPOT" : "DIRECTIONAL");
@@ -119,8 +226,9 @@ namespace conjure::editor::support {
         }
         auto expanded = core::json::document::from_value(args);
         expanded.erase("kind");
+        expanded.erase("texture");
         if (!args.contains("name")) {
-            expanded.set("name", object->name);
+            expanded.set("name", pictureName.empty() ? object->name : std::string_view(pictureName));
         }
         if (args.contains("position")) {
             CONJURE_TRY_ASSIGN(const auto position, read_vec3(args["position"], "args.position"));

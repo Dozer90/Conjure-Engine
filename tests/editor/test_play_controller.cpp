@@ -42,6 +42,12 @@
 #endif
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/core/string_id.h"
+    #include "conjure/ecs/world.h"
+    #include "conjure/renderer/components.h"
+    #include "conjure/renderer/render_scene.h"
+    #include "engine/subsystems/renderer_components.h"
+    #include "engine/subsystems/renderer_subsystem.h"
     #include "conjure/renderer/render_settings.h"
     #include "conjure/renderer/renderer.h"
 #endif
@@ -65,6 +71,64 @@ using namespace conjure::editor;
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
 
 namespace {
+    // Play and Stop can both be dispatched between SYNC and EXTRACT. Do not pump a frame
+    // between the transition and the extraction: that would give SYNC time to replace the clock.
+    void check_sheet_transition(bool start) {
+        editor_test::headless_editor editor(editor_test::offscreen_options(editor_test::PROJECT_MSAA_2_JSON));
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "Dance.png");
+        const auto clip = core::json::object({{"name", "Dance"}, {"first", 2}, {"last", 2}});
+        const auto sheet = core::json::object({
+          {"x", 2}, {"names", core::json::array({"Left", "Right"})}, {"clips", core::json::array({clip})},
+        });
+        const auto settings = core::json::object({{"filter", "point"}, {"spriteSheet", sheet}});
+        (void) editor.ok("asset.import", core::json::object({{"source", "Dance.png"}, {"options", settings}}));
+        const auto info = editor.ok("asset.info", core::json::object({{"asset", "Dance.png"}}));
+        const auto picture = core::uuid::parse(info.root()["uuid"].as_string());
+        REQUIRE(picture.has_value());
+        auto &context = editor.context().engine_context();
+        const auto loaded = CONJURE_REQUIRE_NOT_NULL(context.assets).load_blocking(
+          *picture, assets::blocking_load_warning::EXPECTED
+        );
+        CONJURE_REQUIRE_OK(loaded);
+        const auto created = editor.ok("entity.create", core::json::object({
+          {"kind", "sprite"}, {"texture", picture->to_string()},
+        }));
+        const auto id = core::uuid::parse(created.root()["guid"].as_string());
+        REQUIRE(id.has_value());
+        const auto entity = editor.scene().find_guid(*id);
+        auto &data = CONJURE_REQUIRE_NOT_NULL(context.world->get<renderer::sprite_animation_component>(entity));
+        data.frame = core::string_id::intern("Left");
+        if (start) {
+            data.clip = core::string_id::intern("Dance");
+        }
+        editor.pump(1);
+        auto &clocks = CONJURE_REQUIRE_NOT_NULL(context.spritePlaybacks).entries;
+        REQUIRE(clocks.find(entity.to_u64()) != clocks.end());
+        (void) editor.ok("play.start");
+        if (!start) {
+            editor.pump(1);
+            REQUIRE(clocks.find(entity.to_u64()) != clocks.end());
+            (void) editor.ok("play.stop");
+        }
+        const auto current = editor.scene().find_guid(*id);
+        REQUIRE_FALSE(current.is_null());
+        REQUIRE(clocks.find(current.to_u64()) == clocks.end());
+        engine::renderer_subsystem *rendererSystem = nullptr;
+        for (const auto &subsystem : editor.context().engine().subsystems()) {
+            if (subsystem->name() == "renderer") {
+                rendererSystem = dynamic_cast<engine::renderer_subsystem *>(subsystem.get());
+            }
+        }
+        REQUIRE(rendererSystem != nullptr);
+        engine::render_extract_runner extraction(context, *rendererSystem);
+        renderer::render_scene drawn = {};
+        extraction.run(drawn);
+        REQUIRE(drawn.sprites.size() == 1);
+        const auto expected = start ? math::vec4(0.5f, 0, 1, 1) : math::vec4(0, 0, 0.5f, 1);
+        CHECK(drawn.sprites.front().uvRect == expected);
+        CHECK(clocks.find(current.to_u64()) == clocks.end());
+    }
+
     // The anti-aliasing group editor_test::PROJECT_MSAA_2_JSON gives the project of the play.stop cases: a 2x count,
     // which differs from both the engine default and the script's override those cases set.
     constexpr renderer::anti_aliasing_settings PROJECT_ANTI_ALIASING = {2, renderer::post_anti_aliasing::NONE, 0.75f};
@@ -1719,6 +1783,30 @@ TEST_SUITE("editor/play_controller") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("play_controller - Play extracts the first clip cell without waiting for another sync") {
+        check_sheet_transition(true);
+    }
+
+    TEST_CASE("play_controller - Stop extracts the restored still without waiting for another sync") {
+        check_sheet_transition(false);
+    }
+
+    TEST_CASE("play_controller - sprite animation starts a fresh clock on Play and drops game time on Stop") {
+        editor_test::headless_editor editor = {};
+        const auto id = editor.create_entity("Fly");
+        (void) editor.ok("component.add", core::json::object({{"entity", id}, {"type", "sprite"}}));
+        (void) editor.ok("component.add", core::json::object({{"entity", id}, {"type", "sprite_animation"}}));
+        auto &clocks = CONJURE_REQUIRE_NOT_NULL(editor.context().engine_context().spritePlaybacks).entries;
+        const auto entity = editor.scene().find_guid(core::uuid::parse(id).value_or(core::uuid{}));
+        REQUIRE_FALSE(entity.is_null());
+        clocks[entity.to_u64()].cursor = 42.0;
+        (void) editor.ok("play.start");
+        CHECK(clocks[entity.to_u64()].cursor == 0.0);
+        clocks[entity.to_u64()].cursor = 71.0;
+        (void) editor.ok("play.stop");
+        CHECK(clocks.find(entity.to_u64()) == clocks.end());
+    }
+
     TEST_CASE("regression - anti-aliasing design 2.5 play.stop ends a script's anti-aliasing override and the "
       "project's group renders again") {
         editor_test::headless_editor editor(editor_test::offscreen_options(editor_test::PROJECT_MSAA_2_JSON));

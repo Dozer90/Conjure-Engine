@@ -269,5 +269,6 @@ core::result<void> conjure::renderer::register_components(core::reflect::type_re
     CONJURE_TRY(register_struct<environment_component>(registry));
     CONJURE_TRY(register_struct<render_settings_component>(registry));
     CONJURE_TRY(register_struct<post_process_component>(registry));
+    CONJURE_TRY(register_struct<sprite_animation_component>(registry));
     return core::result<void>();
 }

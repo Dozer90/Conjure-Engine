@@ -283,6 +283,8 @@ namespace conjure::editor::support {
                 args = expanded.root();
             } else if (args.contains("position")) {
                 return invalid_args("args.position requires a kind");
+            } else if (args.contains("texture")) {
+                return invalid_args("args.texture requires the sprite kind");
             }
             const std::string_view name = string_or(args, "name", "Entity");
             CONJURE_TRY(check_entity_name(name, "args.name"));
@@ -1245,13 +1247,15 @@ namespace conjure::editor::support {
             "entity.create",
             "Add New Entity to Scene",
             "Creates an entity. Use kind for a ready-made object at an optional local position, or supply "
-            "components. A new camera is main if no active main camera exists. A render_settings or "
+            "components. For a sprite, pass texture (path or uuid) to use the picture's size or one sheet cell. "
+            "A new camera is main if no active main camera exists. A render_settings or "
             "post_process component given without a value (null or not an object) is seeded as component.add seeds "
             "it, from the settings in effect when it is added; redo puts back the value it was given.",
             std::format(
               R"({{"type":"object","properties":{{"name":{{"type":"string"}},"parent":{},"guid":{{"type":"string"}},)"
               R"("kind":{{"type":"string","enum":["cube","sphere","plane","cylinder","capsule","directional",)"
               R"("point","spot","camera","sprite","sound"]}},)"
+              R"("texture":{{"type":"string","description":"For kind sprite, a picture path or uuid"}},)"
               R"("position":{{"type":"array","description":"A local position requires kind.",)"
               R"("items":{{"type":"number"}},"minItems":3,"maxItems":3}},)"
               R"("switchedOff":{{"type":"array","description":"Component names and zero-based script indices"}},)"

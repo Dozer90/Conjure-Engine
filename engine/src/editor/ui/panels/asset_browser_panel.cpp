@@ -1733,6 +1733,9 @@ namespace conjure::editor::ui {
 
     void asset_browser_panel::draw_contents(editor_context &context, kit::panel_shell &shell) {
         mRowsDrawn = 0;
+        if (!kit::dragged_tile()) {
+            context.set_asset_drag({}, false);
+        }
         // A stock ImGui widget here would show the canary (04b 3.16.7): the panel draws with the kit alone.
         const kit::stock_canary_scope canary;
         const assets::asset_database *database = context.asset_database();
@@ -1838,6 +1841,11 @@ namespace conjure::editor::ui {
         }
         const bool tiles = context.user_settings().assetsView == assets_view::TILES;
         const bool keys = tiles ? draw_tiles(context) : draw_table(context);
+        // The shared tile payload stays a single id for reference fields and folder moves.
+        if (const auto drag = kit::dragged_tile()) {
+            const bool multiple = mMove->picked.size() > 1 && mMove->picked.contains(*drag);
+            context.set_asset_drag(core::uuid::parse(*drag).value_or(core::uuid{}), multiple);
+        }
         if (keys && deletePressed && mMove->can_delete()) {
             delete_selected(context);
         }

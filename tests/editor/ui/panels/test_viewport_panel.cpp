@@ -32,6 +32,7 @@
 #include "conjure/core/math.h"
 #include "conjure/core/uuid.h"
 #include "conjure/ecs/world.h"
+#include "conjure/editor/background_imports.h"
 #include "conjure/editor/editor_camera.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/event_broadcaster.h"
@@ -2426,6 +2427,119 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("viewport_panel - a picture keeps the snapped Scene release through import and Redo") {
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        auto &context = editor.context();
+        auto &camera = context.camera();
+        bool twoD = false;
+        SUBCASE("2D uses zero depth even with an offset view plane") {
+            (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+            camera.set_look_at(math::vec3(0.0f, 0.0f, 13.0f), math::vec3(0.0f, 0.0f, 3.0f));
+            twoD = true;
+        }
+        SUBCASE("3D snaps along the ground") {
+            place_level_camera(editor);
+            camera.set_look_at(math::vec3(0.0f, 4.0f, 10.0f), math::vec3(0.0f, 4.0f, 0.0f));
+        }
+        editor_test::put_off_pictures(editor, 1);
+        const auto id = CONJURE_REQUIRE_NOT_NULL(context.asset_database()).find_by_path("assets://picture_0.png");
+        REQUIRE(id.has_value());
+        const usize steps = context.undo().size();
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        panel.gizmo().set_snap(true, 2.0f, 15.0f, 0.1f);
+        const auto centre = picture_of(panel).centre();
+        const auto point = glm::floor(centre + math::vec2(80.0f, 90.0f));
+        math::vec3 expected(2.0f, -2.0f, 0.0f);
+        if (twoD) {
+            REQUIRE(camera.target().z == 3.0f);
+        } else {
+            const math::vec2 offset = (point - centre) * camera.world_units_per_pixel(panel.rect_size().y);
+            const auto ground = camera.position() + math::vec3(offset.x, -offset.y, -10.0f) * (4.0f / offset.y);
+            // The 2 px picture at 100 px per metre stands on the snapped ground.
+            expected = math::vec3(std::round(ground.x / 2.0f) * 2.0f, 0.01f, std::round(ground.z / 2.0f) * 2.0f);
+            REQUIRE(expected.z != 0.0f);
+        }
+        editor_ui_test::drop_asset(editor, panel, scope, id->to_string(), point);
+        CHECK(panel.pick_count() == 0);
+        REQUIRE(context.imports().has_waiting_action());
+        CHECK(editor.scene().roots().empty());
+        CHECK(context.undo().size() == steps);
+        camera.set_look_at(math::vec3(20.0f, 0.0f, 10.0f), math::vec3(20.0f, 0.0f, 0.0f));
+        REQUIRE(editor_test::pump_until(editor, [&] { return !context.imports().has_waiting_action(); }));
+        REQUIRE(context.selection().size() == 1);
+        const auto selected = context.selection().primary();
+        const auto check_sprite = [&]() {
+            REQUIRE(editor.scene().roots().size() == 1);
+            const auto placed = editor.scene().find_guid(selected);
+            REQUIRE(placed == editor.scene().roots().front().entity);
+            const auto local = editor.scene().local_transform_of(placed);
+            REQUIRE(local.has_value());
+            CONJURE_CHECK_APPROX(local->position, expected);
+            const auto info = editor.ok("entity.get", core::json::object({{"entity", selected.to_string()}}));
+            CHECK(info.root()["components"]["conjure.renderer.sprite"]["texture"].as_string() == id->to_string());
+        };
+        check_sprite();
+        CHECK(context.undo().size() == steps + 1);
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().roots().empty());
+        (void) editor.ok("history.redo");
+        check_sprite();
+    }
+
+    TEST_CASE("viewport_panel - a 2D picture goes above just the layer zero world sprites at its point") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        auto &context = editor.context();
+        context.camera().set_look_at(math::vec3(0.0f, 0.0f, 10.0f), math::vec3(0.0f));
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets/Badge.png");
+        const auto file = editor.ok("asset.import", core::json::object({{"source", "Badge.png"}}));
+        const auto sprite = [&](int order, int layer, int x, std::string_view space) {
+            const auto guid = editor.create_entity("Prior");
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", guid}, {"position", core::json::array({x, 0, 0})}
+            }));
+            const auto value = core::json::object({
+              {"size", core::json::array({4, 4})}, {"order", order}, {"layer", layer}, {"space", space}
+            });
+            (void) editor.ok("component.add", core::json::object({
+              {"entity", guid}, {"type", "sprite"}, {"value", value}
+            }));
+        };
+        sprite(40, 1, 0, "WORLD");
+        sprite(41, 0, 50, "WORLD");
+        sprite(42, 0, 0, "SCREEN");
+        int expected = 0;
+        SUBCASE("no overlap on this layer") {
+        }
+        SUBCASE("highest of two overlapping sprites") {
+            sprite(8, 0, 0, "WORLD");
+            sprite(1, 0, 0, "WORLD");
+            expected = 9;
+        }
+        SUBCASE("behind zero") {
+            sprite(-4, 0, 0, "WORLD");
+            expected = -3;
+        }
+        SUBCASE("at the limit") {
+            sprite(32767, 0, 0, "WORLD");
+            expected = 32767;
+        }
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        editor_ui_test::drop_asset(editor, panel, scope, file.root()["uuid"].as_string(), picture_of(panel).centre());
+        REQUIRE(context.selection().size() == 1);
+        const auto guid = context.selection().primary().to_string();
+        const auto info = editor.ok("entity.get", core::json::object({{"entity", guid}}));
+        const auto placed = info.root()["components"]["conjure.renderer.sprite"];
+        CHECK(placed["texture"].as_string() == file.root()["uuid"].as_string());
+        CHECK(placed["order"].as_i64(-999) == expected);
+    }
+
     TEST_CASE("viewport_panel - asset placement inside a room hits its floor above the grid") {
         editor_test::headless_editor editor = {};
         const auto prefab = placement_prefab(editor);

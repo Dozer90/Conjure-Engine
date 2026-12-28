@@ -1,5 +1,7 @@
 #pragma once
 
+#include "conjure/renderer/sprite_sheet.h"
+
 #include "conjure/assets/asset_importer.h"
 #include "conjure/assets/asset_loader.h"
 #include "conjure/assets/asset_types.h"
@@ -9,6 +11,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/json/writer.h"
+#include "conjure/core/math.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 #include "conjure/core/vfs/file_system.h"
@@ -17,6 +20,7 @@
 #include <array>
 #include <cstddef>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -78,6 +82,21 @@ namespace conjure::renderer {
             texture_wrap mWrap = texture_wrap::REPEAT;
             std::vector<texture_mip> mMips = {};
             std::string mName = {};
+            struct sheet_name {
+                u64 key = 0;
+                u32 index = 0;
+            };
+
+            struct cut {
+                sprite_sheet sheet = {};
+                sprite_grid grid = {};
+                std::vector<sheet_name> frames = {};
+                std::vector<sheet_name> clips = {};
+            };
+            std::shared_ptr<const cut> mCut = {};
+
+            friend class texture_importer;
+            [[nodiscard]] core::result<void> apply_sheet(sprite_sheet sheet);
 
         public:
             /// <summary>
@@ -186,6 +205,11 @@ namespace conjure::renderer {
             [[nodiscard]] static core::result<texture_asset> parse_blob(std::span<const std::byte> bytes);
 
             /// <summary>
+            /// The oriented width and height from a cooked texture. Checks level boundaries but skips pixel data.
+            /// </summary>
+            [[nodiscard]] static core::result<math::uvec2> read_dimensions(core::vfs::file &file, u64 offset, u64 size);
+
+            /// <summary>
             /// A small square picture of a cooked texture, for a thumbnail: the middle of the smallest level
             /// whose shorter side has at least 'side' texels (all of a smaller texture's), or its first
             /// square, at the left or the top, where the middle is transparent all over, with its own mips
@@ -227,6 +251,25 @@ namespace conjure::renderer {
                 mWrap = wrap;
             }
 
+            /// <summary>
+            /// The named frames and clips of a cut picture. Null on an ordinary texture.
+            /// </summary>
+            [[nodiscard]] const sprite_sheet *sheet() const noexcept {
+                return mCut ? &mCut->sheet : nullptr;
+            }
+
+            /// <summary>
+            /// One-based position in the frame or clip table, or zero for an unknown name or uncut picture.
+            /// </summary>
+            [[nodiscard]] u32 sheet_index(u64 key, bool clip) const noexcept;
+
+            /// <summary>
+            /// The matching cell geometry, resolved once at load. Null when sheet() is null.
+            /// </summary>
+            [[nodiscard]] const sprite_grid *grid() const noexcept {
+                return mCut ? &mCut->grid : nullptr;
+            }
+
             void set_name(std::string name) {
                 mName = std::move(name);
             }
@@ -263,13 +306,15 @@ namespace conjure::renderer {
     /// <summary>
     /// Importer settings, mirrored by the JSON object
     /// { "colourSpace": "srgb" | "linear", "filter": "linear" | "point", "wrap": "repeat" | "clamp" | "mirror",
-    /// "generateMips": true }.
+    /// "generateMips": true, "pixelsPerUnit": 100, "spriteSheet": null }.
     /// </summary>
     struct CONJURE_API texture_import_settings {
         texture_colour_space colourSpace = texture_colour_space::SRGB;
         sampler_filter filter = sampler_filter::LINEAR;
         texture_wrap wrap = texture_wrap::REPEAT;
         bool generateMips = true;
+        f32 pixelsPerUnit = 100.0f;
+        std::optional<sprite_sheet> spriteSheet = {};
 
         /// <summary>
         /// Reads the settings object; missing keys keep their defaults, an invalid value yields the

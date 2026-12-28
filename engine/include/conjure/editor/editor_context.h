@@ -28,6 +28,7 @@
 #include "conjure/core/log.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
+#include "conjure/core/uuid.h"
 #include "conjure/core/vfs/file_system.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/world.h"
@@ -427,6 +428,9 @@ namespace conjure::editor {
             u64 mSceneEdits = 0;                            // see scene_edits()
             u64 mAssetFolderRevision = 0;                   // see asset_folder_revision()
             core::event<const asset_folder_moves &> mAssetFoldersMoved = {};
+            core::uuid mDraggedAsset = {};
+            std::string mDraggedPath = {};
+            bool mMultipleDrag = false;
             u64 mLastLogSeq = 0;
             usize mRequestsPerFrame = protocol_server::DEFAULT_REQUESTS_PER_FRAME;
             bool mSceneOpen = false;
@@ -1083,6 +1087,33 @@ namespace conjure::editor {
             /// </summary>
             [[nodiscard]] u64 scene_generation() const noexcept {
                 return mSceneGeneration;
+            }
+
+            /// <summary>
+            /// Remembers the Assets row for drop diagnostics even if the record disappears. A null id ends the drag.
+            /// </summary>
+            void set_asset_drag(core::uuid id, bool multiple) {
+                mMultipleDrag = multiple;
+                if (mDraggedAsset != id) {
+                    mDraggedAsset = id;
+                    const auto *database = asset_database();
+                    mDraggedPath = id.is_null() || database == nullptr ? std::string{} :
+                      database->asset_path_of(id).value_or(std::string{});
+                }
+            }
+
+            /// <summary>
+            /// The source path at pickup, for messages only. Placement must look up the id again at delivery.
+            /// </summary>
+            [[nodiscard]] std::string_view dragged_asset_path(core::uuid id) const noexcept {
+                return id == mDraggedAsset ? std::string_view(mDraggedPath) : std::string_view{};
+            }
+
+            /// <summary>
+            /// True when the dragged asset is part of a multiple selection in Assets.
+            /// </summary>
+            [[nodiscard]] bool is_multiple_asset_drag(core::uuid id) const noexcept {
+                return mMultipleDrag && !id.is_null() && id == mDraggedAsset;
             }
 
             /// <summary>

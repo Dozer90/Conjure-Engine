@@ -251,3 +251,23 @@ public struct Light : IComponent
     /// </summary>
     public static Light Default => new Light { LightData = LightData.Default };
 }
+
+/// <summary>
+/// A pose or clip from the object's Sprite sheet. Frame and Clip are names on that sheet.
+/// </summary>
+[NativeComponent("conjure.renderer.sprite_animation")]
+[StructLayout(LayoutKind.Sequential, Size = 24)]
+public struct SpriteAnimationData : IComponent
+{
+    /// <summary>The still frame. Leave empty to show the first frame.</summary>
+    public StringId Frame;
+    /// <summary>The clip to play instead of the still frame.</summary>
+    public StringId Clip;
+    /// <summary>Playback multiplier from 0 (paused) to 16.</summary>
+    public float Speed;
+    /// <summary>Repeat instead of holding the last frame.</summary>
+    public NativeBool Loop;
+
+    /// <summary>Show the first frame and play clips on repeat at their normal speed.</summary>
+    public static SpriteAnimationData Default => new SpriteAnimationData { Speed = 1.0f, Loop = NativeBool.True };
+}

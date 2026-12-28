@@ -14,6 +14,7 @@
 #include "conjure/ecs/component.h"
 #include "conjure/ecs/entity.h"
 
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -93,6 +94,7 @@ namespace conjure::editor::ui {
 
         private:
             hierarchy_cache mCache = {};
+            std::shared_ptr<core::uuid> mDropped = std::make_shared<core::uuid>();
             std::string mFilterText = "";               // the filter field's text (hierarchy_cache::set_filter)
             std::string mRenameBuffer = "";
             std::string mScenePath = "";
