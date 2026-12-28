@@ -115,9 +115,10 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// Rebuilds the list from the context's recent projects and checks again which folders still hold a
-            /// project. The list is also rebuilt by itself whenever the recent projects change; the disk is read only
-            /// then, never every frame. A job reads it. The call waits a moment for the answers, and a drive that takes
-            /// longer fills its entries in at a later draw().
+            /// project. The next draw() also does it by itself when the recent projects changed or one was asked for
+            /// (opened, or shown in its folder); the disk is read only then, never every frame. A job reads it. The
+            /// call waits a moment for the answers, and a drive that takes longer fills its entries in at a later
+            /// draw().
             /// </summary>
             void refresh(editor_context &context);
 

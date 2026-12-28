@@ -435,6 +435,9 @@ namespace conjure::editor::ui {
         mOpenProblem.clear();
         const start_screen_entry &entry = mEntries[index];
         const auto selected = engine::project::locate(entry.root);
+        // The folder may have gone, or come back, since the list was read: the next draw reads it again, so the row
+        // says the same as the attempt.
+        mListed = false;
         if (!selected.has_value() && selected.get_error().is(engine::engine_error::PROJECT_NOT_FOUND)) {
             return keep_problem(
               core::make_error(
@@ -587,10 +590,10 @@ namespace conjure::editor::ui {
             const kit::disabled_scope off(!usable);
             pressed = kit::button(OPEN_KEY, open, kit::rect::at(corner, size));
             if (!usable) {
-                kit::tooltip(
-                  picker.unavailable.empty() ? std::string_view("There is no file picker here.") :
-                    std::string_view(picker.unavailable)
-                );
+                // The picker's own reason asks for a typed path, which this screen has no field for.
+                const std::string_view reason = picker.unavailable.empty() ?
+                  std::string_view("There is no file picker here.") : std::string_view(picker.unavailable);
+                kit::tooltip(std::format("{} File > Open Project... takes a typed path.", reason));
             }
         }
         if (pressed && usable) {
@@ -660,6 +663,7 @@ namespace conjure::editor::ui {
                 break;
             case entry_action::SHOW:
                 (void) keep_problem(show_in_folder(context, mEntries[asked]), mRecentProblem);
+                mListed = false;
                 break;
             case entry_action::REMOVE: {
                 const std::filesystem::path root = mEntries[asked].root;

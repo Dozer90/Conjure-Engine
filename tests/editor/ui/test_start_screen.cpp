@@ -353,6 +353,43 @@ TEST_SUITE("editor/ui/start_screen") {
         CHECK(editor.context().project()->description().name == "Present");
     }
 
+    TEST_CASE("start_screen - #469 opening a project whose folder went or came back updates its row") {
+        const testing::temp_directory folder = {};
+        write_project(folder, "Moved");
+        editor_test::headless_editor editor(without_project(settings_listing({
+          {folder.path().generic_string(), "Moved"},
+        })));
+        start_screen screen = {};
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, screen, scope);
+        const auto says_missing = [] {
+            return record().text_of(recorded(start_screen::RECENT_ROW_KEY)).ends_with(" Missing");
+        };
+        CHECK_FALSE(says_missing());
+
+        // The project goes while the screen is open: the row is as it was until somebody opens it.
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(folder.path() / "project.cnjr", error));
+        draw_frame(editor, screen, scope);
+        CHECK_FALSE(says_missing());
+        click(editor, screen, scope, recorded(start_screen::RECENT_ROW_KEY).id);
+        draw_frame(editor, screen, scope);
+        CHECK(screen.recent_problem().find("no longer holds a project") != std::string::npos);
+        CHECK(says_missing());
+        CHECK(recorded(start_screen::RECENT_ROW_KEY).text == kit::colour_token::DISABLED_TEXT);
+
+        // It comes back. Nobody trusts it here, so the open is refused, and the row is no longer dimmed.
+        write_project(folder, "Moved");
+        click(editor, screen, scope, recorded(start_screen::RECENT_ROW_KEY).id);
+        draw_frame(editor, screen, scope);
+        CHECK_FALSE(screen.recent_problem().empty());
+        CHECK(screen.recent_problem().find("no longer holds a project") == std::string::npos);
+        CHECK_FALSE(editor.context().host()->has_pending_project_open());
+        CHECK_FALSE(says_missing());
+        CHECK(recorded(start_screen::RECENT_ROW_KEY).text == kit::colour_token::STRONG);
+    }
+
     TEST_CASE("start_screen - a recent project can be removed from the list and from the settings file") {
         testing::temp_directory present = {};
         write_project(present, "Present");
@@ -1187,6 +1224,33 @@ TEST_SUITE("editor/ui/start_screen") {
         editor.pump();
         REQUIRE(editor.context().project() != nullptr);
         CHECK(editor.context().project()->description().name == "Picked");
+    }
+
+    TEST_CASE("start_screen - #469 without a file dialog Open Project... says why, and where a path can be typed") {
+        editor_test::headless_editor editor(without_project());
+        start_screen screen = {};
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        std::string reason = "There is no file picker here.";
+        SUBCASE("no picker at all") {}
+        SUBCASE("a picker that says why it cannot be used") {
+            reason = "No file picker found (zenity or kdialog): type the path, or install one.";
+            uiKit.kit().set_picker({
+              .pick = [](const kit::path_request &) {
+                  return std::optional<std::string>();
+              },
+              .unavailable = reason,
+            });
+        }
+        draw_frame(editor, screen, scope);
+        CHECK(recorded(start_screen::OPEN_KEY).has(kit::item_state_flags::DISABLED));
+        scope.set_mouse(recorded(start_screen::OPEN_KEY).bounds.centre(), false);
+        // Past ImGui's delay before a tooltip.
+        for (int frame = 0; frame < 40; ++frame) {
+            draw_frame(editor, screen, scope);
+        }
+        const std::string told = reason + " File > Open Project... takes a typed path.";
+        CHECK(find_text(kit::widget_kind::LABEL, told) != nullptr);
     }
 
     TEST_CASE("start_screen - #469 New Project starts with the form of File > New Project, and Create makes it") {

@@ -143,7 +143,7 @@ class CONJURE_API start_screen final
 <div class="function-declaration" id="function-refresh-1"><pre><code><span class="k">void</span> refresh(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>Rebuilds the list from the context&#x27;s recent projects and checks again which folders still hold a project. The list is also rebuilt by itself whenever the recent projects change; the disk is read only then, never every frame. A job reads it. The call waits a moment for the answers, and a drive that takes longer fills its entries in at a later <code><a href="#function-draw-1">draw</a>()</code>.</p>
+<p>Rebuilds the list from the context&#x27;s recent projects and checks again which folders still hold a project. The next <code><a href="#function-draw-1">draw</a>()</code> also does it by itself when the recent projects changed or one was asked for (opened, or shown in its folder); the disk is read only then, never every frame.</p>
 
 #### `remove_recent` {#function-remove-recent}
 
