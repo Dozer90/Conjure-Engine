@@ -657,6 +657,40 @@ namespace {
     }
 
     /// <summary>
+    /// Keeps the only worker of the editor busy (one_worker_options()) until it is released or goes.
+    /// </summary>
+    class busy_worker final {
+        private:
+            core::jobs::job_system &mJobs;
+            std::binary_semaphore mEntered{0};
+            std::binary_semaphore mRelease{0};
+            bool mReleased = false;
+
+        public:
+            explicit busy_worker(core::jobs::job_system &owner) : mJobs(owner) {
+                (void) mJobs.schedule([this] {
+                    mEntered.release();
+                    mRelease.acquire();
+                });
+                mEntered.acquire();
+            }
+
+            ~busy_worker() {
+                release();
+                mJobs.wait_idle();
+            }
+
+            busy_worker(const busy_worker &) = delete;
+            busy_worker &operator=(const busy_worker &) = delete;
+
+            void release() {
+                if (!std::exchange(mReleased, true)) {
+                    mRelease.release();
+                }
+            }
+    };
+
+    /// <summary>
     /// The unsaved-changes prompt holds an action, and once shown (a dialog's first frame is measured, the second
     /// shows it) its question is a LABEL of exactly this text.
     /// </summary>
@@ -4418,36 +4452,6 @@ TEST_SUITE("editor/ui/editor_workspace") {
         jobs.wait_idle();
 
         // The only worker is busy, which stands for a drive that takes its time.
-        class busy_worker final {
-            private:
-                core::jobs::job_system &mJobs;
-                std::binary_semaphore mEntered{0};
-                std::binary_semaphore mRelease{0};
-                bool mReleased = false;
-
-            public:
-                explicit busy_worker(core::jobs::job_system &owner) : mJobs(owner) {
-                    (void) mJobs.schedule([this] {
-                        mEntered.release();
-                        mRelease.acquire();
-                    });
-                    mEntered.acquire();
-                }
-
-                ~busy_worker() {
-                    release();
-                    mJobs.wait_idle();
-                }
-
-                busy_worker(const busy_worker &) = delete;
-                busy_worker &operator=(const busy_worker &) = delete;
-
-                void release() {
-                    if (!std::exchange(mReleased, true)) {
-                        mRelease.release();
-                    }
-                }
-        };
         busy_worker worker(jobs);
 
         ImGuiWindow *file = open_menu(editor, workspace, scope, "File");
@@ -4646,6 +4650,69 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(std::filesystem::is_directory(assets / "art"));
         CHECK_FALSE(std::filesystem::exists(assets / "vanishing"));
         CHECK(std::filesystem::is_empty(assets / "moved"));
+    }
+
+    TEST_CASE("regression - Location opens without the folders of its last listing once one was made since") {
+        // It showed them until the new listing came. Then the rows moved, and a click took the folder that was now
+        // in that place.
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        core::jobs::job_system &jobs = CONJURE_REQUIRE_NOT_NULL(editor.context().engine_context().jobs);
+        REQUIRE(jobs.worker_count() == 1);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "Assets", "Create > Material...");
+        pick_location(editor, workspace, scope, "new_material", "scenes");
+        (void) editor.ok("asset.create_folder", core::json::object({{"path", "art"}}));
+        jobs.wait_idle();
+        busy_worker worker(jobs);
+        open_location(editor, workspace, scope, "new_material");
+        CHECK(location_row("scenes") == nullptr);
+        worker.release();
+        REQUIRE(editor_test::step_until([&] {
+            draw_frame(editor, workspace, scope);
+        }, [&] {
+            return location_row("scenes") != nullptr;
+        }));
+        CHECK(location_row("art") != nullptr);
+    }
+
+    TEST_CASE("regression - Location picks no folder that came under the pointer during a click") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "Assets", "Create > Material...");
+        open_location(editor, workspace, scope, "new_material");
+        REQUIRE(editor_test::step_until([&] {
+            draw_frame(editor, workspace, scope);
+        }, [&] {
+            return location_row("scenes") != nullptr;
+        }));
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        const math::vec2 at = location_row("scenes")->bounds.centre();
+        for (const bool down : {false, false, true}) {
+            scope.set_mouse(at, down);
+            draw_frame(editor, workspace, scope);
+        }
+        // A folder made meanwhile moves the rows down by one.
+        (void) editor.ok("asset.create_folder", core::json::object({{"path", "art"}}));
+        REQUIRE(editor_test::step_until([&] {
+            draw_frame(editor, workspace, scope);
+        }, [&] {
+            return location_row("art") != nullptr;
+        }));
+        REQUIRE_FALSE(location_row("scenes")->bounds.contains(at));
+        scope.set_mouse(at, false);
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        CHECK(location_row("scenes") != nullptr);
+        CHECK(find_text(kit::widget_kind::DROPDOWN, "assets") != nullptr);
     }
 
     TEST_CASE("editor_workspace - a name that is taken outside the editor is refused while its prompt is open") {
@@ -5078,6 +5145,12 @@ TEST_SUITE("editor/ui/editor_workspace") {
             draw_frame(editor, workspace, scope);
         }
         REQUIRE(shown_in_node("assets"));
+        // Its rows move when the disk's folders come in; "scenes" holds no asset, so only the disk tells of it.
+        REQUIRE(editor_test::step_until([&] {
+            draw_frame(editor, workspace, scope);
+        }, [&] {
+            return find_text(kit::widget_kind::TREE_ROW, "scenes") != nullptr;
+        }));
         // The folder opened by a click in the panel's tree.
         std::optional<math::vec2> folder = std::nullopt;
         for (const kit::record_item &item : kit::current()->record().items()) {
