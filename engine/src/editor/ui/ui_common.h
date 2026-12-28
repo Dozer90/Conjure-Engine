@@ -188,6 +188,12 @@ namespace conjure::editor::ui::support {
     [[nodiscard]] std::string utf8_from_path(const std::filesystem::path &path);
 
     /// <summary>
+    /// A path as UTF-8 text with the separators of the system, for a field or a line a person reads, copies and pastes
+    /// ("D:\\Games" on Windows, "/home/jo/games" elsewhere).
+    /// </summary>
+    [[nodiscard]] std::string native_path_text(const std::filesystem::path &path);
+
+    /// <summary>
     /// A path the user typed or pasted, without the white space around it and without one pair of surrounding
     /// double quotes (a path copied from a file manager often carries them).
     /// </summary>

@@ -1,0 +1,196 @@
+#include "conjure/testing/doctest.h"
+
+#include "conjure/testing/temp_directory.h"
+
+#include "editor_test_support.h"
+
+#include "kit/support/kit_test_support.h"
+
+#include "editor/core/commands/starting_objects.h"
+#include "editor/ui/new_project_form.h"
+#include "editor/ui/project_flow.h"
+#include "editor/ui/ui_common.h"
+
+#include "conjure/core/types.h"
+#include "conjure/editor/editor_context.h"
+#include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/record.h"
+#include "conjure/editor/kit/tokens.h"
+#include "conjure/editor/user_settings.h"
+
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <filesystem>
+#include <format>
+#include <string>
+#include <string_view>
+
+// editor/ui/new_project_form.h (#469): the fields of a new project, which the start screen and File > New Project
+// share: what they start with and what they answer.
+
+using namespace conjure;
+using namespace conjure::editor;
+using namespace conjure::editor::ui;
+using project_flow::project_template;
+
+namespace {
+    namespace ui_support = conjure::editor::ui::support;
+
+    constexpr char SEPARATOR = static_cast<char>(std::filesystem::path::preferred_separator);
+
+    [[nodiscard]] editor_test::headless_editor_options without_project() {
+        editor_test::headless_editor_options options = {};
+        options.withProject = false;
+        return options;
+    }
+
+    /// <summary>
+    /// The form in a window of its own, over an editor whose last new project went into 'games'.
+    /// </summary>
+    class shown_form final {
+        public:
+            testing::temp_directory games = {};
+            editor_test::headless_editor editor{without_project()};
+            kit_test::kit_test_frame frame{};
+            new_project_form form = {};
+
+        public:
+            shown_form() {
+                editor.context().user_settings().newProjectLocation = games.path();
+                form.reset(editor.context());
+                (void) draw();
+            }
+
+            /// <summary>
+            /// One frame of the form; true when Enter ended an edit in it.
+            /// </summary>
+            bool draw() {
+                bool submitted = false;
+                frame.frame([this, &submitted] {
+                    submitted = form.draw(editor.context(), false);
+                });
+                return submitted;
+            }
+
+            [[nodiscard]] const kit::record_item &item(std::string_view key) {
+                const kit::record_item *found = frame.kit().record().find(key);
+                REQUIRE(found != nullptr);
+                return *found;
+            }
+
+            [[nodiscard]] const kit::record_item &field(std::string_view key) {
+                return item("##" + std::string(key));
+            }
+
+            [[nodiscard]] std::string text(const kit::record_item &shown) {
+                return std::string(frame.kit().record().text_of(shown));
+            }
+
+            /// <summary>
+            /// Starts the edit of a field and types over what it holds, without ending the edit.
+            /// </summary>
+            void type(std::string_view key, const std::string &value) {
+                ImGui::ActivateItemByID(field(key).id);
+                (void) draw();
+                (void) draw();
+                kit_test::type_text(value.c_str());
+                (void) draw();
+            }
+
+            /// <summary>
+            /// Presses and releases Enter; true when the form said so.
+            /// </summary>
+            bool enter() {
+                kit_test::key(ImGuiKey_Enter, true);
+                const bool submitted = draw();
+                kit_test::key(ImGuiKey_Enter, false);
+                (void) draw();
+                return submitted;
+            }
+
+            void click(std::string_view key) {
+                ImGui::ActivateItemByID(item(key).id);
+                (void) draw();
+                (void) draw();
+            }
+    };
+}
+
+TEST_SUITE("editor/ui/new_project_form") {
+
+    TEST_CASE("new_project_form - #469 starts with My Game where the last project went, and again after a reset") {
+        shown_form shown;
+        const project_template first = editor::support::NEEDS_SHAPES.empty() ? project_template::SIMPLE :
+          project_template::EMPTY;
+        const auto check_start = [&] {
+            CHECK(shown.form.name() == "My Game");
+            CHECK(ui_support::path_from_utf8(shown.form.location()) == shown.games.path());
+            CHECK(shown.form.chosen_template() == first);
+        };
+        check_start();
+        shown.type(new_project_form::NAME_KEY, "Other");
+        CHECK(shown.enter());
+        shown.click(new_project_form::EMPTY_KEY);
+        CHECK(shown.form.name() == "Other");
+        CHECK(shown.form.chosen_template() == project_template::EMPTY);
+        shown.form.reset(shown.editor.context());
+        check_start();
+    }
+
+    TEST_CASE("new_project_form - #469 the name's folder follows the location while it is typed, no part of it") {
+        shown_form shown;
+        const std::string location = shown.form.location();
+        CHECK(shown.form.own_folder() == std::format("{}My Game", SEPARATOR));
+        shown.type(new_project_form::NAME_KEY, "Grid Sweeper");
+        // Still being typed: the name and the folder follow, the location is what it was.
+        CHECK(shown.form.name() == "Grid Sweeper");
+        CHECK(shown.form.own_folder() == std::format("{}Grid Sweeper", SEPARATOR));
+        CHECK(shown.form.location() == location);
+        CHECK(shown.text(shown.field(new_project_form::LOCATION_KEY)) == location);
+        CHECK(shown.enter());
+
+        // White space around a name is no part of its folder, and there is none without a name or a location.
+        shown.type(new_project_form::NAME_KEY, "  Spaced  ");
+        CHECK(shown.form.own_folder() == std::format("{}Spaced", SEPARATOR));
+        CHECK(shown.enter());
+        shown.type(new_project_form::NAME_KEY, "   ");
+        CHECK(shown.form.own_folder().empty());
+        CHECK(shown.enter());
+        shown.type(new_project_form::NAME_KEY, "Back");
+        CHECK(shown.enter());
+        shown.type(new_project_form::LOCATION_KEY, " ");
+        CHECK(shown.enter());
+        CHECK(shown.form.location().empty());
+        CHECK(shown.form.own_folder().empty());
+    }
+
+    TEST_CASE("new_project_form - #469 a pasted location loses its quotes and stands as the system writes it") {
+        shown_form shown;
+        const std::string pasted = std::format("  \"{}/\" ", shown.games.path().generic_string());
+        shown.type(new_project_form::LOCATION_KEY, pasted);
+        CHECK(shown.enter());
+        const std::string location = shown.form.location();
+        CHECK(location == ui_support::native_path_text(shown.games.path()) + SEPARATOR);
+        // It ends with a separator already, so the folder after it starts without one.
+        CHECK(shown.form.own_folder() == "My Game");
+    }
+
+    TEST_CASE("new_project_form - #469 a click on a template's row chooses it, one this build cannot make says why") {
+        shown_form shown;
+        shown.click(new_project_form::EMPTY_KEY);
+        CHECK(shown.form.chosen_template() == project_template::EMPTY);
+        CHECK(shown.item(new_project_form::EMPTY_KEY).fill == kit::colour_token::ACCENT_SOFT);
+        shown.click(new_project_form::SIMPLE_KEY);
+        const kit::record_item &simple = shown.item(new_project_form::SIMPLE_KEY);
+        if (editor::support::NEEDS_SHAPES.empty()) {
+            CHECK(shown.form.chosen_template() == project_template::SIMPLE);
+            CHECK(simple.fill == kit::colour_token::ACCENT_SOFT);
+            CHECK(shown.item(new_project_form::EMPTY_KEY).fill != kit::colour_token::ACCENT_SOFT);
+        } else {
+            CHECK(shown.form.chosen_template() == project_template::EMPTY);
+            CHECK(simple.has(kit::item_state_flags::DISABLED));
+            CHECK(shown.text(simple).find(editor::support::NEEDS_SHAPES) != std::string::npos);
+        }
+    }
+}

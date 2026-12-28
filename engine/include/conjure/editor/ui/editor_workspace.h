@@ -89,6 +89,11 @@
 namespace conjure::editor::ui {
     struct layout_menu_state;
     struct layout_snapshot;
+    class new_project_form;
+
+    namespace project_flow {
+        enum class project_template : u8;
+    }
 
     namespace support {
         class folder_picker;
@@ -178,9 +183,9 @@ namespace conjure::editor::ui {
                 std::string path = "";                  // project folder (UTF-8) or scene path
                 std::string name = "";                  // CREATE_PROJECT: the project's name
                 std::shared_ptr<const project_rename> rename = {};
+                project_flow::project_template projectTemplate = {};    // CREATE_PROJECT: what its scene starts with
                 project_open_mode mode = project_open_mode::TRUSTED;    // OPEN_PROJECT: with or without its code
                 bool trustsFirst = false;               // OPEN_PROJECT: Trust and Reload, which trusts it on the way
-                bool emptyScene = false;                // retained across the unsaved scene and export prompts
                 bool mayStopExport = false;             // the person chose Stop export
                 import_step imports = import_step::ASK;
                 bool sceneSettled = false;              // the person saved the open scene or chose Discard
@@ -297,7 +302,7 @@ namespace conjure::editor::ui {
             bool mRecoverySaving = false;               // Save Scene As is up for the scene the prompt tells about
             std::string mDialogField = "";
             std::string mDialogSecondField = "";
-            bool mEmptyScene = false;
+            std::unique_ptr<new_project_form> mNewProject{};    // File > New project's fields
             std::string mDialogProblem = "";
             std::string mMessage = "";
             std::filesystem::path mMissingRecent = {};
@@ -613,8 +618,9 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// File > New project: checks the name and the folder to create the project in, then sends project.create
-            /// for <parentFolder>/<name> and project.open after the same questions as request_open_project. Fails like
-            /// request_open_project (ALREADY_EXISTS for a folder in the way).
+            /// for <parentFolder>/<name> and project.open after the same questions as request_open_project. The project
+            /// starts from the template chosen in the dialog (Simple until one was). Fails like request_open_project
+            /// (ALREADY_EXISTS for a folder in the way).
             /// </summary>
             [[nodiscard]] core::result<void> request_create_project(
               editor_context &context,

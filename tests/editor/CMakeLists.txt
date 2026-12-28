@@ -159,6 +159,8 @@ if(TARGET conjure::editor_ui)
         ui/picture_test_support.cpp
         ui/picture_test_support.h
         ui/test_asset_pictures.cpp
+        ui/test_new_project_form.cpp
+        ui/test_project_flow.cpp
         ui/test_project_icon.cpp
         ui/test_prompt.cpp
         ui/test_property_drawer.cpp

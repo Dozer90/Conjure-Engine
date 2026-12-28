@@ -5,6 +5,7 @@
 #include "conjure/editor/user_settings.h"
 
 #include "conjure/core/result.h"
+#include "conjure/core/types.h"
 
 #include <filesystem>
 #include <memory>
@@ -20,6 +21,14 @@
 // copied from a file manager with quotes around it. Main thread only.
 
 namespace conjure::editor::ui::project_flow {
+
+    /// <summary>
+    /// What the first scene of a new project holds.
+    /// </summary>
+    enum class project_template : u8 {
+        SIMPLE = 0,     // ground, a sun, a sky and a camera (needs the renderer and physics)
+        EMPTY           // no objects
+    };
 
     /// <summary>
     /// The project file a typed path names: a .cnjr file, or the one in a folder. INVALID_ARGUMENT for an empty or
@@ -59,15 +68,17 @@ namespace conjure::editor::ui::project_flow {
     void choose_scene(bool &empty);
 
     /// <summary>
-    /// Sends project.create for the folder and name, then open_project (so a project made in a folder that was there
-    /// already, untrusted, is asked about). The first command's error otherwise (a project created whose open failed
-    /// stays on disk).
+    /// Sends project.create for the folder, the name and the template (EMPTY where a build cannot make SIMPLE's
+    /// objects), then open_project (so a project made in a folder that was there already, untrusted, is asked about).
+    /// The first command's error otherwise (a project created whose open failed stays on disk). Once the project is
+    /// made its parent folder is the one the next new project starts with (editor_user_settings::newProjectLocation),
+    /// in this session and in the user configuration.
     /// </summary>
     [[nodiscard]] core::result<void> create_project(
       editor_context &context,
       const std::filesystem::path &folder,
       std::string_view name,
-      bool empty
+      project_template start
     );
 
     /// <summary>
@@ -131,4 +142,11 @@ namespace conjure::editor::ui::project_flow {
             void take();
             void ask_next(editor_context &context);
     };
+
+    /// <summary>
+    /// The folder a new project is offered in, the first of these that is there: the one the last new project went
+    /// into, the open project's parent, the parent of the project opened last, and the folder a person keeps their own
+    /// files in (platform::user_documents_directory). Empty when none is.
+    /// </summary>
+    [[nodiscard]] std::filesystem::path default_location(const editor_context &context);
 }

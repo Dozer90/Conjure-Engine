@@ -6,6 +6,7 @@
 #include "editor/core/script_build.h"
 #include "editor/ui/asset_picker.h"
 #include "editor/ui/folder_picker.h"
+#include "editor/ui/new_project_form.h"
 #include "editor/ui/own_layouts.h"
 #include "editor/ui/safe_mode_bar.h"
 #include "editor/ui/ui_common.h"
@@ -158,7 +159,8 @@ namespace conjure::editor::ui {
         mAssetPicker(std::make_unique<asset_picker>()),
         mLocation(std::make_unique<support::folder_picker>()),
         mSaveLocation(std::make_unique<support::folder_picker>()),
-        mLocateTree(std::make_unique<support::prompt_tree>()) {
+        mLocateTree(std::make_unique<support::prompt_tree>()),
+        mNewProject(std::make_unique<new_project_form>()) {
         mToolbar.mLayouts = mLayouts.get();
     }
 

@@ -7,7 +7,9 @@
 
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/kit/kit.h"
+#include "conjure/editor/log_category.h"
 #include "conjure/editor/project_trust.h"
+#include "conjure/editor/user_settings.h"
 
 #include "conjure/core/error.h"
 #include "conjure/core/jobs/job_system.h"
@@ -16,6 +18,7 @@
 #include "conjure/core/vfs/path_utils.h"
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/project.h"
+#include "conjure/platform/user_directories.h"
 
 #include <chrono>
 #include <condition_variable>
@@ -55,6 +58,32 @@ namespace conjure::editor::ui::project_flow {
             const core::result<std::string> askedKey = project_trust::project_key(*asked);
             const core::result<std::string> folderKey = project_trust::project_key(folder);
             return askedKey.has_value() && folderKey.has_value() && askedKey.value() == folderKey.value();
+        }
+
+        /// <summary>
+        /// Makes 'location' the folder the next new project starts with. The project is there whether or not the
+        /// settings can be written, so a failure is only logged.
+        /// </summary>
+        void remember_location(editor_context &context, const std::filesystem::path &location) {
+            context.user_settings().newProjectLocation = location;
+            if (context.user_config_directory().empty()) {
+                return;
+            }
+            // Read-modify-write of the shared file: what another editor changed meanwhile stays.
+            const auto saved = update_user_settings(
+              context.user_config_directory(),
+              [&location](editor_user_settings &settings) {
+                  settings.newProjectLocation = location;
+              }
+            );
+            if (!saved.has_value()) {
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR,
+                  "new projects: '{}' is remembered for this session only ({})",
+                  support::utf8_from_path(location),
+                  saved.get_error().to_string()
+                );
+            }
         }
     }
 
@@ -220,21 +249,22 @@ namespace conjure::editor::ui::project_flow {
       editor_context &context,
       const std::filesystem::path &folder,
       std::string_view name,
-      bool empty
+      project_template start
     ) {
-        const bool simple = !empty && editor::support::NEEDS_SHAPES.empty();
+        const bool simple = start == project_template::SIMPLE && editor::support::NEEDS_SHAPES.empty();
         const core::result<core::json::document> created = support::run_command(
           context,
           "project.create",
           core::json::object({
             {"path", support::utf8_from_path(folder / "")},
             {"name", core::str::trim(name)},
-            {"scene", simple ? "simple" : "empty"},
+            {"template", simple ? "simple" : "empty"},
           })
         );
         if (!created.has_value()) {
             return created.get_error();
         }
+        remember_location(context, folder.parent_path());
         return open_project(context, support::path_from_utf8(created.value().root()["projectFile"].as_string()));
     }
 
@@ -331,5 +361,30 @@ namespace conjure::editor::ui::project_flow {
             mChanged = mChanged || file != mFiles[mPass->taken];
             mFiles[mPass->taken] = std::move(file);
         }
+    }
+
+    std::filesystem::path default_location(const editor_context &context) {
+        const auto usable = [](const std::filesystem::path &folder) {
+            std::error_code ignored = {};
+            return folder.is_absolute() && std::filesystem::is_directory(core::native_path(folder), ignored);
+        };
+        const editor_user_settings &settings = context.user_settings();
+        if (usable(settings.newProjectLocation)) {
+            return settings.newProjectLocation;
+        }
+        if (context.project() != nullptr) {
+            const std::filesystem::path beside = context.project()->root_directory().parent_path();
+            if (usable(beside)) {
+                return beside;
+            }
+        }
+        if (!settings.recentProjects.empty()) {
+            const std::filesystem::path beside = settings.recentProjects.front().root.parent_path();
+            if (usable(beside)) {
+                return beside;
+            }
+        }
+        const core::result<std::filesystem::path> own = platform::user_documents_directory();
+        return own.has_value() && usable(own.value()) ? own.value() : std::filesystem::path();
     }
 }

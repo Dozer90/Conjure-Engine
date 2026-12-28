@@ -4023,6 +4023,10 @@ TEST_SUITE("editor/ui/editor_workspace") {
             REQUIRE(popup_open(editor, workspace, scope, dialog[2]));
             REQUIRE(ImGui::GetActiveID() == dialog_item(dialog[2], dialog[3]));
             REQUIRE(workspace.dialog_problem().empty());
+            if (std::string_view(dialog[3]) == "##name") {
+                // A new project starts with a name (#469), all of it selected: the form is empty once it is deleted.
+                press_key(editor, workspace, scope, ImGuiKey_Delete);
+            }
             if (std::string_view(dialog[3]) == "##path") {
                 CHECK_FALSE(dialog_button_enabled(dialog[2], "confirm"));
                 ImGui::GetIO().AddInputCharactersUTF8("   ");
@@ -5126,15 +5130,13 @@ TEST_SUITE("editor/ui/editor_workspace") {
         draw_frame(editor, workspace, scope);
         click_menu(editor, workspace, scope, "File", "New project...");
         constexpr const char *DIALOG = "new_project";
-        CHECK(find_text(kit::widget_kind::LABEL, "Ground, a sun, a sky, and a camera.") != nullptr);
-        CHECK(find_text(kit::widget_kind::LABEL, "A scene with no objects.") != nullptr);
         usize roots = 0;
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER && defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
         SUBCASE("default") {
             roots = 4;
         }
         SUBCASE("empty") {
-            click_dialog_item(editor, workspace, scope, dialog_item(DIALOG, "scene_empty"));
+            click_dialog_item(editor, workspace, scope, dialog_item(DIALOG, "template_empty"));
         }
 #endif
         type_into_dialog(editor, workspace, scope, DIALOG, "name", "Next", false);
@@ -5168,6 +5170,39 @@ TEST_SUITE("editor/ui/editor_workspace") {
         editor.pump();
         REQUIRE(editor.context().project() != nullptr);
         CHECK(editor.context().project()->description().name == "From Dialog");
+    }
+
+    TEST_CASE("editor_workspace - #469 Enter in New project's untouched form makes My Game where the last one went") {
+        constexpr const char *PROJECT_DIALOG = "new_project";
+        editor_test::headless_editor editor = {};
+        const testing::temp_directory games = {};
+        editor.context().user_settings().newProjectLocation = games.path();
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "File", "New project...");
+        REQUIRE(popup_open(editor, workspace, scope, PROJECT_DIALOG));
+        press_enter(editor, workspace, scope);
+        CHECK(workspace.dialog_problem().empty());
+        CHECK(std::filesystem::is_regular_file(games.path() / "My Game" / "My Game.cnjr"));
+        editor.pump();
+        REQUIRE(editor.context().project() != nullptr);
+        CHECK(editor.context().project()->description().name == "My Game");
+
+        // The form starts again each time it opens. What the last one left behind is gone, its location is not.
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "File", "New project...");
+        type_into_dialog(editor, workspace, scope, PROJECT_DIALOG, "name", "Left Behind", false);
+        click_dialog_button(editor, workspace, scope, PROJECT_DIALOG, "cancel");
+        click_menu(editor, workspace, scope, "File", "New project...");
+        REQUIRE(popup_open(editor, workspace, scope, PROJECT_DIALOG));
+        const kit::frame_record &record = kit::current()->record();
+        const auto &name = CONJURE_REQUIRE_NOT_NULL(record.find_id(dialog_item(PROJECT_DIALOG, "##name")));
+        const auto &folder = CONJURE_REQUIRE_NOT_NULL(record.find_id(dialog_item(PROJECT_DIALOG, "##folder")));
+        CHECK(record.text_of(name) == "My Game");
+        CHECK(support::path_from_utf8(record.text_of(folder)) == games.path());
     }
 
     TEST_CASE("editor_workspace - New project, Open project and Import take a path from the system's dialog") {
@@ -5223,7 +5258,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         click_dialog_item(editor, workspace, scope, dialog_picker("new_project", "folder"));
         CHECK(asked == std::vector<kit::path_kind>{kit::path_kind::PICK_FOLDER});
         CHECK(shown("new_project", "name") == "Picked Parent");
-        CHECK(shown("new_project", "folder") == *answer);
+        // The form writes a folder with the system's separators.
+        CHECK(support::path_from_utf8(shown("new_project", "folder")) == elsewhere.path());
         CHECK(popup_open(editor, workspace, scope, "new_project"));
         CHECK_FALSE(std::filesystem::exists(elsewhere.path() / "Picked Parent"));
         click_dialog_button(editor, workspace, scope, "new_project", "confirm");

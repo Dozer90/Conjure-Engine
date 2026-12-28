@@ -1,11 +1,11 @@
 #include "conjure/editor/ui/editor_workspace.h"
 
-#include "editor/core/commands/starting_objects.h"
 #include "editor/core/project_rename.h"
 #include "editor/core/scene_autosave.h"
 #include "editor/core/script_build.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/folder_picker.h"
+#include "editor/ui/new_project_form.h"
 #include "editor/ui/panels/asset_drop.h"
 #include "editor/ui/panels/entity_menu.h"
 #include "editor/ui/path_text.h"
@@ -122,7 +122,6 @@ namespace conjure::editor::ui {
 
         // The kit keys of the dialogs' fields and of Open scene's list; a field's ImGui id is kit::field_id(key).
         constexpr std::string_view FOLDER_FIELD = "folder";
-        constexpr std::string_view NAME_FIELD = "name";
         constexpr std::string_view FILE_FIELD = "file";
 
         /// <summary>
@@ -396,10 +395,16 @@ namespace conjure::editor::ui {
 
         /// <summary>
         /// The props of a workspace dialog: its title, and at least DIALOG_WIDTH wide (Script errors grows with its
-        /// list's widest line from there).
+        /// list's widest line from there, and New Project is as wide as the start screen's form with its margins).
         /// </summary>
         [[nodiscard]] kit::dialog_props dialog_props_of(const dialog_text &text) noexcept {
-            return {.minWidth = text.key == "script_errors" ? 520.0f : 420.0f, .prompt = true};
+            f32 width = 420.0f;
+            if (text.key == "script_errors") {
+                width = 520.0f;
+            } else if (text.key == "new_project") {
+                width = 544.0f;
+            }
+            return {.minWidth = width, .prompt = true};
         }
     }
 
@@ -549,7 +554,7 @@ namespace conjure::editor::ui {
             return core::make_error(core::error_code::INVALID_STATE, "Stop playing before you make another project.");
         }
         pending_action action(pending_kind::CREATE_PROJECT);
-        action.emptyScene = mEmptyScene;
+        action.projectTemplate = mNewProject->chosen_template();
         action.path = support::utf8_from_path(resolved.value());
         action.name = std::string(core::str::trim(name));
         return guard_action(context, std::move(action));
@@ -858,7 +863,7 @@ namespace conjure::editor::ui {
                 return project_flow::open_project(context, support::path_from_utf8(action.path), action.mode);
             case pending_kind::CREATE_PROJECT:
                 return project_flow::create_project(
-                  context, support::path_from_utf8(action.path), action.name, action.emptyScene
+                  context, support::path_from_utf8(action.path), action.name, action.projectTemplate
                 );
             case pending_kind::OPEN_SCENE:
                 return open_scene_once_imported(context, action.path, mSceneToAskAgain);
@@ -1345,7 +1350,6 @@ namespace conjure::editor::ui {
         mDialogProblem.clear();
         mDialogField.clear();
         mDialogSecondField.clear();
-        mEmptyScene = false;
         if (kind == dialog_kind::NEW_SCRIPT) {
             mScriptTemplate = 0;
             mLocation->reset(context, "scripts", true);
@@ -1359,9 +1363,8 @@ namespace conjure::editor::ui {
         if (kind == dialog_kind::ATTACH_SCRIPT || kind == dialog_kind::CREATE_PREFAB) {
             prepare_entity_dialog(context, kind);
         }
-        if (kind == dialog_kind::NEW_PROJECT && context.project() != nullptr) {
-            // Next to the open project is the likeliest place for another one.
-            mDialogSecondField = support::utf8_from_path(context.project()->root_directory().parent_path());
+        if (kind == dialog_kind::NEW_PROJECT) {
+            mNewProject->reset(context);
         }
         if (kind == dialog_kind::OPEN_SCENE) {
             // Read once when the dialog opens, not every frame it is up.
@@ -1523,30 +1526,12 @@ namespace conjure::editor::ui {
             }
             case dialog_kind::NEW_PROJECT: {
                 question.add_widgets([&] {
-                    dialog.form_row("Name");
-                    (void) kit::text_field(NAME_FIELD, mDialogField, {
-                      .placeholder = "My Game", .role = kit::type_role::BODY,
-                      .height = kit::field_height::REGULAR, .takeFocus = appearing
-                    });
-                    const std::string_view hint = "folder to create it in";
-                    system_path_field(
-                      dialog, FOLDER_FIELD, "Location", mDialogSecondField, hint, kit::path_kind::PICK_FOLDER
-                    );
+                    // Enter in a field also presses Create, so what draw() says about it is not needed.
+                    (void) mNewProject->draw(context, appearing);
                 });
-                question.add_text_line(string_builder().append_note("The project gets a folder of its own in there."));
-                constexpr auto reason = editor::support::NEEDS_SHAPES;
-                mEmptyScene = mEmptyScene || !reason.empty();
-                question.add_dropdown(
-                  "Starting Scene", {{.text = "Simple", .enabled = reason.empty()}, {.text = "Empty"}},
-                  mEmptyScene ? 1 : 0, [&](usize scene) { mEmptyScene = scene == 1; }
-                );
-                question.add_text_line(string_builder().append_note(
-                  !reason.empty() ? reason :
-                    mEmptyScene ? "A scene with no objects." : "Ground, a sun, a sky, and a camera."
-                ));
                 question.add_problem(mDialogProblem);
                 question.add_button("Create", button_look::PRIMARY, [&] {
-                    const auto created = request_create_project(context, mDialogSecondField, mDialogField);
+                    const auto created = request_create_project(context, mNewProject->location(), mNewProject->name());
                     return support::succeeded(created, mDialogProblem);
                 });
                 question.add_button("Cancel");

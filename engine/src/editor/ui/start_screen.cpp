@@ -144,7 +144,8 @@ namespace conjure::editor::ui {
         if (!resolved.has_value()) {
             return keep_problem(resolved.get_error(), mNewProblem);
         }
-        return keep_problem(project_flow::create_project(context, resolved.value(), name, mEmptyScene), mNewProblem);
+        const auto start = mEmptyScene ? project_flow::project_template::EMPTY : project_flow::project_template::SIMPLE;
+        return keep_problem(project_flow::create_project(context, resolved.value(), name, start), mNewProblem);
     }
 
     core::result<void> start_screen::open_recent(editor_context &context, usize index) {

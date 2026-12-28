@@ -198,6 +198,12 @@ namespace conjure::editor::ui::support {
         return std::string(text.begin(), text.end());
     }
 
+    std::string native_path_text(const std::filesystem::path &path) {
+        std::filesystem::path native = path;
+        const std::u8string text = native.make_preferred().u8string();
+        return std::string(text.begin(), text.end());
+    }
+
     std::string_view trim_path_text(std::string_view text) noexcept {
         std::string_view trimmed = core::str::trim(text);
         if (trimmed.size() >= 2 && trimmed.front() == '"' && trimmed.back() == '"') {
