@@ -7188,7 +7188,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             draw(editor, panel, scope);
             const auto *row = row_in(BOX, "/oneWay");
             REQUIRE(row != nullptr);
-            CHECK(text_of(*row) == "One Way");
+            CHECK(text_of(*row) == "One way");
             const auto *choice = inside(kit::widget_kind::DROPDOWN, row->bounds);
             REQUIRE(choice != nullptr);
             CHECK(text_of(*choice) == label);

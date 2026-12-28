@@ -379,7 +379,7 @@ TEST_SUITE("editor/ui/panels/preferences_panel") {
 
     TEST_CASE("preferences_panel - finding and saving Precise Intersect leaves the box style alone") {
         preferences_view view{};
-        const auto &field = CONJURE_REQUIRE_NOT_NULL(record().find(settings_window::SEARCH_KEY));
+        const auto &field = CONJURE_REQUIRE_NOT_NULL(record().find(std::format("##{}", settings_window::SEARCH_KEY)));
         ImGui::ActivateItemByID(field.id);
         view.draw(2);
         ImGui::GetIO().AddInputCharactersUTF8("sprite pixels");

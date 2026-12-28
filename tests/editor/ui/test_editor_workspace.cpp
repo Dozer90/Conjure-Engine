@@ -6245,6 +6245,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         editor_test::ui_kit uiKit;
         draw_frame(editor, workspace, scope);
         // Over the Game tab: a menu that opens takes the focus of the Game panel, and with it the mouse of its game.
+        // Play must not bring that tab to the front again.
+        editor.context().user_settings().showOnPlay = false;
         REQUIRE(workspace.show_panel("viewport"));
         draw_frame(editor, workspace, scope);
         draw_frame(editor, workspace, scope);
@@ -10059,7 +10061,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
         draw_frame(editor, workspace, scope);
         CHECK(workspace.dialog_problem() == "The script template already uses this name. Choose another name.");
         CHECK_FALSE(dialog_button_enabled(SCRIPT_DIALOG, "confirm"));
-        ImGui::ActivateItemByID(dialog_item(SCRIPT_DIALOG, "template"));
+        const auto *choice = find_text(kit::widget_kind::DROPDOWN, "Behaviour");
+        REQUIRE(choice != nullptr);
+        ImGui::ActivateItemByID(choice->id);
         draw_frame(editor, workspace, scope);
         draw_frame(editor, workspace, scope);
         const auto rows = list_rows();
@@ -12763,6 +12767,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         (void) editor.ok("scene.save");
         (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Client"}}));
         REQUIRE(context.undo().has_open_transaction());
+        REQUIRE(popup_open(editor, workspace, scope, "scene-recovery"));
+        // The window takes its height from what its first frame drew, and its buttons move with it.
         REQUIRE(popup_open(editor, workspace, scope, "scene-recovery"));
         click_dialog_button(editor, workspace, scope, "scene-recovery", "alternative");
         CHECK(context.scene_dirty());

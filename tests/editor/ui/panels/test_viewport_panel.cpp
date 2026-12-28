@@ -902,6 +902,23 @@ namespace {
             mouse(math::vec2(-40.0f), false, 4);
         }
 
+        /// As the person at the editor, whom a drag of their own never refuses. editor.ok() is a client's.
+        void act(std::string_view command, core::json::document args = core::json::document::object()) {
+            protocol_request request = {};
+            request.command = std::string(command);
+            request.args = std::move(args);
+            const auto response = context.dispatcher().dispatch(request);
+            REQUIRE(response.has_value());
+            REQUIRE_MESSAGE(response->ok, response->errorMessage);
+        }
+
+        /// A client's edit waits for the end of the person's drag (#105) and changes nothing.
+        void refuse(std::string_view command, core::json::document args = core::json::document::object()) {
+            const auto before = editor.world_hash();
+            CHECK(editor.fail(command, std::move(args)) == protocol_error_code::BUSY);
+            CHECK(editor.world_hash() == before);
+        }
+
         void roll(f32 degrees) {
             (void) editor.ok("entity.set_transform", core::json::object({
               {"entity", lamp.to_string()}, {"rotation", core::json::array({0.0f, 0.0f, degrees})}
@@ -1214,13 +1231,20 @@ TEST_SUITE("editor/ui/light_handles") {
         view.drag(view.at(view.out * 2.0f), to, false);
         REQUIRE(view.light().range > 2.5f);
         SUBCASE("the file now holds the intermediate range") {
-            (void) view.editor.ok("scene.save");
+            view.refuse("scene.save");
+            REQUIRE(view.context.scene_dirty());
+            view.act("scene.save");
             REQUIRE_FALSE(view.context.scene_dirty());
         }
-        SUBCASE("another client edited a different field") {
-            (void) view.editor.ok("component.set", core::json::object({
-              {"entity", view.lamp.to_string()}, {"path", "light.lightData.innerRange"}, {"value", 0.8f}
-            }));
+        SUBCASE("the person edited a different field") {
+            const auto edit = [&](f32 inner) {
+                return core::json::object({
+                  {"entity", view.lamp.to_string()}, {"path", "light.lightData.innerRange"}, {"value", inner}
+                });
+            };
+            view.refuse("component.set", edit(0.4f));
+            view.act("component.set", edit(0.8f));
+            REQUIRE(view.light().innerRange == 0.8f);
         }
         view.escape(to);
         CHECK(view.light().range == 2.0f);
@@ -1265,12 +1289,18 @@ TEST_SUITE("editor/ui/light_handles") {
                 view.context.selection().clear();
             }
             SUBCASE("deletion") {
-                (void) view.editor.ok("entity.destroy", core::json::object({{"entity", view.lamp.to_string()}}));
+                const auto lamp = [&]() { return core::json::object({{"entity", view.lamp.to_string()}}); };
+                view.refuse("entity.destroy", lamp());
+                view.act("entity.destroy", lamp());
             }
             SUBCASE("another tool changed this value") {
-                (void) view.editor.ok("component.set", core::json::object({
-                  {"entity", view.lamp.to_string()}, {"path", "light.lightData.range"}, {"value", 4.0f}
-                }));
+                const auto edit = [&](f32 range) {
+                    return core::json::object({
+                      {"entity", view.lamp.to_string()}, {"path", "light.lightData.range"}, {"value", range}
+                    });
+                };
+                view.refuse("component.set", edit(5.0f));
+                view.act("component.set", edit(4.0f));
                 view.escape(to);
                 CHECK(view.light().range == 4.0f);
             }
