@@ -7081,7 +7081,7 @@ TEST_SUITE("engine/export") {
 
     TEST_CASE("startup_files - what is wrong in the destination has a name and other words than the staged game") {
         // The window said that the folder holds links or unreadable files, or has changed, and never which file.
-        temp_directory directory("startup_destination");
+        temp_directory directory("export_destination");
         CONJURE_REQUIRE_OK(directory.write_text("out/project.json", "{}"));
         CONJURE_REQUIRE_OK(directory.write_text("out/saves/slot.sav", "1"));
         const auto folder = directory.path() / "out";

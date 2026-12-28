@@ -64,10 +64,14 @@ namespace editor_test {
 
     picture_editor::~picture_editor() {
         // The window's renderer lives on the engine's device, so it goes first. Then as editor_application does it:
-        // the engine shuts down while the context (whose module consumer the module manager calls) still exists.
+        // the context lets go of what it holds of the engine, among it the scene's assets, and the engine shuts down
+        // while the context (whose module consumer the module manager calls) still exists.
         use_window_renderer(false);
         mWindowRenderer.reset();
         mSwapchain.reset();
+        if (mContext != nullptr) {
+            mContext->release_engine_work();
+        }
         mApplication->shutdown();
         mContext.reset();
         mApplication.reset();
