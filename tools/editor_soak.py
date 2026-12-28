@@ -19,8 +19,8 @@ What it does comes from the layout map (LAYOUT_FILE): hand-measured window point
 (editor.layout.reset), since the editor cannot say where a panel is and no command is added for tests. Each target of
 the map names its area and its kind (a menu and its items, table rows with their context menu, fields, a scene view,
 dock tabs, splitters, keys). A picker seeded with --seed chooses weighted actions on the targets: clicks, menus (an
-item, or left open), rows and their context menus, typed fields, scrubbed numbers, clicks, orbit drags and wheel turns
-in the scene view, gizmo drags (a row selected, F to frame it, a drag from the view's centre), dock tab and splitter
+item, or left open), rows and their context menus, typed fields, scrubbed numbers, clicks, Alt + left-button orbits
+and wheel turns in the scene view (no flying), gizmo drags (select, F, drag near the centre), dock tab and splitter
 drags, and key chords (undo, redo, save, play and stop, the gizmo's keys, Delete, F). Menu items that leave the run
 (Quit, New project, Open project, Recent projects), that reach outside it (Import, Export) or that touch the user's
 clipboard (Copy UUID) are marked "avoid" in the map and never chosen; a row's context menu holds only the items every
@@ -152,9 +152,9 @@ WEIGHTS = {"click": 3.0, "menu": 2.0, "rows": 3.0, "field": 2.0, "scrub": 1.5, "
 CONTEXT_CHANCE = 0.35  # how often a rows action opens the row's context menu
 ESCAPE_CHANCE = 0.2  # how often a menu or context menu is left open, for normalise to close, instead of an item
 # What an action's steps do (actions.jsonl's "do") and the keys each takes besides "do".
-STEP_KEYS = {"click": {"at", "button"}, "move": {"at", "button"}, "drag": {"from", "to", "button"}, "text": {"text"},
-             "key": {"key"}, "chord": {"keys"}, "wheel": {"at", "notches"}, "request": {"cmd", "args"},
-             "picture": {"name"}, "wait": {"frames"}}
+STEP_KEYS = {"click": {"at", "button"}, "move": {"at", "button"}, "drag": {"from", "to", "button", "alt"},
+             "text": {"text"}, "key": {"key"}, "chord": {"keys"}, "wheel": {"at", "notches"},
+             "request": {"cmd", "args"}, "picture": {"name"}, "wait": {"frames"}}
 # The only requests a run sends, a scenario's and a replay's too: none opens, imports, exports, saves, quits or
 # writes outside the editor's frame.
 ALLOWED_REQUESTS = ("editor.layout.reset", "editor.state", "profiler.frame_stats")
@@ -427,9 +427,9 @@ def view_steps(rng: random.Random, target: dict) -> list[dict]:
     roll = rng.random()
     if roll < 0.4:
         return [click(point)]
-    if roll < 0.75:  # an orbit: the right button looks around; a context menu its release opens, normalise closes
+    if roll < 0.75:
         to = in_rect(rect, [point[0] + rng.randint(-300, 300), point[1] + rng.randint(-200, 200)])
-        return [{"do": "drag", "from": point, "to": to, "button": "right"}]
+        return [{"do": "drag", "from": point, "to": to, "button": "left", "alt": True}]
     return [{"do": "wheel", "at": point, "notches": rng.choice((-3, -2, -1, 1, 2, 3))}]
 
 
@@ -770,6 +770,8 @@ def step_problem(step) -> str:
         return "a drag's \"from\" and \"to\" must be [x, y] in whole pixels inside the window"
     if do in ("click", "move", "drag") and not named(step.get("button", "left"), docs_window.BUTTONS):
         return f"button must be one of {', '.join(docs_window.BUTTONS)}"
+    if "alt" in step and (step["alt"] is not True or step.get("button") != "left"):
+        return "an orbit holds Alt only with the left button"
     if do == "text":
         text = step.get("text")
         if not isinstance(text, str) or not text:
@@ -1231,11 +1233,23 @@ class Soak:
     def press(self, step: dict) -> None:
         """A click or a drag as the docs runner gives one (shots.give_input), every wait bounded and guarded: the
         hover frame by WATCHDOG_SECONDS and the run's guard, the waits with the button down by HELD_WAIT_SECONDS and
-        the held-button guard. The button is let go wherever the step stops (incident, shut)."""
-        button = step.get("button", "left")
+        the held-button guard. For an orbit, Alt stays down through the mouse release. Even if the guard stops the
+        run between the two presses, let_go releases everything the run pressed, in reverse order."""
         start = step["at"] if step["do"] == "click" else step["from"]
         self.pointer.move(*start)
         self.session.wait_frames(shots.HOVER_FRAMES, WATCHDOG_SECONDS, self.check)
+        if not step.get("alt"):
+            self.press_button(step)
+            return
+        try:
+            self.pointer.press("alt")
+            self.press_button(step)
+            self.pointer.release("alt")
+        finally:
+            self.pointer.let_go()
+
+    def press_button(self, step: dict) -> None:
+        button = step.get("button", "left")
         self.pointer.press(button)
         if step["do"] == "click":
             self.hold(shots.CLICK_HOLD_FRAMES)
@@ -1625,7 +1639,8 @@ def check_options(options, targets: list[dict]) -> tuple[list[dict], Picker | No
 
 def main(argv: list[str] | None = None, capture=None, clock=time.monotonic) -> int:
     """The command line. 'capture' stands in for docs_window.WindowsCapture in the tests."""
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0],
+                                     epilog="The Scene view orbits with Alt and the left button. No flying.")
     parser.add_argument("--editor", type=pathlib.Path, help="the conjure_editor to soak")
     parser.add_argument("--minutes", type=float, default=None,
                         help=f"how long the run lasts (default {DEFAULT_MINUTES:g}, or until --stop-at alone)")

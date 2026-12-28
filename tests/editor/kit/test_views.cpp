@@ -5889,11 +5889,13 @@ TEST_SUITE("editor/kit/views") {
         const std::optional<rect> painted = bounds_in(list, grab, rect{math::vec2(255.0f, 0.0f),
           math::vec2(263.0f, 220.0f)});
         REQUIRE(painted.has_value());
-        constexpr f32 EDGE = 0.5f + kit_test::EDGE_ROUNDING;
-        CHECK(painted->min.x >= 256.0f - EDGE);
-        CHECK(painted->min.x <= 256.0f + EDGE);
-        CHECK(painted->max.x <= 262.0f + EDGE);
-        CHECK(painted->max.x >= 262.0f - EDGE);
+        // The rounded fill spans 256 to 262. Its 1 px anti-aliasing fringe straddles each edge, so bounds_in
+        // finds the fully coloured vertices half a pixel inside. Allow only the normal's reciprocal-root rounding.
+        constexpr f32 EDGE = kit_test::EDGE_ROUNDING;
+        CHECK(painted->min.x >= 256.5f - EDGE);
+        CHECK(painted->min.x <= 256.5f + EDGE);
+        CHECK(painted->max.x <= 261.5f + EDGE);
+        CHECK(painted->max.x >= 261.5f - EDGE);
         CHECK(painted->min.y >= 0.0f);
         // Over the rows: its vertices come after every row's icon.
         const ImU32 ink = packed(colour_of(frame, colour_token::BODY_TEXT));

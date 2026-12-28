@@ -5490,9 +5490,11 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(outline.area.min == glm::floor(covered->min - math::vec2(4.0f)));
         CHECK(outline.thickness == 2.0f);
         CHECK(outline.radius == doctest::Approx(7.0f));
-        // Its drawn accent lies on that rectangle (the stroke's opaque core within a pixel of its edges).
+        // The 2 px stroke centres 1 px inside. Its textured quad reaches 2 px either side of that line. Even
+        // the outer vertices carry the accent colour, as the line texture supplies the transparent fringe.
+        // near adds EDGE_ROUNDING for the approximate normals at the rounded corners. No other slack is needed.
         const kit::rect drawn = bounds_in(panel, token(kit::colour_token::ACCENT), outline.area.inset(-6.0f));
-        CHECK(kit_test::near(drawn, outline.area, 1.0f));
+        CHECK(kit_test::near(drawn, outline.area.inset(-1.0f), 0.0f));
         // Every selected entity with bounds gets one; one without bounds (an empty entity) none.
         const std::string bare = editor.create_entity("Bare");
         editor.context().selection().set(std::vector<core::uuid>{guids_of(guid).front(), guids_of(bare).front()});

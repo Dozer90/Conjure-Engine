@@ -651,9 +651,8 @@ class PickerTests(unittest.TestCase):
                           + target.get("context", []) if entry.get("then") not in (None, "escape")])
 
     def test_a_row_s_context_item_and_an_orbit_leave_closing_to_normalise(self) -> None:
-        # A context item leaves its menu open when disabled, and a right button's release may open one where it ends:
-        # the run's normalise closes either, so neither action repeats its Escapes. An item that opens a dialog keeps
-        # its own (then_steps).
+        # Normalise closes a context menu left open by a disabled item. Neither a menu action nor an orbit repeats
+        # its Escapes. An item that opens a dialog keeps its own (then_steps).
         by_name = {target["name"]: target for target in self.targets}
         items = orbits = opened = 0
         for action in self.actions(10, 4000):
@@ -669,8 +668,10 @@ class PickerTests(unittest.TestCase):
             elif target["kind"] == "rows" and steps[0].get("button") == "right":
                 self.assertEqual(steps, [soak.click(clicks[0], "right"), soak.wait(soak.STEP_WAIT_FRAMES)])
                 opened += 1
-            if target["kind"] == "view" and any(step.get("button") == "right" for step in steps):
+            if target["kind"] == "view" and any(step["do"] == "drag" for step in steps):
                 self.assertEqual([step["do"] for step in steps], ["drag"])
+                self.assertEqual(steps[0]["button"], "left")
+                self.assertIs(steps[0]["alt"], True)
                 orbits += 1
         self.assertGreater(items, 20)
         self.assertGreater(opened, 5)
@@ -1117,6 +1118,41 @@ class OptionTests(SoakCase):
 
 
 class RunTests(SoakCase):
+    def test_replaying_an_orbit_holds_alt_for_only_the_left_drag(self) -> None:
+        picker = soak.Picker(map_targets(), 10, ["scene-view"])
+        action = next(item for item in (picker.next() for _ in range(100))
+                      if item["target"] == "scene-view:view" and item["steps"][0]["do"] == "drag")
+        step, = action["steps"]
+        self.assertIs(step["alt"], True)
+        self.assertEqual(step["button"], "left")
+        self.assertEqual(soak.step_problem(step), "")
+        self.assertTrue(soak.step_problem({**step, "button": "right"}))
+        self.assertTrue(soak.step_problem({**step, "alt": "ctrl"}))
+        self.assertEqual(self.run_soak("--replay", str(self.replay([action]))), 0)
+        given = self.capture.given
+        first = given.index(("press", "alt"))
+        last = given.index(("release", "alt"))
+        self.assertEqual(given[first - 1], ("move", *step["from"]))
+        self.assertEqual(given[first + 1], ("press", "left"))
+        self.assertEqual(given[last - 2:last], [("move", *step["to"]), ("release", "left")])
+        self.assertEqual(self.capture.let_go, 0)
+
+    def test_an_interrupted_orbit_releases_alt_even_when_the_mouse_press_did_not_go(self) -> None:
+        options = unittest.mock.Mock(minutes=1, stop_at=None, picture_minutes=1)
+        for before_left in (True, False):
+            with self.subTest(before_left=before_left):
+                capture = FakeCapture(trip_held="ctrl+c" if before_left else "")
+                run = soak.Soak(options, capture, [], None, None, map_targets(), self.out)
+                self.addCleanup(run.actions_file.close)
+                run.pointer = capture.pointer("window")
+                run.session = unittest.mock.Mock()
+                run.session.wait_frames.side_effect = [None, KeyboardInterrupt]
+                with self.assertRaises(KeyboardInterrupt):
+                    run.press({"do": "drag", "from": [400, 300], "to": [420, 300], "button": "left", "alt": True})
+                self.assertEqual(run.pointer.held, [])
+                self.assertEqual(capture.given.count(("let_go", "alt")), 1)
+                self.assertEqual(capture.given.count(("let_go", "left")), 0 if before_left else 1)
+
     def test_a_replay_gives_its_steps_to_the_editor_and_writes_the_report(self) -> None:
         actions = [built({"click": "toolbar:play"}, "t"), built({"chord": ["ctrl", "z"], "at": "keys"}, "t"),
                    built({"repeat": 1, "steps": [{"wheel": 2, "at": "scene-view:view"},

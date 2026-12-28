@@ -109,8 +109,8 @@ class PictureFileTests(unittest.TestCase):
 # 0xE0 prefix the dedicated keys might be expected to get, for MAPVK_VK_TO_VSC_EX (4).
 MEASURED_SCAN_CODES = {0x0D: 0x1C, 0x1B: 0x01, 0x09: 0x0F, 0x08: 0x0E, 0x2E: 0x53, 0x20: 0x39, 0x25: 0x4B, 0x26: 0x48,
                        0x27: 0x4D, 0x28: 0x50, 0x24: 0x47, 0x23: 0x4F}
-# The scan codes of the chords' keys: left Ctrl and Shift, Z, Y and F5.
-CHORD_SCAN_CODES = {**MEASURED_SCAN_CODES, 0xA2: 0x1D, 0xA0: 0x2A, 0x5A: 0x2C, 0x59: 0x15, 0x74: 0x3F}
+# The scan codes of the chords' keys and of left Alt for an orbit.
+CHORD_SCAN_CODES = {**MEASURED_SCAN_CODES, 0xA2: 0x1D, 0xA0: 0x2A, 0xA4: 0x38, 0x5A: 0x2C, 0x59: 0x15, 0x74: 0x3F}
 
 
 class FakeUser32:
@@ -1171,6 +1171,18 @@ class DesktopTests(unittest.TestCase):
                 api.user32.down = down
                 self.assertEqual(self.desk_of(api).buttons_down(), expected)
 
+    def test_a_killed_orbit_releases_the_mouse_before_alt_and_never_releases_the_users_alt(self) -> None:
+        api = desktop_api()
+        api.user32.down = {0xA4}
+        with self.assertRaisesRegex(docs_window.CaptureError, "Alt is already down"):
+            self.desk_of(api).release_stale()
+        self.assertEqual(api.user32.calls, [])
+        self.write_record(["alt", "left"])
+        api.user32.down.add(0x01)
+        self.assertEqual(self.desk_of(api).release_stale(), ["left", "alt"])
+        self.assertEqual(api.user32.calls[0][5], 0x0004)
+        self.assertEqual(api.user32.calls[1:], [("key", 1, 0xA4, 0x38, 2, docs_window.RUN_TAG)])
+
     def test_buttons_a_killed_run_left_down_are_released_when_a_run_begins(self) -> None:
         api = desktop_api(blind=True)  # a release goes whatever the watch sees
         api.user32.down = {0x01, 0x02}
@@ -1948,6 +1960,19 @@ class ChordAndWheelTests(unittest.TestCase):
         self.desk = docs_window.WindowsDesk(self.api, self.api.user32.watch, self.marker)
         self.fake = FakeDesk()
         self.pointer = docs_window.Pointer(self.fake, 7, docs_window.Guard(self.fake))
+
+    def test_orbit_alt_is_tagged_marked_and_released_even_when_the_watch_stops_the_run(self) -> None:
+        self.desk.mark_press("alt")
+        seen = self.desk.press("alt", (300, 40))
+        self.desk.confirm(seen)
+        self.assertEqual(self.desk.marked(), {"alt"})
+        self.api.user32.watch.saw_key(False, 0)
+        with self.assertRaises(docs_window.Interrupted):
+            self.desk.press("left", (300, 40))
+        self.desk.release("alt")
+        tag = docs_window.RUN_TAG
+        self.assertEqual(self.api.user32.calls, [("key", 1, 0xA4, 0x38, 0, tag), ("key", 1, 0xA4, 0x38, 2, tag)])
+        self.assertEqual(self.desk.marked(), set())
 
     def test_a_chord_is_one_call_of_tagged_presses_then_releases_in_reverse(self) -> None:
         seen = self.desk.chord([0xA2], 0x5A)

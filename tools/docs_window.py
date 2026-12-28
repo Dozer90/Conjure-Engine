@@ -7,7 +7,7 @@ mouse or keyboard (a low-level input watch: a person's input, any key, another p
 that stopped stops the run too), moves the pointer or the foreground, or puts a window over the editor, text and keys
 posted to the window, the display kept awake while a run lasts, picture files written and read with the standard
 library (PPM for cjxl, PAM and PPM from djxl, PNG for the site), and the comparison that decides whether a picture
-taken again changed. For tools/editor_soak.py also: keys with Ctrl or Shift held and the wheel, both through
+taken again changed. For tools/editor_soak.py also: keys with Ctrl or Shift held, Alt for orbits and the wheel through
 SendInput under the same guards, and the editor's memory and handle counts. The picture functions work on every OS;
 the window functions call user32, gdi32 and kernel32 through ctypes and need Windows.
 """
@@ -51,8 +51,9 @@ RUN_TAG = 0x434E4A44 ^ os.getpid()
 # low-level hook that answers too slowly, without telling, and a watch without its hooks would see no user either.
 WATCH_SECONDS = 1.0
 WATCH_START_SECONDS = 5.0
-# The mouse buttons GetAsyncKeyState reads, by virtual-key code: the physical buttons.
-BUTTON_KEYS = {"left": 0x01, "right": 0x02, "middle": 0x04, "x1": 0x05, "x2": 0x06}
+# Inputs held across frames, by physical virtual-key code. Left Alt for an orbit follows the same watch, marker and
+# cleanup as its mouse button. It is neither a mouse button in a recipe nor a modifier available to arbitrary chords.
+BUTTON_KEYS = {"left": 0x01, "right": 0x02, "middle": 0x04, "x1": 0x05, "x2": 0x06, "alt": 0xA4}
 # Fewer pixels than this between a window's top and its client area are a border, not a title bar.
 TITLE_BAR_PIXELS = 8
 # One run at a time: a run holds this named mutex from its start to its end, and Windows lets go of it when the run
@@ -428,7 +429,10 @@ class Pointer:
         pressed = False
         try:
             self.check()
-            if self.desk.buttons_down() - set(self.held):
+            unowned = self.desk.buttons_down() - set(self.held)
+            if "alt" in unowned:
+                raise Interrupted("Alt is held down: the run stopped and released the pointer")
+            if unowned:
                 raise Interrupted("a mouse button is held down: the run stopped and released the pointer")
             if self.desk.window_at(self.guard.placed) != self.window:
                 raise Interrupted("another window lies under the pointer: the run stopped and released it")
@@ -796,8 +800,7 @@ class WindowsDesk:
         return processes[0] == processes[1] != 0
 
     def buttons_down(self) -> set[str]:
-        """The mouse buttons down now, by what Windows' settings make them mean (GetAsyncKeyState reads the physical
-        buttons)."""
+        """The mouse buttons down now, by what Windows' settings make them mean, and the orbit modifier."""
         SM_SWAPBUTTON = 23
         down = {name for name, key in BUTTON_KEYS.items() if self.api.user32.GetAsyncKeyState(key) & 0x8000}
         if self.api.user32.GetSystemMetrics(SM_SWAPBUTTON):
@@ -860,11 +863,13 @@ class WindowsDesk:
                                "watch saw it, while it read the buttons down), so the run did not start")
         unmarked = sorted(down - vouched)
         if unmarked:
+            if "alt" in unmarked:
+                raise CaptureError("Alt is already down and the run cannot claim it, so the run did not start")
             named = record is not None and bool(set(unmarked) & set(record["buttons"]))
             raise CaptureError(f"the {' and '.join(unmarked)} mouse button(s) are down, and no run left them down: "
                                "someone holds them, so the run did not start"
                                + (" (a killed run's marker names them, but input came after it)" if named else ""))
-        stale = sorted(down & vouched)
+        stale = sorted(down & vouched, key=lambda name: (name == "alt", name))  # let go of the mouse first
         for button in stale:
             self.release(button)
         try:
@@ -1017,9 +1022,15 @@ class WindowsDesk:
         return {("left", True): 0x0002, ("left", False): 0x0004, ("right", True): 0x0008, ("right", False): 0x0010}[
             (physical, down)]
 
+    def orbit_alt(self, up: bool) -> None:
+        """One tagged left Alt press or release for a guarded orbit drag."""
+        if self.insert_keys([(BUTTON_KEYS["alt"], up)]) != 1:
+            error = self.api.ctypes.get_last_error()
+            raise Refused(f"Windows refused the orbit key input (error {error}): the run stopped")
+
     def press(self, button: str, point: tuple[int, int]) -> int:
-        """Sends a move to 'point', where the guard found the pointer, and the press of 'button', in one SendInput
-        call: Windows inserts them together, so no one's input comes between them and the press lands on 'point'.
+        """Presses the orbit modifier or sends a mouse press with a move to 'point' in one SendInput call, so no one's
+        input comes between the move and the press and the press lands on 'point'.
         Interrupted, with no press sent, when the run may not touch the desktop or Windows refuses the press. The count
         of the run's own input the watch saw before, for confirm. The caller holds the desk's lock and marked the
         button."""
@@ -1027,14 +1038,20 @@ class WindowsDesk:
         if reason:
             raise Interrupted(f"{reason}: the run stopped and released the pointer")
         seen = self.watch.ours
-        self.insert([self.move_input(point), (0, 0, self.button_flag(button, True))])
+        if button == "alt":
+            self.orbit_alt(False)
+        else:
+            self.insert([self.move_input(point), (0, 0, self.button_flag(button, True))])
         return seen
 
     def release(self, button: str) -> None:
         """Sends the release of 'button', never held back (it only lets go), then drops it from the marker, whether it
         went or not. Interrupted when Windows refuses it."""
         try:
-            self.insert([(0, 0, self.button_flag(button, False))])
+            if button == "alt":
+                self.orbit_alt(True)
+            else:
+                self.insert([(0, 0, self.button_flag(button, False))])
         finally:
             self.unmark(button)
 
