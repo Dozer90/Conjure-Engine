@@ -95,14 +95,17 @@ TEST_SUITE("editor/kit/wordmark") {
         kit_test::kit_test_frame frame(math::vec2(1100.0f, 1100.0f));
         // The areas of the shapes in docs/assets/brand/conjure-wordmark-on-dark.svg in its own units, from its paths:
         // the crescent, the seven letters (the holes of o and e left out) and the sparkle; the flame without its hole.
-        // A filled hole or a missing shape is off by more than the flattening's half per cent.
+        // A filled hole or a missing shape is off by more than the half per cent allowed. The flame has one per cent at
+        // 512 pixels: flattening its curves to straight lines takes 0.54 % there by itself, measured, and 0.64 % with
+        // the soft edge, while its hole filled would add 2.5 %.
         constexpr f32 LETTERS_AREA = 337.4f + 10391.2f + 10164.7f + 9548.0f + 5829.4f + 9557.0f + 5131.7f + 10220.1f +
           2316.9f;
         constexpr f32 FLAME_AREA = 13123.7f;
         for (const f32 size : {512.0f, 768.0f, 1024.0f}) {
             CAPTURE(size);
             CHECK(drawn_area(frame, "brand.wordmark", size) == doctest::Approx(LETTERS_AREA).epsilon(0.005));
-            CHECK(drawn_area(frame, "brand.flame", size) == doctest::Approx(FLAME_AREA).epsilon(0.005));
+            const f64 flameShare = size == 512.0f ? 0.01 : 0.005;
+            CHECK(drawn_area(frame, "brand.flame", size) == doctest::Approx(FLAME_AREA).epsilon(flameShare));
         }
         CHECK(log.count(core::log_level::WARN) == 0);
     }
