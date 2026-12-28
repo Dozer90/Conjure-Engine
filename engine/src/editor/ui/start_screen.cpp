@@ -679,7 +679,8 @@ namespace conjure::editor::ui {
         bool create = mNewProject->draw(area.min, area.width(), false);
         // Where the form ended: the layout goes on a row's gap below it.
         const f32 bottom = kit::layout_cursor().y - tokens.px(kit::metric::GAP_ROW);
-        const kit::button_props props = {.label = "Create", .look = kit::button_look::PRIMARY};
+        // 'fill' puts the label in the middle of a button wider than it needs to be.
+        const kit::button_props props = {.label = "Create", .look = kit::button_look::PRIMARY, .fill = true};
         const math::vec2 natural = kit::measure(props, kit.metrics(), tokens);
         const math::vec2 size(natural.x + std::round(CREATE_EXTRA_WIDTH * tokens.scale), natural.y);
         const math::vec2 corner(area.max.x - size.x, bottom + std::round(CREATE_GAP * tokens.scale));
