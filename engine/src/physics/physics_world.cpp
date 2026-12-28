@@ -612,6 +612,7 @@ void physics_world::detach() {
     mState->retiredGroups.clear();
     mState->sensorsByOwner.clear();
     mState->compounds.clear();
+    mState->oneWay.purge_ignored(nullptr);
     mState->connections = nullptr;
     mState->destroy_all_bodies();
     if (!mState->ownDeferred->empty()) {

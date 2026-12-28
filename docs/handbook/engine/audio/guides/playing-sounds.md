@@ -280,7 +280,10 @@ void apply_options(audio_engine &engine, f32 musicSlider, f32 effectsSlider, boo
 To keep music stems in step across groups, call `set_group_paused()` once on their common parent.
 All affected groups begin pausing or resuming on the same mixer block. A full command ring can delay
 the whole change until the last command arrives. A child with its own pause stays paused when you
-resume its parent.
+resume its parent. Voices started under the pause follow it, too. An individual voice pause
+survives a group resume. The [C# group example](../../../../api/csharp/Conjure/Audio.md#pause-a-sound-group)
+uses the group name. The binding resolves an empty name to `MASTER_GROUP` and rejects an unknown
+name with `NOT_FOUND`.
 
 > [!TIP]
 > Declare the groups in `audio_settings::groups` (the project file does this) rather than creating them at run
@@ -353,6 +356,20 @@ void sync_positions(audio_engine &engine, const std::vector<emitter> &emitters, 
 > `set_positions()` once with every spatial voice rather than `set_position()` hundreds of times. Doppler is off
 > by default (`dopplerFactor = 0`). When you drive a voice directly, pass its velocity each frame, including
 > zero when it stops. A one-shot played at a fixed position has no source motion.
+
+### Fade A Scene Source
+
+For a [music fade](../../../../api/csharp/Conjure/AudioSource.md#fade-in-a-sound), queue playback first.
+`audio_engine::fade_source` takes the packed entity handle, the source, a target volume, and seconds.
+The engine clamps the target to 0–2. A zero duration sets it immediately. With the audio engine
+absent, the binding writes the clamped volume directly. Supply finite values and a non-negative duration.
+
+Audio sync follows the voice's played frames. The fade waits for the sync that handles a queued play,
+or for the first Play On Start clip to load. A queued play whose clip is not loaded starts no voice.
+That ends the fade unless Play On Start is still waiting for the clip. A copied source can still hold
+another entity's handle, so sync resets the fade cursor to follow the copy's new voice from frame zero. A pause holds the cursor. A new fade samples the
+current volume and starts another linear ramp. Changing the volume or clip, stopping the sound, or
+replacing the playing voice ends the ramp. Reaching zero volume leaves playback running.
 
 ### Scene sources and listeners
 
@@ -435,6 +452,7 @@ ring counters, readable from any thread.
 | `void stop(voice_id, f32 fade = 0.005)` / `stop_all(f32)` / `pause(voice_id)` / `resume(voice_id)` / `release(voice_id)` | lifecycle |
 | `void set_volume / set_pitch / set_pan (voice_id, f32)`, `set_loop / set_spatial (voice_id, bool)`, `set_priority(voice_id, u8)`, `set_group(voice_id, group_id)`, `seek(voice_id, f64)` | per-voice setters |
 | `void set_position(voice_id, vec3, vec3 velocity = 0)` / `set_positions(span<const voice_transform>)` / `set_attenuation(voice_id, attenuation_params)` | 3D |
+| `void fade_source(u64 entity, audio_source &, f32 volume, f32 seconds)` | change volume over playback time |
 | `void apply_params(voice_id, play_params)` / `apply_source(voice_id, audio_source, group_id)` | everything at once |
 | `bool is_valid(voice_id)` / `is_playing(voice_id)`, `optional<voice_info> voice(voice_id)`, `u32 active_voice_count()` | queries |
 | `void set_listener(listener_state)` / `const listener_state &listener()` | the ear |

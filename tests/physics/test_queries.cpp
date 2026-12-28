@@ -51,6 +51,108 @@ namespace {
 
 TEST_SUITE("physics/queries") {
 
+    TEST_CASE("queries - a box sweep still finds the floor when starting at the last hit") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto floor = f.spawn_box(math::vec3(0.0f, -0.5f, 0.0f), physics::motion_type::STATIC);
+        f.run_step();
+        const physics::box_shape_desc shape = {};
+        const math::vec3 down(0.0f, -1.0f, 0.0f);
+        math::transform start = {};
+        start.position.y = 3.0f;
+        const auto approach = f.physics.shape_cast(shape, start, down, 5.0f);
+        REQUIRE(approach.has_value());
+        REQUIRE(approach->entity == floor);
+        const f32 arrival = start.position.y - approach->distance;
+        for (const f32 height : {arrival, 0.5f, 0.50005f}) {
+            CAPTURE(height);
+            start.position.y = height;
+            const auto closest = f.physics.shape_cast(shape, start, down, 1.0f);
+            REQUIRE(closest.has_value());
+            CHECK(closest->entity == floor);
+            CHECK(closest->distance == 0.0f);
+            std::array<physics::shape_cast_hit, 1> hits = {};
+            REQUIRE(f.physics.shape_cast_all(shape, start, down, 1.0f, hits) == 1);
+            CHECK(hits.front().entity == floor);
+            CHECK(hits.front().distance == 0.0f);
+        }
+    }
+
+    TEST_CASE("queries - starting overlaps put the deepest hit first even in a single slot") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto shallow = f.spawn_box(math::vec3(0.0f, -0.7f, 0.0f), physics::motion_type::STATIC);
+        const auto deep = f.spawn_box(math::vec3(0.0f, -0.55f, 0.0f), physics::motion_type::STATIC);
+        f.run_step();
+        const physics::sphere_shape_desc shape{0.25f};
+        const math::transform start = {};
+        const math::vec3 down(0.0f, -1.0f, 0.0f);
+        std::array<physics::shape_cast_hit, 2> hits = {};
+        REQUIRE(f.physics.shape_cast_all(shape, start, down, 1.0f, hits) == 2);
+        CHECK(hits[0].entity == deep);
+        CHECK(hits[1].entity == shallow);
+        CHECK(hits[0].penetrationDepth > hits[1].penetrationDepth);
+        const auto single = f.physics.shape_cast(shape, start, down, 1.0f);
+        REQUIRE(single.has_value());
+        CHECK(single->entity == deep);
+        std::array<physics::shape_cast_hit, 1> one = {};
+        REQUIRE(f.physics.shape_cast_all(shape, start, down, 1.0f, one) == 1);
+        CHECK(one.front() == hits.front());
+    }
+
+    TEST_CASE("queries - box cast lists refine shallow starts before keeping the deepest block") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto floor = f.spawn_ground();
+        // The block ends 95 mm above the floor. The shortest way out of both overlaps is up.
+        const auto block = f.spawn_box(math::vec3(0.0f, 0.045f, 0.0f), physics::motion_type::STATIC,
+          math::vec3(0.5f, 0.05f, 0.5f));
+        f.run_step();
+        const physics::box_shape_desc box = {};
+        const math::vec3 down(0.0f, -1.0f, 0.0f);
+        for (const f32 x : {-0.31f, -0.12f, 0.03f, 0.22f, 0.37f}) {
+            CAPTURE(x);
+            math::transform start = {};
+            start.position = math::vec3(x, 0.495f, 0.17f);
+            std::array<physics::shape_cast_hit, 2> hits = {};
+            REQUIRE(f.physics.shape_cast_all(box, start, down, 1.0f, hits) == 2);
+            CHECK(hits[0].entity == block);
+            CHECK(hits[1].entity == floor);
+            CHECK(std::abs(hits[0].penetrationDepth - 0.1f) < 0.002f);
+            CHECK(std::abs(hits[1].penetrationDepth - 0.005f) < 0.002f);
+            for (const auto &hit : hits) {
+                CHECK(hit.fraction == 0.0f);
+                CHECK(hit.normal.y > 0.996f);
+            }
+            std::array<physics::shape_cast_hit, 1> one = {};
+            REQUIRE(f.physics.shape_cast_all(box, start, down, 1.0f, one) == 1);
+            CHECK(one.front() == hits.front());
+        }
+    }
+
+    TEST_CASE("queries - a short sweep keeps the nearest part and breaks ties by handle") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto fixed = physics::motion_type::STATIC;
+        const auto far = f.spawn_box(math::vec3(0.0f, 1.0f, 0.0f), fixed);
+        const auto a = f.spawn_box(math::vec3(0.0f, 5.0f, 0.0f), fixed);
+        const auto b = f.spawn_box(math::vec3(0.0f, 5.0f, 0.0f), fixed);
+        f.run_step();
+        const physics::sphere_shape_desc shape{0.25f};
+        math::transform start = {};
+        start.position.y = 10.0f;
+        const math::vec3 down(0.0f, -1.0f, 0.0f);
+        std::array<physics::shape_cast_hit, 3> hits = {};
+        REQUIRE(f.physics.shape_cast_all(shape, start, down, 12.0f, hits) == 3);
+        CHECK(hits[0].entity.to_u64() == std::min(a.to_u64(), b.to_u64()));
+        CHECK(hits[1].entity.to_u64() == std::max(a.to_u64(), b.to_u64()));
+        CHECK(hits[2].entity == far);
+        std::array<physics::shape_cast_hit, 1> first = {};
+        REQUIRE(f.physics.shape_cast_all(shape, start, down, 12.0f, first) == 1);
+        CHECK(first.front() == hits.front());
+        CHECK(f.physics.shape_cast_all(shape, start, down, 12.0f, {}) == 0);
+    }
+
     TEST_CASE("regression - #482 rounded rays, overlaps, and casts use the same quarter turn") {
         core::jobs::job_system jobs = {};
         physics_fixture f(jobs, settings_without_gravity());

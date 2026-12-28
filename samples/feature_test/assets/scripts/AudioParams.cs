@@ -74,6 +74,7 @@ public sealed class AudioParams : FeatureScript
         FeatureCheck.Run("AudioParams.volume_round_trip", () =>
         {
             float original = source.Volume;
+            source.FadeTo(original, 0.0f);
             source.Volume = 0.5f;
             float read = source.Volume;
             source.Volume = original;
@@ -98,6 +99,8 @@ public sealed class AudioParams : FeatureScript
         FeatureCheck.Run("AudioParams.group_gain", () =>
         {
             float original = Audio.GetGroupGain(GroupName);
+            Audio.SetGroupPaused(GroupName, true);
+            Audio.SetGroupPaused(GroupName, false);
             Audio.SetGroupGain(GroupName, 0.5f);
             float read = Audio.GetGroupGain(GroupName);
             Audio.SetGroupGain(GroupName, original);

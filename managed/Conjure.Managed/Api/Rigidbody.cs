@@ -196,6 +196,21 @@ public readonly struct Rigidbody
     }
 
     /// <summary>
+    /// Requests sleep at the next physics step. A later WakeUp, a change of gravity, or movement of a
+    /// support can wake the body again. Static bodies are already asleep.
+    /// </summary>
+    public unsafe void Sleep()
+    {
+        if (Defer(this, static facade => facade.Sleep()))
+        {
+            return;
+        }
+        NativeApi* api = NativeBridge.RequireApi();
+        NativeBridge.Require(api->PhysicsSleep, NativeFunction.PhysicsSleep);
+        NativeCheck.ThrowIfFailed(api->PhysicsSleep(Entity.Id), NativeFunction.PhysicsSleep);
+    }
+
+    /// <summary>
     /// Wakes a sleeping body; does nothing for a static body, which cannot be woken (IsSleeping stays true).
     /// </summary>
     public unsafe void WakeUp()

@@ -557,7 +557,7 @@ phase guard (a "managed callback in progress" depth on `script_runtime`) is the 
 **Physics on a switched-off object.** Once the entity and component are resolved, the bindings check
 `scene::disabled` and `scene::inactive`. For an object with no live body they also follow the parent links,
 which can precede the inactive tag on a prefab spawned inside a query. While off, `AddForce`,
-`AddForceAtPosition`, `AddTorque`, `MoveKinematic`, `Teleport`, `WakeUp`, and `CharacterController.Move` return
+`AddForceAtPosition`, `AddTorque`, `MoveKinematic`, `Teleport`, `Sleep`, `WakeUp`, and `CharacterController.Move` return
 success for valid arguments without queuing a command or changing the stored motion. The switch check
 precedes the body kind check. A finite linear or angular velocity setter writes the corresponding field on
 the component. With the entity off, `physics_is_sleeping` and `physics_character_is_grounded` both return zero
@@ -713,6 +713,11 @@ normalisation `native_entry_descriptors()` applies to the stringified macro argu
 `test_generated_manifest_matches` compares the committed manifest (via `core::json`) with `native_entry_descriptors()`
 and `CONJURE_NATIVE_API_HASH` on count, order, names, groups, signatures and hash.
 
+Amended 2026-12-29 (#461). The table adds `physics_ignore_collision`, `physics_sleep`,
+`physics_shape_cast_all`, `audio_fade_to`, `audio_set_group_paused`, and `scene_keep`. List casts
+return the count within the larger of 1,024 and the requested capacity. Only the hits that fit
+are copied out. Stick helpers read the existing snapshot. Trigger stays use collision dispatch.
+
 ### 3.7 Asset residency from scripts (B9)
 
 `asset_load(id, typeId, priority)`: `type_of(id)` must equal `typeId` (else `ASSET_TYPE_MISMATCH`); the handle from
@@ -734,9 +739,11 @@ loads from the asset, placing, comparing and reverting a prefab, and the editor'
 
 A hold cannot be tied to a scene: `asset_load` takes no entity, and holds are keyed by uuid and shared (a second
 `asset_load` of a held uuid, from any scene's script, is a no-op). The `on_before_unload` subscription therefore
-clears `script_residency` only when `scene_manager::unload_leaves_nothing_alive` answers true: `unload_all`'s final
-`SCENE_ID_AUTHORED` pass (fired when any entity is left once the records unloaded; a non-additive load runs
-`unload_all` first), or an unload whose subtrees are every entity of the world. An unload that leaves other
+clears `script_residency` only when `scene_manager::unload_leaves_nothing_alive` answers true: in the final
+`SCENE_ID_AUTHORED` pass of `unload_all` or of a replacing load, or when the unloading subtrees are every entity.
+
+Amended 2026-12-29 (#461). A kept root outlives a replacing load, so that load's final pass keeps every hold.
+Use explicit `Release()` when a survivor finishes using an asset. An unload that leaves other
 entities alive (another scene's, an unsaved scene's authored ones, roots scripts spawned) keeps every hold, because
 the scripts on those entities may still use it. The subsystem's `shutdown` also clears it. The editor's play stop
 restores the scene snapshot without an unload, so it clears nothing. A game that streams levels additively
@@ -750,7 +757,14 @@ nothing else holds after each unload.
 `source->playbackRequest = audio_playback_request::PLAY` (stamps the column). `engine.audio_sync` (SYNC) walks
 `changed<audio_source>` chunks, issues the mixer command for each non-NONE request, resets it to NONE and writes
 `isPlaying`; `engine.audio_finish_one_shots` (FRAME_END) writes `isPlaying = false` when a voice ends (`12_audio.md`
-8, R50). PLAY on a playing source restarts it (`seek(0)`). `audio_play_one_shot` requires a LOADED clip and calls
+8, R50).
+
+Amended 2026-12-29 (#461). PLAY releases the old voice and starts a new one.
+A fade requested after PLAY follows the new voice. With no audio engine, a fade sets the source
+volume immediately. Group pause needs an audio engine. Hash zero selects the master group.
+An unknown group returns `NOT_FOUND`.
+
+`audio_play_one_shot` requires a LOADED clip and calls
 `audio_engine::play(clipRef, play_params{ retain = false, spatial = position != nullptr, volume, pitch, group =
 find_group(groupHash) })` followed by `set_position` when a position is given; the audio engine owns that voice and
 releases it in `end_frame()`.

@@ -23,7 +23,7 @@ or cgltf symbol is reachable from a public header.
 | `queries.h` | `query_filter`, `raycast_hit`, `shape_cast_hit`, `sphere_shape_desc`, `box_shape_desc`, `capsule_shape_desc`, `cast_shape_desc` |
 | `collision_mesh_asset.h` | `COLLISION_MESH_ASSET_TYPE`, `COLLISION_MESH_IMPORTER_ID`, `collision_mesh_asset` (`from_geometry`, `from_payload`, `to_payload`, positions, indices, bounds, opaque Jolt shapes) |
 | `physics_debug_draw.h` | `physics_debug_draw_flags`, abstract `physics_debug_draw` (`line`, `triangle`, `text`) |
-| `physics_world.h` | `physics_stats`, `physics_world`: `attach` / `detach`, `push_transforms`, `step`, `pull_transforms`, `collect_contact_events`, `contact_events`, forces / impulses / velocities / `teleport` / `move_kinematic` / `wake` / `sleep` / `set_gravity`, `character_move`, `character_ground`, `raycast`, `raycast_all`, `overlap_sphere`, `overlap_box`, `shape_cast`, `body_pose`, `bounds`, `stats`, `debug_draw`, `on_asset_reloaded`, `validate` |
+| `physics_world.h` | `physics_stats`, `physics_world`: `attach` / `detach`, `push_transforms`, `step`, `pull_transforms`, `collect_contact_events`, `contact_events`, forces / impulses / velocities / `teleport` / `move_kinematic` / `wake` / `sleep` / `set_gravity`, `character_move`, `character_ground`, `drop_through`, `ignore_collision`, `trigger_stays`, `raycast`, `raycast_all`, `overlap_sphere`, `overlap_box`, `shape_cast`, `shape_cast_all`, `body_pose`, `bounds`, `stats`, `debug_draw`, `on_asset_reloaded`, `validate` |
 | `register.h` | `register_components`, `register_systems`, `register_asset_types`, the four system names |
 | `physics.h` | umbrella |
 
@@ -35,6 +35,7 @@ Jolt), `jolt_temp_allocator.h` (a step's scratch block, with the heap behind it 
 `jolt_job_system.{h,cpp}` (`JPH::JobSystemWithBarrier` adapter over `core::jobs`), `jolt_layers.{h,cpp}`
 (object and broad-phase layer tables, query filters), `jolt_conversions.h`, `body_record.h` (the row table),
 `shape_builder.{h,cpp}` and `shape_cache.{h,cpp}` (collider gathering, compound shapes, shared Jolt shapes),
+`one_way_filter.{h,cpp}` (one-way passage and explicit exclusions by entity or joined part),
 `contact_collector.{h,cpp}` (the `ContactListener` and `BodyActivationListener`), `warn_limiter.h` (repeated
 diagnostics), `collision_mesh_internal.h`,
 `collision_mesh_loader.{h,cpp}`, `collision_mesh_importer.{h,cpp}` (cgltf and OBJ readers, welding),
@@ -43,6 +44,10 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
 
 ## How it works
 
+- One Way remembers support or passage for each actor part and platform piece. New contacts
+  continue a nearby plane or use the previous relative pose. A drop opens the supporting surface
+  and leaves lower shelves solid, even on the same mesh. A surviving piece keeps its passage
+  through a compound rebuild. Teleporting an actor relative to the platform clears its answer.
 - A switchable joint stores metres and a local direction. The push builds a hinge after
   teleports. A private row retains its world frame through shape changes. A body or joint scale change
   requires new anchors. A change to the centre of mass alone updates both endpoint frames in place
@@ -260,8 +265,9 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   already has back from the shape cache, for which `SetShape` does nothing, so `apply_rebuilds` wakes the
   body itself. A PROPERTIES rebuild wakes nothing for friction, restitution, mass, damping or the speed limit; a
   new `gravityFactor` or lock flag wakes the body they are set on ("Supports that change" below). The bodies asleep on a collider
-  that shrank, moved or became a trigger are woken by the push (see "Supports that change" below). And a body that already touches a collider when it becomes a trigger in place gets no
-  `TRIGGER_ENTER` for that contact, which later ends with the `EXIT` of the solid contact it began as. A chunk
+  that shrank, moved or became a trigger are woken by the push (see "Supports that change" below).
+  When a live edit changes the kind of a continuing pair, the old kind exits before the new kind enters.
+  A full event list can delay entry. A chunk
   where only `local_transform` was stamped, which is every chunk of awake bodies after a pull, is left after
   eight column lookups. The same pass is where a root body made of colliders alone follows its
   `local_transform` (pose and scale, `follow_root_transform`, shared with the `rigid_body` rows): no other query
@@ -412,9 +418,11 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   `system_context` builds every chunk view with itself as the validating context, so the Debug write
   validation checks the pull's writes against the system's declaration without binding the query.
 - **Contacts (R6).** The listener records raw added / persisted / removed contacts into per-slot
-  buffers, except the persisted contacts of sensor pairs: a trigger
-  pair has no `STAY`, so nothing would read them, and a body resting in a static trigger would spend one record
-  of every step's budget. `collect_contact_events` merges them, sorts twice
+  buffers. It skips ordinary persists of sensor pairs. The owner builds `trigger_stays()` on demand from
+  continuing overlaps, excluding transition steps. A pair kept for a late exit has no stay after it
+  parts or becomes solid. If it overlaps as a trigger again before that exit, the visit continues.
+  The stay list has a separate `maxContactEventsPerStep` cap.
+  `collect_contact_events` merges the raw records, sorts twice
   with the stable `core::radix_sort_u64` (sub-shape pair, then body pair) and folds each body pair into
   one `ENTER` / `STAY` / `EXIT` (or `TRIGGER_ENTER` / `TRIGGER_EXIT`) per step using a pair table, so the
   span is sorted by body id pair, and which events it holds does not depend on which thread recorded what.
@@ -622,9 +630,9 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   The editor caches this extra world until an edit, structure change, layer change, or collision mesh event.
   The next Edit query pays the full construction cost. Play and Pause use the simulation.
   Release the snapshot before stopping the jobs it shares with the simulation.
-- **Queries.** `raycast`, `raycast_all` (the nearest hits that fit the span, sorted by distance: once the
-  span is full a nearer hit replaces the farthest kept and the collector's early-out fraction follows the
-  farthest kept), `overlap_sphere`, `overlap_box`, `shape_cast` (sphere / box / capsule) through the
+- **Queries.** Both `raycast` and `raycast_all` see triangle back faces. The list keeps one nearest hit per
+  part, so a ray through a closed mesh counts its entry once. When the span is full, the farthest retained
+  hit limits the search. These rays, `overlap_sphere`, `overlap_box`, `shape_cast`, and `shape_cast_all` go through the
   narrow-phase query with layer mask, static, trigger and ignore filters. Rays are clamped to 1e6 m (an
   infinite `maxDistance` means unlimited) and a non-finite origin, rotation or direction yields nothing.
   Calling one (or `body_pose` / `debug_draw`) while `push_transforms`, `step` or `pull_transforms` runs

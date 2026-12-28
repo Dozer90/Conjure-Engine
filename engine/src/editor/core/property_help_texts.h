@@ -76,7 +76,7 @@ namespace conjure::editor::help {
     }};
 
     // Component fields and the fields of the structs inside them, by registered type name.
-    inline constexpr std::array<help_entry, 176> FIELD_TEXTS = {{
+    inline constexpr std::array<help_entry, 181> FIELD_TEXTS = {{
         // Scene
         {"conjure.scene.local_transform", "position",
           "Where the entity is, in metres, measured from its parent, or from the centre of the world without one."},
@@ -524,6 +524,21 @@ namespace conjure::editor::help {
           "FXAA smooths every edge in the finished picture. It costs little and softens the picture slightly."},
         {"conjure.renderer.anti_aliasing_settings", "fxaaSubpixel",
           "How much FXAA softens the picture, from 0 (sharpest) to 1 (softest)."},
+        {"conjure.physics.box_collider", "oneWay",
+          "Choose the local side that stops bodies and characters. They can pass through the other side. "
+          "Triggers still detect from both sides."},
+        {"conjure.physics.sphere_collider", "oneWay",
+          "Choose the local side that stops bodies and characters. They can pass through the other side. "
+          "Triggers still detect from both sides."},
+        {"conjure.physics.capsule_collider", "oneWay",
+          "Choose the local side that stops bodies and characters. They can pass through the other side. "
+          "Triggers still detect from both sides."},
+        {"conjure.physics.convex_collider", "oneWay",
+          "Choose the local side that stops bodies and characters. They can pass through the other side. "
+          "Triggers still detect from both sides."},
+        {"conjure.physics.mesh_collider", "oneWay",
+          "Choose the local side that stops bodies and characters. Triggers detect both sides. Dropping through "
+          "a shelf leaves lower shelves solid, even on this mesh."},
     }};
 
     // Project settings, by section ("" for the project's own members) and key ("" for every entry of a list).

@@ -1528,8 +1528,12 @@ its mesh renderer went: amended 2026-12-23, foundation sweep A14-4) and, only wh
 `physics::register_components`; `physics::register_asset_types` (R44); `physics::register_systems(scheduler, physics_world &)` registering
 `physics.push_transforms` (PHYSICS_STEP, before step), `physics.step` (PHYSICS_STEP, `MAIN_THREAD`),
 `physics.pull_transforms` and `physics.contact_events` (FIXED_END; the latter fills
-`physics_world::contact_events()`, read by `scripting.collision_dispatch` in the next step's FIXED_UPDATE, R6);
-reads `frame_info.fixedDeltaTime`.
+`physics_world::contact_events()`, read by `scripting.collision_dispatch` in the next step's FIXED_UPDATE, R6).
+The step reads `frame_info.fixedDeltaTime`.
+
+Amended 2026-12-29 (#461). At dispatch the scripting subsystem also reads `physics_world::trigger_stays()`
+if a loaded class overrides `OnTriggerStay`. Scripts then see the previous step's overlaps
+before their fixed update, without another system.
 
 **Needs from `audio` (wave 2, no `ecs` dependency):** `audio_engine(settings)` with logical source/listener
 state on the `null` backend and `audio::register_asset_types`; the engine's `audio_subsystem` registers the audio

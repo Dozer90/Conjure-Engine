@@ -505,6 +505,13 @@ thread; a handler may request loads, but not change the scene. The scene module 
 
 ### 3.11 Loading and unloading scenes (`scene_manager`)
 
+Amended 2026-12-29 (#461). `scene_manager::keep` marks a live root and protects its current subtree
+on unload and replacement. Attaching the root to a parent clears the mark. An unload handler may
+release a mark for the next transition, but cannot mark a new survivor. Before retiring records,
+the manager retains the bound assets of each surviving entity. Their lifetime follows the entity,
+including a child detached later. Reloading a level can create a second copy of a kept object.
+Create persistent objects in a start-up scene that loads only once.
+
 ```text
 load(assetId, mode)                       [main, synchronous; startup step 20]
     handle = assets.load_blocking(assetId); doc = handle.get<scene_asset>()   // dependencies terminal (05 D9)
@@ -520,27 +527,36 @@ scene.apply_pending_loads (FRAME_BEGIN, EXCLUSIVE):
         !batch{handle}.is_complete() -> stop
         apply_document(handle.get<scene_asset>(), mode, batch{handle}); drop
 apply_document(doc, mode, batch):
-    REPLACE: unload_all(); scene.settings = doc.settings; scene.name = doc.name
-    record = mLoaded.emplace(scene_id, doc.name, assetId, batch); guids = REPLACE ? KEEP : REGENERATE_ON_CONFLICT
+    guids = REGENERATE_ON_CONFLICT
+    REPLACE:
+        check_loadable(doc.archive); hold_kept_assets(); retire_scenes()
+        if no kept roots before deferred releases: guids = KEEP
+        finish_change(); scene.settings = doc.settings; scene.name = doc.name
+    record = mLoaded.emplace(scene_id, doc.name, assetId, batch)
     report = instantiate_archive(scene, doc.archive, 1, {owner = record.id, guids}, roots)
     order roots per doc.roots (2.3 rules); record.roots = roots; on_loaded.emit(record.id)
 unload(sceneId):
-    on_before_unload.emit(sceneId, record.roots)                  // scripting: these subtrees' instances (R29)
-    for root in record.roots (reverse): scene.destroy_now(root)   // cascades through observers (3.6)
+    hold_kept_assets(); retire_record(sceneId); finish_change()
+retire_record(sceneId):
+    move kept roots to SCENE_ID_AUTHORED; collect outgoing roots
+    on_before_unload.emit(sceneId, outgoing)                       // these subtrees' instances (R29)
+    for root in outgoing (reverse): scene.destroy_now(root)
     release record (batch handles drop); assets.collect()
 unload_all():
-    for each record in reverse load order: unload(record.id)
-    if world.entity_count() > 0: on_before_unload.emit(SCENE_ID_AUTHORED, scene.roots)   // every instance goes
-    scene.clear(); retire any record a handler loaded meanwhile (then assets.collect())
+    clear all keep marks; retire_scenes(); finish_change()
+retire_scenes():
+    for each record in reverse load order: retire_record(record.id)
+    if remaining entities must go: on_before_unload.emit(SCENE_ID_AUTHORED, outgoing roots)
+    clear unkept entities; retire any record a handler loaded meanwhile
 unload_leaves_nothing_alive(sceneId, roots, unloading)  [const; asked by on_before_unload handlers]
-    unloading.clear(); if sceneId == SCENE_ID_AUTHORED: return true
+    unloading.clear(); if sceneId == SCENE_ID_AUTHORED and no kept roots: return true
     for root in roots: tree.collect_subtree(root, unloading)      // depth first
     return unloading.size() >= world.entity_count()
 ```
 
 Additive loads never touch `settings` (one DEBUG log when they differ). A root reparented under another
 scene's root changes owner implicitly (`root_entry::owner` exists only while the entity is a root). `unload_all`
-unloads in reverse load order then `scene.clear()`s remaining authored entities (shutdown step 2, REPLACE loads).
+unloads in reverse load order and clears remaining authored entities (shutdown step 2).
 
 Script teardown follows one rule (R29). The engine's `scripting_subsystem` handles `on_before_unload` while every
 root is still alive: when `unload_leaves_nothing_alive` is true it runs `destroy_all(true)`, otherwise
@@ -959,14 +975,15 @@ namespace conjure::scene {
             [[nodiscard]] core::result<scene_id> load_file(core::vfs::file_system &fs, std::string_view path, load_mode mode = load_mode::REPLACE);
             [[nodiscard]] load_request_id request_load(const assets::asset_id &id, load_mode mode = load_mode::ADDITIVE);
             void request_unload(scene_id id);
+            [[nodiscard]] bool keep(ecs::entity root, bool enabled = true);
             [[nodiscard]] core::result<void> unload(scene_id id);
             void unload_all();
             void apply_pending_loads();                                   // body of scene.apply_pending_loads
             [[nodiscard]] bool is_loaded(scene_id id) const noexcept;    // also find_loaded(asset_id), loaded_scenes(), pending_count()
             [[nodiscard]] bool is_load_pending(const assets::asset_id &id) const noexcept;   // requested, not yet applied (scene_is_load_pending, R55)
+            // For on_before_unload handlers: clears 'unloading', fills it with the roots' subtrees. True when they are
+            // every entity, and for SCENE_ID_AUTHORED with no kept root, which leaves 'unloading' empty (3.11).
             [[nodiscard]] bool unload_leaves_nothing_alive(scene_id id, std::span<const ecs::entity> roots, std::vector<ecs::entity> &unloading) const;
-                                                                          // for on_before_unload handlers: clears 'unloading', fills it with the roots'
-                                                                          // subtrees; true for SCENE_ID_AUTHORED or when they are every entity (3.11)
             [[nodiscard]] core::event<scene_id, std::span<const ecs::entity>> &on_before_unload() noexcept;
             [[nodiscard]] core::event<scene_id> &on_loaded() noexcept;
             [[nodiscard]] core::event<load_request_id, const core::error &> &on_load_failed() noexcept;

@@ -1241,6 +1241,26 @@ namespace conjure::editor::ui {
         }
 
         [[nodiscard]] std::string choice_label(const core::reflect::enum_info &info, std::string_view name) {
+            if (info.name == "conjure.physics.one_way_face") {
+                if (name == "UP") {
+                    return "Up (+Y)";
+                }
+                if (name == "DOWN") {
+                    return "Down (-Y)";
+                }
+                if (name == "RIGHT") {
+                    return "Right (+X)";
+                }
+                if (name == "LEFT") {
+                    return "Left (-X)";
+                }
+                if (name == "FORWARD") {
+                    return "Forward (-Z)";
+                }
+                if (name == "BACK") {
+                    return "Back (+Z)";
+                }
+            }
             if (info.name == "conjure.physics.platform_leave") {
                 if (name == "KEEP_SIDEWAYS_SPEED") {
                     return "Keep Sideways Speed";

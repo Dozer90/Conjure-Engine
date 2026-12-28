@@ -6,6 +6,41 @@ using Conjure;
 
 namespace Conjure.TestScripts;
 
+/// <summary>Checks both stick helpers against a frame supplied by the host.</summary>
+public sealed class StickProbe : ScriptBehaviour
+{
+    public float X;
+    public float Y;
+    public float RightLength;
+    public float Raw;
+    public float Trigger;
+    public float Boundary;
+    public int Refusals;
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        Vector2 left = Input.LeftStick(3, 0.25f);
+        X = left.X;
+        Y = left.Y;
+        Raw = Input.GamepadAxis(3, GamepadAxis.LeftX);
+        Trigger = Input.GamepadAxis(3, GamepadAxis.RightTrigger);
+        Boundary = Input.LeftStick(3, 0.5f).Length();
+        RightLength = Input.RightStick(3).Length();
+        Refusals = 0;
+        foreach (float invalid in new[] { -0.1f, 1.0f, float.NaN, float.PositiveInfinity })
+        {
+            try
+            {
+                _ = Input.RightStick(3, invalid);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                ++Refusals;
+            }
+        }
+    }
+}
+
 /// <summary>Records a tap as press (1), release (2), and the current down level (4) for each device.</summary>
 public sealed class FixedInputProbe : ScriptBehaviour
 {

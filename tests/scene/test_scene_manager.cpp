@@ -116,6 +116,192 @@ namespace {
 
 TEST_SUITE("scene/scene_manager") {
 
+    TEST_CASE("scene_manager - keep protects the live tree and its assets through explicit unload") {
+        manager_fixture fixture = {};
+        scene::scene_manager &manager = fixture.manager();
+        const core::result<scene::scene_id> loaded = manager.load(fixture.sceneA);
+        CONJURE_REQUIRE_OK(loaded);
+        const ecs::entity root = fixture.scene().find_guid(test_uuid(10));
+        const ecs::entity child = fixture.scene().find_guid(test_uuid(11));
+        CHECK_FALSE(manager.keep(child));
+        REQUIRE(manager.keep(root));
+        REQUIRE(manager.keep(root));
+        std::vector<ecs::entity> removed = {};
+        const core::event_subscription subscription =
+          manager.on_before_unload().subscribe([&](scene::scene_id id, std::span<const ecs::entity> roots) {
+              CHECK_FALSE(manager.unload_leaves_nothing_alive(id, roots, removed));
+          });
+        const ecs::entity other = fixture.scene().find_guid(test_uuid(12));
+        const ecs::entity sibling = fixture.scene().find_guid(test_uuid(13));
+        CONJURE_REQUIRE_OK(manager.unload(loaded.value()));
+        CHECK(removed == std::vector<ecs::entity>{other, sibling});
+        CHECK(manager.loaded_scenes().empty());
+        CHECK(fixture.scene().root_owner(root) == scene::SCENE_ID_AUTHORED);
+        CHECK(fixture.scene().tree().parent_of(child) == root);
+        CHECK(fixture.base.assets.state_of(fixture.sceneA) == assets::asset_state::UNLOADED);
+        CHECK(fixture.base.assets.state_of(fixture.blob) == assets::asset_state::LOADED);
+        CONJURE_REQUIRE_OK(fixture.scene().destroy_now(root));
+        CHECK_FALSE(manager.keep(root));
+        CHECK_FALSE(fixture.scene().contains(child));
+        (void) fixture.base.assets.collect();
+        CHECK(fixture.base.assets.state_of(fixture.blob) == assets::asset_state::UNLOADED);
+    }
+
+    TEST_CASE("scene_manager - a survivor keeps its own assets after unmarking parenting or detaching") {
+        manager_fixture fixture = {};
+        auto &manager = fixture.manager();
+        const auto loaded = manager.load(fixture.sceneA);
+        CONJURE_REQUIRE_OK(loaded);
+        const auto root = fixture.scene().find_guid(test_uuid(10));
+        const auto child = fixture.scene().find_guid(test_uuid(11));
+        const auto holder = CONJURE_REQUIRE_NOT_NULL(fixture.base.world.get<test_asset_holder>(root));
+        CONJURE_REQUIRE_OK(fixture.base.world.add<test_asset_holder>(child, holder));
+        REQUIRE(manager.keep(root));
+        CONJURE_REQUIRE_OK(manager.unload(*loaded));
+        ecs::entity survivor = root;
+        SUBCASE("unmarked") {
+            REQUIRE(manager.keep(root, false));
+        }
+        SUBCASE("parented") {
+            const auto hand = fixture.base.create("hand");
+            CONJURE_REQUIRE_OK(fixture.scene().set_parent(root, hand));
+        }
+        SUBCASE("detached child") {
+            CONJURE_REQUIRE_OK(fixture.scene().set_parent(child, ecs::NULL_ENTITY));
+            CONJURE_REQUIRE_OK(fixture.scene().destroy_now(root));
+            survivor = child;
+        }
+        const auto room = manager.load(fixture.sceneB, scene::load_mode::ADDITIVE);
+        CONJURE_REQUIRE_OK(room);
+        CONJURE_REQUIRE_OK(manager.unload(*room));
+        (void)fixture.base.assets.collect();
+        CHECK(fixture.base.assets.state_of(fixture.blob) == assets::asset_state::LOADED);
+        const auto *live = fixture.base.world.get<test_asset_holder>(survivor);
+        REQUIRE(live != nullptr);
+        CHECK(live->asset.get() != nullptr);
+        CONJURE_REQUIRE_OK(fixture.scene().destroy_now(survivor));
+        (void)fixture.base.assets.collect();
+        CHECK(fixture.base.assets.state_of(fixture.blob) == assets::asset_state::UNLOADED);
+    }
+
+    TEST_CASE("scene_manager - clearing Keep during a same-level reload leaves both copies for this change") {
+        manager_fixture fixture = {};
+        auto &manager = fixture.manager();
+        CONJURE_REQUIRE_OK(manager.load(fixture.sceneA));
+        const auto music = fixture.scene().find_guid(test_uuid(10));
+        REQUIRE(manager.keep(music));
+        bool cleared = false;
+        const auto before = manager.on_before_unload().subscribe(
+          [&](scene::scene_id, std::span<const ecs::entity>) {
+              if (!cleared) {
+                  cleared = manager.keep(music, false);
+              }
+          });
+        testing::log_capture logs = {};
+        const auto again = manager.load(fixture.sceneA);
+        CONJURE_REQUIRE_OK(again);
+        REQUIRE(cleared);
+        CHECK(logs.contains(core::log_level::WARN, "2 guid collision(s)"));
+        CHECK(fixture.scene().find_guid(test_uuid(10)) == music);
+        const auto incoming = manager.info(*again);
+        REQUIRE(incoming.has_value());
+        REQUIRE(incoming->roots.size() == 2);
+        CHECK(incoming->roots[0] != music);
+        CONJURE_REQUIRE_OK(manager.load(fixture.sceneB));
+        CHECK_FALSE(fixture.scene().contains(music));
+    }
+
+    TEST_CASE("scene_manager - unload callbacks can unmark but cannot promise a new survivor") {
+        manager_fixture fixture = {};
+        auto &manager = fixture.manager();
+        CONJURE_REQUIRE_OK(manager.load(fixture.sceneA));
+        const auto kept = fixture.scene().find_guid(test_uuid(10));
+        const auto other = fixture.scene().find_guid(test_uuid(12));
+        const auto child = fixture.scene().find_guid(test_uuid(13));
+        REQUIRE(manager.keep(kept));
+        bool called = false;
+        const auto before = manager.on_before_unload().subscribe(
+          [&](scene::scene_id, std::span<const ecs::entity>) {
+              if (!called) {
+                  called = true;
+                  CHECK_FALSE(manager.keep(other));
+                  CHECK(manager.keep(child, false));
+                  CHECK(manager.keep(kept, false));
+              }
+          });
+        SUBCASE("shutdown") {
+            manager.unload_all();
+            CHECK_FALSE(fixture.scene().contains(kept));
+        }
+        SUBCASE("replace") {
+            CONJURE_REQUIRE_OK(manager.load(fixture.sceneB));
+            CHECK(fixture.scene().contains(kept));
+            CONJURE_REQUIRE_OK(manager.load(fixture.sceneA));
+            CHECK_FALSE(fixture.scene().contains(kept));
+        }
+        CHECK(called);
+        CHECK_FALSE(fixture.scene().contains(other));
+    }
+
+    TEST_CASE("scene_manager - a failed replacement preserves marks and a reload remaps the incoming tree") {
+        manager_fixture fixture = {};
+        scene::scene_manager &manager = fixture.manager();
+        CONJURE_REQUIRE_OK(manager.load(fixture.sceneA));
+        const ecs::entity root = fixture.scene().find_guid(test_uuid(10));
+        const ecs::entity child = fixture.scene().find_guid(test_uuid(11));
+        const ecs::entity authored = fixture.base.create("discard");
+        const core::result<ecs::entity> raw = fixture.base.world.create_entity();
+        CONJURE_REQUIRE_OK(raw);
+        REQUIRE(manager.keep(root));
+        core::vfs::memory_file_system files = {};
+        CHECK_FALSE(manager.load_file(files, "absent.scene.json").has_value());
+        CHECK(fixture.scene().contains(authored));
+        CHECK(fixture.scene().contains(root));
+        testing::log_capture logs = {};
+        const core::result<scene::scene_id> again = manager.load(fixture.sceneA);
+        CONJURE_REQUIRE_OK(again);
+        CHECK(logs.contains(core::log_level::WARN, "2 guid collision(s)"));
+        CHECK_FALSE(fixture.scene().contains(authored));
+        CHECK_FALSE(fixture.scene().contains(raw.value()));
+        CHECK(fixture.scene().find_guid(test_uuid(10)) == root);
+        CHECK(fixture.scene().tree().parent_of(child) == root);
+        const std::optional<scene::loaded_scene_info> incoming = manager.info(again.value());
+        REQUIRE(incoming.has_value());
+        REQUIRE(incoming->roots.size() == 2);
+        const ecs::entity copy = incoming->roots[0];
+        CHECK(copy != root);
+        REQUIRE(fixture.scene().tree().children_of(copy).size() == 1);
+        const ecs::entity copyChild = fixture.scene().tree().children_of(copy)[0];
+        CHECK(copyChild != child);
+        CHECK(fixture.scene().tree().parent_of(copyChild) == copy);
+        CONJURE_CHECK_OK(fixture.scene().validate());
+        REQUIRE(manager.keep(root, false));
+        CONJURE_REQUIRE_OK(manager.load(fixture.sceneB));
+        CHECK_FALSE(fixture.scene().contains(root));
+        CHECK_FALSE(fixture.scene().contains(child));
+    }
+
+    TEST_CASE("scene_manager - parenting and ending a Play session forget kept roots") {
+        manager_fixture fixture = {};
+        scene::scene_manager &manager = fixture.manager();
+        const ecs::entity root = fixture.base.create("kept");
+        REQUIRE(manager.keep(root));
+        SUBCASE("parenting then detaching does not reinstate the mark") {
+            const ecs::entity parent = fixture.base.create("parent");
+            CONJURE_REQUIRE_OK(fixture.scene().set_parent(root, parent));
+            CONJURE_REQUIRE_OK(fixture.scene().set_parent(root, ecs::NULL_ENTITY));
+        }
+        SUBCASE("restoring edit records cancels the Play mark") {
+            manager.restore_records(manager.capture_records());
+        }
+        SUBCASE("shutdown clears even a kept root") {
+            manager.unload_all();
+            CHECK_FALSE(fixture.scene().contains(root));
+        }
+        CONJURE_REQUIRE_OK(manager.load(fixture.sceneB));
+        CHECK_FALSE(fixture.scene().contains(root));
+    }
+
     TEST_CASE("scene_manager - load replace sets settings and roots") {
         manager_fixture fixture = {};
         scene::scene_manager &manager = fixture.manager();

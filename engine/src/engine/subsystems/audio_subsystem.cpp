@@ -167,6 +167,7 @@ core::result<void> audio_subsystem::register_systems(ecs::scheduler &scheduler, 
           [this](ecs::world &world, ecs::entity target, ecs::component_id, ecs::command_buffer &) {
               mStolenOneShots.erase(target);
               mWaiting.erase(target);
+              mServices->audio->cancel_source_fade(target.to_u64());
               this->release_voice_of(target);
               if (!mToldOff.empty()) {
                   if (const auto told = mToldOff.find(target); told != mToldOff.end()) {
@@ -182,6 +183,7 @@ core::result<void> audio_subsystem::register_systems(ecs::scheduler &scheduler, 
         // A source that is off when its entity is destroyed gets no REMOVED.
         mObservers.push_back(mServices->world->observe_destroyed(
           [this](ecs::world &, ecs::entity target, ecs::command_buffer &) {
+              mServices->audio->cancel_source_fade(target.to_u64());
               if (!mToldOff.empty()) {
                   mToldOff.erase(target);
               }
@@ -464,6 +466,7 @@ void audio_subsystem::sync_source(
             ++mStats.requestsHandled;
             break;
         case audio::audio_playback_request::STOP:
+            engine.cancel_source_fade(entity.to_u64());
             if (valid) {
                 engine.stop(source.handle.voice);
             }
@@ -497,6 +500,9 @@ void audio_subsystem::sync_source(
         valid = engine.is_valid(source.handle.voice);
     }
 
+    if (!waits) {
+        engine.sync_source_fade(entity.to_u64(), source);
+    }
     if (valid) {
         engine.apply_source(source.handle.voice, source, group_of(source));
         motion_sample &motion = mVoices.at(entity).motion;
@@ -529,6 +535,7 @@ void audio_subsystem::rest_source(ecs::entity entity, audio::audio_source &sourc
             );
         }
     }
+    mServices->audio->cancel_source_fade(entity.to_u64());
     release_voice_of(entity);
     source.handle = {};
     source.isPlaying = false;
@@ -619,6 +626,8 @@ void audio_subsystem::adopt_or_reset(ecs::entity entity, audio::audio_source &so
     }
     source.handle = {};
     source.isPlaying = false;
+    // Play may still be queued. Leave that request's fade for the new voice to pick up during sync.
+    mServices->audio->reset_fade_cursor(entity.to_u64());
 }
 
 void audio_subsystem::release_voice_of(ecs::entity entity) {

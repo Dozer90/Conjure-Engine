@@ -154,6 +154,8 @@ std::string_view conjure::scripting::to_string(script_callback callback) noexcep
             return "DISABLE";
         case script_callback::TIMER:
             return "TIMER";
+        case script_callback::TRIGGER_STAY:
+            return "TRIGGER_STAY";
         case script_callback::COUNT:
             break;
     }

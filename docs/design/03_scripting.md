@@ -170,7 +170,8 @@ Records (all in `native_api.h`):
 - `conjure_create_request`: `uint64_t entity; uint64_t class_hash; const uint8_t *fields; int32_t fields_size;
   uint8_t flags; int32_t out_slot;` with `CREATE_FLAG_ALREADY_STARTED = 1`.
 - `conjure_collision_record`: `int32_t slot; uint64_t other; conjure_vec3 point; conjure_vec3 normal; float
-  impulse; uint8_t kind;` with `kind` in `COLLISION_ENTER, COLLISION_EXIT, TRIGGER_ENTER, TRIGGER_EXIT`.
+  impulse; uint8_t kind;` with `kind` in `COLLISION_ENTER, COLLISION_EXIT, TRIGGER_ENTER, TRIGGER_EXIT,
+  COLLISION_STAY, TRIGGER_STAY`.
 - `conjure_script_class_desc`: `uint64_t hash; const char *full_name; int32_t name_length; uint16_t
   callback_mask; uint16_t field_count;`
 - `conjure_script_field_desc`: `uint64_t hash; const char *name; int32_t name_length; uint8_t kind; uint8_t
@@ -185,8 +186,8 @@ Records (all in `native_api.h`):
   QUAT, COLOR, ENTITY, ASSET, ENUM, LIST }` (`LIST` carries `element_kind`, which is never `LIST`).
 - `enum class script_phase : uint8_t { FIXED_UPDATE, UPDATE, LATE_UPDATE, COUNT }` (argument of `run_phase`).
 - `enum class script_callback : uint8_t { CREATE, START, FIXED_UPDATE, UPDATE, LATE_UPDATE, DESTROY,
-  COLLISION_ENTER, COLLISION_EXIT, TRIGGER_ENTER, TRIGGER_EXIT, COUNT }` (bit index of `callback_mask`, index
-  of fault counters).
+  COLLISION_ENTER, COLLISION_EXIT, TRIGGER_ENTER, TRIGGER_EXIT, RELOAD, COLLISION_STAY, ENABLE, DISABLE, TIMER,
+  TRIGGER_STAY, COUNT }` (bit index of `callback_mask`, index of fault counters).
 
 Strings crossing native->managed by output buffer (`entity_get_name`) return the required length; the caller
 retries with a bigger `stackalloc`/pooled buffer. Pointers inside records are valid only for the duration of
@@ -461,7 +462,13 @@ FIXED_END and cleared at the next PHYSICS_STEP; the ECS has no event queue, R6).
 participants' `script_set`s, emits one `conjure_collision_record` per entry whose class `callback_mask` has
 the matching bit (normal flipped for `b`), builds the array in the frame allocator and sends **one**
 `dispatch_collisions`. Managed indexes `_instances[record.slot]` directly and calls
-`OnCollisionEnter(in Collision)` / `OnCollisionExit` / `OnTriggerEnter(Entity)` / `OnTriggerExit(Entity)`.
+`OnCollisionEnter(in Collision)`, `OnCollisionStay`, `OnCollisionExit`, `OnTriggerEnter(Entity)`,
+`OnTriggerStay(Entity)`, or `OnTriggerExit(Entity)`.
+
+Amended 2026-12-29 (#461). Bit 15 of the callback mask selects `TRIGGER_STAY`. If a loaded class
+subscribes, the engine appends continuing trigger pairs after the ordinary contacts in the same
+batch. The main thread dispatches them before `OnFixedUpdate`. The pair carries the two entity
+handles. A trigger stay requires no manifold or impulse. See `14_physics.md` 3.6 for the separate cap.
 
 ### 3.6 Fields: apply, collect, inspector
 
@@ -1041,8 +1048,8 @@ template and writes `assets://scripts/<name>.cs`. The project template is shared
 The component helpers `GetComponent<T>`, `HasComponent<T>`, `AddComponent<T>`, `SetComponent<T>` and
 `RemoveComponent<T>` take an unmanaged type. `GetScript<T>` looks up a `ScriptBehaviour` and `Destroy`
 destroys the entity. The protected virtual callbacks cover creation and reload (`OnCreate` and `OnReload`),
-`OnStart`, `OnEnable`, `OnDisable`, fixed, regular and late updates, destruction, collision enter, stay
-and exit, and trigger enter and exit.
+`OnStart`, `OnEnable`, `OnDisable`, fixed, regular and late updates, destruction, and enter, stay,
+and exit callbacks for both collisions and triggers.
 
 ---
 

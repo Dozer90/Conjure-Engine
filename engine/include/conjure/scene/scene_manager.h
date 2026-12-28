@@ -20,6 +20,8 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 // Scene residency (docs/design/13_scene.md 3.11, 4.7, S11): the one scene over the world, the loaded
@@ -140,6 +142,12 @@ namespace conjure::scene {
             bool mUnloadingAll = false;
             std::vector<pending_load> mPending = {};
             std::vector<scene_id> mPendingUnloads = {};
+            std::unordered_set<u64> mKept = {};
+            std::unordered_set<u64> mUnmarkAfterChange = {};
+            std::unordered_map<u64, assets::asset_load_batch> mSurvivorAssets = {};
+            bool mClearing = false;
+            ecs::observer_id mOnParented = {};
+            ecs::observer_id mOnDestroyed = {};
             u32 mNextGeneration = 2;                       // 1 is SCENE_ID_AUTHORED
             u32 mNextRequest = 1;
             core::event<scene_id, std::span<const ecs::entity>> mOnBeforeUnload = {};
@@ -231,13 +239,20 @@ namespace conjure::scene {
             void request_unload(scene_id id);
 
             /// <summary>
-            /// Emits on_before_unload, destroys the scene's roots (reverse order), drops the asset
+            /// Keeps a live root and its subtree through scene replacement and individual unloads. False for
+            /// a dead entity, or when marking a non-root or marking during a scene change. Removing
+            /// a mark works on any live entity. Parenting clears the mark. Reloading may produce a second copy.
+            /// </summary>
+            [[nodiscard]] bool keep(ecs::entity root, bool enabled = true);
+
+            /// <summary>
+            /// Emits on_before_unload, destroys unkept roots in reverse order, drops the scene's asset
             /// handles and runs asset_manager::collect. SCENE_NOT_LOADED for an unknown id.
             /// </summary>
             [[nodiscard]] core::result<void> unload(scene_id id);
 
             /// <summary>
-            /// Unloads every scene in reverse load order, then clears the remaining authored entities;
+            /// Forgets kept roots, unloads every scene in reverse order, then clears authored entities.
             /// unload_all fires on_before_unload once more with SCENE_ID_AUTHORED and the remaining roots when
             /// any entity is left. A scene an on_before_unload handler loads meanwhile is cleared and retired
             /// with the rest, so no scene is loaded afterwards.
@@ -323,11 +338,11 @@ namespace conjure::scene {
 
             /// <summary>
             /// For an on_before_unload handler: whether the unload it is told about leaves no entity alive. True for
-            /// SCENE_ID_AUTHORED (unload_all's final pass, whose clear() follows) and when the subtrees of 'roots'
+            /// SCENE_ID_AUTHORED with no kept roots and otherwise when the subtrees of 'roots'
             /// are every entity of the world. The whole world is counted, not the loaded scene records, so entities
             /// that belong to no record keep it false: an unsaved editor scene's authored entities, the roots
             /// scripts spawn at run time. 'unloading' is cleared, then receives the subtrees of 'roots' depth first
-            /// (left empty for SCENE_ID_AUTHORED, where every entity goes). Scripting decides with it which script
+            /// (empty for a full clear, including raw entities in a selective final pass). This decides which script
             /// instances an unload destroys and when the script asset holds end, so both follow one rule.
             /// </summary>
             [[nodiscard]] bool unload_leaves_nothing_alive(
@@ -373,6 +388,11 @@ namespace conjure::scene {
               const assets::asset_id &asset,
               std::string path
             );
+            void hold_kept_assets();
+            void finish_change(bool nested);
+            void retire_record(scene_id id);
+            void retire_scenes();
+            void collect_remaining_roots(std::vector<ecs::entity> &roots) const;
             [[nodiscard]] loaded_record *find_record(scene_id id) noexcept;
             [[nodiscard]] const loaded_record *find_record(scene_id id) const noexcept;
             [[nodiscard]] u32 allocate_record();

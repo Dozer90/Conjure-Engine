@@ -60,10 +60,11 @@ void report_hits(const physics::physics_world &physics, ecs::entity player) {
 | Sleep and wake | `wake`, `sleep`, `is_sleeping` |
 | Change gravity | `set_gravity(vec3)` (at most `MAX_GRAVITY_MAGNITUDE` long), `gravity()` |
 | Move a character | `character_move(entity, velocity)`, `character_ground(entity)` |
-| Read collisions | `contact_events()` after `collect_contact_events()` |
+| Read collisions | `contact_events()` and [trigger stays](#trigger-stays) after `collect_contact_events()` |
+| Ignore contacts between two trees | [`ignore_collision(a, b, ignore)`](bodies-and-colliders.md#ignore-contacts-between-two-trees) |
 | Cast a ray | `raycast(ray, maxDistance, filter)`, `raycast_all(ray, maxDistance, out, filter)` |
 | Find what overlaps a volume | `overlap_sphere(center, radius, out, filter)`, `overlap_box(center, halfExtents, rotation, out, filter)` |
-| Sweep a shape | `shape_cast(shape, start, direction, filter)` |
+| Sweep a shape | `shape_cast(shape, start, direction, maxDistance, filter)` or `shape_cast_all` for a list |
 | Read a body's pose or the world's bounds | `body_pose(entity)`, `bounds()` |
 | Counters | `stats()` (bodies, entities waiting for or parked without a body, dropped contacts and commands, scratch memory taken from the heap, timings), `body_count()`, `active_body_count()` |
 | Draw it | `debug_draw(sink, flags)` with your `physics_debug_draw` implementation |
@@ -185,7 +186,7 @@ declares both as reads (or is `EXCLUSIVE`), so the scheduler keeps it apart from
 
 ## Contact events
 
-`collect_contact_events()` folds the step's raw contacts into one `contact_event` per body pair, sorted by body pair, so
+`collect_contact_events()` folds the step's raw contacts into `contact_event` records sorted by body pair, so
 the order is the same whatever the worker count: `a` and `b` (the entities), `point` and `normal` (world space, from `a`
 towards `b`, zero on exits), `impulse` (estimated on `ENTER` when `estimateContactImpulses` is on), `kind` (`ENTER`,
 `STAY`, `EXIT`, `TRIGGER_ENTER`, `TRIGGER_EXIT`), `contactCount` (the points of every contact record of the step, at
@@ -245,6 +246,19 @@ pairs are reported once a contact has ended, and a WARN names `maxBodyPairs`. Wh
 (`maxBodyPairs`, `maxContactConstraints`), Jolt reports no contact for the pairs it could not store, and neither does
 the world.
 
+### Trigger Stays
+
+Read `trigger_stays()` on the owner thread after collection. A charging pad needs to know who is
+still inside, even if a body falls asleep there. The world sorts the active trigger pairs by body
+pair key and skips pairs with a transition in this step. Each result is a pair of entities.
+The view expires on the next call or push.
+
+This list has its own `maxContactEventsPerStep` allowance. Stays use no slots in the transition buffer.
+`droppedContactEvents` grows by the number of excess stays once per step, even if you read the list twice.
+The warning is rate limited. The scripting subsystem requests this list only if a loaded class
+overrides `OnTriggerStay`. It appends these pairs after the contact events for delivery before
+the next script fixed update.
+
 ## Queries
 
 > [!WARNING]
@@ -273,14 +287,27 @@ core::result<bool> path_clear_after_opening(
 ```
 
 A `query_filter` has `layers` (a `physics_layer_mask`, default all), `includeTriggers` (off), `includeStatic` (on)
-and `ignore` (one entity, usually the caster).
+and `ignore` (one entity, usually the caster). Ignore the owner to skip the whole body, or a joined
+child to skip just that piece. Contact exclusions set by `ignore_collision` leave queries unchanged.
 
 | Query | Result |
 |---|---|
 | `raycast(ray, maxDistance, filter)` | the closest `raycast_hit {entity, point, normal, distance, fraction, layer, isTrigger}` |
 | `raycast_all(ray, maxDistance, out, filter)` | the nearest `out.size()` hits, sorted by distance; returns the count |
 | `overlap_sphere(center, radius, out, filter)` / `overlap_box(center, halfExtents, rotation, out, filter)` | the entities whose bodies overlap, one per body, at most `out.size()` |
-| `shape_cast(shape, start, direction, filter)` | the closest `shape_cast_hit {entity, point, normal, distance, fraction, penetrationDepth, layer}`; `shape` is a `sphere_shape_desc`, `box_shape_desc` or `capsule_shape_desc` and `direction` includes the length |
+| `shape_cast(shape, start, direction, maxDistance, filter)` | the closest `shape_cast_hit` |
+| `shape_cast_all(shape, start, direction, maxDistance, out, filter)` | nearest hit per part, up to `out.size()`, returning the number written |
+
+Sweep a sphere, box, or capsule. The world normalises the direction and takes the distance in metres.
+The list orders hits by increasing distance, then decreasing penetration depth, full entity and part
+handles, and contact geometry. A short span keeps the first hits in that order. The
+[script calls](../../../../api/csharp/Conjure/Physics.md#find-several-hits-in-one-sweep) can report
+more hits than fit because the binding supplies its own buffer.
+
+If the list contains a hit at fraction zero, a second pass refines the depths and normals at the
+start. A touching hit survives with zero depth if the second pass cannot measure it. The closest
+cast keeps its original single pass. A sweep away from a surface can miss an initial overlap.
+Use an overlap query to test the starting pose.
 
 Queries never allocate: you pass the span they fill. A ray is at most 1e6 m long (`maxDistance` is clamped, so
 an infinite one means unlimited), and a ray or sweep whose origin, rotation or direction is not finite hits
@@ -363,6 +390,8 @@ drawn while a step is in progress. The renderer's `debug_draw_buffer` is the nat
 | `result<unique_ptr<const physics_world>> query_snapshot() const` | read colliders without stepping |
 | `void push_transforms(f32 dt, ecs::command_buffer *deferred = nullptr)`, `void step(f32 dt)`, `void pull_transforms(ecs::system_context * = nullptr)`, `void collect_contact_events()` | the fixed step |
 | `span<const contact_event> contact_events() const` | last step's contacts |
+| `span<const pair<entity, entity>> trigger_stays()` | continuing trigger visits |
+| `bool ignore_collision(entity a, entity b, bool ignore = true)` | change the contact rule for two trees |
 | `bool has_body(entity) const` | the body exists (false while it is pending) |
 | `result<void> add_force(entity, const vec3 &)`, `add_force_at(entity, const vec3 &force, const vec3 &point)`, `add_impulse(...)`, `add_impulse_at(...)`, `add_torque(...)`, `add_angular_impulse(...)` | queued forces (dynamic bodies) |
 | `result<void> add_velocity_change(entity, const vec3 &, optional<vec3> point = {})`, `add_acceleration(...)` | queued changes of motion, scaled by the mass at the push (dynamic bodies) |
@@ -374,7 +403,8 @@ drawn while a step is in progress. The renderer's `debug_draw_buffer` is the nat
 | `optional<raycast_hit> raycast(const ray &, f32 maxDistance, const query_filter & = {}) const` | rays |
 | `u32 raycast_all(const ray &, f32, span<raycast_hit> out, const query_filter & = {}) const` | the nearest hits |
 | `u32 overlap_sphere(const vec3 &, f32, span<entity> out, const query_filter & = {}) const`, `u32 overlap_box(const vec3 &, const vec3 &, const quat &, span<entity> out, const query_filter & = {}) const` | overlaps |
-| `optional<shape_cast_hit> shape_cast(const cast_shape_desc &, const math::transform &start, const vec3 &direction, const query_filter & = {}) const` | sweeps |
+| `optional<shape_cast_hit> shape_cast(const cast_shape_desc &, const math::transform &start, const vec3 &direction, f32 maxDistance, const query_filter & = {}) const` | closest sweep hit |
+| `u32 shape_cast_all(const cast_shape_desc &, const math::transform &, const vec3 &, f32, span<shape_cast_hit> out, const query_filter & = {}) const` | ordered sweep hits |
 | `void on_asset_reloaded(assets::asset_id)`, `void collect_shapes()` | asset lifetime |
 | `const physics_settings &settings() const`, `const physics_layer_table &layers() const`, `physics_stats stats() const`, `u32 body_count() const`, `u32 active_body_count() const` | introspection; `active_body_count()` and `physics_stats::activeBodies` count the awake dynamic and kinematic bodies (characters' inner bodies among them), no static body and so no static trigger |
 | `optional<math::transform> body_pose(entity) const`, `math::aabb bounds() const` | poses and bounds |

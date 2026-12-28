@@ -201,8 +201,10 @@ body and never another static trigger. It keeps a body that falls asleep inside 
 asleep when the trigger is created or moved over it: a crate left on a pressure plate stays on the plate until it really
 leaves. A kinematic or dynamic trigger also reports the static bodies it overlaps, and a trigger whose `motionType` you
 change reports as its new kind from the next step on (a static trigger turned kinematic enters the static bodies it
-stands in, and leaves them when it turns static again). A body that already touches another when its colliders are made
-triggers gets no `TRIGGER_ENTER` for that contact, whose end is reported as the `EXIT` of the solid contact it began as.
+stands in, and leaves them when it turns static again). If a live `isTrigger` edit changes a pair that stays in contact,
+the old kind exits before the new kind enters. For example, a solid pair reports `EXIT` then `TRIGGER_ENTER`.
+A full event list can delay the new entry. Once inside, the pair can also appear in
+[trigger stays](physics-world-and-queries.md#trigger-stays).
 A kinematic or dynamic trigger sees sleeping bodies while it is awake itself; once awake it does not fall asleep on its
 own, but one created with `START_ASLEEP` or put to sleep with `sleep` sees awake bodies only until something wakes it.
 `START_ASLEEP` means nothing on a static trigger.
@@ -216,6 +218,28 @@ own, but one created with `START_ASLEEP` or put to sleep with `sleep` sees awake
 > `maxContactConstraints`. It takes none of the step's contact records after the one of its `TRIGGER_ENTER`, but
 > like every pair in contact it holds one entry of the world's pair table (the larger of `maxBodyPairs` and
 > `maxContactEventsPerStep`) for as long as it is inside.
+
+## Ignore Contacts Between Two Trees
+
+For a shot and a team, call `physics_world::ignore_collision(shot, team)` on the owner thread between steps.
+Either argument can be a folder. A body covers its colliders, including joined parts and sensors.
+Naming a joined child covers that part and its descendants, leaving its siblings alone. The order
+of the two handles makes no difference. The call returns false during simulation or for equal or dead handles.
+
+From the next step the two trees exchange neither solid contacts nor trigger visits. A wall ignored
+by a character gives it no launch speed. A character leaving a moving support can carry its ground
+velocity if it was standing on it. Queries have their own filter. Pass `false` as the third argument
+to restore the usual layer and joint checks. Destroying either named object or detaching the world
+also clears the rule.
+
+Changing a rule refreshes cached contacts and rejections in the two trees and wakes their dynamic
+bodies. When a child changes parent, the push checks membership again. A trapdoor joining an ignored
+folder can wake a sleeping crate above it without waking distant crates in either tree. A joined part
+switched back on uses the current rule.
+
+Set `rigid_body_flags::START_ASLEEP` before creation to start a dynamic body asleep. For an existing
+body, change the pair first and queue `sleep`. The push refreshes old contacts before applying queued
+sleep and honours the flag on new bodies. A later change to a support or to gravity can wake them.
 
 ## Layers
 

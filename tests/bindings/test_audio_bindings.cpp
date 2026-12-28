@@ -2,6 +2,7 @@
 
 #include "conjure/testing/approx.h"
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/test_environment.h"
 #include "bindings_test_support.h"
 
 #include "conjure/assets/asset_manager.h"
@@ -13,6 +14,7 @@
 #include "conjure/audio/clip.h"
 #include "conjure/audio/clip_asset.h"
 #include "conjure/audio/components.h"
+#include "conjure/audio/mix_groups.h"
 #include "conjure/audio/null_backend.h"
 #include "conjure/audio/voice.h"
 #include "conjure/bindings/bindings_error.h"
@@ -73,6 +75,169 @@ namespace {
 }
 
 TEST_SUITE("bindings/audio_bindings") {
+
+    TEST_CASE("audio - C# pauses the named group and reads back a fade [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_app fixture = {};
+        auto &engine = CONJURE_REQUIRE_NOT_NULL(fixture.app().context().audio);
+        audio::group_desc group = {};
+        group.name = core::string_id("probe");
+        group.parent = audio::MASTER_GROUP;
+        const auto made = engine.create_group(group);
+        CONJURE_REQUIRE_OK(made);
+        const auto speaker = fixture.create("speaker");
+        audio::audio_source source = {};
+        source.playOnStart = false;
+        CONJURE_REQUIRE_OK(fixture.app().context().world->add<audio::audio_source>(speaker, source));
+        const auto probe = fixture.attach(speaker, "Conjure.TestScripts.SoundCallsProbe", 3);
+        CHECK(fixture.field_f64(probe, "ReadBack") == 0.375);
+        const auto info = engine.group(*made);
+        REQUIRE(info.has_value());
+        CHECK(info->effectivePaused);
+        CHECK_FALSE(engine.group(audio::MASTER_GROUP)->effectivePaused);
+    }
+
+    TEST_CASE("audio - C# FadeTo keeps the requested duration [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_app fixture = {};
+        auto &app = fixture.app();
+        const auto speaker = fixture.create("speaker");
+        const auto cooked = audio::cook_clip(make_test_wav(), audio::clip_import_settings{});
+        CONJURE_REQUIRE_OK(cooked);
+        const assets::cooked_blob_header header = {
+            .type = assets::asset_type_traits<audio::audio_clip>::id(),
+            .typeVersion = 1,
+            .importerVersion = 1,
+            .id = test_uuid(3)
+        };
+        auto memory = std::make_unique<assets::memory_asset_source>();
+        memory->add(assets::make_cooked_blob(header, {}, cooked.value()), "assets://audio/tone.wav");
+        app.context().assets->add_source(std::move(memory));
+        const auto loaded = app.context().assets->load_blocking(header.id);
+        CONJURE_REQUIRE_OK(loaded);
+        const audio::audio_source source = {
+            .clip = app.context().assets->bind<audio::audio_clip>(header.id),
+            .loop = true,
+            .spatial = false,
+            .playOnStart = false
+        };
+        CONJURE_REQUIRE_OK(app.context().world->add<audio::audio_source>(speaker, source));
+        const auto probe = fixture.attach(speaker, "Conjure.TestScripts.TimedSoundProbe", 16);
+        const f64 midway = fixture.field_f64(probe, "ReadBack");
+        CHECK(midway > 0.60);
+        CHECK(midway < 0.80);
+        fixture.step(20);
+        CHECK(fixture.field_f64(probe, "ReadBack") == 0.375);
+    }
+
+    TEST_CASE("audio - a looping fade follows playback through pause and can leave silence") {
+        auto app = make_app(headless_config());
+        CONJURE_REQUIRE_OK(app->initialise());
+        auto &api = CONJURE_REQUIRE_NOT_NULL(app->context().scripting).native_api();
+        auto &world = *app->context().world;
+        const auto speaker = app->context().scenes->active().create_entity(core::string_id("speaker"));
+        CONJURE_REQUIRE_OK(speaker);
+        const u64 id = speaker.value().to_u64();
+        const auto cooked = audio::cook_clip(make_test_wav(), audio::clip_import_settings{});
+        CONJURE_REQUIRE_OK(cooked);
+        const assets::cooked_blob_header header = {
+            .type = assets::asset_type_traits<audio::audio_clip>::id(),
+            .typeVersion = 1,
+            .importerVersion = 1,
+            .id = test_uuid(3)
+        };
+        auto memory = std::make_unique<assets::memory_asset_source>();
+        memory->add(assets::make_cooked_blob(header, {}, cooked.value()), "assets://audio/tone.wav");
+        app->context().assets->add_source(std::move(memory));
+        {
+            const auto loaded = app->context().assets->load_blocking(header.id);
+            CONJURE_REQUIRE_OK(loaded);
+            const audio::audio_source source = {
+                .clip = app->context().assets->bind<audio::audio_clip>(header.id),
+                .loop = true,
+                .spatial = false,
+                .playOnStart = false
+            };
+            CONJURE_REQUIRE_OK(world.add<audio::audio_source>(speaker.value(), source));
+            const auto frames = [&](u32 count) {
+                for (u32 i = 0; i < count; ++i) {
+                    CONJURE_REQUIRE_OK(app->step_frame());
+                }
+            };
+            const auto volume = [&]() {
+                return CONJURE_REQUIRE_NOT_NULL(world.get<audio::audio_source>(speaker.value())).volume;
+            };
+            REQUIRE(api.audio_play(id) == 0);
+            REQUIRE(api.audio_fade_to(id, 0.0f, 0.5f) == 0);
+            frames(1);
+            frames(15);
+            CHECK(volume() == doctest::Approx(0.5f).epsilon(0.04));
+            REQUIRE(api.audio_pause(id) == 0);
+            frames(2);
+            const f32 held = volume();
+            frames(30);
+            CHECK(volume() == held);
+            REQUIRE(api.audio_resume(id) == 0);
+            frames(20);
+            CHECK(volume() == 0.0f);
+            CHECK(api.audio_is_playing(id) == 1);
+            REQUIRE(api.audio_fade_to(id, 4.0f, 0.25f) == 0);
+            frames(20);
+            CHECK(volume() == 2.0f);
+            REQUIRE(api.audio_fade_to(id, 0.0f, 0.5f) == 0);
+            frames(15);
+            REQUIRE(api.audio_fade_to(id, 2.0f, 0.5f) == 0);
+            frames(15);
+            CHECK(volume() == doctest::Approx(1.5f).epsilon(0.04));
+            world.get<audio::audio_source>(speaker.value())->volume = 0.75f;
+            frames(20);
+            CHECK(volume() == 0.75f);
+            REQUIRE(api.audio_fade_to(id, 0.0f, 0.5f) == 0);
+            REQUIRE(api.audio_stop(id) == 0);
+            frames(3);
+            REQUIRE(api.audio_play(id) == 0);
+            frames(32);
+            CHECK(volume() == 0.75f);
+        }
+        app->shutdown();
+    }
+
+    TEST_CASE("audio - fading without sound still validates and sets the target volume") {
+        auto config = headless_config();
+        config.audio.enabled = false;
+        auto app = make_app(config);
+        CONJURE_REQUIRE_OK(app->initialise());
+        auto &api = CONJURE_REQUIRE_NOT_NULL(app->context().scripting).native_api();
+        auto &world = *app->context().world;
+        const auto entity = app->context().scenes->active().create_entity(core::string_id("silent"));
+        CONJURE_REQUIRE_OK(entity);
+        CONJURE_REQUIRE_OK(world.add<audio::audio_source>(*entity));
+        const auto &source = CONJURE_REQUIRE_NOT_NULL(world.get<audio::audio_source>(*entity));
+        CHECK(api.audio_fade_to(entity->to_u64(), 4.0f, 1.0f) == 0);
+        CHECK(source.volume == 2.0f);
+        CHECK(api.audio_fade_to(entity->to_u64(), 0.0f, -0.5f) == to_status(bindings_error::INVALID_ARGUMENT));
+        CHECK(source.volume == 2.0f);
+        CHECK(api.audio_fade_to(entity->to_u64(), -0.5f, 1.0f) == 0);
+        CHECK(source.volume == 0.0f);
+        app->shutdown();
+    }
+
+    TEST_CASE("audio - immediate fade clamps and invalid arguments leave the volume intact") {
+        audio_fixture fixture = {};
+        auto &api = fixture.base.api();
+        const auto speaker = fixture.spawn_source();
+        const u64 id = speaker.to_u64();
+        const auto &source = CONJURE_REQUIRE_NOT_NULL(fixture.base.world.get<audio::audio_source>(speaker));
+        REQUIRE(api.audio_fade_to(id, -1.0f, 0.0f) == 0);
+        CHECK(source.volume == 0.0f);
+        REQUIRE(api.audio_fade_to(id, 3.0f, 0.0f) == 0);
+        CHECK(source.volume == 2.0f);
+        const auto invalid = to_status(bindings_error::INVALID_ARGUMENT);
+        CHECK(api.audio_fade_to(id, 1.0f, -0.1f) == invalid);
+        CHECK(api.audio_fade_to(id, 1.0f, std::numeric_limits<float>::infinity()) == invalid);
+        CHECK(api.audio_fade_to(id, std::numeric_limits<float>::quiet_NaN(), 0.0f) == invalid);
+        CHECK(source.volume == 2.0f);
+    }
 
     TEST_CASE("audio - play sets the request and the engine's sync starts a voice") {
         log_capture logs = {};
@@ -464,6 +629,41 @@ TEST_SUITE("bindings/audio_bindings") {
             fixture.base.audio->end_frame();
         }
         CHECK(fixture.base.audio->active_voice_count() == 0);
+    }
+
+    TEST_CASE("audio - a group pause holds new voices and respects a separate child pause") {
+        audio_fixture fixture = {};
+        auto &api = fixture.base.api();
+        auto &engine = *fixture.base.audio;
+        const auto parent = core::string_id("music");
+        const auto child = core::string_id("drums");
+        REQUIRE(api.audio_set_group_paused(core::hash::fnv1a64("music"), 1) == 0);
+        audio::group_desc desc = {};
+        desc.name = child;
+        desc.parent = engine.find_group(parent);
+        const auto created = engine.create_group(desc);
+        CONJURE_REQUIRE_OK(created);
+        REQUIRE(engine.group(created.value())->effectivePaused);
+        const auto loaded = fixture.base.assets.load_blocking(fixture.clip);
+        CONJURE_REQUIRE_OK(loaded);
+        const auto clip = fixture.base.assets.bind<audio::audio_clip>(fixture.clip);
+        audio::play_params params = {};
+        params.loop = true;
+        params.retain = true;
+        params.group = created.value();
+        const auto started = engine.play(clip, params);
+        CONJURE_REQUIRE_OK(started);
+        engine.update(0.02f);
+        CHECK(engine.voice(started.value())->cursorFrames == 0);
+        REQUIRE(api.audio_set_group_paused(core::hash::fnv1a64("drums"), 1) == 0);
+        REQUIRE(api.audio_set_group_paused(core::hash::fnv1a64("music"), 0) == 0);
+        engine.update(0.02f);
+        CHECK(engine.voice(started.value())->cursorFrames == 0);
+        REQUIRE(api.audio_set_group_paused(core::hash::fnv1a64("drums"), 0) == 0);
+        engine.update(0.02f);
+        CHECK(engine.voice(started.value())->cursorFrames > 0);
+        CHECK(api.audio_set_group_paused(core::hash::fnv1a64("absent"), 1) == to_status(bindings_error::NOT_FOUND));
+        engine.release(started.value());
     }
 
     TEST_CASE("audio - group and master gain roundtrip") {

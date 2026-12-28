@@ -17,7 +17,8 @@ public interface IAssetRef
 /// A reference to an asset of type T by id: the ASSET field kind of scripts. It holds the id and a link to the loaded
 /// asset, which the engine fills in when a component carrying the reference lands. T is an IAssetType tag; any other T
 /// leaves the reference untyped. Residency goes through the asset_* entries: Load holds the asset for the scripts until
-/// Release or the next scene unload.
+/// Release or an unload that leaves no objects alive. If you keep an object across levels with Scene.Keep,
+/// release the assets your scripts no longer need when leaving each level.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public readonly struct AssetRef<T> : IAssetRef, IEquatable<AssetRef<T>>

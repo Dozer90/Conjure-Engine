@@ -370,6 +370,14 @@ the time to go back.
 - **Streams.** An empty ring does not stop a fade to silence. A fade in waits for samples.
 - **Device loss.** After a gap in the output (`mixer::interrupt_output()`) a paused voice is silent at once.
 
+Amended 2026-12-29 (#461). A source fade tracks the voice's played frames. Audio sync interpolates
+from the current volume to the clamped target (0–2) over the requested playback time. A pause holds
+the ramp. A fade requested while a PLAY is queued starts with the new voice. One requested before a
+first Play On Start also waits for the clip to load. Otherwise, a PLAY that finds its clip unloaded at
+the sync starts no voice and drops the fade. A copied handle must not advance a new source's fade.
+Changing the volume or clip, replacing a playing voice, or stopping cancels the fade. The source stays in
+playback at zero volume. See `15_bindings.md` 3.8.
+
 ### 3.5 Group gains and group pause
 
 `set_group_gain(group, gain)`: clamp, store, recompute `effectiveGain` for the group and its descendants (depth-first
@@ -404,6 +412,10 @@ empties or the command budget runs out mid-call, the mask survives and the live 
 On the last command the mixer applies its flag and fade duration to every marked slot and clears the mask
 before processing the next command. All affected fades begin on that block. A stalled producer or a full
 ring can delay the change as a whole. The callback never waits for the remaining commands or walks the tree.
+
+Amended 2026-12-29 (#461). The SDK now exposes the existing group pause through `Audio.SetGroupPaused`.
+A newly started voice observes its group's effective pause. Resuming an ancestor preserves a child's
+own pause and any individual voice pause. The master group and the whole mixer's pause stay independent.
 
 ### 3.6 Voice stealing
 
@@ -725,6 +737,7 @@ namespace conjure::audio {
             void set_positions(std::span<const voice_transform> transforms);       // One call per frame
             void set_attenuation(voice_id voice, const attenuation_params &params);
             void apply_source(voice_id voice, const audio_source &source, group_id group);   // All fields at once
+            void fade_source(u64 entity, audio_source &source, f32 volume, f32 seconds);
             void seek(voice_id voice, f64 seconds);
             [[nodiscard]] bool is_valid(voice_id voice) const noexcept;
             [[nodiscard]] bool is_playing(voice_id voice) const noexcept;          // PRIMING, PLAYING or PAUSED

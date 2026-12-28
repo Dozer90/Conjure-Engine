@@ -1551,6 +1551,74 @@ TEST_SUITE("engine/audio_subsystem") {
         CHECK(world.is_alive(extra));
     }
 
+    TEST_CASE("audio_subsystem - a fade waits for the first play on start voice") {
+        audio_fixture fixture = {};
+        auto &assets = *fixture.app.context().assets;
+        auto &engine = *fixture.app.context().audio;
+        fixture.clip.reset();
+        (void)assets.collect();
+        const auto speaker = fixture.add_source("music", [](audio::audio_source &source) {
+            source.loop = true;
+        });
+        engine.fade_source(speaker.to_u64(), fixture.source(speaker), 0.25f, 0.10f);
+        fixture.step(4);
+        CHECK_FALSE(fixture.source(speaker).isPlaying);
+        CHECK(fixture.source(speaker).volume == 1.0f);
+        const auto loaded = assets.load_blocking(fixture.clipId);
+        CONJURE_REQUIRE_OK(loaded);
+        fixture.source(speaker).clip = assets.bind<audio::audio_clip>(fixture.clipId);
+        fixture.step(16);
+        CHECK(fixture.source(speaker).isPlaying);
+        CHECK(fixture.source(speaker).volume == 0.25f);
+    }
+
+    TEST_CASE("audio_subsystem - a fade requested before sync follows the copy and leaves the original alone") {
+        audio_fixture fixture = {};
+        auto &engine = *fixture.app.context().audio;
+        const auto original = fixture.add_source("original", [](audio::audio_source &source) {
+            source.loop = true;
+        });
+        fixture.step(12);
+        const auto voice = fixture.source(original).handle.voice;
+        REQUIRE(engine.is_playing(voice));
+        const auto bytes = fixture.source(original);
+        const auto copy = fixture.add_source("copy", [&](audio::audio_source &source) { source = bytes; });
+        engine.fade_source(copy.to_u64(), fixture.source(copy), 0.0f, 0.1f);
+        fixture.step(12);
+        CHECK(fixture.source(copy).handle.voice != voice);
+        CHECK(fixture.source(copy).volume == 0.0f);
+        CHECK(fixture.source(original).volume == 1.0f);
+        CHECK(engine.is_playing(voice));
+    }
+
+    TEST_CASE("audio_subsystem - Play then FadeTo on a manual copy starts its own crossfade") {
+        audio_fixture fixture = {};
+        auto &engine = *fixture.app.context().audio;
+        const auto original = fixture.add_source("original", [](audio::audio_source &source) {
+            source.loop = true;
+            source.playOnStart = false;
+            source.playbackRequest = audio::audio_playback_request::PLAY;
+        });
+        fixture.step(12);
+        const auto bytes = fixture.source(original);
+        REQUIRE(engine.is_playing(bytes.handle.voice));
+        const auto copy = fixture.add_source("copy", [&](audio::audio_source &source) {
+            source = bytes;
+            source.volume = 0.0f;
+            source.playbackRequest = audio::audio_playback_request::PLAY;
+        });
+        engine.fade_source(copy.to_u64(), fixture.source(copy), 1.0f, 2.0f);
+        fixture.step(60);
+        const auto &synced = fixture.source(copy);
+        REQUIRE(synced.handle.voice != bytes.handle.voice);
+        CHECK(engine.is_playing(synced.handle.voice));
+        CHECK(synced.volume == doctest::Approx(0.5f).epsilon(0.06));
+        fixture.step(65);
+        CHECK(fixture.source(copy).volume == 1.0f);
+        CHECK(fixture.source(original).volume == 1.0f);
+        CHECK(engine.is_playing(bytes.handle.voice));
+    }
+
     TEST_CASE("audio_subsystem - a copied source gets its own voice and never touches the original's") {
         log_capture logs = {};
         audio_fixture fixture = {};

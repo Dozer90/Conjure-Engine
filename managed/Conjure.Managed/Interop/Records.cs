@@ -62,6 +62,7 @@ public enum ScriptCallback : byte
     Disable,
     /// <summary>Fault bit for main-thread After and Every callbacks.</summary>
     Timer,
+    TriggerStay,
     Count,
 }
 
@@ -76,6 +77,7 @@ public enum CollisionKind : byte
     TriggerEnter,
     TriggerExit,
     CollisionStay,
+    TriggerStay,
 }
 
 /// <summary>

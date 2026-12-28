@@ -166,9 +166,8 @@ int32_t conjure::bindings::entries::scene_active_path(char *utf8, int32_t capaci
     if (loaded.empty()) {
         return 0;
     }
-    // The active scene is the first loaded one, Unity's meaning: a REPLACE load unloads everything before it, so
-    // this is the scene of the last non-additive load (or the oldest when every load was additive). Additive loads
-    // never change it; when it is unloaded the oldest remaining scene takes over.
+    // The oldest loaded record supplies the active path. REPLACE retires the old records even when
+    // some roots survive. Additive loads append records, so unloading the first hands off to the next.
     return marshal::write_utf8(path_of(loaded.front()), utf8, capacity);
 }
 
@@ -230,4 +229,22 @@ int32_t conjure::bindings::entries::scene_roots(uint64_t *out, int32_t capacity)
         roots.push_back(root.entity);
     }
     return marshal::write_entities(roots, out, capacity);
+}
+
+int32_t conjure::bindings::entries::scene_keep(uint64_t root, int32_t keep) {
+    constexpr native_function_id ID = native_function_id::scene_keep;
+    CONJURE_BINDINGS_GUARD_STATUS(ID);
+    if (scenes() == nullptr) {
+        return unavailable(ID, "scene manager");
+    }
+    int32_t status = 0;
+    const ecs::entity target = resolve_alive(ID, root, status);
+    if (target.is_null()) {
+        return status;
+    }
+    if (!scenes()->keep(target, keep != 0)) {
+        return fail_entry(ID, bindings_error::INVALID_ARGUMENT,
+          "Keep needs a live scene root and cannot start during a scene change or shutdown");
+    }
+    return 0;
 }

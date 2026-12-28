@@ -1,5 +1,10 @@
 # audio
 
+Source fades live in the audio engine, keyed by the emitter's full handle. The mixer publishes played
+output frames once per block, excluding pause ramps and missed samples. Audio sync interpolates Volume
+from that clock and applies the existing short smoothing ramp. Loops, pitch changes, seeks, and silent
+playback do not reset it. Stopping, replacing, or removing the voice clears its fade.
+
 Mixer, voices, mix groups, 3D spatialisation, the `conjure.audio.clip` asset type with its decoder,
 importer and loader, and two backends: `miniaudio` (real devices) and `null` (headless). Binding
 design: `docs/design/12_audio.md`; cross-area decisions R7, R43, R50 and R52 of

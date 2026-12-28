@@ -1,8 +1,59 @@
 using System;
 using System.Numerics;
 using Conjure;
+using Conjure.Components;
 
 namespace Conjure.TestScripts;
+
+/// <summary>Use the controller's real ground handle, including its null value while airborne.</summary>
+public sealed class AirborneDropProbe : ScriptBehaviour
+{
+    public int Refused;
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        Entity floor = GetComponent<CharacterControllerData>().GroundEntity.Entity;
+        Refused = Physics.DropThrough(Entity, floor) ? -1 : 1;
+    }
+}
+
+/// <summary>Report the underlying byte observed for each named direction, in order.</summary>
+public sealed class OneWayFieldsProbe : ScriptBehaviour
+{
+    public int ReadBack;
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        ReadOnlySpan<OneWayFace> sides = stackalloc OneWayFace[]
+        {
+            OneWayFace.Off, OneWayFace.Up, OneWayFace.Down, OneWayFace.Right,
+            OneWayFace.Left, OneWayFace.Forward, OneWayFace.Back,
+        };
+        BoxColliderData box = GetComponent<BoxColliderData>();
+        ReadBack = 0;
+        foreach (OneWayFace side in sides)
+        {
+            box.OneWay = side;
+            SetComponent(in box);
+            ReadBack = ReadBack * 8 + (byte)GetComponent<BoxColliderData>().OneWay;
+        }
+    }
+}
+
+/// <summary>A rider can request a drop through the floor found by a normal ray.</summary>
+public sealed class DropThroughProbe : ScriptBehaviour
+{
+    public int Dropped;
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        if (Dropped == 0 && Physics.Raycast(Entity.Transform.World.Position, -Vector3.UnitY, 2.0f,
+                out RaycastHit hit, ignore: Entity) && Physics.DropThrough(Entity, hit.Part))
+        {
+            Dropped = 1;
+        }
+    }
+}
 
 /// <summary>
 /// A script on a joined child casts past its solid piece and its own sensor.

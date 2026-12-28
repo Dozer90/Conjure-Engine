@@ -768,6 +768,162 @@ TEST_SUITE("physics/contact_events") {
         CONJURE_CHECK_OK(fixture.physics.validate());
     }
 
+    TEST_CASE("ignore_collision - unrelated sleeping children stay asleep without new contacts") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, drowsy_settings());
+        const auto props = f.create_at(math::vec3(0.0f));
+        (void)f.spawn_ground();
+        const auto crate = f.spawn_box(math::vec3(0.0f, 0.5f, 0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(crate, scene::parent{props}));
+        const auto left = f.spawn_box(math::vec3(-4.0f, 0.5f, 0.0f), physics::motion_type::STATIC);
+        const auto right = f.spawn_box(math::vec3(4.0f, 0.5f, 0.0f), physics::motion_type::STATIC);
+        f.run_steps(120);
+        REQUIRE(f.physics.is_sleeping(crate));
+        REQUIRE(f.physics.ignore_collision(left, right));
+        f.run_step();
+        CHECK(f.physics.is_sleeping(crate));
+        CHECK(f.physics.contact_events().empty());
+        const auto added = spawn_sleeping_box(f, math::vec3(0.0f, 4.0f, 0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(added, scene::parent{props}));
+        f.run_step();
+        CHECK(f.physics.is_sleeping(added));
+        CHECK(f.physics.is_sleeping(crate));
+        CHECK(f.physics.contact_events().empty());
+    }
+
+    TEST_CASE("ignore_collision - adding and removing a child updates both ignored folders") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto a = f.create_at(math::vec3(0.0f));
+        const auto b = f.create_at(math::vec3(0.0f));
+        const auto sensor = f.spawn_static_trigger(math::vec3(0.0f), math::vec3(1.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(sensor, scene::parent{a}));
+        const auto actor = f.spawn_box(math::vec3(0.0f));
+        CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(actor)).gravityFactor = 0.0f;
+        REQUIRE(f.physics.ignore_collision(a, b));
+        f.run_steps(4);
+        REQUIRE(f.physics.trigger_stays().size() == 1);
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(actor, scene::parent{b}));
+        f.run_steps(3);
+        CHECK(f.physics.trigger_stays().empty());
+        CONJURE_REQUIRE_OK(f.world.remove<scene::parent>(actor));
+        f.run_steps(3);
+        CHECK(f.physics.trigger_stays().size() == 1);
+    }
+
+    TEST_CASE("ignore_collision - a spawn or a removed pair leaves distant sleeping children alone") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, drowsy_settings());
+        const auto shots = f.create_at(math::vec3(0.0f));
+        const auto debris = f.create_at(math::vec3(0.0f));
+        (void)f.spawn_ground();
+        const auto crate = f.spawn_box(math::vec3(6.0f, 0.5f, 0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(crate, scene::parent{debris}));
+        REQUIRE(f.physics.ignore_collision(shots, debris));
+        const auto old = f.spawn_box(math::vec3(-6.0f, 4.0f, 0.0f), physics::motion_type::STATIC);
+        f.run_steps(120);
+        REQUIRE(f.physics.is_sleeping(crate));
+
+        SUBCASE("a new body starts asleep and has no old contact to refresh") {
+            const auto shot = spawn_sleeping_box(f, math::vec3(-4.0f, 4.0f, 0.0f));
+            CONJURE_REQUIRE_OK(f.world.add<scene::parent>(shot, scene::parent{shots}));
+            f.physics.push_transforms(STEP);
+            REQUIRE(f.physics.is_sleeping(shot));
+            f.run_step();
+            CHECK(f.physics.is_sleeping(shot));
+        }
+        SUBCASE("an ignored object is destroyed") {
+            REQUIRE(f.physics.ignore_collision(old, debris));
+            f.run_steps(120);
+            REQUIRE(f.physics.is_sleeping(crate));
+            CONJURE_REQUIRE_OK(f.world.destroy_entity(old));
+            f.run_step();
+        }
+        SUBCASE("an existing body gains an ignored ancestor across the room") {
+            const auto load = f.spawn_box(math::vec3(-6.0f, 5.0f, 0.0f));
+            CONJURE_REQUIRE_OK(f.world.add<scene::parent>(load, scene::parent{debris}));
+            f.run_steps(120);
+            REQUIRE(f.physics.is_sleeping(load));
+            CONJURE_REQUIRE_OK(f.world.add<scene::parent>(old, scene::parent{shots}));
+            f.run_step();
+            CHECK_FALSE(f.physics.is_sleeping(load));
+        }
+        CHECK(f.physics.is_sleeping(crate));
+        for (const auto &event : f.physics.contact_events()) {
+            CHECK(event.a != crate);
+            CHECK(event.b != crate);
+        }
+    }
+
+    TEST_CASE("ignore_collision - Sleep and Start Asleep take effect after changing the pair") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, drowsy_settings());
+        const auto folder = f.create_at(math::vec3(0.0f));
+        const auto other = f.spawn_box(math::vec3(8.0f, 0.0f, 0.0f), physics::motion_type::STATIC);
+        const auto awake = f.spawn_box(math::vec3(-2.0f, 5.0f, 0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(awake, scene::parent{folder}));
+        f.run_step();
+        REQUIRE_FALSE(f.physics.is_sleeping(awake));
+        const auto added = spawn_sleeping_box(f, math::vec3(2.0f, 5.0f, 0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(added, scene::parent{folder}));
+        SUBCASE("name the bodies") {
+            REQUIRE(f.physics.ignore_collision(awake, other));
+            REQUIRE(f.physics.ignore_collision(added, other));
+        }
+        SUBCASE("name their folder") {
+            REQUIRE(f.physics.ignore_collision(folder, other));
+        }
+        CONJURE_REQUIRE_OK(f.physics.sleep(awake));
+        f.run_step();
+        CHECK(f.physics.is_sleeping(awake));
+        CHECK(f.physics.is_sleeping(added));
+        CHECK(f.position_of(added).y == 5.0f);
+    }
+
+    TEST_CASE("ignore_collision - a trapdoor entering an ignored folder wakes its sleeping load") {
+        for (const bool crateFirst : {false, true}) {
+            CAPTURE(crateFirst);
+            core::jobs::job_system jobs = {};
+            physics_fixture f(jobs, drowsy_settings());
+            const math::vec3 resting(0.0f, 0.5f, 0.0f);
+            auto crate = crateFirst ? f.spawn_box(resting) : ecs::NULL_ENTITY;
+            const auto closed = f.create_at(math::vec3(0.0f));
+            const auto open = f.create_at(math::vec3(0.0f));
+            const auto floor = f.spawn_ground();
+            CONJURE_REQUIRE_OK(f.world.add<scene::parent>(floor, scene::parent{closed}));
+            if (!crateFirst) {
+                crate = f.spawn_box(resting);
+            }
+            REQUIRE((crate.to_u64() < open.to_u64()) == crateFirst);
+            REQUIRE(f.physics.ignore_collision(crate, open));
+            f.run_steps(120);
+            REQUIRE(f.physics.is_sleeping(crate));
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::parent>(floor)).value = open;
+            f.run_steps(6);
+            CHECK_FALSE(f.physics.is_sleeping(crate));
+            CHECK(f.position_of(crate).y < 0.46f);
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::parent>(floor)).value = closed;
+            f.run_steps(120);
+            CHECK(f.position_of(crate).y > 0.46f);
+            CHECK(f.physics.is_sleeping(crate));
+        }
+    }
+
+    TEST_CASE("ignore_collision - quiet steps reuse filtered parent paths") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto folder = f.create_at(math::vec3(0.0f));
+        const auto other = f.create_at(math::vec3(0.0f));
+        for (u32 i = 0; i < 64; ++i) {
+            const auto block = f.spawn_box(math::vec3(2.0f * static_cast<f32>(i), 0.0f, 0.0f),
+              physics::motion_type::STATIC);
+            CONJURE_REQUIRE_OK(f.world.add<scene::parent>(block, scene::parent{folder}));
+        }
+        REQUIRE(f.physics.ignore_collision(folder, other));
+        f.run_steps(10);
+        CONJURE_CHECK_NO_ALLOCATIONS(f.run_steps(4));
+    }
+
     TEST_CASE("contact_events - a sleeping stack reports EXIT once at sleep and ENTER once at wake") {
         core::jobs::job_system jobs = {};
         physics_fixture fixture(jobs, drowsy_settings());
@@ -834,6 +990,172 @@ TEST_SUITE("physics/contact_events") {
             }
         }
         CHECK(stays > 0);
+    }
+
+    TEST_CASE("physics_world - editing Is Trigger exits the old kind before entering the new kind") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto floor = f.spawn_ground();
+        const auto box = f.spawn_box(math::vec3(0.0f, 0.495f, 0.0f));
+        f.run_steps(5);
+        for (const bool sensor : {true, false}) {
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::box_collider>(box)).isTrigger = sensor;
+            f.run_step();
+            const auto events = f.physics.contact_events();
+            REQUIRE(events.size() == 2);
+            CHECK(events[0].kind == (sensor ? physics::contact_kind::EXIT : physics::contact_kind::TRIGGER_EXIT));
+            CHECK(events[1].kind == (sensor ? physics::contact_kind::TRIGGER_ENTER : physics::contact_kind::ENTER));
+            CHECK(f.physics.trigger_stays().empty());
+            f.run_step();
+            CHECK(f.physics.trigger_stays().size() == (sensor ? 1u : 0u));
+            CHECK(f.physics.has_body(floor));
+        }
+    }
+
+    TEST_CASE("physics_world - an Is Trigger change retries when the previous exit filled the event list") {
+        core::jobs::job_system jobs = {};
+        auto settings = test_settings();
+        settings.maxContactEventsPerStep = 2;
+        physics_fixture f(jobs, settings);
+        (void)f.spawn_ground();
+        const auto left = f.spawn_box(math::vec3(-2.0f, 0.495f, 0.0f));
+        const auto right = f.spawn_box(math::vec3(2.0f, 0.495f, 0.0f));
+        f.run_steps(5);
+        for (const auto box : {left, right}) {
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::box_collider>(box)).isTrigger = true;
+        }
+        testing::log_capture logs = {};
+        for (u32 i = 0; i < 2; ++i) {
+            f.run_step();
+            const auto events = f.physics.contact_events();
+            REQUIRE(events.size() == 2);
+            CHECK(events[0].kind == physics::contact_kind::EXIT);
+            CHECK(events[1].kind == physics::contact_kind::TRIGGER_ENTER);
+        }
+        CHECK(logs.contains(core::log_level::WARN, "contact event buffer full"));
+        f.run_step();
+        CHECK(f.physics.trigger_stays().size() == 2);
+    }
+
+    TEST_CASE("physics_world - a trigger that has ended gives no stay while its exit waits") {
+        core::jobs::job_system jobs = {};
+        auto settings = awake_settings();
+        settings.gravity = math::vec3(0.0f);
+        settings.maxContactEventsPerStep = 2;
+        physics_fixture f(jobs, settings);
+        const auto sensor = f.spawn_static_trigger(math::vec3(0.0f), math::vec3(8.0f, 1.0f, 1.0f));
+        std::array<ecs::entity, 3> boxes = {};
+        for (u32 index = 0; index < boxes.size(); ++index) {
+            boxes[index] = f.spawn_box(math::vec3(static_cast<f32>(index) * 3.0f, 0.0f, 0.0f));
+            f.run_step();
+            REQUIRE(count_kind(f.physics.contact_events(), physics::contact_kind::TRIGGER_ENTER) == 1);
+        }
+        for (const auto box : boxes) {
+            move_to_height(f, box, 10.0f);
+        }
+        testing::log_capture logs = {};
+        f.run_step();
+        const auto sent = f.physics.contact_events();
+        REQUIRE(count_kind(sent, physics::contact_kind::TRIGGER_EXIT) == 2);
+        CHECK(logs.contains(core::log_level::WARN, "contact event buffer full"));
+        CHECK(f.physics.trigger_stays().empty());
+        const auto waiting = std::find_if(boxes.begin(), boxes.end(), [&](ecs::entity box) {
+            return !involves(sent[0], sensor, box) && !involves(sent[1], sensor, box);
+        });
+        REQUIRE(waiting != boxes.end());
+        SUBCASE("the last exit arrives on the next step") {
+            f.run_step();
+            const auto last = f.physics.contact_events();
+            REQUIRE(count_kind(last, physics::contact_kind::TRIGGER_EXIT) == 1);
+            CHECK(involves(last.front(), sensor, *waiting));
+            CHECK(f.physics.trigger_stays().empty());
+        }
+        SUBCASE("return before the late exit continues the visit") {
+            move_to_height(f, *waiting, 0.0f);
+            f.run_step();
+            CHECK(f.physics.contact_events().empty());
+            const auto stays = f.physics.trigger_stays();
+            REQUIRE(stays.size() == 1);
+            const auto &[a, b] = stays.front();
+            CHECK(((a == sensor && b == *waiting) || (b == sensor && a == *waiting)));
+        }
+    }
+
+    TEST_CASE("physics_world - changing two triggers to solids gives no stay while the second exit waits") {
+        core::jobs::job_system jobs = {};
+        auto settings = awake_settings();
+        settings.gravity = math::vec3(0.0f);
+        settings.maxContactEventsPerStep = 2;
+        physics_fixture f(jobs, settings);
+        (void)f.spawn_ground();
+        const auto left = f.spawn_box(math::vec3(-2.0f, 0.495f, 0.0f));
+        const auto right = f.spawn_box(math::vec3(2.0f, 0.495f, 0.0f));
+        for (const auto box : {left, right}) {
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::box_collider>(box)).isTrigger = true;
+        }
+        f.run_steps(2);
+        REQUIRE(f.physics.trigger_stays().size() == 2);
+        for (const auto box : {left, right}) {
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::box_collider>(box)).isTrigger = false;
+        }
+        testing::log_capture logs = {};
+        for (u32 step = 0; step < 2; ++step) {
+            f.run_step();
+            const auto events = f.physics.contact_events();
+            REQUIRE(events.size() == 2);
+            CHECK(events[0].kind == physics::contact_kind::TRIGGER_EXIT);
+            CHECK(events[1].kind == physics::contact_kind::ENTER);
+            CHECK(f.physics.trigger_stays().empty());
+        }
+        CHECK(logs.contains(core::log_level::WARN, "contact event buffer full"));
+    }
+
+    TEST_CASE("physics_world - trigger stays have an independent counted and warned limit") {
+        core::jobs::job_system jobs = {};
+        auto settings = test_settings();
+        settings.maxContactEventsPerStep = 2;
+        physics_fixture f(jobs, settings);
+        for (u32 i = 0; i < 4; ++i) {
+            const math::vec3 here(static_cast<f32>(i) * 4.0f, 1.0f, 0.0f);
+            (void)f.spawn_static_trigger(here, math::vec3(1.0f));
+            const auto box = f.spawn_box(here);
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(box)).gravityFactor = 0.0f;
+            f.run_step();
+        }
+        (void)f.spawn_ground();
+        (void)f.spawn_box(math::vec3(20.0f, 0.495f, 0.0f));
+        (void)f.spawn_box(math::vec3(24.0f, 0.495f, 0.0f));
+        f.run_step();
+        REQUIRE(f.physics.contact_events().size() == 2);
+        testing::log_capture logs = {};
+        const auto before = f.physics.stats().droppedContactEvents;
+        REQUIRE(f.physics.trigger_stays().size() == 2);
+        CHECK(f.physics.trigger_stays().size() == 2);
+        CHECK(f.physics.stats().droppedContactEvents == before + 2);
+        CHECK(logs.contains(core::log_level::WARN, "2 trigger stays dropped"));
+    }
+
+    TEST_CASE("physics_world - a sleeping overlap stays only between trigger transitions") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs, drowsy_settings());
+        (void)fixture.spawn_ground();
+        const ecs::entity trigger = fixture.spawn_static_trigger(math::vec3(0.0f, 1.0f, 0.0f), math::vec3(1.0f));
+        const ecs::entity box = spawn_sleeping_box(fixture);
+        fixture.run_step();
+        CHECK(fixture.physics.trigger_stays().empty());
+        for (u32 step = 0; step < 5; ++step) {
+            fixture.run_step();
+            REQUIRE(fixture.physics.is_sleeping(box));
+            const auto pairs = fixture.physics.trigger_stays();
+            REQUIRE(pairs.size() == 1);
+            const auto &[a, b] = pairs.front();
+            CHECK(((a == trigger && b == box) || (a == box && b == trigger)));
+        }
+        math::transform away = {};
+        away.position.x = 30.0f;
+        CONJURE_REQUIRE_OK(fixture.physics.teleport(box, away));
+        fixture.run_step();
+        CHECK(fixture.physics.trigger_stays().empty());
     }
 
     TEST_CASE("regression - code sweep F408 a body that falls asleep inside a static trigger stays inside") {

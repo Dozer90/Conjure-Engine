@@ -73,6 +73,19 @@ public static unsafe class Audio
     }
 
     /// <summary>
+    /// Pauses or resumes this group and its children with a short fade, including sounds started during
+    /// the pause. Resuming leaves other group and individual pauses in effect. An unknown name throws
+    /// KeyNotFoundException.
+    /// </summary>
+    public static void SetGroupPaused(string group, bool paused)
+    {
+        NativeApi* api = NativeBridge.RequireApi();
+        NativeBridge.Require(api->AudioSetGroupPaused, NativeFunction.AudioSetGroupPaused);
+        int status = api->AudioSetGroupPaused(StringId.Of(group).Hash, paused ? 1 : 0);
+        NativeCheck.ThrowIfFailed(status, NativeFunction.AudioSetGroupPaused);
+    }
+
+    /// <summary>
     /// Sets the gain of a named mix group (KeyNotFoundException for an unknown one).
     /// </summary>
     public static void SetGroupGain(string group, float gain)

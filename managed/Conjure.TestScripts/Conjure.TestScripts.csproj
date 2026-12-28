@@ -13,6 +13,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="BindingProbes.cs" />
+    <Compile Include="GameplayCalls.cs" />
     <Compile Include="MeshRendererProbes.cs" />
     <Compile Include="CameraProbes.cs" />
     <Compile Include="Collider.cs" />

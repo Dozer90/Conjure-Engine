@@ -1,3 +1,4 @@
+using System;
 using System.Numerics;
 using Conjure.Interop;
 
@@ -129,6 +130,42 @@ public static unsafe partial class Input
             return 0.0f;
         }
         return Frame->Input.Gamepads[index].Axes[(int)axis];
+    }
+
+    /// <summary>
+    /// Reads the left stick on pad 0–3. Returns zero when disconnected or within the circular dead zone.
+    /// Outside it, the length scales from zero to one without changing direction. A nonfinite dead zone
+    /// or one outside [0, 1) throws ArgumentOutOfRangeException. GamepadAxis still returns raw values.
+    /// </summary>
+    public static Vector2 LeftStick(int index, float deadZone = 0.15f) =>
+        Stick(index, Conjure.GamepadAxis.LeftX, Conjure.GamepadAxis.LeftY, deadZone);
+
+    /// <summary>
+    /// Reads the right stick on pad 0–3. Returns zero when disconnected or within the circular dead zone.
+    /// Outside it, the length scales from zero to one without changing direction. A nonfinite dead zone
+    /// or one outside [0, 1) throws ArgumentOutOfRangeException. GamepadAxis still returns raw values.
+    /// </summary>
+    public static Vector2 RightStick(int index, float deadZone = 0.15f) =>
+        Stick(index, Conjure.GamepadAxis.RightX, Conjure.GamepadAxis.RightY, deadZone);
+
+    private static Vector2 Stick(int index, GamepadAxis x, GamepadAxis y, float deadZone)
+    {
+        if (!(deadZone >= 0.0f && deadZone < 1.0f))
+        {
+            throw new ArgumentOutOfRangeException(nameof(deadZone));
+        }
+        if (!IsGamepadConnected(index))
+        {
+            return Vector2.Zero;
+        }
+        Vector2 raw = new Vector2(GamepadAxis(index, x), GamepadAxis(index, y));
+        float length = raw.Length();
+        if (length <= deadZone || !float.IsFinite(length))
+        {
+            return Vector2.Zero;
+        }
+        float strength = (MathF.Min(length, 1.0f) - deadZone) / (1.0f - deadZone);
+        return raw / length * strength;
     }
 
     private static bool ValidGamepad(int index) => Frame != null && index >= 0 && index < GamepadCount;

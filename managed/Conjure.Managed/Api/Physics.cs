@@ -41,6 +41,36 @@ public enum QueryFlags : uint
 public static unsafe class Physics
 {
     /// <summary>
+    /// Turns off contacts and triggers between two different live objects from the next physics step.
+    /// Pass false to restore normal layer and joint rules. Either order works. A body includes all its
+    /// colliders. A parent includes its children, even with separate bodies. Queries still see them.
+    /// The setting lasts until you restore collisions, either object is destroyed, or the engine shuts down.
+    /// </summary>
+    public static void IgnoreCollision(Entity a, Entity b, bool ignore = true)
+    {
+        NativeApi* api = NativeBridge.RequireApi();
+        NativeBridge.Require(api->PhysicsIgnoreCollision, NativeFunction.PhysicsIgnoreCollision);
+        int status = api->PhysicsIgnoreCollision(a.Id, b.Id, ignore ? 1 : 0);
+        NativeCheck.ThrowIfFailed(status, NativeFunction.PhysicsIgnoreCollision);
+    }
+
+    /// <summary>
+    /// Lets a supported character or dynamic body pass through the platform's one-way colliders until
+    /// clear. Pass a joined child to select only that child's colliders. Returns true for a drop
+    /// already granted and false for Entity.Null or no matching support. A destroyed entity throws
+    /// EntityNotAliveException. Gravity or your movement takes the actor through. A lower shelf
+    /// still catches the actor, even when both shelves belong to one mesh.
+    /// </summary>
+    public static bool DropThrough(Entity actor, Entity platform)
+    {
+        NativeApi* api = NativeBridge.RequireApi();
+        NativeBridge.Require(api->PhysicsDropThrough, NativeFunction.PhysicsDropThrough);
+        int result = api->PhysicsDropThrough(actor.Id, platform.Id);
+        NativeCheck.ThrowIfFailed(result, NativeFunction.PhysicsDropThrough);
+        return result > 0;
+    }
+
+    /// <summary>
     /// The closest hit along a ray; false when nothing is hit within 'maxDistance'. Skips trigger volumes.
     /// Throws ArgumentException if any component of 'origin' is non-finite.
     /// </summary>
@@ -80,9 +110,9 @@ public static unsafe class Physics
     }
 
     /// <summary>
-    /// Every hit along a ray, closest first, up to 'hits.Length'; returns the total number of hits. The
-    /// total is exact up to 1024 for a count query (an empty span); a longer span is always filled completely.
-    /// Skips trigger volumes.
+    /// Writes the nearest hit per part, closest first, up to 'hits.Length'. A ray inside a mesh can hit
+    /// the back of a triangle. A ray through the mesh counts the entry only. Skips trigger volumes.
+    /// Returns the hit count up to the larger of 1024 and 'hits.Length'. Pass an empty span to count only.
     /// Throws ArgumentException if any component of 'origin' is non-finite.
     /// </summary>
     public static int RaycastAll(
@@ -158,6 +188,44 @@ public static unsafe class Physics
     }
 
     /// <summary>
+    /// Like SphereCast, writing the nearest hits first and skipping triggers. Returns the number found up to
+    /// the larger of 1,024 and the span length. Each part contributes its nearest hit. At equal distance,
+    /// deeper overlaps come first. Only the hits that fit are written. An empty span counts hits.
+    /// </summary>
+    public static int SphereCastAll(
+        Vector3 origin,
+        float radius,
+        Vector3 direction,
+        float maxDistance,
+        Span<RaycastHit> hits,
+        LayerMask? mask = null,
+        Entity ignore = default)
+    {
+        return SphereCastAll(origin, radius, direction, maxDistance, hits, QueryFlags.None, mask, ignore);
+    }
+
+    /// <summary>
+    /// SphereCastAll with 'flags' choosing whether trigger volumes and static bodies count.
+    /// </summary>
+    public static int SphereCastAll(
+        Vector3 origin,
+        float radius,
+        Vector3 direction,
+        float maxDistance,
+        Span<RaycastHit> hits,
+        QueryFlags flags,
+        LayerMask? mask = null,
+        Entity ignore = default)
+    {
+        ShapeQuery query = default;
+        query.Ray = MakeRay(origin, direction, maxDistance, flags, mask, ignore);
+        query.Shape = (byte)CastShape.Sphere;
+        query.Radius = radius;
+        query.Rotation = Quaternion.Identity;
+        return ShapeCastAll(in query, hits);
+    }
+
+    /// <summary>
     /// Sweeps an oriented box along a ray; false when nothing is hit. Skips trigger volumes. ArgumentException for
     /// a non-finite origin or half extents, or a rotation that is not a unit quaternion (such as default(Quaternion);
     /// a slightly drifted one is accepted and normalised).
@@ -195,6 +263,47 @@ public static unsafe class Physics
         query.HalfExtents = halfExtents;
         query.Rotation = rotation;
         return ShapeCast(in query, out hit);
+    }
+
+    /// <summary>
+    /// Like BoxCast, writing the nearest hits first and skipping triggers. Returns the number found up to
+    /// the larger of 1,024 and the span length. Each part contributes its nearest hit. At equal distance,
+    /// deeper overlaps come first. Only the hits that fit are written. An empty span counts hits.
+    /// </summary>
+    public static int BoxCastAll(
+        Vector3 origin,
+        Vector3 halfExtents,
+        Quaternion rotation,
+        Vector3 direction,
+        float maxDistance,
+        Span<RaycastHit> hits,
+        LayerMask? mask = null,
+        Entity ignore = default)
+    {
+        return BoxCastAll(
+            origin, halfExtents, rotation, direction, maxDistance, hits, QueryFlags.None, mask, ignore);
+    }
+
+    /// <summary>
+    /// BoxCastAll with 'flags' choosing whether trigger volumes and static bodies count.
+    /// </summary>
+    public static int BoxCastAll(
+        Vector3 origin,
+        Vector3 halfExtents,
+        Quaternion rotation,
+        Vector3 direction,
+        float maxDistance,
+        Span<RaycastHit> hits,
+        QueryFlags flags,
+        LayerMask? mask = null,
+        Entity ignore = default)
+    {
+        ShapeQuery query = default;
+        query.Ray = MakeRay(origin, direction, maxDistance, flags, mask, ignore);
+        query.Shape = (byte)CastShape.Box;
+        query.HalfExtents = halfExtents;
+        query.Rotation = rotation;
+        return ShapeCastAll(in query, hits);
     }
 
     /// <summary>
@@ -239,6 +348,50 @@ public static unsafe class Physics
         query.HalfExtents = new Vector3(0.0f, halfHeight, 0.0f);
         query.Rotation = rotation;
         return ShapeCast(in query, out hit);
+    }
+
+    /// <summary>
+    /// Like CapsuleCast, writing the nearest hits first and skipping triggers. Returns the number found up to
+    /// the larger of 1,024 and the span length. Each part contributes its nearest hit. At equal distance,
+    /// deeper overlaps come first. Only the hits that fit are written. An empty span counts hits.
+    /// </summary>
+    public static int CapsuleCastAll(
+        Vector3 origin,
+        float radius,
+        float halfHeight,
+        Quaternion rotation,
+        Vector3 direction,
+        float maxDistance,
+        Span<RaycastHit> hits,
+        LayerMask? mask = null,
+        Entity ignore = default)
+    {
+        return CapsuleCastAll(
+            origin, radius, halfHeight, rotation, direction, maxDistance, hits, QueryFlags.None, mask, ignore);
+    }
+
+    /// <summary>
+    /// CapsuleCastAll with 'flags' choosing whether trigger volumes and static bodies count.
+    /// </summary>
+    public static int CapsuleCastAll(
+        Vector3 origin,
+        float radius,
+        float halfHeight,
+        Quaternion rotation,
+        Vector3 direction,
+        float maxDistance,
+        Span<RaycastHit> hits,
+        QueryFlags flags,
+        LayerMask? mask = null,
+        Entity ignore = default)
+    {
+        ShapeQuery query = default;
+        query.Ray = MakeRay(origin, direction, maxDistance, flags, mask, ignore);
+        query.Shape = (byte)CastShape.Capsule;
+        query.Radius = radius;
+        query.HalfExtents = new Vector3(0.0f, halfHeight, 0.0f);
+        query.Rotation = rotation;
+        return ShapeCastAll(in query, hits);
     }
 
     /// <summary>
@@ -434,6 +587,19 @@ public static unsafe class Physics
         if (!parts.IsEmpty && (parts.Length < entities.Length || entities.Overlaps(parts)))
         {
             throw new ArgumentException("Use a separate parts span at least as long as entities.", nameof(parts));
+        }
+    }
+
+    private static int ShapeCastAll(in ShapeQuery query, Span<RaycastHit> hits)
+    {
+        NativeApi* api = NativeBridge.RequireApi();
+        NativeBridge.Require(api->PhysicsShapeCastAll, NativeFunction.PhysicsShapeCastAll);
+        fixed (ShapeQuery* pinned = &query)
+        fixed (RaycastHit* output = hits)
+        {
+            int status = api->PhysicsShapeCastAll(pinned, (Interop.RaycastHit*)output, hits.Length);
+            NativeCheck.ThrowIfFailed(status, NativeFunction.PhysicsShapeCastAll);
+            return status;
         }
     }
 

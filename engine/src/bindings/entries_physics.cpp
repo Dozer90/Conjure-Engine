@@ -63,8 +63,9 @@ namespace {
         return std::max(MAX_QUERY_RESULTS, static_cast<usize>(capacity));
     }
 
-    [[nodiscard]] std::vector<physics::raycast_hit> &hit_scratch(int32_t capacity) noexcept {
-        static std::vector<physics::raycast_hit> sHits(MAX_QUERY_RESULTS);
+    template <typename Hit = physics::raycast_hit>
+    [[nodiscard]] std::vector<Hit> &hit_scratch(int32_t capacity) noexcept {
+        static std::vector<Hit> sHits(MAX_QUERY_RESULTS);
         sHits.resize(scratch_size(capacity));
         return sHits;
     }
@@ -101,7 +102,8 @@ namespace {
         return true;
     }
 
-    void write_hit(const physics::raycast_hit &hit, conjure_raycast_hit &out) noexcept {
+    template <typename Hit>
+    void write_hit(const Hit &hit, conjure_raycast_hit &out) noexcept {
         out = {};
         out.entity = marshal::from_entity(hit.entity);
         out.part = marshal::from_entity(hit.part);
@@ -298,6 +300,24 @@ namespace {
         );
     }
 
+    int32_t request_sleep(native_function_id id, uint64_t entity, bool sleep) {
+        if (world() == nullptr) {
+            return unavailable(id, "physics");
+        }
+        int32_t status = 0;
+        const ecs::entity body = resolve_alive(id, entity, status);
+        if (body.is_null()) {
+            return status;
+        }
+        if (!active_world()->has<physics::rigid_body>(body)) {
+            return fail_entry(id, bindings_error::COMPONENT_MISSING, RIGID_BODY);
+        }
+        if (!takes_part<physics::rigid_body>(id, body, RIGID_BODY)) {
+            return 0;
+        }
+        return finish(id, sleep ? world()->sleep(body) : world()->wake(body));
+    }
+
     // Reuse the existing query scratch. Only callers requesting parts need extra space,
     // and only for the entries copied out, even when the count ceiling is larger.
     struct overlap_results {
@@ -395,64 +415,91 @@ int32_t conjure::bindings::entries::physics_raycast_all(
     return static_cast<int32_t>(count);
 }
 
+namespace {
+
+    int32_t perform_shape_cast(
+      native_function_id id,
+      const conjure_shape_query *query,
+      conjure_raycast_hit *outHit,
+      int32_t capacity,
+      bool all
+    ) {
+        if (capacity < 0) {
+            return fail_entry(id, bindings_error::INVALID_ARGUMENT, "capacity");
+        }
+        if (query == nullptr || (!all && outHit == nullptr)) {
+            return fail_entry(id, bindings_error::INVALID_ARGUMENT, "query / outHit");
+        }
+        if (query->shape > static_cast<uint8_t>(conjure_cast_shape::CAPSULE)) {
+            return fail_entry(id, bindings_error::INVALID_ARGUMENT, "shape");
+        }
+        if (world() == nullptr) {
+            return unavailable(id, "physics");
+        }
+        int32_t status = 0;
+        math::vec3 direction = math::vec3(0.0f);
+        if (!unit_direction(id, query->ray.direction, direction, status)) {
+            return status;
+        }
+        if (!valid_distance(id, query->ray.max_distance, status)) {
+            return status;
+        }
+        if (!finite_vec3(query->ray.origin) || !finite_vec3(query->half_extents) || !std::isfinite(query->radius)) {
+            return fail_entry(id, bindings_error::INVALID_ARGUMENT, "origin / half_extents / radius must be finite");
+        }
+        if (!unit_rotation(id, query->rotation, status)) {
+            return status;
+        }
+        physics::query_filter filter = {};
+        if (!filter_of(id, query->ray.layer_mask, query->ray.ignore_entity, query->ray.flags, filter, status)) {
+            return status;
+        }
+        physics::cast_shape_desc shape = physics::sphere_shape_desc{query->radius};
+        switch (static_cast<conjure_cast_shape>(query->shape)) {
+            case conjure_cast_shape::SPHERE:
+                break;
+            case conjure_cast_shape::BOX:
+                shape = physics::box_shape_desc{marshal::to_vec3(query->half_extents)};
+                break;
+            case conjure_cast_shape::CAPSULE:
+                shape = physics::capsule_shape_desc{query->radius, query->half_extents.y};
+                break;
+        }
+        math::transform start = {};
+        start.position = marshal::to_vec3(query->ray.origin);
+        start.rotation = glm::normalize(marshal::to_quat(query->rotation));
+        if (all) {
+            auto &hits = hit_scratch<physics::shape_cast_hit>(capacity);
+            const u32 count = world()->shape_cast_all(shape, start, direction, query->ray.max_distance, hits, filter);
+            const usize written = outHit == nullptr ? 0 : std::min<usize>(count, static_cast<usize>(capacity));
+            for (usize index = 0; index < written; ++index) {
+                write_hit(hits[index], outHit[index]);
+            }
+            return static_cast<int32_t>(count);
+        }
+        const auto hit = world()->shape_cast(shape, start, direction, query->ray.max_distance, filter);
+        if (!hit.has_value()) {
+            return 0;
+        }
+        write_hit(*hit, *outHit);
+        return 1;
+    }
+}
+
 int32_t conjure::bindings::entries::physics_shape_cast(const conjure_shape_query *query, conjure_raycast_hit *outHit) {
     constexpr native_function_id ID = native_function_id::physics_shape_cast;
     CONJURE_BINDINGS_GUARD_STATUS(ID);
-    if (query == nullptr || outHit == nullptr) {
-        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "query / outHit");
-    }
-    if (query->shape > static_cast<uint8_t>(conjure_cast_shape::CAPSULE)) {
-        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "shape");
-    }
-    if (world() == nullptr) {
-        return unavailable(ID, "physics");
-    }
-    int32_t status = 0;
-    math::vec3 direction = math::vec3(0.0f);
-    if (!unit_direction(ID, query->ray.direction, direction, status)) {
-        return status;
-    }
-    if (!valid_distance(ID, query->ray.max_distance, status)) {
-        return status;
-    }
-    if (!finite_vec3(query->ray.origin) || !finite_vec3(query->half_extents) || !std::isfinite(query->radius)) {
-        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "origin / half_extents / radius must be finite");
-    }
-    if (!unit_rotation(ID, query->rotation, status)) {
-        return status;
-    }
-    physics::query_filter filter = {};
-    if (!filter_of(ID, query->ray.layer_mask, query->ray.ignore_entity, query->ray.flags, filter, status)) {
-        return status;
-    }
-    physics::cast_shape_desc shape = physics::sphere_shape_desc{query->radius};
-    switch (static_cast<conjure_cast_shape>(query->shape)) {
-        case conjure_cast_shape::SPHERE:
-            break;
-        case conjure_cast_shape::BOX:
-            shape = physics::box_shape_desc{marshal::to_vec3(query->half_extents)};
-            break;
-        case conjure_cast_shape::CAPSULE:
-            shape = physics::capsule_shape_desc{query->radius, query->half_extents.y};
-            break;
-    }
-    math::transform start = {};
-    start.position = marshal::to_vec3(query->ray.origin);
-    start.rotation = glm::normalize(marshal::to_quat(query->rotation));
-    const std::optional<physics::shape_cast_hit> hit =
-      world()->shape_cast(shape, start, direction, query->ray.max_distance, filter);
-    if (!hit.has_value()) {
-        return 0;
-    }
-    *outHit = {};
-    outHit->entity = marshal::from_entity(hit->entity);
-    outHit->part = marshal::from_entity(hit->part);
-    outHit->point = marshal::from_vec3(hit->point);
-    outHit->normal = marshal::from_vec3(hit->normal);
-    outHit->distance = hit->distance;
-    outHit->layer = static_cast<int32_t>(hit->layer);
-    outHit->is_trigger = hit->isTrigger ? 1 : 0;
-    return 1;
+    return perform_shape_cast(ID, query, outHit, 1, false);
+}
+
+int32_t conjure::bindings::entries::physics_shape_cast_all(
+  const conjure_shape_query *query,
+  conjure_raycast_hit *outHits,
+  int32_t capacity
+) {
+    constexpr native_function_id ID = native_function_id::physics_shape_cast_all;
+    CONJURE_BINDINGS_GUARD_STATUS(ID);
+    return perform_shape_cast(ID, query, outHits, capacity, true);
 }
 
 int32_t conjure::bindings::entries::physics_overlap_sphere(
@@ -761,21 +808,55 @@ int32_t conjure::bindings::entries::physics_is_sleeping(uint64_t entity) {
 int32_t conjure::bindings::entries::physics_wake(uint64_t entity) {
     constexpr native_function_id ID = native_function_id::physics_wake;
     CONJURE_BINDINGS_GUARD_STATUS(ID);
+    return request_sleep(ID, entity, false);
+}
+
+int32_t conjure::bindings::entries::physics_sleep(uint64_t entity) {
+    constexpr native_function_id ID = native_function_id::physics_sleep;
+    CONJURE_BINDINGS_GUARD_STATUS(ID);
+    return request_sleep(ID, entity, true);
+}
+
+int32_t conjure::bindings::entries::physics_ignore_collision(uint64_t a, uint64_t b, int32_t ignore) {
+    constexpr native_function_id ID = native_function_id::physics_ignore_collision;
+    CONJURE_BINDINGS_GUARD_STATUS(ID);
     if (world() == nullptr) {
         return unavailable(ID, "physics");
     }
     int32_t status = 0;
-    const ecs::entity body = resolve_alive(ID, entity, status);
+    const ecs::entity first = resolve_alive(ID, a, status);
+    if (first.is_null()) {
+        return status;
+    }
+    const ecs::entity second = resolve_alive(ID, b, status);
+    if (second.is_null()) {
+        return status;
+    }
+    if (!world()->ignore_collision(first, second, ignore != 0)) {
+        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "expected two different live entities");
+    }
+    return 0;
+}
+
+int32_t conjure::bindings::entries::physics_drop_through(uint64_t actor, uint64_t platform) {
+    constexpr native_function_id ID = native_function_id::physics_drop_through;
+    CONJURE_BINDINGS_GUARD_STATUS(ID);
+    if (actor == 0 || platform == 0) {
+        return 0;
+    }
+    if (world() == nullptr) {
+        return unavailable(ID, "physics");
+    }
+    int32_t status = 0;
+    const ecs::entity body = resolve_alive(ID, actor, status);
     if (body.is_null()) {
         return status;
     }
-    if (!active_world()->has<physics::rigid_body>(body)) {
-        return fail_entry(ID, bindings_error::COMPONENT_MISSING, RIGID_BODY);
+    const ecs::entity surface = resolve_alive(ID, platform, status);
+    if (surface.is_null()) {
+        return status;
     }
-    if (!takes_part<physics::rigid_body>(ID, body, RIGID_BODY)) {
-        return 0;
-    }
-    return finish(ID, world()->wake(body));
+    return world()->drop_through(body, surface) ? 1 : 0;
 }
 
 int32_t conjure::bindings::entries::physics_get_gravity(conjure_vec3 *out) {

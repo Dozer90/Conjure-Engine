@@ -165,6 +165,27 @@ namespace {
         plan.scale = placement.scale;
     }
 
+    // The child compound is outside any compound of colliders on that child.
+    std::vector<one_way_surface> joined_surfaces(
+      const JPH::Shape &shape,
+      std::span<const compound_piece> pieces
+    ) {
+        std::vector<one_way_surface> result = {};
+        const auto *compound = pieces.size() > 1 ? static_cast<const JPH::CompoundShape *>(&shape) : nullptr;
+        for (u32 i = 0; i < pieces.size(); ++i) {
+            const auto &piece = pieces[compound != nullptr ? compound->GetCompoundUserData(i) : 0];
+            for (auto surface : piece.surfaces) {
+                surface.normal = piece.rotation * surface.normal;
+                surface.point = piece.position + piece.rotation * surface.point;
+                if (compound != nullptr) {
+                    surface.prepend(compound->GetSubShapeIDFromIndex(static_cast<int>(i), {}));
+                }
+                result.push_back(surface);
+            }
+        }
+        return result;
+    }
+
     // One top-level entry per contributing object, even when the object has several colliders.
     // Its index stays with the entry if the acceleration structure changes the traversal order.
     [[nodiscard]] JPH::RefConst<JPH::Shape> assemble(
@@ -406,6 +427,7 @@ void physics_world::state::check_part_changes(u64 since) {
 
 void physics_world::state::remove_part(ecs::entity owner, u64 key) {
     waitingParts.erase(key);
+    oneWay.hierarchy_changed();
     const auto entry = compounds.find(owner.to_u64());
     if (entry != compounds.end() && entry->second.children.erase(key) != 0 && entry->second.children.empty()) {
         emptyGroups.push_back(entry->first);
@@ -478,6 +500,7 @@ void physics_world::state::resolve_children(ecs::command_buffer &deferred, u64 s
         if (plan.joined) {
             if (!previous.joined || previous.owner != plan.owner) {
                 compounds[plan.owner.to_u64()].children.insert(key);
+                oneWay.hierarchy_changed();
             }
             if (previous != plan || child.signature != signature
               || (child.load != part_load() && load_state(solids, plan.motion) != child.load)) {
@@ -620,7 +643,8 @@ shape_build_result physics_world::state::body_shape(const shape_build_input &inp
         compound_piece own = {};
         own.entity = input.entity;
         own.shape = result.shape;
-        group.pieces.push_back(own);
+        own.surfaces = std::move(result.surfaces);
+        group.pieces.push_back(std::move(own));
     }
     for (const auto childKey : group.children) {
         const auto entity = ecs::entity::from_u64(childKey);
@@ -650,7 +674,7 @@ shape_build_result physics_world::state::body_shape(const shape_build_input &inp
         leaf.scale = plan.scale;
         const auto &built = build_piece(available(leaf, part.load), part.geometry, shapes);
         if (built.shape != nullptr) {
-            group.pieces.push_back({entity, plan.position, plan.rotation, built.shape});
+            group.pieces.push_back({entity, plan.position, plan.rotation, built.shape, false, built.surfaces});
         }
     }
     result.hasCollider = true;
@@ -659,7 +683,9 @@ shape_build_result physics_world::state::body_shape(const shape_build_input &inp
     result.refused = false;
     result.leafKey = 0;
     result.shape = assemble(input.entity, group.pieces, queryOnly);
-    if (result.shape == nullptr) {
+    if (result.shape != nullptr) {
+        result.surfaces = joined_surfaces(*result.shape, group.pieces);
+    } else {
         group.pieces.clear();
     }
     return result;
@@ -765,7 +791,9 @@ void physics_world::state::flush_retired() {
         if (!platforms.empty()) {
             shift_platform_center(row->entity, before, *shape);
         }
+        oneWay.before_reshape(row->bodyId, before.shape);
         physicsSystem->GetBodyInterface().SetShape(row->bodyId, shape.GetPtr(), false, JPH::EActivation::Activate);
+        oneWay.install(row->bodyId, joined_surfaces(*shape, group.pieces));
         apply_mass_properties(*row, row->mirror);
         note_support_change(before, support_state_of(*row));
     }

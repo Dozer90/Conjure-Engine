@@ -168,6 +168,11 @@ namespace conjure::platform {
 }
 ```
 
+Amended 2026-12-29 (#461, P11). Physical and injected stick axes stay raw in the snapshot.
+The managed `Input.LeftStick` and `RightStick` helpers normalise the direction and rescale the
+remaining travel outside a circular dead zone (default 0.15). The radius must be finite and
+in [0, 1). A disconnected pad gives zero. Reading a single axis bypasses this filter.
+
 ### 2.4 Window description, monitors, native handle (`window.h`, `monitor.h`, `native_handle.h`)
 
 ```cpp

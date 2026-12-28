@@ -25,6 +25,8 @@ public sealed class RaycastProbe : FeatureScript
             return;
         }
         Entity ground = Entity.Find(GroundName);
+        Physics.IgnoreCollision(Entity, ground);
+        Physics.IgnoreCollision(ground, Entity, false);
         Vector3 origin = Entity.Transform.World.Position;
         Vector3 down = -Vector3.UnitY;
         bool groundHit = Physics.Raycast(origin, down, Range, out RaycastHit hit);
@@ -32,6 +34,7 @@ public sealed class RaycastProbe : FeatureScript
             FeatureCheck.Alive(ground, GroundName),
             FeatureCheck.Equal("hit", groundHit, true),
             FeatureCheck.Equal("entity hit", hit.Entity, ground),
+            FeatureCheck.Equal("ordinary ground stays solid", Physics.DropThrough(Entity, ground), false),
             FeatureCheck.AtLeast("normal y", hit.Normal.Y, 0.9f),
             FeatureCheck.Near("distance against the hit point", hit.Distance, origin.Y - hit.Point.Y, 1e-3f)));
         FeatureCheck.Run("RaycastProbe.raycast_all_sorted", () =>
@@ -68,6 +71,8 @@ public sealed class RaycastProbe : FeatureScript
         {
             bool cast = Physics.SphereCast(origin, CastRadius, down, Range, out RaycastHit swept);
             return FeatureCheck.All(
+                FeatureCheck.AtLeast("swept hits", Physics.SphereCastAll(
+                    origin, CastRadius, down, Range, Span<RaycastHit>.Empty), 1),
                 FeatureCheck.Equal("hit", cast, true),
                 FeatureCheck.Equal("entity hit", swept.Entity, ground),
                 FeatureCheck.Near("distance", swept.Distance, hit.Distance - CastRadius, 0.05f));
@@ -77,6 +82,8 @@ public sealed class RaycastProbe : FeatureScript
             Vector3 halfExtents = new Vector3(CastRadius);
             bool cast = Physics.BoxCast(origin, halfExtents, Quaternion.Identity, down, Range, out RaycastHit swept);
             return FeatureCheck.All(
+                FeatureCheck.AtLeast("swept hits", Physics.BoxCastAll(
+                    origin, halfExtents, Quaternion.Identity, down, Range, Span<RaycastHit>.Empty), 1),
                 FeatureCheck.Equal("hit", cast, true),
                 FeatureCheck.Near("distance", swept.Distance, hit.Distance - CastRadius, 0.05f));
         });
@@ -85,6 +92,8 @@ public sealed class RaycastProbe : FeatureScript
             bool cast = Physics.CapsuleCast(
                 origin, CastRadius, 0.5f, Quaternion.Identity, down, Range, out RaycastHit swept);
             return FeatureCheck.All(
+                FeatureCheck.AtLeast("swept hits", Physics.CapsuleCastAll(
+                    origin, CastRadius, 0.5f, Quaternion.Identity, down, Range, Span<RaycastHit>.Empty), 1),
                 FeatureCheck.Equal("hit", cast, true),
                 FeatureCheck.Near("distance", swept.Distance, hit.Distance - CastRadius - 0.5f, 0.05f));
         });

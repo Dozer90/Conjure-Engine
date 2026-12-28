@@ -113,7 +113,7 @@ void script_asset_holds::detach() {
         mRuntime = nullptr;
         mProgress = {};
         mHeld.clear();
-        forget_owners();
+        refresh_after_unload(true);
         mCollectAfterRefresh = false;
     }
 }
@@ -179,14 +179,19 @@ void script_asset_holds::ask_again() {
     mChanged = true;
 }
 
-void script_asset_holds::forget_owners() {
+void script_asset_holds::refresh_after_unload(bool noSurvivors) {
     mCollectAfterRefresh = true;
+    mChanged = true;
+    // OnDestroy may have written to a kept root. Refresh those slots after loading, when
+    // check_writes and collect_mirrors can discard dead owners by their full handles.
+    if (!noSurvivors) {
+        return;
+    }
     mWrites.clear();
     mSleeping.clear();
     for (auto &[type, tracked] : mMirrors) {
         tracked.owners.clear();
     }
-    mChanged = true;
 }
 
 void script_asset_holds::request(

@@ -229,12 +229,11 @@ that start again depend on the scene, and a step that needs more of them than th
 
 ### Contacts, commands and queries
 
-The listener records raw added / persisted / removed contacts into per-slot buffers, one per participant of the step's
-`parallel_for_slots` dispatch: N + 1 with N workers, the caller's and one per helper range, whichever thread runs it
-(each holds `maxContactEventsPerStep` records and the merge keeps that many in all, so the budget is unchanged by the
-buffer count; persisted contacts of sensor pairs are not recorded, a trigger pair has no `STAY`);
-`collect_contact_events` merges them, sorts twice with the stable `core::radix_sort_u64` (sub-shape pair, then body
-pair) and folds each body pair into one `ENTER` / `STAY` / `EXIT` (or `TRIGGER_ENTER` / `TRIGGER_EXIT`) per step, so the
+The contact listener gives each participant in `parallel_for_slots` a buffer. With N workers the caller gets one
+and each helper range gets one, regardless of which thread runs it. Each holds `maxContactEventsPerStep` records.
+The merge keeps that many in total. The listener skips ordinary persists for sensor pairs.
+`collect_contact_events` merges the records and uses the stable `core::radix_sort_u64` twice, first by sub-shape
+pair and then by body pair. It folds the records into `ENTER` / `STAY` / `EXIT` or `TRIGGER_ENTER` / `TRIGGER_EXIT`. The
 span is sorted by body id pair and does not depend on which thread recorded what, its values included. The records of
 one sub-shape pair in a step, which continuous collision detection and more than one collision step produce, sort as
 equal, so `order_repeated_records` orders them by rank, kind and values; only a body pair with more than one record is
@@ -247,6 +246,12 @@ counts the pairs its body is part of, and the pairs of the destroyed bodies are 
 start of the next step or collect. Jolt removes a contact when the last active body of the pair falls asleep, so a solid
 pair reports `EXIT` at sleep and `ENTER` at wake (kept and documented); a static trigger, being an active sensor, keeps
 its pairs with sleeping bodies.
+
+When a script overrides `OnTriggerStay`, the scripting subsystem appends the pairs from `trigger_stays()`
+after the ordinary contacts. This separate list comes from the pair table in body order. It includes sleeping
+overlaps, skips transition steps, and has its own `maxContactEventsPerStep` limit. A visit that ends or becomes
+solid gives no stay while its exit waits for room. Changing **Is Trigger** during contact reports the old kind's
+exit before the new kind's enter.
 
 The budget, `maxContactEventsPerStep`, limits what one step keeps and reports; the pair table has the larger of
 `maxBodyPairs` and `maxContactEventsPerStep` entries, since Jolt holds body pairs past `maxBodyPairs`. A step that makes
@@ -271,10 +276,11 @@ asks it with `target_of_row` and counts a mismatch in `droppedCommands` (a comma
 or one whose target changed kind since the call). A new command or kind is one line in that table; never test
 the kind in only one of the two places. Because the call reads `rigid_body` and `character_controller`, a system
 that sends body commands declares both as reads (or is `EXCLUSIVE`). Queries go through the
-narrow-phase query with layer mask, static, trigger and ignore filters; `raycast_all` keeps the nearest hits that
-fit its span, rays are clamped to 1e6 m and non-finite input yields nothing. Calling a query (or `body_pose` /
-`debug_draw`) while `push_transforms`, `step` or `pull_transforms` runs asserts (`STEP_IN_PROGRESS`) and returns
-nothing, because the `busy` flag covers every mutation of the row tables, not only the Jolt update.
+narrow-phase query with layer mask, static, trigger, and ignore filters. Both ray queries see triangle back
+faces. `raycast_all` keeps the nearest hit per part, up to the span's capacity. A ray passing through a closed
+mesh counts the entry once. Rays clamp to 1e6 m. Non-finite origins or directions yield no hits.
+Calling a query, `body_pose`, or `debug_draw` during `push_transforms`, `step`, or `pull_transforms` asserts
+(`STEP_IN_PROGRESS`) and returns nothing. The `busy` flag covers every mutation of the row tables.
 
 ### Characters
 

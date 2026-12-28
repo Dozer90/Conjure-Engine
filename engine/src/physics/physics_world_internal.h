@@ -7,6 +7,7 @@
 #include "physics/jolt_layers.h"
 #include "physics/jolt_runtime.h"
 #include "physics/jolt_temp_allocator.h"
+#include "physics/one_way_filter.h"
 #include "physics/shape_builder.h"
 #include "physics/shape_cache.h"
 #include "physics/warn_limiter.h"
@@ -342,6 +343,7 @@ namespace conjure::physics {
         math::quat rotation = math::quat(1.0f, 0.0f, 0.0f, 0.0f);
         JPH::RefConst<JPH::Shape> shape = {};
         bool retired = false;
+        std::vector<one_way_surface> surfaces = {};
     };
 
     struct compound_body {
@@ -352,6 +354,23 @@ namespace conjure::physics {
         std::set<u64> children = {};   // Full handle order, independent of the order of edits.
         usize retired = 0;
         std::vector<compound_piece> pieces = {};  // The shape installed in Jolt, including the owner's own piece.
+    };
+
+    using part_table = std::map<u64, compound_body>;
+
+    struct hit_part {
+        ecs::entity entity = {};
+        u32 order = 0;
+        bool retired = false;
+    };
+
+    [[nodiscard]] hit_part part_of(const part_table &table, const JPH::Body &body, JPH::SubShapeID id) noexcept;
+
+    struct contact_parts {
+        const part_table &compounds;
+        const std::map<u64, child_collider> &children;
+        const JPH::BodyLockInterface &bodies;
+        std::span<const body_record> records;
     };
 
     // Owned by this world and referenced only by bodies in suppressed pairs. Membership
@@ -483,6 +502,7 @@ namespace conjure::physics {
         u64 scratchHeapRequestsSeen = 0;
         std::unique_ptr<jolt::layer_tables> layerTables = nullptr;
         std::unique_ptr<JPH::PhysicsSystem> physicsSystem = nullptr;
+        one_way_filter oneWay = {};
         contact_collector contacts = {};
         activation_collector activation = {};
         std::unique_ptr<std::atomic<u8>[]> awake = nullptr;     // one flag per body index
@@ -615,6 +635,7 @@ namespace conjure::physics {
         std::vector<u32> sortValues = {};
         std::vector<u32> sortScratchValues = {};
         std::vector<u64> pairScratch = {};
+        std::vector<std::pair<ecs::entity, ecs::entity>> triggerStays = {};
         // synthesised for destroyed bodies, reported by the next collect (3.3)
         std::vector<contact_event> pendingExits = {};
         std::vector<u64> pendingExitKeys = {};
@@ -637,6 +658,8 @@ namespace conjure::physics {
         bool replacedInPush = false;
         warn_limiter commandQueueWarnings = {};
         warn_limiter contactBufferWarnings = {};
+        warn_limiter triggerStayWarnings = {};
+        bool staysCounted = false;
         warn_limiter updateErrorWarnings = {};
         warn_limiter eventBufferWarnings = {};
         warn_limiter scratchWarnings = {};
@@ -703,6 +726,16 @@ namespace conjure::physics {
         /// pendingCreate or is parked.
         /// </summary>
         [[nodiscard]] bool is_pending(ecs::entity target) const noexcept;
+        [[nodiscard]] u32 sweep_shape(
+          const cast_shape_desc &shape,
+          const math::transform &start,
+          const math::vec3 &direction,
+          f32 maxDistance,
+          const query_filter &filter,
+          std::span<shape_cast_hit> out,
+          bool closest
+        ) const;
+
         [[nodiscard]] body_record *row_of_body(u32 bodyIdValue) noexcept;
         [[nodiscard]] const body_record *row_of_body(u32 bodyIdValue) const noexcept;
         [[nodiscard]] bool is_awake(const body_record &row) const noexcept;

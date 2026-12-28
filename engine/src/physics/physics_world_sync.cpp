@@ -206,6 +206,17 @@ void physics_world::push_transforms(f32 fixedDeltaTime, ecs::command_buffer *def
     const u64 since = s.sinceVersion;
     s.sinceVersion = s.world->version();
     s.world->bump_version();
+    s.oneWay.check_parents(*s.world, s.ids.parent, since);
+    const auto update_ignored = [&](JPH::PhysicsSystem *wake) {
+        if (s.oneWay.paths_dirty()) {
+            const contact_parts parts{
+                s.compounds, s.childColliders, s.physicsSystem->GetBodyLockInterfaceNoLock(), s.records
+            };
+            s.oneWay.purge_ignored(s.world, wake, &parts);
+        }
+    };
+    // Only existing rows can have old contacts. Apply queued Sleep after any wake.
+    update_ignored(s.physicsSystem.get());
     // Collider and physics_material edits are found first, so the rebuilds below apply them in this push.
     if (!s.folderPaths.empty()) {
         s.check_folder_links(since);
@@ -264,6 +275,8 @@ void physics_world::push_transforms(f32 fixedDeltaTime, ecs::command_buffer *def
     // will see it, and a kinematic body that starts to move has its velocity: what rests on the space such
     // a body left or leaves, or in the space it took, is woken now, once (#348).
     s.wake_resting_bodies();
+    // A second push can precede the next step. Record new rows now without treating them as moves.
+    update_ignored(nullptr);
     s.pushRunning = false;
     s.busy.store(false, std::memory_order_release);
     s.stats.pushMicroseconds = microseconds_since(start);
@@ -294,6 +307,14 @@ void physics_world::step(f32 fixedDeltaTime) {
     s.contacts.begin_step(untracked);
     s.busy.store(true, std::memory_order_release);
 
+    const contact_parts parts{
+        s.compounds, s.childColliders, s.physicsSystem->GetBodyLockInterfaceNoLock(), s.records
+    };
+    s.oneWay.purge_ignored(s.world, nullptr, &parts);
+    if (!s.oneWay.empty()) {
+        s.oneWay.begin_step(*s.physicsSystem, parts, fixedDeltaTime);
+        s.contacts.bind_platforms(&s.oneWay);
+    }
     if (!s.platforms.empty()) {
         s.gather_riders();
     }
@@ -315,6 +336,10 @@ void physics_world::step(f32 fixedDeltaTime) {
     });
 
     s.contacts.bind_characters({});
+    if (!s.oneWay.empty()) {
+        s.contacts.bind_platforms(nullptr);
+        s.oneWay.end_step(*s.physicsSystem);
+    }
     if (staged) {
         s.finish_platform_characters();
     }
@@ -718,6 +743,9 @@ void physics_world::state::teleport_row(body_record &row, const math::transform 
             row.character->SetRotation(rotation);
         }
     } else {
+        if (positionChanged) {
+            oneWay.teleported(row.bodyId);
+        }
         // The body takes itself from under what sleeps on it, and may land in what sleeps elsewhere (#348).
         if (!platforms.empty()) {
             reset_platform(row.entity);
@@ -754,6 +782,7 @@ void physics_world::state::reposition_character(
     if (!platforms.empty()) {
         reset_platform(row.entity);
     }
+    oneWay.teleported(row.bodyId);
     row.character->SetPosition(jolt::to_jolt(position));
     row.character->SetRotation(jolt::to_jolt(rotation));
     note_support_change(before, support_state_of(row));
@@ -873,6 +902,7 @@ void physics_world::state::apply_commands(f32 fixedDeltaTime) {
                 if (!platforms.empty()) {
                     reset_platform(row->entity);
                 }
+                oneWay.teleported(id);
                 const support_state before = support_state_of(*row);   // as in teleport_row (#348)
                 bodies.SetPositionAndRotation(
                   id,

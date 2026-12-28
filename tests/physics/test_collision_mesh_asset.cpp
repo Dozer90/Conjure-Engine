@@ -15,6 +15,7 @@
 #include "conjure/core/math/ray.h"
 #include "conjure/core/math/transform.h"
 #include "conjure/core/vfs/memory_file_system.h"
+#include "conjure/physics/character_controller.h"
 #include "conjure/physics/collision_mesh_asset.h"
 #include "conjure/physics/components.h"
 #include "conjure/physics/physics_error.h"
@@ -29,7 +30,9 @@
 #include <format>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace conjure;
@@ -293,9 +296,698 @@ f -4 -8 -5 -1
         REQUIRE(mesh.has_value());
         return mesh.value();
     }
+
+    // Keep the approach vertical, turning each authored solid side upward. Both actors cross
+    // from behind, land, and lose support on a live edit of that collider alone.
+    template <typename Collider>
+    void exercise_faces(core::jobs::job_system &jobs, Collider collider) {
+        using face = physics::one_way_face;
+        struct direction {
+            face side;
+            face opposite;
+            f32 degrees;
+            math::vec3 axis;
+        };
+        const math::vec3 x(1.0f, 0.0f, 0.0f);
+        const math::vec3 z(0.0f, 0.0f, 1.0f);
+        const std::array<direction, 6> table = {{
+            {face::UP, face::DOWN, 0.0f, z}, {face::DOWN, face::UP, 180.0f, z},
+            {face::RIGHT, face::LEFT, 90.0f, z}, {face::LEFT, face::RIGHT, -90.0f, z},
+            {face::FORWARD, face::BACK, 90.0f, x}, {face::BACK, face::FORWARD, -90.0f, x}
+        }};
+        for (const auto &row : table) {
+            CAPTURE(static_cast<int>(row.side));
+            physics_fixture f(jobs);
+            collider.oneWay = row.side;
+            const auto deck = [&](f32 lane) {
+                const auto platform = f.create_at(math::vec3(lane, 0.0f, 0.0f));
+                auto &local = CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::local_transform>(platform));
+                local.rotation = glm::angleAxis(math::radians(row.degrees), row.axis);
+                CONJURE_REQUIRE_OK(f.world.add<Collider>(platform, collider));
+                return platform;
+            };
+            const auto a = deck(-3.0f);
+            const auto b = deck(3.0f);
+            const auto load = f.spawn_sphere(math::vec3(-3.0f, -2.0f, 0.0f));
+            auto &body = CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(load));
+            body.flags |= physics::rigid_body_flags::LOCK_TRANSLATION_X | physics::rigid_body_flags::LOCK_TRANSLATION_Z;
+            body.linearVelocity.y = 12.0f;
+            physics::character_controller player = {};
+            player.velocity.y = 12.0f;
+            const auto actor = f.spawn_character(math::vec3(3.0f, -3.5f, 0.0f), player);
+            f.run_steps(45);
+            REQUIRE(f.position_of(load).y > 1.6f);
+            REQUIRE(f.position_of(actor).y > 1.0f);
+            f.run_steps(115);
+            CHECK(f.position_of(load).y > 0.9f);
+            CHECK(f.position_of(load).y < 1.6f);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::character_controller>(actor)).groundEntity == b);
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<Collider>(a)).oneWay = row.opposite;
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<Collider>(b)).oneWay = row.opposite;
+            f.run_steps(55);
+            CHECK(f.position_of(load).y < -1.5f);
+            CHECK(f.position_of(actor).y < -1.5f);
+        }
+    }
+
+    [[nodiscard]] physics::collision_mesh_asset grid_mesh(f32 slope) {
+        std::vector<math::vec3> points = {};
+        std::vector<u32> indices = {};
+        const auto turn = glm::angleAxis(math::radians(slope), math::vec3(0.0f, 0.0f, 1.0f));
+        for (u32 x = 0; x <= 48; ++x) {
+            for (u32 z = 0; z <= 12; ++z) {
+                points.push_back(turn * math::vec3(0.5f * static_cast<f32>(x) - 10.0f, 0.0f,
+                  0.5f * static_cast<f32>(z) - 3.0f));
+                if (x != 0 && z != 0) {
+                    const u32 a = x * 13 + z - 14;
+                    indices.insert(indices.end(), {a, a + 1, a + 14, a, a + 14, a + 13});
+                }
+            }
+        }
+        const auto mesh = physics::collision_mesh_asset::from_geometry(points, indices);
+        CONJURE_REQUIRE_OK(mesh);
+        return mesh.value();
+    }
+
+    // One winding and shared edges, including the optional step halfway along X.
+    physics::collision_mesh_asset test_deck(u32 density, f32 kerb = 0.0f) {
+        std::vector<math::vec3> points = {};
+        std::vector<u32> indices = {};
+        const u32 width = 2 * density;
+        const auto strip = [&](u32 start, f32 y) {
+            const auto first = static_cast<u32>(points.size());
+            for (u32 x = 0; x <= 3 * density; ++x) {
+                for (u32 z = 0; z <= width; ++z) {
+                    const f32 scale = 1.0f / static_cast<f32>(density);
+                    points.emplace_back(static_cast<f32>(start + x) * scale, y, static_cast<f32>(z) * scale);
+                    if (x != 0 && z != 0) {
+                        const u32 a = first + (x - 1) * (width + 1) + z - 1;
+                        indices.insert(indices.end(), {a, a + 1, a + width + 2, a, a + width + 2, a + width + 1});
+                    }
+                }
+            }
+        };
+        strip(0, 0.0f);
+        strip(3 * density, kerb);
+        auto result = physics::collision_mesh_asset::from_geometry(points, indices);
+        CONJURE_REQUIRE_OK(result);
+        return std::move(result).value();
+    }
+
+    // Ten independent trials of each actor per world. Every trial has its own lane and a reproducible seed.
+    enum class approach { LAND, SLIDE, BELOW, SIDE };
+
+    void platform_lane(physics_fixture &f, u32 deck, const loaded_mesh &mesh, f32 z, bool enabled) {
+        const auto side = enabled ? physics::one_way_face::UP : physics::one_way_face::OFF;
+        if (deck != 0 && deck != 3) {
+            const auto base = f.create_at(math::vec3(0.0f, 0.0f, z));
+            physics::mesh_collider surface = {};
+            surface.mesh = mesh.ref();
+            surface.oneWay = side;
+            CONJURE_REQUIRE_OK(f.world.add<physics::mesh_collider>(base, surface));
+            return;
+        }
+        const auto root = f.create_at(math::vec3(0.0f));
+        if (deck == 3) {
+            physics::rigid_body body = {};
+            body.motionType = physics::motion_type::STATIC;
+            CONJURE_REQUIRE_OK(f.world.add<physics::rigid_body>(root, body));
+        }
+        for (u32 tile = 0; tile < 6; ++tile) {
+            const auto child = f.create_at(math::vec3(static_cast<f32>(tile) + 0.5f, -0.1f, z + 1.0f));
+            if (deck == 3) {
+                CONJURE_REQUIRE_OK(f.world.add<scene::parent>(child, scene::parent{root}));
+            }
+            physics::box_collider surface = {};
+            surface.oneWay = side;
+            surface.halfExtents = math::vec3(0.5f, 0.1f, 1.0f);
+            CONJURE_REQUIRE_OK(f.world.add<physics::box_collider>(child, surface));
+        }
+    }
+
+    ecs::entity trial_actor(physics_fixture &f, u32 kind, math::vec3 feet, const math::vec3 &velocity) {
+        if (kind == 3) {
+            physics::character_controller player = {};
+            player.velocity = velocity;
+            return f.spawn_character(feet, player);
+        }
+        constexpr f32 HEIGHTS[] = {0.5f, 0.3f, 1.0f};
+        feet.y += HEIGHTS[kind];
+        ecs::entity actor = {};
+        if (kind == 0) {
+            actor = f.spawn_box(feet);
+        } else if (kind == 1) {
+            actor = f.spawn_sphere(feet, 0.3f);
+        } else {
+            actor = f.create_at(feet);
+            CONJURE_REQUIRE_OK(f.world.add<physics::rigid_body>(actor));
+            CONJURE_REQUIRE_OK(f.world.add<physics::capsule_collider>(actor));
+        }
+        auto &body = CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(actor));
+        body.linearVelocity = velocity;
+        body.flags |= physics::rigid_body_flags::LOCK_ROTATION;
+        const physics::physics_material smooth{0.0f, 0.0f};
+        CONJURE_REQUIRE_OK(f.world.add<physics::physics_material>(actor, smooth));
+        return actor;
+    }
+
+    constexpr u32 LANES = 40;
+    constexpr u32 FRAMES = 24;
+    using trial_path = std::array<math::vec3, FRAMES>;
+
+    std::vector<trial_path> trace_trials(
+      core::jobs::job_system &jobs, const loaded_mesh &grid, u32 deck, approach way, u32 seed, bool enabled
+    ) {
+        const bool solid = way == approach::LAND || way == approach::SLIDE;
+        auto settings = test_settings();
+        if (!solid) {
+            settings.gravity = math::vec3(0.0f);
+        }
+        physics_fixture f(jobs, settings);
+        std::array<ecs::entity, LANES> actors = {};
+        for (u32 lane = 0; lane < LANES; ++lane) {
+            const f32 z = 4.0f * static_cast<f32>(lane);
+            if (enabled || solid) {
+                platform_lane(f, deck, grid, z, enabled);
+            }
+            u32 bits = seed + lane;
+            const auto random = [&]() {
+                bits = bits * 1664525u + 1013904223u;
+                return static_cast<f32>(bits >> 8u) / 16777216.0f;
+            };
+            const f32 offset = (static_cast<f32>(lane / 4) + random()) / 10.0f;
+            const f32 x = 1.0f + offset / static_cast<f32>(std::max(1u, deck));
+            math::vec3 feet(x, 0.0f, z + 0.6f + random() * 0.8f);
+            math::vec3 velocity(1.0f + 2.0f * static_cast<f32>((lane / 4) % 3), 0.0f, 0.0f);
+            if (way == approach::BELOW) {
+                feet.y = -2.3f - random() * 0.1f;
+                velocity.y = 8.0f;
+            } else if (way == approach::SIDE) {
+                feet.y = -0.08f - random() * 0.19f;
+                feet.z = z - 0.55f - random() * 0.1f;
+                velocity = math::vec3(0.0f, 0.0f, 9.0f);
+            } else if (way == approach::LAND) {
+                feet.y = 0.12f + random() * 0.45f;
+                velocity.y = -3.0f;
+            }
+            actors[lane] = trial_actor(f, lane % 4, feet, velocity);
+        }
+        std::vector<trial_path> paths(LANES);
+        for (u32 step = 0; step < FRAMES; ++step) {
+            f.run_step();
+            for (u32 lane = 0; lane < LANES; ++lane) {
+                paths[lane][step] = f.position_of(actors[lane]);
+            }
+        }
+        return paths;
+    }
+
+    // A single shelf or a pair with either winding on the upper level.
+    [[nodiscard]] physics::collision_mesh_asset shelf_mesh(bool overhang, f32 height = 0.9f, bool rack = false) {
+        std::vector<math::vec3> points = {};
+        std::vector<u32> indices = {};
+        for (const f32 y : {0.0f, height}) {
+            points.emplace_back(-10.0f, y, -5.0f);
+            points.emplace_back(-10.0f, y, 5.0f);
+            points.emplace_back(10.0f, y, 5.0f);
+            points.emplace_back(10.0f, y, -5.0f);
+        }
+        indices = {0, 1, 2, 0, 2, 3};
+        if (rack) {
+            indices.insert(indices.end(), {4, 5, 6, 4, 6, 7});
+        } else if (overhang) {
+            indices.insert(indices.end(), {4, 6, 5, 4, 7, 6});
+        } else {
+            points.resize(4);
+        }
+        const auto mesh = physics::collision_mesh_asset::from_geometry(points, indices);
+        CONJURE_REQUIRE_OK(mesh);
+        return mesh.value();
+    }
+
+    ecs::entity add_walkway(physics_fixture &f, const loaded_mesh &asset, f32 angle = 0.0f) {
+        const auto floor = f.create_at(math::vec3(0.0f));
+        auto &local = CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::local_transform>(floor));
+        local.rotation = glm::angleAxis(math::radians(angle), math::vec3(0.0f, 0.0f, 1.0f));
+        physics::mesh_collider mesh = {};
+        mesh.mesh = asset.ref();
+        mesh.oneWay = physics::one_way_face::UP;
+        CONJURE_REQUIRE_OK(f.world.add<physics::mesh_collider>(floor, mesh));
+        return floor;
+    }
 }
 
 TEST_SUITE("physics/collision_mesh_asset") {
+
+    TEST_CASE("one_way - seeded paths match solid landings and unobstructed crossings within a millimetre") {
+        core::jobs::job_system jobs = {};
+        // Tiles, meshes with 1, 0.5, and 0.1 m cells, and the same tiles joined to one body.
+        for (const u32 deck : {0u, 1u, 2u, 10u, 3u}) {
+            CAPTURE(deck);
+            const loaded_mesh grid(test_deck(std::max(1u, deck)));
+            for (const auto way : {approach::LAND, approach::SLIDE, approach::BELOW, approach::SIDE}) {
+                const auto route = static_cast<u32>(way);
+                CAPTURE(route);
+                const u32 seed = 0x466000u + deck * 1024u + route * LANES;
+                const auto expected = trace_trials(jobs, grid, deck, way, seed, false);
+                const auto actual = trace_trials(jobs, grid, deck, way, seed, true);
+                for (u32 lane = 0; lane < LANES; ++lane) {
+                    for (u32 step = 0; step < FRAMES; ++step) {
+                        const f32 distance = glm::length(expected[lane][step] - actual[lane][step]);
+                        REQUIRE_MESSAGE(distance <= 0.001f, "seed ", seed + lane, " actor ", lane % 4,
+                          " step ", step, " delta ", distance);
+                    }
+                }
+            }
+        }
+    }
+
+    TEST_CASE("one_way - moving balls and crates drop through nearby triangles on the same floor") {
+        core::jobs::job_system jobs = {};
+        for (const u32 density : {2u, 10u}) {
+            const loaded_mesh mesh(test_deck(density));
+            for (const f32 speed : {2.0f, 5.0f}) {
+                physics_fixture f(jobs);
+                std::vector<ecs::entity> actors = {};
+                for (u32 lane = 0; lane < 12; ++lane) {
+                    const f32 z = static_cast<f32>(lane) * 4.0f;
+                    platform_lane(f, density, mesh, z, true);
+                    const f32 x = 2.0f - speed * 8.0f * STEP - 0.01f * static_cast<f32>(lane / 2);
+                    actors.push_back(trial_actor(f, lane % 2, {x, 0.0f, z + 1.0f}, {speed, 0.0f, 0.0f}));
+                }
+                f.run_steps(8);
+                for (const auto actor : actors) {
+                    math::ray ray = {};
+                    ray.origin = f.position_of(actor);
+                    ray.direction = math::vec3(0.0f, -1.0f, 0.0f);
+                    physics::query_filter filter = {};
+                    filter.ignore = actor;
+                    const auto floor = f.physics.raycast(ray, 1.0f, filter);
+                    REQUIRE(floor.has_value());
+                    REQUIRE(f.physics.drop_through(actor, floor->entity));
+                }
+                f.run_steps(60);
+                for (const auto actor : actors) {
+                    CHECK(f.position_of(actor).y < -2.0f);
+                }
+            }
+        }
+    }
+
+    TEST_CASE("one_way - a kerb met in the landing step cannot open the mesh underneath") {
+        core::jobs::job_system jobs = {};
+        for (const f32 lip : {0.01f, 0.03f, 0.04f}) {
+            const loaded_mesh mesh(test_deck(2, lip));
+            for (const f32 speed : {3.0f, 8.0f, 12.0f}) {
+                const auto landing = [&](bool enabled) {
+                    physics_fixture f(jobs);
+                    platform_lane(f, 2, mesh, 0.0f, enabled);
+                    const auto box = trial_actor(f, 0, {2.49f - speed * STEP, 0.06f, 1.0f}, {speed, -4.0f, 0.0f});
+                    f.run_steps(4);
+                    return f.position_of(box).y;
+                };
+                const f32 solid = landing(false);
+                CHECK(solid > 0.45f);
+                CHECK(std::abs(landing(true) - solid) <= 0.001f);
+            }
+        }
+    }
+
+    TEST_CASE("one_way - crossing twenty offsets in a grid cell never catches the side of a crate") {
+        core::jobs::job_system jobs = {};
+        for (const u32 density : {1u, 2u, 10u}) {
+            const loaded_mesh mesh(test_deck(density));
+            auto settings = test_settings();
+            settings.gravity = math::vec3(0.0f);
+            physics_fixture f(jobs, settings);
+            std::vector<ecs::entity> boxes = {};
+            for (u32 lane = 0; lane < 20; ++lane) {
+                const f32 z = static_cast<f32>(lane) * 4.0f;
+                platform_lane(f, density, mesh, z, true);
+                const f32 offset = (0.013f + static_cast<f32>(lane) * 0.05f) / static_cast<f32>(density);
+                const auto crate = trial_actor(f, 0, {1.0f + offset, -1.1f, z + 1.013f}, {0.0f, 4.0f, 0.0f});
+                CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(crate)).linearDamping = 0.0f;
+                boxes.push_back(crate);
+            }
+            for (u32 step = 1; step <= 20; ++step) {
+                f.run_step();
+                for (const auto crate : boxes) {
+                    CHECK(std::abs(f.position_of(crate).y - (4.0f * STEP * static_cast<f32>(step) - 0.6f)) <= 0.001f);
+                }
+            }
+        }
+    }
+
+    TEST_CASE("queries - a grid contributes one sweep hit and leaves room for the floor below") {
+        const loaded_mesh grid(grid_mesh(0.0f));
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto first = add_walkway(f, grid);
+        const auto second = f.spawn_box(math::vec3(0.0f, -2.0f, 0.0f), physics::motion_type::STATIC);
+        f.run_step();
+        math::transform start = {};
+        start.position.y = 2.0f;
+        const physics::sphere_shape_desc shape{0.8f};
+        const math::vec3 down(0.0f, -1.0f, 0.0f);
+        std::array<physics::shape_cast_hit, 2> hits = {};
+        REQUIRE(f.physics.shape_cast_all(shape, start, down, 6.0f, hits) == 2);
+        CHECK(hits[0].entity == first);
+        CHECK(hits[1].entity == second);
+        CHECK(std::abs(hits[0].distance - 1.2f) < 0.005f);
+    }
+
+    TEST_CASE("one_way - every face on every collider passes lands and changes live [parallel]") {
+        const loaded_mesh cube(box_mesh(math::vec3(0.5f)));
+        for_each_job_mode([&](core::jobs::job_system &jobs) {
+            INFO("Box");
+            exercise_faces(jobs, physics::box_collider{});
+            INFO("Sphere");
+            exercise_faces(jobs, physics::sphere_collider{});
+            INFO("Capsule");
+            exercise_faces(jobs, physics::capsule_collider{});
+            INFO("Convex");
+            physics::convex_collider hull = {};
+            hull.mesh = cube.ref();
+            exercise_faces(jobs, hull);
+            INFO("Mesh");
+            physics::mesh_collider mesh = {};
+            mesh.mesh = cube.ref();
+            exercise_faces(jobs, mesh);
+        });
+    }
+
+    TEST_CASE("one_way - a slanted mesh edge and a half metre grid keep a sideways landing") {
+        const loaded_mesh grid(grid_mesh(0.0f));
+        core::jobs::job_system jobs = {};
+        for (const f32 speed : {0.0f, 3.0f, 8.0f, 12.0f}) {
+            for (const f32 x : {-2.0f, -2.07f, -2.14f}) {
+                CAPTURE(speed);
+                CAPTURE(x);
+                const auto trace = [&](bool enabled) {
+                    physics_fixture f(jobs);
+                    const auto floor = add_walkway(f, grid);
+                    if (!enabled) {
+                        auto &surface = CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::mesh_collider>(floor));
+                        surface.oneWay = physics::one_way_face::OFF;
+                    }
+                    const auto box = f.spawn_box(math::vec3(x, 1.8f, 0.0f));
+                    const auto ball = f.spawn_sphere(math::vec3(x, 1.8f, -2.0f));
+                    const auto pill = f.create_at(math::vec3(x, 2.3f, 2.0f));
+                    CONJURE_REQUIRE_OK(f.world.add<physics::capsule_collider>(pill));
+                    CONJURE_REQUIRE_OK(f.world.add<physics::rigid_body>(pill));
+                    for (const auto actor : {box, ball, pill}) {
+                        auto &body = CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(actor));
+                        body.linearVelocity.x = speed;
+                        body.flags |= physics::rigid_body_flags::LOCK_ROTATION;
+                        const physics::physics_material material{0.0f, 0.0f};
+                        CONJURE_REQUIRE_OK(f.world.add<physics::physics_material>(actor, material));
+                    }
+                    std::vector<math::vec3> positions = {};
+                    for (u32 i = 0; i < 64; ++i) {
+                        f.run_step();
+                        for (const auto actor : {box, ball, pill}) {
+                            positions.push_back(f.position_of(actor));
+                        }
+                    }
+                    return positions;
+                };
+                const auto plain = trace(false);
+                const auto passing = trace(true);
+                for (usize i = 0; i < plain.size(); ++i) {
+                    REQUIRE(glm::length(plain[i] - passing[i]) <= 0.001f);
+                    REQUIRE(passing[i].y > 0.35f);
+                }
+            }
+        }
+    }
+
+    TEST_CASE("one_way - a sideways crossing reverses four centimetres inside the grid without a kick") {
+        const loaded_mesh grid(grid_mesh(0.0f));
+        core::jobs::job_system jobs = {};
+        for (const f32 speed : {3.0f, 5.0f}) {
+            const auto trace = [&](bool enabled) {
+                physics_fixture f(jobs);
+                if (enabled) {
+                    (void)add_walkway(f, grid);
+                }
+                const auto box = f.spawn_box(math::vec3(-3.0f, -0.74f, -2.0f));
+                const auto ball = f.spawn_sphere(math::vec3(-3.0f, -0.74f, 0.0f));
+                const auto actor = f.spawn_character(math::vec3(-3.0f, -1.24f, 2.0f));
+                auto &player = CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::character_controller>(actor));
+                player.flags = physics::character_flags::NONE;
+                player.velocity = math::vec3(speed, 4.0f, 0.0f);
+                for (const auto load : {box, ball}) {
+                    auto &body = CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(load));
+                    body.gravityFactor = 0.0f;
+                    body.linearDamping = 0.0f;
+                    body.linearVelocity = player.velocity;
+                }
+                std::vector<math::vec3> positions = {};
+                for (u32 i = 0; i < 42; ++i) {
+                    if (i == 18) {
+                        REQUIRE(std::abs(f.position_of(box).y - 0.46f) < 0.001f);
+                        REQUIRE(std::abs(f.position_of(actor).y + 0.04f) < 0.001f);
+                        const math::vec3 reverse(speed, -4.0f, 0.0f);
+                        CONJURE_REQUIRE_OK(f.physics.set_linear_velocity(box, reverse));
+                        CONJURE_REQUIRE_OK(f.physics.set_linear_velocity(ball, reverse));
+                        CONJURE_REQUIRE_OK(f.physics.character_move(actor, reverse));
+                    }
+                    f.run_step();
+                    for (const auto load : {box, ball, actor}) {
+                        positions.push_back(f.position_of(load));
+                    }
+                }
+                return positions;
+            };
+            const auto empty = trace(false);
+            const auto deck = trace(true);
+            for (usize i = 0; i < empty.size(); ++i) {
+                REQUIRE(glm::length(deck[i] - empty[i]) <= 0.001f);
+            }
+        }
+    }
+
+    TEST_CASE("one_way - a triangle passage survives a change of compound prefix") {
+        const loaded_mesh grid(grid_mesh(0.0f));
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto base = f.create_at(math::vec3(0.0f));
+        physics::rigid_body fixed = {};
+        fixed.motionType = physics::motion_type::KINEMATIC;
+        CONJURE_REQUIRE_OK(f.world.add<physics::rigid_body>(base, fixed));
+        const auto sibling = f.create_at(math::vec3(20.0f, 0.0f, 0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(sibling, scene::parent{base}));
+        CONJURE_REQUIRE_OK(f.world.add<physics::box_collider>(sibling));
+        const auto deck = add_walkway(f, grid);
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(deck, scene::parent{base}));
+        const auto load = f.spawn_box(math::vec3(0.25f, -0.74f, 0.25f));
+        auto &body = CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(load));
+        body.gravityFactor = 0.0f;
+        body.linearDamping = 0.0f;
+        body.linearVelocity.y = 4.0f;
+        f.run_steps(18);
+        REQUIRE(f.physics.has_body(base));
+        REQUIRE(std::abs(f.position_of(load).y - 0.46f) < 0.001f);
+        CONJURE_REQUIRE_OK(f.world.destroy_entity(sibling));
+        CONJURE_REQUIRE_OK(f.physics.set_linear_velocity(load, math::vec3(0.0f, -4.0f, 0.0f)));
+        f.run_steps(30);
+        CHECK(f.position_of(load).y < -1.0f);
+    }
+
+    TEST_CASE("one_way - a frictionless uphill impact stays on the actual mesh slope") {
+        const loaded_mesh ramp(grid_mesh(30.0f));
+        core::jobs::job_system jobs = {};
+        for (const f32 x : {-1.0f, -1.07f, -1.14f}) {
+            CAPTURE(x);
+            auto settings = test_settings();
+            settings.penetrationSlop = 0.008f;
+            physics_fixture f(jobs, settings);
+            (void)add_walkway(f, ramp);
+            const auto ball = f.spawn_sphere(math::vec3(x, 0.6f, 1.0f));
+            CONJURE_REQUIRE_OK(f.world.add<physics::physics_material>(ball, physics::physics_material{0.0f, 0.0f}));
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(ball)).linearVelocity.x = 12.0f;
+            f.run_steps(30);
+            const auto here = f.position_of(ball);
+            CHECK(here.x > 2.0f);
+            CHECK(std::abs(0.8660254f * here.y - 0.5f * here.x - 0.5f) < 0.04f);
+        }
+    }
+
+    TEST_CASE("one_way - a reversal above a single sided mesh stays inside the passage") {
+        const loaded_mesh sheet(shelf_mesh(false));
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        (void)add_walkway(f, sheet);
+        const auto box = f.spawn_box(math::vec3(0.0f, -0.74f, 1.5f));
+        auto &body = CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(box));
+        body.gravityFactor = 0.0f;
+        body.linearVelocity.y = 4.0f;
+        body.linearDamping = 0.0f;
+        f.run_steps(18);
+        REQUIRE(std::abs(f.position_of(box).y - 0.46f) < 0.001f);
+        CONJURE_REQUIRE_OK(f.physics.set_linear_velocity(box, math::vec3(0.0f, -4.0f, 0.0f)));
+        f.run_steps(60);
+        CHECK(f.position_of(box).y < -0.6f);
+    }
+
+    TEST_CASE("one_way - the underside of an overhang cannot turn off the floor of the same mesh") {
+        const loaded_mesh room(shelf_mesh(true));
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        (void)add_walkway(f, room);
+        const auto ball = f.spawn_sphere(math::vec3(-1.0f, 0.5f, 0.0f));
+        const auto player = f.spawn_character(math::vec3(1.0f, 0.0f, 0.0f));
+        f.run_steps(90);
+        CHECK(std::abs(f.position_of(ball).y - 0.5f) < 0.02f);
+        CHECK(std::abs(f.position_of(player).y) < 0.03f);
+    }
+
+    TEST_CASE("one_way - a controller lands low on a mesh hill and stays supported running down") {
+        const loaded_mesh ramp(grid_mesh(30.0f));
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto floor = add_walkway(f, ramp);
+        physics::character_controller controller = {};
+        controller.velocity.y = -12.0f;
+        const auto runner = f.spawn_character(math::vec3(0.0f, 1.0f, 1.0f), controller);
+        for (u32 i = 0; i < 8; ++i) {
+            f.run_step();
+            CHECK(f.position_of(runner).y >= -0.005f);
+        }
+        for (u32 i = 0; i < 48; ++i) {
+            CONJURE_REQUIRE_OK(f.physics.character_move(runner, math::vec3(-5.0f, 0.0f, 0.0f)));
+            f.run_step();
+            REQUIRE(CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::character_controller>(runner)).groundEntity == floor);
+        }
+        CHECK(f.position_of(runner).y < -1.8f);
+    }
+
+    TEST_CASE("one_way - a drop stops at the next shelf on either one mesh or two") {
+        const loaded_mesh rack(shelf_mesh(false, 1.0f, true));
+        const loaded_mesh shelf(shelf_mesh(false));
+        core::jobs::job_system jobs = {};
+        for (const bool separate : {false, true}) {
+            physics_fixture f(jobs);
+            const auto deck = add_walkway(f, separate ? shelf : rack);
+            if (separate) {
+                CONJURE_REQUIRE_NOT_NULL(f.world.get<scene::local_transform>(deck)).position.y = 1.0f;
+                (void)add_walkway(f, shelf);
+            }
+            const auto player = f.spawn_character(math::vec3(0.0f, 1.1f, 0.0f));
+            f.run_steps(15);
+            REQUIRE(f.physics.drop_through(player, deck));
+            f.run_steps(60);
+            CHECK(std::abs(f.position_of(player).y) < 0.03f);
+        }
+    }
+
+    TEST_CASE("one_way - walking down mesh stairs sticks to every lower tread") {
+        std::vector<math::vec3> points = {};
+        std::vector<u32> indices = {};
+        for (u32 i = 0; i < 6; ++i) {
+            const f32 x = static_cast<f32>(i);
+            const f32 y = -0.12f * x;
+            points.emplace_back(x, y, -2.0f);
+            points.emplace_back(x, y, 2.0f);
+            points.emplace_back(x + 1.0f, y, 2.0f);
+            points.emplace_back(x + 1.0f, y, -2.0f);
+            const u32 v = i * 4;
+            indices.insert(indices.end(), {v, v + 1, v + 2, v, v + 2, v + 3});
+        }
+        const auto mesh = physics::collision_mesh_asset::from_geometry(points, indices);
+        CONJURE_REQUIRE_OK(mesh);
+        const loaded_mesh stairs(mesh.value());
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        (void)add_walkway(f, stairs);
+        const auto player = f.spawn_character(math::vec3(0.4f, 0.0f, 0.5f));
+        f.run_steps(5);
+        for (u32 i = 0; i < 60; ++i) {
+            CONJURE_REQUIRE_OK(f.physics.character_move(player, math::vec3(5.0f, 0.0f, 0.0f)));
+            f.run_step();
+            const auto &state = CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::character_controller>(player));
+            REQUIRE(state.ground == physics::ground_state::ON_GROUND);
+        }
+        CHECK(f.position_of(player).x > 4.5f);
+        CHECK(f.position_of(player).y < -0.4f);
+    }
+
+    TEST_CASE("one_way - a controller following a convex slope keeps ground in both directions") {
+        auto wedge = box_mesh(math::vec3(8.0f, 0.2f, 3.0f));
+        std::vector<math::vec3> vertices(wedge.positions().begin(), wedge.positions().end());
+        for (auto &vertex : vertices) {
+            vertex.y = vertex.y > 0.0f ? vertex.x * 0.3639702f : -4.0f;
+        }
+        const auto geometry = physics::collision_mesh_asset::from_geometry(vertices, wedge.indices());
+        CONJURE_REQUIRE_OK(geometry);
+        const loaded_mesh slope(geometry.value());
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto floor = f.create_at(math::vec3(0.0f));
+        physics::convex_collider hull = {};
+        hull.mesh = slope.ref();
+        hull.oneWay = physics::one_way_face::UP;
+        CONJURE_REQUIRE_OK(f.world.add<physics::convex_collider>(floor, hull));
+        const auto runner = f.spawn_character(math::vec3(0.0f, 0.3f, 0.0f));
+        f.run_steps(20);
+        for (const f32 speed : {5.0f, -5.0f}) {
+            for (u32 i = 0; i < 45; ++i) {
+                auto &state = CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::character_controller>(runner));
+                REQUIRE(state.ground == physics::ground_state::ON_GROUND);
+                const auto normal = state.groundNormal;
+                const math::vec3 tangent(normal.y, -normal.x, 0.0f);
+                CONJURE_REQUIRE_OK(f.physics.character_move(runner, tangent * speed));
+                f.run_step();
+            }
+        }
+        CHECK(std::abs(f.position_of(runner).x) < 0.2f);
+    }
+
+    TEST_CASE("raycast_all - a ray inside a closed mesh finds the same inner wall as the closest ray") {
+        const loaded_mesh room(box_mesh(math::vec3(2.0f)));
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto walls = f.create_at(math::vec3(0.0f));
+        physics::mesh_collider mesh = {};
+        mesh.mesh = room.ref();
+        CONJURE_REQUIRE_OK(f.world.add<physics::mesh_collider>(walls, mesh));
+        f.physics.push_transforms(STEP);
+        const math::ray ray = {math::vec3(0.25f, 0.0f, 0.0f), math::vec3(0.0f, 0.0f, 1.0f)};
+        const auto nearest = f.physics.raycast(ray, 4.0f);
+        REQUIRE(nearest.has_value());
+        REQUIRE(nearest->entity == walls);
+        REQUIRE(nearest->distance == doctest::Approx(2.0f));
+        std::array<physics::raycast_hit, 2> hits = {};
+        REQUIRE(f.physics.raycast_all(ray, 4.0f, hits) == 1);
+        CHECK(hits[0].entity == nearest->entity);
+        CHECK(hits[0].part == walls);
+        CHECK(hits[0].distance == doctest::Approx(nearest->distance));
+        CHECK(hits[0].normal == nearest->normal);
+    }
+
+    TEST_CASE("raycast_all - a closed mesh keeps its nearest face and leaves room for the next part") {
+        const loaded_mesh room(box_mesh(math::vec3(2.0f)));
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto walls = f.create_at(math::vec3(0.0f));
+        physics::mesh_collider mesh = {};
+        mesh.mesh = room.ref();
+        CONJURE_REQUIRE_OK(f.world.add<physics::mesh_collider>(walls, mesh));
+        // The same part also has a solid core. Neither that face nor the exit may take another slot.
+        CONJURE_REQUIRE_OK(f.world.add<physics::box_collider>(walls));
+        const auto behind = f.spawn_box(math::vec3(0.0f, 0.0f, 4.0f), physics::motion_type::STATIC);
+        f.physics.push_transforms(STEP);
+        const math::ray ray = {math::vec3(0.25f, 0.0f, -4.0f), math::vec3(0.0f, 0.0f, 1.0f)};
+        std::array<physics::raycast_hit, 3> hits = {};
+        for (const usize capacity : {2u, 3u}) {
+            CAPTURE(capacity);
+            REQUIRE(f.physics.raycast_all(ray, 10.0f, std::span(hits).first(capacity)) == 2);
+            CHECK(hits[0].part == walls);
+            CHECK(hits[0].distance == doctest::Approx(2.0f));
+            CHECK(hits[1].part == behind);
+            CHECK(hits[1].distance == doctest::Approx(7.5f));
+        }
+    }
 
     TEST_CASE("collision_mesh_asset - closest rays still hit the inner wall when filtering joined parts") {
         const loaded_mesh room(box_mesh(math::vec3(2.0f)));

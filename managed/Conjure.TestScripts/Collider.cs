@@ -12,6 +12,7 @@ public sealed class Collider : ScriptBehaviour
     public int Exits;
     public int Stays;
     public int TriggerEnters;
+    public int TriggerStays;
     public int TriggerExits;
     public Entity LastOther;
     public float LastImpulse;
@@ -42,6 +43,12 @@ public sealed class Collider : ScriptBehaviour
     protected override void OnTriggerEnter(Entity other)
     {
         ++TriggerEnters;
+        LastOther = other;
+    }
+
+    protected override void OnTriggerStay(Entity other)
+    {
+        ++TriggerStays;
         LastOther = other;
     }
 

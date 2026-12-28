@@ -53,6 +53,7 @@ core::result<void> stamp_crates(scene::scene_manager &scenes, const scene::prefa
 | Load a file into the scene | `scene_manager.load_file(fs, path, load_mode::REPLACE)` or `scene_serializer::load_scene_file(...)` |
 | Load a scene asset by uuid (dependencies first) | `scene_manager.load(assetId, load_mode::REPLACE)` |
 | Load additively, later, without blocking | `scene_manager.request_load(assetId, load_mode::ADDITIVE)`; applied at `scene.apply_pending_loads` |
+| Keep a root across loads | [`scene_manager.keep(root)`](#keep-a-root-across-loads) |
 | Unload a loaded scene | `scene_manager.unload(sceneId)`, `request_unload(sceneId)`, `unload_all()` |
 | Turn a subtree into a prefab document | `prefab::build_document(scene, root, "name")` |
 | Instantiate a prefab asset | `prefab::instantiate(scene, asset, options)`, `prefab::instantiate_many(...)` |
@@ -135,22 +136,38 @@ system the scheduler runs.
 | `load(assetId, mode)` | `load_blocking` of the scene asset and its dependencies, then the document is applied; `LOAD_FAILED` when the asset is not a scene, failed to load, or lost component values to a module change ([After a module change](#after-a-module-change)) |
 | `load_file(fs, path, mode)` | parses a file, applies it, and loads the referenced assets as a batch |
 | `request_load(assetId, mode)` | queues; `apply_pending_loads()` (the FRAME_BEGIN system) applies it once the asset is `LOADED`, in request order; a `FAILED` asset, or one that lost component values to a module change, drops the request with ERROR and `on_load_failed` |
-| `unload(sceneId)` | fires `on_before_unload(id, roots)` with the roots still alive, destroys them in reverse order, drops the handles and runs `asset_manager::collect()` |
-| `unload_all()` | every scene in reverse load order, then the remaining authored entities; when any entity is left, `on_before_unload` fires once more with `SCENE_ID_AUTHORED` and the remaining roots before they are cleared; a scene a handler loads meanwhile is cleared and unloaded with the rest |
+| `unload(sceneId)` | moves kept roots to authored ownership, fires `on_before_unload(id, roots)` for the others while alive, destroys them in reverse order, releases the scene batch, and runs `asset_manager::collect()` |
+| `unload_all()` | clears keep marks, unloads every scene in reverse load order, then the remaining authored entities; when any entity is left, `on_before_unload` fires once more with `SCENE_ID_AUTHORED` and the remaining roots before they are cleared; a scene a handler loads meanwhile is cleared and unloaded with the rest |
 | `is_loaded(id)`, `find_loaded(assetId)`, `loaded_scenes()`, `info(id)`, `is_load_pending(assetId)` | queries; `loaded_scene_info` lists the current roots on every call |
-| `unload_leaves_nothing_alive(id, roots, unloading)` | for an `on_before_unload` handler: clears `unloading`, fills it with the subtrees of `roots` and returns true when they are every entity of the world; always true for `SCENE_ID_AUTHORED`, the last pass of `unload_all` |
+| `unload_leaves_nothing_alive(id, roots, unloading)` | fills `unloading` with the subtrees of `roots` and checks whether they cover the world. The last authored pass with no kept roots returns true without filling `unloading` |
 
 `load_mode::REPLACE` first checks that the new file would load (so a bad file leaves the current content in
-place), unloads everything, and takes the file's name and settings; `ADDITIVE` keeps what is there and regenerates
-colliding guids with one WARN. Ids retired by an unload or a REPLACE are never reused. A load whose scene an
+place), retires the old scenes, and takes the file's name and settings. It regenerates conflicting
+guids when there are kept roots. `ADDITIVE` keeps the old scenes and regenerates conflicting guids.
+Ids retired by an unload or a REPLACE are never reused. A load whose scene an
 `on_structure_changed` handler unloads before the load finishes returns `SCENE_NOT_LOADED`.
 
+### Keep A Root Across Loads
+
+Call `scene_manager::keep(root)` on a live scene root before changing levels. The mark belongs to
+that runtime root. Giving it a parent clears the mark. Its children follow it across a normal unload
+or replacement. Before releasing scene assets, the manager takes a batch for each surviving entity's
+bound references. A child detached later keeps that protection. Scripts must still release assets
+they loaded explicitly.
+
+An unload handler cannot add survivors. It can call `keep(root, false)` on a live object.
+During a change the manager defers removal of an existing mark until the outermost change finishes.
+If the old scene has gone, the unmarked root stays in the authored scene until the next replacement.
+`unload_all()` clears the marks first, so shutdown removes the survivors too.
+
 > [!WARNING]
-> `on_before_unload` is where modules that own per-entity state outside the ECS (scripting's managed instances)
-> clean up. Subscribe before the first load; the event fires on the main thread inside `unload` and `unload_all`
-> (a REPLACE load runs `unload_all`). Clean up only the unloading subtrees unless `unload_leaves_nothing_alive`
-> says nothing survives: the scripts of entities outside them, other scenes' and those spawned at run time, keep
-> running.
+> Reloading a level can create a second copy of a kept object. Load persistent objects from a
+> [start-up scene](../../../../api/csharp/Conjure/Scene.md#carry-an-object-between-levels) once.
+> A regenerated guid distinguishes the new copy. It cannot prevent two music players from running.
+
+Subscribe to `on_before_unload` before the first load. The main thread sends only the roots due
+to go. Clean up their subtrees. Use `unload_leaves_nothing_alive` before clearing all script
+instances, even on the final `SCENE_ID_AUTHORED` notification of a replacement.
 
 ## Prefabs
 
@@ -418,6 +435,7 @@ bool unchanged_since_play(
 | `scene_manager(ecs::world &, assets::asset_manager &)` | construction |
 | `result<scene_id> scene_manager::load(const asset_id &, load_mode = REPLACE)`, `load_file(vfs::file_system &, string_view, load_mode = REPLACE)` | synchronous loads |
 | `load_request_id scene_manager::request_load(const asset_id &, load_mode = ADDITIVE)`, `void request_unload(scene_id)`, `void apply_pending_loads()` | deferred |
+| `bool scene_manager::keep(entity root, bool enabled = true)` | keep a root or release its mark |
 | `result<void> scene_manager::unload(scene_id)`, `void unload_all()` | unloads |
 | `bool scene_manager::unload_leaves_nothing_alive(scene_id, span<const entity> roots, vector<entity> &unloading) const` | whether an unload leaves no entity alive |
 | `scene_records scene_manager::capture_records() const`, `void restore_records(const scene_records &)` | the loaded-scene records of a play session, with their asset batches |

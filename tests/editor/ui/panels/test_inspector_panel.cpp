@@ -7114,6 +7114,38 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK_FALSE(warned());
     }
 
+    TEST_CASE("inspector_panel - One Way names each local axis and its sign") {
+        constexpr std::string_view BOX = "conjure.physics.box_collider";
+        constexpr std::array<std::pair<std::string_view, std::string_view>, 7> FACES = {{
+            {"OFF", "Off"}, {"UP", "Up (+Y)"}, {"DOWN", "Down (-Y)"}, {"RIGHT", "Right (+X)"},
+            {"LEFT", "Left (-X)"}, {"FORWARD", "Forward (-Z)"}, {"BACK", "Back (+Z)"}
+        }};
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Deck");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", BOX}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        for (const auto &[side, label] : FACES) {
+            CAPTURE(side);
+            if (side != "OFF") {
+                (void) editor.ok("component.set", core::json::object({
+                  {"entity", guid}, {"path", "box_collider.oneWay"}, {"value", side}
+                }));
+            }
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            const auto *row = row_in(BOX, "/oneWay");
+            REQUIRE(row != nullptr);
+            CHECK(text_of(*row) == "One Way");
+            const auto *choice = inside(kit::widget_kind::DROPDOWN, row->bounds);
+            REQUIRE(choice != nullptr);
+            CHECK(text_of(*choice) == label);
+        }
+    }
+
     TEST_CASE("inspector_panel - a character shows its ride and departure settings") {
         constexpr std::string_view CONTROLLER = "conjure.physics.character_controller";
         editor_test::headless_editor editor = {};

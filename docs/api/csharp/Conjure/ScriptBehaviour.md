@@ -21,7 +21,35 @@ public abstract class ScriptBehaviour
 ```
 
 <!-- doc-content:notes:start -->
+## Charge While Inside A Trigger
 
+Give a charging pad a **Box Collider** with **Is Trigger** ticked. Attach this script to the player with
+a **Rigid Body** and a collider. Give the pad the unique name `Charger`.
+After entry, each fixed step inside the pad adds charge, even when the player falls asleep inside a static trigger.
+
+```csharp
+using Conjure;
+
+namespace Game;
+
+public sealed class ChargeOnPad : ScriptBehaviour
+{
+    public float Charge;
+
+    protected override void OnTriggerStay(Entity other)
+    {
+        if (other.IsAlive && other.Name == "Charger")
+        {
+            Charge += 10.0f * Time.FixedDeltaTime;
+        }
+    }
+}
+```
+
+Conjure delivers the previous physics step's contacts before `OnFixedUpdate`. Entry and exit have
+their own callbacks, so those two steps add no charge and a very short visit earns none. Under heavy
+contact load, a stay can be skipped. To time a visit from entry to exit, use `OnTriggerEnter` and
+`OnTriggerExit` to track the occupant and run the clock in `OnFixedUpdate`.
 <!-- doc-content:notes:end -->
 
 ## Constructors

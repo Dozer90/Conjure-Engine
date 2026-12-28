@@ -24,6 +24,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <utility>
 
 // The physics world (docs/design/14_physics.md 3, 4.2): one JPH::PhysicsSystem fully encapsulated (P1),
 // Jolt jobs on core::jobs (P2), Jolt memory through core::memory (P3), bodies created by ECS observers at
@@ -208,6 +209,13 @@ namespace conjure::physics {
             /// </summary>
             [[nodiscard]] std::span<const contact_event> contact_events() const noexcept;
 
+            /// <summary>
+            /// After collection, continuing trigger pairs in body order, including sleeping overlaps. Enter and
+            /// Exit steps are excluded. Has its own maxContactEventsPerStep limit. Read on the owner thread.
+            /// The view expires at the next call or push.
+            /// </summary>
+            [[nodiscard]] std::span<const std::pair<ecs::entity, ecs::entity>> trigger_stays();
+
             /*---------------------------------------------------------------*/
             // Bodies (queued, applied at the next push_transforms). Owner thread. Every call below that takes
             // an entity checks, in this order: WRONG_THREAD (and an assert) off the owner thread;
@@ -363,6 +371,22 @@ namespace conjure::physics {
             [[nodiscard]] core::result<void> sleep(ecs::entity target);
 
             /// <summary>
+            /// Lets one supported character or dynamic body pass through this platform's one-way pieces
+            /// until clear. A joined child selects only its pieces. Owner thread, between steps. Returns
+            /// true for an existing grant and false without a matching support. Gravity or the actor's
+            /// own movement supplies the descent. A lower shelf still catches the actor, even on
+            /// the same mesh.
+            /// </summary>
+            [[nodiscard]] bool drop_through(ecs::entity actor, ecs::entity platform);
+
+            /// <summary>
+            /// Excludes a pair from simulation until restored, destroyed, or detached. A joined child names
+            /// its pieces. A parent includes its descendants. Queries are unaffected. Returns false for
+            /// invalid or equal handles, or during simulation.
+            /// </summary>
+            [[nodiscard]] bool ignore_collision(ecs::entity a, ecs::entity b, bool ignore = true);
+
+            /// <summary>
             /// True when the body is inactive, which a static body always is (a static trigger too); false
             /// when the entity has no body.
             /// </summary>
@@ -402,9 +426,9 @@ namespace conjure::physics {
             ) const;
 
             /// <summary>
-            /// The out.size() nearest hits along the ray, sorted by distance. Returns the number written, at most
-            /// out.size(); a result equal to out.size() may be truncated. maxDistance is clamped to 1e6 m
-            /// (infinity means unlimited); a non-finite origin or direction hits nothing.
+            /// The nearest hit per part, including triangle back faces, sorted by distance. Returns the number
+            /// written. A result equal to out.size() may be truncated. maxDistance is clamped to 1e6 m
+            /// (infinity means unlimited). A non-finite origin or direction hits nothing.
             /// </summary>
             [[nodiscard]] u32 raycast_all(
               const math::ray &ray,
@@ -447,17 +471,30 @@ namespace conjure::physics {
             /// closest hit, with hit.distance = hit.fraction * maxDistance. direction is normalised (its length
             /// does not matter; a nearly zero one sweeps along -z, math::ray's default direction) and
             /// maxDistance is clamped to 1e6 m (infinity means unlimited). A maxDistance that is not positive
-            /// (zero, negative or NaN) and a non-finite start or direction hit nothing. A shape that starts
-            /// overlapping a body is reported at fraction 0 for some directions only, and the normal and
-            /// penetrationDepth of that hit are approximate (often a depth of 0): the deepest penetration is not
-            /// computed, and a sweep that leads away from the body can skip it as a back face. Test a start
-            /// position with overlap_sphere or overlap_box instead.
+            /// (zero, negative, or NaN) and a non-finite start or direction hit nothing. Touching the surface
+            /// at the start of a sweep into it counts as a hit at distance zero. For initial overlaps the
+            /// normal and penetration depth are approximate. A sweep away from the surface may miss it.
+            /// Use overlap_sphere or overlap_box to test a starting position.
             /// </summary>
             [[nodiscard]] std::optional<shape_cast_hit> shape_cast(
               const cast_shape_desc &shape,
               const math::transform &start,
               const math::vec3 &direction,
               f32 maxDistance,
+              const query_filter &filter = {}
+            ) const;
+
+            /// <summary>
+            /// Sweeps as shape_cast does. For hits at distance zero, asks for the penetration depth separately
+            /// and keeps the original hit when no depth is available. One nearest hit per part, ordered by
+            /// distance, then greater penetration, full handles, and contact geometry. Returns the number written.
+            /// </summary>
+            [[nodiscard]] u32 shape_cast_all(
+              const cast_shape_desc &shape,
+              const math::transform &start,
+              const math::vec3 &direction,
+              f32 maxDistance,
+              std::span<shape_cast_hit> out,
               const query_filter &filter = {}
             ) const;
 

@@ -150,6 +150,15 @@ core::result<void> scripting_subsystem::startup(engine_context &context) {
             // OnCollisionStay: without one it costs nothing.
             const bool includeStay = scripts->any_class_has(scripting::script_callback::COLLISION_STAY);
             scripting_subsystem::convert_contacts(physicsWorld->contact_events(), *buffer, includeStay);
+            if (scripts->any_class_has(scripting::script_callback::TRIGGER_STAY)) {
+                for (const auto &[a, b] : physicsWorld->trigger_stays()) {
+                    scripting::collision_event event = {};
+                    event.a = a;
+                    event.b = b;
+                    event.kind = scripting::collision_kind::TRIGGER_STAY;
+                    buffer->push_back(event);
+                }
+            }
             return *buffer;
         });
     }
@@ -184,7 +193,7 @@ core::result<void> scripting_subsystem::startup(engine_context &context) {
           // A replacement visits the recorded roots before the unparented objects that scripts spawned.
           // Carry the holds across every collect in that sequence, even before the last callback.
           if (last || scenes->unloading_all()) {
-              mScriptAssets.forget_owners();
+              mScriptAssets.refresh_after_unload(last);
           } else {
               mScriptAssets.update(unloading);
           }

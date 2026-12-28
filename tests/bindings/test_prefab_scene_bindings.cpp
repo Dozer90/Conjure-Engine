@@ -1,10 +1,13 @@
 #include "conjure/testing/doctest.h"
 
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/test_environment.h"
 #include "bindings_test_support.h"
 
 #include "conjure/bindings/bindings_error.h"
 #include "conjure/bindings/marshal.h"
+#include "conjure/core/vfs/memory_file_system.h"
+#include "conjure/engine/application.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/prefab.h"
 #include "conjure/scene/scene.h"
@@ -125,6 +128,50 @@ TEST_SUITE("bindings/prefab_scene_bindings") {
         scripts.on_asset_write(lamp, type, true);
         holds.update();
         CHECK(base.assets.state_of(fixture.unloaded) == assets::asset_state::QUEUED);
+    }
+
+    TEST_CASE("scene - C# keeps a live script through a replacement [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_app fixture = {};
+        auto &app = fixture.app();
+        const auto root = fixture.create("runner");
+        const auto other = fixture.create("gone");
+        const auto probe = fixture.attach(root, "Conjure.TestScripts.KeepRootProbe", 3);
+        const i64 before = fixture.field_i64(probe, "Updates");
+        REQUIRE(before > 0);
+        core::vfs::memory_file_system files = {};
+        CONJURE_REQUIRE_OK(files.write_text_file("empty.scene.json",
+          R"({"format":"conjure.scene","version":1,"name":"Empty","settings":{},"roots":[],"archive":{"entities":[]}})"
+        ));
+        CONJURE_REQUIRE_OK(app.context().scenes->load_file(files, "empty.scene.json"));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.context().world->is_alive(root));
+        CHECK_FALSE(app.context().world->is_alive(other));
+        CHECK(fixture.field_i64(probe, "Updates") > before);
+    }
+
+    TEST_CASE("scene - keep accepts a live root and follows deferred replacement until unmarked") {
+        scene_fixture_pair fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        const ecs::entity root = fixture.base.create("runner");
+        const ecs::entity child = fixture.base.create("bag", root);
+        CHECK(api.scene_keep(0, 1) == to_status(bindings_error::ENTITY_NOT_ALIVE));
+        CHECK(api.scene_keep(child.to_u64(), 1) == to_status(bindings_error::INVALID_ARGUMENT));
+        REQUIRE(api.scene_keep(root.to_u64(), 1) == 0);
+        const utf8_argument first = utf8(SCENE_A);
+        REQUIRE(api.scene_request_load(first.data, first.length, 0) == 0);
+        fixture.base.assets.flush();
+        fixture.base.step();
+        CHECK(fixture.base.world.is_alive(child));
+        CHECK(api.scene_entity_count() == 4);
+        REQUIRE(api.scene_keep(root.to_u64(), 0) == 0);
+        const utf8_argument second = utf8(SCENE_B);
+        REQUIRE(api.scene_request_load(second.data, second.length, 0) == 0);
+        fixture.base.assets.flush();
+        fixture.base.step();
+        CHECK_FALSE(fixture.base.world.is_alive(root));
+        CHECK_FALSE(fixture.base.world.is_alive(child));
+        CHECK(api.scene_entity_count() == 3);
     }
 
     TEST_CASE("scene - request_load applies at FRAME_BEGIN, not immediately") {

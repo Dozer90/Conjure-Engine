@@ -251,6 +251,7 @@ void physics_world::state::on_component_added(ecs::entity target, ecs::component
     }
     body_record *row = find_row(target);
     if (id == ids.parent) {
+        oneWay.hierarchy_changed();
         if (row != nullptr) {
             row->hasParent = true;
             listed_row_changed(*row);
@@ -334,6 +335,7 @@ void physics_world::state::on_component_removed(
     }
     body_record *row = find_row(target);
     if (id == ids.parent) {
+        oneWay.hierarchy_changed();
         if (row != nullptr) {
             listed_row_changed(*row);
             row->hasParent = false;
@@ -490,6 +492,7 @@ void physics_world::state::on_entity_switched_on(ecs::entity target) {
 
 void physics_world::state::on_entity_destroyed(ecs::entity target, ecs::command_buffer &deferred) {
     invalidPlacements.erase(target.to_u64());
+    oneWay.entity_destroyed(target);
     if (!folderPaths.empty()) {
         revisit_path(target);
     }
@@ -734,6 +737,7 @@ body_record &physics_world::state::claim_row(const JPH::BodyID &bodyId, ecs::ent
     row = body_record();
     row.entity = target;
     row.bodyId = bodyId;
+    oneWay.hierarchy_changed();
     if (!suspended.empty()) {
         suspended.erase(target);
     }
@@ -1027,6 +1031,7 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
     row.motion = motion;
     row.layer = layer;
     row.isTrigger = built.isTrigger;
+    oneWay.install(row.bodyId, built.surfaces);
     row.hasParent = world->has_raw(target, ids.parent);
     row.movesWithTransform = motion == motion_type::KINEMATIC
       && has_flag(authored.flags, rigid_body_flags::KINEMATIC_MOVES_WITH_TRANSFORM);
@@ -1105,6 +1110,9 @@ void physics_world::state::destroy_body(u32 rowIndex, ecs::command_buffer *defer
     }
 
     JPH::BodyInterface &bodies = physicsSystem->GetBodyInterface();
+    if (!oneWay.empty()) {
+        oneWay.forget(row.bodyId);
+    }
     if (row.kind == record_kind::CHARACTER) {
         // The character destroys its inner body in its destructor.
         row.character = nullptr;
@@ -1734,7 +1742,23 @@ void physics_world::state::apply_rebuilds(ecs::command_buffer &deferred) {
                 if (lostParts && !platforms.empty()) {
                     shift_platform_center(target, before, *built.shape);
                 }
+                oneWay.before_reshape(row->bodyId, before.shape);
                 bodies.SetShape(row->bodyId, built.shape.GetPtr(), false, JPH::EActivation::Activate);
+                if (oneWay.has_faces(row->bodyId) || !built.surfaces.empty()) {
+                    // A face edit can reuse the very same leaf. SetShape and the ordinary support diff
+                    // then have nothing to wake, even if the old top has just become passable.
+                    if (before.shape == built.shape.GetPtr()) {
+                        note_support_gone(before);
+                        if (row->motion != motion_type::STATIC) {
+                            bodies.ActivateBody(row->bodyId);
+                        }
+                    }
+                    oneWay.install(row->bodyId, built.surfaces);
+                    bodies.InvalidateContactCache(row->bodyId);
+                }
+                if (triggerChanged) {
+                    contacts.note_trigger_change();
+                }
                 if (triggerChanged && row->motion != motion_type::STATIC) {
                     // SetShape does nothing, waking included, when it is handed the shape the body has, and a
                     // single collider at the origin comes out of the shape cache as that very shape. A body

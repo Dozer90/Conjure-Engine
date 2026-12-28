@@ -20,7 +20,7 @@ public sealed class ScriptCatalog
     {
         "OnCreate", "OnStart", "OnFixedUpdate", "OnUpdate", "OnLateUpdate", "OnDestroy",
         "OnCollisionEnter", "OnCollisionExit", "OnTriggerEnter", "OnTriggerExit", "OnReload",
-        "OnCollisionStay", "OnEnable", "OnDisable",
+        "OnCollisionStay", "OnEnable", "OnDisable", string.Empty, "OnTriggerStay", // Timer has no override.
     };
 
     private readonly List<ScriptClassInfo> _classes;
@@ -193,6 +193,10 @@ public sealed class ScriptCatalog
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
         for (int index = 0; index < CallbackMethods.Length; ++index)
         {
+            if (CallbackMethods[index].Length == 0)
+            {
+                continue;
+            }
             MethodInfo? method = null;
             foreach (MethodInfo candidate in type.GetMethods(flags))
             {

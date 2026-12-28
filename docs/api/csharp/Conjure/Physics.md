@@ -25,6 +25,76 @@ Gravity has a limit: a vector at most 1000 m/s² long, about 100 g. That is far 
 short of the values that would break the physics simulation. Setting [`Gravity`](#property-gravity) past the limit
 throws `ArgumentException` and the gravity in effect stays, so a script that scales gravity keeps the length at
 1000 or less, or catches the exception. The gravity in **Project Settings**, under **Physics**, has the same limit.
+
+## Let A Shot Pass Through Its Team
+
+Attach this script to a projectile. Put its team under a root named `Allies`. The root can be an
+empty folder. Its children count, including separate bodies and colliders joined to a parent.
+
+```csharp
+using Conjure;
+
+namespace Game;
+
+public sealed class FriendlyShot : ScriptBehaviour
+{
+    protected override void OnStart()
+    {
+        Entity team = Conjure.Entity.Find("Allies");
+        if (team.IsAlive && team != Entity)
+        {
+            Physics.IgnoreCollision(Entity, team);
+        }
+    }
+}
+```
+
+The two objects must be distinct and alive. From the next physics step they neither collide nor
+trigger each other. The rule follows the children as they enter or leave the folder. It ends when
+either named object is destroyed. For a pooled shot, call
+`Physics.IgnoreCollision(Entity, team, false)` while both still exist to restore the usual layer and
+joint rules. Either order works. Queries still see both objects.
+
+## Find Several Hits In One Sweep
+
+Use `SphereCastAll`, `BoxCastAll`, or `CapsuleCastAll` to move a shape along a line and get the nearest
+hit on each part. Press Space to list up to four objects or parts below this one.
+
+```csharp
+using System;
+using System.Numerics;
+using Conjure;
+
+namespace Game;
+
+public sealed class CheckBelow : ScriptBehaviour
+{
+    protected override void OnUpdate(float deltaTime)
+    {
+        if (!Input.IsKeyPressed(Key.Space))
+        {
+            return;
+        }
+
+        Span<RaycastHit> hits = stackalloc RaycastHit[4];
+        int found = Physics.BoxCastAll(Transform.World.Position, new Vector3(0.5f),
+            Quaternion.Identity, -Vector3.UnitY, 8.0f, hits, ignore: Entity);
+        for (int i = 0; i < System.Math.Min(found, hits.Length); ++i)
+        {
+            Log.Info($"{hits[i].Part.Name} at {hits[i].Distance} m");
+        }
+    }
+}
+```
+
+The box takes half extents, so this box is one metre across. The results come nearest first.
+Starting overlaps have distance zero. At equal distance, deeper measured overlaps come first.
+A touch at the start can still count when the depth cannot be measured. `Part` identifies the
+object with the collider and `Entity` the object with the body.
+
+Only the nearest hits that fit are written. The count can exceed the space you supplied, up to
+the larger of 1,024 and the length of your span. Pass `Span<RaycastHit>.Empty` to count up to 1,024.
+To include trigger volumes, pass `QueryFlags.IncludeTriggers` just after `hits`.
 <!-- doc-content:notes:end -->
 
 ## Properties

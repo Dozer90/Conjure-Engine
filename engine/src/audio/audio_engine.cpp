@@ -126,6 +126,16 @@ namespace conjure::audio::detail {
         std::array<std::atomic<u64>, MIRROR_WORDS> mirror = {};
     };
 
+    struct source_fade {
+        assets::asset_id clip = {};
+        voice_id voice = {};
+        u64 first = 0;
+        f64 duration = 0.0;
+        f32 start = 0.0f;
+        f32 target = 0.0f;
+        f32 last = 0.0f;
+    };
+
     [[nodiscard]] u32 seconds_to_frames(f32 seconds, u32 sampleRate) noexcept {
         if (!(seconds > 0.0f)) {
             return 1;
@@ -156,6 +166,7 @@ struct audio_engine::state {
     refill_alarm refillAlarm = {};
     std::optional<stream_refills<refill_alarm>> refills = std::nullopt;
     group_table groups = {};
+    core::flat_hash_map<u64, source_fade> fades = {};
     listener_state listener = {};
     std::vector<voice_command> spill = {};
     usize spillHead = 0;
@@ -313,6 +324,18 @@ struct conjure::audio::detail::audio_engine_helpers {
             return nullptr;
         }
         return &entry;
+    }
+
+    [[nodiscard]] static u64 played_frames(const engine_state &state, voice_id voice) noexcept {
+        const voice_entry *entry = resolve(state, voice);
+        if (entry == nullptr || !entry->slot.hasMixerSlot) {
+            return 0;
+        }
+        const auto &slot = entry->slot;
+        if (state.mix.slot_generation(slot.mixerIndex) != slot.mixerGeneration) {
+            return 0;
+        }
+        return state.mix.playback_frames(slot.mixerIndex);
     }
 
     [[nodiscard]] static voice_id id_of(const engine_state &state, u32 entryIndex) noexcept {
@@ -2197,6 +2220,93 @@ void audio_engine::apply_params(voice_id voice, const play_params &params) {
 void audio_engine::apply_source(voice_id voice, const audio_source &source, group_id group) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "audio_engine::apply_source is main-thread only");
     apply_params(voice, play_params_from(source, group));
+}
+
+void audio_engine::fade_source(u64 entity, audio_source &source, f32 volume, f32 seconds) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "audio_engine::fade_source is main-thread only");
+    if (!std::isfinite(volume) || !std::isfinite(seconds) || seconds < 0.0f) {
+        return;
+    }
+    const f32 target = clamp_volume(volume);
+    if (seconds == 0.0f) {
+        cancel_source_fade(entity);
+        source.volume = target;
+        return;
+    }
+    // A preceding Play is still waiting for SYNC. Its new voice may not exist yet.
+    if (source.playbackRequest != audio_playback_request::PLAY) {
+        sync_source_fade(entity, source);
+    }
+    source_fade fade = {};
+    fade.clip = source.clip.id();
+    if (source.playbackRequest != audio_playback_request::PLAY) {
+        fade.voice = source.handle.voice;
+        fade.first = helpers::played_frames(*mState, fade.voice);
+    }
+    fade.duration = static_cast<f64>(seconds) * static_cast<f64>(mState->mix.sample_rate());
+    fade.start = clamp_volume(source.volume);
+    fade.last = source.volume;
+    fade.target = target;
+    mState->fades.insert_or_assign(entity, fade);
+}
+
+void audio_engine::reset_fade_cursor(u64 entity) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "audio_engine::reset_fade_cursor is main-thread only");
+    const auto found = mState->fades.find(entity);
+    if (found != mState->fades.end()) {
+        found->second.voice = {};
+        found->second.first = 0;
+    }
+}
+
+void audio_engine::sync_source_fade(u64 entity, audio_source &source) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "audio_engine::sync_source_fade is main-thread only");
+    state &engine = *mState;
+    if (engine.fades.empty()) {
+        return;
+    }
+    const auto found = engine.fades.find(entity);
+    if (found == engine.fades.end()) {
+        return;
+    }
+    auto &fade = found->second;
+    const voice_id voice = source.handle.voice;
+    if (!voice.is_valid() && source.playOnStart && !source.handle.started_once()
+      && source.playbackRequest != audio_playback_request::STOP
+      && source.clip.id() == fade.clip && source.volume == fade.last) {
+        // The clip can take several frames to arrive. A copy can also carry a
+        // different entity's playing voice until its first sync. Start at frame zero.
+        fade.voice = {};
+        fade.first = 0;
+        return;
+    }
+    const auto *entry = helpers::resolve(engine, voice);
+    if (source.clip.id() != fade.clip || source.volume != fade.last || (fade.voice.is_valid() && fade.voice != voice)
+      || entry == nullptr || is_terminal_state(entry->slot.info.state)
+      || entry->slot.info.state == voice_state::STOPPING || source.playbackRequest == audio_playback_request::STOP) {
+        engine.fades.erase(found);
+        return;
+    }
+    fade.voice = voice;
+    const u64 played = helpers::played_frames(engine, voice);
+    if (played <= fade.first) {
+        return;
+    }
+    const f64 elapsed = static_cast<f64>(played - fade.first);
+    if (elapsed >= fade.duration) {
+        source.volume = fade.target;
+        engine.fades.erase(found);
+        return;
+    }
+    source.volume = std::lerp(fade.start, fade.target, static_cast<f32>(elapsed / fade.duration));
+    fade.last = source.volume;
+}
+
+void audio_engine::cancel_source_fade(u64 entity) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "audio_engine::cancel_source_fade is main-thread only");
+    if (!mState->fades.empty()) {
+        mState->fades.erase(entity);
+    }
 }
 
 void audio_engine::seek(voice_id voice, f64 seconds) {

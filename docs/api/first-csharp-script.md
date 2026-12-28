@@ -170,7 +170,9 @@ When you press Play, Conjure creates an instance of each script on each entity a
 
 Each frame runs the fixed steps first, then `OnUpdate` on every script, then `OnLateUpdate` on every script. Write
 each one as `protected override void`, with the parameters shown. Physics also calls `OnCollisionEnter`,
-`OnCollisionStay`, `OnCollisionExit`, `OnTriggerEnter` and `OnTriggerExit` when it has contacts to report.
+`OnCollisionStay`, `OnCollisionExit`, `OnTriggerEnter`, `OnTriggerStay`,
+and `OnTriggerExit` when it has contacts to report.
+Try [charging a player on a pad](csharp/Conjure/ScriptBehaviour.md#charge-while-inside-a-trigger).
 
 ### Reading time
 
@@ -237,6 +239,8 @@ accepted, and Conjure scales it back to length 1 for you when its length is off 
 `Key.LeftShift`, the arrow keys `Key.Left`, `Key.Right`, `Key.Up` and `Key.Down`, and more. For the mouse there are
 `Input.MousePosition`, `Input.MouseDelta` and `Input.IsMouseButtonDown(MouseButton.Left)`. For gamepads there are
 `Input.GamepadAxis(0, GamepadAxis.LeftX)` and `Input.IsGamepadButtonDown(0, ...)`.
+To stop a resting stick from moving your player,
+[give the stick a dead zone](csharp/Conjure/Input.md#steer-without-stick-drift).
 
 Replace the contents of `assets/scripts/Mover.cs` with this script. W and S move the entity forwards and backwards, and A
 and D turn it left and right:
@@ -758,6 +762,14 @@ explains it.
 
 ## Next
 
-A C# API reference, listing every class and method your scripts can use, will close this set. Next, [Make it
-yours](make-it-yours.md) shows how to set the editor up the way you like it.
+Try another short script in the [C# reference](csharp/index.md).
+
+- [Let a shot pass through its team](csharp/Conjure/Physics.md#let-a-shot-pass-through-its-team),
+  [find several hits in one sweep](csharp/Conjure/Physics.md#find-several-hits-in-one-sweep), or
+  [start a crate asleep](csharp/Conjure/Rigidbody.md#put-a-body-to-sleep).
+- [Fade in music](csharp/Conjure/AudioSource.md#fade-in-a-sound) or
+  [pause a group of sounds](csharp/Conjure/Audio.md#pause-a-sound-group).
+- [Keep a music player across levels](csharp/Conjure/Scene.md#carry-an-object-between-levels).
+
+[Make it yours](make-it-yours.md) shows how to set the editor up the way you like it.
 <!-- doc-content:body:end -->

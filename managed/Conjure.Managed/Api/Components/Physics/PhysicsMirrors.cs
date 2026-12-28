@@ -356,7 +356,8 @@ public struct BoxColliderData : IComponent
     public Vector3 Offset;
     public Quaternion Rotation;
     public NativeBool IsTrigger;
-    public byte Pad0;
+    /// <summary>The side that stops bodies. Triggers detect both ways regardless of this choice.</summary>
+    public OneWayFace OneWay;
     public byte Pad1;
     public byte Pad2;
 
@@ -379,7 +380,8 @@ public struct SphereColliderData : IComponent
     public float Radius;
     public Vector3 Offset;
     public NativeBool IsTrigger;
-    public byte Pad0;
+    /// <summary>The side that stops bodies. Triggers detect both ways regardless of this choice.</summary>
+    public OneWayFace OneWay;
     public byte Pad1;
     public byte Pad2;
 
@@ -401,7 +403,8 @@ public struct CapsuleColliderData : IComponent
     public Vector3 Offset;
     public Quaternion Rotation;
     public NativeBool IsTrigger;
-    public byte Pad0;
+    /// <summary>The side that stops bodies. Triggers detect both ways regardless of this choice.</summary>
+    public OneWayFace OneWay;
     public byte Pad1;
     public byte Pad2;
 
@@ -429,7 +432,8 @@ public struct ConvexColliderData : IComponent
     public Quaternion Rotation;
     public float ConvexRadius;
     public NativeBool IsTrigger;
-    public byte Pad0;
+    /// <summary>The side that stops bodies. Triggers detect both ways regardless of this choice.</summary>
+    public OneWayFace OneWay;
     public byte Pad1;
     public byte Pad2;
     public uint Pad3;
@@ -454,7 +458,8 @@ public struct MeshColliderData : IComponent
 {
     public AssetRef<CollisionMeshAsset> Mesh;
     public NativeBool IsTrigger;
-    public byte Pad0;
+    /// <summary>The side that stops bodies. Triggers detect both ways regardless of this choice.</summary>
+    public OneWayFace OneWay;
     public byte Pad1;
     public byte Pad2;
     public uint Pad3;
@@ -551,4 +556,23 @@ public struct CharacterControllerData : IComponent
         Ground = GroundState.InAir,
         GroundNormal = Vector3.UnitY,
     };
+}
+
+/// <summary>Choose which local face blocks movement. The collider's rotation turns the face with it.</summary>
+public enum OneWayFace : byte
+{
+    /// <summary>Block from either side.</summary>
+    Off,
+    /// <summary>Block from local +Y.</summary>
+    Up,
+    /// <summary>Block from local -Y.</summary>
+    Down,
+    /// <summary>Block from local +X.</summary>
+    Right,
+    /// <summary>Block from local -X.</summary>
+    Left,
+    /// <summary>Block from local -Z.</summary>
+    Forward,
+    /// <summary>Block from local +Z.</summary>
+    Back,
 }

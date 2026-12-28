@@ -84,6 +84,35 @@ TEST_SUITE("scripting/script_basics") {
         CHECK(fixture.field_i64(id, "Reloaded") == NEXT_PAIR);
     }
 
+    TEST_CASE("Input - radial sticks preserve direction and raw axes [dotnet]" * doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        dotnet_fixture fixture = {};
+        const auto id = fixture.add_script(fixture.create_entity(), "Conjure.TestScripts.StickProbe");
+        auto &pad = fixture.runtime.frame_block().input.gamepads[3];
+        pad.connected = 1;
+        pad.axes[0] = 0.3f;
+        pad.axes[1] = -0.4f;
+        pad.axes[2] = 1.0f;
+        pad.axes[3] = 1.0f;
+        pad.axes[5] = 0.125f;
+        fixture.run_frame();
+        CHECK(fixture.field_f64(id, "X") == doctest::Approx(0.2));
+        CHECK(fixture.field_f64(id, "Y") == doctest::Approx(-4.0 / 15.0));
+        CHECK(fixture.field_f64(id, "Boundary") == 0.0);
+        CHECK(fixture.field_f64(id, "RightLength") == doctest::Approx(1.0));
+        CHECK(fixture.field_f64(id, "Raw") == doctest::Approx(0.3));
+        CHECK(fixture.field_f64(id, "Trigger") == 0.125);
+        CHECK(fixture.field_i64(id, "Refusals") == 4);
+        pad.axes[2] = 0.1f;
+        pad.axes[3] = 0.0f;
+        fixture.run_frame();
+        CHECK(fixture.field_f64(id, "RightLength") == 0.0);
+        pad.connected = 0;
+        fixture.run_frame();
+        CHECK(fixture.field_f64(id, "X") == 0.0);
+        CHECK(fixture.field_f64(id, "Y") == 0.0);
+    }
+
     TEST_CASE("Rng - equal finite float bounds are valid but reversed bounds are not [dotnet]" *
               doctest::timeout(60)) {
         CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);

@@ -338,6 +338,29 @@ namespace conjure::audio {
             void apply_source(voice_id voice, const audio_source &source, group_id group);
 
             /// <summary>
+            /// Fade the source identified by its full entity handle to a volume in [0, 2] over nonnegative
+            /// seconds of playback. Zero seconds edits the source immediately. Main thread.
+            /// </summary>
+            void fade_source(u64 entity, audio_source &source, f32 volume, f32 seconds);
+
+            /// <summary>
+            /// Advance the source's live fade before applying its parameters. Uses the actual mixed frame
+            /// count so an underrun, a pause, or a loop boundary cannot jump the fade. Main thread.
+            /// </summary>
+            void sync_source_fade(u64 entity, audio_source &source);
+
+            /// <summary>
+            /// Forget a copied voice's playback position without cancelling this source's requested fade.
+            /// The next voice starts the fade from frame zero. Main thread.
+            /// </summary>
+            void reset_fade_cursor(u64 entity);
+
+            /// <summary>
+            /// Forget an emitter's fade when the voice is stopped or replaced. Main thread.
+            /// </summary>
+            void cancel_source_fade(u64 entity);
+
+            /// <summary>
             /// Moves the cursor to 'seconds' (clamped to the clip length). A PCM voice already in the
             /// mixer jumps at the next block and voice() reports the target at once; a streamed voice
             /// parks without a fade, refills its ring and resumes a few frames later (a later

@@ -104,11 +104,15 @@ are authoritative and the JSON is a snapshot refreshed on demand. `set_mode(PLAY
 attached world in one batch (`OnCreate` for each), `set_mode(EDIT)` destroys them with `OnDestroy` and clears
 `STARTED` and `FAULTED`, so the next play runs `OnStart` again.
 
-Unloading a scene destroys only that scene's scripts. The engine calls `destroy_entities(entities, true)` for the
+Unloading a scene destroys the scripts on the outgoing subtrees.
+The engine calls `destroy_entities(entities, true)` for the
 unloading entities just before the scene goes: an active instance gets `OnDisable`, then every one gets `OnDestroy`
 with its entity still alive, and the scripts of every other entity keep running untouched. Only when the unload
-leaves nothing alive does it call `destroy_all(true)` instead. Entities that belong to no loaded scene (an unsaved
-scene's, or ones a script created at the top level) keep their scripts until every scene is unloaded together.
+leaves nothing alive does it call `destroy_all(true)` instead.
+A [kept root](../../scene/guides/scene-files-and-prefabs.md#keep-a-root-across-loads)
+and its children keep their instances across replacement. Clearing a keep mark in `OnDestroy`
+affects the next transition. Release script-loaded assets explicitly when the survivor finishes
+using them.
 
 `run_phase(phase, deltaTime)` writes the frame block, makes one managed call for the phase
 (`FIXED_UPDATE`, `UPDATE` or `LATE_UPDATE`), force-closes any query scope a script left open (WARN), flushes the
@@ -116,7 +120,9 @@ deferred structural requests and runs `flush_pending()` while the phase is still
 processes the pending destroys (`OnDestroy`, entity destruction) and creates (`OnCreate`) until the queues are
 empty. `dispatch_collision_events(events)` builds one record per participating script that overrides the
 callback and sends them in one call; the engine wires `set_collision_source` to the physics world's
-`contact_events()` and the collision system consumes the previous fixed step's contacts.
+`contact_events()`. When a loaded class overrides `OnTriggerStay`, the engine appends
+[continuing trigger pairs](../../physics/guides/physics-world-and-queries.md#trigger-stays).
+The collision system consumes the previous fixed step's contacts before `OnFixedUpdate`.
 
 `register_script_systems(scheduler, runtime, reload)` adds seven systems, all `EXCLUSIVE`, so scripts may change the
 world directly:

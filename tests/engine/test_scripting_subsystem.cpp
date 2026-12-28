@@ -723,6 +723,63 @@ TEST_SUITE("engine/scripting_subsystem") {
         app.shutdown();
     }
 
+    TEST_CASE("scripting_subsystem - a kept script and the asset written to its root survive replacement") {
+        application app(engine_test::make_desc(null_host_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &scripts = CONJURE_REQUIRE_NOT_NULL(app.context().scripting);
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(app.context().assets);
+        auto &scenes = CONJURE_REQUIRE_NOT_NULL(app.context().scenes);
+        auto &world = CONJURE_REQUIRE_NOT_NULL(app.context().world);
+        auto &host = null_host_of(scripts);
+        const auto holder = scenes.active().create_entity(core::string_id("Holder"));
+        CONJURE_REQUIRE_OK(holder);
+        const auto prefab = scene::prefab::build_document(scenes.active(), holder.value(), "Holder");
+        CONJURE_REQUIRE_OK(prefab);
+        core::json::writer writer = {};
+        CONJURE_REQUIRE_OK(scene::scene_serializer::write_prefab(prefab.value(), writer));
+        const std::string data = writer.finish();
+        const auto bytes = std::as_bytes(std::span<const char>(data.data(), data.size()));
+        const core::uuid id(7, 5);
+        const assets::cooked_blob_header header = {
+          .type = assets::asset_type_traits<scene::prefab_asset>::id(),
+          .typeVersion = 1,
+          .importerVersion = 1,
+          .id = id,
+        };
+        auto source = std::make_unique<assets::memory_asset_source>();
+        source->add(assets::make_cooked_blob(header, {}, {bytes.begin(), bytes.end()}), id.to_string());
+        manager.add_source(std::move(source));
+        host.add_fake_class(script_asset_class(id));
+        CONJURE_REQUIRE_OK(scripts.load_game_assembly({}));
+        const auto entry = add_fake_script(scripts, holder.value(), SLEEPER);
+        CONJURE_REQUIRE_OK(world.add<scene::prefab_instance>(holder.value(), scene::prefab_instance{}));
+        REQUIRE(scenes.keep(holder.value()));
+        const auto outgoing = scenes.active().create_entity(core::string_id("Outgoing"));
+        CONJURE_REQUIRE_OK(outgoing);
+        (void) add_fake_script(scripts, outgoing.value(), SLEEPER);
+        scripts.flush_pending();
+        const i32 slot = CONJURE_REQUIRE_NOT_NULL(scripts.entry(entry)).managedSlot;
+        REQUIRE(manager.state_of(id) == assets::asset_state::LOADED);
+        host.set_destroy_hook([&](i32) {
+            auto &marker = CONJURE_REQUIRE_NOT_NULL(world.get<scene::prefab_instance>(holder.value()));
+            marker.prefab = assets::asset_ref<scene::prefab_asset>(id);
+            scripts.on_asset_write(holder.value(), scenes.active().ids().prefabInstance, true);
+        });
+        core::vfs::memory_file_system files = {};
+        CONJURE_REQUIRE_OK(files.write_text_file("empty.scene.json",
+            R"({"format":"conjure.scene","version":1,"name":"Empty","settings":{},"roots":[],)"
+            R"("archive":{"entities":[]}})"));
+        CONJURE_REQUIRE_OK(scenes.load_file(files, "empty.scene.json", scene::load_mode::REPLACE));
+        host.set_destroy_hook({});
+        CHECK_FALSE(world.is_alive(outgoing.value()));
+        CHECK(host.is_slot_live(slot));
+        CHECK(manager.state_of(id) == assets::asset_state::LOADED);
+        const auto &marker = CONJURE_REQUIRE_NOT_NULL(world.get<scene::prefab_instance>(holder.value()));
+        REQUIRE(marker.prefab.id() == id);
+        CHECK(marker.prefab.slot() == manager.find_slot(id));
+        app.shutdown();
+    }
+
     TEST_CASE("scripting_subsystem - replacement keeps shared script assets then collects abandoned ones") {
         application app(engine_test::make_desc(null_host_config()));
         CONJURE_REQUIRE_OK(app.initialise());
@@ -1689,6 +1746,42 @@ TEST_SUITE("engine/scripting_subsystem") {
         app.shutdown();
     }
 
+    TEST_CASE("scripting_subsystem - a kept root and child keep the same live scripts through replacement") {
+        application app(engine_test::make_desc(null_host_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        scripting::script_runtime *runtime = app.context().scripting;
+        REQUIRE(runtime != nullptr);
+        scripting::null_script_host &host = null_host_of(*runtime);
+        host.add_fake_class(sleeper_class());
+        CONJURE_REQUIRE_OK(runtime->load_game_assembly({}));
+        scene::scene_manager &scenes = *app.context().scenes;
+        core::vfs::memory_file_system files = {};
+        CONJURE_REQUIRE_OK(files.write_text_file("old.scene.json", scripted_scene_text("Old", 10)));
+        CONJURE_REQUIRE_OK(files.write_text_file("new.scene.json", scripted_scene_text("New", 20)));
+        CONJURE_REQUIRE_OK(scenes.load_file(files, "old.scene.json"));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        const std::vector<i32> slots = live_slots_of(*runtime, scenes.active(), "Old");
+        REQUIRE(slots.size() == 2);
+        REQUIRE(scenes.keep(scenes.active().roots()[0].entity));
+        const core::result<ecs::entity> extra = scenes.active().create_entity(core::string_id("Extra"));
+        CONJURE_REQUIRE_OK(extra);
+        const scripting::script_entry_id entry = add_fake_script(*runtime, extra.value(), SLEEPER);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        REQUIRE(runtime->entry(entry) != nullptr);
+        const i32 discarded = runtime->entry(entry)->managedSlot;
+        const u32 before = host.slot_phase_count(slots[0], scripting::script_phase::UPDATE);
+        host.reset_recorder();
+        CONJURE_REQUIRE_OK(scenes.load_file(files, "new.scene.json"));
+        CHECK(destroys_of(host, discarded) == 1);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(live_slots_of(*runtime, scenes.active(), "Old") == slots);
+        for (const i32 slot : slots) {
+            CHECK(destroys_of(host, slot) == 0);
+            CHECK(host.slot_phase_count(slot, scripting::script_phase::UPDATE) == before + 1);
+        }
+        app.shutdown();
+    }
+
     TEST_CASE("regression - code sweep W5-FEATURE-TEST-G an additive unload destroys only that scene's scripts") {
         application app(engine_test::make_desc(null_host_config()));
         CONJURE_REQUIRE_OK(app.initialise());
@@ -1870,6 +1963,42 @@ TEST_SUITE("engine/scripting_subsystem") {
         CHECK(events[0].normal == math::vec3(0.0f, 1.0f, 0.0f));
         CHECK(events[1].kind == scripting::collision_kind::COLLISION_ENTER);
         CHECK(events[1].impulse == 5.0f);
+    }
+
+    TEST_CASE("scripting_subsystem - reload starts OnTriggerStay on an existing overlap each fixed step") {
+        application app(engine_test::make_desc(null_host_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        scripting::script_runtime &runtime = *app.context().scripting;
+        scripting::null_script_host &host = null_host_of(runtime);
+        const scripting_subsystem *subsystem = find_scripting_subsystem(app);
+        REQUIRE(subsystem != nullptr);
+        host.add_fake_class(fake_class(BUMPER, {scripting::script_callback::TRIGGER_ENTER}));
+        CONJURE_REQUIRE_OK(runtime.load_game_assembly({}));
+        scene::scene &active = app.context().scenes->active();
+        const ecs::entity plate = spawn_box(active, "plate", math::vec3(0.0f), true);
+        active.world().get<physics::box_collider>(plate)->isTrigger = true;
+        const ecs::entity box = spawn_box(active, "box", math::vec3(0.0f), false);
+        active.world().get<physics::rigid_body>(box)->gravityFactor = 0.0f;
+        (void)add_fake_script(runtime, plate, BUMPER);
+        (void)add_fake_script(runtime, box, BUMPER);
+        for (u32 frame = 0; frame < 10; ++frame) {
+            CONJURE_REQUIRE_OK(app.step_frame());
+            for (const auto &event : subsystem->last_collisions()) {
+                CHECK(event.kind != scripting::collision_kind::TRIGGER_STAY);
+            }
+        }
+        REQUIRE(host.recorder().collisions().size() == 2);
+        REQUIRE(host.remove_fake_class(scripting::script_name_hash(BUMPER)));
+        host.add_fake_class(fake_class(BUMPER, {scripting::script_callback::TRIGGER_STAY}));
+        CONJURE_REQUIRE_OK(runtime.reload_game_assembly({}));
+        host.reset_recorder();
+        const u64 before = app.time().fixedStepIndex;
+        for (u32 frame = 0; frame < 10; ++frame) {
+            CONJURE_REQUIRE_OK(app.step_frame());
+        }
+        REQUIRE(app.time().fixedStepIndex > before);
+        CHECK(host.recorder().collisions().size() == 2 * (app.time().fixedStepIndex - before));
+        app.shutdown();
     }
 
     TEST_CASE(

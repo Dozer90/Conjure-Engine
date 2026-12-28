@@ -21,7 +21,35 @@ public readonly struct AudioSource
 ```
 
 <!-- doc-content:notes:start -->
+## Fade In A Sound
 
+Assign a clip to an **Audio Source**, turn off **Play On Start**, and attach this script to the same
+object. Start at zero volume, call `Play()`, then raise the volume over two seconds of playback.
+
+```csharp
+using Conjure;
+
+namespace Game;
+
+public sealed class FadeInMusic : ScriptBehaviour
+{
+    protected override void OnStart()
+    {
+        AudioSource music = new AudioSource(Entity);
+        music.Volume = 0.0f;
+        music.Play();
+        music.FadeTo(1.0f, 2.0f);
+    }
+}
+```
+
+For **Play On Start**, omit the manual `Play()` and set the starting volume in the Inspector.
+The fade then waits for the clip to load. Pausing holds the fade. A second fade starts at the current
+volume. Stopping, replacing the playing sound, or changing `Volume` ends it.
+
+`FadeTo` limits the target to 0–2. Use finite values and a non-negative duration. Zero seconds sets
+the target immediately, as does playing with sound disabled.
+Fading to zero keeps the sound running silently. Call `Stop()` to end it.
 <!-- doc-content:notes:end -->
 
 ## Constructors

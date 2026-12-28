@@ -1,4 +1,5 @@
 #include "physics/contact_collector.h"
+#include "physics/one_way_filter.h"
 
 #include "physics/jolt_conversions.h"
 
@@ -129,6 +130,8 @@ void contact_collector::bind_characters(std::span<const body_record> records) no
 
 void contact_collector::begin_step(untracked_pairs untracked) noexcept {
     mUntracked = mTracked != nullptr ? untracked : untracked_pairs::AS_RECORDED;
+    mCheckTriggers = mTriggerPending && mTracked != nullptr;
+    mTriggerPending = false;
 }
 
 std::span<const raw_contact> contact_collector::buffer(u32 slotIndex) const noexcept {
@@ -255,11 +258,11 @@ JPH::ValidateResult contact_collector::OnContactValidate(
   JPH::RVec3Arg baseOffset,
   const JPH::CollideShapeResult &collisionResult
 ) {
-    CONJURE_UNUSED(body1);
-    CONJURE_UNUSED(body2);
-    CONJURE_UNUSED(baseOffset);
-    CONJURE_UNUSED(collisionResult);
-    return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+    if (mOneWay == nullptr) {
+        return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+    }
+    return mOneWay->accepts(body1, body2, baseOffset, collisionResult)
+      ? JPH::ValidateResult::AcceptContact : JPH::ValidateResult::RejectContact;
 }
 
 void contact_collector::apply_surface_velocity(
@@ -339,21 +342,27 @@ void contact_collector::OnContactPersisted(
     // ENTER found no room (code sweep F063). The owner asks for these after such a step; this record is
     // then the pair's way into the table, and ranks with the transitions.
     const bool sensor = body1.IsSensor() || body2.IsSensor();
-    const bool untracked = mUntracked != untracked_pairs::AS_RECORDED && !mTracked->contains(body_pair_key(contact));
+    // Only a live Is Trigger edit (or a lost transition) needs the old pair kind.
+    bool untracked = false;
+    bool changed = false;
+    if (mCheckTriggers || mUntracked != untracked_pairs::AS_RECORDED) {
+        const auto prior = mTracked->find(body_pair_key(contact));
+        untracked = mUntracked != untracked_pairs::AS_RECORDED && prior == mTracked->end();
+        changed = prior != mTracked->end() && prior->second.trigger != sensor;
+    }
     if (untracked && mUntracked == untracked_pairs::SKIP) {
         if (!sensor) {
             count_drop(raw_contact_rank::STAY);
         }
         return;
     }
-    if (sensor && !untracked) {
-        // A trigger pair has no STAY, so nothing reads this record (collect_events). Recorded, every body
-        // inside a static trigger would take one record of the step's budget in every step for as long as it
-        // is there, asleep too (code sweep F408), and a full budget drops the ADDED and REMOVED records that
-        // other pairs' ENTER and EXIT are made of.
+    if (sensor && !untracked && !changed) {
+        // trigger_stays reads continuing overlaps from the pair table. Recording each one here would
+        // spend the contact budget on every body inside a static trigger, even asleep, and crowd out
+        // the ADDED and REMOVED records that other pairs need for ENTER and EXIT (code sweep F408).
         return;
     }
-    contact.rank = untracked ? raw_contact_rank::TRANSITION : raw_contact_rank::STAY;
+    contact.rank = untracked || changed ? raw_contact_rank::TRANSITION : raw_contact_rank::STAY;
     contact.subShapeA = manifold.mSubShapeID1.GetValue();
     contact.subShapeB = manifold.mSubShapeID2.GetValue();
     contact.kind = raw_contact_kind::PERSISTED;

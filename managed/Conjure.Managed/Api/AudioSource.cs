@@ -99,6 +99,24 @@ public readonly struct AudioSource
         }
     }
 
+    /// <summary>
+    /// Fades a playing sound linearly to a volume clamped to 0–2 over seconds of playback. Call after Play
+    /// to fade a new voice. Play On Start waits for the clip to load. With sound disabled or zero
+    /// seconds, the target volume is set immediately. Pausing holds the fade and zero volume
+    /// keeps playback running. Another fade starts at the current level. Stopping, replacing the voice,
+    /// or changing Volume ends the fade. Nonfinite values or negative seconds throw ArgumentException.
+    /// </summary>
+    public unsafe void FadeTo(float volume, float seconds)
+    {
+        if (Defer((this, volume, seconds), static state => state.Item1.FadeTo(state.volume, state.seconds)))
+        {
+            return;
+        }
+        NativeApi* api = NativeBridge.RequireApi();
+        NativeBridge.Require(api->AudioFadeTo, NativeFunction.AudioFadeTo);
+        NativeCheck.ThrowIfFailed(api->AudioFadeTo(Entity.Id, volume, seconds), NativeFunction.AudioFadeTo);
+    }
+
     public float Volume
     {
         get => Data.Volume;

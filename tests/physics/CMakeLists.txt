@@ -27,6 +27,7 @@ conjure_add_test_module(physics
         test_determinism.cpp
         test_fixed_step.cpp
         test_moving_platform.cpp
+        test_one_way_platforms.cpp
         test_platform_baseline.cpp
         test_joints.cpp
         test_jolt_job_system.cpp

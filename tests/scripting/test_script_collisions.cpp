@@ -157,6 +157,20 @@ TEST_SUITE("scripting/script_collisions") {
         CHECK(fixture.field_i64(other, "Enters") == 2);
     }
 
+    TEST_CASE("script collisions - OnTriggerStay receives the other entity [dotnet]" * doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        dotnet_fixture fixture = {};
+        REQUIRE(fixture.runtime.any_class_has(script_callback::TRIGGER_STAY));
+        const ecs::entity a = fixture.create_entity();
+        const ecs::entity b = fixture.create_entity();
+        const script_entry_id full = fixture.add_script(a, COLLIDER);
+        const std::array<collision_event, 1> overlap = {collision_between(a, b, collision_kind::TRIGGER_STAY)};
+        fixture.runtime.dispatch_collision_events(overlap);
+        CHECK(fixture.field_i64(full, "TriggerStays") == 1);
+        CHECK(fixture.field_i64(full, "TriggerEnters") == 0);
+        CHECK(fixture.fields_of(full).root()["LastOther"].as_u64() == b.to_u64());
+    }
+
     TEST_CASE("script collisions - OnCollisionStay runs once per stay event [dotnet]" * doctest::timeout(60)) {
         CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
         log_capture logs = {};

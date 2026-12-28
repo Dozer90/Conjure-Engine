@@ -76,6 +76,7 @@ namespace conjure::audio {
     /// </summary>
     struct mixer_voice {
         std::atomic<u8> state = static_cast<u8>(voice_state::FREE);
+        std::atomic<u64> playbackFrames = 0;        // mixed output frames excluding pauses, across loops and seeks
         std::atomic<u64> publishedCursor = 0;       // integer cursor after the last block
         std::atomic<u32> generation = 0;            // of the occupant that PLAY installed; stored last
         std::atomic<u32> seeksApplied = 0;          // SEEKs applied to this occupant; PLAY zeroes it
@@ -214,6 +215,13 @@ namespace conjure::audio {
             /// </summary>
             [[nodiscard]] u64 slot_cursor(u32 index) const noexcept {
                 return mVoices[index].publishedCursor.load(std::memory_order_relaxed);
+            }
+
+            /// <summary>
+            /// Output frames played by the slot since PLAY, excluding the pause ramp.
+            /// </summary>
+            [[nodiscard]] u64 playback_frames(u32 index) const noexcept {
+                return mVoices[index].playbackFrames.load(std::memory_order_relaxed);
             }
 
             /// <summary>

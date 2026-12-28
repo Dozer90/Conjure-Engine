@@ -140,6 +140,159 @@ namespace {
 
 TEST_SUITE("bindings/physics_bindings") {
 
+    TEST_CASE("physics - an ignored object slot can be reused by an ordinary contact") {
+        physics_fixture fixture = {};
+        const auto volume = fixture.spawn_trigger(math::vec3(0.0f));
+        const auto old = fixture.spawn_box(math::vec3(0.0f));
+        REQUIRE(fixture.base.physics->ignore_collision(volume, old));
+        fixture.run_steps(1);
+        CHECK(fixture.base.physics->contact_events().empty());
+        CONJURE_REQUIRE_OK(fixture.base.active().destroy_now(old));
+        const auto next = fixture.spawn_box(math::vec3(0.0f));
+        REQUIRE(next.index == old.index);
+        CHECK_FALSE(fixture.base.physics->ignore_collision(volume, old));
+        fixture.run_steps(1);
+        REQUIRE(fixture.base.physics->contact_events().size() == 1);
+        CHECK(fixture.base.physics->contact_events().front().kind == physics::contact_kind::TRIGGER_ENTER);
+    }
+
+    TEST_CASE("physics - ignoring an overlapping trigger reports exit and restoring reports enter") {
+        physics_fixture fixture = {};
+        auto &api = fixture.base.api();
+        const auto sensor = fixture.spawn_trigger(math::vec3(0.0f));
+        const auto box = fixture.spawn_box(math::vec3(0.0f));
+        fixture.run_steps(1);
+        const auto transition = [&](physics::contact_kind expected) {
+            const auto contacts = fixture.base.physics->contact_events();
+            REQUIRE(contacts.size() == 1);
+            CHECK(contacts.front().kind == expected);
+        };
+        transition(physics::contact_kind::TRIGGER_ENTER);
+        REQUIRE(api.physics_ignore_collision(sensor.to_u64(), box.to_u64(), 1) == 0);
+        REQUIRE(api.physics_ignore_collision(box.to_u64(), sensor.to_u64(), 1) == 0);
+        fixture.run_steps(1);
+        transition(physics::contact_kind::TRIGGER_EXIT);
+        fixture.run_steps(1);
+        CHECK(fixture.base.physics->contact_events().empty());
+        REQUIRE(api.physics_ignore_collision(box.to_u64(), sensor.to_u64(), 0) == 0);
+        fixture.run_steps(1);
+        transition(physics::contact_kind::TRIGGER_ENTER);
+    }
+
+    TEST_CASE("physics - a null drop target is absent and a destroyed one is an error") {
+        physics_fixture fixture = {};
+        auto &api = fixture.base.api();
+        const auto actor = fixture.spawn_box(math::vec3(0.0f));
+        const auto target = fixture.spawn_box(math::vec3(0.0f, -1.0f, 0.0f));
+        CHECK(api.physics_drop_through(actor.to_u64(), 0) == 0);
+        CHECK(api.physics_drop_through(0, target.to_u64()) == 0);
+        CONJURE_REQUIRE_OK(fixture.base.active().destroy_now(target));
+        CHECK(api.physics_drop_through(actor.to_u64(), target.to_u64()) == to_status(bindings_error::ENTITY_NOT_ALIVE));
+    }
+
+    TEST_CASE("physics - a sideways C# capsule sweeps to its radius [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_app fixture = {};
+        auto &world = *fixture.app().context().world;
+        const auto floor = fixture.create("floor");
+        CONJURE_REQUIRE_OK(world.add<physics::box_collider>(floor));
+        const auto probe = fixture.attach(fixture.create("caller"), "Conjure.TestScripts.SweepListProbe", 5);
+        CHECK(std::abs(fixture.field_f64(probe, "SidewaysDistance") - 4.25) < 0.005);
+    }
+
+    TEST_CASE("physics - C# reads distance and entity from every cast list [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_app fixture = {};
+        auto &world = *fixture.app().context().world;
+        const auto floor = fixture.create("floor");
+        CONJURE_REQUIRE_OK(world.add<physics::box_collider>(floor));
+        const auto probe = fixture.attach(fixture.create("caller"), "Conjure.TestScripts.SweepListProbe", 5);
+        const i64 hit = static_cast<i64>(floor.to_u64());
+        CHECK(fixture.field_i64(probe, "SphereEntity") == hit);
+        CHECK(fixture.field_i64(probe, "BoxEntity") == hit);
+        CHECK(fixture.field_i64(probe, "CapsuleEntity") == hit);
+        CHECK(std::abs(fixture.field_f64(probe, "SphereDistance") - 4.25) < 0.005);
+        CHECK(std::abs(fixture.field_f64(probe, "BoxDistance") - 4.0) < 0.005);
+        CHECK(std::abs(fixture.field_f64(probe, "CapsuleDistance") - 3.5) < 0.005);
+    }
+
+    TEST_CASE("physics - C# ignores a deck and sends another awake body to sleep [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_app fixture = {};
+        auto &world = *fixture.app().context().world;
+        const auto deck = fixture.create("deck");
+        CONJURE_REQUIRE_OK(world.add<physics::box_collider>(deck));
+        const auto actor = fixture.create("walker");
+        const auto box = fixture.create("box");
+        for (const auto target : {actor, box}) {
+            scene::local_transform pose = {};
+            pose.position = target == actor ? math::vec3(0.0f, 1.0f, 0.0f) : math::vec3(3.0f, 2.0f, 0.0f);
+            CONJURE_REQUIRE_OK(fixture.app().context().scenes->active().set_local_transform(target, pose));
+            physics::rigid_body body = {};
+            body.motionType = physics::motion_type::DYNAMIC;
+            CONJURE_REQUIRE_OK(world.add<physics::rigid_body>(target, body));
+            CONJURE_REQUIRE_OK(world.add<physics::box_collider>(target));
+        }
+        CONJURE_REQUIRE_OK(fixture.app().step_frame());
+        const auto sleep = fixture.attach(box, "Conjure.TestScripts.SleepProbe", 5);
+        CHECK(fixture.field_i64(sleep, "Asleep") == 1);
+        const auto walk = fixture.attach(actor, "Conjure.TestScripts.IgnoreDeckProbe", 60);
+        CHECK(fixture.field_f64(walk, "Height") < -2.0);
+        CHECK(fixture.field_i64(sleep, "Asleep") == 1);
+    }
+
+    TEST_CASE("physics - C# can request a drop with airborne ground [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_app fixture = {};
+        auto &world = *fixture.app().context().world;
+        const auto actor = fixture.create("Player");
+        CONJURE_REQUIRE_OK(world.add<physics::character_controller>(actor));
+        const auto probe = fixture.attach(actor, "Conjure.TestScripts.AirborneDropProbe", 3);
+        CHECK(fixture.field_i64(probe, "Refused") == 1);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(world.get<physics::character_controller>(actor)).groundEntity.is_null());
+    }
+
+    TEST_CASE("physics - C# writes and reads the seven native face values [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_app fixture = {};
+        auto &world = *fixture.app().context().world;
+        const auto floor = fixture.create("Deck");
+        CONJURE_REQUIRE_OK(world.add<physics::box_collider>(floor));
+        const auto probe = fixture.attach(floor, "Conjure.TestScripts.OneWayFieldsProbe", 3);
+        using face = physics::one_way_face;
+        i64 expected = 0;
+        for (const auto side : {face::OFF, face::UP, face::DOWN, face::RIGHT, face::LEFT, face::FORWARD, face::BACK}) {
+            expected = expected * 8 + static_cast<i64>(side);
+        }
+        CHECK(fixture.field_i64(probe, "ReadBack") == expected);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(world.get<physics::box_collider>(floor)).oneWay == face::BACK);
+    }
+
+    TEST_CASE("physics - C# drops through the one-way floor found by a ray [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_app fixture = {};
+        auto &active = fixture.app().context().scenes->active();
+        auto &world = *fixture.app().context().world;
+        const auto floor = fixture.create("floor");
+        const auto crate = fixture.create("crate");
+        physics::box_collider surface = {};
+        surface.halfExtents = math::vec3(3.0f, 0.5f, 3.0f);
+        surface.oneWay = physics::one_way_face::UP;
+        CONJURE_REQUIRE_OK(world.add<physics::box_collider>(floor, surface));
+        scene::local_transform position = {};
+        position.position.y = 1.0f;
+        CONJURE_REQUIRE_OK(active.set_local_transform(crate, position));
+        physics::rigid_body dynamicBody = {};
+        dynamicBody.motionType = physics::motion_type::DYNAMIC;
+        CONJURE_REQUIRE_OK(world.add<physics::rigid_body>(crate, dynamicBody));
+        CONJURE_REQUIRE_OK(world.add<physics::box_collider>(crate));
+        for (u32 frame = 0; frame < 10; ++frame) {
+            CONJURE_REQUIRE_OK(fixture.app().step_frame());
+        }
+        const auto probe = fixture.attach(crate, "Conjure.TestScripts.DropThroughProbe", 3);
+        CHECK(fixture.field_i64(probe, "Dropped") == 1);
+    }
+
     TEST_CASE("regression - #428 a reused slot does not inherit the previous object's warning") {
         physics_fixture fixture = {};
         auto &api = fixture.base.api();
@@ -757,6 +910,35 @@ TEST_SUITE("bindings/physics_bindings") {
         ) == 0);
     }
 
+    TEST_CASE("physics - all three sweep shapes count hits beyond capacity and obey filters") {
+        physics_fixture fixture = {};
+        auto &api = fixture.base.api();
+        const auto floor = fixture.spawn_ground();
+        const auto sensor = fixture.spawn_trigger(math::vec3(0.0f, 3.0f, 0.0f));
+        fixture.run_steps(1);
+        conjure_shape_query cast = {};
+        cast.rotation.w = 1.0f;
+        cast.radius = 0.25f;
+        cast.half_extents = {0.25f, 0.25f, 0.25f};
+        for (const auto kind : {conjure_cast_shape::SPHERE, conjure_cast_shape::BOX, conjure_cast_shape::CAPSULE}) {
+            cast.shape = static_cast<uint8_t>(kind);
+            cast.ray = fixture.down_from(10.0f);
+            CHECK(api.physics_shape_cast_all(&cast, nullptr, 0) == 1);
+            cast.ray.flags = static_cast<uint32_t>(conjure_query_flags::INCLUDE_TRIGGERS);
+            CHECK(api.physics_shape_cast_all(&cast, nullptr, 0) == 2);
+            conjure_raycast_hit first = {};
+            REQUIRE(api.physics_shape_cast_all(&cast, &first, 1) == 2);
+            CHECK(first.is_trigger == 1);
+            CHECK(first.part == sensor.to_u64());
+            cast.ray.ignore_entity = sensor.to_u64();
+            REQUIRE(api.physics_shape_cast_all(&cast, &first, 1) == 1);
+            CHECK(first.part == floor.to_u64());
+            cast.ray.layer_mask = 0;
+            CHECK(api.physics_shape_cast_all(&cast, &first, 1) == 0);
+        }
+        CHECK(api.physics_shape_cast_all(&cast, nullptr, -1) == to_status(bindings_error::INVALID_ARGUMENT));
+    }
+
     TEST_CASE("physics - shape_cast with INCLUDE_TRIGGERS reports is_trigger") {
         physics_fixture fixture = {};
         conjure_native_api &api = fixture.base.api();
@@ -1262,6 +1444,24 @@ TEST_SUITE("bindings/physics_bindings") {
         CHECK(std::abs(velocity.y) < 0.5f);                                // one step of gravity at most
         CHECK(api.physics_teleport(body.to_u64(), nullptr) == to_status(bindings_error::INVALID_ARGUMENT));
         CHECK(api.physics_teleport(999, &target) == to_status(bindings_error::ENTITY_NOT_ALIVE));
+    }
+
+    TEST_CASE("physics - sleep is queued once and a later wake wins") {
+        physics_fixture fixture = {};
+        auto &api = fixture.base.api();
+        const auto box = fixture.spawn_box(math::vec3(0.0f, 10.0f, 0.0f)).to_u64();
+        fixture.run_steps(1);
+        REQUIRE(api.physics_sleep(box) == 0);
+        CHECK(api.physics_is_sleeping(box) == 0);
+        fixture.run_steps(1);
+        CHECK(api.physics_is_sleeping(box) == 1);
+        REQUIRE(api.physics_sleep(box) == 0);
+        REQUIRE(api.physics_wake(box) == 0);
+        fixture.run_steps(1);
+        CHECK(api.physics_is_sleeping(box) == 0);
+        const auto plain = fixture.base.create("plain");
+        CHECK(api.physics_sleep(plain.to_u64()) == to_status(bindings_error::COMPONENT_MISSING));
+        CHECK(api.physics_sleep(999) == to_status(bindings_error::ENTITY_NOT_ALIVE));
     }
 
     TEST_CASE("physics - sleep and wake") {

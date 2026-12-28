@@ -92,6 +92,9 @@ public sealed class ForceApplier : FeatureScript
                 FeatureCheck.Run("ForceApplier.torque", () => FeatureCheck.AtLeast(
                     "angular velocity change", Vector3.Distance(twisted, _before), 0.1f));
                 break;
+            case 28:
+                body.Sleep();
+                break;
             case 30:
                 body.LinearVelocity = new Vector3(0.0f, 1.0f, 0.0f);
                 body.WakeUp();

@@ -21,7 +21,39 @@ public static class Audio
 ```
 
 <!-- doc-content:notes:start -->
+## Pause A Sound Group
 
+To pause the action while menu music continues, put the action sounds in a sound group named
+`Effects` and the music outside that group. Press P to pause the effects and R to resume them.
+
+```csharp
+using Conjure;
+
+namespace Game;
+
+public sealed class PauseEffects : ScriptBehaviour
+{
+    protected override void OnUpdate(float deltaTime)
+    {
+        if (Input.IsKeyPressed(Key.P))
+        {
+            Audio.SetGroupPaused("Effects", true);
+        }
+        if (Input.IsKeyPressed(Key.R))
+        {
+            Audio.SetGroupPaused("Effects", false);
+        }
+    }
+}
+```
+
+Use an existing group name from [Project Settings](../../project-settings.md#audio). An unknown name
+throws `KeyNotFoundException`. If the project has no named groups, use `""` in both calls to pause
+every sound, including the music.
+
+Sounds that are playing fade out as the group pauses and fade in as it resumes.
+Child groups and sounds started during the pause follow it.
+Resuming a group leaves any other group or individual pauses in place.
 <!-- doc-content:notes:end -->
 
 ## Properties

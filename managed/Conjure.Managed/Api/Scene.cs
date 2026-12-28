@@ -11,6 +11,21 @@ namespace Conjure;
 public static unsafe class Scene
 {
     /// <summary>
+    /// Keeps a root and its children alive when their scene unloads or another level replaces it.
+    /// Reloading a level can create a second copy of a kept object. Pass false to clear the mark.
+    /// If the original scene has gone, the next replacement removes the object. Parenting the root
+    /// also clears the mark. Mark a live root before a scene change. You can clear the mark on
+    /// any live object, including during OnDestroy, when the change applies to the next unload.
+    /// While an object survives, call Release for assets your scripts loaded and no longer use.
+    /// </summary>
+    public static void Keep(Entity root, bool keep = true)
+    {
+        NativeApi* api = NativeBridge.RequireApi();
+        NativeBridge.Require(api->SceneKeep, NativeFunction.SceneKeep);
+        NativeCheck.ThrowIfFailed(api->SceneKeep(root.Id, keep ? 1 : 0), NativeFunction.SceneKeep);
+    }
+
+    /// <summary>
     /// Requests a scene by asset path; replaces the loaded scenes unless 'additive'.
     /// </summary>
     public static void Load(string path, bool additive = false)
@@ -83,7 +98,7 @@ public static unsafe class Scene
 
     /// <summary>
     /// The path of the active scene, Unity's meaning: the first loaded scene. That is the scene of the last
-    /// non-additive load (it unloads everything before it), or the oldest one when every load was additive.
+    /// non-additive load (it retires earlier scene records), or the oldest one when every load was additive.
     /// Additive loads never change it; when it is unloaded the oldest remaining scene takes over. "" when no
     /// scene is loaded; the uuid text for a scene no asset database names.
     /// </summary>

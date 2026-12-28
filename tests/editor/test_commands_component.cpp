@@ -39,6 +39,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <limits>
 #include <optional>
 #include <string>
@@ -340,6 +341,95 @@ TEST_SUITE("editor/commands_component") {
         const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", prefab.root()["uuid"]}}));
         check(placed.root()["guids"][0].as_string(), "");
         check(door, frame);
+    }
+
+    TEST_CASE("component.set - a one-way prefab override survives save and Play until reverted") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Platform");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", guid}, {"type", "box_collider"}, {"value", core::json::object({{"oneWay", "UP"}})}
+        }));
+        const auto saved = editor.ok("prefab.create", core::json::object({{"entity", guid}, {"path", "deck"}}));
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", saved.root()["uuid"]}}));
+        const std::string copy(placed.root()["guids"][0].as_string());
+        const auto target = core::json::object({{"entity", copy}, {"path", "box_collider.oneWay"}});
+        const auto read = [&]() {
+            return std::string(editor.ok("component.get", target).root()["value"].as_string());
+        };
+        const auto set = [&](std::string_view side) {
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", copy}, {"path", "box_collider.oneWay"}, {"value", side}
+            }));
+        };
+        REQUIRE(read() == "UP");
+        set("RIGHT");
+        (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/decks"}}));
+        (void) editor.ok("scene.open", core::json::object({{"path", "scenes/decks.scene.json"}}));
+        CHECK(read() == "RIGHT");
+        (void) editor.ok("play.start");
+        set("BACK");
+        CHECK(read() == "BACK");
+        (void) editor.ok("play.stop");
+        CHECK(read() == "RIGHT");
+        (void) editor.ok("prefab.revert", core::json::object({{"entity", copy}}));
+        CHECK(read() == "UP");
+    }
+
+    TEST_CASE("component.get - old scenes default to solid and unknown one-way numbers survive loading") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Platform");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "box_collider"}}));
+        (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/deck"}}));
+        const auto directory = editor.project_directory() / "assets/scenes";
+        auto text = editor_test::read_text_file(directory / "deck.scene.json");
+        const auto key = text.find(R"("oneWay")");
+        REQUIRE(key != std::string::npos);
+        const auto value = text.find(R"("OFF")", key);
+        REQUIRE(value != std::string::npos);
+        const auto comma = text.rfind(',', key);
+        REQUIRE(comma != std::string::npos);
+        const auto target = core::json::object({{"entity", guid}, {"path", "box_collider.oneWay"}});
+        auto old = text;
+        old.erase(comma, value + 5 - comma);
+        editor_test::write_file_with_folders(directory / "old.scene.json", old);
+        (void) editor.ok("scene.open", core::json::object({{"path", "scenes/old"}}));
+        CHECK(editor.ok("component.get", target).root()["value"].as_string() == "OFF");
+        text.replace(value, 5, "77");
+        editor_test::write_file_with_folders(directory / "unknown.scene.json", text);
+        (void) editor.ok("scene.open", core::json::object({{"path", "scenes/unknown"}}));
+        CHECK(editor.ok("component.get", target).root()["value"].as_i64() == 77);
+    }
+
+    TEST_CASE("component.set - a collider keeps each one-way face across two Undos and Redos") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Platform");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "box_collider"}}));
+        const auto read = [&]() {
+            const auto field = editor.ok("component.get", core::json::object({
+              {"entity", guid}, {"path", "box_collider.oneWay"}
+            }));
+            return std::string(field.root()["value"].as_string());
+        };
+        REQUIRE(read() == "OFF");
+        for (const auto side : {"UP", "RIGHT"}) {
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", guid}, {"path", "box_collider.oneWay"}, {"value", side}
+            }));
+            CHECK(read() == side);
+        }
+        const auto invalid = core::json::object({
+          {"entity", guid}, {"path", "box_collider.oneWay"}, {"value", 7}
+        });
+        CHECK(editor.fail("component.set", invalid) == protocol_error_code::INVALID_ARGS);
+        CHECK(read() == "RIGHT");
+        (void) editor.ok("history.undo");
+        CHECK(read() == "UP");
+        (void) editor.ok("history.undo");
+        CHECK(read() == "OFF");
+        (void) editor.ok("history.redo");
+        CHECK(read() == "UP");
+        (void) editor.ok("history.redo");
+        CHECK(read() == "RIGHT");
     }
 
     TEST_CASE("component.set - the joint's Other field and world intent travel together through Undo") {

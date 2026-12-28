@@ -36,8 +36,15 @@ namespace {
         private:
             // Jolt collects at most 256 hits by default. MoveToContact can append its one extra hit.
             core::small_vector<JPH::BodyID, 257> mRiders = {};
+            one_way_filter &mFilter;
+            const JPH::PhysicsSystem &mSystem;
+            f32 mStairReach = 0.0f;
+            f32 mStepHeight = 0.0f;
 
         public:
+            rider_filter(one_way_filter &filter, const JPH::PhysicsSystem &system, f32 stairReach, f32 height) :
+              mFilter(filter), mSystem(system), mStairReach(stairReach), mStepHeight(height) {}
+
             void remember(const body_record &row, const JPH::PhysicsSystem &system) {
                 // The virtual contacts include predictions. Check Jolt's last pair cache for an actual
                 // inner-body contact and resolve the full id against this push's bodies and masses.
@@ -59,10 +66,16 @@ namespace {
             }
 
             bool OnContactValidate(
-              const JPH::CharacterVirtual *,
+              const JPH::CharacterVirtual *actor,
               const JPH::BodyID &id,
-              const JPH::SubShapeID &
+              const JPH::SubShapeID &shape
             ) override {
+                if (!mFilter.empty()) {
+                    const auto *body = mSystem.GetBodyLockInterfaceNoLock().TryGetBody(id);
+                    if (body != nullptr && !mFilter.accepts_character(*actor, *body, shape, mStairReach, mStepHeight)) {
+                        return false;
+                    }
+                }
                 return std::find(mRiders.begin(), mRiders.end(), id) == mRiders.end();
             }
     };
@@ -267,7 +280,13 @@ void physics_world::state::step_characters(f32 fixedDeltaTime) {
 
         // The ground state is the one the last update left: where the character stands as this step starts.
         const JPH::CharacterBase::EGroundState groundState = character.GetGroundState();
-        const bool grounded = groundState == JPH::CharacterBase::EGroundState::OnGround;
+        bool released = false;
+        const bool dropping = !oneWay.empty() && oneWay.passing_ground(character, released);
+        const bool grounded = !dropping && groundState == JPH::CharacterBase::EGroundState::OnGround;
+        if (dropping) {
+            extended.mStickToFloorStepDown = JPH::Vec3::sZero();
+            extended.mWalkStairsStepUp = JPH::Vec3::sZero();
+        }
         const JPH::Vec3 up = character.GetUp();
         const bool repositioned = row.skipGroundCarry;
         const platform_leave policy = controller->whenLeavingAPlatform;
@@ -278,10 +297,10 @@ void physics_world::state::step_characters(f32 fixedDeltaTime) {
             // this step carries nothing (the teleport cleared carriedVelocity) and the next one looks again.
             row.skipGroundCarry = false;
             row.carrier = {};
-        } else if (!controller->rideMovingGround) {
+        } else if (!controller->rideMovingGround || (dropping && !released)) {
             row.carriedVelocity = math::vec3(0.0f);
             row.carrier = {};
-        } else if (grounded) {
+        } else if (grounded || released) {
             // The ground may have changed its velocity since the last update (a platform the push just
             // moved): ask its body again, as Jolt's own character sample does, and carry the character with
             // the horizontal part (code sweep F421).
@@ -313,6 +332,16 @@ void physics_world::state::step_characters(f32 fixedDeltaTime) {
         const bool applyGravity = has_flag(controller->flags, character_flags::APPLY_GRAVITY);
         const bool followLift = vertical - groundVertical < 0.1f
           || (choose && !jump && policy == platform_leave::DROP_SPEED);
+        if (released && controller->rideMovingGround && !repositioned) {
+            // Start falling with the chosen share once. Replace a vertical share inherited from the
+            // lift, but keep a new velocity the script supplied for this step.
+            if (policy == platform_leave::DROP_SPEED) {
+                row.carriedVelocity = math::vec3(0.0f);
+            }
+            const bool inherited = applyGravity && vertical == character.GetLinearVelocity().Dot(up);
+            velocity += (departure - (inherited ? vertical : 0.0f)) * up;
+            row.carrier = {};
+        }
         if (jump) {
             if (policy == platform_leave::DROP_SPEED) {
                 row.carriedVelocity = math::vec3(0.0f);
@@ -332,12 +361,18 @@ void physics_world::state::step_characters(f32 fixedDeltaTime) {
         }
         // The pull subtracts the same vector again, so nothing compounds from step to step.
         velocity += jolt::to_jolt(row.carriedVelocity);
-        velocity = character.CancelVelocityTowardsSteepSlopes(velocity);
+        if (!dropping) {
+            velocity = character.CancelVelocityTowardsSteepSlopes(velocity);
+        }
         character.SetLinearVelocity(velocity);
 
         // An upward move (including a rising lift) must still meet the body overhead. A stair also
         // begins with an upward sweep, which a body touching the head would block at its very start.
-        rider_filter riders = {};
+        rider_filter riders(oneWay, *physicsSystem, stepHeight + extended.mWalkStairsStepForwardTest,
+          grounded && !jump ? extended.mWalkStairsStepUp.GetY() : 0.0f);
+        if (!oneWay.empty()) {
+            character.SetListener(&riders);
+        }
         const bool walksUnder = has_flag(controller->flags, character_flags::WALK_UNDER_OBJECTS);
         if (walksUnder && !repositioned && velocity.Dot(up) <= 0.0f) {
             riders.remember(row, *physicsSystem);

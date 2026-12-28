@@ -243,26 +243,28 @@ registered suffix).
 `load` goes through `load_blocking` (dependencies first) and keeps the handle in the record's `asset_load_batch`;
 `load_file` parses from a `vfs::file_system` and loads the referenced assets as a batch; `request_load` queues a
 handle that `apply_pending_loads` (FRAME_BEGIN) applies once LOADED, in request order, dropping FAILED ones with
-ERROR and `on_load_failed`. `unload` emits `on_before_unload` with the roots still alive (scripting destroys
-the script instances of the unloading subtrees there), destroys them in reverse, drops the handles and runs
-`collect()`. No record pointer is held across an event, because a handler may load or unload scenes: the record is
-looked up again by id, and a load whose scene a handler unloaded returns `SCENE_NOT_LOADED` without touching the
-newer scene in its slot. `unload_all` unloads every record in reverse load order, then fires the event once more
-with `SCENE_ID_AUTHORED` and the remaining roots when entities outlive the records (authored content), before
-`scene::clear()`, and retires any scene a handler loaded meanwhile. REPLACE first runs everything
-`instantiate_archive` would reject (`detail::check_loadable`, layer range included) so a bad file leaves the current
-content in place, then unloads everything, takes the file's settings and name and keeps guids; ADDITIVE regenerates
-colliding guids with one WARN. `info()` and `loaded_scenes()` gather a record's roots on every call.
+ERROR and `on_load_failed`.
 
-`unload_leaves_nothing_alive(id, roots, unloading)` answers an `on_before_unload` handler: it clears `unloading`,
-returns true for `SCENE_ID_AUTHORED` (the final pass of `unload_all`, which `clear()` follows) and otherwise
-collects the subtrees of `roots` into `unloading`, depth first, and returns true only when they hold every entity of
-the world (`ecs::world::entity_count`). It counts the world, not the loaded records, so entities that belong to no
-record (an unsaved editor scene's authored entities, roots that scripts spawn at run time) keep it false. The
-engine's scripting subsystem destroys the instances in `unloading` with `script_runtime::destroy_entities`, and
-every instance with `destroy_all` only when the query is true; `unload_all`'s per-scene passes therefore destroy
-that scene's instances alone unless its subtrees are the whole world. The bindings' script asset holds end on the
-same query, since a hold records no scene.
+`unload` transfers kept roots to `SCENE_ID_AUTHORED`. Their subtrees, scripts, and referenced assets survive.
+The manager passes only the outgoing roots to `on_before_unload` while they are still alive. It destroys them
+in reverse order, drops the record's handles, and runs `collect()`. A handler can load or unload scenes, so
+the manager looks the record up again by ID after the event. If a handler unloaded the new scene, the load
+returns `SCENE_NOT_LOADED` and leaves any newer record in that slot alone.
+
+REPLACE first calls `detail::check_loadable`, including the layer range check. A rejected file leaves the
+current scene intact. On success the manager retires the records in reverse load order and removes the
+remaining unkept entities. It takes the new file's name and settings. ADDITIVE and REPLACE with kept roots
+regenerate incoming GUIDs that collide and warn once. Reloading a level can create a second copy of a kept
+object. `info()` and `loaded_scenes()` gather each record's current roots on every call.
+
+`unload_all` clears the keep marks before retiring the records. When entities remain, it sends a final
+`on_before_unload` with `SCENE_ID_AUTHORED` before `scene::clear()`. A replacing load with kept roots
+can also send this event for other outgoing entities. If only kept roots remain, it skips the event.
+
+`unload_leaves_nothing_alive(id, roots, unloading)` clears `unloading`. For `SCENE_ID_AUTHORED` with no kept
+roots it returns true immediately. Otherwise it collects the outgoing subtrees depth first and compares
+their size with `ecs::world::entity_count()`. A kept root or any other survivor keeps the result false.
+Scripting then destroys only the outgoing instances, and the bindings retain script asset holds.
 
 ### Open items
 

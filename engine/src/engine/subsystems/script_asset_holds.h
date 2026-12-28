@@ -108,7 +108,7 @@ namespace conjure::engine {
             );
             void detach();
             void update(std::span<const ecs::entity> unloading = {});
-            void forget_owners();
+            void refresh_after_unload(bool noSurvivors);
 
         private:
             void give_up(assets::asset_id id);

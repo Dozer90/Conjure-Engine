@@ -677,7 +677,7 @@ namespace conjure::scripting {
     /// appended, so the older ones keep their bits: RELOAD (OnReload, which runs instead of OnCreate on an
     /// instance a hot reload recreated), then COLLISION_STAY (OnCollisionStay, every fixed step a solid contact
     /// persists), ENABLE and DISABLE (OnEnable and OnDisable, when the entity becomes active or inactive).
-    /// COUNT stays within the 16 bits of the callback mask.
+    /// TIMER and TRIGGER_STAY use the last two bits of the 16-bit callback mask.
     /// </summary>
     enum class script_callback : uint8_t {
         CREATE,
@@ -695,6 +695,7 @@ namespace conjure::scripting {
         ENABLE,
         DISABLE,
         TIMER,     // Guard only. After and Every have no virtual method to register.
+        TRIGGER_STAY,
         COUNT
     };
 
@@ -702,7 +703,7 @@ namespace conjure::scripting {
 
     /// <summary>
     /// conjure_collision_record::kind. COLLISION_STAY (a solid contact that persists through a fixed step) is
-    /// appended, so the older kinds keep their values; there is no trigger stay.
+    /// appended, so the older kinds keep their values. TRIGGER_STAY follows for continuing overlaps.
     /// </summary>
     enum class collision_kind : uint8_t {
         COLLISION_ENTER,
@@ -710,6 +711,7 @@ namespace conjure::scripting {
         TRIGGER_ENTER,
         TRIGGER_EXIT,
         COLLISION_STAY,
+        TRIGGER_STAY,
         COUNT
     };
 

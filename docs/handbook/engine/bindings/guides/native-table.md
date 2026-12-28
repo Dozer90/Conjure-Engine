@@ -71,6 +71,23 @@ app.add_subsystem(std::make_unique<bindings::scripting_bindings_subsystem>());
 CONJURE_TRY(app.initialise());                // every slot is non-null at the handshake
 ```
 
+### Gameplay Calls
+
+The following six entries in `native_api.inl` cross from the managed SDK into the engine.
+
+| Entry | Contract |
+|---|---|
+| `physics_ignore_collision` | Set or clear a pair of entity trees. |
+| `physics_sleep` | Queue sleep for a body. |
+| `physics_shape_cast_all` | Take a shape query and return the count found within the binding buffer. Write up to the caller's capacity. |
+| `audio_fade_to` | Take an entity, a target volume, and a duration in seconds. |
+| `audio_set_group_paused` | Take a group hash and a pause flag. Hash zero selects the master. |
+| `scene_keep` | Set or clear a scene root's keep mark. |
+
+The stick helpers use the managed input snapshot. Trigger stays travel in the opposite direction
+through collision dispatch. `script_callback::TRIGGER_STAY` uses bit 15 of the callback mask.
+See the [C# guide](csharp-api.md#physics-audio-input) for the calls and their timing.
+
 ## Filling a table by hand
 
 `binding_context` is a struct of non-owning pointers (`world`, `components`, `scenes`, `physics`, `audio`,

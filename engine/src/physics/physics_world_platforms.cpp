@@ -306,6 +306,9 @@ void physics_world::state::gather_riders() {
             if (load == nullptr) {
                 return;
             }
+            if (!oneWay.empty() && !oneWay.accepts(base, *load, base.GetCenterOfMassPosition(), hit, false)) {
+                return;
+            }
             const auto &motion = *load->GetMotionProperties();
             const JPH::Vec3 normal = hit.mPenetrationAxis.NormalizedOr(JPH::Vec3::sZero());
             const f32 upright = normal.Dot(motion.GetGravityFactor() < 0.0f ? -up : up);

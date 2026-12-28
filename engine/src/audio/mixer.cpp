@@ -280,6 +280,7 @@ void mixer::apply_play(mixer_voice &voice, const voice_command &command) noexcep
     voice.heldLast = false;
     voice.streamFrac = 0.0;
     voice.underrunReported = false;
+    voice.playbackFrames.store(0, std::memory_order_relaxed);
     voice.everMixed = false;
     voice.seekFromFull = false;
     voice.mixedLastBlock = false;
@@ -388,6 +389,11 @@ void mixer::render_block(u32 frameCount) noexcept {
             const u32 mixed = render_voice(voice, index, requested);
             // A pause still reaches silence on time if the ring runs dry. On resume, save the rest
             // of the fade for the next samples, even across a partial refill.
+            if (!paused && mixed > 0) {
+                // Single writer. Publish once per block, including silent playback.
+                const u64 previous = voice.playbackFrames.load(std::memory_order_relaxed);
+                voice.playbackFrames.store(previous + mixed, std::memory_order_relaxed);
+            }
             voice.everMixed = voice.everMixed || mixed > 0;
             fade.advance(paused ? frames : mixed);
             voice.groupGain.advance(frames);

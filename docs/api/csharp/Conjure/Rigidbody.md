@@ -21,7 +21,38 @@ public readonly struct Rigidbody
 ```
 
 <!-- doc-content:notes:start -->
+## Put A Body To Sleep
 
+For a stack of crates that should start at rest, tick **Start Asleep** in the **Rigid Body** flags
+before Play. To put an existing dynamic body to sleep, call `Sleep()`. Attach this script to a crate,
+press S to put it to sleep, and press W to wake it.
+
+```csharp
+using Conjure;
+
+namespace Game;
+
+public sealed class RestCrate : ScriptBehaviour
+{
+    protected override void OnUpdate(float deltaTime)
+    {
+        Rigidbody crate = new Rigidbody(Entity);
+        if (Input.IsKeyPressed(Key.S))
+        {
+            crate.Sleep();
+        }
+        if (Input.IsKeyPressed(Key.W))
+        {
+            crate.WakeUp();
+        }
+    }
+}
+```
+
+Read `IsSleeping` after the next physics step. If you also change
+[which objects collide](Physics.md#let-a-shot-pass-through-its-team), set that rule first, then call
+`Sleep()`. Movement of the support, a change of gravity, or a later `WakeUp()` can wake the crate.
+The creation flag is `RigidBodyFlags.StartAsleep` in `Conjure.Components`.
 <!-- doc-content:notes:end -->
 
 ## Constructors

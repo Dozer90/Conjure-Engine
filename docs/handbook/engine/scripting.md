@@ -123,14 +123,14 @@ installed `ui_event_source`'s batch and makes one `dispatch_ui_events` call befo
 play session: `STARTED` and `FAULTED` are
 cleared so the next `PLAY` runs `OnStart` again (the started flag is for hot reload only).
 
-A scene unload destroys only its own scripts. The engine's scripting subsystem listens to
-`scene_manager::on_before_unload` and calls `destroy_entities` for the unloading subtrees (OnDisable for an active
-instance, then OnDestroy, the entities still alive; every other entity's instances, pending creates and recorded
-activity changes are untouched). It calls `destroy_all(true)` only when `scene_manager::unload_leaves_nothing_alive`
-answers true: `unload_all`'s final pass over the remaining entities, or subtrees that are the whole world. Entities
-that belong to no scene record, an unsaved editor scene's authored ones and the roots scripts spawn at run time,
-therefore keep their instances through the last record's unload, until `unload_all`'s final pass. Leaving play
-(`set_mode(EDIT)`) and `shutdown()` still run `destroy_all(true)`.
+The scripting subsystem listens to `scene_manager::on_before_unload`. It calls `destroy_entities` for the
+outgoing subtrees while the entities are alive. An active instance receives OnDisable before OnDestroy.
+Other instances, pending creates, and recorded activity changes survive. The subsystem calls
+`destroy_all(true)` on unload only when `unload_leaves_nothing_alive` reports that every entity will go.
+
+A kept root and its scripts survive even a replacing load. The final `SCENE_ID_AUTHORED` event can remove
+other entities while that root stays alive. In contrast, `unload_all` clears keep marks before unloading.
+Leaving Play (`set_mode(EDIT)`) and `shutdown()` still call `destroy_all(true)`.
 
 The core `entity_*` names go through `set_entity_name`, `entity_name` and `find_entity_by_name`. While an installed
 `entity_name_source` keeps the attached world's names, those calls go to it and the runtime's own table is not

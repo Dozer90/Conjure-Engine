@@ -1,5 +1,9 @@
 # scripting
 
+`OnTriggerStay` occupies bit 15, after the timer fault bit. A subscribing script class enables the engine's
+read of continuing trigger pairs after each fixed step, including overlaps with sleeping bodies. Trigger stays
+have their own `maxContactEventsPerStep` limit. A pair with an entry or exit that step receives no stay.
+
 C# scripting on the .NET 10 runtime: one CLR per process started through hostfxr, a versioned native API
 table the managed SDK calls through function pointers, `script_component` entries that own managed
 instances by slot, the seven exclusive script systems, hot reload through a collectible load context with

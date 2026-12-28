@@ -21,7 +21,36 @@ public static class Scene
 ```
 
 <!-- doc-content:notes:start -->
+## Carry An Object Between Levels
 
+Put a music player and its children under a single root in the Hierarchy. Attach this script
+to that root. When the game unloads the scene or replaces it with the next level, the same objects
+and their scripts stay alive.
+
+```csharp
+using Conjure;
+
+namespace Game;
+
+public sealed class KeepMusic : ScriptBehaviour
+{
+    protected override void OnStart()
+    {
+        Scene.Keep(Entity);
+    }
+}
+```
+
+> [!WARNING]
+> Reloading a level can create a second copy of a kept object. Put the music player in a start-up
+> scene that runs only once, then load the playable levels without another copy. Restart the
+> playable level when the player retries.
+
+Mark a live root before the scene changes. You cannot start keeping it during unload.
+Giving it a parent clears the mark. To stop keeping it,
+call `Scene.Keep(Entity, false)`. If the original scene has already gone, the next replacement
+removes the object. Clearing the mark in `OnDestroy` affects the next transition. Release assets
+your scripts loaded once you no longer need them.
 <!-- doc-content:notes:end -->
 
 ## Properties

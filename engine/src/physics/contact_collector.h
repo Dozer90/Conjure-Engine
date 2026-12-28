@@ -29,6 +29,8 @@
 
 namespace conjure::physics {
 
+    class one_way_filter;
+
     enum class raw_contact_kind : u8 {
         ADDED,
         PERSISTED,
@@ -56,6 +58,12 @@ namespace conjure::physics {
         // was found late through a PERSISTED record. Whether the pair goes on is then asked of Jolt.
         bool approximate = false;
         u32 liveStamp = 0;   // the collect that last saw an ADDED or PERSISTED record of the pair
+
+        // Even when the exact count is lost, zero distinguishes a deferred exit from a continuing visit.
+        void set_approximate(bool touching) noexcept {
+            subShapePairs = touching ? 1 : 0;
+            approximate = true;
+        }
     };
 
     using contact_pair_table = core::flat_hash_map<u64, contact_pair_state>;
@@ -117,11 +125,14 @@ namespace conjure::physics {
             std::atomic<u32> mTransitionDrops = 0;
             std::atomic<u32> mStayDrops = 0;
             std::atomic<u32> mSlotDrops = 0;
+            one_way_filter *mOneWay = nullptr;
             const contact_pair_table *mTracked = nullptr;          // read by the job threads during a step
             std::span<const body_record> mRecords = {};           // immutable until the Jolt jobs join
             u64 mStep = 0;
             u64 mStaySalt = 0;
             untracked_pairs mUntracked = untracked_pairs::AS_RECORDED;
+            bool mTriggerPending = false;
+            bool mCheckTriggers = false;
             u32 mFirstInvalidSlot = 0;                             // one writer, owner reads after join
             u32 mSlotLimitAtDrop = 0;
             warn_limiter mSlotErrors = {};
@@ -158,11 +169,23 @@ namespace conjure::physics {
             /// </summary>
             void bind_characters(std::span<const body_record> records) noexcept;
 
+            void bind_platforms(one_way_filter *filter) noexcept {
+                mOneWay = filter;
+            }
+
             /// <summary>
             /// Called by the owner before a step, with what the step does about the PERSISTED record of a
             /// pair the table does not hold.
             /// </summary>
             void begin_step(untracked_pairs untracked) noexcept;
+
+            void note_trigger_change() noexcept {
+                mTriggerPending = true;
+            }
+
+            void retry_trigger_changes() noexcept {
+                mTriggerPending = mTriggerPending || mCheckTriggers;
+            }
 
             /// <summary>
             /// The records of one slot.

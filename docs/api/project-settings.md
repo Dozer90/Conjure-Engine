@@ -197,6 +197,10 @@ of **Edit > Preferences...**.
 | **Speed of sound** | how fast sound travels. With Doppler on, a lower speed makes the pitch change more noticeable | 343 m/s |
 | **Sound Groups** | the mixing groups, each with its name, parent, and gain | none |
 
+Use the group names from the **Sound Groups** section to
+[pause sounds together](csharp/Conjure/Audio.md#pause-a-sound-group).
+For a single sound, [fade its volume](csharp/Conjure/AudioSource.md#fade-in-a-sound) instead.
+
 Reopen the project for changes to **Doppler factor** and **Speed of sound** to take effect. Try moving a
 car with a looping engine sound past a camera with a listener. Moving the listener towards the car also
 raises the pitch. A jump faster than 343 metres per second counts as a teleport and adds no pitch change.

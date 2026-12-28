@@ -23,7 +23,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
+#include <tuple>
 #include <variant>
 
 namespace conjure::physics {
@@ -36,46 +38,46 @@ namespace {
     /// </summary>
     constexpr f32 MAX_RAY_DISTANCE = 1.0e6f;
 
-    using part_table = std::map<u64, compound_body>;
+} // namespace
 
-    struct hit_part {
-        ecs::entity entity = {};
-        u32 order = 0;
-        bool retired = false;
-    };
-
-    // Resolve the outer compound only. Lower bits in the remainder can select a
-    // second collider on the object or a triangle, neither of which changes its identity.
-    [[nodiscard]] hit_part part_of(
-      const part_table &table,
-      const JPH::Body &body,
-      JPH::SubShapeID id
-    ) noexcept {
-        const u64 owner = body.GetUserData();
-        if (!table.empty()) {
-            const auto found = table.find(owner);
-            if (found != table.end()) {
-                const auto &pieces = found->second.pieces;
-                if (pieces.size() == 1) {
-                    // Jolt folds a single entry into a positioned shape.
-                    return {pieces.front().entity, 0, pieces.front().retired};
-                }
-                if (!pieces.empty() && body.GetShape()->GetSubType() == JPH::EShapeSubType::StaticCompound) {
-                    const auto *compound = static_cast<const JPH::CompoundShape *>(body.GetShape());
-                    JPH::SubShapeID remainder = {};
-                    const auto index = compound->GetSubShapeIndexFromID(id, remainder);
-                    const u32 part = compound->GetCompoundUserData(index);
-                    if (part < pieces.size()) {
-                        return {pieces[part].entity, part, pieces[part].retired};
-                    }
+// Resolve the outer compound only. Lower bits in the remainder can select a
+// second collider on the object or a triangle, neither of which changes its identity.
+[[nodiscard]] hit_part part_of(
+  const part_table &table,
+  const JPH::Body &body,
+  JPH::SubShapeID id
+) noexcept {
+    const u64 owner = body.GetUserData();
+    if (!table.empty()) {
+        const auto found = table.find(owner);
+        if (found != table.end()) {
+            const auto &pieces = found->second.pieces;
+            if (pieces.size() == 1) {
+                // Jolt folds a single entry into a positioned shape.
+                return {pieces.front().entity, 0, pieces.front().retired};
+            }
+            if (!pieces.empty() && body.GetShape()->GetSubType() == JPH::EShapeSubType::StaticCompound) {
+                const auto *compound = static_cast<const JPH::CompoundShape *>(body.GetShape());
+                // A character's previous support may predate a compound rebuild.
+            if (!compound->IsSubShapeIDValid(id)) {
+                return {ecs::entity::from_u64(owner), 0, true};
+            }
+            JPH::SubShapeID remainder = {};
+                const auto index = compound->GetSubShapeIndexFromID(id, remainder);
+                const u32 part = compound->GetCompoundUserData(index);
+                if (part < pieces.size()) {
+                    return {pieces[part].entity, part, pieces[part].retired};
                 }
             }
         }
-        return {ecs::entity::from_u64(owner), 0};
     }
+    return {ecs::entity::from_u64(owner), 0};
+}
+
+namespace {
 
     /// <summary>
-    /// Keeps the out.size() nearest ray hits in the caller's span, unordered (raycast_all sorts them).
+    /// Keeps the nearest ray hit per part that fits in the caller's span (raycast_all sorts them).
     /// The body under test is handed to OnBody with its lock held, so the normal and entity can be
     /// resolved right away. Once the span is full a hit replaces the farthest one kept and the early-out
     /// fraction follows the farthest kept, so the broad phase skips everything beyond it.
@@ -89,6 +91,7 @@ namespace {
             const JPH::Body *mBody = nullptr;
             f32 mMaxDistance = 0.0f;
             u32 mCount = 0;
+            u32 mBodyStart = 0;
 
         public:
             span_ray_collector(
@@ -110,24 +113,33 @@ namespace {
 
             void OnBody(const JPH::Body &body) override {
                 mBody = &body;
+                mBodyStart = mCount;
             }
 
             void AddHit(const JPH::RayCastResult &result) override {
                 if (mBody == nullptr) {
                     return;
                 }
-                const bool full = mCount == mOut.size();
-                const u32 slot = full ? farthest() : mCount;
-                if (full && result.mFraction >= mOut[slot].fraction) {
-                    return;
-                }
                 const auto part = part_of(mTable, *mBody, result.mSubShapeID2);
                 if (part.retired || part.entity == mIgnoredPart) {
                     return;
                 }
+                // Multiple triangles or colliders of one part share a slot, regardless of traversal order.
+                const auto owner = ecs::entity::from_u64(mBody->GetUserData());
+                // Until the span fills, this body's hits are contiguous. After eviction they can be anywhere.
+                u32 slot = mCount == mOut.size() ? 0 : mBodyStart;
+                while (slot < mCount && (mOut[slot].entity != owner || mOut[slot].part != part.entity)) {
+                    ++slot;
+                }
+                if (slot == mOut.size()) {
+                    slot = farthest();
+                }
+                if (slot < mCount && result.mFraction >= mOut[slot].fraction) {
+                    return;
+                }
                 raycast_hit &hit = mOut[slot];
                 const JPH::Vec3 point = mRay->GetPointOnRay(result.mFraction);
-                hit.entity = ecs::entity::from_u64(mBody->GetUserData());
+                hit.entity = owner;
                 hit.part = part.entity;
                 hit.point = jolt::from_jolt(point);
                 hit.normal = jolt::from_jolt(mBody->GetWorldSpaceSurfaceNormal(result.mSubShapeID2, point));
@@ -135,7 +147,7 @@ namespace {
                 hit.distance = result.mFraction * mMaxDistance;
                 hit.layer = jolt::physics_layer_of(mBody->GetObjectLayer());
                 hit.isTrigger = mBody->IsSensor();
-                if (!full) {
+                if (slot == mCount) {
                     ++mCount;
                 }
                 if (mCount == mOut.size()) {
@@ -225,66 +237,126 @@ namespace {
     };
 
     /// <summary>
-    /// The closest shape cast hit with its entity resolved while the body is locked. distance is the
+    /// Shape cast hits with the entity resolved while each body is locked. distance is the
     /// fraction of the sweep times its length in metres (the clamped maxDistance).
     /// </summary>
-    class closest_cast_collector final : public JPH::CastShapeCollector {
+    class sweep_collector final : public JPH::CastShapeCollector {
         private:
             const JPH::Body *mBody = nullptr;
             const part_table &mTable;
             ecs::entity mIgnoredPart = {};
             math::vec3 mBaseOffset = math::vec3(0.0f);
             f32 mDistance = 0.0f;
-            bool mHasHit = false;
-            shape_cast_hit mHit = {};
+            std::span<shape_cast_hit> mOut = {};
+            bool mClosest = false;
+            bool mDepthOnly = false;
+            bool mAtStart = false;
+            u32 mCount = 0;
+
+            static bool before(const shape_cast_hit &a, const shape_cast_hit &b) noexcept {
+                const auto key = [](const shape_cast_hit &hit) {
+                    return std::tuple(
+                      hit.distance, -hit.penetrationDepth, hit.entity.to_u64(), hit.part.to_u64(),
+                      hit.point.x, hit.point.y, hit.point.z, hit.normal.x, hit.normal.y, hit.normal.z
+                    );
+                };
+                return key(a) < key(b);
+            }
 
         public:
-            closest_cast_collector(
-              const part_table &table, ecs::entity ignoredPart, const math::vec3 &baseOffset, f32 distance
+            sweep_collector(
+              const part_table &table,
+              ecs::entity ignoredPart,
+              const math::vec3 &baseOffset,
+              f32 distance,
+              std::span<shape_cast_hit> out,
+              bool closest
             ) noexcept :
                 mTable(table),
                 mIgnoredPart(ignoredPart),
                 mBaseOffset(baseOffset),
-                mDistance(distance) {}
+                mDistance(distance),
+                mOut(out),
+                mClosest(closest) {}
 
-            [[nodiscard]] bool has_hit() const noexcept {
-                return mHasHit;
-            }
-
-            [[nodiscard]] const shape_cast_hit &hit() const noexcept {
-                return mHit;
+            [[nodiscard]] u32 finish() {
+                if (!mClosest) {
+                    std::sort_heap(mOut.begin(), mOut.begin() + mCount, before);
+                }
+                return mCount;
             }
 
             void OnBody(const JPH::Body &body) override {
                 mBody = &body;
             }
 
+            [[nodiscard]] bool request_depths() {
+                if (mClosest || !mAtStart) {
+                    return false;
+                }
+                mDepthOnly = true;
+                UpdateEarlyOutFraction(std::numeric_limits<f32>::min());
+                return true;
+            }
+
             void AddHit(const JPH::ShapeCastResult &result) override {
-                if (mBody == nullptr) {
+                if (mBody == nullptr || (mDepthOnly && result.mFraction > 0.0f)) {
                     return;
                 }
                 const f32 earlyOut = result.GetEarlyOutFraction();
-                if (mHasHit && earlyOut >= GetEarlyOutFraction()) {
+                if (mClosest && mCount != 0 && earlyOut >= GetEarlyOutFraction()) {
                     return;
                 }
                 const auto part = part_of(mTable, *mBody, result.mSubShapeID2);
                 if (part.retired || part.entity == mIgnoredPart) {
                     return;
                 }
-                UpdateEarlyOutFraction(earlyOut);
-                mHasHit = true;
-                mHit.entity = ecs::entity::from_u64(mBody->GetUserData());
-                mHit.part = part.entity;
-                mHit.point = mBaseOffset + jolt::from_jolt(result.mContactPointOn2);
-                mHit.normal = -math::safe_normalize(
+                mAtStart = mAtStart || result.mFraction == 0.0f;
+                shape_cast_hit hit = {};
+                hit.entity = ecs::entity::from_u64(mBody->GetUserData());
+                hit.part = part.entity;
+                hit.point = mBaseOffset + jolt::from_jolt(result.mContactPointOn2);
+                hit.normal = -math::safe_normalize(
                   jolt::from_jolt(result.mPenetrationAxis),
                   math::vec3(0.0f, 1.0f, 0.0f)
                 );
-                mHit.fraction = result.mFraction;
-                mHit.distance = result.mFraction * mDistance;
-                mHit.penetrationDepth = result.mPenetrationDepth;
-                mHit.layer = jolt::physics_layer_of(mBody->GetObjectLayer());
-                mHit.isTrigger = mBody->IsSensor();
+                hit.fraction = result.mFraction;
+                hit.distance = result.mFraction * mDistance;
+                // At a starting overlap the plain pass can measure an internal triangle. Keep its
+                // hit as a fallback, but let a measured depth and normal win even for a shallow start.
+                const bool unrefined = !mClosest && !mDepthOnly && result.mFraction == 0.0f;
+                hit.penetrationDepth = unrefined ? 0.0f : result.mPenetrationDepth;
+                hit.layer = jolt::physics_layer_of(mBody->GetObjectLayer());
+                hit.isTrigger = mBody->IsSensor();
+                if (mClosest) {
+                    UpdateEarlyOutFraction(earlyOut);
+                    mOut.front() = hit;
+                    mCount = 1;
+                    return;
+                }
+
+                // One mesh or compound part can yield many hits. Improve its slot in place
+                // and restore the max heap before considering any other part for eviction.
+                for (u32 i = 0; i < mCount; ++i) {
+                    if (hit.entity == mOut[i].entity && hit.part == mOut[i].part) {
+                        if (before(hit, mOut[i])) {
+                            mOut[i] = hit;
+                            std::make_heap(mOut.begin(), mOut.begin() + mCount, before);
+                        }
+                        return;
+                    }
+                }
+                // Keep equal-distance candidates eligible even when the span is full. Traversal order
+                // must not decide which part wins the last slot.
+                if (mCount == mOut.size()) {
+                    if (!before(hit, mOut.front())) {
+                        return;
+                    }
+                    std::pop_heap(mOut.begin(), mOut.end(), before);
+                    --mCount;
+                }
+                mOut[mCount++] = hit;
+                std::push_heap(mOut.begin(), mOut.begin() + mCount, before);
             }
     };
 
@@ -408,6 +480,7 @@ u32 physics_world::raycast_all(
     const math::vec3 direction = math::safe_normalize(ray.direction) * distance;
     const JPH::RRayCast cast(jolt::to_jolt(ray.origin), jolt::to_jolt(direction));
     JPH::RayCastSettings settings = {};
+    settings.mBackFaceModeTriangles = JPH::EBackFaceMode::CollideWithBackFaces;
     span_ray_collector collector(s.compounds, filter.ignore, out, cast, distance);
     s.physicsSystem->GetNarrowPhaseQuery().CastRay(cast, settings, collector, broadPhase, objectLayers, bodies);
 
@@ -514,25 +587,51 @@ std::optional<shape_cast_hit> physics_world::shape_cast(
   f32 maxDistance,
   const query_filter &filter
 ) const {
-    const state &s = *mState;
-    CONJURE_ASSERT(
-      !s.busy.load(std::memory_order_acquire),
-      "physics_world::shape_cast during a push, step or pull (STEP_IN_PROGRESS)"
-    );
-    if (s.busy.load(std::memory_order_acquire) || !(maxDistance > 0.0f)) {
+    shape_cast_hit hit = {};
+    if (mState->sweep_shape(shapeDesc, start, direction, maxDistance, filter, {&hit, 1}, true) == 0) {
         return std::nullopt;
     }
+    return hit;
+}
+
+u32 physics_world::shape_cast_all(
+  const cast_shape_desc &shapeDesc,
+  const math::transform &start,
+  const math::vec3 &direction,
+  f32 maxDistance,
+  std::span<shape_cast_hit> out,
+  const query_filter &filter
+) const {
+    return mState->sweep_shape(shapeDesc, start, direction, maxDistance, filter, out, false);
+}
+
+u32 physics_world::state::sweep_shape(
+  const cast_shape_desc &shapeDesc,
+  const math::transform &start,
+  const math::vec3 &direction,
+  f32 maxDistance,
+  const query_filter &filter,
+  std::span<shape_cast_hit> out,
+  bool closest
+) const {
+    CONJURE_ASSERT(
+      !busy.load(std::memory_order_acquire),
+      "physics_world::shape_cast during a push, step or pull (STEP_IN_PROGRESS)"
+    );
+    if (out.empty() || busy.load(std::memory_order_acquire) || !(maxDistance > 0.0f)) {
+        return 0;
+    }
     if (!is_finite(start.position) || !jolt::checked_rotation(start.rotation) || !is_finite(direction)) {
-        return std::nullopt;
+        return 0;
     }
     const f32 distance = std::min(maxDistance, MAX_RAY_DISTANCE);
     const math::vec3 sweep = math::safe_normalize(direction) * distance;
-    const body_record *ignored = s.find_row(filter.ignore);
+    const body_record *ignored = find_row(filter.ignore);
     const jolt::broad_phase_mask_filter broadPhase(filter);
     const jolt::layer_mask_object_filter objectLayers(filter);
     const jolt::query_body_filter bodies(ignored == nullptr ? JPH::BodyID() : ignored->bodyId, filter.includeTriggers);
 
-    closest_cast_collector collector(s.compounds, filter.ignore, start.position, distance);
+    sweep_collector collector(compounds, filter.ignore, start.position, distance, out, closest);
     with_embedded_shape(shapeDesc, [&](const JPH::Shape &shape) {
         const JPH::RShapeCast cast = JPH::RShapeCast::sFromWorldTransform(
           &shape,
@@ -540,20 +639,26 @@ std::optional<shape_cast_hit> physics_world::shape_cast(
           jolt::to_jolt_matrix(start.position, start.rotation),
           jolt::to_jolt(sweep)
         );
-        const JPH::ShapeCastSettings settings = {};
-        s.physicsSystem->GetNarrowPhaseQuery().CastShape(
-          cast,
-          settings,
-          jolt::to_jolt(start.position),
-          collector,
-          broadPhase,
-          objectLayers,
-          bodies
-        );
+        JPH::ShapeCastSettings castSettings = {};
+        const auto collect = [&]() {
+            physicsSystem->GetNarrowPhaseQuery().CastShape(
+              cast,
+              castSettings,
+              jolt::to_jolt(start.position),
+              collector,
+              broadPhase,
+              objectLayers,
+              bodies
+            );
+        };
+        // A depth search can reject a touching box. Keep all plain hits and only
+        // refine the list's starting overlaps where a depth can be determined.
+        collect();
+        if (collector.request_depths()) {
+            castSettings.mReturnDeepestPoint = true;
+            collect();
+        }
     });
-    if (!collector.has_hit()) {
-        return std::nullopt;
-    }
-    return collector.hit();
+    return collector.finish();
 }
 }

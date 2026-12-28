@@ -21,7 +21,33 @@ public static class Input
 ```
 
 <!-- doc-content:notes:start -->
+## Steer Without Stick Drift
 
+Attach this to a movable object without a physics body. Push the first gamepad's left stick
+to move in its parent's XZ plane, or the world's XZ plane for a root. The inner fifth of the stick's
+travel produces no movement.
+
+```csharp
+using System.Numerics;
+using Conjure;
+
+namespace Game;
+
+public sealed class StickMover : ScriptBehaviour
+{
+    protected override void OnUpdate(float deltaTime)
+    {
+        Vector2 stick = Input.LeftStick(0, 0.2f);
+        Vector3 direction = new Vector3(stick.X, 0.0f, stick.Y);
+        Transform.Translate(direction * (5.0f * deltaTime));
+    }
+}
+```
+
+`LeftStick` and `RightStick` take a gamepad slot from 0 to 3. A disconnected pad returns zero.
+The default dead zone is 0.15. Conjure tests the length of the whole stick vector, so steering
+diagonally keeps its direction. Outside the circle the remaining travel scales smoothly from zero
+to one. Use a finite dead zone from 0 up to, but excluding, 1. `GamepadAxis` gives the raw axes.
 <!-- doc-content:notes:end -->
 
 ## Nested Types

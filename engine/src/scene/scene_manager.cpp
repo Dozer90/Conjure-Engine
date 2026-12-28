@@ -8,6 +8,7 @@
 #include "conjure/assets/asset_slot.h"
 #include "conjure/core/assert.h"
 #include "conjure/core/log.h"
+#include "conjure/ecs/archetype.h"
 
 #include <algorithm>
 #include <atomic>
@@ -59,9 +60,27 @@ scene_manager::scene_manager(ecs::world &world, assets::asset_manager &assets) :
     mWorld(&world),
     mAssets(&assets),
     mScene(world, &assets),
-    mTransforms(mScene) {}
+    mTransforms(mScene) {
+    mOnParented = world.observe(
+      mScene.ids().parent,
+      ecs::component_event::ADDED,
+      [this](ecs::world &, ecs::entity target, ecs::component_id, ecs::command_buffer &) {
+          if (!mKept.empty()) {
+              mKept.erase(target.to_u64());
+          }
+      }
+    );
+    mOnDestroyed = world.observe_destroyed([this](ecs::world &, ecs::entity target, ecs::command_buffer &) {
+        if (!mKept.empty()) {
+            mKept.erase(target.to_u64());
+        }
+        mSurvivorAssets.erase(target.to_u64());
+    });
+}
 
 scene_manager::~scene_manager() {
+    mWorld->unobserve(mOnParented);
+    mWorld->unobserve(mOnDestroyed);
     mPending.clear();
     mRecords.clear();
 }
@@ -144,12 +163,85 @@ void scene_manager::request_unload(scene_id id) {
     }
 }
 
+bool scene_manager::keep(ecs::entity root, bool enabled) {
+    if (!enabled) {
+        if (!mWorld->is_alive(root)) {
+            return false;
+        }
+        if (mClearing && mKept.contains(root.to_u64())) {
+            mUnmarkAfterChange.insert(root.to_u64());
+        } else {
+            mKept.erase(root.to_u64());
+        }
+        return true;
+    }
+    if (mClearing || !mScene.contains(root) || !mScene.root_owner(root).has_value()
+      || mWorld->has_raw(root, mScene.ids().parent)) {
+        return false;
+    }
+    mKept.insert(root.to_u64());
+    return true;
+}
+
+void scene_manager::finish_change(bool nested) {
+    mClearing = nested;
+    if (!nested) {
+        // Unmarking in OnDestroy affects the next transition. The current set of
+        // survivors already determined which scripts received that notification.
+        for (const u64 key : mUnmarkAfterChange) {
+            mKept.erase(key);
+        }
+        mUnmarkAfterChange.clear();
+    }
+}
+
+void scene_manager::hold_kept_assets() {
+    // Residency follows the live entity even if it leaves this subtree or loses its
+    // mark later. A detached child must not depend on the lifetime of its old parent.
+    std::vector<ecs::entity> tree = {};
+    std::vector<assets::asset_id> ids = {};
+    for (const u64 key : mKept) {
+        tree.clear();
+        mScene.tree().collect_subtree(ecs::entity::from_u64(key), tree);
+        for (const auto target : tree) {
+            ids.clear();
+            scene_serializer::bind_entity(*mWorld, target, *mAssets, &ids);
+            std::sort(ids.begin(), ids.end());
+            ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+            if (ids.empty()) {
+                mSurvivorAssets.erase(target.to_u64());
+            } else {
+                mSurvivorAssets.insert_or_assign(target.to_u64(), mAssets->load_batch(ids));
+            }
+        }
+    }
+}
+
 core::result<void> scene_manager::unload(scene_id id) {
     if (find_record(id) == nullptr) {
         return core::make_error(scene_error::SCENE_NOT_LOADED, "scene {}:{} is not loaded", id.index, id.generation);
     }
+    const bool nested = std::exchange(mClearing, true);
+    hold_kept_assets();
+    retire_record(id);
+    finish_change(nested);
+    return core::result<void>::success();
+}
+
+void scene_manager::retire_record(scene_id id) {
     std::vector<ecs::entity> roots = {};
     collect_owned_roots(id, roots);
+    if (!mKept.empty()) {
+        std::erase_if(roots, [this](ecs::entity root) {
+            if (!mKept.contains(root.to_u64())) {
+                return false;
+            }
+            // Unmarking after this record is gone leaves an authored root until the next replacement.
+            const core::result<void> changed = mScene.set_root_owner(root, SCENE_ID_AUTHORED);
+            CONJURE_UNUSED(changed);
+            return true;
+        });
+    }
     // on_before_unload and on_structure_changed handlers may load scenes and grow mRecords, so no record
     // pointer is held across them.
     mOnBeforeUnload.emit(id, std::span<const ecs::entity>(roots));
@@ -170,34 +262,72 @@ core::result<void> scene_manager::unload(scene_id id) {
     }
     const u32 collected = mAssets->collect();
     CONJURE_UNUSED(collected);
-    return core::result<void>::success();
 }
 
 void scene_manager::unload_all() {
-    const bool outerUnload = mUnloadingAll;
-    mUnloadingAll = true;
+    // An OnDestroy callback must not create a new survivor during shutdown.
+    const bool previous = std::exchange(mClearing, true);
+    mKept.clear();
+    retire_scenes();
+    finish_change(previous);
+}
+
+void scene_manager::collect_remaining_roots(std::vector<ecs::entity> &roots) const {
+    roots.clear();
+    for (const root_entry &entry : mScene.roots()) {
+        if (!mKept.contains(entry.entity.to_u64())) {
+            roots.push_back(entry.entity);
+        }
+    }
+    if (mKept.empty()) {
+        return;
+    }
+    // A selective clear cannot rely on world::clear for raw entities without a scene root. Include
+    // them in the final notification too, so their scripts receive OnDestroy before their handles die.
+    for (const ecs::archetype *owner : mWorld->archetypes()) {
+        if (owner->mask().test(mScene.ids().parent)) {
+            continue;
+        }
+        for (u32 index = 0; index < owner->chunk_count(); ++index) {
+            for (const ecs::entity entity : owner->chunk_entities(index)) {
+                if (!mScene.root_owner(entity).has_value()) {
+                    roots.push_back(entity);
+                }
+            }
+        }
+    }
+}
+
+void scene_manager::retire_scenes() {
+    const bool outerUnload = std::exchange(mUnloadingAll, true);
     const std::vector<u32> order = mLoadOrder;
     for (usize index = order.size(); index > 0; --index) {
         const loaded_record &record = mRecords[order[index - 1]];
         if (record.alive) {
-            const core::result<void> unloaded = unload(record.info.id);
-            CONJURE_UNUSED(unloaded);
+            retire_record(record.info.id);
         }
     }
-    // Every record loaded before the call is gone: what remains is authored content (and raw entities that
-    // may carry script instances), which gets the same chance to clean up before clear() (R29), plus the
-    // content of any scene a handler loaded meanwhile.
+    std::vector<ecs::entity> remaining = {};
     if (mWorld->entity_count() > 0) {
-        std::vector<ecs::entity> remaining = {};
-        remaining.reserve(mScene.roots().size());
-        for (const root_entry &entry : mScene.roots()) {
-            remaining.push_back(entry.entity);
+        collect_remaining_roots(remaining);
+        if (mKept.empty() || !remaining.empty()) {
+            mOnBeforeUnload.emit(SCENE_ID_AUTHORED, std::span<const ecs::entity>(remaining));
         }
-        mOnBeforeUnload.emit(SCENE_ID_AUTHORED, std::span<const ecs::entity>(remaining));
     }
-    mScene.clear();
+    if (mKept.empty()) {
+        mScene.clear();
+    } else {
+        // Include anything an unload handler just spawned or loaded.
+        collect_remaining_roots(remaining);
+        for (const ecs::entity root : remaining) {
+            if (mScene.contains(root)) {
+                const core::result<void> destroyed = mScene.destroy_now(root);
+                CONJURE_UNUSED(destroyed);
+            }
+        }
+    }
 
-    // A scene a handler loaded during the call lost its entities to clear(): retire its record too, so
+    // A scene a handler loaded during the call lost its entities too. Retire its record so
     // "unloads every scene" holds and its batch stops keeping the assets resident.
     bool retired = false;
     for (loaded_record &record : mRecords) {
@@ -287,6 +417,9 @@ scene_records scene_manager::capture_records() const {
 }
 
 void scene_manager::restore_records(const scene_records &records) {
+    mKept.clear();
+    mSurvivorAssets.clear();
+    mUnmarkAfterChange.clear();
     // Every pending request is dropped, one made before the capture as well: the session may have applied it
     // already, and applied after the restore a load would replace or join the restored scene and an unload would
     // take it away.
@@ -388,7 +521,7 @@ bool scene_manager::unload_leaves_nothing_alive(
   std::vector<ecs::entity> &unloading
 ) const {
     unloading.clear();
-    if (id == SCENE_ID_AUTHORED) {
+    if (id == SCENE_ID_AUTHORED && mKept.empty()) {
         return true;
     }
     for (const ecs::entity root : roots) {
@@ -412,11 +545,19 @@ core::result<scene_id> scene_manager::apply_document(
     if (document.archive == nullptr) {
         return core::error(core::error_code::INVALID_ARGUMENT, "scene document without an archive");
     }
+    guid_policy policy = guid_policy::REGENERATE_ON_CONFLICT;
     if (mode == load_mode::REPLACE) {
         // Everything instantiate_archive would reject is checked first, so a bad file leaves the
         // current content in place instead of an empty scene plus an error.
         CONJURE_TRY(detail::check_loadable(*document.archive, mScene.ids()));
-        unload_all();
+        const bool nested = std::exchange(mClearing, true);
+        hold_kept_assets();
+        retire_scenes();
+        // A deferred release takes effect for the next load. Its object still owns its guid now.
+        if (mKept.empty()) {
+            policy = guid_policy::KEEP;
+        }
+        finish_change(nested);
         mScene.set_settings(document.settings);
         mScene.set_name(document.name);
     } else if (!(detail::canonical_settings(document.settings) == detail::canonical_settings(mScene.settings()))) {
@@ -443,7 +584,6 @@ core::result<scene_id> scene_manager::apply_document(
     // on_structure_changed handlers run inside load_scene and may load or unload scenes themselves, which
     // can grow mRecords or retire this record and hand its slot to a newer scene: the record is looked up
     // again by id afterwards instead of through the reference above.
-    const guid_policy policy = mode == load_mode::REPLACE ? guid_policy::KEEP : guid_policy::REGENERATE_ON_CONFLICT;
     const core::result<instantiate_report> report = scene_serializer::load_scene(mScene, document, id, policy);
     loaded_record *landed = find_record(id);
     if (!report.has_value()) {

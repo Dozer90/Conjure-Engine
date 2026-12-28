@@ -246,15 +246,19 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   with `SCENE_ID_AUTHORED` and the remaining roots before `scene::clear()`; a scene a handler loaded
   meanwhile is cleared and retired with the rest. REPLACE first runs everything `instantiate_archive` would
   reject (`detail::check_loadable`: validation, empty entries, shape, layer range, duplicate guids) so a bad
-  file leaves the current content in place, then unloads everything (`scene::clear()` last), takes the
-  file's settings and name and keeps guids; ADDITIVE regenerates colliding guids with one WARN. `info()`
+  file leaves the current content in place. It then retires the old records, installs the new settings
+  and name, and preserves guids unless a kept object owns one. ADDITIVE and replacement with kept roots
+  regenerate incoming collisions with one WARN. `info()`
   and `loaded_scenes()` gather a record's roots from the scene on every call (a `restore()` or a reparent
   changes them), so `loaded_scene_info::roots` is never stale.
+- **Kept Roots.** `Scene.Keep` preserves a live root, its subtree at unload, scripts, and referenced assets.
+  A retired root becomes authored. Reloading a level can create a second copy of a kept object.
+  Unmarking or parenting clears the mark. Stop, project close, and shutdown clear the session.
 - **`scene_manager::capture_records` / `restore_records`**: the load records an editor play session puts back
   beside `scene_snapshot` (3.14, code sweep F043).
 - **`unload_leaves_nothing_alive(id, roots, unloading)`** is the query an `on_before_unload` handler asks:
-  it clears `unloading`, returns true for `SCENE_ID_AUTHORED` (`unload_all`'s final pass, which `clear()`
-  follows) and otherwise collects the subtrees of `roots` into `unloading` (`hierarchy::collect_subtree`,
+  it clears `unloading`, returns true for `SCENE_ID_AUTHORED` with no survivors, and otherwise
+  collects the subtrees of `roots` into `unloading` (`hierarchy::collect_subtree`,
   depth first) and returns true when they number at least the world's `entity_count()`. It counts the
   world, not the loaded records, so entities that belong to no record (an unsaved editor scene's authored
   entities, roots scripts spawn at run time) keep it false. The engine's `scripting_subsystem` destroys the

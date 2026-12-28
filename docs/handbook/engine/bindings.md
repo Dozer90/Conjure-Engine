@@ -232,10 +232,11 @@ scripting systems, so a correct host never hits it. The thread is the only check
 (sweep). The counters are plain `u32`; the `log_write` one is incremented, read and reset atomically. The table is owned
 by `script_runtime`; the bindings only write its slots. `binding_context` pointers are non-owning views valid from
 `initialise()` to `shutdown()`; `script_residency` owns the asset handles scripts request through `asset_load`
-(`asset_release` drops one). A hold records no scene, so `on_before_unload` drops them all only when
-`scene_manager::unload_leaves_nothing_alive` answers true (`unload_all`'s final pass, or an unload whose subtrees are
-the whole world): an additive unload that leaves other entities alive keeps every hold, and a game that streams
-levels additively keeps an unloaded level's script-requested assets resident until then or until `shutdown`.
+(`asset_release` drops one). A hold records no scene. The `on_before_unload` handler drops all holds only
+when `scene_manager::unload_leaves_nothing_alive` reports that every entity will go. Even a replacing
+load's final `SCENE_ID_AUTHORED` pass retains all holds if a kept root survives. A script that streams
+levels can release unneeded assets explicitly. Otherwise they stay resident until an unload clears the
+world or the bindings shut down.
 <!-- doc-content:threading:end -->
 
 ## Extension Points

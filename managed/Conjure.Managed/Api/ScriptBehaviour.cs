@@ -263,11 +263,11 @@ public abstract class ScriptBehaviour
     }
 
     /// <summary>
-    /// Runs when a contact OnCollisionEnter reported ends, with the other entity; the point and normal are zero. It
-    /// also runs when the pair's bodies fall asleep (and OnCollisionEnter again when one wakes), when the other entity
-    /// is destroyed (check Other.IsAlive before using it), and at the end of a contact whose collider was made a
-    /// trigger while it touched. Under a short contact budget it can come late, and a pair that touches again before
-    /// its late exit was reported counts as one contact, with no second OnCollisionEnter.
+    /// Runs when a solid contact ends, with a zero point and normal. If you turn on Is Trigger while the bodies
+    /// still touch, OnCollisionExit runs before OnTriggerEnter. Falling asleep also ends the contact, and waking
+    /// starts it again. If the other entity was destroyed, check Other.IsAlive before using it.
+    /// With many contacts the exit can arrive late. A pair that touches again before its exit arrives counts
+    /// as one contact, with no second OnCollisionEnter.
     /// When a child's solid collider joins a parent's body, only scripts on the entity with the Rigidbody receive
     /// this for that side of the contact. Move the handler there to keep receiving it.
     /// </summary>
@@ -278,7 +278,7 @@ public abstract class ScriptBehaviour
     /// <summary>
     /// Runs every fixed step a solid contact persists after OnCollisionEnter, with the contact's current point and
     /// normal and an impulse of 0. A pair whose bodies fall asleep reports OnCollisionExit instead (and
-    /// OnCollisionEnter when one wakes); triggers have no stay. The engine converts these contacts only while some
+    /// OnCollisionEnter when one wakes). The engine converts these contacts only while some
     /// loaded script overrides this method.
     /// When a child's solid collider joins a parent's body, only scripts on the entity with the Rigidbody receive
     /// this for that side of the contact. Move the handler there to keep receiving it.
@@ -288,11 +288,19 @@ public abstract class ScriptBehaviour
     }
 
     /// <summary>
-    /// Runs when this entity's body and another start to overlap and one of the two is a trigger, with the other
-    /// entity. A contact that touched already when its collider was made a trigger calls no OnTriggerEnter; it ends
-    /// with OnCollisionExit. Under a short contact budget it can come a step or more late.
+    /// Runs when two bodies start to overlap and at least one is a trigger. If a solid contact becomes a
+    /// trigger overlap, OnCollisionExit runs first. With many contacts the enter can arrive a step or more late.
     /// </summary>
     protected virtual void OnTriggerEnter(Entity other)
+    {
+    }
+
+    /// <summary>
+    /// Runs once per fixed step while an overlap continues after OnTriggerEnter, including a sleeping body
+    /// inside a static trigger. Skips the entry step and stops when the overlap ends or becomes solid, even
+    /// if OnTriggerExit arrives late. Trigger stays have their own limit per step, so some can be skipped.
+    /// </summary>
+    protected virtual void OnTriggerStay(Entity other)
     {
     }
 
@@ -379,6 +387,9 @@ public abstract class ScriptBehaviour
                     break;
                 case ScriptCallback.TriggerEnter:
                     OnTriggerEnter(collision.Other);
+                    break;
+                case ScriptCallback.TriggerStay:
+                    OnTriggerStay(collision.Other);
                     break;
                 case ScriptCallback.TriggerExit:
                     OnTriggerExit(collision.Other);

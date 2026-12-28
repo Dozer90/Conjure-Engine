@@ -11,6 +11,11 @@
 
 #include "conjure/bench/benchmark.h"
 
+#include "conjure/assets/asset_importer.h"
+#include "conjure/assets/asset_manager.h"
+#include "conjure/assets/asset_source.h"
+#include "conjure/assets/asset_type_registry.h"
+#include "conjure/assets/cooked_blob.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/math.h"
@@ -22,6 +27,8 @@
 #include "conjure/ecs/scheduler.h"
 #include "conjure/ecs/system_phase.h"
 #include "conjure/ecs/world.h"
+#include "conjure/physics/character_controller.h"
+#include "conjure/physics/collision_mesh_asset.h"
 #include "conjure/physics/components.h"
 #include "conjure/physics/contact_events.h"
 #include "conjure/physics/physics_settings.h"
@@ -31,6 +38,8 @@
 #include "conjure/scene/register.h"
 
 #include <cmath>
+#include <memory>
+#include <utility>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -562,6 +571,137 @@ namespace {
             }
         }
     }
+
+    // Time the step in the middle of a passage. Reset and approach between samples so a
+    // long benchmark cannot quietly turn into a measurement of empty space above the grid.
+    void measure_sleeping_shelves(bench_context &context, bool enabled) {
+        physics_fixture fixture(context.jobs(), bench_settings(true));
+        for (u32 index = 0; index < 500; ++index) {
+            const f32 x = static_cast<f32>(index % 25) * 4.0f;
+            const f32 z = static_cast<f32>(index / 25) * 4.0f;
+            const auto shelf = fixture.spawn_box(
+              {x, -0.1f, z}, physics::motion_type::STATIC, {1.0f, 0.1f, 1.0f}, physics::rigid_body_flags::NONE
+            );
+            const auto load = fixture.spawn_box(
+              {x, 0.51f, z}, physics::motion_type::DYNAMIC, math::vec3(0.5f), physics::rigid_body_flags::ALLOW_SLEEPING
+            );
+            if (load.is_null() || shelf.is_null()) {
+                context.fail("could not create the shelf and load");
+                return;
+            }
+            if (enabled) {
+                fixture.world.get<physics::box_collider>(shelf)->oneWay = physics::one_way_face::UP;
+            }
+        }
+        fixture.run_steps(120);
+        if (fixture.physics.body_count() != 1000 || fixture.physics.active_body_count() != 0) {
+            context.fail("the loads did not settle on the shelves");
+            return;
+        }
+        context.set_items(500);
+        context.measure([&]() { fixture.run_step(); });
+    }
+
+    void measure_one_way_grid(bench_context &context, bool character) {
+        std::vector<math::vec3> points = {};
+        std::vector<u32> indices = {};
+        for (u32 x = 0; x <= 20; ++x) {
+            for (u32 z = 0; z <= 20; ++z) {
+                points.emplace_back(static_cast<f32>(x) * 0.1f - 1.0f, 0.0f, static_cast<f32>(z) * 0.1f - 1.0f);
+                if (x != 0 && z != 0) {
+                    const u32 a = x * 21 + z - 22;
+                    indices.insert(indices.end(), {a, a + 1, a + 22, a, a + 22, a + 21});
+                }
+            }
+        }
+        const auto mesh = physics::collision_mesh_asset::from_geometry(points, indices);
+        if (!mesh) {
+            context.fail("could not make the grid");
+            return;
+        }
+        assets::asset_manager_desc desc = {};
+        desc.jobs = &context.jobs();
+        auto source = std::make_unique<assets::memory_asset_source>();
+        assets::cooked_blob_header header = {};
+        header.type = assets::asset_type_traits<physics::collision_mesh_asset>::id();
+        header.typeVersion = 1;
+        header.importerVersion = 1;
+        header.id = core::uuid(0x5EEDu, 0x7u);
+        source->add(assets::make_cooked_blob(header, {}, mesh->to_payload()));
+        desc.source = std::move(source);
+        assets::asset_manager manager(std::move(desc));
+        assets::importer_registry importers = {};
+        if (!physics::register_asset_types(manager.types(), importers)) {
+            context.fail("could not register the collision mesh");
+            return;
+        }
+        const auto handle = manager.load_blocking(header.id);
+        if (!handle) {
+            context.fail("could not load the collision mesh");
+            return;
+        }
+        physics_fixture fixture(context.jobs(), bench_settings(false));
+        const auto floor = fixture.world.create_entity();
+        const auto rider = fixture.world.create_entity();
+        physics::mesh_collider surface = {};
+        surface.mesh = handle->ref<physics::collision_mesh_asset>();
+        surface.oneWay = physics::one_way_face::UP;
+        physics::character_controller controller = {};
+        controller.flags = physics::character_flags::NONE;
+        physics::rigid_body crate = {};
+        crate.gravityFactor = 0.0f;
+        crate.linearDamping = 0.0f;
+        if (!floor || !rider || !fixture.world.add<scene::local_transform>(*floor)
+          || !fixture.world.add<physics::mesh_collider>(*floor, surface)
+          || !fixture.world.add<scene::local_transform>(*rider)
+          || (character && !fixture.world.add<physics::character_controller>(*rider, controller))
+          || (!character && (!fixture.world.add<physics::rigid_body>(*rider, crate)
+            || !fixture.world.add<physics::box_collider>(*rider)))) {
+            context.fail("could not make the one-way scene");
+            return;
+        }
+        const auto approach = [&]() {
+            auto *pose = fixture.world.get<scene::local_transform>(*rider);
+            pose->position.y = character ? -1.9f : -0.6f;
+            const math::vec3 velocity(0.0f, 6.0f, 0.0f);
+            if (character) {
+                fixture.world.get<physics::character_controller>(*rider)->velocity = velocity;
+            } else {
+                fixture.world.get<physics::rigid_body>(*rider)->linearVelocity = velocity;
+            }
+            fixture.run_steps(character ? 11 : 7);
+        };
+        approach();
+        if (!fixture.physics.has_body(*floor) || !fixture.physics.has_body(*rider)) {
+            context.fail("the grid or rider is absent");
+            return;
+        }
+        context.set_items(1);
+        const u32 measured = context.options().measuredIterations;
+        context.measure_fastest(measured, measured, [&]() { fixture.run_step(); }, [&]() {
+            const auto *pose = fixture.world.get<scene::local_transform>(*rider);
+            if (std::abs(pose->position.y - (character ? -0.7f : 0.2f)) > 0.001f) {
+                context.fail("the passage was blocked");
+            }
+            approach();
+        });
+    }
+}
+
+CONJURE_BENCHMARK(physics.step_sleeping_shelves_off) {
+    measure_sleeping_shelves(context, false);
+}
+
+CONJURE_BENCHMARK(physics.step_sleeping_shelves_on) {
+    measure_sleeping_shelves(context, true);
+}
+
+CONJURE_BENCHMARK(physics.step_one_way_grid_crate) {
+    measure_one_way_grid(context, false);
+}
+
+CONJURE_BENCHMARK(physics.step_one_way_grid_character) {
+    measure_one_way_grid(context, true);
 }
 
 CONJURE_BENCHMARK(physics.step_1k_free_awake) {

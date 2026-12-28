@@ -163,6 +163,19 @@ namespace conjure::physics {
     };
 
     /// <summary>
+    /// Local outward normal of the blocking side. Off blocks both ways.
+    /// </summary>
+    enum class one_way_face : u8 {
+        OFF,
+        UP,
+        DOWN,
+        RIGHT,
+        LEFT,
+        FORWARD,
+        BACK
+    };
+
+    /// <summary>
     /// Axis-aligned box in entity space. "conjure.physics.box_collider".
     /// </summary>
     struct box_collider {
@@ -170,6 +183,7 @@ namespace conjure::physics {
         math::vec3 offset = math::vec3(0.0f);
         math::quat rotation = math::quat(1.0f, 0.0f, 0.0f, 0.0f);
         bool isTrigger = false;
+        one_way_face oneWay = one_way_face::OFF;
 
         [[nodiscard]] bool operator==(const box_collider &) const = default;
     };
@@ -181,6 +195,7 @@ namespace conjure::physics {
         f32 radius = 0.5f;
         math::vec3 offset = math::vec3(0.0f);
         bool isTrigger = false;
+        one_way_face oneWay = one_way_face::OFF;
 
         [[nodiscard]] bool operator==(const sphere_collider &) const = default;
     };
@@ -195,6 +210,7 @@ namespace conjure::physics {
         math::vec3 offset = math::vec3(0.0f);
         math::quat rotation = math::quat(1.0f, 0.0f, 0.0f, 0.0f);
         bool isTrigger = false;
+        one_way_face oneWay = one_way_face::OFF;
 
         [[nodiscard]] bool operator==(const capsule_collider &) const = default;
     };
@@ -208,6 +224,7 @@ namespace conjure::physics {
         math::quat rotation = math::quat(1.0f, 0.0f, 0.0f, 0.0f);
         f32 convexRadius = 0.05f;                         // ConvexHullShapeSettings inMaxConvexRadius
         bool isTrigger = false;
+        one_way_face oneWay = one_way_face::OFF;
     };
 
     /// <summary>
@@ -217,6 +234,7 @@ namespace conjure::physics {
     struct mesh_collider {
         assets::asset_ref<collision_mesh_asset> mesh = {};
         bool isTrigger = false;
+        one_way_face oneWay = one_way_face::OFF;
     };
 
     /// <summary>
@@ -377,30 +395,38 @@ CONJURE_REFLECT_STRUCT(conjure::physics::rigid_body, "conjure.physics.rigid_body
     CONJURE_FIELD(linearVelocity, .readOnly = true),
     CONJURE_FIELD(angularVelocity, .readOnly = true),
     CONJURE_FIELD(isSleeping, .readOnly = true));
+CONJURE_REFLECT_ENUM(conjure::physics::one_way_face, "conjure.physics.one_way_face",
+    OFF, UP, DOWN, RIGHT, LEFT, FORWARD, BACK);
+
 CONJURE_REFLECT_STRUCT(conjure::physics::box_collider, "conjure.physics.box_collider",
     CONJURE_FIELD(halfExtents),
     CONJURE_FIELD(offset),
     CONJURE_FIELD(rotation),
-    CONJURE_FIELD(isTrigger));
+    CONJURE_FIELD(isTrigger),
+    CONJURE_FIELD(oneWay));
 CONJURE_REFLECT_STRUCT(conjure::physics::sphere_collider, "conjure.physics.sphere_collider",
     CONJURE_FIELD(radius, .min = 0.0),
     CONJURE_FIELD(offset),
-    CONJURE_FIELD(isTrigger));
+    CONJURE_FIELD(isTrigger),
+    CONJURE_FIELD(oneWay));
 CONJURE_REFLECT_STRUCT(conjure::physics::capsule_collider, "conjure.physics.capsule_collider",
     CONJURE_FIELD(radius, .min = 0.0),
     CONJURE_FIELD(halfHeight, .min = 0.0),
     CONJURE_FIELD(offset),
     CONJURE_FIELD(rotation),
-    CONJURE_FIELD(isTrigger));
+    CONJURE_FIELD(isTrigger),
+    CONJURE_FIELD(oneWay));
 CONJURE_REFLECT_STRUCT(conjure::physics::convex_collider, "conjure.physics.convex_collider",
     CONJURE_FIELD(mesh),
     CONJURE_FIELD(offset),
     CONJURE_FIELD(rotation),
     CONJURE_FIELD(convexRadius, .min = 0.0),
-    CONJURE_FIELD(isTrigger));
+    CONJURE_FIELD(isTrigger),
+    CONJURE_FIELD(oneWay));
 CONJURE_REFLECT_STRUCT(conjure::physics::mesh_collider, "conjure.physics.mesh_collider",
     CONJURE_FIELD(mesh),
-    CONJURE_FIELD(isTrigger));
+    CONJURE_FIELD(isTrigger),
+    CONJURE_FIELD(oneWay));
 CONJURE_REFLECT_STRUCT(conjure::physics::physics_material, "conjure.physics.physics_material",
     CONJURE_FIELD(friction, .min = 0.0),
     CONJURE_FIELD(restitution, .min = 0.0));

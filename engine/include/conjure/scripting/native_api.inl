@@ -295,3 +295,11 @@ CONJURE_NATIVE_FN(ui, present, int32_t, (uint64_t instance, int32_t operation))
 // The changed asset fields of one live script. The two arrays are parallel, a list repeats its field hash.
 CONJURE_NATIVE_FN(asset, update_script_refs, int32_t,
   (int32_t slot, const uint64_t *fields, const conjure_uuid *ids, int32_t count))
+CONJURE_NATIVE_FN(physics, drop_through, int32_t, (uint64_t actor, uint64_t platform))
+CONJURE_NATIVE_FN(physics, ignore_collision, int32_t, (uint64_t a, uint64_t b, int32_t ignore))
+CONJURE_NATIVE_FN(physics, sleep, int32_t, (uint64_t entity))
+CONJURE_NATIVE_FN(physics, shape_cast_all, int32_t,
+  (const conjure_shape_query *query, conjure_raycast_hit *outHits, int32_t capacity))
+CONJURE_NATIVE_FN(audio, fade_to, int32_t, (uint64_t entity, float volume, float seconds))
+CONJURE_NATIVE_FN(audio, set_group_paused, int32_t, (uint64_t groupHash, int32_t paused))
+CONJURE_NATIVE_FN(scene, keep, int32_t, (uint64_t root, int32_t keep))

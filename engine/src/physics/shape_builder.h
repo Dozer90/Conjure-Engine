@@ -13,6 +13,9 @@
 
 #include <Jolt/Core/Reference.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
+#include <Jolt/Physics/Collision/Shape/SubShapeID.h>
+
+#include <vector>
 
 // Collider components to one Jolt shape (docs/design/14_physics.md 3.3): leaves in a fixed order (box,
 // sphere, capsule, convex, mesh), a single leaf at the entity origin stays the leaf, anything else
@@ -38,6 +41,32 @@ namespace conjure::physics {
         bool queryOnly = false;
     };
 
+    enum class leaf_kind : u8 {
+        BOX = 1,
+        SPHERE,
+        CAPSULE,
+        CONVEX,
+        MESH
+    };
+
+    // Only an opted-in leaf has a surface. Its prefix stops before any mesh triangle bits.
+    struct one_way_surface {
+        ecs::entity part = {};
+        math::vec3 normal = math::vec3(0.0f);
+        math::vec3 point = math::vec3(0.0f);    // centre of the authored box face in body space
+        leaf_kind kind = leaf_kind::BOX;
+        one_way_face side = one_way_face::OFF;
+        u32 mask = 0;
+        u32 prefix = 0;
+
+        void prepend(const JPH::SubShapeIDCreator &path) noexcept {
+            const u32 bits = path.GetNumBitsWritten();
+            const u32 low = (1u << bits) - 1u;
+            prefix = (prefix << bits) | (path.GetID().GetValue() & low);
+            mask = (mask << bits) | low;
+        }
+    };
+
     /// <summary>
     /// What build_shape produced.
     /// </summary>
@@ -54,6 +83,7 @@ namespace conjure::physics {
         u64 leafKey = 0;                          // cache key of a single shared leaf, else 0
         core::uuid convexAsset = {};
         core::uuid meshAsset = {};
+        std::vector<one_way_surface> surfaces = {};
     };
 
     /// <summary>

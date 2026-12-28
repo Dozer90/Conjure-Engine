@@ -293,8 +293,8 @@ public static unsafe class ScriptRuntime
     }
 
     /// <summary>
-    /// Runs one collision callback per record (OnCollisionEnter, OnCollisionStay, OnCollisionExit, OnTriggerEnter
-    /// or OnTriggerExit by its kind). A free slot, an inactive instance and an unknown kind are skipped. Returns
+    /// Runs one collision callback per record (OnCollisionEnter, OnCollisionStay, OnCollisionExit, OnTriggerEnter,
+    /// OnTriggerStay, or OnTriggerExit by its kind). A free slot, an inactive instance and an unknown kind are skipped. Returns
     /// the number of callbacks run.
     /// </summary>
     public static int DispatchCollisions(CollisionRecord* records, int count)
@@ -332,6 +332,7 @@ public static unsafe class ScriptRuntime
                 (byte)CollisionKind.TriggerEnter => ScriptCallback.TriggerEnter,
                 (byte)CollisionKind.TriggerExit => ScriptCallback.TriggerExit,
                 (byte)CollisionKind.CollisionStay => ScriptCallback.CollisionStay,
+                (byte)CollisionKind.TriggerStay => ScriptCallback.TriggerStay,
                 _ => ScriptCallback.Count,
             };
             if (callback == ScriptCallback.Count)

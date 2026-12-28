@@ -50,6 +50,32 @@ namespace {
 }
 
 TEST_SUITE("physics/child_colliders") {
+    TEST_CASE("ignore_collision - an empty folder includes separate child bodies and sensors") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto folder = f.create_at(math::vec3(0.0f));
+        const auto floor = f.spawn_ground();
+        const auto sensor = f.spawn_static_trigger(math::vec3(0.0f, -2.0f, 0.0f), math::vec3(2.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(floor, scene::parent{folder}));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(sensor, scene::parent{folder}));
+        const auto actor = f.spawn_box(math::vec3(0.0f, 0.5f, 0.0f));
+        const auto other = f.spawn_box(math::vec3(4.0f, 0.5f, 0.0f));
+        f.run_steps(5);
+        REQUIRE(f.physics.ignore_collision(actor, folder));
+        for (u32 i = 0; i < 60; ++i) {
+            f.run_step();
+            CHECK(f.physics.trigger_stays().empty());
+        }
+        CHECK(f.position_of(actor).y < -2.0f);
+        CHECK(std::abs(f.position_of(other).y - 0.5f) < 0.02f);
+        REQUIRE(f.physics.ignore_collision(folder, actor, false));
+        math::transform above = {};
+        above.position.y = 1.0f;
+        CONJURE_REQUIRE_OK(f.physics.teleport(actor, above));
+        f.run_steps(60);
+        CHECK(std::abs(f.position_of(actor).y - 0.5f) < 0.02f);
+    }
+
     TEST_CASE("regression - #482 a zero group rotation drops only that part until repaired") {
         core::jobs::job_system jobs = {};
         physics_fixture f(jobs, still_world());
@@ -745,6 +771,86 @@ TEST_SUITE("physics/child_colliders") {
         CHECK(f.physics.has_body(otherSensor));
         CHECK(f.physics.contact_events().empty());
         CONJURE_CHECK_OK(f.physics.validate());
+    }
+
+    TEST_CASE("child colliders - an ignored folder covers joined pieces switched on later") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto owner = f.spawn_box(math::vec3(0.0f), physics::motion_type::STATIC);
+        const auto shields = f.create_at(math::vec3(0.0f));
+        CONJURE_REQUIRE_OK(f.world.add<scene::parent>(shields, scene::parent{owner}));
+        const auto left = add_part(f, shields, -3.0f);
+        const auto right = add_part(f, shields, 3.0f);
+        const auto id = f.registry.id_of<physics::box_collider>();
+        CONJURE_REQUIRE_OK(f.world.set_component_enabled(right, id, false));
+        f.run_step();
+        const auto first = above(f, -3.0f);
+        REQUIRE(first.has_value());
+        REQUIRE(first->entity == owner);
+        REQUIRE(first->part == left);
+        REQUIRE_FALSE(above(f, 3.0f));
+
+        const auto low = f.spawn_box(math::vec3(-3.0f, 1.0f, 0.0f));
+        const auto high = f.spawn_box(math::vec3(3.0f, 3.0f, 0.0f));
+        REQUIRE(f.physics.ignore_collision(shields, low));
+        REQUIRE(f.physics.ignore_collision(shields, high));
+        f.run_steps(10);
+        CHECK(f.position_of(low).y < 0.95f);
+        REQUIRE(f.position_of(high).y > 2.5f);
+
+        // Only the collider switch changes. The folder and the two ignored pairs stay in place.
+        CONJURE_REQUIRE_OK(f.world.set_component_enabled(right, id, true));
+        f.run_steps(75);
+        CHECK(f.position_of(low).y < -1.0f);
+        CHECK(f.position_of(high).y < -1.0f);
+        const auto second = above(f, 3.0f);
+        REQUIRE(second.has_value());
+        CHECK(second->entity == owner);
+        CHECK(second->part == right);
+    }
+
+    TEST_CASE("child colliders - ignore a joined piece or its entire body without changing queries") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto floor = f.spawn_box(math::vec3(0.0f), physics::motion_type::STATIC);
+        const auto left = add_part(f, floor, -3.0f);
+        const auto right = add_part(f, floor, 3.0f);
+        const auto player = f.spawn_character(math::vec3(-3.0f, 1.0f, 0.0f));
+        const auto crate = f.spawn_box(math::vec3(3.0f, 1.0f, 0.0f));
+        f.run_steps(150);
+        REQUIRE(f.settled(crate));
+        REQUIRE(f.physics.ignore_collision(left, player));
+        REQUIRE(f.physics.ignore_collision(left, crate));
+        f.run_steps(60);
+        CHECK(f.position_of(player).y < -1.0f);
+        CHECK(std::abs(f.position_of(crate).y - 1.0f) < 0.05f);
+        REQUIRE(f.physics.ignore_collision(crate, floor));
+        f.run_steps(60);
+        CHECK(f.position_of(crate).y < -1.0f);
+        const auto hit = above(f, 3.0f);
+        REQUIRE(hit.has_value());
+        CHECK(hit->part == right);
+    }
+
+    TEST_CASE("child colliders - ignoring a body includes its joined sensors") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs, still_world());
+        const auto owner = f.spawn_box(math::vec3(0.0f));
+        const auto sensor = add_part(f, owner, 3.0f, true);
+        const auto box = f.spawn_box(math::vec3(3.0f, 0.0f, 0.0f));
+        SUBCASE("name the owner") {
+            REQUIRE(f.physics.ignore_collision(owner, box));
+        }
+        SUBCASE("name the sensor") {
+            REQUIRE(f.physics.ignore_collision(box, sensor));
+        }
+        f.run_step();
+        CHECK(f.physics.contact_events().empty());
+        REQUIRE(f.physics.ignore_collision(box, sensor, false));
+        REQUIRE(f.physics.ignore_collision(box, owner, false));
+        f.run_step();
+        REQUIRE(f.physics.contact_events().size() == 1);
+        CHECK(f.physics.contact_events().front().kind == physics::contact_kind::TRIGGER_ENTER);
     }
 
     TEST_CASE("child colliders - a sensor never touches its owner and keeps its own identity with outsiders") {

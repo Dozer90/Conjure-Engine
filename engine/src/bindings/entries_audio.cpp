@@ -44,6 +44,10 @@ namespace {
         if (source == nullptr) {
             return status;
         }
+        if (audio_engine_of() != nullptr
+          && (value == audio::audio_playback_request::STOP || value == audio::audio_playback_request::PLAY)) {
+            audio_engine_of()->cancel_source_fade(entity);
+        }
         source->playbackRequest = value;
         return 0;
     }
@@ -149,6 +153,27 @@ int32_t conjure::bindings::entries::audio_resume(uint64_t entity) {
     return request(ID, entity, audio::audio_playback_request::RESUME);
 }
 
+int32_t conjure::bindings::entries::audio_fade_to(uint64_t entity, float volume, float seconds) {
+    constexpr native_function_id ID = native_function_id::audio_fade_to;
+    CONJURE_BINDINGS_GUARD_STATUS(ID);
+    if (!std::isfinite(volume) || !std::isfinite(seconds) || seconds < 0.0f) {
+        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "expected finite volume and nonnegative seconds");
+    }
+    int32_t status = 0;
+    auto *source = named_component_for_write<audio::audio_source>(
+      ID, entity, audio::AUDIO_SOURCE_TYPE_NAME, AUDIO_SOURCE, status
+    );
+    if (source == nullptr) {
+        return status;
+    }
+    if (auto *engine = audio_engine_of()) {
+        engine->fade_source(entity, *source, volume, seconds);
+    } else {
+        source->volume = audio::clamp_volume(volume);
+    }
+    return 0;
+}
+
 int32_t conjure::bindings::entries::audio_is_playing(uint64_t entity) {
     constexpr native_function_id ID = native_function_id::audio_is_playing;
     CONJURE_BINDINGS_GUARD_STATUS(ID);
@@ -230,6 +255,21 @@ int32_t conjure::bindings::entries::audio_set_group_gain(uint64_t groupHash, flo
         return status;
     }
     audio_engine_of()->set_group_gain(group, gain);
+    return 0;
+}
+
+int32_t conjure::bindings::entries::audio_set_group_paused(uint64_t groupHash, int32_t paused) {
+    constexpr native_function_id ID = native_function_id::audio_set_group_paused;
+    CONJURE_BINDINGS_GUARD_STATUS(ID);
+    if (audio_engine_of() == nullptr) {
+        return unavailable(ID, "audio");
+    }
+    int32_t status = 0;
+    audio::group_id group = audio::MASTER_GROUP;
+    if (!resolve_group(ID, groupHash, group, status)) {
+        return status;
+    }
+    audio_engine_of()->set_group_paused(group, paused != 0);
     return 0;
 }
 

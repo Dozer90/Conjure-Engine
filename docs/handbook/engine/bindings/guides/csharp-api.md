@@ -74,12 +74,15 @@ script is destroyed), and `OnDestroy` when the entity or the script goes away. A
 collision callback until its `OnEnable`. A script created during `OnUpdate` therefore skips that frame's
 `OnLateUpdate`: its `OnStart` runs at the next fixed step or update, its first `OnLateUpdate` after that. Collision
 callbacks (`OnCollisionEnter(in Collision)`, `OnCollisionStay(in Collision)`, `OnCollisionExit(in Collision)`,
-`OnTriggerEnter(Entity other)`, `OnTriggerExit(Entity other)`) deliver the contacts of the previous fixed step,
-one step after they happened. `OnCollisionStay` runs every fixed step a solid contact persists after
-`OnCollisionEnter`, with the current point and normal and an impulse of 0; triggers have no stay, and the engine
-converts stay contacts only while some loaded script overrides it.
+`OnTriggerEnter(Entity other)`, `OnTriggerStay(Entity other)`, and `OnTriggerExit(Entity other)`)
+deliver the previous fixed step's contacts before `OnFixedUpdate`.
+`OnCollisionStay` runs every fixed step a solid contact persists after
+`OnCollisionEnter`, with the current point and normal and an impulse of 0.
+[`OnTriggerStay`](../../../../api/csharp/Conjure/ScriptBehaviour.md#charge-while-inside-a-trigger) receives
+the other entity on steps between entry and exit. The engine passes the two kinds of stay to
+scripts separately, each only while a loaded class overrides its callback.
 `OnCollisionExit` also arrives when the last awake body of a solid pair falls asleep, and `OnCollisionEnter` again
-when it wakes; `OnTriggerExit` of a static trigger arrives only when the body really leaves
+when it wakes. A static trigger can still report a sleeping occupant
 ([triggers](../../physics/guides/bodies-and-colliders.md#triggers)).
 An exit caused by destroying the other entity still names it, although it is no longer alive (and, one step
 later, any `other` may have been destroyed since): check `other.IsAlive` (`collision.Other.IsAlive`) before
@@ -214,19 +217,21 @@ transform. To change its speed or spin, set `Rigidbody.LinearVelocity` or `Rigid
 finite value. The component keeps the change for the
 [next active step](../../physics/guides/bodies-and-colliders.md#switching-an-object-off-and-on).
 
-`AddForce`, `AddForceAtPosition`, `AddTorque`, `MoveKinematic`, `Teleport`, `WakeUp`, and `CharacterController.Move`
-have no effect while off. They never run later. Pose validation still applies. The first ignored call
-warns with the entry, the object's name and ID, and the reason. The object warns once until it is on again.
+`AddForce`, `AddForceAtPosition`, `AddTorque`, `MoveKinematic`, `Teleport`, `Sleep`, `WakeUp`, and
+`CharacterController.Move` have no effect while off. They never run later. Pose validation still applies.
+The first ignored call warns with the entry, the object's name and ID, and the reason. The object warns
+once until it is on again.
 [Ray hits](../../physics/guides/physics-world-and-queries.md#queries) stop immediately and return on the first
 physics push after you enable the object.
 
 **Physics on active objects**
 
 `Rigidbody` (over `RigidBodyData`): `LinearVelocity`, `AngularVelocity`, `AddForce(force, ForceMode)`,
-`AddForceAtPosition`, `AddTorque`, `MoveKinematic(in TransformData)`, `Teleport`, `IsSleeping`, `WakeUp`. `ForceMode` is
-`Force`, `Impulse`, `VelocityChange` or `Acceleration`. The last two give the same change of motion whatever the mass:
-with an explicit `RigidBodyData.Mass` they use its value at the call, and with a mass of 0 the mass the collider gives
-the body at the next physics step. All four work at a world point and in the frame that creates the body. A request the
+`AddForceAtPosition`, `AddTorque`, `MoveKinematic(in TransformData)`, `Teleport`, `IsSleeping`, `Sleep`, and `WakeUp`.
+`ForceMode` is `Force`, `Impulse`, `VelocityChange`, or `Acceleration`. The last two give the same
+change of motion whatever the mass. They use an explicit `RigidBodyData.Mass` at the call or,
+for zero mass, the mass the collider gives the body at the next physics step.
+All four work at a world point and in the frame that creates the body. A request the
 body's kind cannot take throws `ArgumentException`: `AddForce`, `AddForceAtPosition` and `AddTorque` on a body that is
 not dynamic, a velocity setter on a static body, `MoveKinematic` on anything but a kinematic body without
 `KINEMATIC_MOVES_WITH_TRANSFORM`, and all of these on an entity that also has a character controller. `Teleport` works
@@ -235,6 +240,12 @@ and drops, with a count, what it cannot take. `MoveKinematic` moves the body to 
 stops it there: the physics push of the step after that zeroes the velocity the move gave it, unless a `LinearVelocity`
 or `AngularVelocity` was set after the move, so a script that follows a path calls it from every `OnFixedUpdate`
 ([motion types and kinematics](../../physics/guides/bodies-and-colliders.md#motion-types-and-kinematics)).
+
+[`Physics.IgnoreCollision`](../../../../api/csharp/Conjure/Physics.md#let-a-shot-pass-through-its-team)
+applies to two live objects and their descendants. To start a body asleep, use
+[`RigidBodyFlags.StartAsleep`](../../../../api/csharp/Conjure/Rigidbody.md#put-a-body-to-sleep).
+To put it to sleep after changing a pair, call `Rigidbody.Sleep()` after the change.
+
 `CharacterController`: `Move(velocity)`, `IsGrounded`, `Velocity`. Both velocities are the character's own: the step
 adds the horizontal velocity of the ground that carries a grounded character, so on a moving platform
 `Move(Vector3.Zero)` stands still on the platform, `Velocity` reads zero there, and a jump keeps the platform's speed
@@ -246,8 +257,11 @@ controller](../../physics/guides/bodies-and-colliders.md#the-character-controlle
 the world: `Raycast(origin, direction, maxDistance, out RaycastHit, LayerMask)`, `RaycastAll`, the shape casts,
 `OverlapSphere`, `OverlapBox`, `Gravity` (get and set), `Layer(name)`, `LayerIndex`, `LayerName`, `LayersCollide`. A
 query without a mask tests every layer; a mask you pass is used as given, so `LayerMask.None` (or a computed empty mask)
-hits nothing. Every query, ray, cast or overlap, skips trigger volumes and includes static bodies; C# cannot change
-either (the native `query_filter` flags are not exposed yet). `maxDistance` must be finite and non-negative
+hits nothing. Queries skip triggers and include static bodies by default. Pass `QueryFlags.IncludeTriggers`,
+`QueryFlags.ExcludeStatic`, or both after the output argument to change that.
+`SphereCastAll`, `BoxCastAll`, and `CapsuleCastAll` keep one hit per part.
+[The count can exceed the span length](../../../../api/csharp/Conjure/Physics.md#find-several-hits-in-one-sweep).
+`maxDistance` must be finite and non-negative
 (`ArgumentException` otherwise); there is no infinite ray, pass a world-sized distance. The casts and overlaps check
 their shapes before the physics world sees them: a non-finite origin, centre, half extent, half height or radius throws
 `ArgumentException`, and so does a negative `OverlapSphere` radius. `BoxCast`, `CapsuleCast` and `OverlapBox` also throw
@@ -259,8 +273,10 @@ reads only when the physics world accepted the request: a refused one (a non-fin
 of a kind the request does not apply to) throws and leaves the old value in place.
 
 `AudioSource` plays the clip of an `audio_source` component: `Play`, `Stop`, `Pause`, `Resume`, `IsPlaying`,
-`Volume`, `Pitch`, `Loop`, `Clip`. The static `Audio` class offers `PlayOneShot(clip, position, volume, group)`,
-`MasterGain`, `GetGroupGain` / `SetGroupGain` and `ClipDuration`; `PlayOneShot` throws `ArgumentException` for a
+`Volume`, `Pitch`, `Loop`, `Clip`, and [`FadeTo`](../../audio/guides/playing-sounds.md#fade-a-scene-source).
+The static `Audio` class offers `PlayOneShot(clip, position, volume, pitch, group)`,
+[`SetGroupPaused`](../../../../api/csharp/Conjure/Audio.md#pause-a-sound-group),
+`MasterGain`, `GetGroupGain`, `SetGroupGain`, and `ClipDuration`. `PlayOneShot` throws `ArgumentException` for a
 non-finite position, volume or pitch, and a refused call starts no voice. Playback requests are consumed by the
 engine's `engine.audio_sync` system in the same frame; `IsPlaying` is one frame old. Setting `Volume`, `Pitch` or
 `Loop` costs one `component_get` and one `component_set` (no asset bind once the clip is bound); to edit many
@@ -272,9 +288,12 @@ native layout. `Entity.HasComponent<T>()` and `Data` still throw `InvalidOperati
 drift also logs a native ERROR, so drift stays loud.
 
 `Input` reads the frame's snapshot: `IsKeyDown` (held), `IsKeyPressed` (this frame), `IsKeyReleased`,
-`MousePosition`, `MouseDelta`, `ScrollDelta`, `IsMouseButtonDown`, the gamepad buttons and axes; the bindings
-half adds `CursorMode`, `GamepadName(index)`, `Clipboard` and `Input.Inject.*` (keys, buttons, mouse moves and
-gamepad events a script or a test feeds into the next frame). `Clipboard` reads `""` when the clipboard is empty or
+`MousePosition`, `MouseDelta`, `ScrollDelta`, `IsMouseButtonDown`, and the gamepad buttons and axes.
+`LeftStick` and `RightStick` apply a
+[radial dead zone](../../../../api/csharp/Conjure/Input.md#steer-without-stick-drift).
+Bindings add `CursorMode`, `GamepadName(index)`, `Clipboard`, and `Input.Inject.*` (keys, buttons,
+mouse moves, and gamepad events a script or a test feeds into the next frame).
+`Clipboard` reads `""` when the clipboard is empty or
 the system refused the read, on every platform; without a window it throws `NotSupportedException`.
 
 ## Rendering settings
@@ -340,10 +359,10 @@ gameplay that must run in a shipped build. `Prefab` wraps `AssetRef<PrefabAsset>
 call: `Instantiate(parent, local)`, `InstantiateMany(count, roots, parent)`, `Prefab.SourceOf(entity)`,
 `IsInstanceRoot`. The static `Scene` class loads and unloads scene assets by path or reference
 (`Load(path, additive)`, `Unload`, `IsLoaded`, `IsLoadPending`, `ActivePath`, `LoadedCount`, `LoadedPath(index)`, `EntityCount`,
-`StructureVersion`, `GetRoots`); loads complete at the next `FRAME_BEGIN`. `ActivePath` follows Unity's meaning: the
-first loaded scene, which is the scene of the last non-additive load (a non-additive load unloads everything before
-it) or the oldest one when every load was additive. Additive loads never change it, and when it is unloaded the oldest
-remaining scene takes over. `EntityCount` counts the whole world all loaded scenes share.
+`StructureVersion`, and `GetRoots`). The engine applies queued requests at `FRAME_BEGIN` once ready.
+`ActivePath` follows the oldest loaded scene. A replacement retires the old scene records.
+[`Scene.Keep`](../../scene/guides/scene-files-and-prefabs.md#keep-a-root-across-loads) lets a root
+and its children survive that change. They still count towards `EntityCount`, which covers the whole world.
 
 ## Diagnostics and modules
 
@@ -523,7 +542,7 @@ that keeps a reference alive can prevent unloading.
 
 | Member (short) | Purpose |
 |---|---|
-| `ScriptBehaviour`: `OnCreate`, `OnStart`, `OnFixedUpdate(float)`, `OnUpdate(float)`, `OnLateUpdate(float)`, `OnDestroy`, `OnCollisionEnter/Exit(in Collision)`, `OnTriggerEnter/Exit(Entity)` | the callbacks |
+| `ScriptBehaviour`: `OnCreate`, `OnStart`, `OnFixedUpdate(float)`, `OnUpdate(float)`, `OnLateUpdate(float)`, `OnDestroy`, `OnCollisionEnter/Exit(in Collision)`, `OnTriggerEnter/Stay/Exit(Entity)` | the callbacks |
 | `ScriptBehaviour.OnEnable` | when the script becomes active: right after `OnCreate` when the entity is active, and each time the entity (or the ancestor that disabled it) is enabled again; not after `OnReload` |
 | `ScriptBehaviour.OnDisable` | when the entity or an ancestor is disabled, at the end of that phase, and before `OnDestroy` when an active script is destroyed; not on a hot reload |
 | `ScriptBehaviour.OnReload` | on each instance a hot reload recreated, in place of `OnCreate`, after its serialised fields were restored; `OnEnable` and `OnStart` do not run again |

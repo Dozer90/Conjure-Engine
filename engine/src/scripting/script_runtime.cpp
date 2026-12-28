@@ -97,6 +97,8 @@ namespace {
                 return script_callback::TRIGGER_EXIT;
             case collision_kind::COLLISION_STAY:
                 return script_callback::COLLISION_STAY;
+            case collision_kind::TRIGGER_STAY:
+                return script_callback::TRIGGER_STAY;
             case collision_kind::COUNT:
                 break;
         }

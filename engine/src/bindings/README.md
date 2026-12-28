@@ -140,7 +140,7 @@ They return one result per body, preferring the owner's collider and then the lo
 entity ID. The extra scratch is limited to the requested part capacity. Contacts keep the owner.
 
 Array entries follow the count protocol of 2.1 (`capacity == 0` is a count query, the full count comes back).
-The physics queries (`raycast_all`, `overlap_sphere`, `overlap_box`) fill a scratch the physics world writes
+The physics queries (`raycast_all`, `shape_cast_all`, `overlap_sphere`, `overlap_box`) fill a scratch the physics world writes
 into: a count query is exact up to 1024 results and a larger capacity grows the scratch to that capacity, so
 a caller's buffer is always filled completely. Lookups by name (`entity_find_by_name`, `entity_find_by_tag`,
 `modules_find`, `physics_layer_index`) hash the script's string without interning it; only `entity_set_name`,

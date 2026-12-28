@@ -27,14 +27,6 @@ namespace conjure::physics {
 
 namespace {
 
-    enum class leaf_kind : u8 {
-        BOX = 1,
-        SPHERE,
-        CAPSULE,
-        CONVEX,
-        MESH
-    };
-
     /// <summary>
     /// One collider turned into a leaf: the shape plus its placement inside the entity.
     /// </summary>
@@ -43,7 +35,21 @@ namespace {
         math::vec3 offset = math::vec3(0.0f);
         math::quat rotation = math::quat(1.0f, 0.0f, 0.0f, 0.0f);
         u64 key = 0;
+        one_way_face face = one_way_face::OFF;
+        leaf_kind kind = leaf_kind::BOX;
     };
+
+    [[nodiscard]] math::vec3 normal_of(one_way_face face) {
+        switch (face) {
+            case one_way_face::UP: return {0.0f, 1.0f, 0.0f};
+            case one_way_face::DOWN: return {0.0f, -1.0f, 0.0f};
+            case one_way_face::RIGHT: return {1.0f, 0.0f, 0.0f};
+            case one_way_face::LEFT: return {-1.0f, 0.0f, 0.0f};
+            case one_way_face::FORWARD: return {0.0f, 0.0f, -1.0f};
+            case one_way_face::BACK: return {0.0f, 0.0f, 1.0f};
+            default: return math::vec3(0.0f);
+        }
+    }
 
     /// <summary>
     /// Accumulates the cache key of a leaf from its kind and dimensions (float bits, so equal values
@@ -165,6 +171,8 @@ namespace {
         if (entry.shape == nullptr) {
             return;
         }
+        entry.face = box.oneWay;
+        entry.kind = leaf_kind::BOX;
         entry.offset = box.offset;
         entry.rotation = box.rotation;
         entry.key = key.value();
@@ -189,6 +197,8 @@ namespace {
         if (entry.shape == nullptr) {
             return;
         }
+        entry.face = sphere.oneWay;
+        entry.kind = leaf_kind::SPHERE;
         entry.offset = sphere.offset;
         entry.key = key.value();
         ++count;
@@ -214,6 +224,8 @@ namespace {
         if (entry.shape == nullptr) {
             return;
         }
+        entry.face = capsule.oneWay;
+        entry.kind = leaf_kind::CAPSULE;
         entry.offset = capsule.offset;
         entry.rotation = capsule.rotation;
         entry.key = key.value();
@@ -260,6 +272,8 @@ namespace {
             cache.insert(key.value(), found);
         }
         entry.shape = found;
+        entry.face = convex.oneWay;
+        entry.kind = leaf_kind::CONVEX;
         entry.offset = convex.offset;
         entry.rotation = convex.rotation;
         entry.key = key.value();
@@ -295,6 +309,8 @@ namespace {
         }
         out.meshAsset = meshCollider.mesh.id();
         leaf &entry = leaves[count];
+        entry.face = meshCollider.oneWay;
+        entry.kind = leaf_kind::MESH;
         entry.shape = mesh->shapes()->meshShape;
         key_builder key = {};
         key.add(static_cast<u8>(leaf_kind::MESH));
@@ -487,12 +503,14 @@ u64 collider_signature(const shape_build_input &input) noexcept {
         key.add(input.box->offset);
         key.add(input.box->rotation);
         key.add(input.box->isTrigger);
+        key.add(static_cast<u8>(input.box->oneWay));
     }
     if (input.sphere != nullptr) {
         key.add(static_cast<u8>(leaf_kind::SPHERE));
         key.add(input.sphere->radius);
         key.add(input.sphere->offset);
         key.add(input.sphere->isTrigger);
+        key.add(static_cast<u8>(input.sphere->oneWay));
     }
     if (input.capsule != nullptr) {
         key.add(static_cast<u8>(leaf_kind::CAPSULE));
@@ -501,6 +519,7 @@ u64 collider_signature(const shape_build_input &input) noexcept {
         key.add(input.capsule->offset);
         key.add(input.capsule->rotation);
         key.add(input.capsule->isTrigger);
+        key.add(static_cast<u8>(input.capsule->oneWay));
     }
     if (input.convex != nullptr) {
         key.add(static_cast<u8>(leaf_kind::CONVEX));
@@ -509,11 +528,13 @@ u64 collider_signature(const shape_build_input &input) noexcept {
         key.add(input.convex->rotation);
         key.add(input.convex->convexRadius);
         key.add(input.convex->isTrigger);
+        key.add(static_cast<u8>(input.convex->oneWay));
     }
     if (input.mesh != nullptr) {
         key.add(static_cast<u8>(leaf_kind::MESH));
         key.add(input.mesh->mesh.id());
         key.add(input.mesh->isTrigger);
+        key.add(static_cast<u8>(input.mesh->oneWay));
     }
     return key.value();
 }
@@ -593,7 +614,8 @@ shape_build_result build_shape(const shape_build_input &input, shape_cache &cach
             compound.AddShape(
               jolt::to_jolt(leaves[index].offset),
               jolt::to_jolt(leaves[index].rotation),
-              leaves[index].shape
+              leaves[index].shape,
+              static_cast<u32>(index)
             );
         }
         const JPH::Shape::ShapeResult created = compound.Create();
@@ -612,6 +634,7 @@ shape_build_result build_shape(const shape_build_input &input, shape_cache &cach
         shape = created.Get();
     }
 
+    const auto *unscaled = shape.GetPtr();
     if (!is_unit_scale(input.scale)) {
         const JPH::Vec3 scale = jolt::to_jolt(input.scale);
         if (!shape->IsValidScale(scale)) {
@@ -639,6 +662,30 @@ shape_build_result build_shape(const shape_build_input &input, shape_cache &cach
                 out.leafKey = 0;
             }
         }
+    }
+    // Jolt can reorder leaves when it builds a compound. Map its actual subshape bits back to the
+    // authored leaf without changing shared cached shapes. A one-leaf compound has no index bits.
+    const auto *compound = leafCount > 1 ? static_cast<const JPH::CompoundShape *>(unscaled) : nullptr;
+    for (u32 i = 0; i < leafCount; ++i) {
+        const leaf &piece = leaves[compound != nullptr ? compound->GetCompoundUserData(i) : 0];
+        if (piece.face == one_way_face::OFF || piece.face > one_way_face::BACK || out.isTrigger) {
+            continue;
+        }
+        const auto axis = normal_of(piece.face);
+        const auto scale = shape == unscaled ? math::vec3(1.0f) : input.scale;
+        one_way_surface face = {};
+        face.part = input.entity;
+        face.normal = glm::normalize((piece.rotation * axis) / scale);
+        if (piece.kind == leaf_kind::BOX) {
+            const auto half = glm::max(glm::abs(input.box->halfExtents), math::vec3(1.0e-4f));
+            face.point = scale * (piece.offset + piece.rotation * (axis * half));
+        }
+        face.kind = piece.kind;
+        face.side = piece.face;
+        if (compound != nullptr) {
+            face.prepend(compound->GetSubShapeIDFromIndex(static_cast<int>(i), {}));
+        }
+        out.surfaces.push_back(face);
     }
     out.shape = shape;
     return out;

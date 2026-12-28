@@ -273,7 +273,8 @@ struct contact_event {                                // 48 bytes, trivially cop
 
 Ordering of `physics_world::contact_events()`: ascending `(bodyIdA, bodyIdB)` with `bodyId = BodyID::GetIndexAndSequenceNumber()`,
 then `kind` in enum order; per pair per step at most one of `ENTER`/`STAY` (or `TRIGGER_ENTER`) and at most one
-`EXIT` (or `TRIGGER_EXIT`), the exit after the enter. Consumers reporting to `b` flip `normal` (`03_scripting.md` 3.5).
+`EXIT` (or `TRIGGER_EXIT`), the exit after the enter, except that an `isTrigger` edit reports the old kind's exit
+before the new kind's enter (3.6). Consumers reporting to `b` flip `normal` (`03_scripting.md` 3.5).
 
 ### 2.5 Queries (`queries.h`)
 
@@ -554,9 +555,9 @@ wakes the body it is made on unless that body is static. A change of `isTrigger`
 gets the same shape back from the cache, for which `SetShape` does nothing, so `apply_rebuilds` wakes the body itself. A
 `PROPERTIES` rebuild wakes nothing for friction or restitution. The bodies that rest on a collider that shrank, moved or
 became a trigger are woken by the push (3.9, "Supports that change"; amended 2026-12-23, #348). A body that already
-touches a collider when it becomes a trigger in place gets no `TRIGGER_ENTER` for that contact, which later ends with
-the `EXIT` of the solid contact it began as. Every distinct collider size builds a leaf that `shape_cache` keeps until
-shapes are collected after a scene unload.
+touches a collider when it becomes a trigger in place gets the `EXIT` of the solid contact and then a `TRIGGER_ENTER`;
+the reverse edit gives `TRIGGER_EXIT` and then `ENTER` (3.6; amended 2026-12-29, #461). Every distinct
+collider size builds a leaf that `shape_cache` keeps until shapes are collected after a scene unload.
 
 A rebuild that finds nothing to build destroys the body: the asset of its convex or mesh collider was cleared, or the
 colliders that made its shape were removed and a `mesh_collider` on a DYNAMIC body is all that is left. Its contacts end
@@ -719,6 +720,13 @@ The filter needs `WALK_UNDER_OBJECTS`. Without it a load wedges the character be
 
 ### 3.6 Contact collection and `physics.contact_events` (FIXED_END, `MAIN_THREAD`)
 
+Amended 2026-12-29 (#461, P11). A continuing trigger consumes no ordinary stay record. A change
+between solid and trigger needs the old exit before the new entry, even if the latter must wait.
+The owner thread can request `trigger_stays()` after collection. It sorts active trigger pairs by
+body pair key, omits pairs with a transition, and returns at most `maxContactEventsPerStep` pairs.
+This separate limit leaves the event budget intact. Stays past it count in `droppedContactEvents`
+once per step and produce a rate-limited warning. The view expires at the next call or push.
+
 `jolt_contact_listener` (`contact_collector.h`): `OnContactValidate` returns `AcceptAllContactsForThisBodyPair`;
 `OnContactAdded/Persisted(body1, body2, manifold, settings)` append
 `raw_contact { u32 bodyA, bodyB; u8 subShapeKind (ADDED/PERSISTED); vec3 point = manifold.GetWorldSpaceContactPointOn1(0);
@@ -726,8 +734,8 @@ vec3 normal = manifold.mWorldSpaceNormal; u8 pointCount; f32 impulse; }` to `mBu
 (`std::vector<raw_contact>` reserved to `maxContactEventsPerStep`, `push_back` only while `size() < capacity()`,
 else `droppedContactEvents++`); `impulse` is computed in `OnContactAdded` only, when `estimateContactImpulses`,
 with `JPH::EstimateCollisionResponse(body1, body2, manifold, result, settings.mCombinedFriction,
-settings.mCombinedRestitution)` summing `result.mImpulses[i].mContactImpulse`. `OnContactPersisted` records nothing
-when either body is a sensor: a trigger pair has no `STAY`, and a body inside a static trigger is reported as persisted
+settings.mCombinedRestitution)` summing `result.mImpulses[i].mContactImpulse`. `OnContactPersisted` skips ordinary
+sensor persists except for a kind change or contact repair. A body in a static trigger persists
 in every step, asleep too (P21), which would spend one record of the budget per body and step. `OnContactRemoved(subShapePair)` appends
 `{ pair.GetBody1ID(), pair.GetBody2ID(), REMOVED }`. Bodies are never dereferenced in `OnContactRemoved` (Jolt forbids it).
 
@@ -917,12 +925,25 @@ All `const`, callable from any thread while `!mStepping` (`STEP_IN_PROGRESS` ass
 - `overlap_sphere/overlap_box`: embedded `JPH::SphereShape` / `JPH::BoxShape` (`SetEmbedded()`, stack lifetime),
   `CollideShape(&shape, Vec3::sOne(), centerOfMassTransform, CollideShapeSettings{}, center, collector, ...)`; one
   entity per body (the collector deduplicates `mBodyID2`).
-- `shape_cast`: `RShapeCast::sFromWorldTransform(&embedded, Vec3::sOne(), start.to_matrix(), direction)`,
-  `CastShape(cast, ShapeCastSettings{}, start.position, closestHitCollector, ...)`; `distance = fraction * length(direction)`.
+- `shape_cast` uses a unit direction scaled by the clamped `maxDistance`. The closest hit has
+  `distance = fraction * maxDistance`.
 - Filters: `layer_mask_object_filter`, `broad_phase_mask_filter` (3.2), `JPH::IgnoreSingleBodyFilter(row.bodyId)` for
   `filter.ignore`; sensors skipped by the collector unless `includeTriggers`. Entities come from `Body::GetUserData()`.
 
+Amended 2026-12-29 (#461). `shape_cast_all` keeps one hit per part, its nearest. A short output span holds
+the nearest parts. Order by distance, decreasing depth, full handles, and geometry. A second pass at a
+zero-fraction start refines depth and normal where possible, keeping plain touches if refinement misses them. The closest
+cast stays single pass. Native code returns the number written. The binding counts within a scratch span
+of at least 1,024 hits. Queries can exclude an owner or a single joined part independently of contact rules.
+
 ### 3.9 Sleeping and activation
+
+Amended 2026-12-29 (#461). A symmetric `ignore_collision` pair covers both subtrees, including
+sensors and independently simulated children. Changing it refreshes contacts and cached rejections.
+A reparented support can wake sleepers within contact reach on the other side of the rule. Resolve
+these changes for existing bodies before queued sleep. Honour `START_ASLEEP` on newly created bodies.
+A character standing `ON_GROUND` on a support that becomes ignored leaves it by its
+`whenLeavingAPlatform` rule, so it can keep the support's speed. Any other contact passes on none.
 
 `is_sleeping(entity)` reads the row's `awake` atomic and is true for every static row; `wake`/`sleep` queue
 `ACTIVATE`/`DEACTIVATE` commands, which do nothing on a static row; `active_body_count()` =
@@ -1065,6 +1086,7 @@ class physics_world {                // non-copyable, non-movable (Jolt listener
         void pull_transforms(ecs::system_context *context = nullptr);               // 3.7 (nullptr => inline loop)
         void collect_contact_events();                                              // 3.6
         [[nodiscard]] std::span<const contact_event> contact_events() const noexcept;   // until the next push (R6)
+        [[nodiscard]] std::span<const std::pair<ecs::entity, ecs::entity>> trigger_stays();
 
         // Bodies (queued, applied at the next push_transforms, 3.4). Main thread. WRONG_BODY_KIND at the call when
         // the entity's kind of body cannot take the command (P18, the table of 3.4).
@@ -1102,6 +1124,7 @@ class physics_world {                // non-copyable, non-movable (Jolt listener
         [[nodiscard]] math::vec3 gravity() const noexcept;                          // value after the last applied set_gravity (or settings().gravity)
         [[nodiscard]] core::result<void> wake(ecs::entity target);                  // no-op on a static body and on a character
         [[nodiscard]] core::result<void> sleep(ecs::entity target);                 // no-op on a static body and on a character
+        [[nodiscard]] bool ignore_collision(ecs::entity a, ecs::entity b, bool ignore = true);
         [[nodiscard]] bool is_sleeping(ecs::entity target) const noexcept;          // false when no body
         [[nodiscard]] core::result<void> character_move(ecs::entity target, const math::vec3 &velocity);   // NOT_A_CHARACTER
         [[nodiscard]] std::optional<ground_state> character_ground(ecs::entity target) const noexcept;
@@ -1134,7 +1157,16 @@ class physics_world {                // non-copyable, non-movable (Jolt listener
         [[nodiscard]] std::optional<shape_cast_hit> shape_cast(
           const cast_shape_desc &shape,
           const math::transform &start,
-          const math::vec3 &direction,                                            // includes length
+          const math::vec3 &direction,
+          f32 maxDistance,
+          const query_filter &filter = {}
+        ) const;
+        [[nodiscard]] u32 shape_cast_all(
+          const cast_shape_desc &shape,
+          const math::transform &start,
+          const math::vec3 &direction,
+          f32 maxDistance,
+          std::span<shape_cast_hit> out,
           const query_filter &filter = {}
         ) const;
 
@@ -1320,7 +1352,7 @@ project.extensions["physics_layers"])` + `validate()` (-> `PHYSICS_INIT_FAILED`)
 
 **Offers to `scripting` (wave 3b, `03_scripting.md` 3.5):** `contact_events()` span with `contact_event {a, b, point,
 normal, impulse, kind}` sorted by body-id pair, filled in FIXED_END and valid until the next PHYSICS_STEP (R6);
-`scripting.collision_dispatch` runs first in FIXED_UPDATE and reads it.
+`scripting.collision_dispatch` reads it in FIXED_UPDATE and requests `trigger_stays()` when needed.
 
 **Offers to `bindings` (wave 4, `15_bindings.md` 2.3, R49):** the `physics_*` native entries (named by 15) map onto
 4.2: `physics_raycast(_all)`, `physics_shape_cast`, `physics_overlap_sphere/box` -> the queries; `physics_get/set_linear_velocity`,

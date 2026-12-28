@@ -158,8 +158,12 @@ name.
 without a gamepad mapping are ignored; `window_desc::gamepadMappings` adds mappings for unusual devices.
 
 > [!TIP]
-> No dead zone is applied here, so a resting stick may read 0.02. Apply your own dead zone in the game's bindings
-> layer; keeping it out of the platform layer is what makes injected test input and real input identical.
+> A resting stick may read 0.02. Physical and injected stick values reach the snapshot unchanged.
+> In C#, [`Input.LeftStick` and `RightStick`](../../../../api/csharp/Conjure/Input.md#steer-without-stick-drift)
+> apply a circular dead zone to the two raw axes. The default radius is 0.15. For a finite radius
+> `r` in [0, 1), a vector of length `d` at or below `r` gives zero. Otherwise the direction stays
+> the same and the magnitude becomes `(min(d, 1) - r) / (1 - r)`. Disconnected pads return zero.
+> Use `GamepadAxis` for individual raw values.
 
 ## Text input
 
