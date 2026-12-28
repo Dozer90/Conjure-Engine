@@ -209,6 +209,46 @@ namespace {
     }
 
     /// <summary>
+    /// The title of the question that is up, "" without one.
+    /// </summary>
+    [[nodiscard]] std::string asked() {
+        const std::vector<kit::record_item> dialogs = items_of(kit::widget_kind::DIALOG);
+        return dialogs.empty() ? std::string() : std::string(record().text_of(dialogs.front()));
+    }
+
+    /// <summary>
+    /// The line of the question that is up which says exactly this; nullptr without one.
+    /// </summary>
+    [[nodiscard]] const kit::record_item *line_of(std::string_view text) {
+        bool within = false;
+        for (const kit::record_item &item : record().items()) {
+            within = within || item.kind == kit::widget_kind::DIALOG;
+            if (within && item.kind == kit::widget_kind::LABEL && record().text_of(item) == text) {
+                return &item;
+            }
+        }
+        return nullptr;
+    }
+
+    [[nodiscard]] bool says(std::string_view text) {
+        return line_of(text) != nullptr;
+    }
+
+    /// <summary>
+    /// What Delete says about the open test scene once its file is gone.
+    /// </summary>
+    constexpr std::string_view ONLY_COPY =
+      "The file of test is gone, so the open scene is the only copy left. Save writes the file back.";
+
+    /// <summary>
+    /// What the question's button with this key says, "" without one.
+    /// </summary>
+    [[nodiscard]] std::string button_text(std::string_view key) {
+        const kit::record_item *found = record().find(key);
+        return found == nullptr ? std::string() : std::string(record().text_of(*found));
+    }
+
+    /// <summary>
     /// Runs frames until the panel's drop import ended (the frame task ticks in each).
     /// </summary>
     void finish_import(editor_test::headless_editor &editor, const asset_browser_panel &panel) {
@@ -2349,9 +2389,13 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
         frames(scope, panel, editor, 4);
         const auto &title = CONJURE_REQUIRE_NOT_NULL(record().find(asset_browser_panel::IMPORT_DIALOG_KEY));
-        CHECK(record().text_of(title) == "Import 1 of 2 Files?");
-        CHECK(label_holds("one.png"));
-        CHECK(label_holds("This name is already taken"));
+        CHECK(record().text_of(title) == "Import Files");
+        const std::string size = core::str::format_short_bytes(editor_test::tiny_png_bytes().size());
+        CHECK(says(std::format("The following file ({}) will be copied to assets:", size)));
+        CHECK(says("two.png"));
+        CHECK(says("Will Not Be Imported"));
+        CHECK(says("one.png   This name is already taken"));
+        CHECK(button_text("confirm") == "Import");
         CHECK_FALSE(std::filesystem::exists(assets / "two.png"));
         REQUIRE(ImGui::GetCurrentContext()->NavId == CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).id);
         ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
@@ -2372,7 +2416,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(std::filesystem::file_size(assets / "one.png") == editor_test::tiny_png_bytes().size());
     }
 
-    TEST_CASE("asset_browser_panel - a drop of more than 200 files asks once, with count and size, before importing") {
+    TEST_CASE("asset_browser_panel - a drop of more than 200 files asks once, with names and size, before importing") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");
         const testing::temp_directory outside("drop");
@@ -2395,11 +2439,13 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         const kit::record_item *dialog = record().find(asset_browser_panel::IMPORT_DIALOG_KEY);
         REQUIRE(dialog != nullptr);
         CHECK(dialog->kind == kit::widget_kind::DIALOG);
-        CHECK(record().text_of(*dialog) == std::format("Import {} Files?", FILES));
-        const auto &facts = CONJURE_REQUIRE_NOT_NULL(record().find("facts"));
-        CHECK(record().text_of(facts) == std::format("Into assets Size {}", core::str::format_bytes(FILES)));
-        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("show_files"))) ==
-          std::format("Show the {} Files", FILES));
+        CHECK(record().text_of(*dialog) == "Import Files");
+        // Each file holds one byte.
+        const std::string size = core::str::format_short_bytes(FILES);
+        CHECK(says(std::format("The following files ({}) will be copied to assets:", size)));
+        CHECK(says("file000.txt"));
+        CHECK(says("file001.txt"));
+        CHECK_FALSE(says("Will Not Be Imported"));
         const kit::record_item *confirm = record().find("confirm");
         REQUIRE(confirm != nullptr);
         CHECK(record().text_of(*confirm) == "Import");
@@ -2416,7 +2462,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK_FALSE(std::filesystem::exists(assets / "second"));
     }
 
-    TEST_CASE("asset_browser_panel - the drop inset counts folders separately and names only real destinations") {
+    TEST_CASE("asset_browser_panel - a drop names a folder it leaves out, and a destination only for copies") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");
         const auto assets = editor.project_directory() / "assets";
@@ -2441,15 +2487,14 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         REQUIRE(panel.has_pending_import());
         frames(scope, panel, editor, 3);
         const auto &title = CONJURE_REQUIRE_NOT_NULL(record().find(asset_browser_panel::IMPORT_DIALOG_KEY));
-        CHECK(record().text_of(title) == (copies ? "Import 2 Files?" : "Import 1 File?"));
-        const auto &inset = CONJURE_REQUIRE_NOT_NULL(record().find("skipped"));
-        CHECK(inset.line == kit::colour_token::WARNING);
-        CHECK(label_holds("1 folder will not be imported"));
-        CHECK(label_holds("C# art"));
-        CHECK(label_holds("A path cannot contain '#'"));
-        const auto facts = record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("facts")));
-        CHECK(facts.find("In place 1") != std::string_view::npos);
-        CHECK((facts.find("Into assets / art") != std::string_view::npos) == copies);
+        CHECK(record().text_of(title) == "Import Files");
+        CHECK(says("grid.png"));
+        CHECK(says("more.png") == copies);
+        CHECK(label_holds(" will be copied to art:") == copies);
+        CHECK(label_holds("1 of them ") == copies);
+        CHECK(label_holds(" will be imported where ") == !copies);
+        CHECK(says("Will Not Be Imported"));
+        CHECK(says("C# art   A path cannot contain '#'"));
         CHECK_FALSE(std::filesystem::exists(assets / "art/more.png"));
     }
 
@@ -2471,9 +2516,11 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         panel.import_files(editor.context(), drop);
         frames(scope, panel, editor, 3);
         const auto &title = CONJURE_REQUIRE_NOT_NULL(record().find(asset_browser_panel::IMPORT_DIALOG_KEY));
-        CHECK(record().text_of(title) == std::format("Import {} of {} Files?", FILES, FILES + 1));
-        CHECK(label_holds("absent.png"));
-        CHECK(label_holds("Not a file or folder"));
+        CHECK(record().text_of(title) == "Import Files");
+        const std::string size = core::str::format_short_bytes(FILES);
+        CHECK(says(std::format("The following files ({}) will be copied to assets:", size)));
+        CHECK(says("Will Not Be Imported"));
+        CHECK(says("absent.png   Not a file or folder"));
         CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("confirm"))) == "Import");
         CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("cancel"))) == "Cancel");
         ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
@@ -2753,19 +2800,42 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
     }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-    TEST_CASE("asset_browser_panel - Script Paths starts on Move Anyway and Escape leaves both files intact") {
+    TEST_CASE("asset_browser_panel - Rename asks about scripts with the old path, and updates them only when told to") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");
         const auto assets = editor.project_directory() / "assets";
         (void) editor_test::write_tiny_png(assets / "old.png");
         (void) editor.ok("asset.import", core::json::object({{"source", "old.png"}}));
-        std::string script = "class Loader { void Load() {\n";
-        for (int i = 0; i < 7; ++i) {
-            script += "AssetRef<Texture>.Find(\"old.png\");\n";
+        const auto script_with = [](std::string_view name) {
+            std::string text = "class Loader { void Load() {\n";
+            for (int i = 0; i < 7; ++i) {
+                text += std::format("AssetRef<Texture>.Find(\"{}\");\n", name);
+            }
+            return text + "} }\n";
+        };
+        // A path that is put together can't be changed for the person.
+        const std::string built =
+          "class Builder { void Load(string end) {\nAssetRef<Texture>.Find(\"old.png\" + end);\n} }\n";
+        const auto add_script = [&](const std::string &name, const std::string &text) {
+            std::ofstream(assets / name, std::ios::binary) << text;
+            (void) editor.ok("asset.import", core::json::object({{"source", name}}));
+        };
+        bool follows = true;
+        bool byHand = false;
+        SUBCASE("a path that can follow") {}
+        SUBCASE("also one to change by hand") {
+            byHand = true;
         }
-        script += "} }\n";
-        std::ofstream(assets / "Loader.cs", std::ios::binary) << script;
-        (void) editor.ok("asset.import", core::json::object({{"source", "Loader.cs"}}));
+        SUBCASE("only one to change by hand") {
+            follows = false;
+            byHand = true;
+        }
+        if (follows) {
+            add_script("Loader.cs", script_with("old.png"));
+        }
+        if (byHand) {
+            add_script("Builder.cs", built);
+        }
         asset_browser_panel panel = {};
         imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
         editor_test::ui_kit uiKit;
@@ -2780,7 +2850,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         frames(scope, panel, editor, 3);
         click_asset_menu(editor, panel, scope, row_of(editor, panel, scope, "old.png"), "move_rename");
         frames(scope, panel, editor, 3);
-        REQUIRE(record().find("asset_stem") != nullptr);
+        REQUIRE(record().find("##asset_stem") != nullptr);
         io.AddKeyEvent(ImGuiMod_Ctrl, true);
         press(ImGuiKey_A);
         io.AddKeyEvent(ImGuiMod_Ctrl, false);
@@ -2789,23 +2859,48 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         frames(scope, panel, editor, 2);
         press(ImGuiKey_Enter);
         const auto &title = CONJURE_REQUIRE_NOT_NULL(record().find("move_script_paths"));
-        CHECK(record().text_of(title) == "Move These Assets?");
-        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("script_paths"))) == "Show the 7 Paths");
-        const auto &move = CONJURE_REQUIRE_NOT_NULL(record().find("confirm"));
-        CHECK(record().text_of(move) == "Move Anyway");
-        CHECK(ImGui::GetCurrentContext()->NavId == move.id);
-        bool moved = false;
-        SUBCASE("Enter accepts") {
+        CHECK(record().text_of(title) == "Rename File");
+        CHECK(says("The following scripts load old.png by its path:"));
+        CHECK(says("Loader.cs   Lines 2, 3, 4, 5, 6, 7, and 8") == follows);
+        CHECK(says("Change by Hand") == byHand);
+        CHECK(says("Builder.cs   Line 2") == byHand);
+        CHECK(button_text("confirm") == (follows ? "Rename and Update Paths" : "Rename Anyway"));
+        CHECK(button_text("alternative") == (follows ? "Rename Anyway" : ""));
+        CHECK(button_text("cancel") == "Cancel");
+        CHECK(ImGui::GetCurrentContext()->NavId == CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).id);
+        CHECK(std::filesystem::exists(assets / "old.png"));
+        bool moved = true;
+        bool updated = false;
+        SUBCASE("Enter takes the first button") {
             press(ImGuiKey_Enter);
-            moved = true;
+            updated = follows;
+        }
+        SUBCASE("Rename Anyway leaves the scripts as they are") {
+            const auto key = follows ? "alternative" : "confirm";
+            ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find(key)).id);
+            frames(scope, panel, editor, 5);
         }
         SUBCASE("Escape cancels") {
             press(ImGuiKey_Escape);
+            moved = false;
         }
         CHECK(record().find("move_script_paths") == nullptr);
-        CHECK(std::filesystem::exists(assets / "old.png") == !moved);
-        CHECK(std::filesystem::exists(assets / "new.png") == moved);
-        CHECK(editor_test::read_text_file(assets / "Loader.cs") == script);
+        const auto stays = [&](bool renamed, bool changed) {
+            CHECK(std::filesystem::exists(assets / "old.png") == !renamed);
+            CHECK(std::filesystem::exists(assets / "new.png") == renamed);
+            if (follows) {
+                const std::string expected = script_with(changed ? "new.png" : "old.png");
+                CHECK(editor_test::read_text_file(assets / "Loader.cs") == expected);
+            }
+            if (byHand) {
+                CHECK(editor_test::read_text_file(assets / "Builder.cs") == built);
+            }
+        };
+        stays(moved, updated);
+        if (moved) {
+            (void) editor.ok("history.undo");
+            stays(false, false);
+        }
     }
 
     TEST_CASE("regression - #424 a script dropped alone is imported, and Undo takes it away") {
@@ -3122,7 +3217,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "Huge"));
     }
 
-    TEST_CASE("asset_browser_panel - the undo hint only when files are copied, and a folder in place imports quietly") {
+    TEST_CASE("asset_browser_panel - a folder in place says that it stays where it is, and imports quietly") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");
         const std::filesystem::path assets = editor.project_directory() / "assets";
@@ -3145,8 +3240,10 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             REQUIRE(panel.has_pending_import());
             frames(scope, panel, editor, 2);
             const auto &title = CONJURE_REQUIRE_NOT_NULL(record().find(asset_browser_panel::IMPORT_DIALOG_KEY));
-            CHECK(record().text_of(title) == std::format("Import {} Files?", FILES));
-            CHECK_FALSE(label_holds("One undo removes"));
+            CHECK(record().text_of(title) == "Import Files");
+            const std::string size = core::str::format_short_bytes(FILES);
+            CHECK(says(std::format("The following files ({}) will be imported where they are:", size)));
+            CHECK_FALSE(label_holds("copied"));
             const kit::record_item *confirm = record().find("confirm");
             REQUIRE(confirm != nullptr);
             ImGui::ActivateItemByID(confirm->id);
@@ -3292,8 +3389,19 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         const testing::log_capture logs;
         const std::array<std::string, 1> drop = {dropped_path(outside.path() / "Pack")};
         panel.import_files(editor.context(), drop);
+        bool named = false;
+        if (panel.has_pending_import()) {
+            // Something is left out, so the drop asks first and names it.
+            imgui_frame_scope scope{};
+            editor_test::ui_kit uiKit;
+            frames(scope, panel, editor, 2);
+            named = says("Will Not Be Imported") && label_holds("locked");
+            ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).id);
+            frames(scope, panel, editor, 2);
+        }
         finish_import(editor, panel);
         std::filesystem::permissions(locked, std::filesystem::perms::owner_all);
+        CHECK(named);
         CHECK(logs.contains(core::log_level::WARN, "cannot be read"));
         CHECK(std::filesystem::is_regular_file(editor.project_directory() / "assets" / "Pack" / "open.txt"));
         CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "Pack" / "locked"));
@@ -4330,16 +4438,23 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         }
         frames(scope, panel, editor, 3);
         const auto &title = CONJURE_REQUIRE_NOT_NULL(record().find(asset_browser_panel::FOLDER_DIALOG_KEY));
-        CHECK(record().text_of(title) == "Delete box?");
-        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("show_files"))) == "Show the 3 Files");
-        CHECK(label_holds("3 files, 1 in use"));
-        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("resolution"))) == "Choose...");
-        ImGui::ActivateItemByID(record().find("resolution")->id);
+        CHECK(record().text_of(title) == "Delete Folder");
+        CHECK(says("The following file is still in use:"));
+        CHECK(says("Used by test"));
+        CHECK(says("All Files in the Folder"));
+        for (const std::string_view name : {"plain", ".hidden", "image.png"}) {
+            CAPTURE(name);
+            CHECK(says(name));
+        }
+        CHECK(button_text("resolution") == "Choose...");
+        CHECK(button_text("confirm") == "Delete");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).has(kit::item_state_flags::DISABLED));
+        ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("resolution")).id);
         frames(scope, panel, editor, 3);
         ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("clear_file")).id);
         frames(scope, panel, editor, 3);
-        CHECK(label_holds("assets://box/sub/image.png"));
-        CHECK(label_holds(TEST_SCENE));
+        CHECK(button_text("resolution") == "None (Clear References)");
+        CHECK(button_text("confirm") == "Delete 3 Files");
         CHECK(std::filesystem::exists(image));
         CHECK(editor.context().undo().size() == steps);
         ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).id);
@@ -4381,6 +4496,9 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         };
         SUBCASE("Enter and Del are no consent, Escape cancels") {
             ask();
+            CHECK(asked() == "Delete Folder");
+            CHECK(says("Delete box and 1 file in it?"));
+            CHECK_FALSE(label_holds("This can't be undone."));
             press(ImGuiKey_Enter);
             press(ImGuiKey_Delete);
             CHECK(record().find("confirm") != nullptr);
@@ -4408,8 +4526,12 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         SUBCASE("an over-budget folder asks for permanent removal in that same question") {
             editor.context().undo().set_size_limit(8);
             ask();
-            CHECK(label_holds("Undo history will be cleared."));
-            CHECK(record().text_of(*record().find("confirm")) == "Permanently Delete");
+            CHECK(asked() == "Permanently Delete Folder");
+            CHECK(says("Delete box and 1 file in it?"));
+            const auto &why = CONJURE_REQUIRE_NOT_NULL(line_of("This folder exceeds the Undo size limit."));
+            CHECK(why.text == kit::colour_token::ERR);
+            CHECK(says("This can't be undone. It also clears your undo history."));
+            CHECK(button_text("confirm") == "Delete");
             ImGui::ActivateItemByID(record().find("confirm")->id);
             frames(scope, panel, editor, 3);
             CHECK_FALSE(std::filesystem::exists(box));
@@ -4488,9 +4610,13 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             REQUIRE(row.has_value());
             click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
             frames(scope, panel, editor, 2);
-            CHECK(label_holds("Missing Script"));
-            CHECK(label_holds("assets://box/Stamp.cs"));
-            CHECK(label_holds(TEST_SCENE));
+            CHECK(says("The following file is still in use:"));
+            CHECK(says("Stamp.cs"));
+            CHECK(says("Used by test"));
+            const auto &advice = CONJURE_REQUIRE_NOT_NULL(
+              line_of("Keep or move these scripts to avoid Missing Script.")
+            );
+            CHECK(advice.text == kit::colour_token::ERR);
         }
         SUBCASE("the scene the project starts with") {
             const auto row = listed_row("scenes");
@@ -4535,7 +4661,10 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         const usize row = row_of(editor, panel, scope, "folder");
         click_asset_menu(editor, panel, scope, row, asset_browser_panel::DELETE_ITEM);
         frames(scope, panel, editor, 3);
-        CHECK(label_holds("Are you sure you want to delete this folder and 1 file?"));
+        CHECK(asked() == "Delete Folder");
+        CHECK(says("Delete folder and 1 file in it?"));
+        CHECK(says("image.png"));
+        CHECK(button_text("confirm") == "Delete");
         CHECK_FALSE(label_holds(".meta files go with the folder"));
         REQUIRE(ImGui::GetCurrentContext()->NavId == CONJURE_REQUIRE_NOT_NULL(record().find("cancel")).id);
         ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
@@ -4558,8 +4687,9 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         REQUIRE(row.has_value());
         click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
         frames(scope, panel, editor, 2);
-        CHECK(label_holds("0 files, 0 in use"));
-        CHECK(label_holds(".meta files go with the folder"));
+        CHECK(asked() == "Delete Folder");
+        CHECK(says("Delete box?"));
+        CHECK(says("The .meta files go with the folder."));
         CHECK(std::filesystem::exists(meta));
         ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).id);
         frames(scope, panel, editor, 3);
@@ -4633,9 +4763,9 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             REQUIRE(row.has_value());
             click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
             frames(scope, panel, editor, 2);
-            const auto &confirm = CONJURE_REQUIRE_NOT_NULL(record().find("confirm"));
-            CHECK(record().text_of(confirm) == (permanent ? "Permanently Delete" : "Delete"));
-            CHECK(label_holds("Undo history will be cleared.") == permanent);
+            CHECK(asked() == (permanent ? "Permanently Delete Folder" : "Delete Folder"));
+            CHECK(button_text("confirm") == "Delete");
+            CHECK(says("This can't be undone. It also clears your undo history.") == permanent);
             CHECK(label_holds("cannot create a folder in") == permanent);
         };
         const auto answer = [&](bool confirm) {
@@ -4720,10 +4850,10 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             REQUIRE(row.has_value());
             click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
             frames(scope, panel, editor, 2);
-            REQUIRE(record().find("confirm") != nullptr);
-            CHECK(record().text_of(*record().find("confirm")) == "Permanently Delete");
+            CHECK(asked() == "Permanently Delete Folder");
+            CHECK(button_text("confirm") == "Delete");
             CHECK(label_holds("cannot make"));
-            CHECK(label_holds("Undo history will be cleared."));
+            CHECK(says("This can't be undone. It also clears your undo history."));
         };
         ask();
         ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("cancel")).id);
@@ -4864,11 +4994,12 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         REQUIRE(row.has_value());
         click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
         frames(scope, panel, editor, 3);
-        CHECK(label_holds("0 files, 1 in use"));
-        CHECK(label_holds("Some files in use are already missing."));
-        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("resolution"))) == "Choose...");
-        CHECK(label_holds("assets://box/lost.png"));
-        CHECK(label_holds(TEST_SCENE));
+        CHECK(asked() == "Delete Folder");
+        CHECK(says("The following file is still in use:"));
+        CHECK(says("lost.png"));
+        CHECK(says("Used by test"));
+        CHECK(says("Some files in use are already missing."));
+        CHECK(button_text("resolution") == "Choose...");
         CHECK(std::filesystem::is_directory(box));
         CHECK(database.contains(*id));
         ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("cancel")).id);
@@ -4930,8 +5061,9 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK_FALSE(listed_row("private").has_value());
         click_asset_menu(editor, panel, scope, *row, asset_browser_panel::DELETE_ITEM);
         frames(scope, panel, editor, 2);
-        CHECK(label_holds("0 files, 0 in use"));
-        CHECK(label_holds("Only the link is removed. Its target stays."));
+        CHECK(asked() == "Delete Folder");
+        CHECK(says("Delete shortcut?"));
+        CHECK(says("Only the link is removed. Its target stays."));
         ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).id);
         frames(scope, panel, editor, 3);
         CHECK_FALSE(std::filesystem::exists(root / "assets/shortcut"));
@@ -5186,8 +5318,14 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         draw_frame(scope, panel, editor);
         ImGui::GetIO().AddKeyEvent(ImGuiKey_Delete, false);
         frames(scope, panel, editor, 3);
-        CHECK(panel.has_pending_delete());
-        CHECK(record().find(asset_browser_panel::DELETE_DIALOG_KEY) != nullptr);
+        // The project starts in this scene, so the question is about that use as well.
+        CHECK(record().find(asset_browser_panel::FOLDER_DIALOG_KEY) != nullptr);
+        CHECK(asked() == "Delete File");
+        CHECK(says("Used by Project Settings"));
+        CHECK(says("The open scene closes."));
+        CHECK(button_text("confirm") == "Delete");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).has(kit::item_state_flags::DISABLED));
+        CHECK(editor.context().has_scene());
         CHECK(std::filesystem::exists(test_scene_file(editor)));
     }
 
@@ -6281,11 +6419,25 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         (void) editor.ok("history.undo");
         CHECK(std::filesystem::is_regular_file(file));
         // A scene file that is not the open scene is an ordinary asset too.
-        (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/other"}}));
-        panel.request_delete(editor.context(), uuid_of(editor, TEST_SCENE), TEST_SCENE);
+        constexpr std::string_view OTHER = "assets://scenes/other.scene.json";
+        constexpr std::string_view LAST = "assets://scenes/last.scene.json";
+        for (const std::string_view name : {"scenes/other", "scenes/last"}) {
+            (void) editor.ok("scene.save_as", core::json::object({{"path", name}}));
+        }
+        panel.request_delete(editor.context(), uuid_of(editor, OTHER), OTHER);
         CHECK_FALSE(panel.has_pending_delete());
-        CHECK_FALSE(std::filesystem::exists(test_scene_file(editor)));
-        CHECK(editor.context().scene_path() == "assets://scenes/other.scene.json");
+        CHECK_FALSE(editor.context().filesystem().exists(OTHER));
+        CHECK(editor.context().scene_path() == LAST);
+        // But not the one that the project starts in: it stays until that is answered.
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        panel.request_delete(editor.context(), uuid_of(editor, TEST_SCENE), TEST_SCENE);
+        frames(scope, panel, editor, 3);
+        CHECK(asked() == "Delete File");
+        CHECK(says("Used by Project Settings"));
+        CHECK_FALSE(label_holds("The open scene closes."));
+        CHECK(std::filesystem::exists(test_scene_file(editor)));
+        CHECK(editor.context().scene_path() == LAST);
     }
 
     TEST_CASE("asset_browser_panel - Delete takes a row whose file is gone off the list, asking while it is used") {
@@ -6328,14 +6480,14 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         REQUIRE(panel.has_pending_missing_delete());
         frames(scope, panel, editor, 2);
         REQUIRE(record().find(asset_browser_panel::MISSING_DIALOG_KEY) != nullptr);
-        CHECK(record().text_of(*record().find(asset_browser_panel::MISSING_DIALOG_KEY)) ==
-          "Cannot Find File used.png");
+        CHECK(record().text_of(*record().find(asset_browser_panel::MISSING_DIALOG_KEY)) == "Broken Reference");
         CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("confirm"))) == "Remove References");
         CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("alternative"))) == "Replace...");
-        CHECK(label_holds("What do you want to do?"));
         CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("cancel"))) == "Cancel");
-        CHECK(label_holds("It is referenced by 1 file:"));
-        CHECK(label_holds("test.scene.json"));
+        CHECK(says("The file used.png is missing."));
+        CHECK(says("Used By"));
+        CHECK(says("test"));
+        CHECK_FALSE(label_holds("dead link"));
         ImGui::ActivateItemByID(record().find("cancel")->id);
         frames(scope, panel, editor, 3);
         CHECK_FALSE(panel.has_pending_missing_delete());
@@ -6394,63 +6546,70 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         REQUIRE(editor.context().scene_path() == "assets://scenes/alias.scene.json");
 
         asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
         panel.request_delete(editor.context(), uuid, TEST_SCENE);
+        frames(scope, panel, editor, 3);
         // The question is raised exactly where the command would refuse: nothing was deleted behind the dialog.
-        CHECK(panel.has_pending_delete());
+        CHECK(asked() == "Delete File");
+        CHECK(says("The open scene closes."));
         CHECK(std::filesystem::is_regular_file(test_scene_file(editor)));
         CHECK(editor.context().has_scene());
         CHECK(editor.fail("asset.delete", core::json::object({{"asset", uuid}})) == protocol_error_code::INVALID_ARGS);
     }
 
     TEST_CASE("regression - code sweep F656 asset_browser_panel asks before deleting the open scene") {
-        editor_test::headless_editor editor = {};
+        used_files test;
+        auto &editor = test.editor;
         (void) editor.create_entity("Kept");
         (void) editor.ok("scene.save");
         const std::string uuid = uuid_of(editor, TEST_SCENE);
-        asset_browser_panel panel = {};
-        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
-        editor_test::ui_kit uiKit;
+        const std::filesystem::path project = editor.project_directory() / editor.context().project()->file_name();
+        const auto starts_in_scene = [&] {
+            return editor_test::read_text_file(project).find("scenes/test.scene.json") != std::string::npos;
+        };
+        REQUIRE(starts_in_scene());
 
-        // The Delete action only raises the question: nothing is closed and nothing is deleted.
-        panel.request_delete(editor.context(), uuid, TEST_SCENE);
-        REQUIRE(panel.has_pending_delete());
-        CHECK(panel.pending_delete_path() == TEST_SCENE);
+        // The Delete action only raises the question, and drawing it answers nothing on its own: nothing is closed
+        // and nothing is deleted.
+        test.delete_file(uuid, TEST_SCENE);
+        CHECK(asked() == "Delete File");
+        CHECK(says("The following file is still in use:"));
+        CHECK(says("test"));
+        CHECK(says("Used by Project Settings"));
+        CHECK(test.choices() == std::vector<std::string>{"Choose..."});
         CHECK(std::filesystem::is_regular_file(test_scene_file(editor)));
         CHECK(editor.context().has_scene());
-        // Drawing shows the dialog and waits; it answers nothing on its own.
-        frames(scope, panel, editor, 2);
-        CHECK(panel.has_pending_delete());
-        CHECK(std::filesystem::is_regular_file(test_scene_file(editor)));
 
         // Cancel keeps the scene and its file.
-        panel.cancel_pending_delete();
-        CHECK_FALSE(panel.has_pending_delete());
-        CHECK(panel.pending_delete_path().empty());
-        draw_frame(scope, panel, editor);
+        test.press("cancel");
+        CHECK(asked().empty());
         CHECK(std::filesystem::is_regular_file(test_scene_file(editor)));
         CHECK(editor.context().scene_path() == TEST_SCENE);
+        CHECK(starts_in_scene());
         (void) editor.ok("entity.get", core::json::object({{"entity", "Kept"}}));
 
-        // "Close and delete" deletes the file and closes the scene; undo brings the file back.
+        // Delete deletes the file and closes the scene; undo brings the file back, and the project starts in it again.
         (void) editor.create_entity("Unsaved");
-        panel.request_delete(editor.context(), uuid, TEST_SCENE);
-        REQUIRE(panel.has_pending_delete());
-        draw_frame(scope, panel, editor);
-        panel.confirm_pending_delete(editor.context());
-        CHECK_FALSE(panel.has_pending_delete());
+        test.delete_file(uuid, TEST_SCENE);
+        test.press("resolution");
+        test.press("clear_file");
+        CHECK(std::filesystem::is_regular_file(test_scene_file(editor)));
+        test.press("confirm");
+        CHECK(asked().empty());
         CHECK_FALSE(std::filesystem::exists(test_scene_file(editor)));
         CHECK_FALSE(editor.context().has_scene());
-        draw_frame(scope, panel, editor);
+        CHECK_FALSE(starts_in_scene());
         (void) editor.ok("history.undo");
         CHECK(std::filesystem::is_regular_file(test_scene_file(editor)));
         CHECK(uuid_of(editor, TEST_SCENE) == uuid);
+        CHECK(starts_in_scene());
     }
 
-    TEST_CASE("asset_browser_panel - the delete dialog reads in sentence case and its buttons answer it") {
+    TEST_CASE("asset_browser_panel - the question about the open scene says what is lost and its buttons answer it") {
         editor_test::headless_editor editor = {};
         (void) editor.create_entity("Kept");
         (void) editor.ok("scene.save");
-        const std::string uuid = uuid_of(editor, TEST_SCENE);
         asset_browser_panel panel = {};
         imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
         editor_test::ui_kit uiKit;
@@ -6459,73 +6618,168 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         (void) editor.create_entity("Unsaved");
         const usize scene = row_of(editor, panel, scope, "scenes/test.scene.json");
         click_asset_menu(editor, panel, scope, scene, asset_browser_panel::DELETE_ITEM);
-        REQUIRE(panel.has_pending_delete());
-        frames(scope, panel, editor, 2);
-        const kit::record_item *dialog = record().find(asset_browser_panel::DELETE_DIALOG_KEY);
-        REQUIRE(dialog != nullptr);
-        CHECK(dialog->kind == kit::widget_kind::DIALOG);
-        CHECK(record().text_of(*dialog) == "Delete the Open Scene?");
-        CHECK(record().find("facts") != nullptr);
-        CHECK(label_holds("Its unsaved changes are lost, even if you undo."));
-        const kit::record_item *confirm = record().find("confirm");
-        REQUIRE(confirm != nullptr);
-        CHECK(record().text_of(*confirm) == "Delete");
-        const kit::record_item *cancel = record().find("cancel");
-        REQUIRE(cancel != nullptr);
-        CHECK(record().text_of(*cancel) == "Cancel");
-
-        SUBCASE("regression - phase4a panels-8 Enter deletes nothing: only a press of Close and delete does") {
-            ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
-            draw_frame(scope, panel, editor);
-            ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
+        frames(scope, panel, editor, 3);
+        const auto press = [&](std::string_view key) {
+            ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find(key)).id);
             frames(scope, panel, editor, 3);
-            CHECK(panel.has_pending_delete());
-            CHECK(record().find(asset_browser_panel::DELETE_DIALOG_KEY) != nullptr);
+        };
+        const auto disabled = [] {
+            return CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).has(kit::item_state_flags::DISABLED);
+        };
+        REQUIRE(record().find(asset_browser_panel::FOLDER_DIALOG_KEY) != nullptr);
+        CHECK(asked() == "Delete File");
+        CHECK(says("The open scene closes. Its unsaved changes are lost, even if you undo."));
+        CHECK(button_text("confirm") == "Delete");
+        CHECK(button_text("cancel") == "Cancel");
+        // The project starts in this scene. Until that is answered, Delete does nothing.
+        CHECK(disabled());
+        press("confirm");
+        CHECK(editor.context().has_scene());
+        press("resolution");
+        press("clear_file");
+        CHECK_FALSE(disabled());
+
+        SUBCASE("regression - phase4a panels-8 Enter deletes nothing: only a press of Delete does") {
+            move_key(editor, panel, scope, ImGuiKey_Enter);
+            CHECK(asked() == "Delete File");
             CHECK(editor.context().has_scene());
             CHECK(std::filesystem::is_regular_file(test_scene_file(editor)));
         }
         SUBCASE("Cancel keeps the scene") {
-            ImGui::ActivateItemByID(cancel->id);
-            frames(scope, panel, editor, 3);
-            CHECK_FALSE(panel.has_pending_delete());
-            CHECK(record().find(asset_browser_panel::DELETE_DIALOG_KEY) == nullptr);
+            press("cancel");
+            CHECK(asked().empty());
             CHECK(editor.context().has_scene());
             CHECK(std::filesystem::is_regular_file(test_scene_file(editor)));
         }
-        SUBCASE("Close and delete deletes the file and closes the scene") {
-            ImGui::ActivateItemByID(confirm->id);
-            frames(scope, panel, editor, 3);
-            CHECK_FALSE(panel.has_pending_delete());
+        SUBCASE("Escape keeps the scene") {
+            move_key(editor, panel, scope, ImGuiKey_Escape);
+            CHECK(asked().empty());
+            CHECK(editor.context().has_scene());
+            CHECK(std::filesystem::is_regular_file(test_scene_file(editor)));
+        }
+        SUBCASE("Delete deletes the file and closes the scene") {
+            press("confirm");
+            CHECK(asked().empty());
             CHECK_FALSE(editor.context().has_scene());
             CHECK_FALSE(std::filesystem::exists(test_scene_file(editor)));
-            CHECK(record().find(asset_browser_panel::DELETE_DIALOG_KEY) == nullptr);
         }
-        SUBCASE("while playing, Close and delete is disabled and the dialog says why") {
+        SUBCASE("while playing, Delete is disabled and the question says why") {
             (void) editor.ok("play.start");
             frames(scope, panel, editor, 2);
-            CHECK(label_holds("Stop playing before deleting the open scene."));
+            const auto &why = CONJURE_REQUIRE_NOT_NULL(line_of("Stop Play before resolving references."));
+            CHECK(why.text == kit::colour_token::ERR);
+            CHECK(disabled());
             const testing::log_capture logs;
-            ImGui::ActivateItemByID(record().find("confirm")->id);
-            frames(scope, panel, editor, 3);
+            press("confirm");
+            CHECK(asked() == "Delete File");
+            CHECK(editor.context().has_scene());
+            CHECK(std::filesystem::is_regular_file(test_scene_file(editor)));
+            CHECK(logs.count(core::log_level::WARN) == 0);
+            (void) editor.ok("play.stop");
+            frames(scope, panel, editor, 2);
+            CHECK_FALSE(says("Stop Play before resolving references."));
+            CHECK_FALSE(disabled());
+        }
+    }
+
+    TEST_CASE("asset_browser_panel - an open scene that nothing uses gets a question of its own") {
+        used_files test;
+        auto &editor = test.editor;
+        auto &panel = test.panel;
+        (void) editor.create_entity("Kept");
+        (void) editor.ok("scene.save");
+        const std::string uuid = uuid_of(editor, TEST_SCENE);
+        // The first scene that is saved becomes the one the project starts in.
+        (void) editor.ok("project.set_settings", core::json::object({
+          {"settings", core::json::object({{"startup_scene", ""}})}
+        }));
+        (void) editor.create_entity("Unsaved");
+        test.delete_file(uuid, TEST_SCENE);
+        REQUIRE(panel.has_pending_delete());
+        CHECK(panel.pending_delete_path() == TEST_SCENE);
+        REQUIRE(record().find(asset_browser_panel::DELETE_DIALOG_KEY) != nullptr);
+        CHECK(asked() == "Delete Open Scene");
+        CHECK(says("Deleting test closes it. Its unsaved changes are lost, even if you undo."));
+        CHECK(button_text("confirm") == "Delete");
+        CHECK(button_text("cancel") == "Cancel");
+        const auto file = test_scene_file(editor);
+
+        SUBCASE("Enter deletes nothing, and Escape keeps the scene") {
+            move_key(editor, panel, test.scope, ImGuiKey_Enter);
+            CHECK(panel.has_pending_delete());
+            CHECK(asked() == "Delete Open Scene");
+            move_key(editor, panel, test.scope, ImGuiKey_Escape);
+            CHECK_FALSE(panel.has_pending_delete());
+            CHECK(panel.pending_delete_path().empty());
+            CHECK(asked().empty());
+            CHECK(editor.context().scene_path() == TEST_SCENE);
+            CHECK(std::filesystem::is_regular_file(file));
+        }
+        SUBCASE("Cancel keeps the scene") {
+            test.press("cancel");
+            CHECK_FALSE(panel.has_pending_delete());
+            CHECK(asked().empty());
+            CHECK(editor.context().scene_path() == TEST_SCENE);
+            CHECK(std::filesystem::is_regular_file(file));
+            (void) editor.ok("entity.get", core::json::object({{"entity", "Unsaved"}}));
+        }
+        SUBCASE("Delete closes the scene, and Undo brings back the file") {
+            test.press("confirm");
+            CHECK_FALSE(panel.has_pending_delete());
+            CHECK(asked().empty());
+            CHECK_FALSE(editor.context().has_scene());
+            CHECK_FALSE(std::filesystem::exists(file));
+            (void) editor.ok("history.undo");
+            CHECK(std::filesystem::is_regular_file(file));
+            CHECK(uuid_of(editor, TEST_SCENE) == uuid);
+        }
+        SUBCASE("while playing, Delete is disabled and the question says why") {
+            (void) editor.ok("play.start");
+            frames(test.scope, panel, editor, 2);
+            const auto &why = CONJURE_REQUIRE_NOT_NULL(line_of("Stop playing before deleting the open scene."));
+            CHECK(why.text == kit::colour_token::ERR);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).has(kit::item_state_flags::DISABLED));
+            const testing::log_capture logs;
+            test.press("confirm");
             CHECK(panel.has_pending_delete());
             CHECK(editor.context().has_scene());
             CHECK(logs.count(core::log_level::WARN) == 0);
             (void) editor.ok("play.stop");
-            frames(scope, panel, editor, 2);
-            CHECK_FALSE(label_holds("Stop playing before deleting the open scene."));
+            frames(test.scope, panel, editor, 2);
+            CHECK_FALSE(says("Stop playing before deleting the open scene."));
+            CHECK_FALSE(CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).has(kit::item_state_flags::DISABLED));
         }
-        (void) uuid;
+        SUBCASE("a file that goes away meanwhile changes the question instead of the scene") {
+            REQUIRE(std::filesystem::remove(file));
+            test.press("confirm");
+            CHECK(panel.has_pending_delete());
+            CHECK(editor.context().has_scene());
+            CHECK(asked() == "Remove Open Scene");
+            CHECK(says(ONLY_COPY));
+            CHECK(says("After Remove, Undo can't bring the scene back."));
+            test.press("confirm");
+            CHECK_FALSE(panel.has_pending_delete());
+            CHECK_FALSE(editor.context().has_scene());
+        }
+        SUBCASE("a scene that closes meanwhile takes the question with it, whatever was pressed") {
+            ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).id);
+            (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+            frames(test.scope, panel, editor, 3);
+            CHECK_FALSE(panel.has_pending_delete());
+            CHECK(asked().empty());
+            CHECK(std::filesystem::is_regular_file(file));
+        }
     }
 
     TEST_CASE("regression - code sweep F656 asset_browser_panel keeps the question up while playing instead of "
       "sending a delete the command refuses") {
-        editor_test::headless_editor editor = {};
+        used_files test;
+        auto &editor = test.editor;
+        auto &panel = test.panel;
+        auto &scope = test.scope;
         (void) editor.create_entity("Kept");
         (void) editor.ok("scene.save");
         const std::string uuid = uuid_of(editor, TEST_SCENE);
-        asset_browser_panel panel = {};
-        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
-        editor_test::ui_kit uiKit;
         (void) editor.ok("play.start");
         panel.request_delete(editor.context(), uuid, TEST_SCENE);
         REQUIRE(panel.has_pending_delete());
@@ -6548,6 +6802,16 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         REQUIRE(panel.has_pending_delete());
         panel.confirm_pending_delete(editor.context());
         CHECK_FALSE(panel.has_pending_delete());
+        // Now the command answers: the project starts in this scene, and that needs an answer first.
+        frames(scope, panel, editor, 4);
+        CHECK(asked() == "Delete File");
+        CHECK(says("The open scene closes."));
+        CHECK(std::filesystem::is_regular_file(test_scene_file(editor)));
+        CHECK(editor.context().has_scene());
+        for (const std::string_view key : {"resolution", "clear_file", "confirm"}) {
+            test.press(key);
+        }
+        CHECK(asked().empty());
         CHECK_FALSE(std::filesystem::exists(test_scene_file(editor)));
         CHECK_FALSE(editor.context().has_scene());
     }
@@ -6579,29 +6843,16 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         panel.request_delete(editor.context(), used, "assets://used.png");
         frames(scope, panel, editor, 2);
         REQUIRE(panel.has_pending_missing_delete());
-        CHECK(label_holds("It is referenced by 10 files:"));
-        const auto &show = CONJURE_REQUIRE_NOT_NULL(record().find("missing_users"));
-        CHECK(record().text_of(show) == "Show the 10 Files");
-        CHECK_FALSE(label_holds("and 2 more"));
-        ImGui::ActivateItemByID(show.id);
-        frames(scope, panel, editor, 4);
-        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("missing_users"))) == "Hide the 10 Files");
+        CHECK(says("The file used.png is missing."));
+        CHECK(says("Used By"));
+        CHECK_FALSE(label_holds(" more"));
+        // They are in one list that scrolls.
+        scope.set_mouse(CONJURE_REQUIRE_NOT_NULL(record().find("content")).bounds.centre(), false);
         std::array<bool, SCENES> seen = {};
         for (int page = 0; page < 5; ++page) {
-            bool pointed = false;
-            for (const auto &row : items_of(kit::widget_kind::TREE_ROW)) {
-                if (!row.has(kit::item_state_flags::VISIBLE)) {
-                    continue;
-                }
-                for (usize index = 0; index < SCENES; ++index) {
-                    if (record().text_of(row) == std::format("assets://scenes/user{}.scene.json", index)) {
-                        seen[index] = true;
-                        scope.set_mouse(row.bounds.centre(), false);
-                        pointed = true;
-                    }
-                }
+            for (usize index = 0; index < SCENES; ++index) {
+                seen[index] = seen[index] || says(std::format("user{}", index));
             }
-            REQUIRE(pointed);
             frames(scope, panel, editor, 2);
             ImGui::GetIO().AddMouseWheelEvent(0.0f, -1.0f);
             frames(scope, panel, editor, 3);
@@ -6628,6 +6879,62 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         }
         CHECK_FALSE(panel.has_pending_missing_delete());
         CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("asset_browser_panel - Remove Anyway names the files that keep a dead link and clears the others") {
+        used_files test;
+        auto &editor = test.editor;
+        const auto sky = test.add_picture("sky.png");
+        const auto entity = test.use(sky);
+        (void) editor.ok("scene.save");
+        // The path in a model's own file can't be cleared. The importer reads only the images that a texture uses.
+        const auto model = test.root / "tree.gltf";
+        editor_test::write_file_with_folders(
+          model, R"({"asset":{"version":"2.0"},"images":[{"uri":"sky.png"}],"textures":[{"source":0}]})"
+        );
+        const auto written = editor_test::read_text_file(model);
+        (void) editor.ok("asset.import", core::json::object({{"source", "tree.gltf"}}));
+        REQUIRE(std::filesystem::remove(test.root / "sky.png"));
+        const auto id = core::uuid::parse(sky);
+        REQUIRE(id.has_value());
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+
+        test.delete_file(sky, "assets://sky.png");
+        REQUIRE(test.panel.has_pending_missing_delete());
+        CHECK(asked() == "Broken Reference");
+        CHECK(says("The file sky.png is missing."));
+        // Each file stands once, below what happens to it.
+        f32 above = 0.0f;
+        for (const std::string_view line : {
+               "Used By", "test", "The following file will keep a dead link:", "tree.gltf"
+             }) {
+            CAPTURE(line);
+            const auto &shown = CONJURE_REQUIRE_NOT_NULL(line_of(line));
+            CHECK(shown.bounds.min.y > above);
+            above = shown.bounds.min.y;
+        }
+        CHECK(button_text("confirm") == "Remove Anyway");
+        CHECK(button_text("cancel") == "Cancel");
+        // Another picture would not reach the model, which keeps the name in its file.
+        CHECK(record().find("alternative") == nullptr);
+        SUBCASE("Enter and Escape leave everything as it is") {
+            move_key(editor, test.panel, test.scope, ImGuiKey_Enter);
+            CHECK(test.panel.has_pending_missing_delete());
+            move_key(editor, test.panel, test.scope, ImGuiKey_Escape);
+            CHECK_FALSE(test.panel.has_pending_missing_delete());
+            CHECK(database.contains(*id));
+            CHECK(test.used_by(entity) == sky);
+        }
+        SUBCASE("Remove Anyway takes the asset off the list, and one Undo brings back what used it") {
+            test.press("confirm");
+            CHECK(asked().empty());
+            CHECK_FALSE(database.contains(*id));
+            CHECK(test.used_by(entity).empty());
+            CHECK(editor_test::read_text_file(model) == written);
+            (void) editor.ok("history.undo");
+            CHECK(database.contains(*id));
+            CHECK(test.used_by(entity) == sky);
+        }
     }
 
     TEST_CASE("asset_browser_panel - Remove asks by the disk, before any scan has marked the asset") {
@@ -6663,17 +6970,16 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
     }
 
     TEST_CASE("asset_browser_panel - Delete on the open scene whose file is gone says it is the only copy") {
-        editor_test::headless_editor editor = {};
+        used_files test;
+        auto &editor = test.editor;
+        auto &panel = test.panel;
+        auto &scope = test.scope;
         (void) editor.create_entity("Kept");
         (void) editor.ok("scene.save");
         const std::string uuid = uuid_of(editor, TEST_SCENE);
         std::error_code failure = {};
-        asset_browser_panel panel = {};
-        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
-        editor_test::ui_kit uiKit;
         const auto shows_only_copy = []() {
-            return label_holds("the open scene is the only copy left. Save writes the file back.") &&
-              label_holds("After Remove, undo can't bring the scene back.") &&
+            return says(ONLY_COPY) && says("After Remove, Undo can't bring the scene back.") &&
               !label_holds("Undo restores the file");
         };
 
@@ -6682,7 +6988,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             panel.request_delete(editor.context(), uuid, TEST_SCENE);
             frames(scope, panel, editor, 2);
             REQUIRE(panel.has_pending_delete());
-            CHECK(record().text_of(*record().find(asset_browser_panel::DELETE_DIALOG_KEY)) == "Remove the Open Scene?");
+            CHECK(record().text_of(*record().find(asset_browser_panel::DELETE_DIALOG_KEY)) == "Remove Open Scene");
             CHECK(shows_only_copy());
             CHECK(record().text_of(*record().find("confirm")) == "Remove");
             CHECK(record().text_of(*record().find("cancel")) == "Cancel");
@@ -6695,8 +7001,16 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             }
             SUBCASE("Remove") {
                 ImGui::ActivateItemByID(record().find("confirm")->id);
-                frames(scope, panel, editor, 3);
+                frames(scope, panel, editor, 4);
                 CHECK_FALSE(panel.has_pending_delete());
+                // The project still starts in this scene, and that is asked before anything goes.
+                CHECK(asked() == "Broken Reference");
+                CHECK(says("The file test is missing."));
+                CHECK(says("Project Settings"));
+                CHECK(says("Remove References closes the open scene, and Undo can't bring it back."));
+                CHECK(editor.context().has_scene());
+                test.press("confirm");
+                CHECK(asked().empty());
                 CHECK_FALSE(editor.context().has_scene());
                 (void) editor.ok("history.undo");
                 CHECK_FALSE(editor.context().has_scene());
@@ -6704,15 +7018,22 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
             }
         }
         SUBCASE("a file that goes away while the question is up changes the question instead of the scene") {
-            panel.request_delete(editor.context(), uuid, TEST_SCENE);
-            frames(scope, panel, editor, 2);
+            test.delete_file(uuid, TEST_SCENE);
+            CHECK(asked() == "Delete File");
             CHECK_FALSE(shows_only_copy());
+            test.press("resolution");
+            test.press("clear_file");
             REQUIRE(std::filesystem::remove(test_scene_file(editor), failure));
-            ImGui::ActivateItemByID(record().find("confirm")->id);
-            frames(scope, panel, editor, 3);
-            CHECK(panel.has_pending_delete());
+            test.press("confirm");
+            // The answer was for a file that was there: the question stays and says that something changed.
+            CHECK(asked() == "Delete File");
+            CHECK(says("The files or references changed. Check again."));
             CHECK(editor.context().has_scene());
-            CHECK(shows_only_copy());
+            // The scene can still be saved.
+            test.press("cancel");
+            CHECK(asked().empty());
+            (void) editor.ok("scene.save");
+            CHECK(std::filesystem::is_regular_file(test_scene_file(editor)));
         }
     }
 
@@ -6742,8 +7063,10 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         REQUIRE(panel.has_pending_missing_delete());
         CHECK(editor.context().has_scene());
         CHECK(record().find(asset_browser_panel::MISSING_DIALOG_KEY) != nullptr);
-        CHECK(label_holds("user.scene.json"));
-        CHECK(label_holds("Remove References closes the open scene, and Undo can't bring it back."));
+        CHECK(says("Used By"));
+        CHECK(says("user"));
+        CHECK(says("Project Settings"));
+        CHECK(says("Remove References closes the open scene, and Undo can't bring it back."));
         ImGui::ActivateItemByID(record().find("confirm")->id);
         frames(scope, panel, editor, 3);
         CHECK_FALSE(panel.has_pending_missing_delete());
@@ -6751,19 +7074,21 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
     }
 
     TEST_CASE("asset_browser_panel - a pending delete is dropped when its scene is no longer the open one") {
-        editor_test::headless_editor editor = {};
+        used_files test;
+        auto &editor = test.editor;
+        auto &panel = test.panel;
         (void) editor.ok("scene.save");
         const std::string uuid = uuid_of(editor, TEST_SCENE);
-        asset_browser_panel panel = {};
-        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
-        editor_test::ui_kit uiKit;
-        panel.request_delete(editor.context(), uuid, TEST_SCENE);
-        REQUIRE(panel.has_pending_delete());
-        draw_frame(scope, panel, editor);
+        test.delete_file(uuid, TEST_SCENE);
+        test.press("resolution");
+        test.press("clear_file");
+        REQUIRE(asked() == "Delete File");
         // The scene is closed from elsewhere while the dialog is up: the question no longer applies, and the
         // old confirmation must not turn into a delete of a file nobody was asked about.
+        ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).id);
         (void) editor.ok("scene.close");
-        draw_frame(scope, panel, editor);
+        frames(test.scope, panel, editor, 3);
+        CHECK(asked().empty());
         CHECK_FALSE(panel.has_pending_delete());
         CHECK(std::filesystem::is_regular_file(test_scene_file(editor)));
         // Confirming with nothing pending does nothing.
@@ -6852,12 +7177,40 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         right_click(editor, panel, scope, row_of(editor, panel, scope, "prefabs/cell.prefab.json"));
         REQUIRE_FALSE(menu_labels().empty());
         sweep("the context menu");
-        // The delete dialog up.
+        // Each of the panel's questions up.
         ImGui::ClosePopupsExceptModals();
         frames(scope, panel, editor, 2);
-        panel.request_delete(editor.context(), uuid_of(editor, TEST_SCENE), TEST_SCENE);
+        const auto leave = [&] {
+            ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("cancel")).id);
+            frames(scope, panel, editor, 3);
+            REQUIRE(asked().empty());
+        };
+        // The project starts in this scene.
+        const std::string scene = uuid_of(editor, TEST_SCENE);
+        panel.request_delete(editor.context(), scene, TEST_SCENE);
+        frames(scope, panel, editor, 2);
+        REQUIRE(record().find(asset_browser_panel::FOLDER_DIALOG_KEY) != nullptr);
+        sweep("the question about a used file");
+        leave();
+        REQUIRE(std::filesystem::remove(test_scene_file(editor)));
+        panel.request_delete(editor.context(), scene, TEST_SCENE);
         frames(scope, panel, editor, 2);
         REQUIRE(record().find(asset_browser_panel::DELETE_DIALOG_KEY) != nullptr);
-        sweep("the delete dialog");
+        sweep("the question about the open scene");
+        ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("confirm")).id);
+        frames(scope, panel, editor, 4);
+        REQUIRE(record().find(asset_browser_panel::MISSING_DIALOG_KEY) != nullptr);
+        sweep("the question about a missing file");
+        leave();
+        const testing::temp_directory outside("drop");
+        REQUIRE(outside.write_text("notes.txt", "x").has_value());
+        const std::array<std::string, 2> drop = {
+          dropped_path(outside.path() / "notes.txt"),
+          dropped_path(outside.path() / "absent.png"),
+        };
+        panel.import_files(editor.context(), drop);
+        frames(scope, panel, editor, 3);
+        REQUIRE(record().find(asset_browser_panel::IMPORT_DIALOG_KEY) != nullptr);
+        sweep("the import question");
     }
 }

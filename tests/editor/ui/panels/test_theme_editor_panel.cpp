@@ -1165,10 +1165,13 @@ TEST_SUITE("editor/ui/panels/theme_editor_panel") {
         const kit::record_item *dialog = item(theme_editor_panel::DELETE_DIALOG_KEY);
         REQUIRE(dialog != nullptr);
         CHECK(dialog->kind == kit::widget_kind::DIALOG);
-        CHECK(record().text_of(*dialog) == "Delete the Theme Autumn copy?");
+        CHECK(record().text_of(*dialog) == "Delete Theme");
         CHECK(editor.context().themes().find("Autumn copy") != nullptr);
-        CHECK(shown(editor, panel, scope).find("This can't be undone.") != std::string::npos);
+        const std::string question = shown(editor, panel, scope);
+        CHECK(question.find("Delete Autumn copy?") != std::string::npos);
+        CHECK(question.find("This can't be undone.") != std::string::npos);
         CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(item("confirm"))) == "Delete");
+        CHECK(record().text_of(CONJURE_REQUIRE_NOT_NULL(item("cancel"))) == "Cancel");
 
         kit_test::key(ImGuiKey_Escape, true);
         draw(editor, panel, scope);
