@@ -110,7 +110,7 @@ namespace {
     /// them, so nothing is clipped or scrolled away.
     /// </summary>
     constexpr f32 GALLERY_WIDTH = 1200.0f;
-    constexpr f32 GALLERY_HEIGHT = 5600.0f;
+    constexpr f32 GALLERY_HEIGHT = 5800.0f;
 
     /// <summary>
     /// The space a crop keeps below the gallery's last section and right of a section's content, at 100 % (times the
