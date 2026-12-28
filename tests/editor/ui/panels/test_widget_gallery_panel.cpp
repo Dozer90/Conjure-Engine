@@ -1546,12 +1546,16 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
         REQUIRE(toggles.key == "toggles");
         const kit::widget_desc *iconButton = kit::find_widget_desc("icon_button");
         const kit::widget_desc *checkbox = kit::find_widget_desc("checkbox");
+        const kit::widget_desc *choiceCard = kit::find_widget_desc("choice_card");
         REQUIRE(iconButton != nullptr);
         REQUIRE(checkbox != nullptr);
+        REQUIRE(choiceCard != nullptr);
         const std::string hint = widget_gallery_panel::section_hint(toggles);
         CHECK(hint.starts_with(std::format("icon_button: {}\ntoggle: ", iconButton->summary)));
-        CHECK(hint.ends_with(std::format("\ncheckbox: {}", checkbox->summary)));
-        CHECK(std::count(hint.begin(), hint.end(), '\n') == 3);
+        // The page of a list and the choice card (#492) come after the checkbox.
+        CHECK(hint.find(std::format("\ncheckbox: {}\nnav_row: ", checkbox->summary)) != std::string::npos);
+        CHECK(hint.ends_with(std::format("\nchoice_card: {}", choiceCard->summary)));
+        CHECK(std::count(hint.begin(), hint.end(), '\n') == 5);
         // A section of variants names none, and a name the catalogue lacks is left out.
         CHECK(widget_gallery_panel::section_hint(widget_gallery_panel::sections()[4]).empty());
         constexpr std::array<std::string_view, 2> UNKNOWN = {"not_a_widget", "dot"};
