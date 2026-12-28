@@ -23,6 +23,7 @@
 #include "conjure/editor/undo_stack.h"
 #include "conjure/editor/user_settings.h"
 #include "conjure/engine/engine_config.h"
+#include "conjure/platform/motion.h"
 #include "conjure/rhi/backend.h"
 
 #include <imgui.h>
@@ -266,6 +267,35 @@ TEST_SUITE("editor/ui/panels/preferences_panel") {
             CHECK(end <= row.max.y);
             CHECK(record().items()[preferences_view::row_index("matchGameExposure")].bounds.min.y >= row.max.y);
         }
+    }
+
+    TEST_CASE("preferences_panel - the cards move, and stand still where the system asks for less motion") {
+        preferences_view view{};
+        view.show(preferences_panel::SCENE_VIEW_PAGE);
+        // Where each card's picture was drawn, as the vertices inside it.
+        const auto pictures = [] {
+            std::vector<math::vec2> points = {};
+            const ImDrawData *drawn = ImGui::GetDrawData();
+            REQUIRE(drawn != nullptr);
+            for (const std::string_view key : {"intersect", "origin", "encompass"}) {
+                const kit::rect card = CONJURE_REQUIRE_NOT_NULL(record().find(key)).bounds;
+                const kit::rect picture = kit::choice_card_picture(card, kit::current()->tokens());
+                for (const ImDrawList *list : drawn->CmdLists) {
+                    for (const ImDrawVert &vertex : list->VtxBuffer) {
+                        if (picture.contains(math::vec2(vertex.pos.x, vertex.pos.y))) {
+                            points.emplace_back(vertex.pos.x, vertex.pos.y);
+                        }
+                    }
+                }
+            }
+            return points;
+        };
+        // The box has started to grow after a second, and has not reached its end.
+        view.draw(60);
+        const std::vector<math::vec2> before = pictures();
+        view.draw(10);
+        REQUIRE_FALSE(before.empty());
+        CHECK((pictures() == before) == platform::reduced_motion());
     }
 
     TEST_CASE("preferences_panel - it works without a project") {
