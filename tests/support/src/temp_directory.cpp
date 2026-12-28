@@ -23,6 +23,12 @@ using namespace conjure::testing;
 // Helpers
 
 namespace {
+    // A path as text. string() fails on Windows for a letter outside the system's code page.
+    [[nodiscard]] std::string utf8_text(const std::filesystem::path &path) {
+        const std::u8string text = path.u8string();
+        return {text.begin(), text.end()};
+    }
+
     std::filesystem::path temporary_root() {
         const std::filesystem::path &configured = environment().temporaryRoot;
         if (!configured.empty()) {
@@ -112,7 +118,7 @@ leaked_library_directory::~leaked_library_directory() {
 // Public methods
 
 std::filesystem::path temp_directory::file(std::string_view name) const {
-    return mPath / std::filesystem::path(name);
+    return mPath / std::filesystem::path(std::u8string(name.begin(), name.end()));
 }
 
 std::filesystem::path temp_directory::unicode() const {
@@ -136,18 +142,18 @@ conjure::core::result<void> temp_directory::write_text(std::string_view name, st
         return conjure::core::make_error(
           conjure::core::error_code::IO_FAILURE,
           "cannot create {}: {}",
-          fullPath.parent_path().string(),
+          utf8_text(fullPath.parent_path()),
           failure.message()
         );
     }
 
     std::ofstream stream(extended_length_path(fullPath), std::ios::binary | std::ios::trunc);
     if (!stream.is_open()) {
-        return conjure::core::make_error(conjure::core::error_code::IO_FAILURE, "cannot open {}", fullPath.string());
+        return conjure::core::make_error(conjure::core::error_code::IO_FAILURE, "cannot open {}", utf8_text(fullPath));
     }
     stream.write(text.data(), static_cast<std::streamsize>(text.size()));
     if (!stream.good()) {
-        return conjure::core::make_error(conjure::core::error_code::IO_FAILURE, "cannot write {}", fullPath.string());
+        return conjure::core::make_error(conjure::core::error_code::IO_FAILURE, "cannot write {}", utf8_text(fullPath));
     }
     return conjure::core::result<void>::success();
 }

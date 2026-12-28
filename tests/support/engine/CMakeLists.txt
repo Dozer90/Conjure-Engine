@@ -11,7 +11,7 @@
 # that links conjure_shared must not also link a second copy of the engine through the support library.
 #
 # conjure_test_support_soft_raster (and its _shared variant) is the CPU rasteriser of the goldens in a library of its
-# own, declared first because it needs conjure::core only: conjure_test_support_engine links it, and a test module
+# own, declared first because the UI goldens need no headless engine: conjure_test_support_engine links it, and a module
 # that links no engine test support (conjure_renderer_tests) links it directly.
 
 # The CPU rasteriser (soft_raster.h, docs/design/19_ui_system.md 13.5) builds in every tree: its core draws
@@ -22,10 +22,12 @@
 set(CONJURE_TEST_SUPPORT_SOFT_RASTER_HEADERS
     include/conjure/testing/raster_draw_list.h
     include/conjure/testing/soft_raster.h
+    include/conjure/testing/ui_golden.h
 )
 
 set(CONJURE_TEST_SUPPORT_SOFT_RASTER_SOURCES
     src/soft_raster.cpp
+    src/ui_golden.cpp
 )
 if(TARGET conjure_thirdparty_imgui)
     list(APPEND CONJURE_TEST_SUPPORT_SOFT_RASTER_SOURCES src/soft_raster_imgui.cpp)
@@ -51,6 +53,11 @@ function(conjure_add_test_support_soft_raster_library target alias coreLibrary)
             conjure::warnings
             conjure::sanitizers
     )
+
+    # Only the reference codec needs the renderer. The shared variant already has it through conjure::shared.
+    if(TARGET conjure::renderer AND coreLibrary STREQUAL "conjure::core")
+        target_link_libraries(${target} PRIVATE conjure::renderer)
+    endif()
 
     if(TARGET conjure_thirdparty_imgui)
         target_include_directories(${target} SYSTEM PRIVATE

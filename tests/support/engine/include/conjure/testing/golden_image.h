@@ -68,6 +68,7 @@ namespace conjure::testing {
         std::filesystem::path projectDirectory = {};    // the project render_headless mounts; empty = an
                                                         // in-memory project (the scene path is then absolute)
         register_systems_fn registerSystems = nullptr;  // the scene's own systems (startup step 18), or null
+        bool requireUiLimits = false;                  // also limit RGB, alpha, mismatches and clusters for a HUD
     };
 
     struct golden_result {

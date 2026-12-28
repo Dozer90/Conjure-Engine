@@ -2037,7 +2037,7 @@ TEST_SUITE("editor/ui/editor_panel") {
         CHECK_FALSE(tab_menu_enabled(bench, "close_others"));
     }
 
-    TEST_CASE("editor_panel - Undock takes a panel into a floating node a bar lower, its old node keeping the rest") {
+    TEST_CASE("editor_panel - Undock centres a floating node and its old node keeps the other tabs") {
         chrome_bench bench{};
         bench.frames(4);
         REQUIRE(bench.workspace().open_panel("asset_properties"));
@@ -2046,7 +2046,6 @@ TEST_SUITE("editor/ui/editor_panel") {
         const ImGuiDockNode *column = inspector.DockNode;
         REQUIRE(column != nullptr);
         REQUIRE(bench.window("asset_properties").DockNode == column);
-        const ImVec2 before = inspector.Pos;
         const ImVec2 size = inspector.SizeFull;
         (void) open_tab_menu(bench, "inspector");
         CHECK(tab_menu_enabled(bench, "undock"));
@@ -2067,14 +2066,47 @@ TEST_SUITE("editor/ui/editor_panel") {
         // The column keeps Properties, now its shown tab.
         CHECK(bench.window("asset_properties").DockNode == column);
         CHECK(column->VisibleWindow == &bench.window("asset_properties"));
-        // A bar lower and to the right as far as the work area holds it: the column ends at the display's edge, so
-        // only the move down shows there.
-        const f32 bar = bench.kit().tokens().px(kit::metric::TAB_BAR);
         const ImGuiViewport &viewport = *ImGui::GetMainViewport();
-        const f32 right = viewport.WorkPos.x + viewport.WorkSize.x - inspector.SizeFull.x;
         CHECK(inspector.SizeFull.x == doctest::Approx(size.x));
-        CHECK(inspector.Pos.x == doctest::Approx(std::min(before.x + bar, right)));
-        CHECK(inspector.Pos.y == doctest::Approx(before.y + bar));
+        CHECK(inspector.SizeFull.y == doctest::Approx(std::min(size.y, kit::FLOATING_PANEL_HEIGHT)));
+        CHECK(inspector.Pos.x == std::round(viewport.WorkPos.x + (viewport.WorkSize.x - size.x) * 0.5f));
+        CHECK(inspector.Pos.y == std::round(viewport.WorkPos.y + (viewport.WorkSize.y - inspector.SizeFull.y) * 0.5f));
+    }
+
+    TEST_CASE("editor_panel - Undock brings Console forward and leaves AI Session in its bottom corner") {
+        for (const f32 scale : {1.0f, 1.5f}) {
+            CAPTURE(scale);
+            chrome_bench bench(scale);
+            bench.frames(4);
+            REQUIRE(bench.workspace().open_panel("ai_session"));
+            bench.frames(3);
+            const ImGuiWindow &console = bench.window("console");
+            const ImGuiWindow &session = bench.window("ai_session");
+            const auto *bottom = console.DockNode;
+            REQUIRE(bottom != nullptr);
+            REQUIRE(session.DockNode == bottom);
+            const ImVec2 before = console.SizeFull;
+            (void) open_tab_menu(bench, "console");
+            bench.click_item("undock");
+            bench.frames(4);
+            REQUIRE(console.DockNode != nullptr);
+            CHECK(console.DockNode->IsFloatingNode());
+            REQUIRE(session.DockNode == bottom);
+            CHECK(bottom->VisibleWindow == &session);
+            const ImGuiViewport &view = *ImGui::GetMainViewport();
+            const f32 width = std::min(before.x, std::round(kit::FLOATING_PANEL_WIDTH * bench.kit().tokens().scale));
+            CHECK(console.SizeFull.x == doctest::Approx(width));
+            CHECK(console.SizeFull.y == doctest::Approx(before.y));
+            CHECK(console.Pos.x == std::round(view.WorkPos.x + (view.WorkSize.x - width) * 0.5f));
+            CHECK(console.Pos.y == std::round(view.WorkPos.y + (view.WorkSize.y - before.y) * 0.5f));
+            if (scale == 1.0f) {
+                CHECK(console.Pos.y + console.SizeFull.y <= session.Pos.y);
+            }
+            REQUIRE(GImGui->NavWindow != nullptr);
+            CHECK(GImGui->NavWindow->RootWindow == &console);
+            CHECK(ImGui::FindWindowDisplayIndex(console.RootWindowDockTree) >
+              ImGui::FindWindowDisplayIndex(session.RootWindowDockTree));
+        }
     }
 
     TEST_CASE("editor_panel - Close others and Undock are disabled where they cannot act, and never act then") {

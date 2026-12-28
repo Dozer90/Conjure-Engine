@@ -1115,6 +1115,9 @@ namespace conjure::editor::ui {
     }
 
     void editor_workspace::draw_unrecorded_prompt(editor_context &context) {
+        if (!context.unrecorded_prompt()) {
+            mUnrecordedImport.reset();
+        }
         // A stock ImGui widget in the dialog would show the canary (3.16.7): it is drawn with the kit alone.
         const kit::stock_canary_scope canary;
         // Two dialogs at this level would close each other every frame, so the trust question goes first; and a drop's
@@ -1180,6 +1183,7 @@ namespace conjure::editor::ui {
         bool confirmed = false;
         const auto dismiss = [&] {
             mUnrecordedUnasked = false;
+            mUnrecordedImport.reset();
             context.dismiss_unrecorded_prompt();
         };
         question.add_button(asked.deletes ? "Delete" : "Continue", button_look::DESTRUCTIVE, [&] { confirmed = true; });
@@ -1204,6 +1208,10 @@ namespace conjure::editor::ui {
         dialog.close();
         mUnrecordedLabel = asked.label;
         std::optional<protocol_request> request = context.take_unrecorded_prompt();
+        if (request && !recheck_import(context, *request)) {
+            mUnrecordedUnasked = false;
+            return;
+        }
         if (std::exchange(mUnrecordedUnasked, false)) {
             support::fire_command(context, "editor.preferences.set", core::json::object({{"warnUnrecorded", false}}));
         }

@@ -43,7 +43,7 @@ namespace conjure::testing {
             }
 
             /// <summary>
-            /// Path of a file or sub-path inside the directory; nothing is created.
+            /// Path of a file or sub-path inside the directory, its name in UTF-8; nothing is created.
             /// </summary>
             [[nodiscard]] std::filesystem::path file(std::string_view name) const;
 

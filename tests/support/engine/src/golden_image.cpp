@@ -3,31 +3,24 @@
 #include "conjure/testing/headless_engine.h"
 #include "conjure/testing/log_category.h"
 #include "conjure/testing/test_environment.h"
+#include "conjure/testing/ui_golden.h"
 
 #include "conjure/core/error.h"
 #include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
-#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/project.h"
 #include "conjure/rhi/backend.h"
 #include "conjure/rhi/device.h"
-
-#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-    #include "conjure/renderer/jpeg_xl.h"
-    #include "conjure/renderer/texture_asset.h"
-#endif
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <format>
-#include <fstream>
 #include <memory>
 #include <span>
 #include <system_error>
-#include <vector>
 
 using namespace conjure;
 using namespace conjure::testing;
@@ -40,10 +33,6 @@ namespace {
     constexpr u32 DIFF_AMPLIFICATION = 8;
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-    // The JPEG XL effort of every lossless reference the repository keeps: the one the editor kit goldens write
-    // (tests/editor/kit/golden/kit_golden.h REFERENCE_EFFORT). The pixels are the same at any effort.
-    constexpr u32 REFERENCE_EFFORT = 7;
-
     // The capacity of the message render_headless keeps across its fixture (see render_with); a longer message is
     // kept too, at the cost of one reallocation that frees as many blocks as it allocates.
     constexpr usize KEPT_MESSAGE_CAPACITY = 1024;
@@ -73,90 +62,6 @@ namespace {
     }
 
     /// <summary>
-    /// The bytes of a file: NOT_FOUND when it does not exist, IO_FAILURE when it cannot be read.
-    /// </summary>
-    [[nodiscard]] core::result<std::vector<std::byte>> read_file_bytes(const std::filesystem::path &path) {
-        std::error_code failure = {};
-        if (!std::filesystem::is_regular_file(path, failure)) {
-            return core::make_error(core::error_code::NOT_FOUND, "{} does not exist", path.string());
-        }
-        const std::uintmax_t size = std::filesystem::file_size(path, failure);
-        std::ifstream stream(path, std::ios::binary);
-        if (failure || !stream.is_open()) {
-            return core::make_error(core::error_code::IO_FAILURE, "{} cannot be opened", path.string());
-        }
-        std::vector<std::byte> bytes(static_cast<usize>(size));
-        stream.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        if (!stream) {
-            return core::make_error(core::error_code::IO_FAILURE, "{} cannot be read", path.string());
-        }
-        return bytes;
-    }
-
-    /// <summary>
-    /// Reads a JPEG XL reference as the editor kit goldens do (tests/editor/kit/golden/kit_golden.cpp): the file
-    /// must carry the JPEG XL signature (a PNG renamed .jxl is refused, so the folder keeps to the repository's
-    /// image standard), decodes tagged sRGB without conversion, and mip 0 is the image. NOT_FOUND for a missing
-    /// file; UNSUPPORTED for an existing one in a build without the renderer module.
-    /// </summary>
-    [[nodiscard]] core::result<core::image> load_jpeg_xl(const std::filesystem::path &path) {
-        CONJURE_TRY_ASSIGN(const std::vector<std::byte> bytes, read_file_bytes(path));
-#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-        if (!renderer::is_jpeg_xl(bytes)) {
-            return core::make_error(core::error_code::PARSE_FAILURE, "{} is not a JPEG XL file", path.string());
-        }
-        CONJURE_TRY_ASSIGN(
-          const renderer::texture_asset decoded,
-          renderer::texture_asset::decode(bytes, renderer::texture_colour_space::SRGB, false, nullptr)
-        );
-        // decode() builds an RGBA8 texture: mip 0's rows are packed as core::image keeps them.
-        const renderer::texture_mip &top = decoded.mips().front();
-        core::image image(top.width, top.height);
-        if (top.pixels.size() != image.pixels().size()) {
-            return core::make_error(
-              core::error_code::PARSE_FAILURE,
-              "{} decoded to {} bytes for {}x{} pixels, not RGBA8",
-              path.string(),
-              top.pixels.size(),
-              top.width,
-              top.height
-            );
-        }
-        std::copy(top.pixels.begin(), top.pixels.end(), image.pixels().begin());
-        return image;
-#else
-        return core::make_error(
-          core::error_code::UNSUPPORTED,
-          "{} ({} bytes): JPEG XL is read by the renderer module, which this build leaves out",
-          path.string(),
-          bytes.size()
-        );
-#endif
-    }
-
-    /// <summary>
-    /// Writes 'image' as a lossless JPEG XL reference tagged sRGB, replacing the file in one step and creating its
-    /// folder; UNSUPPORTED in a build without the renderer module.
-    /// </summary>
-    [[nodiscard]] core::result<void> save_jpeg_xl(const core::image &image, const std::filesystem::path &path) {
-#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-        renderer::jpeg_xl_encode_options encoding = {};
-        encoding.lossless = true;
-        encoding.effort = REFERENCE_EFFORT;
-        encoding.colourSpace = renderer::texture_colour_space::SRGB;
-        CONJURE_TRY_ASSIGN(const std::vector<std::byte> encoded, renderer::encode_jpeg_xl(image, encoding, nullptr));
-        return core::vfs::write_native_file_atomic(path, encoded);
-#else
-        CONJURE_UNUSED(image);
-        return core::make_error(
-          core::error_code::UNSUPPORTED,
-          "{}: JPEG XL is written by the renderer module, which this build leaves out",
-          path.string()
-        );
-#endif
-    }
-
-    /// <summary>
     /// Reads a reference in its format: PNG through core::image, JPEG XL through the renderer module.
     /// </summary>
     [[nodiscard]] core::result<core::image> load_reference(
@@ -166,7 +71,7 @@ namespace {
         if (format == golden_reference_format::PNG) {
             return core::image::load_file(path);
         }
-        return load_jpeg_xl(path);
+        return load_golden_jxl(path);
     }
 
     /// <summary>
@@ -200,7 +105,7 @@ namespace {
         if (format == golden_reference_format::PNG) {
             return save_image(source, path, message);
         }
-        const core::result<void> saved = save_jpeg_xl(source, path);
+        const core::result<void> saved = save_golden_jxl(source, path);
         if (!saved.has_value()) {
             message += std::format(" (could not write {}: {})", path.string(), saved.get_error().to_string());
             return false;
@@ -535,6 +440,13 @@ golden_result golden_image::compare_images(
       verdict.meanAbsoluteError,
       options.maxMeanAbsoluteError
     );
+    if (options.requireUiLimits) {
+        const ui_golden_comparison ui = compare_ui_images(reference, actual, UI_GOLDEN_LIMITS, true);
+        if (!ui.passed) {
+            verdict.passed = false;
+            verdict.message = ui.message;
+        }
+    }
     return verdict;
 }
 

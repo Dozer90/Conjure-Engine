@@ -1,6 +1,7 @@
 #pragma once
 
 #include "conjure/testing/soft_raster.h"
+#include "conjure/testing/ui_golden.h"
 
 #include "editor_test_support.h"
 
@@ -126,7 +127,7 @@ namespace kit_test {
     /// effort 2 wrote 434,730 bytes in 0.3 s, effort 4 345,381 in 2 s, effort 7 232,852 in 9 s and effort 9 217,340 in
     /// 35 s, against 308,810 for the PNG the reference was before.
     /// </summary>
-    inline constexpr conjure::u32 REFERENCE_EFFORT = 7;
+    inline constexpr conjure::u32 REFERENCE_EFFORT = conjure::testing::GOLDEN_JXL_EFFORT;
 
     /// <summary>
     /// Reads a lossless image the goldens keep (a reference): a JPEG XL file, decoded
@@ -174,30 +175,9 @@ namespace kit_test {
     /// mean absolute error over the colour channels (alpha left out: it is opaque in both) stays at or below
     /// maxMeanAbsoluteError, so a change of a whole fill within the tolerance fails too.
     /// </summary>
-    struct kit_limits {
-        conjure::u8 channelTolerance = 3;
-        conjure::u32 maxMismatchedPixels = 64;
-        conjure::u32 maxCluster = 8;
-        conjure::f32 maxMeanAbsoluteError = 0.25f;
-    };
-
-    /// <summary>
-    /// The limits every kit golden is compared under.
-    /// </summary>
-    inline constexpr kit_limits KIT_LIMITS = {};
-
-    /// <summary>
-    /// The verdict of compare_kit_images().
-    /// </summary>
-    struct kit_comparison {
-        bool passed = false;
-        bool dimensionMismatch = false;
-        bool identical = false;                         // every byte equal
-        conjure::u32 mismatchedPixels = 0;
-        conjure::u32 largestCluster = 0;                // pixels of the largest 8-connected cluster of mismatches
-        conjure::f32 meanAbsoluteError = 0.0f;          // over the colour channels of every pixel
-        std::string message = {};                       // one line a CHECK_MESSAGE can print
-    };
+    using kit_limits = conjure::testing::ui_golden_limits;
+    using kit_comparison = conjure::testing::ui_golden_comparison;
+    inline constexpr kit_limits KIT_LIMITS = conjure::testing::UI_GOLDEN_LIMITS;
 
     /// <summary>
     /// Compares two images under 'limits' (pure: no files). Images of different sizes fail at once.

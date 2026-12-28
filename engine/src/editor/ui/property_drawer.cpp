@@ -1015,6 +1015,7 @@ namespace conjure::editor::ui {
             const std::array<f32, 3> before = degrees;
             kit::angle_field_props props = {};
             props.speed = ANGLE_SPEED;
+            props.rounded = true;
             props.marks = context.marks;
             (void) kit::angle_field(VALUE_KEY, degrees, props, bounds);
             if (!accept_float_edit(before, degrees)) {

@@ -73,6 +73,7 @@
     #include "conjure/testing/golden_image.h"
     #include "conjure/testing/raster_draw_list.h"
     #include "conjure/testing/soft_raster.h"
+    #include "conjure/testing/ui_golden.h"
     #include "conjure/text/glyph_atlas.h"
     #include "conjure/text/glyph_pool.h"
     #include "conjure/text/text_layout.h"
@@ -6388,107 +6389,6 @@ namespace {
         return picture;
     }
 
-    // The UI goldens' limits (docs/design/19_ui_system.md 21.4): a channel difference of 3, at most 64 pixels past
-    // it and none of them in an 8-connected cluster above 8 pixels, a mean error of at most 0.25 over the colour
-    // channels, as the UI goldens measure it. golden_image's mean error counts alpha as a fourth channel, so with
-    // alpha equal it would let the colour error reach 0.333; the colour and the alpha errors are checked apart.
-    constexpr u8 EXPORT_HUD_CHANNEL_TOLERANCE = 3;
-    constexpr u32 EXPORT_HUD_MAX_MISMATCHED = 64;
-    constexpr u32 EXPORT_HUD_MAX_CLUSTER = 8;
-    constexpr f32 EXPORT_HUD_MAX_MEAN_ERROR = 0.25f;
-
-    /// <summary>
-    /// The mean absolute difference of two pictures over the red, green and blue channels of every pixel (colour) and
-    /// over the alpha channel (alpha), out of 255.
-    /// </summary>
-    struct export_hud_mean_errors {
-        f32 colour = 0.0f;
-        f32 alpha = 0.0f;
-    };
-
-    /// <summary>
-    /// The mean errors of 'actual' against 'reference'; both images are the same size.
-    /// </summary>
-    [[nodiscard]] export_hud_mean_errors export_hud_mean_errors_of(
-      const core::image &reference,
-      const core::image &actual
-    ) {
-        const std::span<const std::byte> expected = reference.pixels();
-        const std::span<const std::byte> observed = actual.pixels();
-        const usize pixelCount = expected.size() / core::image::BYTES_PER_PIXEL;
-        u64 colourSum = 0;
-        u64 alphaSum = 0;
-        for (usize pixel = 0; pixel < pixelCount; ++pixel) {
-            for (usize channel = 0; channel < core::image::BYTES_PER_PIXEL; ++channel) {
-                const usize at = pixel * core::image::BYTES_PER_PIXEL + channel;
-                const i32 delta = static_cast<i32>(std::to_integer<u8>(expected[at]))
-                  - static_cast<i32>(std::to_integer<u8>(observed[at]));
-                const u64 size = static_cast<u64>(delta < 0 ? -delta : delta);
-                if (channel < 3) {
-                    colourSum += size;
-                } else {
-                    alphaSum += size;
-                }
-            }
-        }
-        export_hud_mean_errors errors = {};
-        if (pixelCount > 0) {
-            errors.colour = static_cast<f32>(static_cast<f64>(colourSum) / static_cast<f64>(pixelCount * 3));
-            errors.alpha = static_cast<f32>(static_cast<f64>(alphaSum) / static_cast<f64>(pixelCount));
-        }
-        return errors;
-    }
-
-    /// <summary>
-    /// The largest 8-connected cluster of pixels of 'actual' that differ from 'reference' by more than
-    /// EXPORT_HUD_CHANNEL_TOLERANCE in a channel; both images are the same size.
-    /// </summary>
-    [[nodiscard]] u32 export_hud_largest_cluster(const core::image &reference, const core::image &actual) {
-        const u32 width = actual.width();
-        const u32 height = actual.height();
-        const std::span<const std::byte> expected = reference.pixels();
-        const std::span<const std::byte> observed = actual.pixels();
-        std::vector<u8> mismatched(static_cast<usize>(width) * height, 0);
-        for (usize pixel = 0; pixel < mismatched.size(); ++pixel) {
-            for (usize channel = 0; channel < core::image::BYTES_PER_PIXEL; ++channel) {
-                const usize at = pixel * core::image::BYTES_PER_PIXEL + channel;
-                const i32 delta = static_cast<i32>(std::to_integer<u8>(expected[at]))
-                  - static_cast<i32>(std::to_integer<u8>(observed[at]));
-                if (delta > EXPORT_HUD_CHANNEL_TOLERANCE || -delta > EXPORT_HUD_CHANNEL_TOLERANCE) {
-                    mismatched[pixel] = 1;
-                }
-            }
-        }
-        u32 largest = 0;
-        std::vector<usize> pending = {};
-        for (usize start = 0; start < mismatched.size(); ++start) {
-            if (mismatched[start] == 0) {
-                continue;
-            }
-            u32 size = 0;
-            mismatched[start] = 0;
-            pending.push_back(start);
-            while (!pending.empty()) {
-                const usize cell = pending.back();
-                pending.pop_back();
-                ++size;
-                const i64 x = static_cast<i64>(cell % width);
-                const i64 y = static_cast<i64>(cell / width);
-                for (i64 ny = std::max<i64>(y - 1, 0); ny <= std::min<i64>(y + 1, i64{height} - 1); ++ny) {
-                    for (i64 nx = std::max<i64>(x - 1, 0); nx <= std::min<i64>(x + 1, i64{width} - 1); ++nx) {
-                        const usize next = static_cast<usize>(ny) * width + static_cast<usize>(nx);
-                        if (mismatched[next] != 0) {
-                            mismatched[next] = 0;
-                            pending.push_back(next);
-                        }
-                    }
-                }
-            }
-            largest = std::max(largest, size);
-        }
-        return largest;
-    }
-
     /// <summary>
     /// Boots the exported folder in process at the HUD's size with the renderer on the null device ('scripting'
     /// configures the script runtime and the scripting bindings are added as the runtime adds them, so the script's
@@ -6522,8 +6422,7 @@ namespace {
 
     /// <summary>
     /// Checks the HUD the exported folder draws (export_hud_boot) against the reference picture of "Score 120" under
-    /// the UI goldens' limits: golden_image's three, then the colour and alpha mean errors and the cluster limit
-    /// against the reference it read.
+    /// the UI limits before writing any pictures. Check the pixels again after a successful read or update.
     /// </summary>
     void export_hud_check_picture(
       const std::filesystem::path &outputDir,
@@ -6533,10 +6432,12 @@ namespace {
         conjure::testing::golden_options options = {};
         options.referenceRoot = std::filesystem::path(CONJURE_ENGINE_TEST_DATA_DIR);
         options.backendName = "score_120";
-        options.channelTolerance = EXPORT_HUD_CHANNEL_TOLERANCE;
+        constexpr auto limits = conjure::testing::UI_GOLDEN_LIMITS;
+        options.channelTolerance = limits.channelTolerance;
         options.maxMismatchFraction =
-          static_cast<f32>(EXPORT_HUD_MAX_MISMATCHED) / static_cast<f32>(EXPORT_HUD_WIDTH * EXPORT_HUD_HEIGHT);
-        options.maxMeanAbsoluteError = EXPORT_HUD_MAX_MEAN_ERROR;
+          static_cast<f32>(limits.maxMismatchedPixels) / static_cast<f32>(EXPORT_HUD_WIDTH * EXPORT_HUD_HEIGHT);
+        options.maxMeanAbsoluteError = limits.maxMeanAbsoluteError;
+        options.requireUiLimits = true;
         const conjure::testing::golden_result verdict =
           conjure::testing::golden_image::compare("ui_export", picture, options);
         CHECK_MESSAGE(verdict.passed, verdict.message);
@@ -6553,17 +6454,10 @@ namespace {
         core::image expected(top.width, top.height);
         REQUIRE(top.pixels.size() == expected.pixels().size());
         std::copy(top.pixels.begin(), top.pixels.end(), expected.pixels().begin());
-        const export_hud_mean_errors errors = export_hud_mean_errors_of(expected, picture);
-        CHECK(errors.colour <= EXPORT_HUD_MAX_MEAN_ERROR);
-        CHECK(errors.alpha <= EXPORT_HUD_MAX_MEAN_ERROR);
-        if (verdict.mismatchPixelCount == 0) {
-            return;
-        }
-        const u32 cluster = export_hud_largest_cluster(expected, picture);
-        CHECK_MESSAGE(
-          cluster <= EXPORT_HUD_MAX_CLUSTER,
-          std::format("{} differing pixels touch (limit {})", cluster, EXPORT_HUD_MAX_CLUSTER)
-        );
+        const auto errors = conjure::testing::compare_ui_images(expected, picture, limits, true);
+        CHECK(errors.meanAbsoluteError <= limits.maxMeanAbsoluteError);
+        CHECK(errors.alphaMeanAbsoluteError <= limits.maxMeanAbsoluteError);
+        CHECK_MESSAGE(errors.largestCluster <= limits.maxCluster, errors.message);
     }
 #endif
 }

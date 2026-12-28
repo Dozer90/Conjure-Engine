@@ -391,6 +391,7 @@ namespace conjure::editor::kit {
         field_mark_flags marks = field_mark_flags::NONE;
         u8 mixed = 0;                           // as vector_field_props::mixed
         f32 width = 0.0f;                       // at the cursor: 0 takes the width left on the line
+        bool rounded = false;                   // show up to three decimals at rest, as in number_field_props
     };
 
     /// <summary>

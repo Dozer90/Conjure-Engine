@@ -30,12 +30,15 @@
 #include "conjure/editor/user_settings.h"
 
 #include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_meta.h"
 #include "conjure/core/assert.h"
 #include "conjure/core/error.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/platform_detect.h"
+#include "conjure/core/runtime_loading.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
+#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/engine/engine_version.h"
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/project.h"
@@ -1349,7 +1352,107 @@ namespace conjure::editor::ui {
     /*===========================================================================*/
     // Dialogs
 
+    // A replacement is permission for these two files and this sidecar only. Keep the command's original options
+    // and destination while the question is up. Only Import and Replace read the files, never a passing frame.
+    struct editor_workspace::import_replacement {
+        struct file {
+            std::filesystem::path path = {};
+            core::vfs::native_file_identity identity = {};
+            std::string contents = {};
+
+            [[nodiscard]] bool operator==(const file &other) const noexcept {
+                return path == other.path && identity.same_file_and_time(other.identity) &&
+                  identity.changeTime == other.identity.changeTime && contents == other.contents;
+            }
+        };
+
+        scene_moment moment = {};
+        std::filesystem::path project = {};
+        dialog_kind form = dialog_kind::NONE;
+        protocol_request request = {};
+        std::array<file, 3> files = {};
+        std::string destination = "";       // the existing file, from the assets folder
+
+        [[nodiscard]] static bool read(file &entry, bool optional) {
+            std::error_code error = {};
+            const auto status = std::filesystem::symlink_status(core::native_path(entry.path), error);
+            if (optional && status.type() == std::filesystem::file_type::not_found) {
+                return true;
+            }
+            if (error || !std::filesystem::is_regular_file(status)) {
+                return false;
+            }
+            const auto before = core::vfs::identify_native_file(entry.path);
+            const auto contents = core::runtime_loading::file_identity(entry.path);
+            const auto after = core::vfs::identify_native_file(entry.path);
+            if (!before.has_value() || !contents.has_value() || !after.has_value() ||
+              !before->same_file_and_time(*after) || before->changeTime != after->changeTime) {
+                return false;
+            }
+            entry.identity = *after;
+            entry.contents = contents.value();
+            return true;
+        }
+
+        // A relative path that becomes an asset would reimport it in place instead of copying the approved file.
+        [[nodiscard]] bool source_is_copy(editor_context &context) const {
+            const auto source = request.args.root()["source"].as_string();
+            return source.find("://") == std::string_view::npos && (support::path_from_utf8(source).is_absolute() ||
+              !context.filesystem().exists(std::string(EDITOR_WORKSPACE_MENUS_ASSETS_SCHEME) + std::string(source)));
+        }
+
+        [[nodiscard]] bool capture(editor_context &context, std::string_view existing) {
+            if (!context.has_project() || !context.play().is_editing() || !source_is_copy(context)) {
+                return false;
+            }
+            moment = context.moment();
+            project = context.project()->file_path();
+            const auto typed = support::path_from_utf8(request.args.root()["source"].as_string());
+            files[0].path = context.project()->root_directory() / typed;
+            destination = existing;
+            files[1].path = context.project()->assets_directory() / support::path_from_utf8(existing);
+            files[2].path = context.project()->assets_directory() /
+              support::path_from_utf8(assets::meta_path_of(existing));
+            std::error_code error = {};
+            const bool same = std::filesystem::equivalent(
+              core::native_path(files[0].path), core::native_path(files[1].path), error
+            );
+            return !same && !error && read(files[0], false) && read(files[1], false) && read(files[2], true);
+        }
+
+        [[nodiscard]] bool current(editor_context &context, std::string &problem) const {
+            if (!context.has_project() || context.project()->file_path() != project ||
+              context.moment() != moment || !context.play().is_editing() || !source_is_copy(context)) {
+                problem = "The project, Play state, or source changed. Check the paths and try again.";
+                return false;
+            }
+            for (usize i = 0; i < files.size(); ++i) {
+                file now = {.path = files[i].path};
+                if (!read(now, i == 2) || now != files[i]) {
+                    problem = std::format(
+                      "The file changed or could not be checked. Check {} and try again.",
+                      support::native_path_text(now.path)
+                    );
+                    return false;
+                }
+            }
+            return true;
+        }
+    };
+
+    bool editor_workspace::recheck_import(editor_context &context, const protocol_request &request) {
+        const auto held = std::move(mUnrecordedImport);
+        if (!held || held->request.id != request.id || held->current(context, mDialogProblem)) {
+            return true;
+        }
+        // Continue is a second dispatch. The original form still owns both path fields.
+        mDialog = held->form;
+        mDialogOpenRequested = true;
+        return false;
+    }
+
     void editor_workspace::open_dialog(editor_context &context, dialog_kind kind) {
+        mReplaceImport.reset();
         mDialog = kind;
         mDialogOpenRequested = true;
         mDialogProblem.clear();
@@ -1423,6 +1526,7 @@ namespace conjure::editor::ui {
         }
         if (!kit::is_popup_open(key)) {
             // Closed by ImGui itself: whatever the prompt held is dropped with it.
+            mReplaceImport.reset();
             if (drawn == dialog_kind::UNSAVED_CHANGES || drawn == dialog_kind::STOP_EXPORT ||
                 drawn == dialog_kind::IMPORT_SETTINGS) {
                 mPending.reset();
@@ -1569,6 +1673,40 @@ namespace conjure::editor::ui {
             case dialog_kind::IMPORT_MUSIC:
             case dialog_kind::IMPORT_SOUND: {
                 const bool audio = kind != dialog_kind::IMPORT_ASSET;
+                if (mReplaceImport) {
+                    const auto held = mReplaceImport;
+                    question.set_title("Replace File");
+                    question.set_title_icon(icons::of_asset(held->destination));
+                    question.add_text_line("Replace the existing file with the new one?");
+                    question.add_label_line("Existing File", string_builder().append_asset_ref(held->destination));
+                    question.add_label_line("New File", support::native_path_text(held->files[0].path));
+                    question.add_button("Replace", button_look::DESTRUCTIVE, [&] {
+                        mReplaceImport.reset();
+                        if (!held->current(context, mDialogProblem)) {
+                            return false;
+                        }
+                        mDialogProblem.clear();
+                        held->request.args.set("overwrite", true);
+                        const auto imported = support::run_request(context, held->request);
+                        if (imported.has_value()) {
+                            return true;
+                        }
+                        const auto &asked = context.unrecorded_prompt();
+                        if (asked && asked->request.id == held->request.id) {
+                            mUnrecordedImport = held;
+                            return true;
+                        }
+                        mDialogProblem = imported.get_error().message();
+                        return false;
+                    });
+                    question.add_button("Cancel", button_look::PLAIN, [&] {
+                        mReplaceImport.reset();
+                        mDialogProblem.clear();
+                        return false;
+                    });
+                    close = question.draw(dialog);
+                    break;
+                }
                 question.add_widgets([&] {
                     system_path_field(
                       dialog,
@@ -1630,6 +1768,18 @@ namespace conjure::editor::ui {
                     const bool copies = !inside || !destination.empty();
                     if (copies && !name.empty() && context.filesystem().exists(target)) {
                         mDialogProblem = "There is already a file with this name in that folder.";
+                        auto offer = std::make_shared<import_replacement>();
+                        offer->form = kind;
+                        offer->request.id = make_id(std::format("replace-import-{}", mFramesDrawn));
+                        offer->request.command = "asset.import";
+                        offer->request.args = std::move(args);
+                        const auto relative =
+                          std::string_view(target).substr(EDITOR_WORKSPACE_MENUS_ASSETS_SCHEME.size());
+                        if (offer->capture(context, relative)) {
+                            mReplaceImport = std::move(offer);
+                        } else {
+                            mDialogProblem += " Check both files in Edit mode and try again.";
+                        }
                         return false;
                     }
                     seed_model_collision(context, args);

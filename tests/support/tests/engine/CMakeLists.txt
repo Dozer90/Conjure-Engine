@@ -27,6 +27,7 @@ set(CONJURE_SUPPORT_ENGINE_TEST_SOURCES
     test_recording_window.cpp
     test_sample_project.cpp
     test_soft_raster.cpp
+    test_ui_golden.cpp
     test_world_builder.cpp
 )
 

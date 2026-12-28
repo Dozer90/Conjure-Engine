@@ -306,6 +306,9 @@ namespace conjure::editor::ui {
             std::string mDialogSecondField = "";
             std::unique_ptr<new_project_form> mNewProject{};    // File > New project's fields
             std::string mDialogProblem = "";
+            struct import_replacement;
+            std::shared_ptr<import_replacement> mReplaceImport = {};
+            std::shared_ptr<const import_replacement> mUnrecordedImport = {};
             std::string mMessage = "";
             std::filesystem::path mMissingRecent = {};
             std::string mPanelToShow = "";              // show_panel(): focused when it next draws
@@ -820,6 +823,7 @@ namespace conjure::editor::ui {
             /// The question about a change too large to undo ("Continue without undo?").
             /// </summary>
             void draw_unrecorded_prompt(editor_context &context);
+            [[nodiscard]] bool recheck_import(editor_context &context, const protocol_request &request);
 
             /// <summary>
             /// "Move the scripts into assets?" while the context's script_move_prompt() has something to move: the

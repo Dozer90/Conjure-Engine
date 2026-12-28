@@ -1003,11 +1003,11 @@ namespace conjure::editor::kit {
             struct hook_bridge;
 
             /// <summary>
-            /// A window undock() took out of its node, and where its corner goes once ImGui has undocked it.
+            /// A window undock() took out of its node, and the centred rectangle for its first floating frame.
             /// </summary>
             struct pending_undock {
                 u32 window = 0;
-                math::vec2 corner = math::vec2(0.0f);
+                rect place = {};
             };
 
             std::vector<pending_undock> mUndocks = {};  // carried out at the next NewFrame (the memory is reused)
@@ -1054,10 +1054,9 @@ namespace conjure::editor::kit {
 
             /// <summary>
             /// Takes the panel's window out of its dock node into a floating node of its own (the tab context menu's
-            /// Undock): ImGui undocks it at the next NewFrame, as large as it was (at most 90 % of the work area,
-            /// ImGui's rule), and the chrome then moves its corner one bar height (TAB_BAR) right and down from where
-            /// it was docked, as far as the main viewport's work area holds the window, so the node it left shows
-            /// behind it. False, doing nothing, when the window is gone or undocking would not take it out of a node
+            /// Undock). At the next NewFrame the chrome centres and focuses it, keeping its size up to the normal
+            /// floating panel size at this scale, with room for the work area margins (first_floating_place).
+            /// False, doing nothing, when the window is gone or undocking would not take it out of a node
             /// (alone in a floating node, or loose: panel_chrome::can_undock() says so for the last begin). Inside a
             /// frame, on the context begin_frame() installed the hooks on (elsewhere the window undocks in place).
             /// </summary>

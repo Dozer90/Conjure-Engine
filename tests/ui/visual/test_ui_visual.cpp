@@ -1,6 +1,7 @@
 #include "conjure/testing/doctest.h"
 #include "conjure/testing/soft_raster.h"
 #include "conjure/testing/test_environment.h"
+#include "conjure/testing/ui_golden.h"
 #include "freetype_test_support.h"
 #include "text_test_support.h"
 #include "ui_paint_support.h"
@@ -13,8 +14,6 @@
 #include "conjure/core/image.h"
 #include "conjure/core/result.h"
 #include "conjure/core/vfs/native_file_system.h"
-#include "conjure/renderer/jpeg_xl.h"
-#include "conjure/renderer/texture_asset.h"
 #include "conjure/text/glyph_pool.h"
 #include "conjure/text/register.h"
 
@@ -24,7 +23,6 @@
 #include <cstdlib>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <span>
 #include <string>
 #include <string_view>
@@ -37,7 +35,7 @@
 // scaled and mirrored, and one that keeps its shape on a wider surface, run through the runtime's frame steps at three
 // surfaces with the engine font rasterised by the build's conjure_freetype, drawn by soft_raster over an opaque
 // backdrop and compared with a lossless JPEG XL reference in tests/ui/data/ui_golden/<kind>_<width>x<height>.jxl. The
-// limits are the widget kit's, fixed here (ui_visual_limits below). --conjure-update-golden writes a reference whose
+// limits are the widget kit's, shared through ui_golden.h. --conjure-update-golden writes a reference whose
 // pixels differ at all; a failing comparison leaves actual.png and diff.png under <test output>/ui_golden/<name>/.
 
 using namespace conjure;
@@ -46,27 +44,8 @@ using namespace conjure::ui::testing;
 
 namespace {
 
-    /// <summary>
-    /// The limits every UI golden is compared under (the kit's, 21.4); never retuned to make a run pass.
-    /// </summary>
-    struct ui_visual_limits {
-        u8 channelTolerance = 3;
-        u32 maxMismatchedPixels = 64;
-        u32 maxCluster = 8;
-        f32 maxMeanAbsoluteError = 0.25f;
-    };
-
-    constexpr ui_visual_limits UI_VISUAL_LIMITS = {};
-
-    struct ui_visual_comparison {
-        bool passed = false;
-        bool sameSize = false;
-        bool identical = false;
-        u32 mismatchedPixels = 0;
-        u32 largestCluster = 0;
-        f32 meanAbsoluteError = 0.0f;
-        std::string message = {};
-    };
+    using ui_visual_comparison = conjure::testing::ui_golden_comparison;
+    using conjure::testing::compare_ui_images;
 
     // The surfaces each element kind is drawn at: below, at and above the 1920x1080 reference, the last wider.
     struct ui_visual_surface {
@@ -91,114 +70,6 @@ namespace {
     // The most frames a screen takes to draw every glyph from the pool (the rasterise budget spreads a cold screen).
     constexpr u32 UI_VISUAL_MAX_FRAMES = 8;
 
-    /// <summary>
-    /// The largest 8-connected cluster of set cells in a width x height mask; the mask is cleared on the way.
-    /// </summary>
-    [[nodiscard]] u32 ui_visual_largest_cluster(std::vector<u8> &mask, u32 width, u32 height) {
-        u32 largest = 0;
-        std::vector<usize> pending = {};
-        for (usize start = 0; start < mask.size(); ++start) {
-            if (mask[start] == 0) {
-                continue;
-            }
-            u32 size = 0;
-            mask[start] = 0;
-            pending.push_back(start);
-            while (!pending.empty()) {
-                const usize cell = pending.back();
-                pending.pop_back();
-                ++size;
-                const i64 x = static_cast<i64>(cell % width);
-                const i64 y = static_cast<i64>(cell / width);
-                for (i64 dy = -1; dy <= 1; ++dy) {
-                    for (i64 dx = -1; dx <= 1; ++dx) {
-                        const i64 nx = x + dx;
-                        const i64 ny = y + dy;
-                        if (nx < 0 || ny < 0 || nx >= static_cast<i64>(width) || ny >= static_cast<i64>(height)) {
-                            continue;
-                        }
-                        const usize next = static_cast<usize>(ny) * width + static_cast<usize>(nx);
-                        if (mask[next] != 0) {
-                            mask[next] = 0;
-                            pending.push_back(next);
-                        }
-                    }
-                }
-            }
-            largest = std::max(largest, size);
-        }
-        return largest;
-    }
-
-    /// <summary>
-    /// Compares two images under 'limits'; images of different sizes fail at once. The mean error is over the
-    /// colour channels (both images are opaque).
-    /// </summary>
-    [[nodiscard]] ui_visual_comparison ui_visual_compare(
-      const core::image &reference,
-      const core::image &actual,
-      const ui_visual_limits &limits = UI_VISUAL_LIMITS
-    ) {
-        ui_visual_comparison verdict = {};
-        if (reference.width() != actual.width() || reference.height() != actual.height()) {
-            verdict.message = std::format(
-              "the reference is {}x{}, the actual image {}x{}",
-              reference.width(),
-              reference.height(),
-              actual.width(),
-              actual.height()
-            );
-            return verdict;
-        }
-        verdict.sameSize = true;
-        const std::span<const std::byte> expected = reference.pixels();
-        const std::span<const std::byte> observed = actual.pixels();
-        verdict.identical = std::equal(expected.begin(), expected.end(), observed.begin(), observed.end());
-        const usize pixelCount = expected.size() / core::image::BYTES_PER_PIXEL;
-        std::vector<u8> mismatched(verdict.identical ? 0 : pixelCount, 0);
-        u64 colourSum = 0;
-        for (usize pixel = 0; pixel < pixelCount && !verdict.identical; ++pixel) {
-            const usize offset = pixel * core::image::BYTES_PER_PIXEL;
-            i32 largest = 0;
-            for (usize channel = 0; channel < core::image::BYTES_PER_PIXEL; ++channel) {
-                const i32 delta = std::abs(
-                  static_cast<i32>(std::to_integer<u8>(expected[offset + channel])) -
-                  static_cast<i32>(std::to_integer<u8>(observed[offset + channel]))
-                );
-                largest = std::max(largest, delta);
-                colourSum += channel < 3 ? static_cast<u64>(delta) : 0;
-            }
-            if (largest > static_cast<i32>(limits.channelTolerance)) {
-                mismatched[pixel] = 1;
-                ++verdict.mismatchedPixels;
-            }
-        }
-        if (pixelCount > 0) {
-            verdict.meanAbsoluteError =
-              static_cast<f32>(static_cast<f64>(colourSum) / static_cast<f64>(pixelCount * 3));
-        }
-        if (verdict.mismatchedPixels > 0) {
-            verdict.largestCluster = ui_visual_largest_cluster(mismatched, reference.width(), reference.height());
-        }
-        verdict.passed = verdict.mismatchedPixels <= limits.maxMismatchedPixels &&
-          verdict.largestCluster <= limits.maxCluster && verdict.meanAbsoluteError <= limits.maxMeanAbsoluteError;
-        verdict.message = std::format(
-          "{} pixels differ by more than {}/255 (limit {}), the largest cluster of them {} (limit {}), mean absolute "
-          "error {:.3f} (limit {:.3f})",
-          verdict.mismatchedPixels,
-          limits.channelTolerance,
-          limits.maxMismatchedPixels,
-          verdict.largestCluster,
-          limits.maxCluster,
-          verdict.meanAbsoluteError,
-          limits.maxMeanAbsoluteError
-        );
-        return verdict;
-    }
-
-    /// <summary>
-    /// The difference of two images of one size, eight times, opaque: what a failing comparison leaves to look at.
-    /// </summary>
     [[nodiscard]] core::image ui_visual_diff(const core::image &reference, const core::image &actual) {
         core::image diff(actual.width(), actual.height());
         const std::span<const std::byte> expected = reference.pixels();
@@ -213,53 +84,6 @@ namespace {
             out[offset] = static_cast<std::byte>(alpha ? 255 : std::min(delta * 8, 255));
         }
         return diff;
-    }
-
-    [[nodiscard]] core::result<core::image> ui_visual_load_reference(const std::filesystem::path &path) {
-        std::error_code failure = {};
-        if (!std::filesystem::is_regular_file(path, failure)) {
-            return core::make_error(core::error_code::NOT_FOUND, "{} does not exist", path.string());
-        }
-        const std::uintmax_t size = std::filesystem::file_size(path, failure);
-        std::ifstream stream(path, std::ios::binary);
-        if (failure || !stream.is_open()) {
-            return core::make_error(core::error_code::IO_FAILURE, "{} cannot be opened", path.string());
-        }
-        std::vector<std::byte> bytes(static_cast<usize>(size));
-        stream.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        if (!stream) {
-            return core::make_error(core::error_code::IO_FAILURE, "{} cannot be read", path.string());
-        }
-        if (!renderer::is_jpeg_xl(bytes)) {
-            return core::make_error(core::error_code::INVALID_ARGUMENT, "{} is not a JPEG XL file", path.string());
-        }
-        // The file is tagged sRGB, so the decoder hands its samples over untouched.
-        CONJURE_TRY_ASSIGN(
-          const renderer::texture_asset decoded,
-          renderer::texture_asset::decode(bytes, renderer::texture_colour_space::SRGB, false)
-        );
-        const renderer::texture_mip &top = decoded.mips().front();
-        core::image image(top.width, top.height);
-        REQUIRE(top.pixels.size() == image.pixels().size());
-        std::copy(top.pixels.begin(), top.pixels.end(), image.pixels().begin());
-        return image;
-    }
-
-    [[nodiscard]] core::result<void> ui_visual_save_reference(
-      const core::image &image,
-      const std::filesystem::path &path
-    ) {
-        renderer::jpeg_xl_encode_options options = {};
-        options.lossless = true;
-        options.colourSpace = renderer::texture_colour_space::SRGB;
-        CONJURE_TRY_ASSIGN(const std::vector<std::byte> encoded, renderer::encode_jpeg_xl(image, options));
-        std::ofstream stream(path, std::ios::binary | std::ios::trunc);
-        stream.write(reinterpret_cast<const char *>(encoded.data()), static_cast<std::streamsize>(encoded.size()));
-        stream.flush();
-        if (!stream) {
-            return core::make_error(core::error_code::IO_FAILURE, "could not write {}", path.string());
-        }
-        return core::result<void>::success();
     }
 
     [[nodiscard]] std::filesystem::path ui_visual_reference_root() {
@@ -277,11 +101,12 @@ namespace {
         std::filesystem::remove(output / "actual.png", ignored);
         std::filesystem::remove(output / "diff.png", ignored);
 
-        const core::result<core::image> loaded = ui_visual_load_reference(reference);
+        const core::result<core::image> loaded =
+          conjure::testing::load_golden_jxl(reference, nullptr, core::error_code::INVALID_ARGUMENT);
         const ui_visual_comparison comparison =
-          loaded.has_value() ? ui_visual_compare(loaded.value(), actual) : ui_visual_comparison{};
+          loaded.has_value() ? compare_ui_images(loaded.value(), actual) : ui_visual_comparison{};
         if (conjure::testing::environment().updateGoldens && !comparison.identical) {
-            CONJURE_CHECK_OK(ui_visual_save_reference(actual, reference));
+            CONJURE_CHECK_OK(conjure::testing::save_golden_jxl(actual, reference));
             MESSAGE("golden reference " << reference.string() << " written from the actual image");
             return;
         }
@@ -290,7 +115,7 @@ namespace {
         }
         std::filesystem::create_directories(output, ignored);
         CONJURE_CHECK_OK(actual.save_png(output / "actual.png"));
-        if (comparison.sameSize) {
+        if (loaded.has_value() && !comparison.dimensionMismatch) {
             CONJURE_CHECK_OK(ui_visual_diff(loaded.value(), actual).save_png(output / "diff.png"));
         }
         FAIL_CHECK(
@@ -548,15 +373,15 @@ TEST_SUITE("ui/visual") {
 
         core::image within = reference;
         within.set_pixel(3, 3, {103, 97, 100, 255});
-        CHECK(ui_visual_compare(reference, within).passed);
-        CHECK(ui_visual_compare(reference, within).mismatchedPixels == 0);
+        CHECK(compare_ui_images(reference, within).passed);
+        CHECK(compare_ui_images(reference, within).mismatchedPixels == 0);
 
         // Eight lone pixels far past the tolerance: scattered, so they pass.
         core::image scattered = reference;
         for (u32 index = 0; index < 8; ++index) {
             scattered.set_pixel(index * 7, index * 7, {255, 0, 0, 255});
         }
-        const ui_visual_comparison spread = ui_visual_compare(reference, scattered);
+        const ui_visual_comparison spread = compare_ui_images(reference, scattered);
         CHECK(spread.passed);
         CHECK(spread.mismatchedPixels == 8);
         CHECK(spread.largestCluster == 1);
@@ -568,7 +393,7 @@ TEST_SUITE("ui/visual") {
                 cluster.set_pixel(x, y, {110, 100, 100, 255});
             }
         }
-        const ui_visual_comparison block = ui_visual_compare(reference, cluster);
+        const ui_visual_comparison block = compare_ui_images(reference, cluster);
         CHECK_FALSE(block.passed);
         CHECK(block.largestCluster == 9);
 
@@ -577,7 +402,7 @@ TEST_SUITE("ui/visual") {
         for (u32 index = 0; index < 65; ++index) {
             crowd.set_pixel((index % 13) * 4 + 1, (index / 13) * 4 + 1, {104, 100, 100, 255});
         }
-        const ui_visual_comparison many = ui_visual_compare(reference, crowd);
+        const ui_visual_comparison many = compare_ui_images(reference, crowd);
         CHECK(many.largestCluster == 1);
         CHECK(many.mismatchedPixels == 65);
         CHECK_FALSE(many.passed);
@@ -587,7 +412,7 @@ TEST_SUITE("ui/visual") {
         for (u32 index = 0; index < 64; ++index) {
             atCount.set_pixel((index % 8) * 4 + 1, (index / 8) * 4 + 1, {104, 100, 100, 255});
         }
-        const ui_visual_comparison sixtyFour = ui_visual_compare(reference, atCount);
+        const ui_visual_comparison sixtyFour = compare_ui_images(reference, atCount);
         CHECK(sixtyFour.mismatchedPixels == 64);
         CHECK(sixtyFour.largestCluster == 1);
         CHECK(sixtyFour.passed);
@@ -599,7 +424,7 @@ TEST_SUITE("ui/visual") {
                 atCluster.set_pixel(x, y, {110, 100, 100, 255});
             }
         }
-        const ui_visual_comparison eight = ui_visual_compare(reference, atCluster);
+        const ui_visual_comparison eight = compare_ui_images(reference, atCluster);
         CHECK(eight.largestCluster == 8);
         CHECK(eight.passed);
 
@@ -608,7 +433,7 @@ TEST_SUITE("ui/visual") {
         for (u32 index = 20; index < 29; ++index) {
             diagonal.set_pixel(index, index, {110, 100, 100, 255});
         }
-        const ui_visual_comparison chain = ui_visual_compare(reference, diagonal);
+        const ui_visual_comparison chain = compare_ui_images(reference, diagonal);
         CHECK(chain.largestCluster == 9);
         CHECK_FALSE(chain.passed);
 
@@ -619,22 +444,22 @@ TEST_SUITE("ui/visual") {
                 quarter.set_pixel(x, y, {101, 101, 101, 255});
             }
         }
-        const ui_visual_comparison atMean = ui_visual_compare(reference, quarter);
+        const ui_visual_comparison atMean = compare_ui_images(reference, quarter);
         CHECK(atMean.mismatchedPixels == 0);
         CHECK(atMean.meanAbsoluteError == 0.25f);
         CHECK(atMean.passed);
         quarter.set_pixel(0, 16, {101, 101, 101, 255});
-        const ui_visual_comparison pastMean = ui_visual_compare(reference, quarter);
+        const ui_visual_comparison pastMean = compare_ui_images(reference, quarter);
         CHECK(pastMean.meanAbsoluteError > 0.25f);
         CHECK_FALSE(pastMean.passed);
 
         // A whole fill one step off: within the tolerance everywhere, but the mean error is 1.
-        const ui_visual_comparison shifted = ui_visual_compare(reference, ui_visual_flat(64, 64, {101, 101, 101, 255}));
+        const ui_visual_comparison shifted = compare_ui_images(reference, ui_visual_flat(64, 64, {101, 101, 101, 255}));
         CHECK(shifted.mismatchedPixels == 0);
         CHECK_FALSE(shifted.passed);
 
-        CHECK_FALSE(ui_visual_compare(reference, ui_visual_flat(64, 63, grey)).passed);
-        CHECK(ui_visual_compare(reference, reference).identical);
+        CHECK_FALSE(compare_ui_images(reference, ui_visual_flat(64, 63, grey)).passed);
+        CHECK(compare_ui_images(reference, reference).identical);
     }
 
     TEST_CASE("ui_visual - panels match their references at three surfaces") {

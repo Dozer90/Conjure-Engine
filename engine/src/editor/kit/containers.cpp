@@ -1958,14 +1958,24 @@ namespace conjure::editor::kit {
         if (window == nullptr || !undockable(*window)) {
             return false;
         }
-        // ImGui leaves an undocked window where its node was: moved by a bar it shows as floating, over the node it
-        // left (whose other tabs stay in sight), and the move waits until NewFrame has taken it out (place_undocked).
+        // A tab against two edges can land exactly over the tab it left. Use the same centre and
+        // margins as a newly floated panel. Measure now, before ImGui limits the undocked size.
         ImGui::DockContextQueueUndockWindow(context, window);
-        const f32 step = mBarHeight > 0.0f ? mBarHeight : window->TitleBarHeight;
-        pending_undock pending = {};
-        pending.window = window->ID;
-        pending.corner = math::vec2(window->Pos.x + step, window->Pos.y + step);
-        mUndocks.push_back(pending);
+        const kit_context *kit = current();
+        const token_set fallback = {};
+        const token_set &tokens = kit != nullptr ? kit->tokens() : fallback;
+        const ImGuiViewport &viewport = *ImGui::GetMainViewport();
+        const math::vec2 size(
+          std::min(window->SizeFull.x / tokens.scale, FLOATING_PANEL_WIDTH),
+          std::min(window->SizeFull.y / tokens.scale, FLOATING_PANEL_HEIGHT)
+        );
+        const rect place = first_floating_place(
+          size,
+          math::vec2(viewport.WorkPos.x, viewport.WorkPos.y),
+          math::vec2(viewport.WorkSize.x, viewport.WorkSize.y),
+          tokens
+        );
+        mUndocks.push_back({window->ID, place});
         return true;
     }
 
@@ -2012,19 +2022,16 @@ namespace conjure::editor::kit {
         if (mUndocks.empty()) {
             return;
         }
-        const ImGuiViewport &viewport = *ImGui::GetMainViewport();
-        const ImVec2 workMin = viewport.WorkPos;
-        const ImVec2 workMax(viewport.WorkPos.x + viewport.WorkSize.x, viewport.WorkPos.y + viewport.WorkSize.y);
         for (const pending_undock &pending : mUndocks) {
             ImGuiWindow *window = ImGui::FindWindowByID(pending.window);
             // Still in a node (the request was dropped, or a dock came after it): the node places the window.
             if (window == nullptr || window->DockNode != nullptr) {
                 continue;
             }
-            // Inside the work area as far as it holds the window; one larger than the area keeps its corner there.
-            const f32 x = std::max(workMin.x, std::min(pending.corner.x, workMax.x - window->SizeFull.x));
-            const f32 y = std::max(workMin.y, std::min(pending.corner.y, workMax.y - window->SizeFull.y));
-            ImGui::SetWindowPos(window, ImVec2(x, y), ImGuiCond_Always);
+            const rect &place = pending.place;
+            ImGui::SetWindowSize(window, ImVec2(place.width(), place.height()), ImGuiCond_Always);
+            ImGui::SetWindowPos(window, ImVec2(place.min.x, place.min.y), ImGuiCond_Always);
+            ImGui::FocusWindow(window, ImGuiFocusRequestFlags_UnlessBelowModal);
         }
         mUndocks.clear();
     }

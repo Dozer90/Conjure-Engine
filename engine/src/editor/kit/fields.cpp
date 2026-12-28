@@ -1459,6 +1459,7 @@ namespace conjure::editor::kit {
         number.minimum = props.minimum;
         number.maximum = props.maximum;
         number.decimals = props.decimals;
+        number.rounded = props.rounded;
         number.height = props.height;
         number.unit = ANGLE_UNIT;
         if (degrees.size() == 1) {

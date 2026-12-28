@@ -5410,6 +5410,144 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(editor_test::read_text_file(source) == picture);
     }
 
+    TEST_CASE("editor_workspace - only Replace copies over the file and Undo puts it back") {
+        editor_test::headless_editor editor = {};
+        const auto target = editor.project_directory() / "assets" / "rock.cmat";
+        const auto source = editor.project_directory() / "incoming" / "rock.cmat";
+        constexpr std::string_view OLD = R"({"name":"old","metallicFactor":0.25})";
+        constexpr std::string_view INCOMING = R"({"name":"new","metallicFactor":0.75})";
+        editor_test::write_file_with_folders(target, OLD);
+        editor_test::write_file_with_folders(source, INCOMING);
+        (void) editor.ok("asset.import", core::json::object({{"source", "rock.cmat"}}));
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        constexpr const char *KEY = "import_asset";
+        click_menu(editor, workspace, scope, "Assets", "Import...");
+        type_into_dialog(editor, workspace, scope, KEY, "file", source.generic_string().c_str(), false);
+        const auto before = editor.context().undo().size();
+        click_dialog_button(editor, workspace, scope, KEY, "confirm");
+        REQUIRE(popup_open(editor, workspace, scope, KEY));
+        REQUIRE(editor_test::read_text_file(target) == OLD);
+        REQUIRE(editor.context().undo().size() == before);
+        SUBCASE("Cancel keeps the paths for a fresh attempt") {
+            click_dialog_button(editor, workspace, scope, KEY, "cancel");
+            REQUIRE(popup_open(editor, workspace, scope, KEY));
+            CHECK(editor_test::read_text_file(target) == OLD);
+            CHECK(editor.context().undo().size() == before);
+            click_dialog_button(editor, workspace, scope, KEY, "confirm");
+            REQUIRE(popup_open(editor, workspace, scope, KEY));
+            CHECK(editor_test::read_text_file(target) == OLD);
+        }
+        SUBCASE("Replace on the first attempt") {
+            CHECK_FALSE(workspace.dialog_problem().empty());
+        }
+        click_dialog_button(editor, workspace, scope, KEY, "confirm");
+        CHECK_FALSE(popup_open(editor, workspace, scope, KEY));
+        CHECK(editor_test::read_text_file(target) == INCOMING);
+        CHECK(editor.context().undo().size() == before + 1);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(target) == OLD);
+        CHECK(editor_test::read_text_file(source) == INCOMING);
+    }
+
+    TEST_CASE("editor_workspace - Replace refuses a changed source or destination or sidecar or Play session") {
+        editor_test::headless_editor editor = {};
+        const auto target = editor.project_directory() / "assets" / "stone.cmat";
+        const auto meta = editor.project_directory() / "assets" / "stone.cmat.meta";
+        const auto source = editor.project_directory() / "incoming" / "stone.cmat";
+        editor_test::write_file_with_folders(target, R"({"name":"old"})");
+        editor_test::write_file_with_folders(source, R"({"name":"new"})");
+        (void) editor.ok("asset.import", core::json::object({{"source", "stone.cmat"}}));
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        constexpr const char *KEY = "import_asset";
+        click_menu(editor, workspace, scope, "Assets", "Import...");
+        type_into_dialog(editor, workspace, scope, KEY, "file", source.generic_string().c_str(), false);
+        click_dialog_button(editor, workspace, scope, KEY, "confirm");
+        REQUIRE(popup_open(editor, workspace, scope, KEY));
+        SUBCASE("the source changes at the same size") {
+            editor_test::write_file_with_folders(source, R"({"name":"two"})");
+        }
+        SUBCASE("the destination changes") {
+            editor_test::write_file_with_folders(target, R"({"name":"mine"})");
+        }
+        SUBCASE("the source moves away") {
+            std::error_code error = {};
+            std::filesystem::rename(source, source.parent_path() / "other.cmat", error);
+            REQUIRE_FALSE(error);
+        }
+        SUBCASE("a different sidecar has identical contents") {
+            std::error_code error = {};
+            const auto other = meta.parent_path() / "saved.meta";
+            std::filesystem::rename(meta, other, error);
+            REQUIRE_FALSE(error);
+            editor_test::write_file_with_folders(meta, editor_test::read_text_file(other));
+        }
+        SUBCASE("Play starts and stops while the question is up") {
+            (void) editor.ok("play.start");
+            (void) editor.ok("play.stop");
+        }
+        const auto before = editor.context().undo().size();
+        const auto previous = editor_test::read_text_file(target);
+        const auto settings = editor_test::read_text_file(meta);
+        click_dialog_button(editor, workspace, scope, KEY, "confirm");
+        CHECK(popup_open(editor, workspace, scope, KEY));
+        CHECK_FALSE(workspace.dialog_problem().empty());
+        CHECK(editor.context().undo().size() == before);
+        CHECK(editor_test::read_text_file(target) == previous);
+        CHECK(editor_test::read_text_file(meta) == settings);
+    }
+
+    TEST_CASE("editor_workspace - Continue Without Undo checks only the pending replacement again") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        add_large_asset(editor);
+        const auto source = editor.project_directory() / "incoming" / "large.cmat";
+        const auto target = editor.project_directory() / "assets" / "large.cmat";
+        const auto old = editor_test::read_text_file(target);
+        editor_test::write_file_with_folders(source, R"({"name":"new","metallicFactor":0.75})");
+        draw_frame(editor, workspace, scope);
+        constexpr const char *KEY = "import_asset";
+        click_menu(editor, workspace, scope, "Assets", "Import...");
+        type_into_dialog(editor, workspace, scope, KEY, "file", source.generic_string().c_str(), false);
+        click_dialog_button(editor, workspace, scope, KEY, "confirm");
+        REQUIRE(popup_open(editor, workspace, scope, KEY));
+        click_dialog_button(editor, workspace, scope, KEY, "confirm");
+        show_unrecorded_question(editor, workspace, scope);
+        REQUIRE(editor_test::read_text_file(target) == old);
+        SUBCASE("Continue without any further change") {
+            click_dialog_button(editor, workspace, scope, UNRECORDED_DIALOG, "confirm");
+            CHECK(editor_test::read_text_file(target) == editor_test::read_text_file(source));
+            CHECK(editor.context().undo().size() == 0);
+        }
+        SUBCASE("another edit between Replace and Continue") {
+            editor_test::write_file_with_folders(source, R"({"name":"later"})");
+            click_dialog_button(editor, workspace, scope, UNRECORDED_DIALOG, "confirm");
+            CHECK(popup_open(editor, workspace, scope, KEY));
+            CHECK_FALSE(workspace.dialog_problem().empty());
+            CHECK(editor_test::read_text_file(target) == old);
+            CHECK(editor.context().undo().size() == 2);
+        }
+        SUBCASE("Cancel releases the check before another command") {
+            click_dialog_button(editor, workspace, scope, UNRECORDED_DIALOG, "cancel");
+            editor_test::write_file_with_folders(source, R"({"name":"later"})");
+            CHECK_FALSE(change_large_asset(editor).has_value());
+            show_unrecorded_question(editor, workspace, scope);
+            click_dialog_button(editor, workspace, scope, UNRECORDED_DIALOG, "confirm");
+            CHECK(metallic_of_large_asset(editor) == 0.75);
+        }
+        CHECK_FALSE(editor.context().unrecorded_prompt().has_value());
+    }
+
     TEST_CASE("editor_workspace - Create > Audio imports an audio file as music or as a sound, and no other file") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path assets = editor.project_directory() / "assets";

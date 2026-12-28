@@ -440,6 +440,37 @@ TEST_SUITE("editor/ui/property_drawer") {
         CHECK(inside(frame, kit::widget_kind::NUMBER_FIELD, row_of(frame, "/matrix").bounds, 16) == nullptr);
     }
 
+    TEST_CASE("property_drawer_registry - only the resting rotation rounds to three decimals") {
+        property_drawer_registry registry = {};
+        kit_test::kit_test_frame frame;
+        const auto turn = glm::angleAxis(glm::radians(45.0002f), math::vec3(0.0f, 1.0f, 0.0f));
+        auto rotation = core::json::array({turn.x, turn.y, turn.z, turn.w});
+        const auto original = rotation.to_string();
+        const section_body body = [&](kit::property_section &section) {
+            (void) draw_value(registry, section, "/rotation", field_kind::QUAT, labelled("Rotation"), rotation);
+        };
+        (void) frame_of(frame, body);
+        REQUIRE(number_texts(frame).size() == 3);
+        CHECK(number_texts(frame)[1] == angle_text("45"));
+        CHECK(rotation.to_string() == original);
+        type_into(frame, body, number_in(frame, "/rotation", 1), "1.23456");
+        CHECK(number_texts(frame)[1] == angle_text("1.235"));
+        const auto saved = rotation.to_string();
+        const auto id = number_in(frame, "/rotation", 1);
+        ImGui::ActivateItemByID(id);
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        (void) frame_of(frame, body);
+        (void) frame_of(frame, body);
+        const auto *state = ImGui::GetInputTextState(id);
+        REQUIRE(state != nullptr);
+        CHECK(std::string(state->TextA.Data, static_cast<usize>(state->TextLen)) == "1.23456");
+        kit_test::key(ImGuiKey_Enter, true);
+        (void) frame_of(frame, body);
+        kit_test::key(ImGuiKey_Enter, false);
+        (void) frame_of(frame, body);
+        CHECK(rotation.to_string() == saved);
+    }
+
     TEST_CASE("property_drawer_registry - a rotation typed past 90 degrees keeps its Euler angles for the next edit") {
         property_drawer_registry registry = {};
         kit_test::kit_test_frame frame;
