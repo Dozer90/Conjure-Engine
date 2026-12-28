@@ -147,11 +147,17 @@ def subcase_return_between_siblings(checker, root: pathlib.Path) -> None:
           '    }\n'
           '    SUBCASE("last") {}\n'
           '    if (done) { return; }\n'
+          '}\n'
+          'TEST_CASE("paths - a subcase behind a condition is a sibling too") {\n'
+          '    if (available) {\n'
+          '        SUBCASE("first") { return; }\n'
+          '    }\n'
+          '    SUBCASE("last") {}\n'
           '}\n')
     result = run(checker, root)
     assert result.code == 1, result.errors
     lines = [line.split(":")[1] for line in result.of_rule("subcase-return")]
-    assert lines == ["4", "11"], result.findings
+    assert lines == ["4", "11", "18"], result.findings
 
 
 def subcase_return_in_loop(checker, root: pathlib.Path) -> None:
@@ -174,11 +180,19 @@ def subcase_return_in_loop(checker, root: pathlib.Path) -> None:
           '        SUBCASE(name()) {}\n'
           '        if (broken) { return; }\n'
           '    } while (next());\n'
+          '}\n'
+          'TEST_CASE("paths - an exit of the outer loop only") {\n'
+          '    for (const auto &group : groups) {\n'
+          '        if (group.empty()) { return; }\n'
+          '        for (const auto &name : group) {\n'
+          '            SUBCASE(name.c_str()) {}\n'
+          '        }\n'
+          '    }\n'
           '}\n')
     result = run(checker, root)
     assert result.code == 1, result.errors
     lines = [line.split(":")[1] for line in result.of_rule("subcase-return")]
-    assert lines == ["4", "10", "17"], result.findings
+    assert lines == ["4", "10", "17", "22"], result.findings
 
 
 def subcase_return_that_hides_nothing(checker, root: pathlib.Path) -> None:
