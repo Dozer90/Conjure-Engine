@@ -17,8 +17,8 @@ namespace Conjure.Interop;
 public unsafe struct NativeApi
 {
     public const uint ExpectedVersion = 9;
-    public const ulong ExpectedLayoutHash = 0x5F1E9068798E4998UL;
-    public const int EntryCount = 171;
+    public const ulong ExpectedLayoutHash = 0x803CDAEFD82765C8UL;
+    public const int EntryCount = 184;
     public const int CoreEntryCount = 25;
 
     public uint Size;
@@ -197,6 +197,19 @@ public unsafe struct NativeApi
     public delegate* unmanaged<ulong, int, int, int> RenderMeshSetShadow;
     public delegate* unmanaged<ulong, Vector4*, int> RenderMeshGetColour;
     public delegate* unmanaged<ulong, Vector4*, int> RenderMeshSetColour;
+    public delegate* unmanaged<ulong, int, int> UiPresent;
+    public delegate* unmanaged<int, ulong*, UuidData*, int, int> AssetUpdateScriptRefs;
+    public delegate* unmanaged<ulong, ulong, int> PhysicsDropThrough;
+    public delegate* unmanaged<ulong, ulong, int, int> PhysicsIgnoreCollision;
+    public delegate* unmanaged<ulong, int> PhysicsSleep;
+    public delegate* unmanaged<ShapeQuery*, RaycastHit*, int, int> PhysicsShapeCastAll;
+    public delegate* unmanaged<ulong, float, float, int> AudioFadeTo;
+    public delegate* unmanaged<ulong, int, int> AudioSetGroupPaused;
+    public delegate* unmanaged<ulong, int, int> SceneKeep;
+    public delegate* unmanaged<ulong, byte*, int, int, int> SpriteAnimationPlay;
+    public delegate* unmanaged<ulong, int> SpriteAnimationStop;
+    public delegate* unmanaged<ulong, int> SpriteAnimationIsPlaying;
+    public delegate* unmanaged<ulong, int, int> RenderParticlesEmit;
 
     /// <summary>
     /// The function pointer of entry 'function' as an untyped pointer (null when native left it unfilled).
@@ -906,6 +919,58 @@ public enum NativeFunction
     /// The mesh set colour function of the render group.
     /// </summary>
     RenderMeshSetColour = 170,
+    /// <summary>
+    /// The present function of the ui group.
+    /// </summary>
+    UiPresent = 171,
+    /// <summary>
+    /// The update script refs function of the asset group.
+    /// </summary>
+    AssetUpdateScriptRefs = 172,
+    /// <summary>
+    /// The drop through function of the physics group.
+    /// </summary>
+    PhysicsDropThrough = 173,
+    /// <summary>
+    /// The ignore collision function of the physics group.
+    /// </summary>
+    PhysicsIgnoreCollision = 174,
+    /// <summary>
+    /// The sleep function of the physics group.
+    /// </summary>
+    PhysicsSleep = 175,
+    /// <summary>
+    /// The shape cast all function of the physics group.
+    /// </summary>
+    PhysicsShapeCastAll = 176,
+    /// <summary>
+    /// The fade to function of the audio group.
+    /// </summary>
+    AudioFadeTo = 177,
+    /// <summary>
+    /// The set group paused function of the audio group.
+    /// </summary>
+    AudioSetGroupPaused = 178,
+    /// <summary>
+    /// The keep function of the scene group.
+    /// </summary>
+    SceneKeep = 179,
+    /// <summary>
+    /// The play function of the sprite_animation group.
+    /// </summary>
+    SpriteAnimationPlay = 180,
+    /// <summary>
+    /// The stop function of the sprite_animation group.
+    /// </summary>
+    SpriteAnimationStop = 181,
+    /// <summary>
+    /// The is playing function of the sprite_animation group.
+    /// </summary>
+    SpriteAnimationIsPlaying = 182,
+    /// <summary>
+    /// The particles emit function of the render group.
+    /// </summary>
+    RenderParticlesEmit = 183,
 }
 
 /// <summary>
@@ -1087,6 +1152,19 @@ public static class NativeFunctionNames
         "render_mesh_set_shadow",
         "render_mesh_get_colour",
         "render_mesh_set_colour",
+        "ui_present",
+        "asset_update_script_refs",
+        "physics_drop_through",
+        "physics_ignore_collision",
+        "physics_sleep",
+        "physics_shape_cast_all",
+        "audio_fade_to",
+        "audio_set_group_paused",
+        "scene_keep",
+        "sprite_animation_play",
+        "sprite_animation_stop",
+        "sprite_animation_is_playing",
+        "render_particles_emit",
     };
 
     public static string Of(NativeFunction function)

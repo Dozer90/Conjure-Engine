@@ -14,6 +14,7 @@ conjure_add_core_area(reflect
     SOURCES
         field_info.cpp
         json_conversion.cpp
+        layout_difference.h
         pointer_index.cpp
         pointer_index.h
         reflect.cpp

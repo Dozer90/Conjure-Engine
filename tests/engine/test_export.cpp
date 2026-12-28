@@ -3,6 +3,7 @@
 #include "conjure/testing/assert_capture.h"
 #include "conjure/testing/folder_link.h"
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/script_package.h"
 #include "conjure/testing/temp_directory.h"
 #include "conjure/testing/test_assets.h"
 #include "conjure/testing/test_environment.h"
@@ -2312,6 +2313,27 @@ TEST_SUITE("engine/export") {
         }
     }
 
+    TEST_CASE("export_pipeline - dynamic loading applies only to the game build with either SDK") {
+        export_settings settings = {};
+        settings.bootstrapProject = "Boot.csproj";
+        settings.scriptsProject = "Game.csproj";
+        std::filesystem::path prebuilt = {};
+        SUBCASE("published") {}
+        SUBCASE("installed") {
+            prebuilt = absolute_path("sdk");
+        }
+        const auto commands = managed_export_commands(
+          settings, scripting_settings{}, absolute_path("managed"), absolute_path("roots.targets"),
+          absolute_path("artifacts"), prebuilt
+        );
+        REQUIRE(commands.size() == (prebuilt.empty() ? 2u : 1u));
+        constexpr std::string_view OPTION = "-p:EnableDynamicLoading=true";
+        CHECK(count_argument(commands.back(), OPTION) == 1);
+        if (prebuilt.empty()) {
+            CHECK(count_argument(commands.front(), OPTION) == 0);
+        }
+    }
+
     TEST_CASE("export_pipeline - managed commands strip symbols and the apphost unless asked to keep them") {
         const std::filesystem::path managed = absolute_path(std::filesystem::path("out") / "managed");
         const std::filesystem::path targets = absolute_path(std::filesystem::path("staging") / "roots.targets");
@@ -4144,6 +4166,24 @@ TEST_SUITE("engine/export") {
         CHECK(ran.get_error().message().find(
           "the build compiled files that the project's assets don't list: assets://.conjure/obj/Made.cs"
         ) != std::string::npos);
+    }
+
+    TEST_CASE("export_pipeline - a game package ships beside the scripts despite an explicit false [dotnet][slow]" *
+      doctest::timeout(DOTNET_SUBCASE_SECONDS + 180.0)) {
+        log_capture logs = {};
+        temp_directory directory("engine_export_game_package");
+        const auto bootstrap = stage_engine_managed(directory);
+        const auto root = directory.path() / "project";
+        const project loaded = engine_test::write_project(root, "package");
+        const auto original = testing::game_with_package(
+          root, game_project_text("assets"), true, CONJURE_ENGINE_TEST_DOTNET, write_file
+        );
+        const auto output = directory.path() / "out";
+        const auto ran = export_managed(loaded, false, bootstrap, root / "Game.csproj", output, {});
+        REQUIRE_MESSAGE(ran.has_value(), ran.get_error().to_string());
+        CHECK(file_text(root / "Game.csproj") == original);
+        CHECK(std::filesystem::is_regular_file(output / "managed" / "Game.dll"));
+        CHECK(std::filesystem::is_regular_file(output / "managed" / "Conjure.Tests.Bell.dll"));
     }
 
     TEST_CASE(

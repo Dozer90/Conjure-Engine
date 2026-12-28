@@ -61,6 +61,7 @@ namespace conjure::editor {
                 std::string command = "";
                 core::json::document args = core::json::document::object();    // kept for MUTATES (the replay)
                 u64 ticket = 0;
+                core::uuid auditId = {};
                 u64 coalesceKey = 0;
                 bool allowUnrecorded = false;
                 command_flags flags = command_flags::NONE;
@@ -136,7 +137,7 @@ namespace conjure::editor {
 
             /// <summary>
             /// Answers a request that was held and is not carried out any more; the next resolve_completed() delivers
-            /// it. The audit log has it as refused, or the log, for one that was recorded when it began to wait.
+            /// it. If it was already accepted, the refusal completes its audit record.
             /// </summary>
             void refuse(const protocol_request &request, protocol_error_code code, std::string_view message);
 
@@ -428,8 +429,7 @@ namespace conjure::editor {
             void offer_unrecorded(const protocol_request &request, protocol_response &response);
 
             /// <summary>
-            /// The audit log's line of an answered or parked request; the log's, for one that was recorded when it
-            /// began to wait and is refused now.
+            /// Records a synchronous answer or finishes the link of a held request. A parked reply owns its link.
             /// </summary>
             void record(const protocol_request &request, const std::optional<protocol_response> &response) const;
 
@@ -479,7 +479,8 @@ namespace conjure::editor {
             void keep_play_edits(batch_state &batch);
             void note_touched(const command_outcome &outcome, std::vector<core::uuid> &outTouched) const;
             [[nodiscard]] access_level access_of_client(u32 clientId) const noexcept;
-            void audit(
+            void finish_audit(core::uuid id, protocol_error_code error) const;
+            core::uuid audit(
               const protocol_request &request,
               const std::optional<protocol_response> &response,
               bool batchChild

@@ -296,6 +296,7 @@ namespace conjure::editor {
         mTransports.clear();
         mLocalLoopback = nullptr;
         remove_session_files();
+        mAudit.cancel_pending();
         mAudit.set_directory({});
         mBoundPort = 0;
         mRunning = false;
@@ -444,15 +445,19 @@ namespace conjure::editor {
         return entry != nullptr && entry->inputEnded;
     }
 
-    void protocol_server::record_command(audit_entry entry) {
+    core::uuid protocol_server::record_command(audit_entry entry) {
         const client_state *sender = client(entry.clientId);
         if (sender == nullptr) {
-            return;
+            return {};
         }
         entry.transport = sender->kind;
         entry.access = sender->access;
         const std::array<std::string_view, 2> secrets = {mToken, mInspectToken};
+        if (entry.async) {
+            entry.asyncId = core::uuid::generate();
+        }
         mAudit.record(entry, secrets);
+        return entry.asyncId;
     }
 
     client_state *protocol_server::find(u32 clientId) noexcept {

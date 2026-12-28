@@ -5,7 +5,7 @@ Feeds small native_api.inl texts to parse_entries() and C types to cs_type() and
 read, commented entries are ignored (also when one comment kind holds the other's marker), an entry the generator
 cannot read fails the run instead of vanishing from the table, 'const' is dropped only as a word, and an entry of a
 core group appended after the bindings marker is a bindings entry (the real table holds entity_get_tag_text
-after the marker and ends with the ui group).
+after the marker).
 Feeds small native_api.h texts to parse_records() and asserts that every conjure_* struct and enumeration is read as
 normalised lines (padding members included, default member initialisers and comments left out), that a member,
 enumerator, alignment or managed-callback change changes the layout hash while a cosmetic one does not (sweep F445),
@@ -123,12 +123,16 @@ def real_table_holds_tag_text_after_marker(generator) -> None:
     # Version 2 appended entity_get_tag_text; version 3 appended entity_spawn, the four camera entries,
     # render_resolve_settings and the three rendering entries after it; version 5 appended time_set_scale and
     # version 6 the eighteen entries of the ui group; version 7 appended the save folder, quitting and the window.
-    # Seven Mesh Renderer entries follow the window and end the table.
+    # Seven Mesh Renderer entries follow the window, then the menus, the asset fields of a script, physics, sound,
+    # kept objects, Sprite Animation and the Particle Emitter.
     names = [item.c_name for item in entries]
     window_end = names.index("window_set_fullscreen") + 1
     assert names[window_end:] == [
         "render_mesh_exists", "render_mesh_get_asset", "render_mesh_set_asset", "render_mesh_get_shadow",
-        "render_mesh_set_shadow", "render_mesh_get_colour", "render_mesh_set_colour"
+        "render_mesh_set_shadow", "render_mesh_get_colour", "render_mesh_set_colour", "ui_present",
+        "asset_update_script_refs", "physics_drop_through", "physics_ignore_collision", "physics_sleep",
+        "physics_shape_cast_all", "audio_fade_to", "audio_set_group_paused", "scene_keep",
+        "sprite_animation_play", "sprite_animation_stop", "sprite_animation_is_playing", "render_particles_emit"
     ], names[window_end:]
     entries = entries[:window_end]
     tag_text = entries[-36]
@@ -365,7 +369,7 @@ def ui_mirror_without_group(generator) -> None:
         [(item.c_name, item.index) for item in mirrored]
 
 
-def ui_mirror_appends_the_contiguous_group(generator) -> None:
+def ui_mirror_appends_the_group(generator) -> None:
     entries, _ = generator.parse_entries(ui_table(
         "CONJURE_NATIVE_FN(ui, is_alive, int32_t, (uint64_t instance))\n"
         "CONJURE_NATIVE_FN(ui, show_screen, int32_t, (uint64_t instance))\n"))
@@ -378,17 +382,22 @@ def ui_mirror_appends_the_contiguous_group(generator) -> None:
     assert "delegate* unmanaged<ulong, int> UiShowScreen;" in text, text
 
 
-def ui_mirror_refuses_a_gap_or_a_missing_entry(generator) -> None:
-    gap, _ = generator.parse_entries(ui_table(
+def ui_mirror_takes_a_later_entry(generator) -> None:
+    # Entries are only appended within a version, so a later ui entry stands behind those of other groups.
+    entries, _ = generator.parse_entries(ui_table(
         "CONJURE_NATIVE_FN(ui, is_alive, int32_t, (uint64_t instance))\n"
         "CONJURE_NATIVE_FN(time, get_scale, float, (void))\n"
-        "CONJURE_NATIVE_FN(ui, show_screen, int32_t, (uint64_t instance))\n"))
-    try:
-        generator.ui_mirrored_entries(gap)
-    except SystemExit as stop:
-        assert "not one contiguous run" in str(stop), stop
-    else:
-        raise AssertionError("a ui group split by another entry was accepted")
+        "CONJURE_NATIVE_FN(ui, present, int32_t, (uint64_t instance, int32_t operation))\n"))
+    mirrored = generator.ui_mirrored_entries(entries)
+    assert [(item.c_name, item.index) for item in mirrored] == [
+        ("log_write", 0), ("diagnostics_last_error", 1), ("ui_is_alive", 3), ("ui_present", 5)
+    ], [(item.c_name, item.index) for item in mirrored]
+    text = generator.generate_ui_cs(mirrored, generator.ui_layout_hash(mirrored))
+    assert "TableIndices => new ushort[] { 0, 1, 3, 5 };" in text, text
+    assert "GetScale" not in text, text
+
+
+def ui_mirror_refuses_a_missing_entry(generator) -> None:
     no_log, _ = generator.parse_entries(table(
         "CONJURE_NATIVE_FN(core, ping, void, (void))\n",
         "CONJURE_NATIVE_FN(diagnostics, last_error, int32_t, (int32_t *code, char *buffer, int32_t size))\n"))
@@ -461,10 +470,11 @@ def main() -> int:
         ("generate_native_api - every conjure_* definition of the real header is hashed", real_header_records),
         ("generate_native_api - the UI mirror holds log_write and diagnostics_last_error with no ui group",
          ui_mirror_without_group),
-        ("generate_native_api - the UI mirror appends the contiguous ui group with its table indices",
-         ui_mirror_appends_the_contiguous_group),
-        ("generate_native_api - a ui group split by another entry or a missing mirrored entry fails the run",
-         ui_mirror_refuses_a_gap_or_a_missing_entry),
+        ("generate_native_api - the UI mirror appends the ui group with its table indices",
+         ui_mirror_appends_the_group),
+        ("generate_native_api - a ui entry appended after other groups joins the UI mirror with its own index",
+         ui_mirror_takes_a_later_entry),
+        ("generate_native_api - a missing mirrored entry fails the run", ui_mirror_refuses_a_missing_entry),
         ("generate_native_api - the UI layout hash changes with an entry's index or signature, not its spacing",
          ui_layout_hash_covers_index_and_signature),
         ("generate_native_api - the UI mirror keeps vectors and passes other records as void pointers",

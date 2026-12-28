@@ -404,6 +404,7 @@ std::vector<std::vector<std::string>> conjure::engine::managed_export_commands(
         // build without it. The publish above wrote the dll into the managed directory; with a prebuilt SDK the build
         // references it where it was installed.
         "-p:ConjureManagedDir=" + property_value(prebuilt ? prebuiltSdkDirectory : managedDirectory),
+        "-p:EnableDynamicLoading=true",
     };
     if (!scripts.assetsFolder.empty()) {
         build.push_back("-p:ConjureAssetsDir=" + property_value(std::filesystem::path(

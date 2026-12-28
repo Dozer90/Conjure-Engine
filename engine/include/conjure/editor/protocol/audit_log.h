@@ -7,6 +7,7 @@
 #include "conjure/core/api.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/types.h"
+#include "conjure/core/uuid.h"
 
 #include <chrono>
 #include <filesystem>
@@ -14,10 +15,11 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
-// The audit log of the AI control protocol (docs/design/04_editor.md 3.12, D26, code sweep F187): one line
-// of JSON per command a transport client had dispatched, appended to <project>/.conjure/ai_audit.log. The
-// protocol server owns the log and decides what is recorded; this class formats a record, keeps tokens out
+// The audit log of the AI control protocol (docs/design/04_editor.md 3.12, D26, code sweep F187): one JSON
+// line per dispatched command, plus a linked outcome for one accepted asynchronously. The protocol server
+// owns the log at <project>/.conjure/ai_audit.log. This class formats a record, keeps tokens out
 // of it and keeps the files bounded. Main thread only.
 //
 //   {"time":"2026-11-17T09:15:02Z","clientId":3,"transport":"tcp","access":"inspect","cmd":"entity.get",
@@ -77,6 +79,7 @@ namespace conjure::editor {
         bool async = false;                                 // accepted and still running: no outcome yet
         bool batchChild = false;                            // a child of an editor.batch
         bool allowUnrecorded = false;                       // the request let the command run without an undo record
+        core::uuid asyncId = {};                            // server link, independent of the client's request id
     };
 
     class CONJURE_API audit_log {
@@ -95,6 +98,15 @@ namespace conjure::editor {
             static constexpr usize MAX_DEPTH = 6;
 
         private:
+            struct accepted_command {
+                std::filesystem::path directory = {};
+                std::string command = "";                   // bounded and redacted at acceptance
+                u32 clientId = 0;
+                transport_kind transport = transport_kind::LOCAL;
+                access_level access = access_level::NONE;
+            };
+
+            std::unordered_map<core::uuid, accepted_command> mAccepted = {};
             std::filesystem::path mDirectory = {};
             std::ofstream mStream = {};
             usize mSize = 0;                                // bytes in the current file, as this log counts them
@@ -153,6 +165,16 @@ namespace conjure::editor {
             /// nothing more is recorded until set_directory is called again; the editor carries on.
             /// </summary>
             void record(const audit_entry &entry, std::span<const std::string_view> secrets);
+
+            /// <summary>
+            /// Records the outcome once in the accepting project. NONE means success. Unrecorded ids do nothing.
+            /// </summary>
+            void finish(core::uuid id, protocol_error_code error);
+
+            /// <summary>
+            /// Closes the remaining audit records as cancelled when the server stops.
+            /// </summary>
+            void cancel_pending();
 
             /// <summary>
             /// Hands the lines recorded so far to the operating system. The server calls it once per

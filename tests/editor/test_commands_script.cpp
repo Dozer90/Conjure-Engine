@@ -4,6 +4,7 @@
 
 #include "conjure/testing/folder_link.h"
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/script_package.h"
 #include "conjure/testing/temp_directory.h"
 #include "conjure/testing/test_assets.h"
 
@@ -1783,6 +1784,34 @@ TEST_SUITE("editor/commands_script") {
 #endif
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("script.compile - old projects load their packages in Play [dotnet][slow]" * doctest::timeout(900)) {
+        CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);
+        REQUIRE(editor_test::dotnet_available());
+        bool explicitFalse = false;
+        SUBCASE("the property is absent") {}
+        SUBCASE("the project explicitly disables dynamic loading") {
+            explicitFalse = true;
+        }
+        editor_test::headless_editor_options options = {};
+        options.dotnetHost = true;
+        editor_test::headless_editor editor(options);
+        editor.context().set_dotnet_executable("dotnet");
+        const auto original = testing::game_with_package(
+          editor.project_directory(), engine::game_project_text("assets"), explicitFalse, "dotnet", write_file
+        );
+        const auto built = editor.send("script.compile");
+        REQUIRE_MESSAGE(built.ok, built.errorMessage << " " << built.errorDetails.to_string());
+        REQUIRE(std::filesystem::is_regular_file(built_game(editor, "Debug").parent_path() / "Conjure.Tests.Bell.dll"));
+        CHECK(editor_test::read_text_file(game_project(editor)) == original);
+        (void) editor.ok("script.reload");
+        const auto owner = editor.create_entity("Before");
+        const auto target = core::json::object({{"entity", owner}});
+        (void) editor.ok("script.attach", core::json::object({{"entity", owner}, {"className", "Game.Ringer"}}));
+        (void) editor.ok("play.start", core::json::object({{"requireScripts", true}}));
+        CHECK(editor.ok("entity.get", target).root()["name"].as_string() == "From the package");
+        (void) editor.ok("play.stop");
+    }
+
     TEST_CASE("regression - code sweep F084 script.compile builds against the managed SDK next to the executable "
       "[dotnet][slow]" * doctest::timeout(600)) {
         CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);

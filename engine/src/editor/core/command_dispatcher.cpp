@@ -193,10 +193,16 @@ namespace conjure::editor {
       const protocol_request &request,
       const std::optional<protocol_response> &response
     ) const {
+        if (!response.has_value()) {
+            return;   // Linked to its pending ticket when the handler returned.
+        }
         if (!request.waited) {
             audit(request, response, false);
-        } else if (response.has_value() && !response->ok) {
-            // The audit log has it as accepted, and its client may have left.
+            return;
+        }
+        finish_audit(request.auditId, response->errorCode);
+        if (!response->ok) {
+            // Also say why in the editor log. The client may have left.
             CONJURE_LOG_WARN(
               LOG_EDITOR,
               "{} of client {} waited for {} and was then refused: {}",
@@ -275,6 +281,7 @@ namespace conjure::editor {
                 );
                 timedOut.clientId = pending.clientId;
                 CONJURE_LOG_WARN(LOG_EDITOR, "async command '{}' timed out", pending.command);
+                finish_audit(pending.auditId, timedOut.errorCode);
                 mCompleted.push_back(std::move(timedOut));
                 mPending.erase(mPending.begin() + static_cast<isize>(index));
                 continue;
@@ -299,6 +306,7 @@ namespace conjure::editor {
                   clientId,
                   mPending[index].command
                 );
+                finish_audit(mPending[index].auditId, protocol_error_code::CANCELLED);
                 mPending.erase(mPending.begin() + static_cast<isize>(index));
                 continue;
             }
@@ -320,6 +328,7 @@ namespace conjure::editor {
               std::format("'{}' was cancelled: {}", pending.command, message)
             );
             cancelled.clientId = pending.clientId;
+            finish_audit(pending.auditId, code);
             mCompleted.push_back(std::move(cancelled));
         }
         if (!mPending.empty()) {
@@ -383,6 +392,7 @@ namespace conjure::editor {
             mBatch == nullptr && mSuppressRecording == 0) {
             mUndo->trim_links();
         }
+        finish_audit(position->auditId, response.errorCode);
         mPending.erase(position);
         if (ticket == mDispatchingTicket) {
             // Completed inside its own handler: dispatch_internal returns it synchronously. Matching on the
@@ -1162,6 +1172,12 @@ namespace conjure::editor {
                 release();
                 return busy();
             }
+            // Neither the client nor its wire id distinguishes two outstanding requests. Follow the
+            // ticket even when this handler dispatched a second command or completed an older one.
+            const auto parked = std::ranges::find(mPending, ticket, &pending_request::ticket);
+            if (parked != mPending.end()) {
+                parked->auditId = request.waited ? request.auditId : audit(request, std::nullopt, false);
+            }
             return std::nullopt;
         }
 
@@ -1582,14 +1598,20 @@ namespace conjure::editor {
         return server == nullptr ? access_level::FULL_CONTROL : server->access_of_client(clientId);
     }
 
-    void command_dispatcher::audit(
+    void command_dispatcher::finish_audit(core::uuid id, protocol_error_code error) const {
+        if (!id.is_null() && mContext->server() != nullptr) {
+            mContext->server()->audit().finish(id, error);
+        }
+    }
+
+    core::uuid command_dispatcher::audit(
       const protocol_request &request,
       const std::optional<protocol_response> &response,
       bool batchChild
     ) const {
         protocol_server *server = mContext->server();
         if (server == nullptr) {
-            return;
+            return {};
         }
         audit_entry entry = {};
         entry.command = request.command;
@@ -1600,7 +1622,7 @@ namespace conjure::editor {
         entry.async = !response.has_value();
         entry.batchChild = batchChild;
         entry.allowUnrecorded = request.allowUnrecorded;
-        server->record_command(entry);
+        return server->record_command(entry);
     }
 
     void command_dispatcher::keep_play_edits(batch_state &batch) {

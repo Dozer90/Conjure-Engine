@@ -155,10 +155,41 @@ namespace conjure::core::reflect {
         [[nodiscard]] CONJURE_API const type_info *register_described_type(type_info info) noexcept;
 
         /// <summary>
+        /// The same registration, naming the component in the error even if it uses another name for reflection.
+        /// </summary>
+        [[nodiscard]] CONJURE_API const type_info *register_described_type(
+          type_info info,
+          std::string_view component
+        ) noexcept;
+
+        /// <summary>
         /// Registers a macro-built enumeration description in registry(); logs an ERROR and returns
         /// nullptr when the registry rejects it.
         /// </summary>
         [[nodiscard]] CONJURE_API const enum_info *register_described_enum(enum_info info) noexcept;
+
+        /// <summary>
+        /// Shared cache for a struct described on its own or as part of a component registration.
+        /// </summary>
+        template <typename T>
+        [[nodiscard]] const type_info *registered_struct(std::string_view component) noexcept {
+            using plain_type = std::remove_cvref_t<T>;
+            if constexpr (reflected_struct<plain_type>) {
+                static std::atomic<const type_info *> sInfo = nullptr;
+                const type_info *cached = sInfo.load(std::memory_order_acquire);
+                if (cached != nullptr && registry().find(type_id_of<plain_type>()) == cached) {
+                    return cached;
+                }
+
+                // register_type() returns the existing description for an identical layout, so a
+                // concurrent first call or a stale cache costs one idempotent registration.
+                const type_info *registered = register_described_type(describe_struct<plain_type>(), component);
+                sInfo.store(registered, std::memory_order_release);
+                return registered;
+            } else {
+                return nullptr;
+            }
+        }
     }
 
     /// <summary>
@@ -171,22 +202,7 @@ namespace conjure::core::reflect {
     /// </summary>
     template <typename T>
     [[nodiscard]] const type_info *type_info_of() noexcept {
-        using plain_type = std::remove_cvref_t<T>;
-        if constexpr (reflected_struct<plain_type>) {
-            static std::atomic<const type_info *> sInfo = nullptr;
-            const type_info *cached = sInfo.load(std::memory_order_acquire);
-            if (cached != nullptr && registry().find(type_id_of<plain_type>()) == cached) {
-                return cached;
-            }
-
-            // register_type() returns the existing description for an identical layout, so a
-            // concurrent first call or a stale cache costs one idempotent registration.
-            const type_info *registered = detail::register_described_type(describe_struct<plain_type>());
-            sInfo.store(registered, std::memory_order_release);
-            return registered;
-        } else {
-            return nullptr;
-        }
+        return detail::registered_struct<T>({});
     }
 
     /// <summary>

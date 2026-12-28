@@ -600,15 +600,13 @@ def generate_cs(entries: list[entry], core_count: int, hash_value: int, version:
 
 
 def ui_mirrored_entries(entries: list[entry]) -> list[entry]:
-    """UI_MIRRORED_ENTRIES, then the ui group in table order; the group must be one contiguous run."""
+    """UI_MIRRORED_ENTRIES, then the ui group in table order. An entry appended to the table later joins the group from
+    where it stands: each entry carries its own index (TableIndices)."""
     by_name = {item.c_name: item for item in entries}
     missing = [name for name in UI_MIRRORED_ENTRIES if name not in by_name]
     if missing:
         raise SystemExit(f"native_api.inl has no {', '.join(missing)} entry for UiNativeApi")
-    group = [item for item in entries if item.group == UI_GROUP]
-    if group and group[-1].index - group[0].index + 1 != len(group):
-        raise SystemExit(f"native_api.inl: the {UI_GROUP} group is not one contiguous run of entries")
-    return [by_name[name] for name in UI_MIRRORED_ENTRIES] + group
+    return [by_name[name] for name in UI_MIRRORED_ENTRIES] + [item for item in entries if item.group == UI_GROUP]
 
 
 def ui_layout_hash(mirrored: list[entry]) -> int:

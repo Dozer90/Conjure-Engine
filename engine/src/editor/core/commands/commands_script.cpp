@@ -1219,6 +1219,8 @@ namespace conjure::editor::support {
               "OutDir",
               shown_path(build.assembly.parent_path().lexically_relative(project.root)) + "/"
             );
+            // Older projects may omit or disable the copy of package assemblies beside Game.dll.
+            request.properties.emplace_back("EnableDynamicLoading", "true");
             request.properties.emplace_back("ConjureAssetsDir", project.assetsFolder);
             request.properties.emplace_back(
               "ConjureBuildList",

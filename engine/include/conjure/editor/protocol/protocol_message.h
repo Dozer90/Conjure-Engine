@@ -7,6 +7,7 @@
 #include "conjure/core/json/value.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
+#include "conjure/core/uuid.h"
 
 #include <optional>
 #include <string>
@@ -51,6 +52,7 @@ namespace conjure::editor {
         u32 clientId = 0;
         bool waited = false;                                // it outlives its client, and the audit log has it already
         bool goesFirst = false;                             // an action of the person waits until it has ended
+        core::uuid auditId = {};                           // link for an accepted, held request. Never on the wire
     };
 
     struct protocol_response {

@@ -238,6 +238,48 @@ namespace conjure::editor {
         }
         mSize += line.size();
         ++mRecordedCount;
+        if (entry.async && !entry.asyncId.is_null()) {
+            mAccepted.emplace(entry.asyncId, accepted_command{
+              mDirectory, clean_text(entry.command, secrets, MAX_COMMAND_BYTES),
+              entry.clientId, entry.transport, entry.access
+            });
+        }
+    }
+
+    void audit_log::finish(core::uuid id, protocol_error_code error) {
+        auto node = mAccepted.extract(id);
+        if (node.empty()) {
+            return;
+        }
+        const accepted_command &start = node.mapped();
+        audit_entry outcome = {};
+        outcome.asyncId = id;
+        outcome.command = start.command;
+        outcome.clientId = start.clientId;
+        outcome.transport = start.transport;
+        outcome.access = start.access;
+        outcome.ok = error == protocol_error_code::NONE;
+        outcome.error = error;
+        if (start.directory == mDirectory) {
+            record(outcome, {});
+            return;
+        }
+        // A project switch closed the accepting log. Never send this result to the new project or
+        // recreate an old folder that has since gone away.
+        audit_log original = {};
+        original.set_max_file_bytes(mMaxFileBytes);
+        original.set_directory(start.directory);
+        std::error_code failure = {};
+        if (std::filesystem::is_directory(std::filesystem::symlink_status(core::native_path(start.directory), failure))
+            && is_regular_file_itself(original.file())) {
+            original.record(outcome, {});
+        }
+    }
+
+    void audit_log::cancel_pending() {
+        while (!mAccepted.empty()) {
+            finish(mAccepted.begin()->first, protocol_error_code::CANCELLED);
+        }
     }
 
     void audit_log::flush() {
@@ -287,6 +329,12 @@ namespace conjure::editor {
         }
         if (entry.async) {
             line.set("async", true);
+        }
+        if (!entry.asyncId.is_null()) {
+            line.set("asyncId", entry.asyncId.to_string());
+            if (!entry.async) {
+                line.set("outcome", true);
+            }
         }
         if (entry.batchChild) {
             line.set("batch", true);

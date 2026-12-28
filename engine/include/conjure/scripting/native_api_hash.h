@@ -10,8 +10,8 @@
 // CONJURE_NATIVE_API_FOR_EACH_RECORD_LINE(X) invokes X("<line>") per record line in header order:
 // compute_native_api_hash() folds them after the entries.
 
-#define CONJURE_NATIVE_API_HASH 0x5F1E9068798E4998ull
-#define CONJURE_NATIVE_API_ENTRY_COUNT 171
+#define CONJURE_NATIVE_API_HASH 0x803CDAEFD82765C8ull
+#define CONJURE_NATIVE_API_ENTRY_COUNT 184
 #define CONJURE_NATIVE_API_CORE_ENTRY_COUNT 25
 #define CONJURE_NATIVE_API_RECORD_LINE_COUNT 302
 
@@ -209,6 +209,21 @@
     X(render, mesh_set_shadow, "int32_t (uint64_t entity, int32_t shadow, int32_t enabled)") \
     X(render, mesh_get_colour, "int32_t (uint64_t entity, conjure_vec4 *out)") \
     X(render, mesh_set_colour, "int32_t (uint64_t entity, const conjure_vec4 *value)") \
+    X(ui, present, "int32_t (uint64_t instance, int32_t operation)") \
+    X(asset, update_script_refs, "int32_t (int32_t slot, const uint64_t *fields, const conjure_uuid *ids, int32_t " \
+      "count)") \
+    X(physics, drop_through, "int32_t (uint64_t actor, uint64_t platform)") \
+    X(physics, ignore_collision, "int32_t (uint64_t a, uint64_t b, int32_t ignore)") \
+    X(physics, sleep, "int32_t (uint64_t entity)") \
+    X(physics, shape_cast_all, "int32_t (const conjure_shape_query *query, conjure_raycast_hit *outHits, int32_t " \
+      "capacity)") \
+    X(audio, fade_to, "int32_t (uint64_t entity, float volume, float seconds)") \
+    X(audio, set_group_paused, "int32_t (uint64_t groupHash, int32_t paused)") \
+    X(scene, keep, "int32_t (uint64_t root, int32_t keep)") \
+    X(sprite_animation, play, "int32_t (uint64_t entity, const char *utf8, int32_t length, int32_t restart)") \
+    X(sprite_animation, stop, "int32_t (uint64_t entity)") \
+    X(sprite_animation, is_playing, "int32_t (uint64_t entity)") \
+    X(render, particles_emit, "int32_t (uint64_t entity, int32_t count)") \
     /* end of table */
 
 // X(group, name, return, (arguments)) per entry in table order: the typed form the bindings' filtered
@@ -409,6 +424,21 @@
     X(render, mesh_set_shadow, int32_t, (uint64_t entity, int32_t shadow, int32_t enabled)) \
     X(render, mesh_get_colour, int32_t, (uint64_t entity, conjure_vec4 *out)) \
     X(render, mesh_set_colour, int32_t, (uint64_t entity, const conjure_vec4 *value)) \
+    X(ui, present, int32_t, (uint64_t instance, int32_t operation)) \
+    X(asset, update_script_refs, int32_t, \
+      (int32_t slot, const uint64_t *fields, const conjure_uuid *ids, int32_t count)) \
+    X(physics, drop_through, int32_t, (uint64_t actor, uint64_t platform)) \
+    X(physics, ignore_collision, int32_t, (uint64_t a, uint64_t b, int32_t ignore)) \
+    X(physics, sleep, int32_t, (uint64_t entity)) \
+    X(physics, shape_cast_all, int32_t, \
+      (const conjure_shape_query *query, conjure_raycast_hit *outHits, int32_t capacity)) \
+    X(audio, fade_to, int32_t, (uint64_t entity, float volume, float seconds)) \
+    X(audio, set_group_paused, int32_t, (uint64_t groupHash, int32_t paused)) \
+    X(scene, keep, int32_t, (uint64_t root, int32_t keep)) \
+    X(sprite_animation, play, int32_t, (uint64_t entity, const char *utf8, int32_t length, int32_t restart)) \
+    X(sprite_animation, stop, int32_t, (uint64_t entity)) \
+    X(sprite_animation, is_playing, int32_t, (uint64_t entity)) \
+    X(render, particles_emit, int32_t, (uint64_t entity, int32_t count)) \
     /* end of table */
 
 // The same for the entries after the bindings marker only (the fifteen bindings groups, R26/R64).
@@ -579,6 +609,21 @@
     X(render, mesh_set_shadow, int32_t, (uint64_t entity, int32_t shadow, int32_t enabled)) \
     X(render, mesh_get_colour, int32_t, (uint64_t entity, conjure_vec4 *out)) \
     X(render, mesh_set_colour, int32_t, (uint64_t entity, const conjure_vec4 *value)) \
+    X(ui, present, int32_t, (uint64_t instance, int32_t operation)) \
+    X(asset, update_script_refs, int32_t, \
+      (int32_t slot, const uint64_t *fields, const conjure_uuid *ids, int32_t count)) \
+    X(physics, drop_through, int32_t, (uint64_t actor, uint64_t platform)) \
+    X(physics, ignore_collision, int32_t, (uint64_t a, uint64_t b, int32_t ignore)) \
+    X(physics, sleep, int32_t, (uint64_t entity)) \
+    X(physics, shape_cast_all, int32_t, \
+      (const conjure_shape_query *query, conjure_raycast_hit *outHits, int32_t capacity)) \
+    X(audio, fade_to, int32_t, (uint64_t entity, float volume, float seconds)) \
+    X(audio, set_group_paused, int32_t, (uint64_t groupHash, int32_t paused)) \
+    X(scene, keep, int32_t, (uint64_t root, int32_t keep)) \
+    X(sprite_animation, play, int32_t, (uint64_t entity, const char *utf8, int32_t length, int32_t restart)) \
+    X(sprite_animation, stop, int32_t, (uint64_t entity)) \
+    X(sprite_animation, is_playing, int32_t, (uint64_t entity)) \
+    X(render, particles_emit, int32_t, (uint64_t entity, int32_t count)) \
     /* end of table */
 
 // X("<line>") per hashed line of the conjure_* records and enumerations of native_api.h

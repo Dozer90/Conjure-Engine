@@ -1709,6 +1709,41 @@ TEST_SUITE("editor/protocol/protocol_server") {
         CHECK_FALSE(fixture.logs.contains(token));
     }
 
+    TEST_CASE("protocol_server - a linked audit outcome keeps the accepted redaction and line limit") {
+        const testing::temp_directory project = {};
+        server_fixture fixture = {};
+        protocol_server &server = fixture.server;
+        CONJURE_REQUIRE_OK(server.set_token("old-secret"));
+        server.set_project_root(project.path());
+        loopback_client client = fixture.connect();
+        REQUIRE(server.accept_hello(client.client_id(), "old-secret"));
+        const std::string name = "old-secret" + std::string(5000, 'x');
+        const auto args = core::json::object({{"token", "old-secret"}, {"extra", name}});
+        audit_entry request = {};
+        request.clientId = client.client_id();
+        request.command = name;
+        request.args = args.root();
+        request.async = true;
+        const core::uuid link = server.record_command(request);
+        REQUIRE_FALSE(link.is_null());
+        CONJURE_REQUIRE_OK(server.set_token("replacement"));
+        server.audit().finish(link, protocol_error_code::NONE);
+        server.audit().finish(link, protocol_error_code::CANCELLED);
+        server.flush();
+
+        const auto records = editor_test::read_json_lines(server.audit().file());
+        REQUIRE(records.size() == 2);
+        for (const auto &record : records) {
+            CHECK(record.root()["asyncId"].as_string() == link.to_string());
+            CHECK(record.root()["cmd"].as_string().starts_with(audit_log::TOKEN_MARK));
+            CHECK(record.to_string().size() <= audit_log::MAX_LINE_BYTES);
+        }
+        CHECK(records[1].root()["cmd"].as_string() == records[0].root()["cmd"].as_string());
+        CHECK(records[1].root()["args"].size() == 0);
+        CHECK(records[1].root()["ok"].as_bool(false));
+        CHECK(editor_test::read_text_file(server.audit().file()).find("old-secret") == std::string::npos);
+    }
+
     TEST_CASE("regression - code sweep F187 the commands of transport clients are recorded under the project, with "
               "transport and access and without a token") {
         // Declared before the server, which closes its log before the folder goes.
@@ -2905,6 +2940,25 @@ TEST_SUITE("editor/protocol/protocol_server") {
             return count;
         };
 
+        const auto checkQuitOutcome = [&editor](bool ok) {
+            const auto records = editor_test::read_json_lines(editor.project_directory() / ".conjure" / "ai_audit.log");
+            std::vector<core::json::value> quit = {};
+            for (const auto &record : records) {
+                if (record.root()["cmd"].as_string() == "editor.quit") {
+                    quit.push_back(record.root());
+                }
+            }
+            REQUIRE(quit.size() == 2);
+            CHECK(quit[0]["async"].as_bool(false));
+            CHECK(quit[0]["asyncId"].as_string().size() == 36);
+            CHECK(quit[1]["asyncId"].as_string() == quit[0]["asyncId"].as_string());
+            CHECK(quit[1]["outcome"].as_bool(false));
+            CHECK(quit[1]["clientId"].as_u64() == quit[0]["clientId"].as_u64());
+            CHECK(quit[1]["access"].as_string() == "full_control");
+            CHECK(quit[1]["ok"].as_bool(!ok) == ok);
+            CHECK(quit[1]["error"].as_string() == (ok ? "" : "INVALID_ARGS"));
+        };
+
         SUBCASE("editor.quit is refused, and the log says why") {
             commands.emplace_back("editor.quit", discard);
             client.send_raw(pipelined_packet(commands));
@@ -2917,7 +2971,8 @@ TEST_SUITE("editor/protocol/protocol_server") {
             CHECK_FALSE(editor.application().is_quit_requested());
             CHECK(isKept("made_meanwhile"));
             CHECK(editor.log().contains(core::log_level::WARN, "waited for an export and was then refused: the scene"));
-            CHECK(auditLines("editor.quit") == 1);
+            CHECK(auditLines("editor.quit") == 2);
+            checkQuitOutcome(false);
             // Sent again, it counts: whoever sends it now was told.
             CHECK(session.request("editor.quit", discard).ok);
             CHECK(editor.application().is_quit_requested());
@@ -2934,7 +2989,8 @@ TEST_SUITE("editor/protocol/protocol_server") {
             editor.pump(2);
             CHECK_FALSE(editor.application().is_quit_requested());
             CHECK(editor.log().contains(core::log_level::WARN, "waited for an export and was then refused: the scene"));
-            CHECK(auditLines("editor.quit") == 1);
+            CHECK(auditLines("editor.quit") == 2);
+            checkQuitOutcome(false);
         }
         SUBCASE("project.open is refused, and a scene.new {discard} behind it as well") {
             commands.emplace_back("project.open", open);
@@ -2964,7 +3020,8 @@ TEST_SUITE("editor/protocol/protocol_server") {
             (void) editor.ok("scene.save");
             check_answered_in_order(pump_responses(editor, client, commands.size()), commands);
             CHECK(editor.application().is_quit_requested());
-            CHECK(auditLines("editor.quit") == 1);
+            CHECK(auditLines("editor.quit") == 2);
+            checkQuitOutcome(true);
         }
     }
 

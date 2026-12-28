@@ -125,12 +125,19 @@ namespace {
         f32 pace = 7.0f;
         f32 scale = 8.0f;
     };
+
+    struct aliased_dial {
+        f32 speed = 1.0f;
+        f32 factor = 2.0f;
+    };
 }
 
 CONJURE_REFLECT_STRUCT(dial, "test.module.dial", CONJURE_FIELD(speed), CONJURE_FIELD(scale));
 CONJURE_COMPONENT(dial, "test.module.dial");
 CONJURE_REFLECT_STRUCT(dial_renamed, "test.module.dial", CONJURE_FIELD(pace), CONJURE_FIELD(scale));
 CONJURE_COMPONENT(dial_renamed, "test.module.dial");
+CONJURE_REFLECT_STRUCT(aliased_dial, "test.module.dial", CONJURE_FIELD(speed), CONJURE_FIELD(factor));
+CONJURE_COMPONENT(aliased_dial, "test.module.control");
 CONJURE_COMPONENT(spinner, "test.module.spinner");
 CONJURE_REFLECT_STRUCT(module_label, "test.module.label", CONJURE_FIELD(text));
 CONJURE_COMPONENT(module_label, "test.module.label");
@@ -1304,6 +1311,46 @@ TEST_SUITE("engine/module_consumers") {
         consumer.detach(fixture.id, nullptr);
         CHECK(fixture.world.mask_of(holder.value()).none());
         CONJURE_CHECK_OK(fixture.world.validate());
+    }
+
+    TEST_CASE("ecs_module_consumer - a refused reload names the component and the first conflicting field") {
+        consumer_fixture fixture = {};
+        fixture.set = dial_set();
+        ecs_module_consumer consumer(fixture.registry, fixture.world, fixture.scheduler);
+        CONJURE_REQUIRE_OK(consumer.validate(fixture.id, fixture.set, fixture.moduleRegistry));
+        consumer.attach(fixture.id, *fixture.context, fixture.set);
+        const ecs::component_id component = consumer.components_of(fixture.id).at(0);
+        modules::reload_context snapshot = {};
+        consumer.detach(fixture.id, &snapshot);
+
+        log_capture logs = {};
+        logs.allow_errors();
+        fixture.set = renamed_dial_set();
+        CONJURE_REQUIRE_OK(consumer.validate(fixture.id, fixture.set, fixture.moduleRegistry));
+        consumer.attach(fixture.id, *fixture.context, fixture.set);
+        consumer.restore(fixture.id, snapshot);
+        const auto errors = logs.messages(core::log_level::ERR);
+        CHECK(std::ranges::any_of(errors, [](const std::string &message) {
+            return message.find("component 'test.module.dial'") != std::string::npos &&
+              message.find("field 'speed'") != std::string::npos && message.find("'pace'") != std::string::npos;
+        }));
+        CHECK(logs.contains(core::log_level::WARN, "restart the engine"));
+        CHECK(consumer.components_of(fixture.id).empty());
+        CHECK(first_member(fixture, component) == "speed");
+        CHECK(new_dial(fixture, component) == std::array<f32, 2>{1.0f, 2.0f});
+        consumer.detach(fixture.id, nullptr);
+    }
+
+    TEST_CASE("ecs_module_consumer - a different reflection name does not hide the component in a conflict") {
+        (void) dial_set();
+        log_capture logs = {};
+        logs.allow_errors();
+        CHECK(ecs::describe_component<aliased_dial>().reflection == nullptr);
+        const auto errors = logs.messages(core::log_level::ERR);
+        CHECK(std::ranges::any_of(errors, [](const std::string &message) {
+            return message.find("component 'test.module.control'") != std::string::npos &&
+              message.find("field 'scale'") != std::string::npos && message.find("'factor'") != std::string::npos;
+        }));
     }
 
     TEST_CASE("ecs_module_consumer - a module rebuilt with a renamed member keeps its old component until a restart") {

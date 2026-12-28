@@ -12,6 +12,7 @@
 #include "conjure/core/log.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
+#include "conjure/core/uuid.h"
 
 #include <filesystem>
 #include <functional>
@@ -336,8 +337,9 @@ namespace conjure::editor {
             /// access). Only commands of transport clients are recorded: a client id no transport knows is
             /// the editor's own code, and nothing is written for it. Nothing is written either while no
             /// project is open, because the log lives in the project.
+            /// Returns the audit link for a pending command, otherwise a null id.
             /// </summary>
-            void record_command(audit_entry entry);
+            core::uuid record_command(audit_entry entry);
 
             /// <summary>
             /// The audit log, for its file names and its size limit.

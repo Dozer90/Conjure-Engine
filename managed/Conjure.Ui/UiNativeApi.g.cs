@@ -16,7 +16,7 @@ namespace Conjure.Interop;
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct UiNativeApi
 {
-    public const ulong ExpectedLayoutHash = 0x8DA133DDC77DB583UL;
+    public const ulong ExpectedLayoutHash = 0xE1BED7CEC5DBF67EUL;
 
     public delegate* unmanaged<byte, byte*, int, void> LogWrite;
     public delegate* unmanaged<int*, byte*, int, int> DiagnosticsLastError;
@@ -38,9 +38,10 @@ internal unsafe struct UiNativeApi
     public delegate* unmanaged<ulong, ulong, int, uint, uint, ulong*, int> UiSubscribe;
     public delegate* unmanaged<ulong, int> UiUnsubscribe;
     public delegate* unmanaged<ulong, int> UiShowScreen;
+    public delegate* unmanaged<ulong, int, int> UiPresent;
 
     /// <summary>
     /// The index in conjure_native_api of each entry above, in field order.
     /// </summary>
-    public static ReadOnlySpan<ushort> TableIndices => new ushort[] { 0, 117, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156 };
+    public static ReadOnlySpan<ushort> TableIndices => new ushort[] { 0, 117, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 171 };
 }

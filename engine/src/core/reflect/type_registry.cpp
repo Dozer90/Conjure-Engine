@@ -3,6 +3,7 @@
 #include "conjure/core/reflect/field_info.h"
 #include "conjure/core/reflect/type_id.h"
 #include "conjure/core/reflect/type_info.h"
+#include "layout_difference.h"
 #include "pointer_index.h"
 
 #include "conjure/core/error.h"
@@ -186,7 +187,11 @@ result<const reflect::type_info *> type_registry::register_type(reflect::type_in
             if (!existing->has_same_layout(info)) {
                 return error(
                   error_code::ALREADY_EXISTS,
-                  std::format("type '{}' is already registered with a different layout", info.name)
+                  std::format(
+                    "type '{}' is already registered with a different layout: {}",
+                    info.name,
+                    reflect::detail::layout_difference(*existing, info)
+                  )
                 );
             }
             return existing;
@@ -357,10 +362,23 @@ type_registry &conjure::core::reflect::registry() noexcept {
 }
 
 const reflect::type_info *conjure::core::reflect::detail::register_described_type(reflect::type_info info) noexcept {
+    return register_described_type(std::move(info), {});
+}
+
+const reflect::type_info *conjure::core::reflect::detail::register_described_type(
+  reflect::type_info info,
+  std::string_view component
+) noexcept {
     const std::string name = info.name;
     result<const reflect::type_info *> registered = registry().register_type(std::move(info));
     if (!registered.has_value()) {
-        CONJURE_LOG_ERROR(LOG_CORE, "reflect: cannot register type '{}': {}", name, registered.get_error());
+        if (!component.empty()) {
+            CONJURE_LOG_ERROR(
+              LOG_CORE, "reflect: cannot register component '{}': {}", component, registered.get_error()
+            );
+        } else {
+            CONJURE_LOG_ERROR(LOG_CORE, "reflect: cannot register type '{}': {}", name, registered.get_error());
+        }
         return nullptr;
     }
     return registered.value();

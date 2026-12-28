@@ -1,6 +1,7 @@
 #include "conjure/core/reflect/type_info.h"
 
 #include "conjure/core/reflect/field_info.h"
+#include "layout_difference.h"
 
 #include "conjure/core/error.h"
 #include "conjure/core/hash.h"
@@ -272,6 +273,36 @@ bool reflect::type_info::has_same_layout(const reflect::type_info &other) const 
         }
     }
     return true;
+}
+
+std::string conjure::core::reflect::detail::layout_difference(
+  const reflect::type_info &previous,
+  const reflect::type_info &incoming
+) {
+    const usize common = std::min(previous.fields.size(), incoming.fields.size());
+    for (usize index = 0; index < common; ++index) {
+        const field_info &before = previous.fields[index];
+        const field_info &after = incoming.fields[index];
+        if (same_field_layout(before, after)) {
+            continue;
+        }
+        if (before.name != after.name) {
+            return std::format("expected field '{}', got '{}'", before.name, after.name);
+        }
+        if (before.offset != after.offset) {
+            return std::format("field '{}' moved from byte {} to {}", before.name, before.offset, after.offset);
+        }
+        return std::format("field '{}' changed type or size", before.name);
+    }
+    if (common < previous.fields.size()) {
+        return std::format("field '{}' is missing", previous.fields[common].name);
+    }
+    if (common < incoming.fields.size()) {
+        return std::format("field '{}' was added", incoming.fields[common].name);
+    }
+    return std::format(
+      "size {} to {}, alignment {} to {}", previous.size, incoming.size, previous.alignment, incoming.alignment
+    );
 }
 
 /*===========================================================================*/

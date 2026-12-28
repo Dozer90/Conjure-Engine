@@ -215,6 +215,44 @@ TEST_SUITE("core/type_registry") {
         CHECK(local.type_count() == 1);
     }
 
+    TEST_CASE("type_registry - layout conflicts identify changed and missing fields without inventing one") {
+        type_registry local = {};
+        reflect::type_info original = make_simple("test.meter", 8);
+        reflect::type_info changed = original;
+        std::string_view expected = "";
+        SUBCASE("a moved field") {
+            changed.fields[0].offset = 4;
+            expected = "field 'value' moved";
+        }
+        SUBCASE("a changed kind") {
+            changed.fields[0].kind = field_kind::F32;
+            changed.fields[0].type = type_id_of<f32>();
+            expected = "field 'value' changed";
+        }
+        SUBCASE("a new last field") {
+            field_info extra = original.fields[0];
+            extra.name = "extra";
+            extra.offset = 4;
+            changed.fields.push_back(extra);
+            expected = "field 'extra' was added";
+        }
+        SUBCASE("a removed last field") {
+            changed.fields.clear();
+            expected = "field 'value' is missing";
+        }
+        SUBCASE("only the size differs") {
+            changed.size = 12;
+            expected = "size 8 to 12";
+        }
+        REQUIRE(local.register_type(original).has_value());
+        const auto refused = local.register_type(changed);
+        REQUIRE_FALSE(refused.has_value());
+        CHECK(refused.get_error().generic_code() == error_code::ALREADY_EXISTS);
+        CHECK(refused.get_error().message().find(expected) != std::string::npos);
+        REQUIRE(local.find("test.meter") != nullptr);
+        CHECK(local.find("test.meter")->has_same_layout(original));
+    }
+
     TEST_CASE("type_registry - re-registering a type whose array element kind changed fails with ALREADY_EXISTS") {
         type_registry local = {};
         field_info values = {};

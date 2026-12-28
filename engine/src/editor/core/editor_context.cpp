@@ -1107,15 +1107,14 @@ namespace conjure::editor {
         if (mServer == nullptr) {
             return;
         }
-        // Recorded now, as accepted, because the audit log knows only the clients that are there. The dispatcher
-        // records it no second time, and logs why when it is refused after all.
+        // Record now while the server knows the client. Keep the link even if it disconnects before dispatch.
         audit_entry entry = {};
         entry.command = request.command;
         entry.args = request.args.root();
         entry.clientId = request.clientId;
         entry.async = true;
         entry.allowUnrecorded = request.allowUnrecorded;
-        mServer->record_command(entry);
+        request.auditId = mServer->record_command(entry);
     }
 
     bool editor_context::hold_request(protocol_request &request) {

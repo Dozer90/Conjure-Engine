@@ -1,7 +1,7 @@
 {
-  "hash": "0x5F1E9068798E4998",
+  "hash": "0x803CDAEFD82765C8",
   "version": 9,
-  "entryCount": 171,
+  "entryCount": 184,
   "coreEntryCount": 25,
   "entries": [
     {
@@ -3154,6 +3154,243 @@
         }
       ],
       "signature": "int32_t (uint64_t entity, const conjure_vec4 *value)"
+    },
+    {
+      "index": 171,
+      "group": "ui",
+      "name": "present",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "instance"
+        },
+        {
+          "type": "int32_t",
+          "name": "operation"
+        }
+      ],
+      "signature": "int32_t (uint64_t instance, int32_t operation)"
+    },
+    {
+      "index": 172,
+      "group": "asset",
+      "name": "update_script_refs",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "int32_t",
+          "name": "slot"
+        },
+        {
+          "type": "const uint64_t *",
+          "name": "fields"
+        },
+        {
+          "type": "const conjure_uuid *",
+          "name": "ids"
+        },
+        {
+          "type": "int32_t",
+          "name": "count"
+        }
+      ],
+      "signature": "int32_t (int32_t slot, const uint64_t *fields, const conjure_uuid *ids, int32_t count)"
+    },
+    {
+      "index": 173,
+      "group": "physics",
+      "name": "drop_through",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "actor"
+        },
+        {
+          "type": "uint64_t",
+          "name": "platform"
+        }
+      ],
+      "signature": "int32_t (uint64_t actor, uint64_t platform)"
+    },
+    {
+      "index": 174,
+      "group": "physics",
+      "name": "ignore_collision",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "a"
+        },
+        {
+          "type": "uint64_t",
+          "name": "b"
+        },
+        {
+          "type": "int32_t",
+          "name": "ignore"
+        }
+      ],
+      "signature": "int32_t (uint64_t a, uint64_t b, int32_t ignore)"
+    },
+    {
+      "index": 175,
+      "group": "physics",
+      "name": "sleep",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "entity"
+        }
+      ],
+      "signature": "int32_t (uint64_t entity)"
+    },
+    {
+      "index": 176,
+      "group": "physics",
+      "name": "shape_cast_all",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "const conjure_shape_query *",
+          "name": "query"
+        },
+        {
+          "type": "conjure_raycast_hit *",
+          "name": "outHits"
+        },
+        {
+          "type": "int32_t",
+          "name": "capacity"
+        }
+      ],
+      "signature": "int32_t (const conjure_shape_query *query, conjure_raycast_hit *outHits, int32_t capacity)"
+    },
+    {
+      "index": 177,
+      "group": "audio",
+      "name": "fade_to",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "entity"
+        },
+        {
+          "type": "float",
+          "name": "volume"
+        },
+        {
+          "type": "float",
+          "name": "seconds"
+        }
+      ],
+      "signature": "int32_t (uint64_t entity, float volume, float seconds)"
+    },
+    {
+      "index": 178,
+      "group": "audio",
+      "name": "set_group_paused",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "groupHash"
+        },
+        {
+          "type": "int32_t",
+          "name": "paused"
+        }
+      ],
+      "signature": "int32_t (uint64_t groupHash, int32_t paused)"
+    },
+    {
+      "index": 179,
+      "group": "scene",
+      "name": "keep",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "root"
+        },
+        {
+          "type": "int32_t",
+          "name": "keep"
+        }
+      ],
+      "signature": "int32_t (uint64_t root, int32_t keep)"
+    },
+    {
+      "index": 180,
+      "group": "sprite_animation",
+      "name": "play",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "entity"
+        },
+        {
+          "type": "const char *",
+          "name": "utf8"
+        },
+        {
+          "type": "int32_t",
+          "name": "length"
+        },
+        {
+          "type": "int32_t",
+          "name": "restart"
+        }
+      ],
+      "signature": "int32_t (uint64_t entity, const char *utf8, int32_t length, int32_t restart)"
+    },
+    {
+      "index": 181,
+      "group": "sprite_animation",
+      "name": "stop",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "entity"
+        }
+      ],
+      "signature": "int32_t (uint64_t entity)"
+    },
+    {
+      "index": 182,
+      "group": "sprite_animation",
+      "name": "is_playing",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "entity"
+        }
+      ],
+      "signature": "int32_t (uint64_t entity)"
+    },
+    {
+      "index": 183,
+      "group": "render",
+      "name": "particles_emit",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "entity"
+        },
+        {
+          "type": "int32_t",
+          "name": "count"
+        }
+      ],
+      "signature": "int32_t (uint64_t entity, int32_t count)"
     }
   ],
   "records": [

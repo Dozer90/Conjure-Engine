@@ -1926,7 +1926,7 @@ TEST_SUITE("editor/command_dispatcher") {
             bool async = false;
             bool batch = false;
         };
-        const std::array<expected_record, 12> expected = {
+        const std::array<expected_record, 13> expected = {
             expected_record{"session.hello", "inspect", "", false, false},
             expected_record{"scene.info", "inspect", "", false, false},
             expected_record{"entity.create", "inspect", "UNAUTHORISED", false, false},
@@ -1935,6 +1935,7 @@ TEST_SUITE("editor/command_dispatcher") {
             expected_record{"entity.create", "full_control", "INVALID_ARGS", false, false},
             expected_record{"entity.craete", "full_control", "UNKNOWN_COMMAND", false, false},
             expected_record{"editor.wait_frames", "full_control", "", true, false},
+            expected_record{"editor.wait_frames", "full_control", "", false, false},
             expected_record{"entity.create", "full_control", "", false, true},
             expected_record{"entity.rename", "full_control", "ENTITY_NOT_FOUND", false, true},
             expected_record{"editor.batch", "full_control", "ENTITY_NOT_FOUND", false, false},
@@ -1954,6 +1955,11 @@ TEST_SUITE("editor/command_dispatcher") {
             CHECK(record["batch"].as_bool(false) == expected[index].batch);
             CHECK(record["time"].as_string().size() == 20);
         }
+        CHECK(records[7].root()["asyncId"].as_string().size() == 36);
+        CHECK_FALSE(records[7].root().contains("outcome"));
+        CHECK(records[8].root()["asyncId"].as_string() == records[7].root()["asyncId"].as_string());
+        CHECK(records[8].root()["outcome"].as_bool(false));
+        CHECK(records[8].root()["args"].size() == 0);
         // What was done is on record, the tokens that were presented are not.
         CHECK(records[4].root()["args"]["name"].as_string() == "Recorded");
         CHECK(records[0].root()["args"]["token"].as_string() == audit_log::WITHHELD);
@@ -1963,6 +1969,137 @@ TEST_SUITE("editor/command_dispatcher") {
         CHECK(text.find(INSPECT_TOKEN) == std::string::npos);
         CHECK(editor.scene().world().entity_count() == 1);
         CHECK(guid.size() == 36);
+    }
+
+    TEST_CASE("command_dispatcher - audit links out of order replies with repeated client ids without reply text") {
+        editor_test::headless_editor editor = {};
+        protocol_server &server = gated_server(editor);
+        const auto parked = std::make_shared<async_reply>();
+        add_long_work(editor.context().registry(), parked);
+        editor_test::loopback_session session(editor);
+        (void) session.ok("session.hello", hello_args(FULL_TOKEN));
+        const u32 client = session.client().client_id();
+        command_dispatcher &dispatcher = editor.context().dispatcher();
+        const protocol_request request = request_of("test.long_work", core::json::document::object(), client, 99);
+        REQUIRE_FALSE(dispatcher.dispatch(request).has_value());
+        const async_reply first = *parked;
+        REQUIRE_FALSE(dispatcher.dispatch(request).has_value());
+        REQUIRE(server.accept_hello(client, INSPECT_TOKEN));
+        parked->fail(protocol_error_code::IO_ERROR, "secret reason");
+        first.succeed(core::json::object({{"text", "secret result"}}));
+        server.audit().flush();
+
+        const std::filesystem::path path = server.audit().file();
+        const auto records = editor_test::read_json_lines(path);
+        REQUIRE(records.size() == 5);
+        CHECK(records[1].root()["asyncId"].as_string() != records[2].root()["asyncId"].as_string());
+        for (usize start : {1u, 2u}) {
+            const core::json::value accepted = records[start].root();
+            const core::json::value outcome = records[5 - start].root();
+            CHECK(accepted["asyncId"].as_string().size() == 36);
+            CHECK(accepted["async"].as_bool(false));
+            CHECK(outcome["asyncId"].as_string() == accepted["asyncId"].as_string());
+            CHECK(outcome["outcome"].as_bool(false));
+            CHECK(outcome["ok"].as_bool(false) == (start == 1));
+            CHECK(outcome["cmd"].as_string() == "test.long_work");
+            CHECK(outcome["access"].as_string() == "full_control");
+            CHECK(outcome["clientId"].as_u64() == client);
+            CHECK(outcome["transport"].as_string() == "loopback");
+            CHECK_FALSE(outcome.contains("id"));
+            CHECK_FALSE(outcome.contains("result"));
+        }
+        CHECK(records[3].root()["error"].as_string() == "IO_ERROR");
+        CHECK_FALSE(records[4].root().contains("error"));
+        CHECK(editor_test::read_text_file(path).find("secret ") == std::string::npos);
+    }
+
+    TEST_CASE("command_dispatcher - cancellation and timeout each close an audit link exactly once") {
+        editor_test::headless_editor editor = {};
+        protocol_server &server = gated_server(editor);
+        editor_test::loopback_session session(editor);
+        (void) session.ok("session.hello", hello_args(FULL_TOKEN));
+        const u32 client = session.client().client_id();
+        command_dispatcher &dispatcher = editor.context().dispatcher();
+        const std::filesystem::path path = server.audit().file();
+        dispatcher.set_async_timeout_seconds(0.0);
+        REQUIRE_FALSE(dispatcher.dispatch(request_of(
+          "editor.wait_frames", core::json::object({{"frames", 1000}}), client
+        )).has_value());
+
+        std::string_view reason = "CANCELLED";
+        SUBCASE("timeout") {
+            std::vector<protocol_response> responses = {};
+            dispatcher.resolve_completed(responses);
+            reason = "TIMEOUT";
+        }
+        SUBCASE("client left") {
+            dispatcher.cancel_client(client);
+        }
+        SUBCASE("pending work cancelled") {
+            dispatcher.cancel_all(protocol_error_code::CANCELLED, "the editor stopped");
+        }
+        SUBCASE("server stopped first") {
+            server.stop();
+        }
+        // Check before a second cancellation could hide a missed outcome.
+        server.audit().flush();
+        const auto records = editor_test::read_json_lines(path);
+        REQUIRE(records.size() == 3);
+        CHECK(records[1].root()["asyncId"].as_string().size() == 36);
+        CHECK(records[2].root()["asyncId"].as_string() == records[1].root()["asyncId"].as_string());
+        CHECK(records[2].root()["outcome"].as_bool(false));
+        CHECK_FALSE(records[2].root()["ok"].as_bool(true));
+        CHECK(records[2].root()["error"].as_string() == reason);
+        dispatcher.cancel_all(protocol_error_code::CANCELLED, "closing");
+        server.stop();
+        CHECK(editor_test::read_json_lines(path).size() == 3);
+    }
+
+    TEST_CASE("command_dispatcher - a late audit outcome stays in the original project") {
+        editor_test::headless_editor editor = {};
+        protocol_server &server = gated_server(editor);
+        editor_test::loopback_session session(editor);
+        (void) session.ok("session.hello", hello_args(FULL_TOKEN));
+        const std::filesystem::path original = server.audit().file();
+        const auto parked = std::make_shared<async_reply>();
+        add_long_work(editor.context().registry(), parked);
+        REQUIRE_FALSE(editor.context().dispatcher().dispatch(request_of(
+          "test.long_work", core::json::document::object(), session.client().client_id()
+        )).has_value());
+        server.set_project_root(editor.project_directory() / "elsewhere");
+        SUBCASE("the log is still there") {
+            parked->succeed(core::json::document::object());
+            const auto records = editor_test::read_json_lines(original);
+            REQUIRE(records.size() == 3);
+            CHECK(records[2].root()["asyncId"].as_string() == records[1].root()["asyncId"].as_string());
+            CHECK(records[2].root()["outcome"].as_bool(false));
+            CHECK(records[2].root()["ok"].as_bool(false));
+        }
+        SUBCASE("a removed log stays gone") {
+            REQUIRE(std::filesystem::remove(original));
+            parked->succeed(core::json::document::object());
+            CHECK_FALSE(std::filesystem::exists(original));
+        }
+        server.audit().flush();
+        CHECK_FALSE(std::filesystem::exists(server.audit().file()));
+    }
+
+    TEST_CASE("command_dispatcher - async refusal in the handler leaves just one synchronous audit record") {
+        editor_test::headless_editor editor = {};
+        (void) gated_server(editor);
+        async_rename command = {};
+        command.install(editor.context());
+        command.set_fails_at_once(true);
+        const std::string guid = editor.create_entity("Before");
+        editor_test::loopback_session session(editor);
+        (void) session.ok("session.hello", hello_args(FULL_TOKEN));
+        const protocol_response response = session.request(async_rename::NAME, rename_args(guid, "After"));
+        CHECK(response.errorCode == protocol_error_code::IO_ERROR);
+        const auto records = audit_records(editor);
+        REQUIRE(records.size() == 2);
+        CHECK(records[1].root()["error"].as_string() == "IO_ERROR");
+        CHECK_FALSE(records[1].root().contains("asyncId"));
+        CHECK_FALSE(records[1].root().contains("async"));
     }
 
     TEST_CASE("regression - code sweep F736 an asynchronous mutation is recorded, dirties the scene and bumps the "

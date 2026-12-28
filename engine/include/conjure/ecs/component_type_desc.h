@@ -64,7 +64,7 @@ namespace conjure::ecs {
         desc.flags = derive_component_flags<plain_type>(flags);
         desc.ops = make_component_ops<plain_type>();
         if constexpr (core::reflect::reflected_struct<plain_type>) {
-            desc.reflection = core::reflect::type_info_of<plain_type>();
+            desc.reflection = core::reflect::detail::registered_struct<plain_type>(component_name<plain_type>::VALUE);
         }
         if constexpr (std::is_default_constructible_v<plain_type>) {
             const std::span<const std::byte> startingValues = default_component_image<plain_type>();
