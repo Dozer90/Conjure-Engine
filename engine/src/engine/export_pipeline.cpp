@@ -26,6 +26,7 @@
 #include "conjure/core/dynamic_library.h"
 #include "conjure/core/error.h"
 #include "conjure/core/executable_path.h"
+#include "conjure/core/file_lock.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/jobs/job_system.h"
@@ -58,6 +59,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <format>
 #include <iterator>
 #include <memory>
@@ -2497,7 +2499,8 @@ namespace {
         std::string name = {};
         std::filesystem::path folder = {};
         std::filesystem::path binary = {};      // its Distribution build
-        bool hasSources = false;                // false: it came as a finished binary, which ships as it is
+        bool hasSources = false;                // false: a finished binary, unless the preset builds it
+        bool isAside = false;                   // 'binary' lies at last_build_of() while step 1 builds
     };
 
     /// <summary>
@@ -2579,17 +2582,105 @@ namespace {
     }
 
     /// <summary>
-    /// The cause when CMake has no Distribution build of what 'names' lists.
+    /// The cause when the CMake build of what 'names' lists has no Distribution configuration. It names both, since the
+    /// editor builds in the same folder: a build with Distribution alone would leave the editor with an old add-on.
     /// </summary>
     [[nodiscard]] core::error no_distribution_build(std::string_view names) {
         return export_error(
           export_pipeline::STEP_NAMES[0],
           std::format(
-            "CMake made no Distribution build of the C++ add-on '{}'. Set its CMake build up for the Distribution "
-            "configuration, then export again.",
+            "CMake made no Distribution build of the C++ add-on '{}'. Its CMake build needs both the Development and "
+            "the Distribution configuration. Use the generator Ninja Multi-Config or Visual Studio, then export again.",
             names
           )
         );
+    }
+
+    /// <summary>
+    /// The cause when cmake ended well and the Distribution build of 'addon' is not there. 'preset' is empty when the
+    /// add-on was built in its own folder.
+    /// </summary>
+    [[nodiscard]] core::error missing_addon_build(std::string_view preset, const cpp_addon &addon) {
+        if (preset.empty()) {
+            return export_error(
+              export_pipeline::STEP_NAMES[0],
+              std::format(
+                "CMake's build of the C++ add-on '{}' ended without '{}'. Check \"binary\" in the add-on's "
+                "module.json and the folder its CMake build writes to, then export again.",
+                addon.name,
+                display_utf8(addon.binary)
+              )
+            );
+        }
+        // The preset may leave the add-on out, or be one for another configuration: nothing here tells which.
+        return export_error(
+          export_pipeline::STEP_NAMES[0],
+          std::format(
+            "The CMake preset '{}' made no Distribution build of the C++ add-on '{}'. Add the add-on to that build, "
+            "and check that it offers both the Development and the Distribution configuration, as the generators "
+            "Ninja Multi-Config and Visual Studio do.{}",
+            preset,
+            addon.name,
+            addon.isAside
+              ? " To ship the finished binary as it is, remove CMakeLists.txt from the add-on's folder."
+              : ""
+          )
+        );
+    }
+
+    /// <summary>
+    /// The value of an entry of a CMakeCache.txt, whose lines are NAME:TYPE=VALUE. Empty for none.
+    /// </summary>
+    [[nodiscard]] std::string_view cache_entry(std::string_view cache, std::string_view name) {
+        const std::string start = std::format("{}:", name);
+        for (const std::string_view line : core::str::split_lines(cache)) {
+            const usize equals = line.find('=');
+            if (line.starts_with(start) && equals != std::string_view::npos) {
+                return core::str::trim(line.substr(equals + 1));
+            }
+        }
+        return "";
+    }
+
+    /// <summary>
+    /// False when the build that CMake has configured for the add-on in 'folder' has no Distribution configuration but
+    /// would end well when told to build it.
+    /// </summary>
+    [[nodiscard]] core::result<bool> may_build_distribution(const std::filesystem::path &folder) {
+        core::vfs::native_file_system files(addon_build_folder(folder), true);
+        CONJURE_TRY_ASSIGN(const std::string cache, files.read_text_file("CMakeCache.txt"));
+        const std::string_view generator = cache_entry(cache, "CMAKE_GENERATOR");
+        if (generator == "Ninja Multi-Config" || generator.starts_with("Visual Studio")) {
+            // They fail by themselves without it (addon_build_error). The cache can't tell: a CMakeLists.txt that sets
+            // its configurations as a plain variable leaves CMake's own list there.
+            return true;
+        }
+        // Ninja and Makefiles build the one configuration they were set up for, whatever they are told.
+        const std::string_view offered =
+          cache_entry(cache, generator == "Xcode" ? "CMAKE_CONFIGURATION_TYPES" : "CMAKE_BUILD_TYPE");
+        return std::ranges::any_of(core::str::split(offered, ';'), [](std::string_view configuration) {
+            return core::str::iequals(configuration, "Distribution");
+        });
+    }
+
+    /// <summary>
+    /// EXPORT_FAILED naming the first add-on with sources whose own build folder has no Distribution configuration. The
+    /// binary of an earlier build would ship as the new one.
+    /// </summary>
+    [[nodiscard]] core::result<void> check_addon_configurations(std::span<const cpp_addon> addons) {
+        for (const cpp_addon &addon : addons) {
+            if (!addon.hasSources) {
+                continue;
+            }
+            const core::result<bool> offered = may_build_distribution(addon.folder);
+            if (!offered.has_value()) {
+                return export_error(export_pipeline::STEP_NAMES[0], offered.get_error());
+            }
+            if (!offered.value()) {
+                return no_distribution_build(addon.name);
+            }
+        }
+        return core::result<void>::success();
     }
 
     /// <summary>
@@ -2603,11 +2694,12 @@ namespace {
       std::span<const cpp_addon> addons
     ) {
         const auto says = [&output](std::string_view text) { return output.find(text) != std::string_view::npos; };
-        // Ninja Multi-Config, and Visual Studio.
-        if (says("build-Distribution.ninja") || says("MSB8013")) {
+        // Ninja Multi-Config, and Visual Studio. A verbose build prints the name of Ninja's file too.
+        if (says("loading 'build-Distribution.ninja'") || says("MSB8013")) {
+            const bool usesPreset = command[1] == "--preset";
             std::vector<std::string> names = {};
             for (const cpp_addon &addon : addons) {
-                if (addon.hasSources) {
+                if (addon.hasSources && (usesPreset || command[1] == display_utf8(addon_build_folder(addon.folder)))) {
                     names.push_back(addon.name);
                 }
             }
@@ -2632,11 +2724,39 @@ namespace {
               "then export again."
             );
         }
+        // Microsoft's compiler finds its headers and libraries through the environment of a Developer Command Prompt.
+        // MSBuild sets that up itself, and names the .vcxproj in each error.
+        constexpr std::array<std::string_view, 5> SIGNS = {"C1083", "LNK1104", "LNK1158", "LNK1181", "RC Pass 1"};
+        const bool lacksTools = std::getenv("INCLUDE") == nullptr && !says(".vcxproj");
+        if (lacksTools && std::ranges::any_of(SIGNS, says)) {
+            return export_error(
+              export_pipeline::STEP_NAMES[0],
+              "This C++ add-on needs the Visual Studio build tools. Start the editor from a Developer Command Prompt, "
+              "or set the add-on's build up with the Visual Studio generator, then export again."
+            );
+        }
         return error;
     }
 
     /// <summary>
-    /// Where the last Distribution build of an add-on lies while step 1 makes a new one: outside the folder that ships.
+    /// Removes a binary. A linker that is just being killed, or a virus scanner, may hold it for a moment longer.
+    /// </summary>
+    [[nodiscard]] core::result<void> remove_binary(const std::filesystem::path &binary) {
+        constexpr f64 LIMIT_SECONDS = 0.5;
+        constexpr f64 PAUSE_SECONDS = 0.05;
+        core::steady_clock clock = {};
+        const f64 end = clock.now_seconds() + LIMIT_SECONDS;
+        core::result<void> removed = core::vfs::remove_native_entry(binary);
+        while (!removed.has_value() && clock.now_seconds() < end) {
+            clock.sleep_until(clock.now_seconds() + PAUSE_SECONDS);
+            removed = core::vfs::remove_native_entry(binary);
+        }
+        return removed;
+    }
+
+    /// <summary>
+    /// Where the last Distribution build of an add-on lies while a preset makes a new one: outside the folder that
+    /// ships.
     /// </summary>
     [[nodiscard]] std::filesystem::path last_build_of(const std::filesystem::path &binary) {
         std::filesystem::path name = "last_";
@@ -2721,7 +2841,7 @@ struct export_run::state {
     std::vector<std::vector<std::string>> commands = {};
     usize nextCommand = 0;
     std::vector<cpp_addon> addons = {};                     // also when step 1 builds none
-    std::vector<std::filesystem::path> buildsAside = {};    // the binaries last_build_of() names a file for
+    core::file_lock addonLock = {};                         // lock_addon_builds(), until step 1 has ended
     // Step 3: where the managed code goes (empty when the step publishes none) and what its dotnet commands import
     // from.
     std::filesystem::path managed = {};
@@ -2775,13 +2895,20 @@ struct export_run::state {
     [[nodiscard]] core::result<void> build_module();        // step 1
 
     /// <summary>
-    /// Takes the last Distribution build of each add-on that step 1 builds out of the way. A build folder or preset for
-    /// another configuration ignores the one it is told and succeeds, and the old binary would ship as the new one.
+    /// Takes the last Distribution build of each add-on out of the way of a preset. Nobody knows which folder a preset
+    /// builds in, and one for another configuration ignores the one it is told and succeeds: the old binary would ship
+    /// as the new one.
     /// </summary>
     [[nodiscard]] core::result<void> set_last_builds_aside();
 
     /// <summary>
-    /// Afterwards: with 'built' the old binaries go, and without it they are back in their places.
+    /// Checks that each add-on step 1 built is there, and tells of those that ship as the finished binary they are.
+    /// </summary>
+    [[nodiscard]] core::result<void> check_addon_builds(std::string_view preset);
+
+    /// <summary>
+    /// Afterwards: with 'built' the old binaries go, and without it they are back in their places. A warning names one
+    /// that could not be put back.
     /// </summary>
     void settle_last_builds(bool built);
 
@@ -2905,6 +3032,26 @@ core::result<std::vector<std::string>> conjure::engine::addon_build_arguments(
       display_utf8(addon_build_folder(folder)),
       loaded.file_name()
     );
+}
+
+core::result<core::file_lock> conjure::engine::lock_addon_builds(const project &loaded) {
+    const std::filesystem::path folder = loaded.root_directory() / ".conjure";
+    const core::result<void> made = core::vfs::create_native_directory(folder);
+    if (!made.has_value() && made.get_error().generic_code() != core::error_code::ALREADY_EXISTS) {
+        return made.get_error();
+    }
+    core::result<core::file_lock> lock =
+      core::file_lock::try_acquire(folder / "addon_build.lock", core::file_lock_open::CREATE);
+    if (!lock.has_value() && lock.get_error().generic_code() == core::error_code::UNSUPPORTED) {
+        return core::file_lock();
+    }
+    if (lock.has_value() && !lock.value().held()) {
+        return core::error(
+          core::error_code::INVALID_STATE,
+          "A C++ add-on of this project is being built. Try again when that is done."
+        );
+    }
+    return lock;
 }
 
 std::vector<std::string_view> export_pipeline::steps_with_work(
@@ -3110,6 +3257,14 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
         // A Replace answer refers to the earlier refusal, even if the folder is now missing.
         CONJURE_TRY(review->mDestination->verify(output));
     }
+    core::file_lock addonLock = {};
+    if (!builds.empty()) {
+        core::result<core::file_lock> locked = lock_addon_builds(*loaded);
+        if (!locked.has_value()) {
+            return export_error(STEP_NAMES[0], locked.get_error().message());
+        }
+        addonLock = std::move(locked).value();
+    }
     const auto parent = settings.requireNewDirectory ? output.parent_path() : output;
     auto createdFolders = missing_folders(parent);
     std::filesystem::create_directories(core::native_path(parent), fsError);
@@ -3264,6 +3419,7 @@ core::result<std::unique_ptr<export_run>> export_pipeline::begin(
     initial->shippingModules = shipped_module_names(mContext->modules);
     initial->addons = std::move(addons);
     initial->commands = std::move(builds);
+    initial->addonLock = std::move(addonLock);
     initial->report.warnings = std::move(warnings);
     initial->name_warnings("");
     initial->folder = output;
@@ -3368,9 +3524,10 @@ core::result<void> export_run::state::build_module() {
     // 1. The C++ add-ons. The piece is visited again after each cmake it started.
     const std::string_view step = export_pipeline::STEP_NAMES[0];
     const bool builds = !commands.empty();
+    const std::string preset = builds ? build_preset_of(loaded) : std::string();
     if (nextCommand < commands.size()) {
         if (nextCommand == 0) {
-            CONJURE_TRY(set_last_builds_aside());
+            CONJURE_TRY(preset.empty() ? check_addon_configurations(addons) : set_last_builds_aside());
         }
         CONJURE_TRY_ASSIGN(
           tool,
@@ -3387,13 +3544,9 @@ core::result<void> export_run::state::build_module() {
         );
         return core::result<void>::success();
     }
-    for (const cpp_addon &addon : addons) {
-        std::error_code ignored = {};
-        if (builds && addon.hasSources && !std::filesystem::exists(core::native_path(addon.binary), ignored)) {
-            return no_distribution_build(addon.name);
-        }
-    }
+    CONJURE_TRY(check_addon_builds(preset));
     settle_last_builds(true);
+    addonLock.release();
     commands.clear();
     nextCommand = 0;
     report.nativeModuleBuilt = builds;
@@ -3402,43 +3555,97 @@ core::result<void> export_run::state::build_module() {
 }
 
 core::result<void> export_run::state::set_last_builds_aside() {
-    for (const cpp_addon &addon : addons) {
-        if (!addon.hasSources) {
+    for (cpp_addon &addon : addons) {
+        const std::filesystem::path last = last_build_of(addon.binary);
+        // One that is still aside was left by an editor that died in the middle of this step. It is the good one: what
+        // lies in its place may be unfinished.
+        const bool isLeftOver = core::vfs::native_kind_of(last).has_value();
+        if (!isLeftOver && !core::vfs::native_kind_of(addon.binary).has_value()) {
             continue;
         }
-        const std::filesystem::path last = last_build_of(addon.binary);
-        if (core::vfs::native_kind_of(addon.binary).has_value()) {
-            core::result<void> moved = core::vfs::remove_native_entry(last);
-            if (moved.has_value()) {
-                moved = core::vfs::move_native_entry(addon.binary, last);
-            }
-            if (!moved.has_value()) {
-                return export_error(
-                  export_pipeline::STEP_NAMES[0],
-                  std::format(
-                    "The last build of the C++ add-on '{}' could not be moved out of the way: {}",
-                    addon.name,
-                    moved.get_error().message()
-                  )
-                );
-            }
-        } else if (!core::vfs::native_kind_of(last).has_value()) {
-            continue;       // else an editor that died in the middle of this step left it there
+        const core::result<void> moved =
+          isLeftOver ? remove_binary(addon.binary) : core::vfs::move_native_entry(addon.binary, last);
+        if (!moved.has_value()) {
+            return export_error(
+              export_pipeline::STEP_NAMES[0],
+              std::format(
+                "The last build of the C++ add-on '{}' could not be moved out of the way: {}",
+                addon.name,
+                moved.get_error().message()
+              )
+            );
         }
-        buildsAside.push_back(addon.binary);
+        addon.isAside = true;
+    }
+    return core::result<void>::success();
+}
+
+core::result<void> export_run::state::check_addon_builds(std::string_view preset) {
+    if (!commands.empty() && preset.empty()) {
+        // Again: a build whose CMakeLists.txt has changed configures itself anew.
+        CONJURE_TRY(check_addon_configurations(addons));
+    }
+    for (cpp_addon &addon : addons) {
+        std::error_code ignored = {};
+        const bool exists = std::filesystem::exists(core::native_path(addon.binary), ignored);
+        if (addon.hasSources) {
+            if (!exists && !commands.empty()) {
+                return missing_addon_build(preset, addon);
+            }
+            continue;
+        }
+        if (exists && preset.empty()) {
+            log_line(
+              settings,
+              core::log_level::INFO,
+              std::format(
+                "The C++ add-on '{}' has no CMake build of its own. Its finished binary is copied as it is.",
+                addon.name
+              )
+            );
+        }
+        if (!exists && addon.isAside) {
+            const core::result<void> back = core::vfs::move_native_entry(last_build_of(addon.binary), addon.binary);
+            if (!back.has_value()) {
+                return export_error(export_pipeline::STEP_NAMES[0], back.get_error());
+            }
+            addon.isAside = false;
+            log_line(
+              settings,
+              core::log_level::INFO,
+              std::format(
+                "The preset did not build the C++ add-on '{}'. Its finished binary was copied.",
+                addon.name
+              )
+            );
+        }
     }
     return core::result<void>::success();
 }
 
 void export_run::state::settle_last_builds(bool built) {
-    for (const std::filesystem::path &binary : buildsAside) {
-        const std::filesystem::path last = last_build_of(binary);
-        (void) core::vfs::remove_native_entry(built ? last : binary);
-        if (!built) {
-            (void) core::vfs::move_native_entry(last, binary);
+    for (cpp_addon &addon : addons) {
+        if (!std::exchange(addon.isAside, false)) {
+            continue;
+        }
+        const std::filesystem::path last = last_build_of(addon.binary);
+        if (built) {
+            (void) remove_binary(last);
+            continue;
+        }
+        core::result<void> back = remove_binary(addon.binary);
+        if (back.has_value()) {
+            back = core::vfs::move_native_entry(last, addon.binary);
+        }
+        if (!back.has_value()) {
+            report.warnings.push_back(std::format(
+              "The last Distribution build of the C++ add-on '{}' could not be put back. It is '{}': {}",
+              addon.name,
+              display_utf8(last),
+              back.get_error().message()
+            ));
         }
     }
-    buildsAside.clear();
 }
 
 core::result<void> export_run::state::check_modules(std::string_view step) const {
@@ -4357,6 +4564,7 @@ void export_run::state::fail(core::error error) {
     // directory may still be in use, and then it stays with a warning (managed_export_staging).
     tool.reset();
     settle_last_builds(false);
+    addonLock.release();
     if (current == phase::CHECK_STARTUP) {
         startup->finish(true, report);
     }

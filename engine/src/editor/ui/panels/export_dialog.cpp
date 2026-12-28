@@ -1,5 +1,6 @@
 #include "conjure/editor/ui/panels/export_dialog.h"
 
+#include "editor/core/commands/command_support.h"
 #include "editor/core/export_log.h"
 #include "editor/kit/prompt_box.h"
 #include "editor/kit/widget_look.h"
@@ -1029,9 +1030,10 @@ namespace conjure::editor::ui {
         };
         // A client may export with the last build of the C++ add-ons, or without the check of the game.
         const export_status &last = context.last_export_status();
-        if (const auto *project = context.project(); project != nullptr) {
+        if (context.has_project()) {
+            const auto project = editor::support::with_extensions_on_disk(*context.project());
             const bool builds = !follows || last.buildsModule;
-            for (const auto name : engine::export_pipeline::steps_with_work(*project, context.modules(), builds)) {
+            for (const auto name : engine::export_pipeline::steps_with_work(project, context.modules(), builds)) {
                 add_row(name);
             }
         }

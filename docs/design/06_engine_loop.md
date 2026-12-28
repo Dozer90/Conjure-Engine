@@ -1082,16 +1082,30 @@ asset paths, scripts reached through directory links, and source links that leav
      configured (`CMakeCache.txt`).
    - Neither, but a `CMakeLists.txt` in the module's folder: `EXPORT_FAILED` before anything is written, naming the
      add-on and what to set up.
-   - None of the three: a finished binary somebody else built. It ships as it is, without a word.
+   - None of the three: a finished binary somebody else built. It ships as it is, and a line in the log says so.
 
    Without an add-on to build the step is skipped. `module.build` takes its cmake arguments from the same function
    (`engine::addon_build_arguments`). Ninja and Makefiles build a tree of one configuration and ignore `--config`: such
-   a build succeeds without a Distribution binary, and the old one would ship as the new one. So the step moves the last
-   Distribution binary of each add-on with sources to `<module>/bin/last_<file>`, which never ships, and fails when
-   there is no new one after the build. The old one is back in its place when the step fails or is cancelled. The
-   binaries of the other configurations lie in folders of their own (07), and the editor loads a copy of its own, so the
-   step neither overwrites them nor finds them locked. `export_settings::buildNativeModule` false copies the last
-   Distribution build, with a warning for each add-on with sources.
+   a build succeeds without a Distribution binary, and the old one must not ship as the new one.
+   - In `<module>/build` the `CMakeCache.txt` tells. With the generators Ninja Multi-Config and Visual Studio the build
+     itself fails when it has no Distribution. The cache is not asked there: a `CMakeLists.txt` that sets
+     `CMAKE_CONFIGURATION_TYPES` as a plain variable leaves CMake's own list in it. Xcode must list Distribution in
+     `CMAKE_CONFIGURATION_TYPES`, and every other generator must have it as `CMAKE_BUILD_TYPE`, else the step fails
+     before any cmake runs. The cache is read again after the build, which may have configured itself anew. The binary
+     stays where it is, so one that is up to date is not linked again, and it has to be there afterwards.
+   - The folder of a preset is not known. The step moves the last Distribution binary of every add-on to
+     `<module>/bin/last_<file>`, which never ships. An add-on with sources that has no new one after the build fails the
+     step. One without gets its own back, and a line in the log says so. All are back when the step fails or is
+     cancelled, and a warning names one that could not be put back. A `last_<file>` that is already there is from an
+     editor that died in this step: it is kept, and what lies in its place goes.
+
+   The editor builds Development in the same tree, so a game needs a generator with several configurations, and the
+   messages say that. Whoever runs that cmake holds `<project>/.conjure/addon_build.lock`
+   (`engine::lock_addon_builds`): the export from before it writes anything until step 1 ends, and `module.build`.
+   Another one, also from a second editor, is refused meanwhile. The binaries of the other configurations lie in folders
+   of their own (07), and the editor loads a copy of its own, so the step neither overwrites them nor finds them locked.
+   `export_settings::buildNativeModule` false copies the last Distribution build, with a warning for each add-on with
+   sources.
 2. `assets::asset_cooker::cook` with roots = startup scene + `always_include` -> `<dir>/cooked/content.cpak`
    + `manifest.json` (`05_assets.md` 3.8). The assets that script fields name join them (05 3.8; amended 2026-12-23,
    #267). `always_include` is project.json's `assets.always_include`, the asset paths that only code names, followed by

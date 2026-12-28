@@ -179,7 +179,7 @@ namespace {
                       index,
                       core::make_error(
                         module_error::MULTIPLE_GAME_MODULES,
-                        "module '{}' is a game module but '{}' is already the game module",
+                        "the C++ add-on '{}' is of \"kind\": \"game\", but '{}' already is, and a project has only one",
                         name_of(index),
                         existingGame
                       )

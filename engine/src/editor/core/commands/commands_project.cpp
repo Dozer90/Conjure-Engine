@@ -2101,7 +2101,7 @@ namespace conjure::editor::support {
             // Both folders follow the rule of every path argument: relative means relative to the project root,
             // not to wherever the editor was started (code sweep F187).
             settings.outputDirectory = project_relative_path(context, project_argument(directoryText));
-            engine::project game = *context.project();
+            engine::project game = with_extensions_on_disk(*context.project());
             const auto name = core::str::trim(string_or(invocation.args, "name", ""));
             if (!name.empty()) {
                 game.description().name = name;

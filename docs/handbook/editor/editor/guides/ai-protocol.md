@@ -1180,7 +1180,11 @@ Every export first builds the game's C++ add-ons in Distribution, with the `cmak
 set up, or CMake makes no Distribution build, it answers `IO_ERROR` and says what is missing ([Building the C++
 add-ons](../../../engine/engine/guides/export-and-diagnostics.md#building-the-c-add-ons)). Pass
 `buildNativeModule: false` to copy the last Distribution build instead; `warnings` then names each add-on that was not
-built. `module.build` answers `BUSY` while an export runs.
+built. The preset, `extensions.build`, is read from the project file on disk, so a change there needs no reopen.
+
+One build of a project's C++ add-ons runs at a time, also with a second editor on the project. `module.build` answers
+`BUSY` while another one or that step of an export runs. `project.export` answers `IO_ERROR` before it writes anything
+while a `module.build` runs.
 
 A `directory` that holds an exported game answers `INVALID_ARGS` before any work unless `overwrite` is `true`: ask
 the person before you pass it. The earlier game stays whole until the new one is complete, so an export that fails

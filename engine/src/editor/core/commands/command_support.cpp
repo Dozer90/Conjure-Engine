@@ -1233,6 +1233,19 @@ namespace conjure::editor::support {
         return lock;
     }
 
+    engine::project with_extensions_on_disk(engine::project project) {
+        core::vfs::native_file_system files(project.root_directory(), true);
+        const auto text = files.read_text_file(project.file_name());
+        if (!text.has_value()) {
+            return project;
+        }
+        auto onDisk = project.reparse(text.value());
+        if (onDisk.has_value()) {
+            project.description().extensions = std::move(onDisk.value().description().extensions);
+        }
+        return project;
+    }
+
     core::result<project_settings_file> read_project_settings(
       const engine::project &project,
       const core::json::value &patch,

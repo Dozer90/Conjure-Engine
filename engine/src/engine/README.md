@@ -316,10 +316,13 @@ frames can cause.
 Step 1 builds the game's C++ add-ons on every export (06 3.6). `find_cpp_addons` lists the project's own modules that
 ship with a binary, and `addon_builds` the cmake commands: one for the preset the project names, else one for each
 add-on that has a configured `build/` folder. One with sources and neither refuses the export in `begin`; one without
-sources came as a finished binary and ships as it is. `addon_build_arguments` gives `module.build` the same arguments.
-CMake succeeds without a Distribution binary in a tree of another configuration, so `set_last_builds_aside` moves the
-old binaries out of the way first and the step fails when no new one is there. `state::fail` brings the old ones back.
-`addon_build_error` puts what CMake says about a build that is not set up into words for a person.
+sources came as a finished binary and ships as it is. `addon_build_arguments` gives `module.build` the same arguments,
+and `lock_addon_builds` keeps the two, and a second editor, out of each other's build. CMake succeeds without a
+Distribution binary in a tree of another configuration. `check_addon_configurations` finds that out from the
+`CMakeCache.txt` of a `build/` folder, and the binary stays where it is. The folder of a preset is not known, so
+`set_last_builds_aside` moves the old binaries out of the way first, and `check_addon_builds` fails when an add-on with
+sources has no new one. `state::fail` brings the old ones back. `addon_build_error` puts what CMake says about a build
+that is not set up into words for a person.
 
 `export_pipeline::run` refuses (`BAD_ARGUMENTS`) the project directory itself and any folder inside the assets
 root as output, ships only `index.json` and the `.dxil` / `.spv` blobs of `shaders/` (subfolders included, `.d`

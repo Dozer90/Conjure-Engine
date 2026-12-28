@@ -737,6 +737,12 @@ namespace conjure::editor::support {
     void set_first_startup_scene(editor_context &context, std::string_view path);
 
     /// <summary>
+    /// 'project' with the "extensions" its file holds now. A person edits those in the file, and the texts about the
+    /// build of a C++ add-on say to try again after that. A file that can't be read or parsed changes nothing.
+    /// </summary>
+    [[nodiscard]] engine::project with_extensions_on_disk(engine::project project);
+
+    /// <summary>
     /// The verified disk contents to edit, and the request that restores them on undo.
     /// </summary>
     struct project_settings_file {

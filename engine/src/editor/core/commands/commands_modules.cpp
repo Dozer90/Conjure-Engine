@@ -8,6 +8,7 @@
 #include "conjure/assets/asset_extension_desc.h"
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_types.h"
+#include "conjure/core/file_lock.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/process.h"
 #include "conjure/core/string_utils.h"
@@ -461,6 +462,7 @@ namespace conjure::editor::support {
         /// </summary>
         class module_build_task final : public frame_task {
             private:
+                core::file_lock mLock = {};         // before the process, which ends first when the task is dropped
                 core::process mProcess = {};
                 async_reply mReply = {};
                 std::string mModuleName = "";
@@ -470,12 +472,14 @@ namespace conjure::editor::support {
 
             public:
                 module_build_task(
+                  core::file_lock lock,
                   core::process process,
                   async_reply reply,
                   std::string moduleName,
                   u32 clientId,
                   bool reloadAfter
                 ) :
+                    mLock(std::move(lock)),
                     mProcess(std::move(process)),
                     mReply(reply),
                     mModuleName(std::move(moduleName)),
@@ -496,6 +500,7 @@ namespace conjure::editor::support {
                         return false;
                     }
                     core::result<core::process_result> finished = mProcess.wait();
+                    mLock.release();        // whoever gets the answer may build or export at once
                     if (!finished.has_value()) {
                         mReply.fail(protocol_error_code::INTERNAL, finished.get_error().message());
                         return true;
@@ -578,20 +583,12 @@ namespace conjure::editor::support {
 
         core::result<command_outcome> module_build(command_invocation &invocation) {
             editor_context &context = invocation.context;
-            const engine::project *project = context.project();
-            if (project == nullptr) {
+            if (!context.has_project()) {
                 return core::make_error(protocol_error_code::PROJECT_NOT_OPEN, "module.build needs a project");
             }
-            if (context.export_cancel_flag() != nullptr) {
-                // Two CMakes in one build folder spoil each other's files.
-                return core::make_error(
-                  protocol_error_code::BUSY,
-                  "an export is running, which builds the C++ add-ons too: wait for it, or stop it with "
-                  "project.cancel_export"
-                );
-            }
+            const engine::project project = with_extensions_on_disk(*context.project());
             std::string name = std::string(string_or(invocation.args, "name", ""));
-            std::filesystem::path moduleRoot = project->root_directory();
+            std::filesystem::path moduleRoot = project.root_directory();
             if (!name.empty()) {
                 CONJURE_TRY_ASSIGN(modules::module_manager *manager, require_modules(context));
                 CONJURE_TRY_ASSIGN(const modules::module_id id, resolve_module(invocation, manager->registry(), name));
@@ -600,20 +597,22 @@ namespace conjure::editor::support {
                     moduleRoot = root;
                 }
             } else {
-                // The game module at the project root.
-                const std::filesystem::path manifestPath = project->root_directory() / std::filesystem::path(
+                // The add-on at the project root.
+                const std::filesystem::path manifestPath = project.root_directory() / std::filesystem::path(
                   modules::MODULE_MANIFEST_FILE_NAME
                 );
                 const core::result<modules::module_manifest> manifest = modules::load_module_manifest(manifestPath);
                 if (!manifest.has_value()) {
-                    return not_available("the project has no module.json game module to build");
+                    return not_available(
+                      "the project's folder has no C++ add-on to build: its module.json is missing or can't be read"
+                    );
                 }
                 name = manifest.value().name;
                 if (manifest.value().binary.empty()) {
                     return not_available(std::format("module '{}' declares no native binary", name));
                 }
             }
-            std::string tooDeep = engine::deep_build_folder_message(project->root_directory());
+            std::string tooDeep = engine::deep_build_folder_message(project.root_directory());
             if (!tooDeep.empty()) {
                 return not_available(std::move(tooDeep));
             }
@@ -634,7 +633,7 @@ namespace conjure::editor::support {
             if (!target.empty() && !is_safe_tool_argument(target)) {
                 return invalid_args("args.target: expected a target name (letters, digits, '_', '-', '.')");
             }
-            auto built = engine::addon_build_arguments(*project, name, moduleRoot, configuration);
+            auto built = engine::addon_build_arguments(project, name, moduleRoot, configuration);
             if (!built.has_value()) {
                 return not_available(built.get_error().message());
             }
@@ -646,8 +645,16 @@ namespace conjure::editor::support {
             core::process_desc desc = {};
             desc.executable = std::string(CMAKE_EXECUTABLE);
             desc.arguments = std::move(arguments);
-            desc.workingDirectory = project->root_directory();
+            desc.workingDirectory = project.root_directory();
             desc.timeoutSeconds = std::max(1.0, context.dispatcher().async_timeout_seconds() * 0.9);
+            core::result<core::file_lock> lock = engine::lock_addon_builds(project);
+            if (!lock.has_value()) {
+                const bool isHeld = lock.get_error().generic_code() == core::error_code::INVALID_STATE;
+                return core::make_error(
+                  isHeld ? protocol_error_code::BUSY : protocol_error_code::IO_ERROR,
+                  lock.get_error().message()
+                );
+            }
             core::result<core::process> started = core::process::start(desc);
             if (!started.has_value()) {
                 return not_available(std::format("cmake could not be started: {}", started.get_error().message()));
@@ -659,6 +666,7 @@ namespace conjure::editor::support {
               {"clientId", invocation.clientId},
             }));
             context.add_frame_task(std::make_unique<module_build_task>(
+              std::move(lock).value(),
               std::move(started).value(),
               invocation.reply,
               name,

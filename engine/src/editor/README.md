@@ -514,7 +514,8 @@ step 16, when the bindings module is built: `CONJURE_EDITOR_WITH_BINDINGS`); `vi
 `view.debug_draw` answer `NOT_AVAILABLE` (the first on the null device, the second without `--offscreen`)
 and `script.compile` / `module.build` spawn `dotnet` / `cmake` when present (`module.build` always runs the
 `cmake` on the PATH; `config` and `target` must be plain names, and only MSVC / GCC / Clang / CMake diagnostic
-lines count as errors or warnings; it answers `BUSY` while an export runs, which builds in the same folders).
+lines count as errors or warnings; it answers `BUSY` while an export, another `module.build`, or a second editor holds
+`engine::lock_addon_builds`).
 `--offscreen` requires `--headless` (exit 3 otherwise) and renders without a
 swapchain. The editor uses `--rhi` to select the backend, defaulting to `auto`. Add `--software-adapter` for WARP
 (`d3d12`) or a CPU driver (`vulkan`). Without it the editor warns and falls back to the null device. Explicit

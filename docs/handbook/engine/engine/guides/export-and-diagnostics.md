@@ -114,16 +114,32 @@ never built. How an add-on is built depends on what the project holds:
 | a CMake build preset in `project.json`, `"extensions": {"build": "<preset>"}` | one `cmake --build --preset <preset> --config Distribution` in the project's folder, for all add-ons |
 | no preset, and an add-on with a `build/` folder that CMake has configured | `cmake --build <module>/build --config Distribution` for each of them |
 | neither, but a `CMakeLists.txt` in the add-on's folder | the export is refused before it writes anything: `EXPORT_FAILED` names the add-on and what to set up |
-| none of these | it came as a finished binary, which ships as it is |
+| none of these | it came as a finished binary, which ships as it is; a line in the log names it |
 
-The build has to offer the Distribution configuration. Ninja and Makefiles build a tree of one configuration and ignore
-the one they are told, so such a build ends well without a Distribution binary. To notice that, step 1 moves the last
-Distribution binary of each add-on with sources to `<module>/bin/last_<file>` and fails when the build leaves no new
-one. When the step fails or is cancelled, the old binary is back in its place. The binaries of the other configurations
-lie in folders of their own, and the editor loads a copy, so step 1 neither overwrites them nor waits for them.
+The build has to offer the Distribution configuration, and Development too, since the editor's `module.build` builds in
+the same tree: use the generator Ninja Multi-Config or Visual Studio. Ninja and Makefiles build a tree of one
+configuration and ignore the one they are told, so such a build ends well without a Distribution binary, and an old one
+must not ship as the new one. How step 1 notices that depends on who builds:
+
+- **In `<module>/build`** it reads `CMakeCache.txt` before the first cmake and again after the last. Ninja Multi-Config
+  and Visual Studio fail by themselves without a Distribution configuration. Xcode has to list it in
+  `CMAKE_CONFIGURATION_TYPES`, and any other generator has to have it as `CMAKE_BUILD_TYPE`. The binary stays where it
+  is, so one that is up to date is not linked again. It has to be there after the build.
+- **With a preset** nobody knows the folder. Step 1 moves the last Distribution binary of every add-on to
+  `<module>/bin/last_<file>`. An add-on with sources that gets no new binary fails the step. One without sources gets
+  its own back, and a line in the log says so. When the step fails or is cancelled, the old binaries are back in their
+  places. A warning names one that could not be put back, and the next export keeps it.
+
+The binaries of the other configurations lie in folders of their own, and the editor loads a copy, so step 1 neither
+overwrites them nor waits for them.
+
+Two cmakes in one tree spoil each other's files. `lock_addon_builds()` takes `.conjure/addon_build.lock` in the
+project's folder. An export holds it from before it writes anything until step 1 ends, and `module.build` while its
+cmake runs. The other one, also in a second editor, is refused meanwhile.
 
 What a failed cmake printed is in the log line by line and at the end of the error. When the preset is unknown, the
-build was never configured, or it has no Distribution configuration, the error says that instead.
+build was never configured, it has no Distribution configuration, or Microsoft's compiler finds no headers and libraries
+because the editor was not started from a Developer Command Prompt, the error says that instead.
 
 With `buildNativeModule` false nothing is built: the last Distribution build ships, and the report warns about each
 add-on that has sources.

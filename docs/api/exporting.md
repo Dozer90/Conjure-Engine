@@ -68,11 +68,11 @@ The export works in six steps. The Export panel describes them, and the Console 
 | Step | In the Export panel | What it does |
 |---|---|---|
 | `build_game_module` | Build C++ Add-On | builds your game's own C++ add-ons, when it has any ([C++ add-ons](#c-add-ons)) |
-| `cook_assets` | Preparing the assets | packs the assets your game uses into one file ([What goes into the pack](#what-goes-into-the-pack)) |
-| `publish_managed` | Building the scripts | builds your C# scripts and copies them, with Conjure's own assemblies, into `managed` ([Scripts from an older editor](#scripts-from-an-older-editor)) |
-| `export_modules` | Copying the plugins | copies the modules your project uses ([Modules](#modules)) |
-| `copy_runtime` | Copying the player | copies the program that runs your game, its shaders, its licence notices and the runtime components your game needs ([Runtime components](#runtime-components)) |
-| `write_project` | Finishing the export | writes the game's own `project.json` and moves everything into the output folder |
+| `cook_assets` | Prepare Assets | packs the assets your game uses into one file ([What goes into the pack](#what-goes-into-the-pack)) |
+| `publish_managed` | Build Scripts | builds your C# scripts and copies them, with Conjure's own assemblies, into `managed` ([Scripts from an older editor](#scripts-from-an-older-editor)) |
+| `export_modules` | Copy the Player | copies the modules your project uses ([Modules](#modules)) |
+| `copy_runtime` | Copy the Player | copies the program that runs your game, its shaders, its licence notices and the runtime components your game needs ([Runtime components](#runtime-components)) |
+| `write_project` | Export Files | writes the game's own `project.json` and moves everything into the output folder |
 
 ### Scripts from an older editor
 
@@ -247,11 +247,19 @@ How an add-on is built depends on what the project holds:
 | a CMake build preset, named in the project file as `"extensions": {"build": "<preset>"}` | builds that preset once, for all add-ons |
 | no preset, and a `build` folder in the add-on's folder that CMake has configured | builds that folder |
 | neither, but a `CMakeLists.txt` in the add-on's folder | stops before it writes anything, and says what to set up |
-| only the finished add-on, without its sources, such as one you downloaded | copies it as it is |
+| only the finished add-on, without a `CMakeLists.txt` in its folder, such as one you downloaded | copies it as it is, and says so in the Console. A preset may still build it |
 
-The build uses the **Distribution** configuration, so the preset or the `build` folder must offer it. While you work,
-the editor uses another configuration, which has its own files, and an export never touches those. When a build fails,
-the export stops, its output shows why, and the add-on's last build is back in its place.
+The export builds the **Distribution** configuration, and the editor builds **Development** with the same preset or
+`build` folder. So it must offer both: use the generator Ninja Multi-Config or Visual Studio. Plain Ninja and Makefiles
+know only one configuration, and the export stops when that is not Distribution. Each configuration has its own files,
+so an export never touches those the editor uses. When a build fails, the export stops, its output shows why, and the
+add-on's last build stays.
+
+On Windows, a build with Ninja finds Microsoft's compiler only when you start the editor from a Developer Command
+Prompt. A build with the Visual Studio generator needs no such prompt.
+
+Only one build of a project's add-ons runs at a time. An export that you start while an agent or a second editor builds
+one stops before it writes anything.
 
 An agent can send `project.export` with `"buildNativeModule": false`. The export then copies the last Distribution
 build, and a warning says so for each add-on.
@@ -370,7 +378,11 @@ mistakes.
 | `CMake could not be started. ...` | your game has a C++ add-on, and building it takes CMake. Install it, make sure it is on the PATH, restart the editor, and export again |
 | `CMake can't use the build preset '...' ...` | the project file names a preset that `CMakePresets.json` in the project's folder does not have. Correct one of the two |
 | `The CMake build of the game's C++ add-on is not set up on this computer. ...` | run CMake's configure step for the preset once on this computer, then export again |
-| `CMake made no Distribution build of the C++ add-on '...'. ...` | the preset or the `build` folder is set up for another configuration. Add Distribution to it, then export again |
+| `CMake made no Distribution build of the C++ add-on '...'. ...` | the preset or the `build` folder does not offer Distribution. Set it up with the generator Ninja Multi-Config or Visual Studio, with both the Development and the Distribution configuration, then export again ([C++ add-ons](#c-add-ons)) |
+| `The CMake preset '...' made no Distribution build of the C++ add-on '...'. ...` | the preset leaves that add-on out, or it does not offer Distribution. Add the add-on to its build, and check that it offers both the Development and the Distribution configuration. To ship an add-on that came finished, remove `CMakeLists.txt` from its folder |
+| `CMake's build of the C++ add-on '...' ended without '...'. ...` | the build made no file of that name. Compare `"binary"` in the add-on's `module.json` with the name and the folder in its `CMakeLists.txt` |
+| `This C++ add-on needs the Visual Studio build tools. ...` | start the editor from a Developer Command Prompt, or set the add-on's build up with the Visual Studio generator, then export again |
+| `A C++ add-on of this project is being built. ...` | an agent or a second editor builds or exports it. Export again when that is done |
 | `... outside assets and would be missing from the game: ...` | move the named scripts into `assets/` ([Scripts from an older editor](#scripts-from-an-older-editor)) |
 | `The project's folder is ... characters long. Windows starts no build tool in a folder longer than 258. ...` | your project has scripts or a C++ add-on, and its folder lies too deep inside other folders for Windows to build them there. Move the project to a shorter path |
 | `'.../shaders/index.json' does not exist, so the exported game could not draw; ...` | the folder an agent's `project.export` named as `distributionDirectory` lacks the engine's shaders. Name the editor's `player` folder, or that of a complete Distribution build |
