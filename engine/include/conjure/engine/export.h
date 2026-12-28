@@ -499,6 +499,15 @@ namespace conjure::engine {
             /// </summary>
             [[nodiscard]] static std::vector<std::string> runtime_component_files();
 
+            /// <summary>
+            /// The steps, in order, that have something to do for this project: no step 1 without a native module of
+            /// its own, no step 3 without scripts, no step 4 without a module that ships. 'manager' may be null.
+            /// </summary>
+            [[nodiscard]] static std::vector<std::string_view> steps_with_work(
+              const project &loaded,
+              const modules::module_manager *manager
+            );
+
         private:
             engine_context *mContext = nullptr;
 

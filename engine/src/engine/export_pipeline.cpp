@@ -151,7 +151,26 @@ namespace {
         std::string step = {};
         std::string executable = {};
         f64 timeoutSeconds = 0.0;
+        std::string output = {};        // read so far (log_output)
+        usize logged = 0;               // the part of 'output' that is in the log
     };
+
+    /// <summary>
+    /// Logs the whole lines 'output' has gained, and with 'ended' also a last one without its line break.
+    /// </summary>
+    void log_output(tool_run &tool, bool ended) {
+        while (tool.logged < tool.output.size()) {
+            const usize end = tool.output.find('\n', tool.logged);
+            if (end == std::string::npos && !ended) {
+                return;
+            }
+            const auto line = core::str::trim(std::string_view(tool.output).substr(tool.logged, end - tool.logged));
+            if (!line.empty()) {
+                CONJURE_LOG_INFO(LOG_ENGINE, "export: {}", line);
+            }
+            tool.logged = end == std::string::npos ? tool.output.size() : end + 1;
+        }
+    }
 
     /// <summary>
     /// Starts a tool for 'step', with 'environment' added to the inherited one and its error output merged into its
@@ -184,7 +203,9 @@ namespace {
           core::stopwatch(),
           std::string(step),
           std::move(desc.executable),
-          timeoutSeconds
+          timeoutSeconds,
+          {},
+          0
         };
     }
 
@@ -192,17 +213,21 @@ namespace {
     /// Looks at a tool start_tool started. With POLL it returns nothing while the tool runs inside its timeout;
     /// with BLOCK it waits for the tool to end. Then: success for exit code 0, else EXPORT_FAILED naming the step
     /// and carrying the end of the tool's output, or saying that it timed out (the tool and what it started are
-    /// killed then). The output is read only once the tool has ended. A tool that has exited while a process it
-    /// started keeps its output open is waited for with POLL too, until the output closes or the timeout passes:
-    /// dotnet runs with MSBuild's node reuse off for that reason, and a cmake generator that leaves a server
+    /// killed then). With POLL the output goes to the log line by line as it comes. A tool that has exited while a
+    /// process it started keeps its output open is waited for with POLL too, until the output closes or the timeout
+    /// passes: dotnet runs with MSBuild's node reuse off for that reason, and a cmake generator that leaves a server
     /// behind is not covered.
     /// </summary>
     [[nodiscard]] std::optional<core::result<void>> poll_tool(tool_run &tool, export_wait wait) {
         // A timeout that is not positive is no limit, as core::process reads it.
         const bool limited = tool.timeoutSeconds > 0.0;
         const bool pastLimit = limited && tool.started.elapsed_seconds() >= tool.timeoutSeconds;
-        if (wait == export_wait::POLL && tool.process.is_running() && !pastLimit) {
-            return std::nullopt;
+        if (wait == export_wait::POLL) {
+            (void) tool.process.read_output(tool.output);
+            log_output(tool, false);
+            if (tool.process.is_running() && !pastLimit) {
+                return std::nullopt;
+            }
         }
         // Returns at once for a tool that has exited, unless something the tool started still holds its output open:
         // then it waits until that closes, or until the timeout. Past the timeout it kills the tool and what it
@@ -215,6 +240,10 @@ namespace {
             );
         }
         const core::process_result &result = ended.value();
+        tool.output += result.standardOutput;
+        if (wait == export_wait::POLL) {
+            log_output(tool, true);
+        }
         if (result.timedOut) {
             return export_error(
               tool.step,
@@ -228,7 +257,7 @@ namespace {
                 "'{}' exited with {}: {}",
                 tool.executable,
                 result.exitCode,
-                trim_output(result.standardOutput)
+                trim_output(tool.output)
               )
             );
         }
@@ -2622,6 +2651,29 @@ std::string export_pipeline::runtime_executable_name() {
 #endif
 }
 
+std::vector<std::string_view> export_pipeline::steps_with_work(
+  const project &loaded,
+  const modules::module_manager *manager
+) {
+    bool ships = false;
+    if (manager != nullptr) {
+        const auto &registry = manager->registry();
+        ships = std::ranges::any_of(registry.load_order(), [&](modules::module_id id) {
+            return ships_with_export(registry, id);
+        });
+    }
+    std::vector<std::string_view> steps = {};
+    const std::array<bool, STEP_NAMES.size()> works = {
+        has_native_module(loaded), true, loaded.description().scripting.enabled, ships, true, true
+    };
+    for (usize index = 0; index < works.size(); ++index) {
+        if (works[index]) {
+            steps.push_back(STEP_NAMES[index]);
+        }
+    }
+    return steps;
+}
+
 std::vector<std::string> export_pipeline::runtime_component_files() {
     std::vector<std::string> files = {};
     files.reserve(detail::RUNTIME_COMPONENT_TABLE.size() * 2);
@@ -3289,6 +3341,13 @@ core::result<void> export_run::state::cook() {
       certain_copy_bytes(settings, prebuilt, copiesPrebuilt, moduleManager),
       folder
     ));
+    CONJURE_LOG_INFO(
+      LOG_ENGINE,
+      "export: {} {} cooked, {}",
+      report.assetCount,
+      report.assetCount == 1 ? "asset" : "assets",
+      core::str::format_short_bytes(report.packBytes)
+    );
     end_step(phase::MANAGED_BEGIN, true);
     return core::result<void>::success();
 }
@@ -3627,6 +3686,7 @@ core::result<void> export_run::state::copy_runtime() {
             }
         }
     }
+    CONJURE_LOG_INFO(LOG_ENGINE, "export: files in the game's folder: {}", report.copiedFiles.size());
     end_step(phase::PROJECT, settings.copyRuntime && !settings.distributionDirectory.empty());
     return core::result<void>::success();
 }

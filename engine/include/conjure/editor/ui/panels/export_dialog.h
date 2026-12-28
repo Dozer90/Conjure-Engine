@@ -2,6 +2,7 @@
 
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/ui/editor_panel.h"
+#include "conjure/editor/ui/prompt.h"
 
 #include "conjure/core/api.h"
 #include "conjure/core/json/document.h"
@@ -18,8 +19,8 @@
 // export is always a Distribution export, so there is no configuration to choose (code sweep F650). Each dialog
 // owns its export's state; the event client and response sink it registers are released when the export completes
 // or the dialog is destroyed, whichever comes first. It is drawn with the widget kit alone
-// (docs/design/04b_editor_widget_kit.md 3.16.11). The form becomes the running export's destination, progress and
-// Cancel action in place. An export that a client of the AI protocol started is shown the same way.
+// (docs/design/04b_editor_widget_kit.md 3.16.11). The form becomes the running export's destination and its steps in
+// place, each with what it logged. An export that a client of the AI protocol started is shown the same way.
 // A folder that holds an exported game is replaced only after a question:
 // the command refuses it first and names it, and Replace sends the command again with "overwrite".
 
@@ -37,17 +38,27 @@ namespace conjure::editor::ui {
             static constexpr std::string_view STARTUP_KEY = "check_startup";
             static constexpr std::string_view EXPORT_KEY = "export";
             static constexpr std::string_view CANCEL_KEY = "cancel_export";
+            static constexpr std::string_view BACK_KEY = "back";
+            static constexpr std::string_view CLOSE_KEY = "close";
+            static constexpr std::string_view KEEP_KEY = "keep";
+            static constexpr std::string_view DISCARD_KEY = "discard";
 
             /// <summary>
             /// The kit key of the question whether an exported game may be replaced.
             /// </summary>
             static constexpr std::string_view REPLACE_DIALOG_KEY = "replace_export";
             static constexpr std::string_view STOP_DIALOG_KEY = "stop_export";
-            static constexpr std::string_view CHECK_DIALOG_KEY = "keep_export";
 
         private:
             // Shared with the callbacks the export registers, so a late callback never touches a dead dialog.
             struct export_state;
+
+            struct step_row {
+                std::string name = "";                  // export_pipeline's
+                step_state state = step_state::WAITING;
+                std::vector<string_builder> log = {};
+                bool open = false;
+            };
 
             std::shared_ptr<export_state> mState = nullptr;
             editor_context *mContext = nullptr;         // the context the running export registered with
@@ -62,7 +73,11 @@ namespace conjure::editor::ui {
             std::string mStatus = "";
             std::string mReplaceFolder = "";            // the exported game the question is about; empty: no question
             std::vector<std::string> mWarnings = {};    // the last export's warnings, each drawn under the status
-            f32 mProgress = 0.0f;
+            std::string mDestination = "";
+            std::vector<step_row> mSteps = {};
+            usize mStep = 0;                            // the row that runs or failed; past the end before the first
+            u64 mLogged = 0;                            // the Console's last line that is in a step's log
+            bool mShowsSteps = false;                   // from an export's start until the person leaves its outcome
             bool mRunning = false;                      // an export runs: this dialog's, or with mFollows a client's
             bool mFollows = false;
             bool mWaiting = false;                      // mStatus says what the person has to do for the export to end
@@ -122,9 +137,24 @@ namespace conjure::editor::ui {
 
         private:
             /// <summary>
-            /// Shows how far the running export is, as its last progress event said.
+            /// Moves on to the step the last progress events told of. What the Console got meanwhile goes to the log of
+            /// the step it was logged in.
             /// </summary>
-            void take_progress();
+            void take_progress(editor_context &context);
+            void take_log(editor_context &context, u64 last);
+            void begin_step(std::string_view name);
+
+            /// <summary>
+            /// The running step failed: its log opens and ends with 'cause'.
+            /// </summary>
+            void fail_step(std::string_view cause);
+
+            /// <summary>
+            /// True while a failed startup check waits for the person to keep or discard the export.
+            /// </summary>
+            [[nodiscard]] bool asks_to_keep() const noexcept;
+            void draw_steps(editor_context &context);
+            void leave_steps();
 
             /// <summary>
             /// Shows an export that something else started, from the step it has reached: its answer goes there, so
@@ -140,7 +170,6 @@ namespace conjure::editor::ui {
             void draw_buttons(editor_context &context);
             void draw_form(editor_context &context);
             void draw_stop_question(editor_context &context);
-            void draw_check_question(bool replaces);
             void send_export(editor_context &context, bool replaces);
             void draw_replace_question(editor_context &context);
             void release_callbacks();

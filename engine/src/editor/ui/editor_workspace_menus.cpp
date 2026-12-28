@@ -263,13 +263,6 @@ namespace conjure::editor::ui {
             return core::result<void>::success();
         }
 
-        [[nodiscard]] std::string_view without_assets_scheme(std::string_view path) noexcept {
-            if (core::str::starts_with(path, EDITOR_WORKSPACE_MENUS_ASSETS_SCHEME)) {
-                path.remove_prefix(EDITOR_WORKSPACE_MENUS_ASSETS_SCHEME.size());
-            }
-            return path;
-        }
-
         /// <summary>
         /// Destroys every selected entity in one undoable step (entity.destroy_many from the UI client).
         /// </summary>

@@ -106,6 +106,8 @@ namespace conjure::editor::ui {
                 return mPieces.empty();
             }
 
+            [[nodiscard]] bool has_problem() const noexcept;
+
             /// <summary>
             /// The line as plain text.
             /// </summary>
@@ -149,6 +151,27 @@ namespace conjure::editor::ui {
         usize columns = 1;
         kit::text_align align = kit::text_align::LEFT;
         usize visibleRows = 8;
+        bool follow = false;                    // while it shows its last line it goes on doing so as lines are added
+        std::optional<usize> first = {};        // it scrolls once to this one of its lines
+    };
+
+    enum class step_state : u8 {
+        WAITING = 0,
+        RUNNING,
+        DONE,
+        FAILED
+    };
+
+    /// <summary>
+    /// One step of something that takes a while (prompt::add_step).
+    /// </summary>
+    struct prompt_step {
+        std::string name = {};
+        step_state state = step_state::WAITING;
+        std::vector<string_builder> log = {};   // what the step has said so far
+        bool open = false;                      // the log shows
+        usize done = 0;                         // of 'total'; a bar shows them while the step runs
+        usize total = 0;                        // 0 when nobody knows how much there is
     };
 
     /// <summary>
@@ -172,6 +195,8 @@ namespace conjure::editor::ui {
                 TEXT_FIELD,
                 CELL,
                 PROGRESS,
+                PATH,
+                STEP,
                 WIDGETS,
                 BOX
             };
@@ -195,6 +220,8 @@ namespace conjure::editor::ui {
                 usize total = 0;
                 content_box box = {};
                 usize count = 0;                // the lines after a box that belong to it
+                step_state state = step_state::WAITING;
+                usize number = 0;               // a step's
             };
 
             struct button {
@@ -307,6 +334,17 @@ namespace conjure::editor::ui {
             void add_progress(usize done = 0, usize total = 0);
 
             /// <summary>
+            /// A label and a full path on one line. The wheel or a drag moves a path that is too long for it.
+            /// </summary>
+            void add_path_line(std::string_view label, std::string_view path);
+
+            /// <summary>
+            /// The next of a list of steps: its number, which pulses while the step runs and becomes a check or an X,
+            /// its name, and at the right what shows or hides its log. 'toggled' is told whether the log opens.
+            /// </summary>
+            void add_step(prompt_step step, std::function<void(bool)> toggled);
+
+            /// <summary>
             /// Widgets the caller draws at the layout cursor. Not inside a content box.
             /// </summary>
             void add_widgets(std::function<void()> draw);
@@ -352,6 +390,11 @@ namespace conjure::editor::ui {
             /// Draws the prompt while the popup of this key is open, and closes the popup after a button that says so.
             /// </summary>
             void draw(std::string_view key);
+
+            /// <summary>
+            /// Draws the lines alone in the caller's window, without the title and the buttons.
+            /// </summary>
+            void draw_lines();
 
             /// <summary>
             /// Draws the prompt into a dialog the caller has open. True: a button was pressed that closes it, which

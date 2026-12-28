@@ -6,12 +6,14 @@
 
 #include "conjure/core/types.h"
 
+#include <optional>
+
 namespace conjure::editor::kit::detail {
     struct view_frame;
 
     /// <summary>
-    /// The darker box a prompt puts its content in, as wide as the line. Content taller than 'shown' scrolls. Place the
-    /// content from origin() on while open() is true.
+    /// The darker box a prompt puts its content in, as wide as the line. Content taller than 'shown' scrolls, and moves
+    /// once to 'start' pixels from its top when that is given. Place the content from origin() on while open() is true.
     /// </summary>
     class prompt_box final {
         private:
@@ -22,7 +24,14 @@ namespace conjure::editor::kit::detail {
             bool mOpen = false;
 
         public:
-            prompt_box(f32 height, f32 shown, const math::vec2 &inset, f32 radius);
+            prompt_box(
+              f32 height,
+              f32 shown,
+              const math::vec2 &inset,
+              f32 radius,
+              bool follow = false,
+              std::optional<f32> start = {}
+            );
             ~prompt_box();
 
             prompt_box(const prompt_box &) = delete;
@@ -44,6 +53,22 @@ namespace conjure::editor::kit::detail {
             /// </summary>
             [[nodiscard]] static bool shows(const rect &area);
     };
+
+    /// <summary>
+    /// A text on one line. When it is wider than its area, the wheel or a drag moves it sideways, and dots stand at
+    /// each end that has more.
+    /// </summary>
+    void sliding_text(std::string_view key, std::string_view text, const rect &area);
+
+    /// <summary>
+    /// The pointer over something that a click follows.
+    /// </summary>
+    void show_link_pointer();
+
+    /// <summary>
+    /// The number of a step that is running, on a disc that swells and fades.
+    /// </summary>
+    void running_mark(const rect &area, std::string_view number);
 
     /// <summary>
     /// Puts the next line 'gap' below the last one instead of the window's own gap.
