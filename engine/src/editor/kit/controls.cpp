@@ -1045,7 +1045,7 @@ namespace conjure::editor::kit {
           std::max(corner.x, bounds.max.x - padding),
           corner.y + std::round(CHOICE_CARD_NAME_LINE * tokens.scale)
         );
-        paint.text_in(type_role::CONTROL, rect{corner, end}, ink, props.label);
+        paint.text_in(type_role::CONTROL, rect{corner, end}, ink, props.label, text_align::CENTRE);
         paint.fill(choice_card_picture(bounds, tokens), colour_token::SUNKEN, tokens.px(metric::RADIUS_FIELD));
         detail::focus_ring(paint, scope.look(), bounds, radius);
         scope.describe(fill, line, ink, type_role::CONTROL);

@@ -604,8 +604,8 @@ namespace conjure::editor::kit {
     inline constexpr math::vec2 CHOICE_CARD_PICTURE = math::vec2(136.0f, 86.0f);
 
     /// <summary>
-    /// A choice shown as a card: its name in CONTROL over a sunken picture area, on a control fill with RADIUS_GROUP
-    /// corners. The one chosen has an accent edge two lines wide and a strong name; any other a controlLine edge.
+    /// A choice shown as a card: its name in CONTROL, centred over a sunken picture area, on a control fill with
+    /// RADIUS_GROUP corners. The one chosen has an accent edge two lines wide and a strong name; any other a controlLine edge.
     /// </summary>
     struct choice_card_props {
         std::string_view label = {};

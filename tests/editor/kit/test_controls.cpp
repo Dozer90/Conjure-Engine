@@ -2463,6 +2463,29 @@ TEST_SUITE("editor/kit/controls") {
         frame.kit().set_metrics(nullptr);
     }
 
+    TEST_CASE("choice_card - its name is centred over the picture") {
+        kit_test::kit_test_frame frame;
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        const theme &midnight = kit_test::builtin("Midnight");
+        frame.kit().apply_theme(midnight);
+        CONJURE_REQUIRE_OK(frame.kit().type().try_rebuild(midnight, 1.0f, folders));
+        const rect place = rect::at(math::vec2(20.0f, 10.0f), math::vec2(138.0f, 114.0f));
+        const ImGuiWindow *window = nullptr;
+        for (int count = 0; count < 2; ++count) {
+            window = frame.frame([&] {
+                (void) choice_card("origin", {.label = "Origin", .selected = true}, place);
+            });
+        }
+        const rect name = kit_test::vertex_bounds(
+          kit_test::window_draw_list(window),
+          colour_of(frame, colour_token::STRONG)
+        );
+        CHECK(name.width() > 20.0f);
+        CHECK(name.width() < 60.0f);
+        // The letters keep a different room of their own at each side.
+        CHECK(std::abs(name.centre().x - place.centre().x) <= 1.5f);
+    }
+
     TEST_CASE("arrange_progress - the track, the part done, the label at the end, a sweep without a fraction") {
         const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
         const fixed_text_metrics metrics;
