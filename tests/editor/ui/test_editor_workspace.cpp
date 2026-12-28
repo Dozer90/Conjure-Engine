@@ -8,6 +8,7 @@
 
 #include "editor/core/scene_autosave.h"
 #include "editor/core/script_build.h"
+#include "editor/kit/edit_session.h"
 #include "editor/kit/item_probe.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/folder_picker.h"
@@ -5230,7 +5231,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
         const kit::frame_record &record = kit::current()->record();
         const auto &name = CONJURE_REQUIRE_NOT_NULL(record.find_id(dialog_item(PROJECT_DIALOG, "##name")));
         const auto &folder = CONJURE_REQUIRE_NOT_NULL(record.find_id(dialog_item(PROJECT_DIALOG, "##folder")));
-        CHECK(record.text_of(name) == "My Game");
+        // The dialog opens with the name's edit running, and the record has only what a field shows at rest.
+        REQUIRE(uiKit.kit().edits().owns(name.id));
+        CHECK(uiKit.kit().edits().buffer() == "My Game");
         CHECK(support::path_from_utf8(record.text_of(folder)) == games.path());
     }
 
@@ -11712,7 +11715,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
             draw_frame(editor, workspace, scope);
             draw_frame(editor, workspace, scope);
             REQUIRE(workspace.find_panel(theme_editor_panel::REGISTRY_NAME) == nullptr);
-            const kit::record_item *button = kit::current()->record().find(preferences_panel::EDIT_THEMES_KEY);
+            // By its text: the row it is in has the button's key too.
+            const kit::record_item *button = find_text(kit::widget_kind::BUTTON, "Edit Themes...");
             ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(button).id);
             draw_frame(editor, workspace, scope);
             draw_frame(editor, workspace, scope);
