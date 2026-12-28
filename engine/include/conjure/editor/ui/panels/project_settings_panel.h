@@ -38,7 +38,8 @@
 // Read only, as text: the project folder, the engine version, the asset and cooked roots (the editor's file system is
 // mounted on them), other extensions, and lists such as module paths. The memory for letters drawn while the game runs
 // (ui.text.dynamic_pool_pages) is edited in megabytes, four pages each. The Always include group edits export roots as
-// paths, with asset drops, a blank slot to append and a row menu to reorder or remove.
+// paths, with asset drops, a blank slot to append and a row menu to reorder or remove. The startup scene, the UI
+// registry, and the default font are slots with the asset's name, and its path in the tooltip over it.
 //
 // The rendering section's "defaults" (render-settings design 2.4, 5) is no read-only object while the renderer is in
 // the build and publishes its live defaults (engine_context::renderDefaults): the page has one group per settings group

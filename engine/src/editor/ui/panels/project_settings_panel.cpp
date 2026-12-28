@@ -200,6 +200,28 @@ namespace conjure::editor::ui {
             return {};
         }
 
+        /// <summary>
+        /// What a setting that names an asset takes: the asset's type, and what its slot says to a drop of another.
+        /// Without a type for every other setting.
+        /// </summary>
+        struct asset_setting {
+            std::string_view type = {};
+            std::string_view refusal = {};
+        };
+
+        [[nodiscard]] asset_setting asset_setting_of(std::string_view section, std::string_view key) noexcept {
+            if (section.empty() && key == "startup_scene") {
+                return {.type = "conjure.scene.scene", .refusal = "Choose a scene."};
+            }
+            if (section == "ui" && key == "registry") {
+                return {.type = "conjure.ui.registry", .refusal = "Choose a UI registry."};
+            }
+            if (section == "ui" && key == "default_font") {
+                return {.type = "conjure.text.font", .refusal = "Choose a font document."};
+            }
+            return {};
+        }
+
         [[nodiscard]] bool is_vector3(const core::json::value &item) noexcept {
             return item.is_array() && item.size() == 3 && item[0].is_number() && item[1].is_number() &&
               item[2].is_number();
@@ -1426,7 +1448,12 @@ namespace conjure::editor::ui {
                   static_cast<f64>(defaults.*field->member) / unit
                 );
             }
-            kit::property_row row(section, pointer, {.label = label, .hint = hint});
+            // An asset's slot shows its name: over it the tooltip has the whole path too.
+            std::string valueHint = {};
+            if (editable && !asset_setting_of(sectionKey, key).type.empty() && !stored.as_string().empty()) {
+                valueHint = std::format("{}\n{}", stored.as_string(), hint);
+            }
+            kit::property_row row(section, pointer, {.label = label, .hint = hint, .valuesHint = valueHint});
             if (editable) {
                 draw_field(context, row, sectionKey, key, label, stored);
             } else {
@@ -1482,27 +1509,21 @@ namespace conjure::editor::ui {
         if (current.is_string()) {
             // A text field writes its value only when its edit is committed.
             std::string text(current.as_string());
-            std::string_view type = {};
-            std::string_view refusal = {};
-            if (section.empty() && key == "startup_scene") {
-                type = "conjure.scene.scene";
-                refusal = "Choose a scene.";
-            } else if (section == "ui" && key == "registry") {
-                type = "conjure.ui.registry";
-                refusal = "Choose a UI registry.";
-            } else if (section == "ui" && key == "default_font") {
-                type = "conjure.text.font";
-                refusal = "Choose a font document.";
-            }
+            const asset_setting asset = asset_setting_of(section, key);
             bool committed = false;
             const bool isShort = section.empty() && key == "version";
             const kit::rect field = setting_slot(row, isShort ? SHORT_TEXT_WIDTH : TEXT_WIDTH);
-            if (!type.empty()) {
+            if (!asset.type.empty()) {
+                // The asset by its name, as its tile has it. An edit starts from the path, which is what is stored.
+                const std::string_view icon = look_of_asset(asset.type).icon;
                 const kit::asset_slot_props props = {
-                  .icon = look_of_asset(type).icon, .placeholder = "None", .refusal = refusal,
+                  .icon = icon,
+                  .display = asset_tile_caption(current.as_string(), icon),
+                  .placeholder = "None",
+                  .refusal = asset.refusal,
                 };
                 const auto edit = asset_fields(context).draw(
-                  VALUE_KEY, text, props, field, {.type = type, .path = true}
+                  VALUE_KEY, text, props, field, {.type = asset.type, .path = true}
                 );
                 committed = edit != asset_picker::change::NONE;
             } else {

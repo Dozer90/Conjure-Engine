@@ -10,6 +10,7 @@
 #include "ui/panel_test_support.h"
 
 #include "editor/core/property_help.h"
+#include "editor/kit/edit_session.h"
 #include "editor/kit/typography.h"
 #include "editor/kit/widget_look.h"
 #include "editor/ui/copy_name_menu.h"
@@ -996,6 +997,47 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
             }
         }
         CHECK(view.panel.edits_sent() == 0);
+    }
+
+    TEST_CASE("project_settings_panel - an asset's slot shows its name, its tooltip the path, and an edit the path") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        (void) editor.ok("scene.save");
+        CONJURE_REQUIRE_OK(editor.context().asset_database()->scan());
+        const auto set = [&](std::string_view section, std::string_view key, std::string_view path) {
+            REQUIRE(panel.apply_setting(editor.context(), section, key, core::json::init_value(path).to_document()));
+        };
+        set("", "startup_scene", editor_test::TEST_SCENE);
+        set("ui", "registry", "assets://ui/game.uiregistry.json");
+        set("ui", "default_font", "engine://fonts/inter/inter.font.json");
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        const auto shown = [&](std::string_view pointer) {
+            show_row(editor, panel, scope, pointer);
+            return std::string(record().text_of(CONJURE_REQUIRE_NOT_NULL(field_in(pointer))));
+        };
+        CHECK(shown("/ui/registry") == "game");
+        CHECK(shown("/ui/default_font") == "inter");
+        CHECK(shown("/startup_scene") == "test");
+        const kit::record_item field = CONJURE_REQUIRE_NOT_NULL(field_in("/startup_scene"));
+        const std::string stored(editor.context().project()->to_json().root()["startup_scene"].as_string());
+        scope.set_mouse(field.bounds.centre(), false);
+        frames(editor, panel, scope, 40);
+        CHECK(tooltip_text() == std::format("{}\n{}", stored, help::setting_text("", "startup_scene")));
+        scope.set_mouse(math::vec2(-1000.0f, -1000.0f), false);
+        // An edit left as it began sends nothing: it began from the path, not from the name.
+        const u32 sent = panel.edits_sent();
+        ImGui::ActivateItemByID(field.id);
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        frames(editor, panel, scope, 2);
+        REQUIRE(ImGui::GetActiveID() == field.id);
+        CHECK(uiKit.kit().edits().buffer() == stored);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
+        draw_pinned(editor, panel, scope);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
+        frames(editor, panel, scope, 2);
+        CHECK(panel.edits_sent() == sent);
+        CHECK(shown("/startup_scene") == "test");
     }
 
     TEST_CASE("project_settings_panel - a list draft survives another page and a closed window") {
