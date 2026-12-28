@@ -706,7 +706,7 @@ With the **Select** tool, a click selects when you let go of the button, since h
 You can click anything that draws something (a mesh or a sprite), and cameras and lights by a small box around them.
 To select an entity that draws nothing, use the Hierarchy.
 
-### Selecting with a box
+### Selecting With a Box
 
 To select several entities at once, choose the **Select** tool (Q), then press the left button in the Scene view and
 drag. A box follows the pointer, and the entities it would select get their outline at once. Let go to select them. You
@@ -720,20 +720,42 @@ goes further.
 | let go with Ctrl held | each entity in the box is switched: added if it was not selected, taken out if it was |
 | press Escape | the box goes away and the selection stays as it was |
 
-**Edit > Preferences > Box selection** sets when the box selects an entity:
+Choose **Edit > Preferences > Box selection** to change what the box takes in both 2D and 3D.
+Imagine a box around each entity that turns with it. Its edges mark the entity's **bounds**.
 
-| Choice | The box selects an entity when |
+| Choice | What the Box Selects |
 |---|---|
-| **Intersect** | the box touches any part of it; an entity that fills the whole box, such as a background, is left out |
-| **Origin** | the entity's origin, the point its position gives, is in the box |
-| **Encompass** (at the start) | the whole entity is in the box |
+| **Intersect** | Objects whose bounds the box touches or encloses. A backdrop surrounding the box stays out. |
+| **Origin** | Objects whose origin, the point given by their position, lies inside the box. |
+| **Encompass** (default) | Only objects whose bounds fit entirely inside the box. |
 
-The box measures the straight-sided bounds around an entity, which turn with it, not its exact shape. It selects what a
-click can select. In the 3D view it also takes entities hidden behind others, but nothing behind the camera. In the 2D
-view it can take your game's camera too.
+While **Icons** is on in the strip across the top of the Scene view, as it is at the start, all three choices also
+take a camera, light, or sound source if the centre of its icon is in the box. In 2D these icons count at any depth.
+An object behind another can still count. A camera or light that draws nothing else also has a fixed
+box, even with **Icons** off. A sound source on its own needs its icon.
 
-The Inspector shows the entity nearest to where you began the box. With Shift or Ctrl it keeps the one it showed, as
-long as that one is still selected.
+The Inspector keeps showing the same entity if that one stays selected. For a fresh selection, start the box near
+the origin of the entity you want to inspect.
+
+#### Precise Intersect
+
+If dragging past a tree selects it when the box only touches a clear corner of the sprite, turn on
+[Precise Intersect](make-it-yours.md#the-settings-file). It is off by default and only affects **Intersect**.
+The editor remembers it when you switch to **Origin** or **Encompass**.
+
+In 2D and 3D, the box now checks for visible sprite pixels or mesh triangles where it cuts through the bounds.
+That lets you drag across a clear margin or through the gap between a chair's legs. Cutout and translucent
+materials count where they show. The selection can differ slightly at fine edges. If you enclose the entire bounds,
+the box still takes the object without checking for gaps. Cameras and lights keep the same fixed boxes
+as in ordinary **Intersect**.
+
+To leave a backdrop out, draw inside it. For a sprite, the editor ignores clear margins before deciding
+whether its rectangle surrounds your box. For a mesh whose bounds surround the box, it leaves the mesh out
+if its triangles cover all four corners of the box, even if the material has holes.
+
+If the editor has no triangle data for a loaded mesh, it uses its bounds. If it cannot read the texture,
+it treats the texture as opaque. After a texture reloads, move the pointer to refresh a still preview.
+Letting go checks again and sets the selection in that frame. A complex scene can make that frame take longer.
 
 ### Move, rotate and scale
 

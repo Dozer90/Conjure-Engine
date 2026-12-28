@@ -199,13 +199,14 @@ typed. Ligatures show while a field is being edited too.
 Both preference commands are per-user UI state: not undoable, no revision, and, unlike `editor.theme.*`, no event.
 `editor.preferences.set` works headless too, since it only stores a setting. `persisted` is false without a user
 configuration folder, or when the file cannot be written (one warning; the choice then lasts for the session). The other
-members of the answer are the [limits of the undo history](ai-protocol.md#a-change-too-large-to-undo).
+members of the answer include the [box and Inspector preferences](ai-protocol.md#themes-preferences-and-the-layout)
+and the [limits of the undo history](ai-protocol.md#a-change-too-large-to-undo).
 
 ```
 -> {"id":3,"cmd":"editor.preferences.set","args":{"codeLigatures":false}}
-<- {"id":3,"ok":true,"result":{"activeTheme":"Midnight","uiScale":100,"codeLigatures":false,"boxSelection":"encompass","undoSteps":1024,"undoSizeMib":4096,"warnUnrecorded":true,"persisted":true}}
+<- {"id":3,"ok":true,"result":{"activeTheme":"Midnight","uiScale":100,"codeLigatures":false,"boxSelection":"encompass","preciseIntersect":false,"rotationForm":"angles","colourForm":"rgba","undoSteps":1024,"undoSizeMib":4096,"warnUnrecorded":true,"persisted":true}}
 -> {"id":4,"cmd":"editor.preferences.get","args":{}}
-<- {"id":4,"ok":true,"result":{"activeTheme":"Midnight","uiScale":100,"codeLigatures":false,"boxSelection":"encompass","undoSteps":1024,"undoSizeMib":4096,"warnUnrecorded":true}}
+<- {"id":4,"ok":true,"result":{"activeTheme":"Midnight","uiScale":100,"codeLigatures":false,"boxSelection":"encompass","preciseIntersect":false,"rotationForm":"angles","colourForm":"rgba","undoSteps":1024,"undoSizeMib":4096,"warnUnrecorded":true}}
 ```
 <!-- doc-content:body:end -->
 

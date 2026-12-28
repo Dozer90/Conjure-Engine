@@ -165,6 +165,7 @@ namespace conjure::editor {
                                                                     // "<component>.<field>"
         assets_view assetsView = assets_view::LIST;                 // the Assets panel's view, as last chosen
         box_selection boxSelection = box_selection::ENCOMPASS;      // what a box in the Scene view selects
+        bool preciseIntersect = false;                             // refine only the Intersect style
         u32 consoleLevels = DEFAULT_CONSOLE_LEVELS;
         bool groupDuplicates = true;
         bool checkGameStartup = true;                             // run the staged player from the Export window
@@ -270,9 +271,9 @@ namespace conjure::editor {
     /// an absolute folder and a string name. An unknown rotationForm or colourForm falls back to its own default.
     /// A columnWidths or valueForms member that is not an object, each entry of them set_column_width or
     /// set_value_form would not keep, an assetsView that names no view, a boxSelection that names no style,
-    /// a non-boolean matchGameExposure, a graphicsBackend or gpuValidation that names no choice, a lastOpened that is
-    /// not a whole number above 0, and a newProjectLocation that is not an absolute folder are dropped on their own,
-    /// without a message.
+    /// a non-boolean matchGameExposure or preciseIntersect, a graphicsBackend or gpuValidation that names no choice,
+    /// a lastOpened that is not a whole number above 0, and a newProjectLocation that is not an absolute folder
+    /// are dropped on their own, without a message.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<editor_user_settings> parse_user_settings(std::string_view text);
 

@@ -10,8 +10,19 @@
 #include "conjure/core/math.h"
 #include "conjure/core/uuid.h"
 #include "conjure/editor/editor_camera.h"
+#include "conjure/editor/picker.h"
 #include "conjure/editor/selection_set.h"
+#include "conjure/scene/scene.h"
 #include "conjure/editor/undo_stack.h"
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "box_test_support.h"
+    #include "conjure/core/image.h"
+    #include "conjure/core/string_id.h"
+    #include "conjure/ecs/world.h"
+    #include "conjure/engine/engine_context.h"
+    #include "conjure/renderer/components.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -318,6 +329,381 @@ TEST_SUITE("editor/box_select") {
         }
         CHECK(right == doctest::Approx(3.0f + 1.41421f).epsilon(0.001));
         CHECK(height == doctest::Approx(0.0f).epsilon(0.001));
+    }
+
+    TEST_CASE("selection.box - precise only refines intersect and validates before changing the selection") {
+        editor_test::headless_editor editor = {};
+        const auto id = add_sprite(editor, "Glass", math::vec3(0.0f), math::vec2(2.0f));
+        const auto entity = editor.scene().find_guid(*core::uuid::parse(id));
+        const auto ids = pick_component_ids(editor.scene());
+        auto *sprite = static_cast<renderer::sprite_component *>(editor.context().world().get_raw(
+          entity, ids.sprite, true
+        ));
+        REQUIRE(sprite != nullptr);
+        sprite->colour.a = 0.0f;
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        (void) editor.ok("view.set_camera", core::json::object({
+          {"position", core::json::array({0, 0, 10})}, {"target", core::json::array({0, 0, 0})},
+        }));
+        editor.pump(2);
+        auto args = corners(0.25f, 0.25f, 0.51f, 0.75f);
+        args.set("style", "intersect");
+        const auto ordinary = editor.ok("selection.box", args);
+        CHECK_FALSE(ordinary.root()["precise"].as_bool(true));
+        CHECK(picked(ordinary) == sorted({id}));
+        (void) editor.ok("editor.preferences.set", core::json::object({{"preciseIntersect", true}}));
+        const auto refined = editor.ok("selection.box", args);
+        CHECK(refined.root()["precise"].as_bool());
+        CHECK(refined.root()["candidates"].as_u64() == 1);
+        CHECK(picked(refined).empty());
+        args.set("precise", false);
+        CHECK(picked(editor.ok("selection.box", args)) == sorted({id}));
+        args.set("precise", true);
+        args.set("style", "encompass");
+        CHECK_FALSE(editor.ok("selection.box", args).root()["precise"].as_bool(true));
+        args.set("style", "origin");
+        const auto origin = editor.ok("selection.box", args);
+        CHECK_FALSE(origin.root()["precise"].as_bool(true));
+        CHECK(picked(origin) == sorted({id}));
+        args.set("style", "intersect");
+        for (const auto height : {0, 16385}) {
+            args.set("viewportHeight", height);
+            CHECK(editor.fail("selection.box", args) == protocol_error_code::INVALID_ARGS);
+        }
+        args.set("viewportHeight", 720);
+        args.set("aspect", 1.0e20);
+        CHECK(editor.fail("selection.box", args) == protocol_error_code::INVALID_ARGS);
+        args.set("aspect", 1.0f);
+        args.set("precise", "yes");
+        CHECK(editor.fail("selection.box", args) == protocol_error_code::INVALID_ARGS);
+        CHECK(editor.context().selection().primary().to_string() == id);
+    }
+
+    TEST_CASE("selection.box - precise screen pictures use the requested extent or the headless default") {
+        editor_test::headless_editor editor = {};
+        const auto id = add_sprite(editor, "Badge", math::vec3(360, 180, 10), math::vec2(80));
+        const auto entity = editor.scene().find_guid(*core::uuid::parse(id));
+        const auto ids = pick_component_ids(editor.scene());
+        auto *sprite = static_cast<renderer::sprite_component *>(editor.context().world().get_raw(
+          entity, ids.sprite, true
+        ));
+        REQUIRE(sprite != nullptr);
+        sprite->space = renderer::sprite_space::SCREEN;
+        auto args = corners(0.49f, 0.18f, 0.55f, 0.32f);
+        args.set("style", "intersect");
+        args.set("precise", true);
+        args.set("aspect", 1.0f);
+        CHECK(picked(editor.ok("selection.box", args)) == sorted({id}));
+        args.set("viewportHeight", 360);
+        CHECK(picked(editor.ok("selection.box", args)).empty());
+        args.set("viewportHeight", 720);
+        args.set("aspect", 2.0f);
+        CHECK(picked(editor.ok("selection.box", args)).empty());
+        args.set("aspect", 1.0f);
+        CHECK(picked(editor.ok("selection.box", args)) == sorted({id}));
+    }
+
+    TEST_CASE("selection.box - a mixed child uses its own sprite under rotated nonuniform ancestry") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.create_entity("Wide");
+        const auto parent = editor.create_entity("Turn");
+        const auto id = add_sprite(editor, "Mixed", math::vec3(20, -20, 0), math::vec2(4));
+        (void) editor.ok("component.add", core::json::object({{"entity", id}, {"type", "mesh_renderer"}}));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", root}, {"scale", core::json::array({2, 1, 1})},
+        }));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", parent}, {"rotation", core::json::array({0, 0, 90})},
+        }));
+        (void) editor.ok("entity.set_parent", core::json::object({
+          {"entity", parent}, {"parent", root}, {"keepWorld", false},
+        }));
+        (void) editor.ok("entity.set_parent", core::json::object({
+          {"entity", id}, {"parent", parent}, {"keepWorld", false},
+        }));
+        const auto entity = editor.scene().find_guid(*core::uuid::parse(id));
+        const auto ids = pick_component_ids(editor.scene());
+        auto *sprite = static_cast<renderer::sprite_component *>(editor.context().world().get_raw(
+          entity, ids.sprite, true
+        ));
+        REQUIRE(sprite != nullptr);
+        sprite->space = renderer::sprite_space::SCREEN;
+        // The mesh is absent. The picture reaches from (36,18) to (44,22) in target pixels.
+        auto args = corners(0.35f, 0.17f, 0.39f, 0.23f);
+        args.set("style", "intersect");
+        args.set("precise", true);
+        args.set("aspect", 1.0f);
+        args.set("viewportHeight", 100);
+        CHECK(picked(editor.ok("selection.box", args)) == sorted({id}));
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", root}, {"enabled", false}}));
+        CHECK(picked(editor.ok("selection.box", args)).empty());
+    }
+
+    TEST_CASE("selection.box - precise intersect takes camera and light boxes with Icons off") {
+        editor_test::headless_editor editor = {};
+        const auto camera = editor.create_entity("Camera");
+        const auto light = editor.create_entity("Light");
+        (void) editor.ok("component.add", core::json::object({{"entity", camera}, {"type", "camera"}}));
+        (void) editor.ok("component.add", core::json::object({{"entity", light}, {"type", "light"}}));
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        editor.pump(2);
+        editor.context().debug_draw().icons = false;
+
+        // Cross the right edge of both fixed boxes without taking either origin.
+        auto edge = corners(0.501f, 0.4f, 0.9f, 0.6f);
+        edge.set("aspect", 1.0f);
+        edge.set("style", "intersect");
+        edge.set("precise", false);
+        REQUIRE(picked(editor.ok("selection.box", edge)) == sorted({camera, light}));
+        edge.set("precise", true);
+        CHECK(picked(editor.ok("selection.box", edge)) == sorted({camera, light}));
+
+        // A box completely inside the fixed bounds needs a visible mark instead.
+        auto inside = corners(0.495f, 0.495f, 0.505f, 0.505f);
+        inside.set("aspect", 1.0f);
+        inside.set("style", "intersect");
+        inside.set("precise", true);
+        CHECK(picked(editor.ok("selection.box", inside)).empty());
+        editor.context().debug_draw().icons = true;
+        CHECK(picked(editor.ok("selection.box", inside)) == sorted({camera, light}));
+
+        // A camera with a drawable still uses its pixels. A miss must stay a miss.
+        editor.context().debug_draw().icons = false;
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", camera}, {"type", "sprite"},
+          {"value", core::json::object({{"size", core::json::array({1, 1})}})},
+        }));
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", camera}, {"path", "sprite.colour"}, {"value", core::json::array({1, 1, 1, 0})},
+        }));
+        CHECK(picked(editor.ok("selection.box", edge)) == sorted({light}));
+    }
+
+    TEST_CASE("selection.box - candidates count projected icons once in both intersect modes") {
+        editor_test::headless_editor editor = {};
+        const auto both = add_sprite(editor, "Marked", math::vec3(0.0f), math::vec2(1.0f));
+        (void) editor.ok("component.add", core::json::object({{"entity", both}, {"type", "camera"}}));
+        const auto mark = editor.create_entity("Inactive");
+        (void) editor.ok("component.add", core::json::object({{"entity", mark}, {"type", "light"}}));
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", mark}, {"enabled", false}}));
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        editor.pump(2);
+        editor.context().debug_draw().icons = true;
+        auto args = corners(0.25f, 0.25f, 0.75f, 0.75f);
+        args.set("style", "intersect");
+        for (const bool visible : {true, false}) {
+            CAPTURE(visible);
+            const f32 x = visible ? 0.0f : 10000.0f;
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", mark}, {"position", core::json::array({x, 0, 0})},
+            }));
+            for (const bool precise : {false, true}) {
+                CAPTURE(precise);
+                args.set("precise", precise);
+                const auto answer = editor.ok("selection.box", args);
+                CHECK(answer.root()["candidates"].as_u64() == (visible ? 2u : 1u));
+                CHECK(picked(answer) == (visible ? sorted({both, mark}) : sorted({both})));
+            }
+        }
+    }
+
+    TEST_CASE("selection.box - ordinary styles count the centre of a shown camera icon") {
+        editor_test::headless_editor editor = {};
+        const auto camera = editor.create_entity("Camera");
+        (void) editor.ok("component.add", core::json::object({{"entity", camera}, {"type", "camera"}}));
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        editor.pump(2);
+        // The camera's one-metre pick box surrounds the drag. Only the mark fits.
+        auto args = corners(0.495f, 0.495f, 0.505f, 0.505f);
+        args.set("aspect", 1.0f);
+        args.set("precise", false);
+        for (const std::string_view style : {"encompass", "intersect"}) {
+            CAPTURE(style);
+            args.set("style", style);
+            editor.context().debug_draw().icons = false;
+            CHECK(picked(editor.ok("selection.box", args)).empty());
+            editor.context().debug_draw().icons = true;
+            const auto result = editor.ok("selection.box", args);
+            CHECK(picked(result) == sorted({camera}));
+            CHECK(result.root()["candidates"].as_u64() == 1);
+        }
+    }
+
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+    TEST_CASE("selection.box - shown sound marks count in every ordinary style") {
+        editor_test::headless_editor editor = {};
+        const auto sound = editor.create_entity("Sound");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", sound}, {"type", "conjure.audio.audio_source"},
+        }));
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        editor.pump(2);
+        auto args = corners(0.4f, 0.4f, 0.6f, 0.6f);
+        for (const std::string_view style : {"encompass", "origin", "intersect"}) {
+            CAPTURE(style);
+            args.set("style", style);
+            editor.context().debug_draw().icons = true;
+            const auto result = editor.ok("selection.box", args);
+            CHECK(picked(result) == sorted({sound}));
+            CHECK(result.root()["candidates"].as_u64() == 1);
+            editor.context().debug_draw().icons = false;
+            CHECK(picked(editor.ok("selection.box", args)).empty());
+        }
+    }
+#endif
+
+    TEST_CASE("selection.box - many precise targets keep their first equal-distance hit across job ranges") {
+        editor_test::headless_editor editor = {};
+        std::vector<std::string> expected = {};
+        for (u32 i = 0; i < 256; ++i) {
+            const bool inside = (i % 2) == 0;
+            const auto guid = add_sprite(editor, "Tile", math::vec3(inside ? 0.0f : 20.0f, 0, 0), math::vec2(1));
+            if (inside) {
+                expected.push_back(guid);
+            }
+        }
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        editor.pump(2);
+        auto args = corners(0.2f, 0.3f, 0.51f, 0.7f);
+        args.set("precise", true);
+        args.set("style", "intersect");
+        const auto result = editor.ok("selection.box", args);
+        CHECK(result.root()["primary"].as_string() == expected.front());
+        CHECK(picked(result) == sorted(expected));
+    }
+
+    TEST_CASE("selection.box - precise Intersect uses the synced sprite frame even after Stop") {
+        editor_test::headless_editor editor = {};
+        core::image image(2, 2);
+        for (u32 y = 0; y < 2; ++y) {
+            image.set_pixel(0, y, core::rgba8{255, 255, 255, 0});
+            image.set_pixel(1, y, core::rgba8{255, 255, 255, 255});
+        }
+        const auto png = image.encode_png();
+        CONJURE_REQUIRE_OK(png);
+        CONJURE_REQUIRE_OK(editor.context().filesystem().write_file("assets://Flash.png", png.value()));
+        const auto clip = core::json::object({{"name", "Blink"}, {"first", 2}, {"last", 2}});
+        const auto sheet = core::json::object({
+          {"x", 2}, {"names", core::json::array({"Blank", "Bright"})}, {"clips", core::json::array({clip})},
+        });
+        const auto settings = core::json::object({{"filter", "point"}, {"spriteSheet", sheet}});
+        const auto imported = editor.ok("asset.import", core::json::object({
+          {"source", "Flash.png"}, {"options", settings},
+        }));
+        const auto id = core::uuid::parse(imported.root()["uuid"].as_string());
+        REQUIRE(id.has_value());
+        auto &context = editor.context().engine_context();
+        const auto loaded = CONJURE_REQUIRE_NOT_NULL(context.assets).load_blocking(
+          *id, assets::blocking_load_warning::EXPECTED
+        );
+        CONJURE_REQUIRE_OK(loaded);
+        const auto created = editor.ok("entity.create", core::json::object({
+          {"kind", "sprite"}, {"texture", id->to_string()},
+        }));
+        const std::string guid(created.root()["guid"].as_string());
+        const auto entity = editor.scene().find_guid(*core::uuid::parse(guid));
+        auto &picture = CONJURE_REQUIRE_NOT_NULL(context.world->get<renderer::sprite_component>(entity));
+        auto &data = CONJURE_REQUIRE_NOT_NULL(context.world->get<renderer::sprite_animation_component>(entity));
+        picture.size = math::vec2(4.0f);
+        data.frame = core::string_id::intern("Blank");
+        data.clip = core::string_id::intern("Blink");
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        editor.pump(2);
+        // The left edge crosses the box. It is clear in the manual picture and opaque in Blink.
+        auto args = corners(0.25f, 0.42f, 0.4f, 0.58f);
+        args.set("aspect", 1.0f);
+        args.set("style", "intersect");
+        args.set("precise", true);
+        auto &clocks = CONJURE_REQUIRE_NOT_NULL(context.spritePlaybacks).entries;
+        const auto found = clocks.find(entity.to_u64());
+        REQUIRE(found != clocks.end());
+        CHECK(picked(editor.ok("selection.box", args)) == sorted({guid}));
+        found->second.stop(CONJURE_REQUIRE_NOT_NULL(context.world->get<renderer::sprite_animation_component>(entity)));
+        editor.pump(1);
+        CHECK(picked(editor.ok("selection.box", args)).empty());
+        clocks.erase(entity.to_u64());
+        CHECK(picked(editor.ok("selection.box", args)) == sorted({guid}));
+        editor.pump(1);
+        REQUIRE(clocks.find(entity.to_u64()) != clocks.end());
+        (void) editor.ok("component.set_enabled", core::json::object({
+          {"entity", guid}, {"type", "sprite_animation"}, {"enabled", false},
+        }));
+        CHECK(picked(editor.ok("selection.box", args)).empty());
+    }
+
+    TEST_CASE("selection.box - a cutout material finds the imported texture named only by its id") {
+        editor_test::headless_editor editor = {};
+        const auto card = testing::import_box_card(editor);
+
+        // At the default 2D height of ten metres the four-metre card occupies 0.3 to 0.7.
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        editor.pump(2);
+        const auto over = [&](f32 left, f32 right) {
+            auto args = corners(left, 0.42f, right, 0.58f);
+            args.set("aspect", 1.0f);
+            args.set("style", "intersect");
+            args.set("precise", true);
+            return picked(editor.ok("selection.box", args));
+        };
+        CHECK(over(0.25f, 0.4f).empty());
+        CHECK(over(0.6f, 0.75f) == sorted({card.guid}));
+    }
+
+    TEST_CASE("selection.box - precise takes each visible mark once and clips depth only in perspective") {
+        editor_test::headless_editor editor = {};
+        const auto camera = editor.create_entity("Camera");
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", camera}, {"position", core::json::array({0, 0, 20})},
+        }));
+        (void) editor.ok("component.add", core::json::object({{"entity", camera}, {"type", "camera"}}));
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", camera}, {"enabled", false}}));
+        const auto both = add_sprite(editor, "Marked", math::vec3(0.0f), math::vec2(1.0f));
+        (void) editor.ok("component.add", core::json::object({{"entity", both}, {"type", "camera"}}));
+        const auto behind = add_sprite(editor, "Covered", math::vec3(0, 0, -1), math::vec2(1.0f));
+        const auto off = add_sprite(editor, "Off", math::vec3(0.0f), math::vec2(1.0f));
+        (void) editor.ok("component.set_enabled", core::json::object({
+          {"entity", off}, {"type", "sprite"}, {"enabled", false},
+        }));
+        (void) editor.create_entity("Empty");
+        auto args = corners(0.3f, 0.3f, 0.7f, 0.7f);
+        args.set("style", "intersect");
+        args.set("precise", true);
+        for (const std::string_view mode : {"2d", "3d"}) {
+            (void) editor.ok("view.set_mode", core::json::object({{"mode", mode}}));
+            (void) editor.ok("view.set_camera", core::json::object({
+              {"position", core::json::array({0, 0, 10})}, {"target", core::json::array({0, 0, 0})},
+            }));
+            editor.pump(2);
+            editor.context().debug_draw().icons = true;
+            const auto expected = mode == "2d" ? sorted({camera, both, behind}) : sorted({both, behind});
+            CHECK(picked(editor.ok("selection.box", args)) == expected);
+            editor.context().debug_draw().icons = false;
+            CHECK(picked(editor.ok("selection.box", args)) == sorted({both, behind}));
+        }
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", behind}, {"enabled", false}}));
+        CHECK(picked(editor.ok("selection.box", args)) == sorted({both}));
+    }
+
+    TEST_CASE("selection.box - precise Intersect follows fitted and fixed Far for pictures and particle marks") {
+        editor_test::headless_editor editor = {};
+        const auto far = add_sprite(editor, "Far", math::vec3(0, 0, -4000), math::vec2(20.0f));
+        const auto across = add_sprite(editor, "Across", math::vec3(0, 0, -50), math::vec2(20.0f));
+        const auto spray = editor.create_entity("Spray");
+        (void) editor.ok("component.add", core::json::object({{"entity", spray}, {"type", "particle_emitter"}}));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", spray}, {"position", core::json::array({0, 0, -70})},
+        }));
+        (void) editor.ok("view.set_camera", core::json::object({
+          {"position", core::json::array({0, 0, 10})}, {"target", core::json::array({0, 0, 0})},
+        }));
+        editor.pump(2);
+        editor.context().debug_draw().icons = true;
+        auto args = corners(0.0f, 0.0f, 1.0f, 1.0f);
+        args.set("style", "intersect");
+        args.set("precise", true);
+        CHECK(picked(editor.ok("selection.box", args)) == sorted({far, across, spray}));
+        (void) editor.ok("view.set_camera", core::json::object({{"far", 50}}));
+        CHECK(picked(editor.ok("selection.box", args)) == sorted({across}));
     }
 
     TEST_CASE("selection.box - a headless projection reaches the same distant sprite as a centre pick") {

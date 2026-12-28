@@ -341,9 +341,8 @@ namespace conjure::editor::ui {
             [[nodiscard]] bool is_drawing_box() const noexcept;
 
             /// <summary>
-            /// How often a box has walked the scene for the entities it can take: once when it begins to be drawn and
-            /// once when it is let go, and while it is drawn again after a change of the scene, which a running game
-            /// makes every frame.
+            /// Counts candidate gathers at the start of a drag, on preview refreshes, and on release. An ordinary
+            /// preview reuses its candidates when only the pointer moves. A precise preview queries them again.
             /// </summary>
             [[nodiscard]] u64 box_gathers() const noexcept {
                 return mBoxGathers;

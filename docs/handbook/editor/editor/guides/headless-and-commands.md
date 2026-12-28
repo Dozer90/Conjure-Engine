@@ -465,7 +465,7 @@ full control.
 The person's own preferences live outside every project, in `<user config>/editor_settings.json`
 (`conjure/editor/user_settings.h`): `editor_user_settings { activeTheme = "Midnight", recentProjects, uiScale = 100,
 codeLigatures = true, undoSteps = 1024, undoSizeMib = 4096, warnUnrecorded = true, columnWidths,
-assetsView = assets_view::LIST, boxSelection = box_selection::ENCOMPASS }`.
+assetsView = assets_view::LIST, boxSelection = box_selection::ENCOMPASS, preciseIntersect = false }`.
 
 - `recentProjects` is most recent first, at most `MAX_RECENT_PROJECTS` (10), each a `recent_project { root, name }`
   with an absolute, lexically normal root.
@@ -479,8 +479,9 @@ assetsView = assets_view::LIST, boxSelection = box_selection::ENCOMPASS }`.
 - `columnWidths` holds the column widths the person dragged, in pixels at 100 % scale, by the key of a panel's section
   or column ([User settings](../../applications.md#user-settings)).
 - `assetsView` is the Assets panel's view, `LIST` or `TILES`, kept in the file as `"list"` or `"tiles"`.
-- `boxSelection` is what a box drawn in the Scene view selects, `INTERSECT`, `ORIGIN` or `ENCOMPASS`, kept in the file
-  in lower case ([Selecting with a box](workspace-ui.md#selecting-with-a-box)).
+- `boxSelection` sets the rule for a Scene drag and the default for `selection.box`. The file stores `INTERSECT`,
+  `ORIGIN`, and `ENCOMPASS` in lower case. `preciseIntersect` refines only `INTERSECT` and survives a change of style
+  ([Selecting With a Box](workspace-ui.md#selecting-with-a-box)).
 
 The user configuration folder is `--user-config` when it is given, made absolute and lexically normal, otherwise
 the platform's (`%APPDATA%/Conjure` on Windows, `$XDG_CONFIG_HOME/conjure` or `~/.config/conjure` on Linux,
@@ -542,7 +543,8 @@ call that last changed it, so `selection.set {"entities":[a, b]}` makes `b` prim
 `editor_context::selection_payload()` builds `{guids, primary}` with `primary` null when nothing is selected.
 Every `selection.changed` event carries exactly that (`editor_context::emit_selection_changed()` sends it, for
 the selection's `on_changed` and for `play.stop`), and `selection.get` / `set` / `clear` / `box` answer it plus
-`entities` and `count`.
+`entities` and `count`. [Selection by Box](ai-protocol.md#selection-by-box) distinguishes the hits in `picked`
+from the selection after applying the requested mode.
 
 `play_controller` maps the three editor states onto the engine: `EDITING` keeps the engine `PAUSED` and the
 script runtime in `EDIT` mode; `start()` snapshots the scene, freezes undo and runs; `pause()` / `resume()`;
@@ -663,6 +665,13 @@ both the bounds entry and the triangle hit. The result is `pick_result { guid, p
 follows the cursor at any zoom), `to_json()` / `apply_json()` (what `view.get_camera` / `view.set_camera`
 exchange, `fov` in degrees). The viewport keeps orbiting or panning while a drag that started on it continues
 outside the panel.
+
+`editor_context::viewport_aspect()` and `viewport_height()` start at 16:9 and 720 pixels. The Scene panel calls
+`set_viewport_aspect()` with its picture's width divided by its height and `set_viewport_height()` with its
+framebuffer height. A headless `selection.box` can supply `aspect` and `viewportHeight` to reproduce the pixel scale
+of a particular Scene view without changing those defaults. Precise Intersect uses the scale for screen-space
+sprites and for sampling textures.
+
 `screenshot_service` parks a `screenshot_request { path, camera, format, width, height, waitFrames }`, captures
 through a `screenshot_backend` on the main thread after the wait and encodes the file on a job. The renderer
 backend draws the scene through the requested camera into a render target of the requested size and reads it

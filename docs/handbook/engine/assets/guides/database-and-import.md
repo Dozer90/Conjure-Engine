@@ -196,8 +196,11 @@ travels with a file says which asset it is:
   delete in the editor, so that undo finds the uuid free.
 - **Back at its old path** after a copy took over, as when a branch is switched and switched back: the asset takes its
   uuid back, with a WARN that names both files, also after a restart.
-- **A `.meta` that cannot be read** (the markers of a merge conflict): the asset keeps its uuid from any copy until the
-  `.meta` is repaired and a scan has read it.
+- **Unreadable `.meta`.** If a scan sets an asset aside because of merge conflict markers, a copy cannot claim
+  its known uuid. Repair the watched `.meta` with the original asset and sub-asset uuids. Once the watcher reports
+  the stable change, the open editor re-imports the source with those identities without waiting for another
+  database scan. If the `.meta` has gone again by then, the editor does not write a new one
+  before the next scan.
 - **Another file at the old path** (a pull moves an asset and puts a new one where it was): the moved file keeps the
   uuid, and the file at the old path is a new asset.
 

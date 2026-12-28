@@ -179,6 +179,7 @@ namespace conjure::editor::support {
               {"uiScale", settings.uiScale},
               {"codeLigatures", settings.codeLigatures},
               {"boxSelection", to_string(settings.boxSelection)},
+              {"preciseIntersect", settings.preciseIntersect},
               {"rotationForm", std::string_view(settings.rotationForm)},
               {"colourForm", std::string_view(settings.colourForm)},
               {"undoSteps", settings.undoSteps},
@@ -391,6 +392,11 @@ namespace conjure::editor::support {
             // change: another editor may have written the rest.
             std::optional<bool> ligatures = std::nullopt;
             const std::optional<box_selection> box = parse_box_selection(args["boxSelection"].as_string());
+            std::optional<bool> precise = std::nullopt;
+            if (args.contains("preciseIntersect")) {
+                precise = args["preciseIntersect"].as_bool();
+            }
+            const bool selection = box.has_value() || precise.has_value();
             std::optional<u32> steps = std::nullopt;
             std::optional<u32> sizeMib = std::nullopt;
             std::optional<bool> warn = std::nullopt;
@@ -425,6 +431,7 @@ namespace conjure::editor::support {
                 }
                 settings.codeLigatures = ligatures.value_or(settings.codeLigatures);
                 settings.boxSelection = box.value_or(settings.boxSelection);
+                settings.preciseIntersect = precise.value_or(settings.preciseIntersect);
                 settings.undoSteps = steps.value_or(settings.undoSteps);
                 settings.undoSizeMib = sizeMib.value_or(settings.undoSizeMib);
                 settings.warnUnrecorded = warn.value_or(settings.warnUnrecorded);
@@ -435,14 +442,14 @@ namespace conjure::editor::support {
             const bool limits = steps.has_value() || sizeMib.has_value();
             const bool forms = !rotation.empty() || !colour.empty();
             const bool graphics = backend.has_value() || validation.has_value();
-            const usize changed = usize{limits} + usize{ligatures.has_value()} + usize{box.has_value()} +
+            const usize changed = usize{limits} + usize{ligatures.has_value()} + usize{selection} +
               usize{warn.has_value()} + usize{forms} + usize{graphics} + usize{exposure.has_value()};
             std::string_view what = "preferences: the changed settings";
             if (changed == 1 && forms) {
                 what = "preferences: the default Inspector mode";
             } else if (changed == 1 && limits) {
                 what = "preferences: the undo limits";
-            } else if (changed == 1 && box.has_value()) {
+            } else if (changed == 1 && selection) {
                 what = "preferences: the box selection setting";
             } else if (changed == 1 && graphics) {
                 what = "preferences: the graphics settings";
@@ -563,6 +570,8 @@ namespace conjure::editor::support {
           R"("codeLigatures":{"type":"boolean","description":"the code font's ligatures are drawn"},)"
           R"("boxSelection":{"type":"string","enum":["intersect","origin","encompass"],"description":"what a box )"
           R"(drawn in the Scene view selects: what it touches, what has its origin in it, what lies in it whole"},)"
+          R"("preciseIntersect":{"type":"boolean","description":"test triangles and visible pixels on the edge )"
+          R"(of the box in Intersect mode, off by default"},)"
           R"("rotationForm":{"type":"string","enum":["angles","quaternion"]},)"
           R"("colourForm":{"type":"string","enum":["rgba","rgba255","hsva","hex","integer"]},)"
           R"("undoSteps":{"type":"integer","description":"the most steps the undo history keeps"},)"
@@ -596,7 +605,8 @@ namespace conjure::editor::support {
             "editor.preferences.set",
             "Change Preferences",
             "Changes the preferences given, at least one, and saves them in the user settings: codeLigatures switches "
-            "the code font's ligatures, boxSelection chooses what a box in the Scene view selects, matchGameExposure "
+            "the code font's ligatures, boxSelection chooses what a box in the Scene view selects, and "
+            "preciseIntersect tests triangles and visible pixels for Intersect. matchGameExposure "
             "makes the lit Scene view as bright as the game camera's picture, undoSteps and undoSizeMib limit the "
             "undo history, and lowering one drops the oldest undo steps at once. graphicsBackend and gpuValidation "
             "choose what the editor window draws with from its next start, or the next project it opens, on: a "
@@ -610,6 +620,7 @@ namespace conjure::editor::support {
             std::format(
               R"({{"type":"object","properties":{{"codeLigatures":{{"type":"boolean"}},)"
               R"("boxSelection":{{"type":"string","enum":["intersect","origin","encompass"]}},)"
+              R"("preciseIntersect":{{"type":"boolean"}},)"
               R"("rotationForm":{{"type":"string","enum":["angles","quaternion"]}},)"
               R"("colourForm":{{"type":"string","enum":["rgba","rgba255","hsva","hex","integer"]}},)"
               R"("undoSteps":{{"type":"integer","minimum":{},"maximum":{}}},)"

@@ -411,30 +411,68 @@ panel is hidden in the middle of a gizmo drag, `update()` ends the drag and its 
 pick ray and the gizmo use the same camera and rectangle, so what is clicked is what is seen.
 
 <a id="selecting-with-a-box"></a>
-**Selecting with a box.** With the Select tool, a press over the picture is a click or the start of a box. Once the
+**Selecting With a Box.** With the Select tool, a press over the picture is a click or the start of a box. Once the
 pointer has moved `kit::mouse_drag_threshold()` pixels it is a box, `is_drawing_box()` is true, and the selection the
 box would make is outlined. So a click with Select picks when the button is let go; with the other tools it picks on the
 press. Letting go sets the selection, which is not undoable. Shift, held on letting go, adds what the box takes, and
 Ctrl switches each entity in or out. Escape, a lost keyboard focus, another scene or a hidden panel gives the box up.
 
-`engine/src/editor/core/box_select.h`, private to the editor's libraries, decides what a box takes; the panel and the
-command `selection.box` share it. The candidates are what a click can pick, hidden behind other things or not, by the
-bounds `find_pick_box` gives, which turn with the entity. The user's `boxSelection` setting picks the rule:
+The panel and [`selection.box`](ai-protocol.md#selection-by-box) share the rules in
+`engine/src/editor/core/box_select.h`. In both 2D and 3D, another object in front of a candidate does not hide it
+from the box. For ordinary selection, `find_pick_box` supplies the bounds, which turn with the entity.
+`editor_user_settings::boxSelection` chooses the rule.
 
-| `box_selection` | Takes an entity when |
+| `box_selection` | Ordinary Selection Rule |
 |---|---|
-| `ENCOMPASS` (the default) | the box holds all of its bounds |
-| `ORIGIN` | the box holds its origin |
-| `INTERSECT` | the box touches its bounds, unless they fill the whole box |
+| `ENCOMPASS` (default) | Every projected corner is in the box and passes the depth check. |
+| `ORIGIN` | The projected origin lies in the box. |
+| `INTERSECT` | The box meets or encloses the projected outline. A box strictly inside that outline misses. |
 
 What lies behind the camera or nearer than its near plane does not count. In perspective Far is a distance from the
 camera, and an object that reaches across it is drawn whole: then all of it counts, and an object wholly beyond Far does
-not count at all. An orthographic view measures Far straight ahead and cuts there, except that it takes a camera or a
-light at any depth. `engine/src/editor/core/view_range.h` has the rule, for the icons, the grid, the overlays' lines,
-and a dropped asset as well. The entity whose origin is seen nearest to where the box began becomes `primary()`; with
-Shift or Ctrl the one that was `primary()` stays so while it is selected. The panel gathers the candidates when a box
-begins and when it is let go, and between them only after a change of the scene, a step of the game, or while the game
-plays.
+not count at all. An orthographic view measures Far straight ahead and cuts there, except that it takes the mark of a camera,
+light, or emitter at any depth. `engine/src/editor/core/view_range.h` has the rule, for the icons, the grid, the overlays' lines,
+and a dropped asset as well.
+Every style also accepts the centre of a shown camera, light, sound, or emitter icon in the
+box. In 2D these centres count at any depth. A geometry hit and an icon hit for one entity give a single GUID.
+In the list of hits, the one nearest the press by projected origin or icon centre comes last.
+`selection_after_box` keeps the old primary if it survives. Otherwise the last new entry becomes primary. If Ctrl
+only removes entries including the primary, the lowest remaining GUID takes over.
+
+**Precise Intersect.** With `preciseIntersect` enabled, Intersect uses `box_precision::select` in place of
+the ordinary bounds test. The Scene hierarchy walk supplies active targets and their world matrices. A hit
+on either an enabled mesh or an enabled sprite counts. Screen-space sprites use pixels from the top left.
+Bounds wholly inside the drag count immediately, even for a transparent object. Bounds wholly outside miss.
+For the remaining candidates, `box_precision.cpp` distinguishes the background before testing for a hit.
+
+- **Sprite.** If its projected bounds surround the drag, trim clear margins from the current texture frame.
+  A rectangle still surrounding the drag is background, even if it has holes. A disjoint or empty rectangle
+  misses. The drag or command caches these extents by texture ID, publication version, and UV rectangle.
+  For a crossing, test the two sprite triangles with tint and texture alpha. The threshold is `0.5 / 255`.
+  The nearest mip level follows the projected size of the face before the drag clips it.
+- **Mesh.** If the bounds surround the drag, exclude the mesh when triangles cover all four corners.
+  Different parts may cover different corners. This test ignores material opacity. Otherwise, clip solid
+  triangles against the drag, widening a subpixel span to one pixel about its centre. An edge touching counts.
+  For masks use mip level zero and accept alpha at or above the cutoff. For blends choose the mip level at the
+  nearest corner of the clipped face and require positive alpha. Mesh tint, base colour, vertex alpha, and
+  the base colour texture contribute to the alpha test.
+
+The CPU samples the nearest texel with the texture's wrap mode using published data. It performs no GPU readback
+and ignores live material previews. Expect small differences at filtered edges. A published mesh without CPU
+positions or indices falls back to its bounds. A missing texture contributes full opacity. Missing CPU geometry
+or an empty mip chain warns once per asset ID. An unavailable mesh or a zero layer mask gives no mesh hit.
+Builds without renderer support use ordinary Intersect throughout.
+
+**Cost and Freshness.** With jobs available and more than one target, the query splits work at 32,768 triangles
+in bound meshes or 256 sprites. The triangle threshold uses groups of four targets. Below that triangle count,
+the sprite threshold uses the job system's default grouping. A single dense mesh stays serial.
+Workers join before the main thread collects hits in scene order. The result is ready in the calling frame,
+with no fixed time limit.
+
+While the game runs the panel refreshes the preview every frame. A precise drag also gets a follow-up check
+after a paused step to catch late movement. In Edit or while paused, a still preview can outlast a texture
+reload until the pointer moves. `viewport_panel::finish_box` gathers fresh targets on release and applies
+the result in that same frame.
 
 <a id="placing-an-asset"></a>
 **Placing an asset.** The Scene picture and the Hierarchy take an asset dragged from the Assets panel; the Game panel

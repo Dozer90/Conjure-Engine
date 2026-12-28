@@ -822,7 +822,7 @@ namespace conjure::editor::help {
     }};
 
     // Preferences, by their member of editor.preferences.get.
-    inline constexpr std::array<help_entry, 11> PREFERENCE_TEXTS = {{
+    inline constexpr std::array<help_entry, 12> PREFERENCE_TEXTS = {{
         {"", "graphicsBackend",
           "What the editor draws with. Applies when the editor starts next or a project opens. If this PC lacks it, "
           "the editor uses another one."},
@@ -831,6 +831,8 @@ namespace conjure::editor::help {
           "problem. Applies when the editor starts next or a project opens."},
         {"", "boxSelection",
           "What a box drawn in the Scene view selects."},
+        {"", "preciseIntersect",
+          "With Intersect, check mesh triangles and visible sprite pixels where the box crosses an object."},
         {"", "matchGameExposure",
           "Shows the Scene view as bright as the game camera's picture. Off, the view keeps its own brightness."},
         {"", "rotationForm",

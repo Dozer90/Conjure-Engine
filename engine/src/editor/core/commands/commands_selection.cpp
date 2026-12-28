@@ -1,3 +1,4 @@
+#include "editor/core/box_precision.h"
 #include "editor/core/box_select.h"
 #include "editor/core/commands/command_support.h"
 #include "editor/core/scene_view_items.h"
@@ -6,6 +7,9 @@
 #include "conjure/editor/entity_ref.h"
 #include "conjure/editor/selection_set.h"
 
+#include "conjure/engine/engine_context.h"
+
+#include <cmath>
 #include <format>
 #include <limits>
 #include <utility>
@@ -105,10 +109,34 @@ namespace conjure::editor::support {
             if (aspect <= 0.0f) {
                 return invalid_args("args.aspect: expected a positive ratio");
             }
-            fit_editor_view(context);
+            const bool requested = args["precise"].as_bool(context.user_settings().preciseIntersect);
+            const bool precise = precise_intersect(*style, requested);
+            u32 height = 0;
+            CONJURE_TRY_ASSIGN(height, u32_or(args, "viewportHeight", context.viewport_height()));
+            usize candidates = 0;
+            std::vector<core::uuid> taken = {};
+            if (precise) {
+                const f32 width = std::round(aspect * static_cast<f32>(height));
+                if (!(width >= 1.0f && width <= 16384.0f)) {
+                    return invalid_args("args.aspect and viewportHeight must give a width of 1 to 16384 pixels");
+                }
+            }
+            scene_view_items items = {};
+            items.collect(context, false, precise);
             const box_view view = box_view_of(context.camera(), aspect);
-            const std::vector<box_candidate> candidates = gather_box_candidates(context.scene());
-            const std::vector<core::uuid> taken = box_select(candidates, view, area, *style);
+            items.project(view.clipFromWorld, context.debug_draw().icons,
+              context.current_view_mode() == editor_context::view_mode::TWO_D, view.range);
+            if (precise) {
+                candidates = items.candidates(items.targets().size());
+                box_frame_cache frames = {};
+                const box_precision query = {view, area, height, context.assets(), &frames,
+                  context.engine_context().jobs, context.engine_context().spritePlaybacks};
+                taken = query.select(context.scene(), items.targets(), items.marks());
+            } else {
+                const auto ordinary = gather_box_candidates(context.scene());
+                candidates = items.candidates(ordinary.size());
+                taken = box_select(ordinary, view, area, *style, items.marks());
+            }
             context.selection().set(selection_after_box(context.selection(), taken, *mode));
             context.selection().rebuild(context.scene());
             core::json::document picked = core::json::document::array();
@@ -119,7 +147,11 @@ namespace conjure::editor::support {
             outcome.result = describe_selection(context);
             outcome.result.set("picked", picked);
             outcome.result.set("style", to_string(*style));
-            outcome.result.set("candidates", candidates.size());
+            outcome.result.set("precise", precise);
+            if (precise) {
+                outcome.result.set("viewportHeight", height);
+            }
+            outcome.result.set("candidates", candidates);
             return outcome;
         }
 
@@ -174,16 +206,21 @@ namespace conjure::editor::support {
             "begins), seen by the editor camera at the panel's aspect unless aspect is given. style: intersect takes "
             "what the box touches but not what fills all of it, origin what has its origin in it, encompass what lies "
             "in it whole; the user's preference by default. mode replace, add (Shift) or toggle (Ctrl). Takes what a "
-            "click can pick, things hidden behind others too, "
-            "and in an orthographic view cameras and lights at any depth. picked lists what the box took.",
+            "click can pick, things hidden behind others too, and in an orthographic view cameras and lights at any "
+            "depth. All styles take shown icon centres. For intersect, precise overrides preciseIntersect. "
+            "It tests triangles and visible pixels. viewportHeight is in pixels, defaulting to the last "
+            "Scene height or 720 headless. Supply the screenshot height for corners read from a screenshot. "
+            "A precise result reports the viewportHeight used. Width follows aspect. picked lists what the box took.",
             R"({"type":"object","properties":{"from":{"type":"array","items":{"type":"number"},"minItems":2,)"
             R"("maxItems":2},"to":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},)"
             R"("style":{"type":"string","enum":["intersect","origin","encompass"]},)"
+            R"("precise":{"type":"boolean"},"viewportHeight":{"type":"integer","minimum":1,"maximum":16384},)"
             R"("mode":{"type":"string","enum":["replace","add","toggle"]},"aspect":{"type":"number"}},)"
             R"("required":["from","to"]})",
             R"({"type":"object","properties":{"guids":{"type":"array"},"entities":{"type":"array"},)"
             R"("count":{"type":"integer"},"primary":{"type":["string","null"]},"picked":{"type":"array"},)"
-            R"("style":{"type":"string"},"candidates":{"type":"integer"}}})",
+            R"("style":{"type":"string"},"precise":{"type":"boolean"},"viewportHeight":{"type":"integer"},)"
+            R"("candidates":{"type":"integer"}}})",
             command_flags::REQUIRES_SCENE,
             &selection_box
           )

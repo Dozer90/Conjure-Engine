@@ -38,6 +38,7 @@ namespace conjure::editor::ui {
         constexpr std::string_view BACKEND = "graphicsBackend";
         constexpr std::string_view VALIDATION = "gpuValidation";
         constexpr std::string_view BOX_SELECTION = "boxSelection";
+        constexpr std::string_view PRECISE = "preciseIntersect";
         constexpr std::string_view EXPOSURE = "matchGameExposure";
         constexpr std::string_view ROTATION = "rotationForm";
         constexpr std::string_view COLOUR = "colourForm";
@@ -56,10 +57,11 @@ namespace conjure::editor::ui {
             std::string_view label = {};
         };
 
-        constexpr std::array<preference, 11> PREFERENCES = {{
+        constexpr std::array<preference, 12> PREFERENCES = {{
             {BACKEND, preferences_panel::GRAPHICS_PAGE, "Backend"},
             {VALIDATION, preferences_panel::GRAPHICS_PAGE, "GPU validation"},
             {BOX_SELECTION, preferences_panel::SCENE_VIEW_PAGE, "Box selection"},
+            {PRECISE, preferences_panel::SCENE_VIEW_PAGE, "Precise Intersect"},
             {EXPOSURE, preferences_panel::SCENE_VIEW_PAGE, "Match game exposure"},
             {ROTATION, preferences_panel::INSPECTOR_PAGE, "Rotation"},
             {COLOUR, preferences_panel::INSPECTOR_PAGE, "Colour"},
@@ -199,6 +201,7 @@ namespace conjure::editor::ui {
             );
         } else if (page == SCENE_VIEW_PAGE) {
             draw_box_selection(context, section);
+            draw_flag(context, section, PRECISE, settings.preciseIntersect);
             draw_flag(context, section, EXPOSURE, settings.matchGameExposure);
         } else if (page == INSPECTOR_PAGE) {
             section.subheading("Default Inspector Mode");

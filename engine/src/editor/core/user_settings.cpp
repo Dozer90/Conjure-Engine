@@ -226,6 +226,7 @@ namespace conjure::editor {
             }
             const std::optional<box_selection> box = parse_box_selection(root["boxSelection"].as_string());
             settings.boxSelection = box.value_or(settings.boxSelection);
+            settings.preciseIntersect = root["preciseIntersect"].as_bool(false);
             const auto levels = root["consoleLevels"];
             if (levels.is_integer() && levels.as_u64(ALL_CONSOLE_LEVELS + 1) <= ALL_CONSOLE_LEVELS) {
                 settings.consoleLevels = static_cast<u32>(levels.as_u64());
@@ -341,6 +342,9 @@ namespace conjure::editor {
             }
             if (settings.boxSelection != box_selection::ENCOMPASS || document.root().contains("boxSelection")) {
                 document.set("boxSelection", to_string(settings.boxSelection));
+            }
+            if (settings.preciseIntersect || document.root().contains("preciseIntersect")) {
+                document.set("preciseIntersect", settings.preciseIntersect);
             }
             if (settings.consoleLevels != DEFAULT_CONSOLE_LEVELS || document.root().contains("consoleLevels")) {
                 document.set("consoleLevels", settings.consoleLevels);

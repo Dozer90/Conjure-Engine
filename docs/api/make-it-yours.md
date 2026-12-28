@@ -395,7 +395,8 @@ undone**), the start screen's recent projects, and one settings file.
 |---|---|---|---|
 | Theme (`activeTheme`) | the theme the editor shows | `Midnight` | **Set active** in the **Themes** panel, or the **Widget gallery**'s **Theme** |
 | Code ligatures (`codeLigatures`) | joins pairs of characters into one sign in code text | on (`true`) | **Edit** > **Preferences** > **Code ligatures** |
-| Box selection (`boxSelection`) | when a [box you draw in the Scene view](editor-tour.md#selecting-with-a-box) selects an entity: when it touches it (`intersect`), holds its origin (`origin`) or holds all of it (`encompass`) | **Encompass** (`encompass`) | **Edit** > **Preferences** > **Box selection** |
+| Box selection (`boxSelection`) | whether a [box in the Scene view](editor-tour.md#selecting-with-a-box) must touch the bounds (`intersect`), contain the origin (`origin`), or enclose the bounds (`encompass`) | **Encompass** (`encompass`) | **Edit** > **Preferences** > **Box selection** |
+| Precise Intersect (`preciseIntersect`) | with **Intersect**, checks [sprite pixels and mesh triangles](editor-tour.md#precise-intersect) when the box cuts through the bounds | off (`false`) | [The Settings File](#the-settings-file), or send `editor.preferences.set {"preciseIntersect":true}` in the [**AI Session**](editor-tour.md#ai-session) panel |
 | Undo steps (`undoSteps`) | the most steps Undo can take back, from 16 to 10000 | `1024` | **Edit** > **Preferences** > **Undo history...**, **Steps** |
 | Undo size (`undoSizeMib`) | the most space the undo history may use, from 64 to 65536 MiB | `4096` | **Edit** > **Preferences** > **Undo history...**, **Size** |
 | Warning before changes that can't be undone (`warnUnrecorded`) | asks before you make a change that is [too large to undo](editor-tour.md#changes-too-large-to-undo) | on (`true`) | **Edit** > **Preferences** > **Warn before changes that can't be undone** |
@@ -443,9 +444,15 @@ The folder holds:
 To use another folder, start the editor with `--user-config <folder>`, for example to keep a portable copy on a USB
 drive. When the editor cannot find any folder, it keeps your preferences for the session only and logs a warning.
 
-### The settings file
+### The Settings File
 
-`editor_settings.json` is plain JSON:
+To turn on Precise Intersect, close the editor and open `editor_settings.json` in your
+[user configuration folder](#where-your-preferences-live). Set `"boxSelection"` to `"intersect"` and
+`"preciseIntersect"` to `true`. Add either entry if it is missing. Keep your other settings.
+The [`selection.box`](../handbook/editor/editor/guides/ai-protocol.md#selection-by-box) command, which AI agents can
+send, follows the same preferences as a drag unless it is given different choices.
+
+Here is an example of the file.
 
 ```json
 {
@@ -461,7 +468,8 @@ drive. When the editor cannot find any folder, it keeps your preferences for the
   ],
   "columnWidths": {"inspector:Transform": 120},
   "assetsView": "tiles",
-  "boxSelection": "intersect"
+  "boxSelection": "intersect",
+  "preciseIntersect": true
 }
 ```
 
@@ -532,7 +540,7 @@ whoever opens it.
 
 | Setting | Follows | Kept in |
 |---|---|---|
-| theme, code ligatures, box selection, the limits of the undo history and its warning, UI scale, recent projects, the column widths you drag, the **Assets** panel's view (list or tiles) | you | `editor_settings.json` in your user configuration folder |
+| theme, code ligatures, box selection, Precise Intersect, the limits of the undo history and its warning, UI scale, recent projects, the column widths you drag, and the **Assets** panel's view (list or tiles) | you | `editor_settings.json` in your user configuration folder |
 | your themes | you | the `themes` folder there |
 | your fonts | you | the `fonts` folder there |
 | your answers to **Trust this project?** | you, on this computer only | `trusted_projects.json` in your per-user state folder: `%LOCALAPPDATA%\Conjure` on Windows, `~/.local/state/conjure` on Linux (or `$XDG_STATE_HOME/conjure`), `~/Library/Application Support/Conjure` on macOS |

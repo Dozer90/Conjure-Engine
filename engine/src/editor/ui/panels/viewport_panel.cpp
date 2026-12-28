@@ -1,5 +1,6 @@
 #include "conjure/editor/ui/panels/viewport_panel.h"
 
+#include "editor/core/box_precision.h"
 #include "editor/core/box_select.h"
 #include "editor/core/overlay_shapes.h"
 #include "editor/core/scene_view.h"
@@ -193,6 +194,10 @@ namespace conjure::editor::ui {
         u64 sceneGeneration = 0;
         bool drawn = false;
         bool icons = false;
+        bool precise = false;
+        bool refreshAfterUpdate = false;
+        u32 height = 0;
+        box_frame_cache frames = {};
         std::vector<box_candidate> candidates = {};
         // What they were gathered at: the editor's revision, and play_controller's state changes and simulation frame.
         std::array<u64, 3> gatheredAt = {};
@@ -1103,7 +1108,9 @@ namespace conjure::editor::ui {
         if (!is_open()) {
             return;
         }
-        mItems->collect(context);
+        const auto &settings = context.user_settings();
+        mItems->collect(context, true, mBox != nullptr &&
+          precise_intersect(settings.boxSelection, settings.preciseIntersect));
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         // The Scene panel keeps coverage for the theme and grid where an editor capture shows opaque grey.
         auto view = scene_panel_view(context, {}, context.current_shading_mode());
@@ -1165,6 +1172,7 @@ namespace conjure::editor::ui {
         // the play border says that what this view shows is the play session; it is stroked again last of all (below),
         // so it stays closed on all four sides over everything drawn on the picture.
         mPicture->set_rectangle(mRectMin, mRectSize);
+        context.set_viewport_height(mPicture->pixel_size().y);
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         mSelection->set_style(tokens);
 #endif
@@ -1336,25 +1344,36 @@ namespace conjure::editor::ui {
         if (!mBox->drawn) {
             return std::nullopt;
         }
-        // The scene is walked once for the whole drag, and again only when it changed: by a command, by a start, a stop
-        // or a step of the game, and each frame while the game runs, which moves its entities as it likes.
+        // A still preview can wait for the next movement after a texture reload. Release always
+        // queries the current publications, and a running game refreshes the preview every frame.
+        const box_selection style = context.user_settings().boxSelection;
+        const bool precise = precise_intersect(style, context.user_settings().preciseIntersect);
         const play_controller &play = context.play();
         const std::array<u64, 3> now = {context.revision(), play.state_changes(), play.simulation_frame()};
-        const bool gathers = begins || play.state() == play_state::PLAYING || now != mBox->gatheredAt;
-        if (gathers) {
+        const bool changed = begins || precise != mBox->precise || play.state() == play_state::PLAYING ||
+          now != mBox->gatheredAt;
+        if (changed && !precise) {
             mBox->candidates = gather_box_candidates(context.scene());
-            mBox->gatheredAt = now;
-            ++mBoxGathers;
         }
         const box_view view = box_view_of(context.camera(), mRectSize.x / mRectSize.y);
         const box_mode mode = held_box_mode();
-        const box_selection style = context.user_settings().boxSelection;
         const selection_set &selection = context.selection();
-        if (!gathers && mBox->icons == context.debug_draw().icons && view == mBox->view &&
+        const u32 height = context.viewport_height();
+        if (!changed && !mBox->refreshAfterUpdate && (!precise || height == mBox->height) &&
+            mBox->icons == context.debug_draw().icons && view == mBox->view &&
             mBox->area == mBox->found && mode == mBox->mode && style == mBox->style &&
             selection.primary() == mBox->active && std::ranges::equal(selection.guids(), mBox->before)) {
             return std::nullopt;
         }
+        if (precise || changed) {
+            ++mBoxGathers;
+        }
+        // A pause or step can finish with LateUpdate moving a target after collect(). Read it again
+        // next frame, without keeping a stationary paused preview busy.
+        mBox->refreshAfterUpdate = precise && changed && play.state() != play_state::EDITING;
+        mBox->gatheredAt = now;
+        mBox->height = height;
+        mBox->precise = precise;
         mBox->view = view;
         mBox->icons = context.debug_draw().icons;
         mBox->found = mBox->area;
@@ -1362,7 +1381,11 @@ namespace conjure::editor::ui {
         mBox->style = style;
         mBox->before.assign(selection.guids().begin(), selection.guids().end());
         mBox->active = selection.primary();
-        const auto taken = box_select(mBox->candidates, view, mBox->area, style, mItems->marks());
+        const auto taken = precise ?
+          box_precision{view, mBox->area, height, context.assets(), &mBox->frames,
+            context.engine_context().jobs, context.engine_context().spritePlaybacks}
+            .select(context.scene(), mItems->targets(), mItems->marks()) :
+          box_select(mBox->candidates, view, mBox->area, style, mItems->marks());
         mBox->selection = selection_after_box(selection, taken, mode);
         mBox->sortedPreview = mBox->selection;
         std::sort(mBox->sortedPreview.begin(), mBox->sortedPreview.end());
@@ -1372,12 +1395,23 @@ namespace conjure::editor::ui {
     void viewport_panel::finish_box(editor_context &context) {
         const std::unique_ptr<box_drag> box = std::move(mBox);
         const box_mode mode = held_box_mode();
-        // Found anew, for the scene as it is now: what the box took is what is selected, never a frame old.
+        // LateUpdate can move or remove an icon after the panel update in either mode.
+        const auto &settings = context.user_settings();
+        const bool precise = precise_intersect(settings.boxSelection, settings.preciseIntersect);
+        mItems->collect(context, true, precise);
         const box_view view = box_view_of(context.camera(), mRectSize.x / mRectSize.y);
-        const std::vector<box_candidate> candidates = gather_box_candidates(context.scene());
+        mItems->project(view.clipFromWorld, context.debug_draw().icons,
+          context.current_view_mode() == editor_context::view_mode::TWO_D, view.range);
         ++mBoxGathers;
-        const std::vector<core::uuid> taken =
-          box_select(candidates, view, box->area, context.user_settings().boxSelection, mItems->marks());
+        std::vector<core::uuid> taken = {};
+        if (precise) {
+            const box_precision query = {view, box->area, context.viewport_height(), context.assets(),
+              &box->frames, context.engine_context().jobs, context.engine_context().spritePlaybacks};
+            taken = query.select(context.scene(), mItems->targets(), mItems->marks());
+        } else {
+            taken = box_select(gather_box_candidates(context.scene()), view, box->area, settings.boxSelection,
+              mItems->marks());
+        }
         context.selection().set(selection_after_box(context.selection(), taken, mode));
         context.selection().rebuild(context.scene());
     }

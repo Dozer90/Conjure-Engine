@@ -46,6 +46,7 @@ namespace conjure::editor {
         std::string_view name = {};
         std::optional<math::vec3> tint = {};
         bool active = true;
+        bool hasBox = false;
     };
 
     // Only the primary selection needs a frame for editing. Keep the composed axes from the same
@@ -66,6 +67,7 @@ namespace conjure::editor {
                 view_sphere sphere = {};
             };
 
+            std::vector<box_target> mTargets = {};
             std::vector<bound> mBounds = {};
             overlay_walk mWalk = {};
             std::vector<scene_icon> mIcons = {};
@@ -78,7 +80,17 @@ namespace conjure::editor {
                 return mTarget;
             }
 
-            void collect(editor_context &context, bool overlays = true);
+            void collect(
+              editor_context &context, bool overlays = true, bool precise = false, bool includeIcons = true
+            );
+
+            [[nodiscard]] std::span<const box_target> targets() const noexcept {
+                return mTargets;
+            }
+
+            // Count a projected icon only when its object has no pick box of its own.
+            [[nodiscard]] usize candidates(usize boxes) const noexcept;
+
             // An icon shows while its object's position is in 'range', whichever way the camera looks.
             void project(
               const math::mat4 &clipFromWorld, bool show, bool twoD = false, const view_range &range = {}

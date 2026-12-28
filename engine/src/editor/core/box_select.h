@@ -9,6 +9,7 @@
 #include "conjure/core/math.h"
 #include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
+#include "conjure/ecs/entity.h"
 
 #include <array>
 #include <optional>
@@ -24,9 +25,8 @@
 // perspective an object is within it, and then all of it counts, or it is not, and in an orthographic view it is the
 // flat far plane, which cuts. A camera or a light is a mark and no picture, so an orthographic view,
 // which shows every depth at one place, takes it wherever it stands: a 2D game's camera is as far out as the
-// editor's. A box that tests what is really drawn (a sprite's visible pixels, a mesh's triangles) would be a choice
-// beside the style INTERSECT, asked after box_takes for the entities it takes. Private to the editor's libraries.
-// Main thread.
+// editor's. Precise Intersect refines only the bounds crossing an edge (box_precision.h).
+// Private to the editor's libraries. Main thread.
 
 namespace conjure::scene {
     class scene;
@@ -78,6 +78,34 @@ namespace conjure::editor {
 
         [[nodiscard]] bool operator==(const box_area &) const = default;
     };
+
+    // Held only for this frame. No component or asset pointers survive an edit or a reload.
+    struct box_target {
+        ecs::entity entity = {};
+        math::mat4 pose = math::mat4(1.0f);
+    };
+
+    [[nodiscard]] inline bool precise_intersect(box_selection style, bool requested) noexcept {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        return requested && style == box_selection::INTERSECT;
+#else
+        (void) style;
+        (void) requested;
+        return false;
+#endif
+    }
+
+    // Classify a drawable before reading its triangles or pixels. A boundary may cut off empty space.
+    enum class box_relation : u8 {
+        OUTSIDE,
+        BOUNDARY,
+        SURROUNDS,
+        ENCLOSED
+    };
+
+    [[nodiscard]] box_relation classify_box(
+      const math::aabb &local, const math::mat4 &clipFromLocal, const box_area &area, bool submesh = false
+    ) noexcept;
 
     // An orthographic selection box takes undrawn candidates by XY alone, even at the eye.
     [[nodiscard]] inline bool scene_mark_uses_depth(const math::mat4 &clipFromWorld) noexcept {

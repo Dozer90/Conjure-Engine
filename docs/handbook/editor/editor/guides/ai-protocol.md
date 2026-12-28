@@ -47,7 +47,8 @@ Usage and complete examples are described in the reference sections below.
 | Keep an agent or CI run away from the user's own settings | `--user-config <dir>`: the folder of `editor_settings.json` (the theme, the recent projects, the UI scale, code ligatures) and of the user themes, in place of `%APPDATA%/Conjure` on Windows, `$XDG_CONFIG_HOME/conjure` (`~/.config/conjure`) on Linux or `~/Library/Application Support/Conjure` on macOS |
 | Keep a value tuned while the game plays | `play.persist {entity, component?, path?}` while playing or paused; `play.stop` writes it back as one undo entry (see [Keeping values from play](#keeping-values-from-play)) |
 | Replace, close or quit a scene that has unsaved changes | `discard: true` on `scene.new`, `scene.open`, `scene.close` and `project.open`; `editor.quit {saveChanges: true}` or `{discard: true}`. Without it they are refused (see [Unsaved changes](#unsaved-changes)) |
-| Change the editor's theme, code ligatures, box selection, undo limits or layout | `editor.theme.set {name}`, `editor.preferences.set {codeLigatures?, boxSelection?, undoSteps?, undoSizeMib?, warnUnrecorded?}`, `editor.layout.reset` (see [Themes, preferences and the layout](#themes-preferences-and-the-layout)) |
+| Change the editor's theme, code ligatures, box selection, undo limits, or layout | `editor.theme.set`, `editor.preferences.set`, `editor.layout.reset` (see [Themes, preferences and the layout](#themes-preferences-and-the-layout)) |
+| Select a region of the Scene view | [`selection.box`](#selection-by-box) |
 | Author the game's UI and its C# | `ui.create`, `ui.get`, `ui.edit {path, expectedRevision, ops}`, `ui.generate` (see [Game UI documents](#game-ui-documents)) |
 <!-- doc-content:at_a_glance:end -->
 
@@ -279,10 +280,11 @@ the 2D view its zoom in percent (100 at the orthographic height `view.set_mode {
 `view.mode` answers `{mode, orthographic, zoom}`. `view.get_camera` answers the editor camera (`position`, `target`,
 `fov` in degrees, `orthographic`, `orthographicHeight`, `near`, `far`) with the view's `mode` and `zoom`.
 
-`view.debug_draw {physics?, bounds?, grid?, gizmos?, info?}` turns the Scene view's own overlays on and off, as its
-options strip does, and answers all five flags. A flag it is not given keeps its value. `grid` and `gizmos` start on,
-the others off. `gizmos` covers the transform gizmo and the game camera's frame, and `info` the stats card and the
-cursor chip. The Scene panel alone draws these overlays: no Game view, screenshot, or exported game shows them. The
+`view.debug_draw {physics?, bounds?, grid?, icons?, gizmos?, info?}` turns the Scene overlays on and off and
+returns all six flags. Omitted flags keep their values. Only `grid`, `icons`, and `gizmos` start on. `icons`
+controls the camera, light, and sound source marks that [box selection](#selection-by-box) can take. `gizmos`
+covers the transform gizmo and the game camera's frame, and `info` the stats card and the cursor chip.
+The Scene panel alone draws these overlays. The Game panel, screenshots, and exported games omit them. The
 flags are kept in memory only, never on disk. Headless without `--offscreen` the command is `NOT_AVAILABLE`.
 
 ### Check Colliders Before Play
@@ -326,17 +328,51 @@ stays.
   list, read, choose, save and delete the editor's themes. Choosing a theme needs the workspace (`NOT_AVAILABLE`
   headless); the other four work everywhere. Each change of the active theme emits `theme.changed {active}`. The
   arguments, the answers and the errors are on [Themes](themes.md#theme-commands).
-- `editor.preferences.get` answers `{activeTheme, uiScale, codeLigatures, boxSelection, undoSteps, undoSizeMib,
-  warnUnrecorded}`. `editor.preferences.set` takes any of the last five, changes those it is given and saves them
+- `editor.preferences.get` answers `{activeTheme, uiScale, codeLigatures, boxSelection, preciseIntersect,
+  rotationForm, colourForm, undoSteps, undoSizeMib, warnUnrecorded}`. `editor.preferences.set` accepts all except
+  `activeTheme` and `uiScale`. It changes the supplied preferences and saves them
   (`persisted` false when they are kept for this session only). With none it answers `INVALID_ARGS`. Both work headless
   too.
   - `codeLigatures` switches the code font's ligatures ([Fonts and code ligatures](fonts.md#code-ligatures)).
-  - `boxSelection` (`"intersect"`, `"origin"` or `"encompass"`) is what a box in the Scene view selects
-    ([Selecting with a box](workspace-ui.md#selecting-with-a-box)).
+  - `boxSelection` chooses `"intersect"`, `"origin"`, or the default `"encompass"`.
+    `preciseIntersect` defaults to `false`. Only `"intersect"` uses it.
+  - `rotationForm` and `colourForm` set the default Inspector modes for rows without a local choice.
   - `undoSteps` (16 to 10000) and `undoSizeMib` (64 to 65536) limit the undo history. A lower limit drops the oldest
     steps at once.
   - `warnUnrecorded` is whether the editor window asks before [a change too large to
     undo](#a-change-too-large-to-undo). It changes nothing for a client.
+
+### Selection by Box
+
+With a scene open, `selection.box` uses the editor camera in 2D or 3D. It follows the same
+[selection rules](workspace-ui.md#selecting-with-a-box) as the Select tool, including the centres of shown
+Scene icons. It changes the selection without adding an Undo step.
+
+The first request turns on precise Intersect for this user. The second follows those preferences and selects
+the middle half of the view along each axis. Send each request on its own line.
+
+```json
+{"id":1,"cmd":"editor.preferences.set","args":{"boxSelection":"intersect","preciseIntersect":true}}
+```
+
+```json
+{"id":2,"cmd":"selection.box","args":{"from":[0.25,0.25],"to":[0.75,0.75],"aspect":1.5,"viewportHeight":800}}
+```
+
+- `from` is the press and `to` the opposite corner. Each coordinate runs from 0 to 1, with `[0,0]` at the top left.
+  `mode` defaults to `"replace"`. Use `"add"` for Shift or `"toggle"` for Ctrl.
+- To override the preferences for just this request, supply `style`, `precise`, or both. For example, send
+  `"style":"intersect","precise":false` to use ordinary bounds without changing the next drag.
+- For coordinates taken from a Scene screenshot, give its height in pixels as `viewportHeight` and its width
+  divided by that height as `aspect`. The example uses 1200 × 800. Omit these to use the last Scene dimensions,
+  initially 16:9 and 720 pixels. `aspect` must be positive. An explicit `viewportHeight` must be an integer from
+  1 to 16384. Precise queries also require the rounded width to be in that range. Invalid dimensions return
+  `INVALID_ARGS` before the selection changes.
+
+`picked` lists the GUIDs hit by the box. `guids`, `entities`, `count`, and `primary` describe the resulting
+selection. `candidates` counts the entities considered, counting a drawable with an icon just once. The reply
+reports the effective `style` and `precise`, and includes `viewportHeight` only when `precise` is true.
+Without renderer support, Intersect uses bounds and reports `precise: false`.
 
 ### Project settings and undo
 

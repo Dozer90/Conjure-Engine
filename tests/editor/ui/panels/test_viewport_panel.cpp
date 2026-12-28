@@ -10,6 +10,7 @@
 #include "editor_test_support.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "box_test_support.h"
     #include "gltf_test_builder.h"
 #endif
 
@@ -657,6 +658,18 @@ namespace {
 
         void draw() {
             draw_pinned(editor, panel, scope);
+        }
+
+        void draw_after_update() {
+            auto &context = editor.context();
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame frame(context);
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(800.0f, 600.0f), ImGuiCond_Always);
+                panel.draw(context);
+            }
+            scope.end_frame();
         }
 
         void press(f32 x, f32 y) {
@@ -4903,6 +4916,310 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
 
     /*-------------------------------------------------------------------*/
     // The selection box (#381)
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("viewport_panel - precise preview release and command take the same camera mark") {
+        box_scene test = {};
+        auto &context = test.editor.context();
+        context.user_settings().boxSelection = box_selection::INTERSECT;
+        context.user_settings().preciseIntersect = true;
+        context.debug_draw().icons = true;
+        const auto guid = test.editor.create_entity("Camera");
+        (void) test.editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "camera"}}));
+        (void) test.editor.ok("entity.set_transform", core::json::object({
+          {"entity", guid}, {"position", core::json::array({0, 2, 0})},
+        }));
+        context.selection().clear();
+        test.press(-0.25f, 2.25f);
+        test.move(0.25f, 1.75f);
+        REQUIRE(test.panel.is_drawing_box());
+        CHECK(context.selection().empty());
+        CHECK(test.panel.outline_count() == 1);
+        const auto start = (test.at(-0.25f, 2.25f) - test.panel.rect_min()) / test.panel.rect_size();
+        const auto end = (test.pointer - test.panel.rect_min()) / test.panel.rect_size();
+        test.release();
+        CHECK(context.selection().primary().to_string() == guid);
+        context.selection().clear();
+        const auto answer = test.editor.ok("selection.box", core::json::object({
+          {"from", core::json::array({start.x, start.y})}, {"to", core::json::array({end.x, end.y})},
+        }));
+        CHECK(answer.root()["primary"].as_string() == guid);
+        CHECK(answer.root()["count"].as_u64() == 1);
+    }
+
+    TEST_CASE("viewport_panel - a precise drag reads the cutout by id on both preview and release") {
+        box_scene test = {};
+        auto &context = test.editor.context();
+        context.user_settings().boxSelection = box_selection::INTERSECT;
+        context.user_settings().preciseIntersect = true;
+        const auto card = testing::import_box_card(test.editor);
+        test.editor.pump(2);
+        // Cross each edge above the three sprites. The left half is clear.
+        test.press(-3.0f, 1.6f);
+        test.move(-1.0f, 0.8f);
+        REQUIRE(test.panel.is_drawing_box());
+        CHECK(test.panel.outline_count() == 0);
+        test.release();
+        CHECK(context.selection().empty());
+
+        test.press(3.0f, 1.6f);
+        test.move(1.0f, 0.8f);
+        REQUIRE(test.panel.is_drawing_box());
+        CHECK(test.panel.outline_count() == 1);
+        test.release();
+        REQUIRE(context.selection().size() == 1);
+        CHECK(context.selection().primary().to_string() == card.guid);
+    }
+
+    TEST_CASE("viewport_panel - an ordinary release refreshes icons after a late move") {
+        box_scene test = {};
+        auto &context = test.editor.context();
+        context.user_settings().boxSelection = box_selection::INTERSECT;
+        context.user_settings().preciseIntersect = false;
+        context.debug_draw().icons = true;
+        const auto leaving = test.editor.create_entity("Leaving");
+        const auto entering = test.editor.create_entity("Entering");
+        for (const auto &guid : {leaving, entering}) {
+            (void) test.editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "camera"}}));
+        }
+        const auto move = [&](const std::string &guid, f32 x) {
+            (void) test.editor.ok("entity.set_transform", core::json::object({
+              {"entity", guid}, {"position", core::json::array({x, 2, 0})},
+            }));
+        };
+        move(leaving, 0.0f);
+        move(entering, 3.0f);
+        context.selection().clear();
+        // Strictly inside the fixed box, only the mark can count.
+        test.press(-0.25f, 2.25f);
+        test.move(0.25f, 1.75f);
+        REQUIRE(test.panel.is_drawing_box());
+        REQUIRE(test.panel.outline_count() == 1);
+        test.scope.set_mouse(test.pointer, false);
+        test.panel.update(context);
+        move(leaving, 3.0f);
+        move(entering, 0.0f);
+        test.draw_after_update();
+        CHECK_FALSE(test.panel.is_drawing_box());
+        REQUIRE(context.selection().size() == 1);
+        CHECK(context.selection().primary().to_string() == entering);
+    }
+
+    TEST_CASE("viewport_panel - a precise release sees a move after update and before drawing") {
+        box_scene test = {};
+        auto &context = test.editor.context();
+        context.user_settings().boxSelection = box_selection::INTERSECT;
+        context.user_settings().preciseIntersect = true;
+        test.press(-1.0f, 1.0f);
+        test.move(1.0f, -1.0f);
+        REQUIRE(test.panel.outline_count() == 1);
+        test.scope.set_mouse(test.pointer, false);
+        test.panel.update(context);
+        (void) test.editor.ok("entity.set_transform", core::json::object({
+          {"entity", test.b}, {"position", core::json::array({5, 0, 0})},
+        }));
+        test.draw_after_update();
+        CHECK_FALSE(test.panel.is_drawing_box());
+        CHECK(context.selection().empty());
+    }
+
+    TEST_CASE("viewport_panel - a still precise drag reuses its preview until switched to ordinary") {
+        box_scene test = {};
+        auto &context = test.editor.context();
+        context.user_settings().boxSelection = box_selection::INTERSECT;
+        context.user_settings().preciseIntersect = true;
+        (void) test.editor.ok("component.set", core::json::object({
+          {"entity", test.b}, {"path", "sprite.colour"}, {"value", core::json::array({1, 1, 1, 0})},
+        }));
+        test.press(-0.2f, 1.0f);
+        test.move(1.0f, -1.0f);
+        REQUIRE(test.panel.is_drawing_box());
+        CHECK(test.panel.outline_count() == 0);
+        const auto first = test.panel.box_gathers();
+        test.draw();
+        test.draw();
+        CHECK(test.panel.box_gathers() == first);
+        context.user_settings().preciseIntersect = false;
+        test.draw();
+        CHECK(test.panel.box_gathers() == first + 1);
+        CHECK(test.panel.outline_count() == 1);
+        test.release();
+        CHECK(test.selected() == "b");
+    }
+
+    TEST_CASE("viewport_panel - precise SCREEN selection uses the last picture height and reports it") {
+        box_scene test = {};
+        auto &context = test.editor.context();
+        context.user_settings().boxSelection = box_selection::INTERSECT;
+        context.user_settings().preciseIntersect = true;
+        const auto size = test.panel.rect_size();
+        const auto start = math::vec2(0.23f);
+        const auto end = math::vec2(0.27f);
+        const auto height = context.viewport_height();
+        REQUIRE(height <= 600);
+        (void) test.editor.ok("entity.set_transform", core::json::object({
+          {"entity", test.b}, {"position", core::json::array({size.x * 0.25f, size.y * 0.25f, 0})},
+        }));
+        (void) test.editor.ok("component.set", core::json::object({
+          {"entity", test.b}, {"path", "sprite.space"}, {"value", "SCREEN"},
+        }));
+        auto args = core::json::object({
+          {"from", core::json::array({start.x, start.y})}, {"to", core::json::array({end.x, end.y})},
+        });
+        const auto matched = test.editor.ok("selection.box", args);
+        CHECK(matched.root()["viewportHeight"].as_u64() == height);
+        CHECK(test.selected() == "b");
+        args.set("viewportHeight", 720);
+        const auto other = test.editor.ok("selection.box", args);
+        CHECK(other.root()["viewportHeight"].as_u64() == 720);
+        CHECK(test.selected().empty());
+        args.set("precise", false);
+        CHECK_FALSE(test.editor.ok("selection.box", args).root().contains("viewportHeight"));
+        context.selection().clear();
+        test.scope.set_mouse(test.panel.rect_min() + start * size, false);
+        test.draw();
+        test.scope.set_mouse(test.panel.rect_min() + start * size, true);
+        test.draw();
+        test.pointer = test.panel.rect_min() + end * size;
+        test.scope.set_mouse(test.pointer, true);
+        test.draw();
+        REQUIRE(test.panel.is_drawing_box());
+        test.release();
+        CHECK(test.selected() == "b");
+    }
+
+    TEST_CASE("viewport_panel - a still precise preview catches a late move after a paused step") {
+        box_scene test = {};
+        auto &context = test.editor.context();
+        context.user_settings().boxSelection = box_selection::INTERSECT;
+        context.user_settings().preciseIntersect = true;
+        (void) test.editor.ok("play.start");
+        (void) test.editor.ok("play.pause");
+        test.press(-1.0f, 1.0f);
+        test.move(1.0f, -1.0f);
+        REQUIRE(test.panel.is_drawing_box());
+        REQUIRE(test.panel.outline_count() == 1);
+        test.draw();
+        (void) test.editor.ok("play.step");
+        test.panel.update(context);
+        // LateUpdate moves B after the panel collected it, without an editor revision.
+        const auto entity = context.scene().find_guid(*core::uuid::parse(test.b));
+        CONJURE_REQUIRE_NOT_NULL(context.world().get<scene::local_transform>(entity)).position.x = 5.0f;
+        test.draw_after_update();
+        const auto stepped = test.panel.box_gathers();
+        test.draw();
+        CHECK(test.panel.outline_count() == 0);
+        CHECK(test.panel.box_gathers() == stepped + 1);
+        test.draw();
+        CHECK(test.panel.box_gathers() == stepped + 1);
+        test.release();
+        CHECK(context.selection().empty());
+        (void) test.editor.ok("play.stop");
+    }
+
+    TEST_CASE("viewport_panel - a still precise preview refreshes every frame in Play") {
+        box_scene test = {};
+        auto &context = test.editor.context();
+        context.user_settings().boxSelection = box_selection::INTERSECT;
+        context.user_settings().preciseIntersect = true;
+        (void) test.editor.ok("play.start");
+        test.press(-0.2f, 1.0f);
+        test.move(1.0f, -1.0f);
+        REQUIRE(test.panel.is_drawing_box());
+        const auto before = test.panel.box_gathers();
+        test.draw();
+        test.draw();
+        CHECK(test.panel.box_gathers() == before + 2);
+        test.release();
+        CHECK(test.selected() == "b");
+        (void) test.editor.ok("play.stop");
+    }
+
+    TEST_CASE("viewport_panel - precise preview reads a still sprite again and release uses the latest tint") {
+        box_scene test = {};
+        auto &context = test.editor.context();
+        context.user_settings().boxSelection = box_selection::INTERSECT;
+        context.user_settings().preciseIntersect = true;
+        const auto entity = context.scene().find_guid(*core::uuid::parse(test.b));
+        const auto tint = [&](f32 alpha) {
+            const auto ids = overlay_pick_components(context.scene());
+            auto *picture = static_cast<renderer::sprite_component *>(
+              context.world().get_raw(entity, ids.sprite, true)
+            );
+            REQUIRE(picture != nullptr);
+            (void) test.editor.ok("component.set", core::json::object({
+              {"entity", test.b}, {"path", "sprite.colour"}, {"value", core::json::array({1, 1, 1, alpha})},
+            }));
+        };
+        test.press(-0.2f, 1.0f);
+        test.move(1.0f, -1.0f);
+        REQUIRE(test.panel.is_drawing_box());
+        CHECK(test.panel.outline_count() == 1);
+        tint(0.0f);
+        test.draw();
+        CHECK(test.panel.outline_count() == 0);
+        tint(1.0f);
+        test.draw();
+        CHECK(test.panel.outline_count() == 1);
+        tint(0.0f);
+        test.release();
+        CHECK(test.selected().empty());
+        CHECK(test.panel.pick_count() == 0);
+        context.user_settings().preciseIntersect = false;
+        test.drag(-0.2f, 1.0f, 1.0f, -1.0f);
+        CHECK(test.selected() == "b");
+    }
+
+    TEST_CASE("viewport_panel - precise drag and command agree on the primary after rejecting the nearest") {
+        box_scene test = {};
+        auto &context = test.editor.context();
+        const auto entity = context.scene().find_guid(*core::uuid::parse(test.a));
+        const auto ids = overlay_pick_components(context.scene());
+        auto *picture = static_cast<renderer::sprite_component *>(context.world().get_raw(entity, ids.sprite, true));
+        REQUIRE(picture != nullptr);
+        picture->colour.a = 0.0f;
+        context.user_settings().boxSelection = box_selection::INTERSECT;
+        context.user_settings().preciseIntersect = true;
+        CHECK(context.viewport_height() == static_cast<u32>(std::lround(test.panel.rect_size().y)));
+        const auto start = (test.at(-2.0f, 1.0f) - test.panel.rect_min()) / test.panel.rect_size();
+        const auto end = (test.at(3.0f, -1.0f) - test.panel.rect_min()) / test.panel.rect_size();
+        const auto args = core::json::object({
+          {"from", core::json::array({start.x, start.y})}, {"to", core::json::array({end.x, end.y})},
+        });
+        context.selection().clear();
+        const auto result = test.editor.ok("selection.box", args);
+        CHECK(result.root()["primary"].as_string() == test.b);
+        REQUIRE(test.selected() == "bc");
+        context.selection().clear();
+        test.drag(-2.0f, 1.0f, 3.0f, -1.0f);
+        CHECK(test.selected() == "bc");
+        CHECK(context.selection().primary().to_string() == test.b);
+        test.drag(-2.0f, 1.0f, 1.0f, -1.0f, ImGuiMod_Ctrl);
+        CHECK(test.selected() == "c");
+        test.drag(-2.0f, 1.0f, 1.0f, -1.0f, ImGuiMod_Shift);
+        CHECK(test.selected() == "bc");
+    }
+
+    TEST_CASE("viewport_panel - Escape cancels a precise box in Play") {
+        box_scene test = {};
+        auto &context = test.editor.context();
+        context.user_settings().boxSelection = box_selection::INTERSECT;
+        context.user_settings().preciseIntersect = true;
+        (void) test.editor.ok("play.start");
+        test.drag(1.0f, 1.0f, 3.0f, -1.0f);
+        REQUIRE(test.selected() == "c");
+        test.press(-3.0f, 1.0f);
+        test.move(1.0f, -1.0f);
+        REQUIRE(test.panel.is_drawing_box());
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+        test.draw();
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+        test.release();
+        CHECK_FALSE(test.panel.is_drawing_box());
+        CHECK(test.selected() == "c");
+        (void) test.editor.ok("play.stop");
+    }
+#endif
 
     TEST_CASE("viewport_panel - a drag with Select draws a box and selects what it takes on letting go") {
         box_scene test = {};

@@ -121,7 +121,8 @@ namespace conjure::editor {
         }
     }
 
-    void scene_view_items::collect(editor_context &context, bool overlays) {
+    void scene_view_items::collect(editor_context &context, bool overlays, bool precise, bool includeIcons) {
+        mTargets.clear();
         mBounds.clear();
         mIcons.clear();
         mShapes.clear();
@@ -131,8 +132,8 @@ namespace conjure::editor {
         auto &camera = context.camera();
         const bool fit = context.current_view_mode() != editor_context::view_mode::TWO_D;
         const bool bounds = overlays && context.debug_draw().bounds;
-        const bool icons = overlays && context.debug_draw().icons;
-        if (!context.has_scene() || (!fit && !bounds && !icons)) {
+        const bool icons = includeIcons && context.debug_draw().icons;
+        if (!context.has_scene() || (!fit && !bounds && !icons && !precise)) {
             camera.fit_far(0.0);
             return;
         }
@@ -217,6 +218,7 @@ namespace conjure::editor {
                 ++visited;
                 if (local != nullptr) {
                     const auto &pose = node.pose;
+                    const usize iconCount = mIcons.size();
                     if (icons) {
                         const auto source = choose_icon_source(world, entity, mask, ids, sound);
                         auto icon = icon_of(world, entity, source.id, ids);
@@ -227,18 +229,37 @@ namespace conjure::editor {
                                 icon.position = math::vec3(pose[3]);
                                 icon.active = source.enabled && scene.is_active(entity);
                                 mIcons.push_back(icon);
-                                ecs::component_mask selected = {};
-                                selected.set(source.id);
-                                if (auto shape = object_shape_of(world, entity, selected, ids, pose)) {
-                                    shape->guid = icon.guid;
-                                    shape->active = icon.active;
-                                    mShapes.push_back(*shape);
-                                    if (icon.guid == primary && (shape->kind == object_shape_kind::SPHERE ||
-                                      shape->kind == object_shape_kind::CONE)) {
-                                        mTarget = shape_target{*shape, entity, ids.light, shape_axes(*shape, pose)};
+                                if (overlays) {
+                                    ecs::component_mask selected = {};
+                                    selected.set(source.id);
+                                    if (auto shape = object_shape_of(world, entity, selected, ids, pose)) {
+                                        shape->guid = icon.guid;
+                                        shape->active = icon.active;
+                                        mShapes.push_back(*shape);
+                                        if (icon.guid == primary && (shape->kind == object_shape_kind::SPHERE ||
+                                          shape->kind == object_shape_kind::CONE)) {
+                                            mTarget = shape_target{*shape, entity, ids.light, shape_axes(*shape, pose)};
+                                        }
                                     }
                                 }
                             }
+                        }
+                    }
+                    const bool marked = iconCount != mIcons.size();
+                    if (precise || marked) {
+                        const bool framed = (ids.camera.is_valid() && mask.test(ids.camera)) ||
+                          (ids.light.is_valid() && mask.test(ids.light)) ||
+                          (ids.emitter.is_valid() && mask.test(ids.emitter));
+                        const bool drawn = (ids.mesh.is_valid() && mask.test(ids.mesh) &&
+                            world.is_component_enabled(entity, ids.mesh)) ||
+                          (ids.sprite.is_valid() && mask.test(ids.sprite) &&
+                            world.is_component_enabled(entity, ids.sprite));
+                        const bool hasBox = (drawn || framed) && scene.is_active(entity);
+                        if (precise && hasBox) {
+                            mTargets.push_back({entity, pose});
+                        }
+                        if (marked) {
+                            mIcons.back().hasBox = hasBox;
                         }
                     }
                     if (fit || bounds) {
@@ -326,6 +347,15 @@ namespace conjure::editor {
         });
     }
 
+    usize scene_view_items::candidates(usize boxes) const noexcept {
+        for (const auto &mark : mMarks) {
+            if (!mIcons[mark.index].hasBox) {
+                ++boxes;
+            }
+        }
+        return boxes;
+    }
+
     std::optional<core::uuid> scene_view_items::hit(
       const math::vec2 &uv, const math::vec2 &size, f32 diameter
     ) const {
@@ -358,6 +388,6 @@ namespace conjure::editor {
 
     void fit_editor_view(editor_context &context) {
         scene_view_items items = {};
-        items.collect(context, false);
+        items.collect(context, false, false, false);
     }
 }

@@ -423,6 +423,7 @@ namespace conjure::editor {
             view_mode mViewMode = view_mode::THREE_D;
             shading_mode mShadingMode = shading_mode::LIT;
             f32 mViewportAspect = DEFAULT_VIEWPORT_ASPECT;
+            u32 mViewportHeight = 720;
             u64 mRevision = 0;
             u64 mSceneGeneration = 0;                       // see scene_generation()
             u64 mSceneEdits = 0;                            // see scene_edits()
@@ -1443,6 +1444,22 @@ namespace conjure::editor {
             /// Records the viewport's width / height; a value that is not finite or not positive is ignored.
             /// </summary>
             void set_viewport_aspect(f32 aspect) noexcept;
+
+            /// <summary>
+            /// Last Scene picture height in framebuffer pixels. A headless editor starts at 720.
+            /// </summary>
+            [[nodiscard]] u32 viewport_height() const noexcept {
+                return mViewportHeight;
+            }
+
+            /// <summary>
+            /// Records the height for box sampling and screen-space pictures.
+            /// </summary>
+            void set_viewport_height(u32 height) noexcept {
+                if (height != 0) {
+                    mViewportHeight = height;
+                }
+            }
 
             void set_requests_per_frame(usize count) noexcept {
                 mRequestsPerFrame = count;

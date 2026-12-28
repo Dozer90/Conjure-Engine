@@ -852,21 +852,30 @@ picks at once, as before.
   the camera or nearer than its near plane does not count, and neither does what is beyond its far limit, by the rule
   of the picture (amended 2026-12-29, 02_renderer.md R22). In perspective Far is a distance from the camera: an object
   that reaches across it is drawn whole, and then all of it counts, while an object out of range does not count at all.
-  An orthographic view measures Far straight ahead and cuts there. It takes a camera or a light at any depth, 2D
+  An orthographic view measures Far straight ahead and cuts there. It takes a mark at any depth, 2D
   included, since those are marks and no picture. In perspective a mark counts by the distance of its position. The box
   is judged in the Scene view's own picture, whatever `window.aspect_ratio` says.
+  All styles also take the centres of shown Scene icons, at any depth in 2D.
 - **The style** (`box_selection`, the user's `boxSelection`, 3.15) says when an entity counts:
 
 | Style | Menu | Takes an entity when |
 |---|---|---|
 | `ENCOMPASS`, the default | Encompass | the box holds all of its bounds; none may lie behind the camera, nearer than its near plane, or past an orthographic view's Far |
 | `ORIGIN` | Origin | its origin is in the box |
-| `INTERSECT` | Intersect | the box touches its bounds, unless they fill the whole box, so a background stays out |
+| `INTERSECT` | Intersect | the box touches or encloses its bounds, excluding bounds strictly surrounding the box unless refined below |
 
-- **The active entity** (the Inspector's) is the one whose origin is seen nearest to where the box began. With Shift or
-  Ctrl the entity that was active stays so while it is selected.
-- **Cost.** The scene is walked when the box begins and when it is let go. Between them it is walked again after a
-  change of the scene or a step of the game, and in every frame while the game plays.
+- **Precise Intersect** keeps enclosed drawables and checks crossings against sprite pixels and mesh triangles.
+  When the bounds surround the drag, a sprite stays out if its frame still surrounds the drag after trimming
+  transparent margins. A mesh stays out if its geometry covers all four corners, independent of opacity.
+  A camera or light without a drawable keeps the ordinary fixed box. Only projected icons add candidates,
+  and only when their objects have no box.
+  [The Scene panel](../handbook/editor/editor/guides/workspace-ui.md#selecting-with-a-box) describes sampling,
+  fallbacks, and parallel work.
+- **The active entity** stays active if still selected. For a fresh selection, the hit with projected origin
+  or icon centre nearest the press becomes active.
+- **Cost.** Each query finishes within its calling frame. There is no time cap. Play refreshes the preview
+  every frame. A still precise preview in Edit or Pause may wait for movement after a texture reload.
+  Release always recomputes the result.
 
 `selection.box` (4.4) selects the same way for tools and tests.
 
@@ -1874,6 +1883,8 @@ As built (2026-11-16; additions to this design):
   default, `"origin"` or `"intersect"`. Edit > Preferences > Box selection offers the three, the chosen one ticked,
   through `editor.preferences.set`. A member that names no style gives Encompass and does not make the file invalid; the
   member is in the file once another style has been chosen.
+- `preciseIntersect` defaults to `false`. Only Intersect uses the flag. `editor.preferences.set` can change it
+  independently of the style. The file keeps it once enabled.
 - The settings are loaded when `editor_application` creates the `editor_context` (before the UI layer is created,
   after the context's console sink exists) and survive every `rebind`. A windowed editor run by a person (not
   `--headless`, `--exec` or `--export`; `editor_options::recordRecentProjects`, which is no flag, overrides the rule
@@ -2145,7 +2156,7 @@ All headers under `engine/include/conjure/editor/`. None includes ImGui, ImGuizm
 | `persist_list.h` | `enum class persist_scope`, `struct persist_entry`, `struct persist_capture`, `class persist_list` (3.13) |
 | `theme.h` | `struct theme_colour`, `struct theme_colours` (+ `theme_colour_roles()`), `struct theme_fill` (flat, linear or radial; the design's `theme_gradient`, renamed because a flat fill is no gradient), `struct theme_chrome`, `theme_fonts`, `theme_metrics`, `struct theme`, `theme_problem` / `theme_rule`, `parse_theme_colour()`, `parse_theme()`, `theme_to_json()`, `serialise_theme()`, `validate_theme()`, `builtin_themes()`, `find_builtin_theme()`, `builtin_theme_files()`, `theme_file_name()`, `resolve_theme_fonts()` (3.15; no ImGui, so the protocol and tests use it) |
 | `theme_library.h` | `struct theme_entry`, `class theme_library` (built-in and user themes, the active theme and its revision, the folder watch, save and remove; added 2026-11-17, owned by `editor_context`) |
-| `user_settings.h` | `struct editor_user_settings` (active theme, recent projects, `uiScale` 50 to 300 percent, `codeLigatures`, both added with the widget kit, 04b 3.16.2; `undoSteps`, `undoSizeMib` and `warnUnrecorded`, D30; `columnWidths`; `assetsView`; `boxSelection`), `struct recent_project`, `add_recent_project()`, `parse_user_settings()`, `serialise_user_settings()`, `load_user_settings()`, `save_user_settings()`, `update_user_settings()`, `record_recent_project()` (3.15) |
+| `user_settings.h` | `struct editor_user_settings` (active theme, recent projects, `uiScale` 50 to 300 percent and `codeLigatures` from 04b 3.16.2, `undoSteps`, `undoSizeMib`, and `warnUnrecorded` from D30, `columnWidths`, `assetsView`, `boxSelection`, and `preciseIntersect`), `struct recent_project`, `add_recent_project()`, `parse_user_settings()`, `serialise_user_settings()`, `load_user_settings()`, `save_user_settings()`, `update_user_settings()`, and `record_recent_project()` (3.15) |
 | `editor_ui_host.h` | `class editor_ui_host` (`request_layout_reset`, `request_theme_refresh`): what the UI layer does for core commands, registered with `editor_context::set_ui_host` (3.15, added 2026-11-16) |
 | `protocol/protocol_message.h` | `protocol_request`, `protocol_response`, `protocol_event`, `parse_request()`, `serialise()` |
 | `protocol/line_splitter.h` | `class line_splitter` |
@@ -2498,8 +2509,8 @@ in **bold**. Every mutating result includes `revision`. `entity` args accept a g
 | `editor.theme.list` / `editor.theme.get` | | -> `{active, requested, themes:[{name, builtIn, valid, file?, problems?}]}` / `{name?}` -> `{name, builtIn, valid, file?, theme, problems}` (`theme` is the complete theme document, null for a user file that is no theme document; without `name` the active theme, never the Theme editor's preview, which no command reports; an unknown name is `INVALID_ARGS` with `details.themes`) |
 | `editor.theme.set` | | `{**name**}` -> `{active, persisted}` (per-user setting, not undoable; stored with `update_user_settings`, `persisted` false when there is no user configuration folder or the file cannot be written; an unknown or invalid theme is `INVALID_ARGS`; then, as built, `NOT_AVAILABLE` while no `editor_ui_host` is registered, so headless, consistent with `editor.layout.reset`; `theme.changed` only when the active theme changes) |
 | `editor.theme.save` / `editor.theme.delete` | | `{**theme**, name?}` -> `{name, file, active}` / `{**name**}` -> `{name, file, active}` (`active` is the name of the active theme afterwards, as in `editor.theme.set` and `theme.changed`; user themes only; built-ins `INVALID_ARGS` "built-in themes are read-only; save a copy under another name"; a theme with problems is `INVALID_ARGS` with `details.problems [{rule, path, message}]`, each path below the argument it came from (`args.name` for a name problem of the `name` argument, `args.theme.<member>` otherwise), so the design's `validation` member is not returned; `save` is `NOT_AVAILABLE` without a user configuration folder; deleting the chosen theme chooses Midnight) |
-| `editor.preferences.get` | | -> `{activeTheme, uiScale, codeLigatures, boxSelection, undoSteps, undoSizeMib, warnUnrecorded}` (the user's preferences as this editor holds them; added with the widget kit, 04b 3.16.2; `boxSelection` with #381, the last three with D30) |
-| `editor.preferences.set` | | `{codeLigatures?, boxSelection?:"intersect"\|"origin"\|"encompass", undoSteps?, undoSizeMib?, warnUnrecorded?}` -> the answer of `get` and `persisted` (at least one, else `INVALID_ARGS`; changes what is given and saves it with `update_user_settings`: the code font's ligatures, as Edit > Preferences > Code ligatures does; what a box in the Scene view selects, as Edit > Preferences > Box selection does (since 2026-12-25, #381, 3.8); the limits of the undo history, 16 to 10000 steps and 64 to 65536 MiB, where a lower one drops the oldest steps at once, as Undo history... does; and the question before a change too large to undo, D30, amended 2026-12-25; per-user setting, not undoable, no event; `persisted` false without a user configuration folder, or with one WARN when the file cannot be written; works headless, unlike `editor.theme.set`, since it only stores a setting) |
+| `editor.preferences.get` | | -> `{activeTheme, uiScale, codeLigatures, boxSelection, preciseIntersect, rotationForm, colourForm, undoSteps, undoSizeMib, warnUnrecorded}` (the user's preferences as this editor holds them, 3.15) |
+| `editor.preferences.set` | | `{codeLigatures?, boxSelection?:"intersect"\|"origin"\|"encompass", preciseIntersect?, rotationForm?, colourForm?, undoSteps?, undoSizeMib?, warnUnrecorded?}` -> the answer of `get` plus `persisted`. Supply at least one preference or receive `INVALID_ARGS`. Works headless, with no Undo step or event. See 3.8 for box selection and D30 for the Undo limits (16 to 10000 steps and 64 to 65536 MiB). Lower limits apply immediately. `update_user_settings` saves the changes. Without a configuration folder or on write failure the choices last for the session and `persisted` is false. A write failure logs one warning. See [preferences and limits](../handbook/editor/editor/guides/ai-protocol.md#themes-preferences-and-the-layout). |
 | `editor.layout.reset` | P | -> `{}` (rebuilds the default layout, 3.14; UI state, not undoable; `PROJECT_NOT_OPEN` on the start screen, which has no layout; `NOT_AVAILABLE` without a UI host, so headless) |
 | `input.inject` / `input.clear` | | `{key?, button?, axis?, value?, action:"press"\|"release"\|"tap", holdFrames?}` |
 | `view.screenshot` | A | `{path, width?, height?, camera?, format?:"png"\|"jxl", waitFrames?}` -> `{path, width, height, frame, format}` (a relative `path` is relative to the project root, and the answer names the absolute one, D24) |
@@ -2509,7 +2520,7 @@ in **bold**. Every mutating result includes `revision`. `entity` args accept a g
 | `render.resolved_settings` | | `{camera?}` -> `{settings, sources, sceneEntities, ambiguous, postProcessDisabled}`. With `camera` omitted or `"editor"`, the Scene panel skips post-processing in 2D, so `postProcessDisabled` is true in 2D and false in 3D. For `"game"` or a camera entity, the flag follows that camera's own `postProcess` switch. The configured values stay in `settings` in either mode. |
 | `physics.raycast` / `physics.overlap_sphere` | S | `{origin, direction, maxDistance?, layers?}` / `{center, radius}` |
 | `selection.get` / `selection.set` / `selection.clear` | | `{entities, mode?:"replace"\|"add"\|"remove"}` |
-| `selection.box` | S | `{**from**, **to**, style?:"intersect"\|"origin"\|"encompass", mode?:"replace"\|"add"\|"toggle", aspect?}` -> `{guids, entities, count, primary, picked, style, candidates}` (added 2026-12-25, #381: selects as a box drawn with the Select tool does, 3.8. `from`, where the drag begins, and `to` are opposite corners `[x, y]` in normalised viewport coordinates, each from 0 to 1, else `INVALID_ARGS`; seen by the editor camera at the Scene panel's aspect unless `aspect` is given; `style` is the user's `boxSelection` by default and `mode` `replace`; `picked` lists what the box took, `candidates` how many entities it could have taken; not undoable) |
+| `selection.box` | S | `{**from**, **to**, style?, precise?, mode?, aspect?, viewportHeight?}` -> `{guids, entities, count, primary, picked, style, precise, viewportHeight?, candidates}`. Uses the Scene camera and the user's box settings unless overridden. `viewportHeight` appears in precise results only. See [Selection by Box](../handbook/editor/editor/guides/ai-protocol.md#selection-by-box) for coordinates, defaults, limits, and examples. No Undo step. |
 | `reflection.components` | | -> `{components:[{name, module, fields:[{name, type, default, attributes}]}]}` (`attributes.tooltip` is the text the Inspector shows, since 2026-12-25: the editor's own help, else the field's tooltip attribute; `reflection.type` too) |
 | `reflection.type` / `reflection.asset_types` | | `{name}` -> field tree / -> `{types:[{name, extensions, importOptionsSchema}]}` |
 | `module.list` / `module.discover` | / | -> `{modules:[{name, version, state, lastError, providedBy}]}` / `{directory}` (relative to the project root when not absolute, D24) -> `{added, rejected:[{manifest, code, message}], warning?}` (`warning` joins the messages; amended 2026-12-23, code sweep F336) |
@@ -2803,8 +2814,9 @@ libraries; `tools/check_distribution_symbols.py` fails CI if the Distribution `c
 - `test_selection_set.cpp`: `set_add_remove_clear`, `duplicates_ignored`, `changed_event_once`.
 - `test_picker.cpp`: `nearest_aabb_wins`, `miss`, `tie_smaller_volume`, `ray_inside_box`,
   `triangle_narrow_phase_beats_bounds`, `sprite_quad`, `physics_mode_delegates`.
-- `test_box_select.cpp` (#381): the three styles, turned bounds, depth in perspective and orthographic views, the active
-  entity, the modes, and `selection.box`; the drag itself is in `ui/panels/test_viewport_panel.cpp`.
+- `test_box_select.cpp` covers the three styles, turned bounds, icons, depth, the active entity, modes, and
+  `selection.box`. `test_box_precision.cpp` covers clipping, backgrounds, and alpha sampling.
+  `ui/panels/test_viewport_panel.cpp` covers preview and release.
 - `test_view_range.cpp`: how far the Scene picture shows things, in perspective and orthographic views; the tools that
   ask it with a fixed Far are in `test_box_select.cpp`, `test_scene_view.cpp`, and `ui/panels/test_viewport_panel.cpp`.
 - `test_editor_camera.cpp`: `screen_ray_centre_matches_forward`, `focus_frames_bounds`.

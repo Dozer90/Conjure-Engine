@@ -741,6 +741,47 @@ TEST_SUITE("editor/commands_theme") {
         CHECK(std::filesystem::is_directory(file));
     }
 
+    TEST_CASE("editor.preferences.set - precise intersect survives other styles and leaves external edits alone") {
+        editor_test::headless_editor editor = {};
+        CHECK_FALSE(editor.ok("editor.preferences.get").root()["preciseIntersect"].as_bool(true));
+        const auto &config = editor.context().user_config_directory();
+        CONJURE_REQUIRE_OK(update_user_settings(config, [](editor_user_settings &settings) {
+            settings.rotationForm = "quaternion";
+        }));
+        const usize steps = editor.context().undo().size();
+        const u64 revision = editor.context().revision();
+        const auto set = editor.ok("editor.preferences.set", core::json::object({{"preciseIntersect", true}}));
+        CHECK(set.root()["persisted"].as_bool());
+        CHECK(set.root()["preciseIntersect"].as_bool());
+        CHECK(set.root()["boxSelection"].as_string() == "encompass");
+        (void) editor.ok("editor.preferences.set", core::json::object({{"boxSelection", "origin"}}));
+        CHECK(editor.ok("editor.preferences.get").root()["preciseIntersect"].as_bool());
+        const auto stored = settings_file(editor);
+        REQUIRE(stored.has_value());
+        CHECK(stored->rotationForm == "quaternion");
+        CHECK(stored->preciseIntersect);
+        CHECK(editor.fail("editor.preferences.set", core::json::object({{"preciseIntersect", 1}})) ==
+              protocol_error_code::INVALID_ARGS);
+        CHECK(editor.context().revision() == revision);
+        CHECK(editor.context().undo().size() == steps);
+        (void) editor.ok("editor.preferences.set", core::json::object({{"preciseIntersect", false}}));
+        const auto off = settings_file(editor);
+        REQUIRE(off.has_value());
+        CHECK_FALSE(off->preciseIntersect);
+    }
+
+    TEST_CASE("editor.preferences.set - precise intersect stays live on a failed save") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor.context().user_config_directory() / USER_SETTINGS_FILE_NAME;
+        std::error_code error = {};
+        REQUIRE(std::filesystem::create_directories(file, error));
+        const auto set = editor.ok("editor.preferences.set", core::json::object({{"preciseIntersect", true}}));
+        CHECK_FALSE(set.root()["persisted"].as_bool(true));
+        CHECK(editor.context().user_settings().preciseIntersect);
+        CHECK(warnings_about(editor, "the box selection setting could not be saved") == 1);
+        CHECK(std::filesystem::is_directory(file));
+    }
+
     TEST_CASE("editor.preferences.set - chooses what a box selects, and leaves what is not given (#381)") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("editor.preferences.set", ligatures(false));

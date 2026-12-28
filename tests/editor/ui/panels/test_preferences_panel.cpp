@@ -377,6 +377,25 @@ TEST_SUITE("editor/ui/panels/preferences_panel") {
         CHECK(view.panel.last_error().empty());
     }
 
+    TEST_CASE("preferences_panel - finding and saving Precise Intersect leaves the box style alone") {
+        preferences_view view{};
+        const auto &field = CONJURE_REQUIRE_NOT_NULL(record().find(settings_window::SEARCH_KEY));
+        ImGui::ActivateItemByID(field.id);
+        view.draw(2);
+        ImGui::GetIO().AddInputCharactersUTF8("sprite pixels");
+        view.draw(2);
+        CHECK(view.pages() == std::vector<std::string>{std::string(preferences_panel::SCENE_VIEW_PAGE)});
+        REQUIRE(view.has_row("preciseIntersect"));
+        CHECK_FALSE(view.has_row("matchGameExposure"));
+        REQUIRE_FALSE(view.settings().preciseIntersect);
+        view.toggle("preciseIntersect");
+        CHECK(view.settings().preciseIntersect);
+        CHECK(view.saved().preciseIntersect);
+        CHECK(view.saved().boxSelection == box_selection::ENCOMPASS);
+        view.toggle("preciseIntersect");
+        CHECK_FALSE(view.saved().preciseIntersect);
+    }
+
     TEST_CASE("preferences_panel - the backend list offers Auto and the backends of this build") {
         preferences_view view{};
         view.show(preferences_panel::GRAPHICS_PAGE);

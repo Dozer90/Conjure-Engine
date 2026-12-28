@@ -1,13 +1,26 @@
 #include "editor/core/box_select.h"
 
+#include "editor/core/box_precision.h"
+
 #include "conjure/editor/selection_set.h"
+
+#include "conjure/ecs/world.h"
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/core/jobs/parallel_for.h"
+    #include "conjure/core/string_id.h"
+    #include "conjure/ecs/component_registry.h"
+    #include "conjure/renderer/components.h"
+    #include "conjure/renderer/mesh_asset.h"
+#endif
 
 #include "conjure/scene/scene.h"
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <iterator>
 #include <limits>
+#include <utility>
 
 namespace conjure::editor {
 
@@ -179,15 +192,15 @@ namespace conjure::editor {
         }
 
         /// <summary>
-        /// Whether the box from 'low' to 'high' meets the outline or holds it, but does not lie within it.
+        /// Distinguish a box strictly inside the outline from one meeting its edges.
         /// </summary>
-        [[nodiscard]] bool box_meets(
+        [[nodiscard]] box_relation outline_relation(
           const box_outline &outline,
           const math::vec2 &low,
           const math::vec2 &high
         ) noexcept {
             if (outline.count == 0) {
-                return false;
+                return box_relation::OUTSIDE;
             }
             const std::span<const math::vec2> points(outline.points.data(), outline.count);
             math::vec2 least = points[0];
@@ -197,7 +210,7 @@ namespace conjure::editor {
                 most = glm::max(most, point);
             }
             if (least.x > high.x || most.x < low.x || least.y > high.y || most.y < low.y) {
-                return false;
+                return box_relation::OUTSIDE;
             }
             const std::array<math::vec2, 4> corners = {low, math::vec2(high.x, low.y), high, math::vec2(low.x, high.y)};
             bool within = points.size() > 2;
@@ -214,11 +227,43 @@ namespace conjure::editor {
                 if (outside == corners.size()) {
                     // An edge of the outline has the whole box on its far side. Bounds seen end on are a line, which
                     // comes round twice, once from each end, so either side of it is a far one.
-                    return false;
+                    return box_relation::OUTSIDE;
                 }
                 within = within && inside == corners.size();
             }
-            return !within;
+            return within ? box_relation::SURROUNDS : box_relation::BOUNDARY;
+        }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        [[nodiscard]] math::vec4 sprite_pose_uv(
+          const renderer::sprite_component &picture, const renderer::sprite_animation_component &animation,
+          const renderer::sprite_playbacks *playbacks, ecs::entity entity
+        ) noexcept {
+            if (playbacks != nullptr) {
+                const auto found = playbacks->entries.find(entity.to_u64());
+                if (found != playbacks->entries.end()) {
+                    return found->second.uv(picture);
+                }
+            }
+            return animation.authored_uv(picture);
+        }
+#endif
+
+        [[nodiscard]] std::optional<box_candidate> candidate_of(
+          const scene::scene &scene, const pick_components &ids, ecs::entity entity
+        ) {
+            const auto box = find_pick_box(scene, ids, entity);
+            const auto guid = box ? scene.guid_of(entity) : std::nullopt;
+            if (!guid) {
+                return std::nullopt;
+            }
+            return box_candidate{
+              .guid = *guid,
+              .origin = box->origin,
+              .corners = box_corners(*box),
+              .drawn = box->drawn,
+              .sphere = sphere_of(*box),
+            };
         }
     }
 
@@ -231,18 +276,9 @@ namespace conjure::editor {
         std::vector<box_candidate> candidates = {};
         candidates.reserve(entities.size());
         for (const ecs::entity entity : entities) {
-            const std::optional<pick_box> box = find_pick_box(scene, ids, entity);
-            const std::optional<core::uuid> guid = box.has_value() ? scene.guid_of(entity) : std::nullopt;
-            if (!guid.has_value()) {
-                continue;
+            if (const auto candidate = candidate_of(scene, ids, entity)) {
+                candidates.push_back(*candidate);
             }
-            candidates.push_back(box_candidate{
-              .guid = *guid,
-              .origin = box->origin,
-              .corners = box_corners(*box),
-              .drawn = box->drawn,
-              .sphere = sphere_of(*box),
-            });
         }
         return candidates;
     }
@@ -253,6 +289,44 @@ namespace conjure::editor {
           .aspect = aspect,
           .range = view_range_of(camera),
         };
+    }
+
+    box_relation classify_box(
+      const math::aabb &local, const math::mat4 &clipFromLocal, const box_area &area, bool submesh
+    ) noexcept {
+        const auto low = glm::min(area.from, area.to);
+        const auto high = glm::max(area.from, area.to);
+        const auto corners = box_corners({.local = local});
+        bool enclosed = true;
+        bool inFront = true;
+        math::vec2 least(1.0f);
+        math::vec2 most(0.0f);
+        for (const auto &corner : corners) {
+            const auto clip = clipFromLocal * math::vec4(corner, 1.0f);
+            if (!std::isfinite(clip.x) || !std::isfinite(clip.y) ||
+              !std::isfinite(clip.z) || !std::isfinite(clip.w)) {
+                return box_relation::OUTSIDE;
+            }
+            if (!(clip.w >= BOX_MIN_W)) {
+                inFront = false;
+                enclosed = false;
+                break;
+            }
+            const auto point = box_seen_at(clip);
+            least = glm::min(least, point);
+            most = glm::max(most, point);
+            enclosed = enclosed && clip.z >= 0.0f && clip.z <= clip.w && box_holds(low, high, point);
+        }
+        if (enclosed) {
+            return box_relation::ENCLOSED;
+        }
+        if (inFront && (least.x > high.x || most.x < low.x || least.y > high.y || most.y < low.y)) {
+            return box_relation::OUTSIDE;
+        }
+        if (submesh) {
+            return box_relation::BOUNDARY;  // Conservative rejection only, no submesh background exclusion.
+        }
+        return outline_relation(box_outline_of(corners, clipFromLocal, true), low, high);
     }
 
     bool box_takes(
@@ -269,7 +343,8 @@ namespace conjure::editor {
         const bool mindsDepth = box_minds_depth(candidate, view.clipFromWorld);
         switch (style) {
             case box_selection::INTERSECT:
-                return box_meets(box_outline_of(candidate.corners, view.clipFromWorld, mindsDepth), low, high);
+                return outline_relation(box_outline_of(candidate.corners, view.clipFromWorld, mindsDepth),
+                  low, high) == box_relation::BOUNDARY;
             case box_selection::ORIGIN: {
                 const std::optional<math::vec2> origin =
                   box_project(view.clipFromWorld, candidate.origin, mindsDepth);
@@ -284,6 +359,59 @@ namespace conjure::editor {
         return false;
     }
 
+    namespace {
+        // Choose the primary among hits only. A screen picture supplies its origin in target pixels,
+        // projected to the same view coordinates as a world object or an icon.
+        struct box_hits {
+            const box_view &view;
+            const box_area &area;
+            std::vector<core::uuid> taken = {};
+            usize nearest = 0;
+            f32 nearestDistance = std::numeric_limits<f32>::infinity();
+
+            void add(core::uuid guid, const std::optional<math::vec2> &origin) {
+                if (origin.has_value()) {
+                    const math::vec2 away = (*origin - area.from) * math::vec2(view.aspect, 1.0f);
+                    const f32 distance = glm::dot(away, away);
+                    if (distance < nearestDistance) {
+                        nearestDistance = distance;
+                        nearest = taken.size();
+                    }
+                }
+                taken.push_back(guid);
+            }
+
+            void consider(const box_candidate &candidate, box_selection style) {
+                if (box_takes(candidate, view, area, style)) {
+                    const bool depth = box_minds_depth(candidate, view.clipFromWorld);
+                    add(candidate.guid, box_project(view.clipFromWorld, candidate.origin, depth));
+                }
+            }
+
+            [[nodiscard]] std::vector<core::uuid> finish(std::span<const scene_mark> marks) {
+                if (!marks.empty()) {
+                    // At most one mark per object. Keep the geometry's stable order and primary rule.
+                    auto geometry = taken;
+                    std::sort(geometry.begin(), geometry.end());
+                    const auto low = glm::min(area.from, area.to);
+                    const auto high = glm::max(area.from, area.to);
+                    for (const auto &mark : marks) {
+                        if (mark.uv.x < low.x || mark.uv.y < low.y || mark.uv.x > high.x || mark.uv.y > high.y ||
+                          std::binary_search(geometry.begin(), geometry.end(), mark.guid)) {
+                            continue;
+                        }
+                        add(mark.guid, mark.uv);
+                    }
+                }
+                if (!taken.empty()) {
+                    const auto active = taken.begin() + static_cast<std::ptrdiff_t>(nearest);
+                    std::rotate(active, active + 1, taken.end());
+                }
+                return std::move(taken);
+            }
+        };
+    }
+
     std::vector<core::uuid> box_select(
       std::span<const box_candidate> candidates,
       const box_view &view,
@@ -291,50 +419,107 @@ namespace conjure::editor {
       box_selection style,
       std::span<const scene_mark> marks
     ) {
-        std::vector<core::uuid> taken = {};
-        usize nearest = 0;
-        f32 nearestDistance = std::numeric_limits<f32>::infinity();
+        box_hits hits = {view, area};
         for (const box_candidate &candidate : candidates) {
-            if (!box_takes(candidate, view, area, style)) {
-                continue;
-            }
-            const std::optional<math::vec2> origin =
-              box_project(view.clipFromWorld, candidate.origin, box_minds_depth(candidate, view.clipFromWorld));
-            if (origin.has_value()) {
-                const math::vec2 away = (*origin - area.from) * math::vec2(view.aspect, 1.0f);
-                const f32 distance = glm::dot(away, away);
-                if (distance < nearestDistance) {
-                    nearestDistance = distance;
-                    nearest = taken.size();
+            hits.consider(candidate, style);
+        }
+        return hits.finish(marks);
+    }
+
+    std::vector<core::uuid> box_precision::select(
+      const scene::scene &scene, std::span<const box_target> targets, std::span<const scene_mark> marks
+    ) const {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        box_hits hits = {view, area};
+        const auto ids = pick_component_ids(scene);
+        const auto &world = scene.world();
+        // Gather component pointers on the main thread. The scene and the asset slot table stay
+        // read-only until all ranges have joined. Each range owns just its result entries.
+        struct candidate {
+            const renderer::mesh_renderer_component *model = nullptr;
+            const renderer::sprite_component *picture = nullptr;
+            bool hit = false;
+            bool screen = false;
+        };
+        constexpr usize JOB_TRIANGLES = 32768;
+        constexpr usize JOB_SPRITES = 256;
+        std::vector<candidate> work(targets.size());
+        const auto animation = world.registry().find(core::string_id("conjure.renderer.sprite_animation"));
+        // Snapshot the frame at gather time, like renderer extraction. Only the main thread reads
+        // playback clocks. A deque keeps the pictures stable while we gather the remaining sprites.
+        std::optional<std::deque<renderer::sprite_component>> animated = std::nullopt;
+        usize triangles = 0;
+        usize sprites = 0;
+        for (usize index = 0; index < targets.size(); ++index) {
+            auto &item = work[index];
+            const auto entity = targets[index].entity;
+            if (ids.mesh.is_valid() && world.is_component_enabled(entity, ids.mesh)) {
+                item.model = static_cast<const renderer::mesh_renderer_component *>(world.get_raw(entity, ids.mesh));
+                if (item.model != nullptr && triangles < JOB_TRIANGLES) {
+                    if (const auto *geometry = item.model->mesh.get()) {
+                        triangles += geometry->triangle_count();
+                    }
                 }
             }
-            taken.push_back(candidate.guid);
-        }
-        if (!marks.empty()) {
-            // At most one mark per object. Keep the geometry's stable order and primary rule.
-            auto geometry = taken;
-            std::sort(geometry.begin(), geometry.end());
-            const auto low = glm::min(area.from, area.to);
-            const auto high = glm::max(area.from, area.to);
-            for (const auto &mark : marks) {
-                if (mark.uv.x < low.x || mark.uv.y < low.y || mark.uv.x > high.x || mark.uv.y > high.y ||
-                  std::binary_search(geometry.begin(), geometry.end(), mark.guid)) {
-                    continue;
+            if (ids.sprite.is_valid() && world.is_component_enabled(entity, ids.sprite)) {
+                item.picture = static_cast<const renderer::sprite_component *>(world.get_raw(entity, ids.sprite));
+                if (item.picture != nullptr && animation.is_valid() && world.is_component_enabled(entity, animation)) {
+                    const auto *data = static_cast<const renderer::sprite_animation_component *>(
+                      world.get_raw(entity, animation)
+                    );
+                    if (data != nullptr) {
+                        if (!animated) {
+                            animated.emplace();
+                        }
+                        auto &picture = animated->emplace_back(*item.picture);
+                        picture.uvRect = sprite_pose_uv(picture, *data, playbacks, entity);
+                        item.picture = &picture;
+                    }
                 }
-                const math::vec2 away = (mark.uv - area.from) * math::vec2(view.aspect, 1.0f);
-                const f32 distance = glm::dot(away, away);
-                if (distance < nearestDistance) {
-                    nearestDistance = distance;
-                    nearest = taken.size();
-                }
-                taken.push_back(mark.guid);
+                ++sprites;
             }
         }
-        if (!taken.empty()) {
-            const auto active = taken.begin() + static_cast<std::ptrdiff_t>(nearest);
-            std::rotate(active, active + 1, taken.end());
+        const auto refine = [&](usize begin, usize end) {
+            for (usize index = begin; index < end; ++index) {
+                auto &item = work[index];
+                const auto &pose = targets[index].pose;
+                if (item.model != nullptr && mesh(*item.model, pose)) {
+                    item.hit = true;
+                } else if (item.picture != nullptr && sprite(*item.picture, pose)) {
+                    item.hit = true;
+                    item.screen = item.picture->space == renderer::sprite_space::SCREEN;
+                }
+            }
+        };
+        if (jobs != nullptr && targets.size() > 1 && (triangles >= JOB_TRIANGLES || sprites >= JOB_SPRITES)) {
+            // Dense parts of one model tend to be neighbours, even in a scene with many cheap objects.
+            constexpr usize MESH_GRAIN = 4;
+            const usize grain = triangles >= JOB_TRIANGLES ? MESH_GRAIN :
+              core::jobs::default_grain(targets.size(), jobs->worker_count());
+            core::jobs::parallel_for_range(*jobs, targets.size(), grain, refine);
+        } else {
+            refine(0, targets.size());
         }
-        return taken;
+        // Break ties in scene order, regardless of how the workers finished.
+        for (usize index = 0; index < targets.size(); ++index) {
+            if (work[index].hit) {
+                const auto &target = targets[index];
+                if (const auto guid = scene.guid_of(target.entity)) {
+                    const auto &projection = work[index].screen ? screen_projection() : view.clipFromWorld;
+                    hits.add(*guid, box_project(projection, math::vec3(target.pose[3]), true));
+                }
+            } else if (work[index].model == nullptr && work[index].picture == nullptr) {
+                // No drawable to refine. Cameras and lights keep their ordinary fixed box and depth rule.
+                if (const auto frame = candidate_of(scene, ids, targets[index].entity)) {
+                    hits.consider(*frame, box_selection::INTERSECT);
+                }
+            }
+        }
+        return hits.finish(marks);
+#else
+        (void) targets;
+        return box_select(gather_box_candidates(scene), view, area, box_selection::INTERSECT, marks);
+#endif
     }
 
     std::string_view to_string(box_mode mode) noexcept {
