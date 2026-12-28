@@ -415,6 +415,15 @@ class CONJURE_API asset_database
 
 <p>Checks ownership before calling <code>move</code> once on the main thread. The callback must only move the tree, leaving it in place on failure. On success detaches the records, or puts them back for a restore. The move does not import. A watcher may subsequently reimport a model whose side files have appeared again. A failed check or move leaves records alone.</p>
 
+#### `move_folders` {#function-move-folders}
+
+<div class="function-declaration" id="function-move-folders-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; move_folders(
+    std::span&lt;<span class="k">const</span> <a href="asset-database-folder-records.html">folder_records</a> *<span class="k">const</span>&gt; folders,
+    <span class="k">bool</span> restore,
+    <span class="k">const</span> std::function&lt;<a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt;()&gt; &amp;move);</code></pre></div>
+
+<p>The same for several captured trees at once: either all of their records change or none do, and the index file is written once. A single file counts as a tree. The trees must belong to one mount, and none may lie inside another.</p>
+
 #### `next_deferred` {#function-next-deferred}
 
 <div class="function-declaration" id="function-next-deferred-1"><pre><code>[[<span class="na">nodiscard</span>]] std::vector&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; next_deferred(
@@ -595,6 +604,11 @@ class CONJURE_API asset_database
     std::vector&lt;<a href="../asset-database.html">source_job</a>&gt; &amp;jobs,
     <a href="import-report.html">import_report</a> &amp;report);</code></pre></div>
 
+#### `check_folders_restore` {#function-check-folders-restore}
+
+<div class="function-declaration" id="function-check-folders-restore-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; check_folders_restore(
+    std::span&lt;<span class="k">const</span> <a href="asset-database-folder-records.html">folder_records</a> *<span class="k">const</span>&gt; folders) <span class="k">const</span>;</code></pre></div>
+
 #### `compute_stale` {#function-compute-stale}
 
 <div class="function-declaration" id="function-compute-stale-1"><pre><code><span class="k">void</span> compute_stale(
@@ -704,6 +718,11 @@ class CONJURE_API asset_database
 #### `load_snapshot` {#function-load-snapshot}
 
 <div class="function-declaration" id="function-load-snapshot-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; load_snapshot();</code></pre></div>
+
+#### `look_up_folders` {#function-look-up-folders}
+
+<div class="function-declaration" id="function-look-up-folders-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="asset-database-folder-lookup.html">folder_lookup</a>&gt; look_up_folders(
+    std::span&lt;<span class="k">const</span> <a href="asset-database-folder-records.html">folder_records</a> *<span class="k">const</span>&gt; folders) <span class="k">const</span>;</code></pre></div>
 
 #### `meta_unreadable_locked` {#function-meta-unreadable-locked}
 

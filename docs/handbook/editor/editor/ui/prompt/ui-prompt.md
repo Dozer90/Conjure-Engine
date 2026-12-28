@@ -59,9 +59,10 @@ class CONJURE_API prompt final
 #### `add_asset_lines` {#function-add-asset-lines}
 
 <div class="function-declaration" id="function-add-asset-lines-1"><pre><code><span class="k">void</span> add_asset_lines(
-    <span class="k">const</span> std::vector&lt;std::string&gt; &amp;paths);</code></pre></div>
+    <span class="k">const</span> std::vector&lt;std::string&gt; &amp;paths,
+    <a href="../../../../engine/core/types.html#symbol-usize">usize</a> most = MAX_ASSET_LINES);</code></pre></div>
 
-<p>One line for each path, as a reference. After <code>MAX_ASSET_LINES</code> a last line says how many more there are.</p>
+<p>One line for each path, as <code>string_builder::append_file_ref()</code> shows it. After <code>most</code> a last line says how many more there are. A list the person decides on takes them all, in a prompt that is kept (<code>add_content</code>).</p>
 
 #### `add_button` {#function-add-button}
 
@@ -71,7 +72,7 @@ class CONJURE_API prompt final
     Action &amp;&amp;action,
     <span class="k">bool</span> enabled = true);</code></pre></div>
 
-<p>A button. They stand at the right in the order they are added. An action that returns nothing closes the prompt, one that returns <code>false</code> keeps it open. A prompt takes three buttons at most.</p>
+<p>A button. They stand at the right in the order they are added. An action that returns nothing closes the prompt, one that returns <code>false</code> keeps it open. A prompt takes four buttons at most: a fourth one needs a <code>PRIMARY</code> one and a <code>DESTRUCTIVE</code> one beside it. The last <code>PLAIN</code> one is the way out, which Escape presses.</p>
 
 <div class="function-declaration" id="function-add-button-2"><pre><code><span class="k">void</span> add_button(
     std::string_view label,
@@ -97,6 +98,13 @@ class CONJURE_API prompt final
 
 <p>A checkbox. <code>help</code> shows when the pointer rests on it.</p>
 
+#### `add_content` {#function-add-content}
+
+<div class="function-declaration" id="function-add-content-1"><pre><code><span class="k">void</span> add_content(
+    std::shared_ptr&lt;<a href="ui-prompt.html">prompt</a>&gt; content);</code></pre></div>
+
+<p>The lines of another prompt, without its title and buttons. A caller that makes its question again in every frame keeps this one while a long list in it stays the same: the list is put together and measured once, and only its lines in view are drawn. Not inside a content box.</p>
+
 #### `add_dropdown` {#function-add-dropdown}
 
 <div class="function-declaration" id="function-add-dropdown-1"><pre><code><span class="k">void</span> add_dropdown(
@@ -114,7 +122,15 @@ class CONJURE_API prompt final
     std::string_view label,
     <a href="ui-string-builder.html">string_builder</a> text);</code></pre></div>
 
-<p>A label and its text: &quot;Recovered&quot;, &quot;02:00 pm on December 28th 2026&quot;. The texts of neighbours line up.</p>
+<p>A label and its text: &quot;Last Saved&quot;, &quot;02:00 pm on December 28th 2026&quot;. The texts of neighbours line up.</p>
+
+#### `add_name_lines` {#function-add-name-lines}
+
+<div class="function-declaration" id="function-add-name-lines-1"><pre><code><span class="k">void</span> add_name_lines(
+    <span class="k">const</span> std::vector&lt;std::string&gt; &amp;names,
+    <a href="../../../../engine/core/types.html#symbol-usize">usize</a> most = MAX_ASSET_LINES);</code></pre></div>
+
+<p>The same for files that are not in the project, such as those of an import: names without a link.</p>
 
 #### `add_problem` {#function-add-problem}
 
@@ -130,6 +146,14 @@ class CONJURE_API prompt final
     <a href="../../../../engine/core/types.html#symbol-usize">usize</a> total = <span class="mi">0</span>);</code></pre></div>
 
 <p>A progress bar with &quot;3 of 8&quot; below it, or a moving one while the total is not known (0).</p>
+
+#### `add_step` {#function-add-step}
+
+<div class="function-declaration" id="function-add-step-1"><pre><code><span class="k">void</span> add_step(
+    <a href="ui-prompt-step.html">prompt_step</a> step,
+    std::function&lt;<span class="k">void</span>(<span class="k">bool</span>)&gt; toggled);</code></pre></div>
+
+<p>The next of a list of steps: its number, which has a ring while the step runs and becomes a check or an X, its name, and at the right what shows or hides its log in a box below it. <code>toggled</code> is told whether the log opens. Without it an open log can&#x27;t be closed.</p>
 
 #### `add_subtitle` {#function-add-subtitle}
 
@@ -186,9 +210,23 @@ class CONJURE_API prompt final
 
 <p>Draws the prompt into a dialog the caller has open. True: a button was pressed that closes it, which is the caller&#x27;s to do.</p>
 
+#### `draw_lines` {#function-draw-lines}
+
+<div class="function-declaration" id="function-draw-lines-1"><pre><code><span class="k">void</span> draw_lines();</code></pre></div>
+
+<p>Draws the lines alone in the caller&#x27;s window, without the title and the buttons.</p>
+
 #### `end_content_box` {#function-end-content-box}
 
 <div class="function-declaration" id="function-end-content-box-1"><pre><code><span class="k">void</span> end_content_box();</code></pre></div>
+
+#### `log_height` {#function-log-height}
+
+<div class="function-declaration" id="function-log-height-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../../../engine/core/types.html#symbol-f32">f32</a> log_height(
+    <a href="../../../../engine/core/types.html#symbol-usize">usize</a> steps,
+    <a href="../../../../engine/core/types.html#symbol-f32">f32</a> room);</code></pre></div>
+
+<p>How tall the box of a log is, in pixels, when this many steps have to fit into <code>room</code>: the usual height, or what is left of it, but three lines of text at least.</p>
 
 #### `set_button_enabled` {#function-set-button-enabled}
 
@@ -224,6 +262,14 @@ class CONJURE_API prompt final
 
 <p>The prompt&#x27;s width at 100 %. It never gets narrower than its buttons.</p>
 
+#### `steps_height` {#function-steps-height}
+
+<div class="function-declaration" id="function-steps-height-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../../../engine/core/types.html#symbol-f32">f32</a> steps_height(
+    <a href="../../../../engine/core/types.html#symbol-usize">usize</a> steps,
+    <a href="../../../../engine/core/types.html#symbol-f32">f32</a> logHeight);</code></pre></div>
+
+<p>How tall this many steps are, in pixels, while the log of one of them is open in a box of this height.</p>
+
 #### `title` {#function-title}
 
 <div class="function-declaration" id="function-title-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;title() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -242,6 +288,13 @@ class CONJURE_API prompt final
 
 <div class="function-declaration" id="function-append-line-1"><pre><code><a href="ui-prompt-line.html">line</a> &amp;append_line(
     <a href="../prompt.html#symbol-ui-prompt-line-kind">line_kind</a> kind);</code></pre></div>
+
+#### `append_names` {#function-append-names}
+
+<div class="function-declaration" id="function-append-names-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> Append&gt; <span class="k">void</span> append_names(
+    <span class="k">const</span> std::vector&lt;std::string&gt; &amp;names,
+    <a href="../../../../engine/core/types.html#symbol-usize">usize</a> most,
+    Append &amp;&amp;append);</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

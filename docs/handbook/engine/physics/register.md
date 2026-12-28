@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/physics/register.h` |
 | C++ guides | [Bodies, colliders and characters](guides/bodies-and-colliders.md), [Physics](guides/index.md) |
 
-<p>Registration entry points the engine&#x27;s <code>physics_subsystem</code> calls: the eight component types (startup step 12, after <code>scene::register_components</code>), the collision mesh asset type with its importer, and the four systems.</p>
+<p>Registration entry points the engine&#x27;s <code>physics_subsystem</code> calls: the ten component types (startup step 12, after <code>scene::register_components</code>), the collision mesh asset type with its importer, and the four systems.</p>
 
 ## Constants
 

@@ -106,6 +106,7 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">mRecentPaths</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRecovery</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../prompt/ui-prompts-recovery.html">prompts::<wbr>recovery</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Recovery<wbr>Error</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Recovery<wbr>Saving</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Recovery<wbr>Scene</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRevealGame</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSaveAsError</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
@@ -124,6 +125,8 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Diagnostics</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="ui-editor-workspace-script-diagnostic.html">script_<wbr>diagnostic</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Errors<wbr>Waiting</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Message<wbr>Waiting</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Move<wbr>List</code></td><td><code class="signature">std::shared_ptr&lt;<a href="../prompt/ui-prompt.html">prompt</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Move<wbr>Names</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Move<wbr>Pair</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Move<wbr>Problem</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Open<wbr>Refusal</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
@@ -133,6 +136,7 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">mShownDialog</code></td><td><code class="signature"><a href="../editor-workspace.html#symbol-ui-editor-workspace-dialog-kind">dialog_kind</a></code></td><td><code class="signature">dialog_<wbr>kind::<wbr>NONE</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStartScreen</code></td><td><code class="signature"><a href="../start-screen/ui-start-screen.html">start_screen</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStatusBar</code></td><td><code class="signature"><a href="../status-bar/ui-status-bar.html">status_bar</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSwitching</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Tab<wbr>Menu<wbr>Anchor</code></td><td><code class="signature"><a href="../../kit/layout/kit-rect.html">kit::rect</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Tab<wbr>Menu<wbr>Panel</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mToolbar</code></td><td><code class="signature"><a href="../panels/toolbar-panel/ui-toolbar-panel.html">toolbar_panel</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -158,7 +162,7 @@ class CONJURE_API editor_workspace
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">bool</span> trust);</code></pre></div>
 
-<p>Answers the question the context&#x27;s <code>trust_prompt()</code> asks; <code>false</code>, and nothing happens, when it asks none. With <code>trust</code> (the &quot;Trust and open&quot; button) the project is trusted through <code>project.trust</code> and then opened through <code>project.open</code>, the same two requests a protocol client sends: <code>true</code> when both were accepted. A <code>project.trust</code> that fails leaves the question open and its error in <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code>; a <code>project.open</code> that fails afterwards (playing, say) is logged like any menu command, and the project stays trusted. While editing, the open goes through the same questions as File &gt; Open project. With <code>trust</code> while another question or Save scene as holds an action (a Quit, say), nothing is recorded, the question stays up and <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code> asks for that answer first: <code>false</code>. Without <code>trust</code> (&quot;Don&#x27;t open&quot;) the question is closed, nothing is recorded and the editor stays as it is: <code>true</code>.</p>
+<p>Answers the question the context&#x27;s <code>trust_prompt()</code> asks; <code>false</code>, and nothing happens, when it asks none. With <code>trust</code> (the &quot;Trust and open&quot; button) the project is trusted through <code>project.trust</code> and then opened through <code>project.open</code>, the same two requests a protocol client sends: <code>true</code> when both were accepted. A <code>project.trust</code> that fails leaves the question open and its error in <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code>; a <code>project.open</code> that fails afterwards (playing, say) is logged like any menu command, and the project stays trusted. While editing, the open goes through the same questions as File &gt; Open project. With <code>trust</code> while another question or Save scene as holds an action (a Quit, say), nothing is recorded, the question stays up and <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code> asks for that answer first: <code>false</code>. Without <code>trust</code> (&quot;Cancel&quot;) the question is closed, nothing is recorded and the editor stays as it is: <code>true</code>.</p>
 
 #### `assets_importing` {#function-assets-importing}
 
@@ -787,6 +791,15 @@ class CONJURE_API editor_workspace
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <a href="../editor-workspace.html#symbol-ui-editor-workspace-dialog-kind">dialog_kind</a> kind);</code></pre></div>
 
+#### `open_save_as` {#function-open-save-as}
+
+<div class="function-declaration" id="function-open-save-as-1"><pre><code><span class="k">void</span> open_save_as(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    std::string path,
+    <span class="k">bool</span> allowMissing);</code></pre></div>
+
+<p>Opens Save Scene As with this path filled in. <code>allowMissing</code>: its folder is made by the save.</p>
+
 #### `others_in_node` {#function-others-in-node}
 
 <div class="function-declaration" id="function-others-in-node-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-usize">usize</a> others_in_node(
@@ -827,6 +840,13 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-remove-module-panels-1"><pre><code><span class="k">void</span> remove_module_panels();</code></pre></div>
 
+#### `report_failed_open` {#function-report-failed-open}
+
+<div class="function-declaration" id="function-report-failed-open-1"><pre><code><span class="k">void</span> report_failed_open(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>Says why the project that was asked for is not open, when this frame is the first one after the attempt.</p>
+
 #### `reset_open_states` {#function-reset-open-states}
 
 <div class="function-declaration" id="function-reset-open-states-1"><pre><code><span class="k">void</span> reset_open_states();</code></pre></div>
@@ -844,6 +864,13 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-save-layout-now-1"><pre><code><span class="k">void</span> save_layout_now(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `save_recovered_as` {#function-save-recovered-as}
+
+<div class="function-declaration" id="function-save-recovered-as-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> save_recovered_as(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>Save Scene As for the scene the recovery prompt tells about: the open one, or the copy that waits.</p>
 
 #### `saved_open_state` {#function-saved-open-state}
 

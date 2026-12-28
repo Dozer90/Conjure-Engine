@@ -20,8 +20,10 @@ kind: header
 | [`ui::content_box`](prompt/ui-content-box.md) | How a content box places what is added to it: in this many columns, filled from left to right (a subtitle takes a whole row), with its text at the left, in the middle or at the right of a column. A box with more than <code>visibleRows</code> lines scrolls. |
 | [`ui::prompt::button`](prompt/ui-prompt-button.md) |  |
 | [`ui::prompt::line`](prompt/ui-prompt-line.md) |  |
+| [`ui::prompt::placement`](prompt/ui-prompt-placement.md) | Where the lines of a box are, from the top of its content. It stays with the box, so a prompt that is kept measures its texts once. |
 | [`ui::prompt_icon`](prompt/ui-prompt-icon.md) | An icon of the kit&#x27;s registry and its colour: beside a prompt&#x27;s title, or in front of a name. |
 | [`ui::prompt_option`](prompt/ui-prompt-option.md) | One choice of a prompt&#x27;s dropdown. |
+| [`ui::prompt_step`](prompt/ui-prompt-step.md) | One step of something that takes a while (<code>prompt::add_step</code>). |
 | [`ui::prompts::broken_reference`](prompt/ui-prompts-broken-reference.md) |  |
 | [`ui::prompts::deletion`](prompt/ui-prompts-deletion.md) |  |
 | [`ui::prompts::moving`](prompt/ui-prompts-moving.md) |  |
@@ -33,8 +35,8 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`ui::prompt`](prompt/ui-prompt.md) | One plain prompt for every question and message of the editor: a title with an optional icon, lines of text, boxes of content, fields and buttons, in the order they are added. Give it to <code>editor_workspace::show()</code> to ask once. A caller whose question changes while it is up (a list that grows, a button that waits for a choice) makes it again every frame and draws it itself: <code>kit::open_popup(key)</code>, then <code>draw(key)</code> in every frame. Then its callbacks change the caller&#x27;s own values. |
-| [`ui::string_builder`](prompt/ui-string-builder.md) | One line of text for a prompt, put together from pieces: plain words, words that stand out, and references to assets, each an icon and the file&#x27;s underlined name. Any text converts to one. |
+| [`ui::prompt`](prompt/ui-prompt.md) | One plain prompt for every question and message of the editor: a title with an optional icon, lines of text, boxes of content, fields and buttons, in the order they are added. Give it to <code>editor_workspace::show()</code> to ask once. A caller whose question changes while it is up (a list that grows, a button that waits for a choice) makes it again every frame and draws it itself: <code>kit::open_popup(key)</code>, then <code>draw(key)</code> in every frame. Then its callbacks change the caller&#x27;s own values. A list that can get long belongs in a prompt of its own that the caller keeps (<code>add_content</code>). |
+| [`ui::string_builder`](prompt/ui-string-builder.md) | One line of text for a prompt, put together from pieces: plain words, words that stand out, and references to assets, each an icon and the file&#x27;s name. Any text converts to one. |
 
 ## Enumerations
 
@@ -61,8 +63,10 @@ enum class line_kind : u8 {
     TEXT_FIELD,
     CELL,
     PROGRESS,
+    STEP,
     WIDGETS,
-    BOX
+    BOX,
+    CONTENT
 };
 ```
 
@@ -82,6 +86,17 @@ enum class prompt_subject : u8 {
 ```
 
 What a ready-made prompt is about, for its words.
+
+### `ui::step_state` {#symbol-ui-step-state}
+
+```cpp
+enum class step_state : u8 {
+    WAITING = 0,
+    RUNNING,
+    DONE,
+    FAILED
+};
+```
 
 ## Type Aliases
 
@@ -109,9 +124,8 @@ struct drawing;
 | <a id="variable-ui::icons::FOLDER"></a><code>ui::icons::FOLDER</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="prompt/ui-prompt-icon.html">prompt_<wbr>icon</a></code> | <code class="signature">{<span class="s">"asset.folder"</span>}</code> |  |
 | <a id="variable-ui::icons::IMPORTANT"></a><code>ui::icons::IMPORTANT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="prompt/ui-prompt-icon.html">prompt_<wbr>icon</a></code> | <code class="signature">{<span class="s">"asset.problem"</span>,<wbr> kit::<wbr>colour_<wbr>token::<wbr>WARNING}</code> |  |
 | <a id="variable-ui::icons::NONE"></a><code>ui::icons::NONE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="prompt/ui-prompt-icon.html">prompt_<wbr>icon</a></code> | <code class="signature">{}</code> |  |
-| <a id="variable-ui::icons::PROJECT"></a><code>ui::icons::PROJECT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="prompt/ui-prompt-icon.html">prompt_<wbr>icon</a></code> | <code class="signature">{<span class="s">"asset.file"</span>}</code> |  |
-| <a id="variable-ui::icons::SCENE"></a><code>ui::icons::SCENE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="prompt/ui-prompt-icon.html">prompt_<wbr>icon</a></code> | <code class="signature">{<span class="s">"entity.scene"</span>}</code> |  |
-| <a id="variable-ui::icons::SCRIPT"></a><code>ui::icons::SCRIPT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="prompt/ui-prompt-icon.html">prompt_<wbr>icon</a></code> | <code class="signature">{<span class="s">"entity.script"</span>}</code> |  |
+| <a id="variable-ui::icons::SCENE"></a><code>ui::icons::SCENE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="prompt/ui-prompt-icon.html">prompt_<wbr>icon</a></code> | <code class="signature">{<span class="s">"tile.scene"</span>}</code> |  |
+| <a id="variable-ui::icons::SCRIPT"></a><code>ui::icons::SCRIPT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="prompt/ui-prompt-icon.html">prompt_<wbr>icon</a></code> | <code class="signature">{<span class="s">"tile.script"</span>}</code> |  |
 
 ## Functions
 
@@ -160,3 +174,7 @@ struct drawing;
 <!-- doc-content:tests:start -->
 
 <!-- doc-content:tests:end -->
+
+<!-- doc-legacy-anchors:start -->
+<a id="variable-ui::icons::PROJECT"></a>
+<!-- doc-legacy-anchors:end -->

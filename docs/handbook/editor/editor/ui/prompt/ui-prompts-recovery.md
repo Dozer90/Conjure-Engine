@@ -34,6 +34,9 @@ struct recovery
 <tr><td>public</td><td><code class="signature">discard</code></td><td><code class="signature"><a href="../prompt.html#symbol-ui-prompt-action">prompt_action</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">files</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="ui-prompts-recovered-file.html">recovered_<wbr>file</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">keep</code></td><td><code class="signature"><a href="../prompt.html#symbol-ui-prompt-action">prompt_action</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">later</code></td><td><code class="signature"><a href="../prompt.html#symbol-ui-prompt-action">prompt_action</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">problem</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">saveAs</code></td><td><code class="signature"><a href="../prompt.html#symbol-ui-prompt-action">prompt_action</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 

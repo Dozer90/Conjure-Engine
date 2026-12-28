@@ -90,7 +90,7 @@ class CONJURE_API editor_host
 
 <div class="function-declaration" id="function-startup-problem-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <span class="k">const</span> std::string &amp;startup_problem() <span class="k">const</span> <span class="k">noexcept</span> = <span class="mi">0</span>;</code></pre></div>
 
-<p>Why the project the editor was started with could not be opened, when the editor started without one instead (the start screen shows it); empty otherwise.</p>
+<p>Why the last project somebody asked for is not open: the one the editor was started with, when it started without one instead, or a later one that was dropped, could not be renamed, or did not start. The start screen shows it, or the workspace of the project that is open. Empty once another one opened.</p>
 
 <!-- doc-content:notes:start -->
 

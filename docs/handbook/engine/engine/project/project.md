@@ -117,7 +117,7 @@ class CONJURE_API project
 <div class="function-declaration" id="function-locate-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;std::filesystem::path&gt; locate(
     <span class="k">const</span> std::filesystem::path &amp;path);</code></pre></div>
 
-<p>Selects one existing .cnjr file or <code><a href="project.html">project</a>.json</code>, without opening or logging. An explicit filename selects just that file. A folder must have at most one .cnjr, which takes priority over <code><a href="project.html">project</a>.json</code>.</p>
+<p>Selects one existing .cnjr file or <code><a href="project.html">project</a>.json</code>, without opening or logging. An explicit filename selects just that file. A folder must have at most one .cnjr, which takes priority over <code><a href="project.html">project</a>.json</code>. A link to a folder stands for that folder; a link in place of the file itself is refused.</p>
 
 #### `module_manifests` {#function-module-manifests}
 

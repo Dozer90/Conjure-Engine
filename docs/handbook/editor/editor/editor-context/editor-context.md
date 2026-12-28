@@ -63,10 +63,12 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">mDispatcher</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../command-dispatcher/command-dispatcher.html">command_<wbr>dispatcher</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDisplayMode</code></td><td><code class="signature"><a href="../editor-context.html#symbol-editor-display-mode">editor_display_mode</a></code></td><td><code class="signature">editor_<wbr>display_<wbr>mode::<wbr>HEADLESS</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Dotnet<wbr>Executable</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">"dotnet"</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Earlier<wbr>Export<wbr>Status</code></td><td><code class="signature"><a href="export-status.html">export_status</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEditingWork</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEngine</code></td><td><code class="signature"><a href="../../../engine/engine/application/application.html">engine::application</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEvents</code></td><td><code class="signature"><a href="../event-broadcaster/event-broadcaster.html">event_broadcaster</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Export<wbr>Cancel</code></td><td><code class="signature">std::weak_ptr&lt;<span class="k">bool</span>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mExportLines</code></td><td><code class="signature"><a href="../editor-context.html#symbol-export-line-fn">export_line_fn</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Export<wbr>Review</code></td><td><code class="signature">std::<wbr>weak_<wbr>ptr&lt;<wbr><a href="../../../engine/engine/export/export-review.html">engine::<wbr>export_<wbr>review</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Export<wbr>Reviewer</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Export<wbr>Status</code></td><td><code class="signature"><a href="export-status.html">export_status</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -252,7 +254,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-dismiss-trust-prompt-1"><pre><code><span class="k">void</span> dismiss_trust_prompt() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Closes the question unanswered (&quot;Don&#x27;t open&quot;): nothing is recorded, the project stays as it was.</p>
+<p>Closes the question unanswered (&quot;Cancel&quot;): nothing is recorded, the project stays as it was.</p>
 
 #### `dismiss_unrecorded_prompt` {#function-dismiss-unrecorded-prompt}
 
@@ -317,6 +319,13 @@ class CONJURE_API editor_context
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Empty outside the matching dispatch. A task keeps only this weak reference.</p>
+
+#### `export_status_of` {#function-export-status-of}
+
+<div class="function-declaration" id="function-export-status-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="export-status.html">export_status</a> *export_status_of(
+    <a href="../../../engine/core/types.html#symbol-u64">u64</a> number) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The status of the export with this number, <code>null</code> when it is neither the last one nor the one before it. An export can end and the next one begin before a panel looks again.</p>
 
 #### `file_opener` {#function-file-opener}
 
@@ -703,6 +712,13 @@ class CONJURE_API editor_context
 
 <p>Registers the flag the running <code>project.export</code> task owns (see <code>export_cancel_flag</code>).</p>
 
+#### `set_export_line_sink` {#function-set-export-line-sink}
+
+<div class="function-declaration" id="function-set-export-line-sink-1"><pre><code><span class="k">void</span> set_export_line_sink(
+    <a href="../editor-context.html#symbol-export-line-fn">export_line_fn</a> sink);</code></pre></div>
+
+<p>Who shows the lines of a running export that the Console doesn&#x27;t get. Nobody for an empty function.</p>
+
 #### `set_export_review` {#function-set-export-review}
 
 <div class="function-declaration" id="function-set-export-review-1"><pre><code><span class="k">void</span> set_export_review(
@@ -916,6 +932,13 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-take-unrecorded-prompt-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../protocol/protocol-message/protocol-request.html">protocol_request</a>&gt; take_unrecorded_prompt();</code></pre></div>
 
 <p>Closes the question for &quot;Continue without undo&quot; and hands out the request to dispatch, which now carries allowUnrecorded. It counts as sent when the question was raised: a scene edit is refused once another scene is open or play started or stopped, and unsaved changes made meanwhile are not discarded. nullopt when nothing is asked.</p>
+
+#### `tell_export_line` {#function-tell-export-line}
+
+<div class="function-declaration" id="function-tell-export-line-1"><pre><code><span class="k">void</span> tell_export_line(
+    <a href="../../../engine/core/types.html#symbol-u64">u64</a> number,
+    <a href="../../../engine/core/log.html#symbol-log-level">core::log_level</a> level,
+    std::string_view line) <span class="k">const</span>;</code></pre></div>
 
 #### `themes` {#function-themes}
 

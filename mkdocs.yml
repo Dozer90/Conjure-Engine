@@ -325,6 +325,7 @@ nav:
                   - handbook/engine/assets/asset-database.md
                   - "asset_database": handbook/engine/assets/asset-database/asset-database.md
                   - "asset_database::entry": handbook/engine/assets/asset-database/asset-database-entry.md
+                  - "asset_database::folder_lookup": handbook/engine/assets/asset-database/asset-database-folder-lookup.md
                   - "asset_database::folder_records": handbook/engine/assets/asset-database/asset-database-folder-records.md
                   - "asset_database::left_out_file": handbook/engine/assets/asset-database/asset-database-left-out-file.md
                   - "asset_database::sub_asset_claim": handbook/engine/assets/asset-database/asset-database-sub-asset-claim.md
@@ -1834,6 +1835,7 @@ nav:
                   - "editor_context::sink_entry": handbook/editor/editor/editor-context/editor-context-sink-entry.md
                   - "editor_host": handbook/editor/editor/editor-context/editor-host.md
                   - "export_status": handbook/editor/editor/editor-context/export-status.md
+                  - "export_warning": handbook/editor/editor/editor-context/export-warning.md
                   - "frame_task": handbook/editor/editor/editor-context/frame-task.md
                   - "unrecorded_request": handbook/editor/editor/editor-context/unrecorded-request.md
               - "editor_error.h": handbook/editor/editor/editor-error.md
@@ -2027,6 +2029,7 @@ nav:
               - "export_dialog.h":
                   - handbook/editor/editor/ui/panels/export-dialog.md
                   - "ui::export_dialog": handbook/editor/editor/ui/panels/export-dialog/ui-export-dialog.md
+                  - "ui::export_dialog::step_row": handbook/editor/editor/ui/panels/export-dialog/ui-export-dialog-step-row.md
               - "game_panel.h":
                   - handbook/editor/editor/ui/panels/game-panel.md
                   - "ui::game_panel": handbook/editor/editor/ui/panels/game-panel/ui-game-panel.md
@@ -2084,8 +2087,10 @@ nav:
                   - "ui::prompt": handbook/editor/editor/ui/prompt/ui-prompt.md
                   - "ui::prompt::button": handbook/editor/editor/ui/prompt/ui-prompt-button.md
                   - "ui::prompt::line": handbook/editor/editor/ui/prompt/ui-prompt-line.md
+                  - "ui::prompt::placement": handbook/editor/editor/ui/prompt/ui-prompt-placement.md
                   - "ui::prompt_icon": handbook/editor/editor/ui/prompt/ui-prompt-icon.md
                   - "ui::prompt_option": handbook/editor/editor/ui/prompt/ui-prompt-option.md
+                  - "ui::prompt_step": handbook/editor/editor/ui/prompt/ui-prompt-step.md
                   - "ui::prompts::broken_reference": handbook/editor/editor/ui/prompt/ui-prompts-broken-reference.md
                   - "ui::prompts::deletion": handbook/editor/editor/ui/prompt/ui-prompts-deletion.md
                   - "ui::prompts::moving": handbook/editor/editor/ui/prompt/ui-prompts-moving.md
@@ -2304,8 +2309,6 @@ nav:
                   - "kit::popup_list_search": handbook/editor/editor/kit/popups/kit-popup-list-search.md
                   - "kit::popup_menu": handbook/editor/editor/kit/popups/kit-popup-menu.md
                   - "kit::popup_menu_props": handbook/editor/editor/kit/popups/kit-popup-menu-props.md
-                  - "kit::prompt_fact": handbook/editor/editor/kit/popups/kit-prompt-fact.md
-                  - "kit::prompt_span": handbook/editor/editor/kit/popups/kit-prompt-span.md
               - "record.h":
                   - handbook/editor/editor/kit/record.md
                   - "kit::frame_record": handbook/editor/editor/kit/record/kit-frame-record.md

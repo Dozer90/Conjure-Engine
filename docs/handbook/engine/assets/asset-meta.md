@@ -18,7 +18,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`asset_meta`](asset-meta/asset-meta.md) | The parsed sidecar. settings is opaque to the module; unknown top-level keys survive a read/write round trip in <code>unknown</code>. |
-| [`sub_asset_entry`](asset-meta/sub-asset-entry.md) | One sub-asset uuid, keyed by the stable sub path the importer uses (&quot;mesh/Body&quot;). |
+| [`sub_asset_entry`](asset-meta/sub-asset-entry.md) | One sub-asset uuid, keyed by the stable sub path the importer uses (&quot;mesh/0&quot;). |
 
 ## Functions
 

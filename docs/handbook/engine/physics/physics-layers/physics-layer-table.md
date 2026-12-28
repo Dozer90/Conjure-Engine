@@ -122,7 +122,7 @@ class CONJURE_API physics_layer_table
 <div class="function-declaration" id="function-to-json-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; to_json(
     <a href="../../core/json/writer/json-writer.html">core::json::writer</a> &amp;out) <span class="k">const</span>;</code></pre></div>
 
-<p>Writes {&quot;ignore&quot;: [[a, b], ...], &quot;names&quot;: [...]} with sorted keys and the ignored pairs in ascending (a, b) index order, so the text equals the canonical form of its parse. Fails with <code>LAYER_CONFIG_INVALID</code> when a layer name was never interned (it cannot be spelt).</p>
+<p>Writes {&quot;ignore&quot;: [[a, b], ...], &quot;names&quot;: [...]} with sorted keys and the ignored pairs in ascending (a, b) index order, so the text equals the canonical form of its parse. A table with retired layers also gets &quot;retired&quot;: [...], their indices in ascending order; their names stay in &quot;names&quot;, so every other layer keeps its index. Fails with <code>LAYER_CONFIG_INVALID</code> when a layer name was never interned (it cannot be spelt).</p>
 
 #### `validate` {#function-validate}
 

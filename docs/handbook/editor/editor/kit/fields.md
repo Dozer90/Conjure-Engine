@@ -98,7 +98,7 @@ What a vector field&#x27;s components are tagged with: <code>AXES</code> &quot;X
 
 <div class="function-declaration" id="function-kit-colour-field-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="widget/kit-edit-result.html">edit_result</a> colour_field( std::string_view key, std::span&lt;<a href="../../../engine/core/types.html#symbol-f32">f32</a>&gt; channels, <span class="k">const</span> <a href="fields/kit-colour-field-props.html">colour_field_props</a> &amp;props = {}, <span class="k">const</span> std::optional&lt;<a href="layout/kit-rect.html">rect</a>&gt; &amp;bounds = std::nullopt );</code></pre></div>
 
-<p>A colour field over 3 (RGB) or 4 (RGBA) float channels: a <code>vector_field</code> keyed <code>key</code> with channel tags, and a <code>colour_swatch</code> (<code>COLOUR_FIELD_SWATCH_KEY</code>) <code>GAP_ROW</code> after it. The parts&#x27; results joined. A field too narrow for both gives the swatch its room first. Asserts on another channel count; in a build without asserts it draws nothing.</p>
+<p>A colour field over 3 (RGB) or 4 (RGBA) float channels: a <code>vector_field</code> keyed <code>key</code> with channel tags, and a <code>colour_swatch</code> (<code>COLOUR_FIELD_SWATCH_KEY</code>) <code>GAP_VECTOR</code> after it. The parts&#x27; results joined. A field too narrow for both gives the swatch its room first. Asserts on another channel count; in a build without asserts it draws nothing.</p>
 
 #### `kit::colour_swatch` {#function-kit-colour-swatch}
 

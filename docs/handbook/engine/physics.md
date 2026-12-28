@@ -44,7 +44,7 @@ See `engine/src/physics/README.md` for additional implementation notes.
 | [physics_settings.h](physics/physics-settings.md) | World construction parameters. | [`physics_settings`](physics/physics-settings/physics-settings.md) |
 | [physics_world.h](physics/physics-world.md) | One Jolt world bound to one <code><a href="ecs/world/world.html">ecs::world</a></code>. | [`joint_placement`](physics/physics-world/joint-placement.md)<br>[`physics_stats`](physics/physics-world/physics-stats.md)<br>[`physics_world`](physics/physics-world/physics-world.md) |
 | [queries.h](physics/queries.md) | Query inputs and outputs. | [`box_shape_desc`](physics/queries/box-shape-desc.md)<br>[`capsule_shape_desc`](physics/queries/capsule-shape-desc.md)<br>[`query_filter`](physics/queries/query-filter.md)<br>[`raycast_hit`](physics/queries/raycast-hit.md)<br>[`shape_cast_hit`](physics/queries/shape-cast-hit.md)<br>[`sphere_shape_desc`](physics/queries/sphere-shape-desc.md) |
-| [register.h](physics/register.md) | Registration entry points the engine&#x27;s <code>physics_subsystem</code> calls: the eight component types (startup step 12, after <code>scene::register_components</code>), the collision mesh asset type with its importer, and the four systems. |  |
+| [register.h](physics/register.md) | Registration entry points the engine&#x27;s <code>physics_subsystem</code> calls: the ten component types (startup step 12, after <code>scene::register_components</code>), the collision mesh asset type with its importer, and the four systems. |  |
 
 ## Breakdown
 

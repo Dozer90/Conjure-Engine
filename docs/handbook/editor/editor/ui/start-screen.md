@@ -25,6 +25,14 @@ kind: header
 |---|---|
 | [`ui::start_screen`](start-screen/ui-start-screen.md) |  |
 
+## Forward Declarations
+
+### `ui::project_flow::recent_files` {#symbol-ui-project-flow-recent-files}
+
+```cpp
+class recent_files;
+```
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->

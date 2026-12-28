@@ -21,6 +21,7 @@ kind: header
 | [`editor_context::held_request`](editor-context/editor-context-held-request.md) | A request that waits, and <code>scene_edits()</code> of when it began to (<code>protocol_request::heldSince</code> has the rest). |
 | [`editor_context::sink_entry`](editor-context/editor-context-sink-entry.md) |  |
 | [`export_status`](editor-context/export-status.md) | How far a <code>project.export</code> is, as its last progress event said. |
+| [`export_warning`](editor-context/export-warning.md) | What a finished export says needs attention. |
 | [`unrecorded_request`](editor-context/unrecorded-request.md) | A request of the editor&#x27;s own UI that was refused because its change is too large to undo (<code>editor_context::raise_unrecorded_prompt</code>). |
 
 ## Classes
@@ -113,6 +114,14 @@ using response_sink = std::function<void(const protocol_response &response)>;
 
 Receives the responses of one in-process client (the headless runner, tests).
 
+### `export_line_fn` {#symbol-export-line-fn}
+
+```cpp
+using export_line_fn = std::function<void(u64 number, core::log_level level, std::string_view line)>;
+```
+
+Gets a line that the export with this number says, but that the level of the log keeps out of the Console.
+
 ### `file_open_fn` {#symbol-file-open-fn}
 
 ```cpp
@@ -197,7 +206,7 @@ The files undo keeps on disk (editor/core/undo_payload_store.h).
 
 | Name | Type | Value | Description |
 |---|---|---|---|
-| <a id="variable-IMPORT_EXPORT_STEP"></a><code>IMPORT_EXPORT_STEP</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"import"</span></code> | The step a <code>project.export</code> tells of before those of <code>export_pipeline::STEP_NAMES</code>, while it waits for the imports that the start of the editor put off. The first of them is told when it begins, after the imports. |
+| <a id="variable-IMPORT_EXPORT_STEP"></a><code>IMPORT_EXPORT_STEP</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"import"</span></code> | The step a <code>project.export</code> tells of while it waits for the imports that the start of the editor put off: before the one of <code>export_pipeline::STEP_NAMES</code> that comes next, which is told when it begins. C++ add-ons are built meanwhile, as they take nothing from the assets. |
 
 ## Functions
 

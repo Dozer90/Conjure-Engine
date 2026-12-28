@@ -19,7 +19,7 @@ kind: header
 |---|---|
 | [`kit::context_menu_props`](popups/kit-context-menu-props.md) | A context menu&#x27;s target, and for a window whether a right click on one of its items opens it too. |
 | [`kit::dialog_body_span`](popups/kit-dialog-body-span.md) | The widths a dialog&#x27;s body may take, in pixels: <code>least</code> that of a dialog at its least width, <code>most</code> that of a dialog <code>DIALOG_MAX_SHARE</code> of the work area wide, never below <code>least</code>. |
-| [`kit::dialog_buttons`](popups/kit-dialog-buttons.md) | The buttons of a dialog&#x27;s row, right-aligned in this order: the default (<code>PRIMARY</code>), an alternative and the cancel button (<code>FRAMED</code>). An empty label leaves its button out. |
+| [`kit::dialog_buttons`](popups/kit-dialog-buttons.md) | The buttons of a dialog&#x27;s row, right-aligned in this order: the default (<code>PRIMARY</code>), an extra one, an alternative, and the cancel button (<code>FRAMED</code>). An empty label leaves its button out. |
 | [`kit::dialog_props`](popups/kit-dialog-props.md) | A dialog&#x27;s title and least width. |
 | [`kit::list_row`](popups/kit-list-row.md) | One row of a popup list: an optional leading icon, its text (<code>BODY</code>, text) and a detail after it (a value in <code>MONO</code>, muted, by default; a note in <code>BODY</code>, faint, for a row whose target is gone). A row not enabled is drawn disabled and can never be chosen. |
 | [`kit::list_row_parts`](popups/kit-list-row-parts.md) | Where the parts of a popup list row land: each an empty rectangle when the row has no such part. |
@@ -30,8 +30,6 @@ kind: header
 | [`kit::popup_list_props`](popups/kit-popup-list-props.md) | Where a popup list goes, what it shows without rows, and the row of the opener&#x27;s current value. |
 | [`kit::popup_list_search`](popups/kit-popup-list-search.md) | Keep one per searchable popup. Its rows stay fixed for one opening. The list clears the text on opening, measures once, and keeps the original row indices for the life of each query. |
 | [`kit::popup_menu_props`](popups/kit-popup-menu-props.md) | Where a popup opened by a widget goes: below <code>anchor</code> (above it when there is no room below), at least as wide. |
-| [`kit::prompt_fact`](popups/kit-prompt-fact.md) | A fact in a prompt. A path or name on its own has no label. |
-| [`kit::prompt_span`](popups/kit-prompt-span.md) | A <code><a href="../../../engine/core/types.html#symbol-byte">byte</a></code> range in one UTF-8 prompt sentence. Start and end on character boundaries. |
 
 ## Classes
 
@@ -64,23 +62,12 @@ enum class dialog_choice : u8 {
     NONE = 0,
     CONFIRM,
     ALTERNATIVE,
-    CANCEL
+    CANCEL,
+    EXTRA
 };
 ```
 
 What a dialog&#x27;s button row reported this frame.
-
-### `kit::prompt_sign` {#symbol-kit-prompt-sign}
-
-```cpp
-enum class prompt_sign : u8 {
-    NONE = 0,
-    WARNING,
-    FAILURE
-};
-```
-
-A prompt marks an irreversible action or unsafe code with a warning and a failure with a red sign.
 
 ## Forward Declarations
 
@@ -113,6 +100,7 @@ class layout_host;
 | <a id="variable-kit::POPUP_LIST_VISIBLE_ROWS"></a><code>kit::POPUP_LIST_VISIBLE_ROWS</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-usize">usize</a></code> | <code class="signature"><span class="mi">12</span></code> | How many rows a popup list shows before it scrolls. |
 | <a id="variable-kit::POPUP_PADDING"></a><code>kit::POPUP_PADDING</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">4.0</span>f</code> | The padding between a popup&#x27;s edge and its rows (menus, context menus, popup lists), in pixels at 100 %. |
 | <a id="variable-kit::POPUP_SHADOW"></a><code>kit::POPUP_SHADOW</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">8.0</span>f</code> | How far a popup&#x27;s shadow reaches beyond its edge, in pixels at 100 %: <code>SHADE</code>, deepest at the edge. |
+| <a id="variable-kit::PROMPT_TITLE_HEIGHT"></a><code>kit::PROMPT_TITLE_HEIGHT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">20.0</span>f</code> | The height of a prompt&#x27;s title of one line, at 100 %. |
 | <a id="variable-kit::TOOLTIP_MAX_WIDTH"></a><code>kit::TOOLTIP_MAX_WIDTH</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">480.0</span>f</code> | The widest a tooltip&#x27;s text runs before it wraps, in pixels at 100 % (as a menu and a popup list grow at most), and never wider than the display less the tooltip&#x27;s padding. |
 | <a id="variable-kit::TOOLTIP_PADDING_Y"></a><code>kit::TOOLTIP_PADDING_Y</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">4.0</span>f</code> | The padding inside a tooltip, in pixels at 100 %: <code>PAD_SEARCH</code> (8) across, this much down. |
 
@@ -250,12 +238,6 @@ class layout_host;
 
 <p>A popup constant (the values above, given at 100 %) in pixels at the tokens&#x27; scale, rounded to whole pixels.</p>
 
-#### `kit::prompt_facts` {#function-kit-prompt-facts}
-
-<div class="function-declaration" id="function-kit-prompt-facts-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> prompt_facts(std::initializer_list&lt;<a href="popups/kit-prompt-fact.html">prompt_fact</a>&gt; values);</code></pre></div>
-
-<p>A sunken group of facts, wrapping long paths inside the prompt.</p>
-
 #### `kit::prompt_form_row` {#function-kit-prompt-form-row}
 
 <div class="function-declaration" id="function-kit-prompt-form-row-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> prompt_form_row(std::string_view name, <span class="k">bool</span> first);</code></pre></div>
@@ -266,7 +248,7 @@ class layout_host;
 
 <div class="function-declaration" id="function-kit-prompt-heading-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> prompt_heading(std::string_view key, std::string_view text);</code></pre></div>
 
-<p>A heading inside a prompt-style panel, drawn the same way as a modal headline.</p>
+<p>A heading inside a prompt-style panel, drawn the same way as a prompt&#x27;s title.</p>
 
 #### `kit::prompt_size` {#function-kit-prompt-size}
 
@@ -288,7 +270,7 @@ class layout_host;
 
 <div class="function-declaration" id="function-kit-to-string-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string_view to_string(<a href="popups.html#symbol-kit-dialog-choice">dialog_choice</a> choice) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>&quot;none&quot;, &quot;confirm&quot;, &quot;alternative&quot;, &quot;cancel&quot;; &quot;&quot; outside the enumeration.</p>
+<p>&quot;none&quot;, &quot;confirm&quot;, &quot;alternative&quot;, &quot;cancel&quot;, &quot;extra&quot;; &quot;&quot; outside the enumeration.</p>
 
 #### `kit::tooltip` {#function-kit-tooltip}
 
@@ -323,3 +305,9 @@ class layout_host;
 <!-- doc-content:tests:start -->
 
 <!-- doc-content:tests:end -->
+
+<!-- doc-legacy-anchors:start -->
+<a id="function-kit-prompt-facts"></a>
+<a id="function-kit-prompt-facts-1"></a>
+<a id="symbol-kit-prompt-sign"></a>
+<!-- doc-legacy-anchors:end -->

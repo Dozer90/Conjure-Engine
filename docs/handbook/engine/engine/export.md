@@ -44,13 +44,21 @@ What <code>export_run::advance()</code> does about a tool a step runs (cmake in 
 
 ## Type Aliases
 
+### `hidden_line_fn` {#symbol-hidden-line-fn}
+
+```cpp
+using hidden_line_fn = std::function<void(core::log_level level, std::string_view line)>;
+```
+
+Gets a line of an export that the log level keeps out of the log.
+
 ### `progress_fn` {#symbol-progress-fn}
 
 ```cpp
 using progress_fn = std::function<void(std::string_view step, f32 fraction)>;
 ```
 
-Called before each step with its name and the fraction of steps completed so far, and with &quot;done&quot; after the last. The call comes from inside <code>export_pipeline::run()</code>, <code>begin()</code> or <code>export_run::advance()</code>: the callback must not call into the run it reports on, nor destroy it.
+Called before each step with its name and the fraction of steps completed so far, and with &quot;done&quot; after the last. With <code>export_settings::checkStartup</code>, step 6 is told as &quot;<code>write_project</code>&quot;, as &quot;<code>check_startup</code>&quot; while the game is checked, and as &quot;<code>write_project</code>&quot; again when its files go to their place; &quot;<code>check_startup</code>&quot; once more says that they had changed since the check, which ends the run. The call comes from inside <code>export_pipeline::run()</code>, <code>begin()</code> or <code>export_run::advance()</code>: the callback must not call into the run it reports on, nor destroy it.
 
 ## Forward Declarations
 
@@ -76,6 +84,16 @@ struct state;
     <span class="k">const</span> std::filesystem::path &amp;project);</code></pre></div>
 
 <p>Adds the <code>Conjure.Ui</code> reference to the scripts project at <code>project</code> in place when the project references <code>Conjure.Managed.dll</code> and not <code>Conjure.Ui</code>, as every <code>Game.csproj</code> the editor wrote before <code>Conjure.Ui</code> existed does; <code>true</code> when it replaced the file. Anything else is left as it is and gives <code>false</code>: a path with no regular file, a symbolic link (replacing it would not change its target), a project that names <code>Conjure.Ui</code> already (it is not written, so the file is unchanged) or does not reference <code>Conjure.Managed.dll</code>, and text with nowhere to put the reference (<code><a href="#function-game-project-with-ui-reference-1">game_project_with_ui_reference</a>()</code> refuses it); the build then reports what is wrong with the file. The new text is <code><a href="#function-game-project-with-ui-reference-1">game_project_with_ui_reference</a>()</code>&#x27;s, written through <code>core::vfs::write_native_file_atomic</code>, so the file holds the old bytes or the new ones; a read-only file is not replaced. <code>IO_FAILURE</code> (core) naming the file when it cannot be read or replaced.</p>
+
+#### `addon_build_arguments` {#function-addon-build-arguments}
+
+<div class="function-declaration" id="function-addon-build-arguments-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;std::vector&lt;std::string&gt;&gt; addon_build_arguments(
+    <span class="k">const</span> <a href="project/project.html">project</a> &amp;loaded,
+    std::string_view name,
+    <span class="k">const</span> std::filesystem::path &amp;folder,
+    std::string_view configuration);</code></pre></div>
+
+<p>What cmake is told, in the project&#x27;s folder, to build the C++ add-on <code>name</code> in <code>folder</code>: the preset that &quot;extensions&quot;: {&quot;build&quot;: ...} of the project names, else the build folder CMake has configured in <code>folder</code>/build. <code>INVALID_STATE</code> (core), saying what the person has to set up, when there is neither or the preset&#x27;s name is not safe. Step 1 of an export and <code>module.build</code> share it.</p>
 
 #### `deep_build_folder_message` {#function-deep-build-folder-message}
 
@@ -108,12 +126,26 @@ struct state;
 
 <p>The text of a game&#x27;s scripts project (<code>Game.csproj</code>) with a reference to <code>Conjure.Ui.dll</code> in ConjureManagedDir, the way the game template managed/Conjure.Templates/Game/Game.csproj holds it: right after the element of the text&#x27;s <code>Conjure.Managed</code> reference (its &lt;/Reference&gt;, or its &quot;/&gt;&quot; when it closes itself) with that reference&#x27;s indentation, so it shares that reference&#x27;s ItemGroup and any condition on it; in an ItemGroup of its own before the last &lt;/Project&gt; when there is no such reference, or when that reference does not end before the next Reference or the end of its ItemGroup. Text inside XML comments is ignored throughout. The added lines end as the text&#x27;s do (CRLF when it holds one, LF otherwise) and nothing else changes. Nothing (nullopt) when the text already names Include=&quot;<code>Conjure.Ui</code>&quot;. <code>INVALID_ARGUMENT</code> (core) when there is neither a place after a <code>Conjure.Managed</code> reference nor a &lt;/Project&gt;.</p>
 
+#### `is_safe_tool_argument` {#function-is-safe-tool-argument}
+
+<div class="function-declaration" id="function-is-safe-tool-argument-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> is_safe_tool_argument(
+    std::string_view text) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True for a non-empty text of letters, digits, <code>&#x27;_&#x27;</code>, &#x27;-&#x27;, and &#x27;.&#x27; that does not start with &#x27;-&#x27;, so that no tool can read it as an option.</p>
+
 #### `is_usable_dotnet_sdk_version` {#function-is-usable-dotnet-sdk-version}
 
 <div class="function-declaration" id="function-is-usable-dotnet-sdk-version-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> is_usable_dotnet_sdk_version(
     std::string_view version) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True when <code>version</code>, the text <code>dotnet --version</code> prints (&quot;10.0.103&quot;, &quot;11.0.100-preview.1&quot;), names <code><a href="#function-required-dotnet-sdk-version-1">required_dotnet_sdk_version</a>()</code> or a later SDK. Major, minor and patch compare as numbers, and a prerelease of the required version itself is older than it. Whitespace around the text is ignored; text that does not start with three dot-separated numbers, or that continues after them with anything but a &#x27;-&#x27; or &#x27;+&#x27; suffix, is <code>false</code>.</p>
+
+#### `lock_addon_builds` {#function-lock-addon-builds}
+
+<div class="function-declaration" id="function-lock-addon-builds-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<a href="../core/file-lock/file-lock.html">core::file_lock</a>&gt; lock_addon_builds(
+    <span class="k">const</span> <a href="project/project.html">project</a> &amp;loaded);</code></pre></div>
+
+<p>Takes .conjure/addon_build.lock in the project&#x27;s folder. Two cmakes at once spoil each other&#x27;s files, and one must not write a binary that is being copied. <code>module.build</code> holds it until the cmake of <code><a href="#function-addon-build-arguments-1">addon_build_arguments</a>()</code> has ended. An export of a game with C++ add-ons holds it from <code>begin()</code> until step 4 has copied them, also when it builds none. <code>INVALID_STATE</code> (core), with a text for the person, while another one has it, in this editor or in a second one. Not held on a volume without locks.</p>
 
 #### `missing_dotnet_sdk_message` {#function-missing-dotnet-sdk-message}
 

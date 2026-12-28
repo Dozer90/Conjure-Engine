@@ -237,7 +237,7 @@ class CONJURE_API editor_application final : public editor_host
 
 <div class="function-declaration" id="function-startup-problem-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;startup_problem() <span class="k">const</span> <span class="k">noexcept</span> <span class="k">override</span>;</code></pre></div>
 
-<p>The sentence that says why --project could not be opened when the editor started on the start screen instead (<code>falls_back_to_start_screen</code>): &quot;The project &#x27;&lt;folder&gt;&#x27; could not be opened: &lt;reason&gt;&quot;. Empty otherwise, and again once a <code>project.open</code> restarted the engine.</p>
+<p>The sentence that says why --project could not be opened when the editor started on the start screen instead (<code>falls_back_to_start_screen</code>): &quot;The project &#x27;&lt;folder&gt;&#x27; could not be opened: &lt;reason&gt;&quot;. Later, why a restart over another project was dropped, why an old project could not be renamed, or why the engine did not start over another project. Empty otherwise, and again once a <code>project.open</code> restarted the engine.</p>
 
 #### `startup_scene_warning` {#function-startup-scene-warning}
 

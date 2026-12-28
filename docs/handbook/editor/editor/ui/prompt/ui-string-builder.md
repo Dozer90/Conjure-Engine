@@ -58,11 +58,26 @@ class CONJURE_API string_builder final
 <div class="function-declaration" id="function-append-asset-ref-1"><pre><code><a href="ui-string-builder.html">string_builder</a> &amp;append_asset_ref(
     std::string_view path);</code></pre></div>
 
-<p>An asset, a file or a folder by its path: its icon and its name. The name is never split between lines.</p>
+<p>A file or folder of the project&#x27;s assets, by its path (&quot;assets://a/b.png&quot;, &quot;a/b.png&quot;): its icon and its name. The name is never split between lines. Resting the pointer on it shows the path, a click shows the file in the Assets panel. A path outside the assets is plain text instead (<code>append_strong</code>).</p>
 
 <div class="function-declaration" id="function-append-asset-ref-2"><pre><code><a href="ui-string-builder.html">string_builder</a> &amp;append_asset_ref(
     std::string_view path,
     <a href="ui-prompt-icon.html">prompt_icon</a> icon);</code></pre></div>
+
+#### `append_file_ref` {#function-append-file-ref}
+
+<div class="function-declaration" id="function-append-file-ref-1"><pre><code><a href="ui-string-builder.html">string_builder</a> &amp;append_file_ref(
+    std::string_view path);</code></pre></div>
+
+<p>The same for a file that can lie outside the assets, by its path from the project&#x27;s folder (&quot;scripts/Swing.cs&quot;, &quot;assets/a/b.png&quot;) or its asset path. The Assets panel doesn&#x27;t show one outside, so that one has its tooltip and no link.</p>
+
+#### `append_name` {#function-append-name}
+
+<div class="function-declaration" id="function-append-name-1"><pre><code><a href="ui-string-builder.html">string_builder</a> &amp;append_name(
+    std::string_view name,
+    <a href="ui-prompt-icon.html">prompt_icon</a> icon);</code></pre></div>
+
+<p>The name of something that is no file of the project: an entity, a theme, a file still to import.</p>
 
 #### `append_note` {#function-append-note}
 
@@ -82,6 +97,11 @@ class CONJURE_API string_builder final
     std::string_view text);</code></pre></div>
 
 <p>Words that stand out from the rest of the line.</p>
+
+#### `append_warning` {#function-append-warning}
+
+<div class="function-declaration" id="function-append-warning-1"><pre><code><a href="ui-string-builder.html">string_builder</a> &amp;append_warning(
+    std::string_view text);</code></pre></div>
 
 #### `empty` {#function-empty}
 

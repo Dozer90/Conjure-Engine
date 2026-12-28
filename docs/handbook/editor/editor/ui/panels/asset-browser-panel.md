@@ -89,6 +89,12 @@ struct drop_plan;
 struct drop_progress;
 ```
 
+### `ui::prompt` {#symbol-ui-prompt}
+
+```cpp
+class prompt;
+```
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->

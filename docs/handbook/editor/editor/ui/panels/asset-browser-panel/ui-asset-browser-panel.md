@@ -90,6 +90,7 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mFolderRows</code></td><td><code class="signature">std::vector&lt;<a href="../../../../../engine/core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFolders</code></td><td><code class="signature">std::vector&lt;<a href="ui-asset-browser-panel-folder-row.html">folder_row</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mImport</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../asset-browser-panel.html">drop_<wbr>progress</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mImportList</code></td><td><code class="signature">std::shared_ptr&lt;<a href="../../prompt/ui-prompt.html">prompt</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mImportPath</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Import<wbr>Question<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">MISSING_<wbr>DIALOG_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"remove_missing"</span></code></td><td></td></tr>
@@ -167,7 +168,7 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <div class="function-declaration" id="function-confirm-missing-delete-1"><pre><code><span class="k">void</span> confirm_missing_delete(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>Remove References clears editable fields and removes the missing asset in one step. Closing an open scene also requires its separate confirmation. Nothing without a pending one, or when the file is back.</p>
+<p>Remove References clears editable fields and removes the missing asset in one step. Remove Anyway, its name when some places can&#x27;t be cleared, leaves those as dead links. Closing an open scene also requires its separate confirmation. Nothing without a pending one, or when the file is back. When something else uses the asset by now, the question stays and names what does. It also stays, with the reason, when the command refuses.</p>
 
 #### `confirm_pending_delete` {#function-confirm-pending-delete}
 
@@ -487,6 +488,14 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 <div class="function-declaration" id="function-reveal-file-1"><pre><code><span class="k">void</span> reveal_file(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="../../../../../engine/assets/asset-types.html#symbol-asset-id">assets::asset_id</a> &amp;id);</code></pre></div>
+
+#### `reveal_path` {#function-reveal-path}
+
+<div class="function-declaration" id="function-reveal-path-1"><pre><code><span class="k">void</span> reveal_path(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    std::string_view place);</code></pre></div>
+
+<p>Shows a file or folder by its place from the assets folder on (&quot;assets/textures/door.png&quot;).</p>
 
 #### `row_to_reveal` {#function-row-to-reveal}
 

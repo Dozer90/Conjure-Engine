@@ -57,6 +57,8 @@ class CONJURE_API kit_context final
 <tr><td>private</td><td><code class="signature">m<wbr>Keyboard<wbr>Tooltip<wbr>Id</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Keyboard<wbr>Tooltips<wbr>Held</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Keyboard<wbr>Tooltip<wbr>Since</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f64">f64</a></code></td><td><code class="signature"><span class="mi">0.0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLink</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLinkCheck</code></td><td><code class="signature">std::<wbr>function&lt;<wbr><span class="k">bool</span>(std::<wbr>string_<wbr>view)&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Metrics<wbr>Override</code></td><td><code class="signature"><span class="k">const</span> <a href="../paint/kit-text-metrics.html">text_metrics</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mNavIdSeen</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mNavKeyFrame</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -140,6 +142,13 @@ class CONJURE_API kit_context final
 
 <p>Ends a kit frame. When <code><a href="#function-canary-enabled-1">canary_enabled</a>()</code>, counts the canary vertices in the current ImGui context&#x27;s draw lists drawn this frame (every window begun in it, plus the foreground and background lists used in it; a window or list left alone still holds an earlier frame&#x27;s vertices, which are not counted again) and logs one <code>WARN</code> for each window that shows any for the first time. Inside the ImGui frame (or after Render, before the next NewFrame); an empty report without an ImGui context or with the canary off.</p>
 
+#### `follow_link` {#function-follow-link}
+
+<div class="function-declaration" id="function-follow-link-1"><pre><code><span class="k">void</span> follow_link(
+    std::string target) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Notes that the person clicked the name of a file or folder. Whoever owns the panels takes the note and shows the file there. A second click before that replaces the first.</p>
+
 #### `frame` {#function-frame}
 
 <div class="function-declaration" id="function-frame-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-u64">u64</a> frame() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -159,6 +168,13 @@ class CONJURE_API kit_context final
 <p>The icon registry, the built-in icons registered.</p>
 
 <div class="function-declaration" id="function-icons-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../icons/kit-icon-registry.html">icon_registry</a> &amp;icons() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `link_exists` {#function-link-exists}
+
+<div class="function-declaration" id="function-link-exists-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> link_exists(
+    std::string_view target) <span class="k">const</span>;</code></pre></div>
+
+<p>False for a file or folder that is gone. Without a check everything counts as there.</p>
 
 #### `metrics` {#function-metrics}
 
@@ -213,6 +229,13 @@ class CONJURE_API kit_context final
 
 <p>Sets the container that places measured widgets (<code><a href="#function-host-1">host</a>()</code>); <code>nullptr</code>: ImGui&#x27;s cursor.</p>
 
+#### `set_link_check` {#function-set-link-check}
+
+<div class="function-declaration" id="function-set-link-check-1"><pre><code><span class="k">void</span> set_link_check(
+    std::function&lt;<span class="k">bool</span>(std::string_view target)&gt; check);</code></pre></div>
+
+<p>Sets how a text finds out whether the file or folder it names is still there.</p>
+
 #### `set_metrics` {#function-set-metrics}
 
 <div class="function-declaration" id="function-set-metrics-1"><pre><code><span class="k">void</span> set_metrics(
@@ -255,6 +278,12 @@ class CONJURE_API kit_context final
 <div class="function-declaration" id="function-stock-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../kit-context.html#symbol-kit-stock-style">stock_style</a> stock() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The style the <code>STOCK_WIDGET</code> colours take globally (<code>DEFAULT_STOCK_STYLE</code>: <code>CANARY</code> in Debug builds). Setting it rewrites the current ImGui context&#x27;s style when a theme was applied.</p>
+
+#### `take_link` {#function-take-link}
+
+<div class="function-declaration" id="function-take-link-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string take_link() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>What was clicked since the last call. Empty for nothing.</p>
 
 #### `tokens` {#function-tokens}
 

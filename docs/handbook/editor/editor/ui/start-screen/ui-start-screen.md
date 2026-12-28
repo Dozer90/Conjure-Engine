@@ -50,6 +50,7 @@ class CONJURE_API start_screen final
 <tr><td>public</td><td><code class="signature">CREATE_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"create_project"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEmptyScene</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEntries</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="ui-start-screen-entry.html">start_<wbr>screen_<wbr>entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mFiles</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../start-screen.html">project_<wbr>flow::<wbr>recent_<wbr>files</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mListed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mListedFrom</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../../user-settings/recent-project.html">recent_<wbr>project</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mNewFolder</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
@@ -87,13 +88,21 @@ class CONJURE_API start_screen final
 <div class="function-declaration" id="function-draw-1"><pre><code><span class="k">void</span> draw(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>Draws the screen over the main viewport&#x27;s work area (between the menu bar and the status bar). Does nothing outside an ImGui frame. The first draw in a frame takes the host&#x27;s startup problem (why --project could not be opened) as the Open problem, so the screen says it until the next Open attempt; drawing needs a current kit context, without which nothing is drawn.</p>
+<p>Draws the screen over the main viewport&#x27;s work area (between the menu bar and the status bar). Does nothing outside an ImGui frame. The first draw in a frame takes the host&#x27;s startup problem (why --project could not be opened) as the Open problem, so the screen says it until the next Open attempt, and the first draw after a question about renaming an old project takes it again (why the rename failed); drawing needs a current kit context, without which nothing is drawn.</p>
 
 #### `entries` {#function-entries}
 
 <div class="function-declaration" id="function-entries-1"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;<span class="k">const</span> <a href="ui-start-screen-entry.html">start_screen_entry</a>&gt; entries() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The recent projects as listed (<code><a href="#function-refresh-1">refresh</a>()</code> or the last <code><a href="#function-draw-1">draw</a>()</code>).</p>
+<p>The recent projects as listed (<code><a href="#function-refresh-1">refresh</a>()</code>, <code><a href="#function-follow-recent-1">follow_recent</a>()</code> or the last <code><a href="#function-draw-1">draw</a>()</code>).</p>
+
+#### `follow_recent` {#function-follow-recent}
+
+<div class="function-declaration" id="function-follow-recent-1"><pre><code><span class="k">void</span> follow_recent(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">bool</span> opens);</code></pre></div>
+
+<p>Brings <code><a href="#function-entries-1">entries</a>()</code> up to date for a list outside this screen (File &gt; Recent projects), each frame that list is drawn. <code>opens</code> in its first frame asks the disk again. What was known stays until the answers come.</p>
 
 #### `new_problem` {#function-new-problem}
 
@@ -130,7 +139,7 @@ class CONJURE_API start_screen final
 <div class="function-declaration" id="function-refresh-1"><pre><code><span class="k">void</span> refresh(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>Rebuilds the list from the context&#x27;s recent projects and checks again which folders still hold a project. The list is also rebuilt by itself whenever the recent projects change; the disk is read only then, never every frame.</p>
+<p>Rebuilds the list from the context&#x27;s recent projects and checks again which folders still hold a project. The list is also rebuilt by itself whenever the recent projects change; the disk is read only then, never every frame. A job reads it. The call waits a moment for the answers, and a drive that takes longer fills its entries in at a later <code><a href="#function-draw-1">draw</a>()</code>.</p>
 
 #### `remove_recent` {#function-remove-recent}
 
@@ -163,6 +172,10 @@ class CONJURE_API start_screen final
 
 <div class="function-declaration" id="function-sync-entries-1"><pre><code><span class="k">void</span> sync_entries(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `take_files` {#function-take-files}
+
+<div class="function-declaration" id="function-take-files-1"><pre><code><span class="k">void</span> take_files();</code></pre></div>
 
 #### `take_startup_problem` {#function-take-startup-problem}
 
