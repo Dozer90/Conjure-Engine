@@ -1133,8 +1133,12 @@ TEST_SUITE("editor/ui/panels/asset_properties_panel") {
         view.panel.show(view.add("brick.png"), true);
         view.wait_for("2 x 2");
         const auto &record = view.uiKit.kit().record();
-        REQUIRE(record.find("pixelsPerUnit") != nullptr);
-        REQUIRE(record.find("pixelsPerUnit_value") != nullptr);
+        const auto &row = CONJURE_REQUIRE_NOT_NULL(record.find("pixelsPerUnit"));
+        const auto number = [](const kit::record_item &item) { return item.kind == kit::widget_kind::NUMBER_FIELD; };
+        REQUIRE(std::ranges::count_if(record.items(), number) == 1);
+        const auto field = std::ranges::find_if(record.items(), number);
+        CHECK(field->bounds.min.y >= row.bounds.min.y);
+        CHECK(field->bounds.max.y <= row.bounds.max.y);
         CHECK(record.find("spriteSheet") == nullptr);
         CHECK(record.find("spriteSheet_value") == nullptr);
         const auto before = view.meta();

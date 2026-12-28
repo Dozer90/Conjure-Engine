@@ -6204,10 +6204,15 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         editor_test::ui_kit uiKit;
         editor_ui_test::drop_asset(editor, panel, scope, id->to_string(), math::vec2(150.0f, 420.0f));
         REQUIRE(imports.has_waiting_action());
-        const testing::log_capture logs;
+        // The broken file is this case's own, and the import says so once.
+        testing::log_capture logs;
+        logs.allow_errors();
+        editor.log().allow_errors();
         imports.tick(false);
         REQUIRE_FALSE(imports.has_waiting_action());
         CHECK(database.status_of(*id) == assets::asset_record_status::IMPORT_FAILED);
+        CHECK(logs.count(core::log_level::ERR) == 1);
+        CHECK(logs.contains(core::log_level::ERR, "import of assets://Broken.png failed"));
         CHECK(logs.contains(core::log_level::WARN, "entity.create failed"));
         CHECK(logs.contains(core::log_level::WARN, "'Broken.png' could not be imported"));
         CHECK(context.selection().empty());
@@ -6552,6 +6557,8 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         frame(two, false);
         frame(two, false);
         const auto target = scenePanel.rect_min() + scenePanel.rect_size() * 0.5f;
+        // The line is Info, which the person's Console shows and the test editor leaves out.
+        const editor_test::info_log_scope information = {};
         const testing::log_capture logs;
         frame(two, true);
         frame(two + math::vec2(30.0f, 0.0f), true);

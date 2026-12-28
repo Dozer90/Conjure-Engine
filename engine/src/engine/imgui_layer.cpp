@@ -5,6 +5,7 @@
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_time.h"
 #include "conjure/engine/log_category.h"
+#include "conjure/engine/ui_event_router.h"
 
 #include "conjure/core/log.h"
 #include "conjure/platform/input.h"
@@ -432,8 +433,10 @@ void imgui_layer::on_imgui_end(engine_context &context) {
         if (mPlacePointer && mButtonsDown == 0 && game_takes_mouse(true)) {
             mPlacePointer = false;
             const platform::event move = platform::mouse_move_event{.position = point};
-            if (context.ui != nullptr) {
-                (void) context.ui->route_event(move);
+            // Through the router, as the pump sends one: the picture has its own pixels, and only the router maps
+            // the window's to them.
+            if (ui_event_router *router = context.app != nullptr ? context.app->current_ui_event_router() : nullptr) {
+                (void) router->route_event(move);
             }
             context.input->skip_next_mouse_delta();
             context.input->apply(move);
