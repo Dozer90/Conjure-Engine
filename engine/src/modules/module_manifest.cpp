@@ -3,6 +3,7 @@
 #include "conjure/modules/module_error.h"
 #include "modules/log_category.h"
 #include "modules/manifest_paths.h"
+#include "modules/path_text.h"
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
@@ -23,6 +24,7 @@
 using namespace conjure;
 using namespace conjure::core;
 using namespace conjure::modules;
+using conjure::modules::detail::path_text;
 
 namespace {
 
@@ -36,15 +38,6 @@ namespace {
     /*=======================================================================*/
     /*=======================================================================*/
     // Error helpers: every message carries the source and the JSON pointer of the member.
-
-    /// <summary>
-    /// The path of a manifest in a message, as UTF-8. generic_string() throws on Windows for a letter that the code
-    /// page of the process does not have.
-    /// </summary>
-    [[nodiscard]] std::string source_name(const std::filesystem::path &path) {
-        const std::u8string text = path.generic_u8string();
-        return std::string(text.begin(), text.end());
-    }
 
     error invalid(std::string_view source, std::string_view pointer, std::string_view reason) {
         return core::make_error(module_error::MANIFEST_INVALID, "{}: {}: {}", source, pointer, reason);
@@ -391,15 +384,15 @@ result<module_manifest> conjure::modules::load_module_manifest(const std::filesy
         return core::make_error(
           module_error::MANIFEST_NOT_FOUND,
           "manifest '{}' does not exist",
-          source_name(path)
+          path_text(path)
         );
     }
 
     result<json::document> parsed = json::document::parse_file(path);
     if (!parsed.has_value()) {
-        return invalid(source_name(path), "", parsed.get_error().message());
+        return invalid(path_text(path), "", parsed.get_error().message());
     }
-    return parse_manifest_root(parsed->root(), source_name(path));
+    return parse_manifest_root(parsed->root(), path_text(path));
 }
 
 

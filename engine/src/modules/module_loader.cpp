@@ -1,6 +1,7 @@
 #include "modules/module_loader.h"
 
 #include "conjure/modules/module_error.h"
+#include "modules/path_text.h"
 #include "modules/shadow_copy.h"
 
 #include "conjure/core/assert.h"
@@ -17,6 +18,7 @@
 using namespace conjure;
 using namespace conjure::core;
 using namespace conjure::modules;
+using conjure::modules::detail::path_text;
 
 namespace {
     std::string utf8_of(const std::filesystem::path &path) {
@@ -73,7 +75,7 @@ result<void> conjure::modules::detail::check_module_binary(
           module_error::SHARED_LIBRARIES_DISABLED,
           "module '{}' needs the shared library '{}' but this host does not load shared libraries",
           manifest.name,
-          binaryPath.generic_string()
+          path_text(binaryPath)
         );
     }
 
@@ -83,7 +85,7 @@ result<void> conjure::modules::detail::check_module_binary(
           module_error::BINARY_NOT_FOUND,
           "module '{}': binary '{}' does not exist",
           manifest.name,
-          binaryPath.generic_string()
+          path_text(binaryPath)
         );
     }
     return {};
@@ -158,7 +160,7 @@ result<modules::detail::opened_binary> conjure::modules::detail::open_module_bin
           module_error::ENTRY_SYMBOL_MISSING,
           "module '{}': '{}' does not export {} (is it built with CONJURE_DECLARE_MODULE?)",
           manifest.name,
-          binaryPath.generic_string(),
+          path_text(binaryPath),
           missing
         );
     }

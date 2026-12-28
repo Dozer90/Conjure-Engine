@@ -6,6 +6,7 @@
 #include "modules/log_category.h"
 #include "modules/module_loader.h"
 #include "modules/module_record.h"
+#include "modules/path_text.h"
 #include "modules/shadow_copy.h"
 
 #include "conjure/core/assert.h"
@@ -32,6 +33,7 @@
 using namespace conjure;
 using namespace conjure::core;
 using namespace conjure::modules;
+using conjure::modules::detail::path_text;
 
 namespace {
     error sync_point_error(const char *operation) {
@@ -151,7 +153,7 @@ namespace {
                   module_error::EXPORT_FAILED,
                   "module '{}': cannot copy '{}': {}",
                   moduleName,
-                  entryPath.generic_string(),
+                  path_text(entryPath),
                   statusFailure
                     ? core::system_error_message(statusFailure)
                     : std::string("it is neither a file nor a folder")
@@ -170,8 +172,8 @@ namespace {
                   module_error::EXPORT_FAILED,
                   "module '{}': cannot copy '{}' to '{}': {}",
                   moduleName,
-                  entryPath.generic_string(),
-                  destination.generic_string(),
+                  path_text(entryPath),
+                  path_text(destination),
                   core::system_error_message(copyFailure)
                 );
             }
@@ -182,7 +184,7 @@ namespace {
               module_error::EXPORT_FAILED,
               "module '{}': cannot list '{}': {}",
               moduleName,
-              source.generic_string(),
+              path_text(source),
               core::system_error_message(failure)
             );
         }
@@ -207,7 +209,7 @@ namespace {
               module_error::EXPORT_FAILED,
               "module '{}': cannot resolve '{}': {}",
               moduleName,
-              source.generic_string(),
+              path_text(source),
               core::system_error_message(failure)
             );
         }
@@ -216,8 +218,8 @@ namespace {
               module_error::EXPORT_FAILED,
               "module '{}': '{}' links back to '{}', a folder that contains it",
               moduleName,
-              source.generic_string(),
-              canonicalSource.generic_string()
+              path_text(source),
+              path_text(canonicalSource)
             );
         }
         std::filesystem::create_directories(core::native_path(target), failure);
@@ -226,7 +228,7 @@ namespace {
               module_error::EXPORT_FAILED,
               "module '{}': cannot create '{}': {}",
               moduleName,
-              target.generic_string(),
+              path_text(target),
               core::system_error_message(failure)
             );
         }
@@ -264,7 +266,7 @@ namespace {
               module_error::EXPORT_FAILED,
               "module '{}': cannot list '{}': {}",
               moduleName,
-              folder.generic_string(),
+              path_text(folder),
               core::system_error_message(failure)
             );
         }
@@ -276,7 +278,7 @@ namespace {
                   module_error::EXPORT_FAILED,
                   "module '{}': cannot remove '{}' left by an earlier export: {}",
                   moduleName,
-                  byProduct.generic_string(),
+                  path_text(byProduct),
                   core::system_error_message(failure)
                 );
             }
@@ -307,7 +309,7 @@ namespace {
               module_error::EXPORT_FAILED,
               "module '{}': cannot resolve '{}': {}",
               moduleName,
-              source.generic_string(),
+              path_text(source),
               core::system_error_message(failure)
             );
         }
@@ -318,7 +320,7 @@ namespace {
               module_error::EXPORT_FAILED,
               "module '{}': cannot resolve '{}': {}",
               moduleName,
-              target.generic_string(),
+              path_text(target),
               core::system_error_message(failure)
             );
         }
@@ -357,7 +359,7 @@ namespace {
               module_error::BINARY_COPY_FAILED,
               "module '{}': cannot shadow copy '{}': {}",
               record.manifest.name,
-              record.binaryPath.generic_string(),
+              path_text(record.binaryPath),
               created.get_error().message()
             );
         }
@@ -432,7 +434,7 @@ module_manager::~module_manager() {
           LOG_MODULES,
           "module '{}' is FAULTED; its binary '{}' stays mapped until the process exits",
           record->manifest.name,
-          record->library.path().generic_string()
+          path_text(record->library.path())
         );
         record->library.leak();
     }
@@ -533,7 +535,7 @@ result<discover_report> module_manager::discover(const std::filesystem::path &se
         return core::make_error(
           module_error::MANIFEST_NOT_FOUND,
           "module search directory '{}' does not exist",
-          searchDirectory.generic_string()
+          path_text(searchDirectory)
         );
     }
 
@@ -560,12 +562,12 @@ result<discover_report> module_manager::discover(const std::filesystem::path &se
         return core::make_error(
           module_error::MANIFEST_NOT_FOUND,
           "cannot list module search directory '{}': {}",
-          searchDirectory.generic_string(),
+          path_text(searchDirectory),
           core::system_error_message(failure)
         );
     }
     const auto byDirectoryName = [](const std::filesystem::path &left, const std::filesystem::path &right) {
-        return left.parent_path().filename().generic_string() < right.parent_path().filename().generic_string();
+        return path_text(left.parent_path().filename()) < path_text(right.parent_path().filename());
     };
     std::sort(manifests.begin(), manifests.end(), byDirectoryName);
 
@@ -582,7 +584,7 @@ result<discover_report> module_manager::discover(const std::filesystem::path &se
       LOG_MODULES,
       "discovered {} module(s) in '{}' ({} rejected)",
       report.added,
-      searchDirectory.generic_string(),
+      path_text(searchDirectory),
       report.rejected.size()
     );
     return report;
@@ -916,7 +918,7 @@ result<void> module_manager::export_layout(
               module_error::EXPORT_FAILED,
               "module '{}': the export would write over the module's own folder '{}'",
               manifest.name,
-              targetRoot.generic_string()
+              path_text(targetRoot)
             );
         }
         std::filesystem::create_directories(core::native_path(targetRoot), failure);
@@ -925,7 +927,7 @@ result<void> module_manager::export_layout(
               module_error::EXPORT_FAILED,
               "module '{}': cannot create '{}': {}",
               manifest.name,
-              targetRoot.generic_string(),
+              path_text(targetRoot),
               core::system_error_message(failure)
             );
         }
@@ -955,7 +957,7 @@ result<void> module_manager::export_layout(
                   "module '{}': no {} binaries at '{}'; build the project in {} first",
                   manifest.name,
                   to_string(triplet),
-                  sourceBin.generic_string(),
+                  path_text(sourceBin),
                   to_string(targetConfig)
                 );
             }
@@ -977,7 +979,7 @@ result<void> module_manager::export_layout(
                   module_error::EXPORT_FAILED,
                   "module '{}': managed assembly '{}' does not exist",
                   manifest.name,
-                  source.generic_string()
+                  path_text(source)
                 );
             }
             std::filesystem::create_directories(core::native_path(target.parent_path()), failure);
@@ -986,7 +988,7 @@ result<void> module_manager::export_layout(
                   module_error::EXPORT_FAILED,
                   "module '{}': cannot create '{}': {}",
                   manifest.name,
-                  target.parent_path().generic_string(),
+                  path_text(target.parent_path()),
                   core::system_error_message(failure)
                 );
             }
@@ -1001,13 +1003,13 @@ result<void> module_manager::export_layout(
                   module_error::EXPORT_FAILED,
                   "module '{}': cannot copy '{}' to '{}': {}",
                   manifest.name,
-                  source.generic_string(),
-                  target.generic_string(),
+                  path_text(source),
+                  path_text(target),
                   core::system_error_message(failure)
                 );
             }
         }
-        CONJURE_LOG_INFO(LOG_MODULES, "exported module '{}' to '{}'", manifest.name, targetRoot.generic_string());
+        CONJURE_LOG_INFO(LOG_MODULES, "exported module '{}' to '{}'", manifest.name, path_text(targetRoot));
     }
     return {};
 }
@@ -1113,7 +1115,7 @@ result<module_id> module_manager::register_manifest(
       "registered module '{}' {} ({})",
       record.manifest.name,
       record.manifest.version,
-      staticDesc != nullptr ? "static" : rootDirectory.generic_string()
+      staticDesc != nullptr ? "static" : path_text(rootDirectory)
     );
     return record.id;
 }

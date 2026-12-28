@@ -47,6 +47,7 @@ conjure_add_module(modules
         module_service.cpp
         module_types.cpp
         module_version.cpp
+        path_text.h
         shadow_copy.h
         shadow_copy.cpp
     PUBLIC_DEPS

@@ -2,6 +2,7 @@
 
 #include "conjure/modules/module_error.h"
 #include "modules/log_category.h"
+#include "modules/path_text.h"
 
 #include "conjure/core/assert.h"
 #include "conjure/core/clock.h"
@@ -25,6 +26,7 @@
 using namespace conjure;
 using namespace conjure::core;
 using namespace conjure::modules;
+using conjure::modules::detail::path_text;
 
 namespace {
     /// <summary>
@@ -48,8 +50,8 @@ namespace {
             return core::make_error(
               module_error::BINARY_COPY_FAILED,
               "cannot copy '{}' to '{}': {}",
-              source.generic_string(),
-              destination.generic_string(),
+              path_text(source),
+              path_text(destination),
               core::system_error_message(failure)
             );
         }
@@ -124,9 +126,9 @@ namespace {
             CONJURE_LOG_WARN(
               LOG_MODULES,
               "module cache: cannot remove '{}' ({}); the folder '{}' stays for a later start",
-              removal.firstKept.generic_string(),
+              path_text(removal.firstKept),
               removal.firstError,
-              classicDirectory.generic_string()
+              path_text(classicDirectory)
             );
             lock.release();
             return;
@@ -172,14 +174,14 @@ namespace {
             CONJURE_LOG_WARN(
               LOG_MODULES,
               "module cache: another running instance appears to use '{}'",
-              cacheDirectory.generic_string()
+              path_text(cacheDirectory)
             );
         }
         if (!scan.firstLockless.empty()) {
             CONJURE_LOG_WARN(
               LOG_MODULES,
               "module cache: '{}' has no lock file; delete it once no editor runs on this project",
-              scan.firstLockless.generic_string()
+              path_text(scan.firstLockless)
             );
         }
         if (scan.unknownCount > 0) {
@@ -187,7 +189,7 @@ namespace {
               LOG_MODULES,
               "module cache: kept {} folder(s) whose instance may still run, first '{}': {}",
               scan.unknownCount,
-              scan.firstUnknown.generic_string(),
+              path_text(scan.firstUnknown),
               scan.firstUnknownError
             );
         }
@@ -196,7 +198,7 @@ namespace {
               LOG_MODULES,
               "module cache: {} leftover folder(s) kept for a later start in '{}'",
               scan.leftover,
-              cacheDirectory.generic_string()
+              path_text(cacheDirectory)
             );
         }
     }
@@ -268,7 +270,7 @@ result<std::unique_ptr<modules::detail::shadow_cache_instance>> modules::detail:
         return core::make_error(
           module_error::BINARY_COPY_FAILED,
           "cannot create the shadow copy directory '{}': {}",
-          root.generic_string(),
+          path_text(root),
           core::system_error_message(failure)
         );
     }
@@ -283,7 +285,7 @@ result<std::unique_ptr<modules::detail::shadow_cache_instance>> modules::detail:
             return core::make_error(
               module_error::BINARY_COPY_FAILED,
               "cannot create the shadow copy instance folder '{}': {}",
-              directory.generic_string(),
+              path_text(directory),
               core::system_error_message(failure)
             );
         }
@@ -315,14 +317,14 @@ result<std::unique_ptr<modules::detail::shadow_cache_instance>> modules::detail:
               LOG_MODULES,
               "module cache on a file system without file locks ('{}'): other editors cannot tell this instance is "
               "alive, and leftover folders are kept",
-              directory.generic_string()
+              path_text(directory)
             );
             return std::make_unique<shadow_cache_instance>(directory, file_lock());
         }
         return core::make_error(
           module_error::BINARY_COPY_FAILED,
           "cannot lock the shadow copy instance folder '{}': {}",
-          directory.generic_string(),
+          path_text(directory),
           lock.get_error().message()
         );
     }
@@ -330,7 +332,7 @@ result<std::unique_ptr<modules::detail::shadow_cache_instance>> modules::detail:
     return core::make_error(
       module_error::BINARY_COPY_FAILED,
       "cannot create a shadow copy instance folder below '{}' after {} attempts",
-      root.generic_string(),
+      path_text(root),
       SHADOW_INSTANCE_CREATE_ATTEMPTS
     );
 }
@@ -360,7 +362,7 @@ result<std::filesystem::path> conjure::modules::detail::shadow_copy_binary(
         return core::make_error(
           module_error::BINARY_COPY_FAILED,
           "cannot create shadow copy directory '{}': {}",
-          targetDirectory.generic_string(),
+          path_text(targetDirectory),
           core::system_error_message(failure)
         );
     }
@@ -376,8 +378,8 @@ result<std::filesystem::path> conjure::modules::detail::shadow_copy_binary(
         return core::make_error(
           module_error::BINARY_COPY_FAILED,
           "cannot copy '{}' to '{}': {}",
-          binaryPath.generic_string(),
-          target.generic_string(),
+          path_text(binaryPath),
+          path_text(target),
           core::system_error_message(failure)
         );
     }
@@ -442,7 +444,7 @@ void conjure::modules::detail::clean_shadow_copy_cache(const std::filesystem::pa
                 CONJURE_LOG_WARN(
                   LOG_MODULES,
                   "shadow copy cache: cannot remove '{}' ({}); a loaded module may still hold it",
-                  classicPath.generic_string(),
+                  path_text(classicPath),
                   core::system_error_message(removeFailure)
                 );
             }
@@ -535,7 +537,7 @@ void conjure::modules::detail::clean_shadow_copy_cache(const std::filesystem::pa
         CONJURE_LOG_WARN(
           LOG_MODULES,
           "shadow copy cache: cannot list '{}': {}",
-          cacheDirectory.generic_string(),
+          path_text(cacheDirectory),
           core::system_error_message(failure)
         );
     }
