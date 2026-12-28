@@ -125,6 +125,7 @@ namespace conjure::editor {
         math::mat4 worldFromLocal = math::mat4(1.0f);
         math::vec3 origin = math::vec3(0.0f);       // the entity's position in the world
         bool drawn = true;                          // false for a camera or a light alone, which has no picture
+        bool sprite = false;                        // a sprite's flat quad, not a mesh's box
     };
 
     /// <summary>

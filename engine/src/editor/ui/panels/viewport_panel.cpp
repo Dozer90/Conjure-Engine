@@ -4,6 +4,7 @@
 #include "editor/core/overlay_shapes.h"
 #include "editor/core/scene_view.h"
 #include "editor/core/scene_view_items.h"
+#include "editor/core/view_range.h"
 #include "editor/kit/shaded_line.h"
 #include "editor/kit/widget_look.h"
 #include "editor/ui/display_text.h"
@@ -66,6 +67,7 @@
 #include <charconv>
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -478,8 +480,10 @@ namespace conjure::editor::ui {
         };
 
         /// <summary>
-        /// Pick before inserting the new object. A ray starts on the near plane, and the far plane limits
-        /// forward depth, not the length of an off-centre ray. Empty sky lands at the orbit target's depth.
+        /// Pick before inserting the new object. A ray starts on the near plane. In perspective the far limit is a
+        /// distance from the camera, and an object that reaches across it is drawn whole (view_range.h): it says which
+        /// objects the ray can land on, not how far along them. An orthographic ray ends at the flat far plane. Empty
+        /// sky lands at the orbit target's depth.
         /// </summary>
         [[nodiscard]] placement drop_position(editor_context &context, const math::vec2 &uv, bool twoD) {
             const auto &camera = context.camera();
@@ -492,19 +496,21 @@ namespace conjure::editor::ui {
             pick_context options = {};
             options.scene = &context.scene();
             options.jobs = context.engine_context().jobs;
-            const f32 along = glm::dot(ray.direction, forward);
-            if (!(along > 0.0f)) {
-                return {orbit, false};
-            }
-            options.maxDistance = (camera.far_plane() - camera.near_plane()) / along;
+            const view_range range = view_range_of(camera);
+            options.maxDistance = camera.is_orthographic() ? camera.far_plane() - camera.near_plane() :
+                                                             std::numeric_limits<f32>::infinity();
             auto candidates = gather_pick_candidates(*options.scene);
             // Selection also hits the framing boxes of lights, cameras and meshes with no CPU triangles.
-            // Only a real surface ahead of the near plane is a place to put an object. A ray inside a
-            // building starts at distance zero in its box but can still hit the floor triangles.
+            // Only a real surface ahead of the near plane, of an object the picture shows, is a place to put another. A
+            // ray inside a building starts at distance zero in its box but can still hit the floor triangles.
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
             const ecs::world &world = options.scene->world();
             const auto ids = pick_component_ids(*options.scene);
             std::erase_if(candidates, [&](const pick_candidate &candidate) {
+                const std::optional<pick_box> box = find_pick_box(*options.scene, ids, candidate.entity);
+                if (!box.has_value() || !range.reaches(sphere_of(*box))) {
+                    return true;
+                }
                 if (ids.mesh.is_valid() && world.has_raw(candidate.entity, ids.mesh)) {
                     const auto *raw = world.get_raw(candidate.entity, ids.mesh);
                     const auto *component = static_cast<const renderer::mesh_renderer_component *>(raw);
@@ -525,10 +531,13 @@ namespace conjure::editor::ui {
                 return {surface.point, true};
             }
             const auto ground = ray_plane_point(ray, math::vec3(0.0f), math::vec3(0.0f, 1.0f, 0.0f));
-            if (ground.has_value() && glm::dot(*ground - camera.position(), forward) <= camera.far_plane()) {
-                return {*ground, true};
+            if (!ground.has_value()) {
+                return {orbit, false};
             }
-            return {orbit, false};
+            const bool shown = camera.is_orthographic() ?
+              glm::dot(*ground - camera.position(), forward) <= camera.far_plane() :
+              range.reaches(*ground);
+            return shown ? placement{*ground, true} : placement{orbit, false};
         }
 
         [[nodiscard]] placement placement_position(
@@ -622,11 +631,11 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// The editor camera's clip-from-world matrix at the picture's shape: what the picture shows, the gizmo uses
-        /// and a pick casts through.
+        /// The editor camera's clip-from-world matrix at the picture's shape, as the picture is drawn: without a far
+        /// plane in perspective, where the view's range says what is too far away (view_range.h).
         /// </summary>
         [[nodiscard]] math::mat4 editor_clip_from_world(const editor_camera &camera, const math::vec2 &size) noexcept {
-            return camera.projection_matrix(size.x / std::max(size.y, 1.0f)) * camera.view_matrix();
+            return picture_clip_from_world(camera, size.x / std::max(size.y, 1.0f));
         }
 
         /*-------------------------------------------------------------------*/
@@ -699,10 +708,10 @@ namespace conjure::editor::ui {
 
         /// <summary>
         /// One level of the grid: its lines of constant u, then of constant v, each from end to end of the level's
-        /// stretch, cut to the picture once, in 'colour' at the level's opacity. Where the level fades with the
-        /// distance (3D), the part a line shows is drawn in GRID_SEGMENTS pieces, each shaded from its ends'
-        /// opacity, a clear piece left out. A minor level leaves out the lines a major one draws. Returns the lines
-        /// that showed.
+        /// stretch, cut to the view's range and to the picture once, in 'colour' at the level's opacity. Where the
+        /// level fades with the distance (3D), the part a line shows is drawn in GRID_SEGMENTS pieces, each shaded
+        /// from its ends' opacity, a clear piece left out. A minor level leaves out the lines a major one draws.
+        /// Returns the lines that showed.
         /// </summary>
         [[nodiscard]] u32 paint_grid_level(
           const kit::painter &paint,
@@ -711,6 +720,7 @@ namespace conjure::editor::ui {
           bool minor,
           const theme_colour &colour,
           const math::mat4 &clipFromWorld,
+          const view_range &range,
           const kit::rect &picture
         ) {
             const f32 width = paint.tokens().px(kit::metric::LINE_WIDTH);
@@ -722,10 +732,16 @@ namespace conjure::editor::ui {
                         continue;
                     }
                     const f32 at = static_cast<f32>(index) * level.step;
-                    const math::vec3 start = axis == 0 ? grid_point(layout.plane, at, level.low.y) :
-                      grid_point(layout.plane, level.low.x, at);
-                    const math::vec3 end = axis == 0 ? grid_point(layout.plane, at, level.high.y) :
-                      grid_point(layout.plane, level.high.x, at);
+                    const std::optional<world_segment> line = range.part_in_range(
+                      axis == 0 ? grid_point(layout.plane, at, level.low.y) :
+                        grid_point(layout.plane, level.low.x, at),
+                      axis == 0 ? grid_point(layout.plane, at, level.high.y) :
+                        grid_point(layout.plane, level.high.x, at)
+                    );
+                    if (!line.has_value()) {
+                        continue;
+                    }
+                    const auto &[start, end] = *line;
                     const std::optional<picture_segment> visible = clip_segment(clipFromWorld, start, end, picture);
                     if (!visible.has_value()) {
                         continue;
@@ -794,13 +810,14 @@ namespace conjure::editor::ui {
         /// Paints the overlays' world-space lines over the picture: each cut to what the camera shows, crisp along a
         /// row or a column, a trigger's dashed, its dashes running on along the lines of an outline that join (a small
         /// circle's segments are shorter than a dash). At most MAX_OVERLAY_LINES are handed to it a walk, those the
-        /// view cuts away included, after which it refuses the rest; a shape whose box the view cannot show is never
-        /// handed over (sees).
+        /// view cuts away included, after which it refuses the rest; a shape whose box the view cannot show, or that is
+        /// out of its range, is never handed over (sees).
         /// </summary>
         class overlay_painter final : public overlay_line_sink {
             private:
                 kit::painter mPaint;                // no default: the painter that draws nothing is the kit's own
                 math::mat4 mClipFromWorld = math::mat4(1.0f);
+                view_range mRange = {};
                 kit::rect mPicture = {};
                 f32 mWidth = 1.0f;
                 f32 mDash = 3.0f;
@@ -814,9 +831,15 @@ namespace conjure::editor::ui {
                 bool mDashRuns = false;
 
             public:
-                overlay_painter(const kit::painter &paint, const math::mat4 &clipFromWorld, const kit::rect &picture) :
+                overlay_painter(
+                  const kit::painter &paint,
+                  const math::mat4 &clipFromWorld,
+                  const view_range &range,
+                  const kit::rect &picture
+                ) :
                     mPaint(paint),
                     mClipFromWorld(clipFromWorld),
+                    mRange(range),
                     mPicture(picture),
                     mWidth(paint.tokens().px(kit::metric::LINE_WIDTH)),
                     mDash(paint.tokens().px(kit::metric::DASH)),
@@ -908,7 +931,8 @@ namespace conjure::editor::ui {
                 }
 
                 [[nodiscard]] bool sees(const math::aabb &bounds) const override {
-                    return box_in_view(mClipFromWorld, bounds);
+                    return box_in_view(mClipFromWorld, bounds) &&
+                      mRange.reaches(bounds.center(), glm::length(bounds.extents()));
                 }
 
             private:
@@ -1062,8 +1086,12 @@ namespace conjure::editor::ui {
         // Under the gizmo: the game camera's frame and the selection's outlines, a box's while one is drawn.
         const bool lightDrag = mLightHandles != nullptr && mLightHandles->is_dragging();
         const bool dragging = mBox != nullptr || mGizmo.is_dragging() || lightDrag;
-        mItems->project(editor_clip_from_world(context.camera(), mRectSize), context.debug_draw().icons,
-          context.current_view_mode() == editor_context::view_mode::TWO_D);
+        mItems->project(
+          editor_clip_from_world(context.camera(), mRectSize),
+          context.debug_draw().icons,
+          context.current_view_mode() == editor_context::view_mode::TWO_D,
+          view_range_of(context.camera())
+        );
         const std::optional<math::vec2> click = update_box(context, picture);
         draw_scene_marks(context, picture);
         // The picture was queued with the old selection. Pick after its marks, as the other tools do, so
@@ -1220,10 +1248,7 @@ namespace conjure::editor::ui {
             mBox->gatheredAt = now;
             ++mBoxGathers;
         }
-        const box_view view = {
-          .clipFromWorld = editor_clip_from_world(context.camera(), mRectSize),
-          .aspect = mRectSize.x / mRectSize.y
-        };
+        const box_view view = box_view_of(context.camera(), mRectSize.x / mRectSize.y);
         const box_mode mode = held_box_mode();
         const box_selection style = context.user_settings().boxSelection;
         const selection_set &selection = context.selection();
@@ -1250,10 +1275,7 @@ namespace conjure::editor::ui {
         const std::unique_ptr<box_drag> box = std::move(mBox);
         const box_mode mode = held_box_mode();
         // Found anew, for the scene as it is now: what the box took is what is selected, never a frame old.
-        const box_view view = {
-          .clipFromWorld = editor_clip_from_world(context.camera(), mRectSize),
-          .aspect = mRectSize.x / mRectSize.y
-        };
+        const box_view view = box_view_of(context.camera(), mRectSize.x / mRectSize.y);
         const std::vector<box_candidate> candidates = gather_box_candidates(context.scene());
         ++mBoxGathers;
         const std::vector<core::uuid> taken =
@@ -1584,11 +1606,12 @@ namespace conjure::editor::ui {
         }
         const theme &colours = shown_theme(context);
         const math::mat4 clipFromWorld = editor_clip_from_world(context.camera(), mRectSize);
+        const view_range range = view_range_of(context.camera());
         const kit::clip_scope clip(paint, picture);
         const theme_colour &minor = colours.chrome.grid;
         const theme_colour &major = colours.chrome.gridMajor;
-        mGridLines += paint_grid_level(paint, *layout, layout->minor, true, minor, clipFromWorld, picture);
-        mGridLines += paint_grid_level(paint, *layout, layout->major, false, major, clipFromWorld, picture);
+        mGridLines += paint_grid_level(paint, *layout, layout->minor, true, minor, clipFromWorld, range, picture);
+        mGridLines += paint_grid_level(paint, *layout, layout->major, false, major, clipFromWorld, range, picture);
     }
 
     void viewport_panel::draw_scene_marks(editor_context &context, const kit::rect &picture) {
@@ -1675,14 +1698,16 @@ namespace conjure::editor::ui {
         }
         const kit::painter paint = kit::painter::window();
         const math::mat4 clipFromWorld = editor_clip_from_world(context.camera(), mRectSize);
+        const view_range range = view_range_of(context.camera());
         if (flags.bounds) {
-            overlay_painter bounds(paint, clipFromWorld, picture);
-            const overlay_walk walk = mItems->draw_bounds(context.selection(), bounds);
+            // draw_bounds asks the range itself, by what each object draws and not by the upright box around it.
+            overlay_painter bounds(paint, clipFromWorld, view_range{}, picture);
+            const overlay_walk walk = mItems->draw_bounds(context.selection(), bounds, range);
             mBoundsDrawn = walk.shapes;
             mBoundsPartial = !walk.complete;
         }
         if (flags.physics) {
-            overlay_painter colliders(paint, clipFromWorld, picture);
+            overlay_painter colliders(paint, clipFromWorld, range, picture);
             mHulls->begin_frame();
             const auto *simulation = context.play().is_editing() ? nullptr : context.physics();
             const overlay_walk walk = emit_colliders(context.scene(), *mHulls, colliders, simulation);
@@ -1729,8 +1754,8 @@ namespace conjure::editor::ui {
         if (!context.debug_draw().icons || shapes.empty()) {
             return;
         }
-        // The marks reach past the far plane, which fits the scene's objects and not a camera's view: a depth in the
-        // middle everywhere leaves only the picture's sides and the eye to cut them.
+        // The marks reach past the view's far limit, which fits the scene's objects and not a camera's view: without a
+        // range, and with a depth in the middle everywhere, only the picture's sides and the eye cut them.
         math::mat4 clipFromWorld = editor_clip_from_world(context.camera(), mRectSize);
         for (i32 column = 0; column < 4; ++column) {
             clipFromWorld[column][2] = clipFromWorld[column][3] * 0.5f;
@@ -1738,7 +1763,7 @@ namespace conjure::editor::ui {
         const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
         const f32 aspect = game_aspect(context);
         const kit::painter paint = kit::painter::window();
-        overlay_painter lines(paint, clipFromWorld, picture);
+        overlay_painter lines(paint, clipFromWorld, view_range{}, picture);
         // The selected ones first, so none of them is among those a crowded view leaves out.
         for (const bool selected : {true, false}) {
             for (const object_shape &shape : shapes) {

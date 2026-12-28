@@ -36,7 +36,8 @@ namespace conjure::editor {
 
         /// <summary>
         /// How far a clip-space point lies inside each plane that cuts the view in depth: the eye, the far plane and
-        /// the near one (reverse-Z: z from 0 at the far plane to w at the near one). Below 0 is outside.
+        /// the near one (reverse-Z: z from 0 at the far plane to w at the near one). Below 0 is outside. The picture
+        /// of a perspective view has no far plane, so there z is above 0 everywhere.
         /// </summary>
         [[nodiscard]] std::array<f32, 3> box_depths(const math::vec4 &clip) noexcept {
             return {clip.w - BOX_MIN_W, clip.z, clip.w - clip.z};
@@ -239,10 +240,19 @@ namespace conjure::editor {
               .guid = *guid,
               .origin = box->origin,
               .corners = box_corners(*box),
-              .drawn = box->drawn
+              .drawn = box->drawn,
+              .sphere = sphere_of(*box),
             });
         }
         return candidates;
+    }
+
+    box_view box_view_of(const editor_camera &camera, f32 aspect) noexcept {
+        return {
+          .clipFromWorld = picture_clip_from_world(camera, aspect),
+          .aspect = aspect,
+          .range = view_range_of(camera),
+        };
     }
 
     bool box_takes(
@@ -251,6 +261,9 @@ namespace conjure::editor {
       const box_area &area,
       box_selection style
     ) noexcept {
+        if (!view.range.reaches(candidate.sphere)) {
+            return false;
+        }
         const math::vec2 low = glm::min(area.from, area.to);
         const math::vec2 high = glm::max(area.from, area.to);
         const bool mindsDepth = box_minds_depth(candidate, view.clipFromWorld);

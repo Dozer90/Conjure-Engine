@@ -193,7 +193,8 @@ namespace conjure::editor::ui {
     /// <summary>
     /// A world segment cut to what the camera shows, in clip space before the divide (so a segment that passes behind a
     /// perspective camera's eye keeps its part in front): clip w at least PROJECTION_MIN_W, between the near and far
-    /// planes (reverse-Z: 0 to w) and inside the picture's four sides. Nullopt for a segment wholly outside, a matrix
+    /// planes (reverse-Z: 0 to w) and inside the picture's four sides. The matrix of a perspective picture has no far
+    /// plane, so nothing is cut there (editor/core/view_range.h). Nullopt for a segment wholly outside, a matrix
     /// or an end that gives no finite place.
     /// </summary>
     [[nodiscard]] std::optional<picture_segment> clip_segment(

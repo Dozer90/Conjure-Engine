@@ -846,14 +846,17 @@ picks at once, as before.
   and Ctrl switches each entity in or out. Shift and Ctrl on a plain click both switch the one entity.
 - **What it can take** is what a click can pick (`gather_box_candidates`), also what is hidden behind something else.
   Bounds turn with their entity (`find_pick_box`); a click's stay the upright world box around them. What lies behind
-  the camera or past its near and far planes does not count. An orthographic view, 2D included, takes a camera or a
-  light at any depth, since those are marks and no picture. The box is judged in the Scene view's own picture, whatever
-  `window.aspect_ratio` says.
+  the camera or nearer than its near plane does not count, and neither does what is beyond its far limit, by the rule
+  of the picture (amended 2026-12-29, 02_renderer.md R22). In perspective Far is a distance from the camera: an object
+  that reaches across it is drawn whole, and then all of it counts, while an object out of range does not count at all.
+  An orthographic view measures Far straight ahead and cuts there. It takes a camera or a light at any depth, 2D
+  included, since those are marks and no picture. In perspective a mark counts by the distance of its position. The box
+  is judged in the Scene view's own picture, whatever `window.aspect_ratio` says.
 - **The style** (`box_selection`, the user's `boxSelection`, 3.15) says when an entity counts:
 
 | Style | Menu | Takes an entity when |
 |---|---|---|
-| `ENCOMPASS`, the default | Encompass | the box holds all of its bounds; none may lie past the camera's planes |
+| `ENCOMPASS`, the default | Encompass | the box holds all of its bounds; none may lie behind the camera, nearer than its near plane, or past an orthographic view's Far |
 | `ORIGIN` | Origin | its origin is in the box |
 | `INTERSECT` | Intersect | the box touches its bounds, unless they fill the whole box, so a background stays out |
 
@@ -863,6 +866,14 @@ picks at once, as before.
   change of the scene or a step of the game, and in every frame while the game plays.
 
 `selection.box` (4.4) selects the same way for tools and tests.
+
+**The far limit in the Scene view (added 2026-12-29; `core/view_range`).** A drop on a surface or on the empty ground,
+the selection box, the icons, the grid, and the lines of the overlays take the limit from one place, so that they agree
+with the picture. In perspective it asks what the renderer asks: an object is in range when its centre is no further
+away than Far plus half its diagonal, and a point, such as an icon's, when its distance is at most Far. The grid ends
+at that distance. There these tools project with a matrix without a far plane, which cuts nothing. An orthographic view
+keeps its flat far plane. The automatic Far lies beyond every object up to 65,504 m away, so the limit shows only after
+`view.set_camera` has fixed one.
 
 ### 3.9 Gizmos (ui)
 
@@ -2758,6 +2769,8 @@ libraries; `tools/check_distribution_symbols.py` fails CI if the Distribution `c
   `triangle_narrow_phase_beats_bounds`, `sprite_quad`, `physics_mode_delegates`.
 - `test_box_select.cpp` (#381): the three styles, turned bounds, depth in perspective and orthographic views, the active
   entity, the modes, and `selection.box`; the drag itself is in `ui/panels/test_viewport_panel.cpp`.
+- `test_view_range.cpp`: how far the Scene picture shows things, in perspective and orthographic views; the tools that
+  ask it with a fixed Far are in `test_box_select.cpp`, `test_scene_view.cpp`, and `ui/panels/test_viewport_panel.cpp`.
 - `test_editor_camera.cpp`: `screen_ray_centre_matches_forward`, `focus_frames_bounds`.
 - `test_screenshot_service.cpp`: `null_rhi_not_available`, `fake_capture_writes_png_and_replies`,
   `jxl_decodes_to_the_png_pixels`, `format_follows_extension_unless_named`, `unknown_format_refused`.

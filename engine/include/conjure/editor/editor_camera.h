@@ -10,7 +10,9 @@
 // The editor viewport camera (docs/design/04_editor.md 4.1, 7): lives in core so view.pick, view.set_camera and
 // view.focus work headless. An orbit camera (position, target, up) with perspective or orthographic projection;
 // the reverse-Z convention of the renderer is used for the projection matrix so gizmos and picking agree with
-// what the renderer draws.
+// what the renderer draws. As in the renderer (docs/design/02_renderer.md R22), Far is a distance from the camera in
+// perspective, and an object that reaches across it is drawn whole; an orthographic view measures it straight ahead and
+// cuts there.
 
 namespace conjure::editor {
 
@@ -187,7 +189,9 @@ namespace conjure::editor {
             [[nodiscard]] math::mat4 world_from_view() const noexcept;
 
             /// <summary>
-            /// Reverse-Z projection for a viewport aspect ratio (width / height); a non-positive aspect uses 1.
+            /// Reverse-Z projection for a viewport aspect ratio (width / height); a non-positive aspect uses 1. It has
+            /// a far plane in perspective too, where the picture has none, so that rays and the gizmo can unproject
+            /// depth 0. It is not the test for what is too far away to show.
             /// </summary>
             [[nodiscard]] math::mat4 projection_matrix(f32 aspectRatio) const noexcept;
 

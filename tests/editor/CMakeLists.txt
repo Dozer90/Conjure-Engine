@@ -88,6 +88,7 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_undo_payload_store.cpp
     test_undo_stack.cpp
     test_user_settings.cpp
+    test_view_range.cpp
     game_ui/test_commands_game_ui.cpp
     game_ui/test_game_ui_codegen.cpp
     game_ui/hud_test_support.h

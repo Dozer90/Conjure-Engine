@@ -206,8 +206,9 @@ namespace conjure::editor {
             const auto has = [&mask](ecs::component_id id) {
                 return id.is_valid() && mask.test(id);
             };
-            const bool renderable = (has(ids.mesh) && world.is_component_enabled(entity, ids.mesh)) ||
-              (has(ids.sprite) && world.is_component_enabled(entity, ids.sprite));
+            const bool meshShown = has(ids.mesh) && world.is_component_enabled(entity, ids.mesh);
+            const bool spriteShown = has(ids.sprite) && world.is_component_enabled(entity, ids.sprite);
+            const bool renderable = meshShown || spriteShown;
             const bool framed = has(ids.camera) || has(ids.light);
             if (!renderable && !framed) {
                 return std::nullopt;
@@ -218,22 +219,27 @@ namespace conjure::editor {
                 return pick_box{.local = fixed_box(origin), .origin = origin, .drawn = renderable};
             }
             const auto matrix = prepared != nullptr ? *prepared : computed->to_matrix();
-            return pick_box{.local = local, .worldFromLocal = matrix, .origin = origin};
+            return pick_box{
+              .local = local,
+              .worldFromLocal = matrix,
+              .origin = origin,
+              .sprite = spriteShown && !meshShown,
+            };
         }
 
         [[nodiscard]] std::optional<math::aabb> bounds_of(
           const scene::scene &scene,
           const pick_components &ids,
-          ecs::entity entity,
-          const math::mat4 *prepared = nullptr
+          ecs::entity entity
         ) {
-            const std::optional<pick_box> box = box_of(scene, ids, entity, prepared);
-            if (!box.has_value()) {
-                return std::nullopt;
-            }
-            const math::aabb bounds = box->local.transformed(box->worldFromLocal);
-            return bounds.is_valid() ? bounds : fixed_box(box->origin);
+            const std::optional<pick_box> box = box_of(scene, ids, entity);
+            return box.has_value() ? std::optional(world_box(*box)) : std::nullopt;
         }
+    }
+
+    math::aabb world_box(const pick_box &box) noexcept {
+        const math::aabb bounds = box.local.transformed(box.worldFromLocal);
+        return bounds.is_valid() ? bounds : fixed_box(box.origin);
     }
 
     math::aabb drawn_box(
@@ -275,13 +281,13 @@ namespace conjure::editor {
         return local;
     }
 
-    std::optional<math::aabb> prepared_bounds(
+    std::optional<pick_box> prepared_box(
       const scene::scene &scene,
       const pick_components &ids,
       ecs::entity entity,
       const math::mat4 &pose
     ) {
-        return bounds_of(scene, ids, entity, &pose);
+        return box_of(scene, ids, entity, &pose);
     }
 
     std::string_view to_string(pick_mode mode) noexcept {

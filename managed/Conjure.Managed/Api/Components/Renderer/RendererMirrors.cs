@@ -111,7 +111,9 @@ public struct Sprite : IComponent
 // Mirrors the renderer::camera nested in renderer.camera; 20 bytes.
 /// <summary>
 /// A camera's projection. The vertical field of view (radians) applies to a perspective camera, OrthographicHeight
-/// (metres visible vertically) to an orthographic one; the planes are metres along the forward axis.
+/// (metres visible vertically) to an orthographic one. NearPlane is in metres straight ahead. FarPlane is a distance
+/// from the camera in perspective, in metres, and an object that reaches across it is drawn whole. An orthographic
+/// camera measures FarPlane straight ahead, and cuts there.
 /// </summary>
 [NativeStruct("conjure.renderer.camera_data")]
 [StructLayout(LayoutKind.Sequential)]

@@ -24,7 +24,8 @@ core/                  editor_context, background_imports, command_dispatcher, c
                        undo_payload_store (private), script_build (private), play_controller,
                        persist_list, play_edit_log, picker, screenshot_service, headless_runner, editor_application,
                        editor_module_consumer, user_settings, editor_ui_host, theme, theme_library,
-                       theme_colour_math (private), scene_view, overlay_shapes, object_shapes and box_select (private), ...
+                       theme_colour_math (private), scene_view, overlay_shapes, object_shapes, box_select and
+                       view_range (private), ...
 core/themes/           the built-in themes (*.conjure-theme.json) and embed_builtin_themes.cmake, which writes them
                        into builtin_theme_data.cpp in the build tree at build time (core/builtin_theme_data.h)
 core/commands/         one file per command group (session, editor, theme, history, console, project, scene,
@@ -897,8 +898,9 @@ The shell after editor UX round 2 (2026-12-09):
   offers Create empty at the asset drop point. Hold right in 3D to look around and fly with WASD and E/Q.
   Shift triples speed. The wheel scales it by 1.2 per notch, with the speed saved on release under
   `.conjure/editor_camera.json`. Hold Alt and drag with the left button to orbit.
-  The automatic 3D far follows the furthest object's distance from the camera, from 1,000 to 65,504 m. An explicit far plane takes priority.
-  `view.get_camera` reports `autoFar`. Sending a numeric far fixes it, and null restores fitting.
+  The automatic 3D far follows the furthest object's distance from the camera, from 1,000 to 65,504 m. An explicit far
+  plane takes priority. In perspective a far is a distance, so drops, the selection box, icons, the grid and overlay
+  lines ask core/view_range what the picture still shows. `view.get_camera` reports `autoFar`. Sending a numeric far fixes it, and null restores fitting.
   A parent-first walk also gathers visible Bounds candidates. Loose sprites and meshes contribute
   their local poses even outside the hierarchy. Game cameras keep their own planes. Flying leaves
   the editing depth for 2D unchanged. The perspective grid scales with height as well as range.

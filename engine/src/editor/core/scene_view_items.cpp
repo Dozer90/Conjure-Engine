@@ -164,16 +164,17 @@ namespace conjure::editor {
                 }
             }
             const auto box = shown && (bounds || (fit && !local.is_valid())) ?
-              prepared_bounds(scene, ids, entity, pose) : std::optional<math::aabb>{};
+              prepared_box(scene, ids, entity, pose) : std::optional<pick_box>{};
+            const math::aabb upright = box ? world_box(*box) : math::aabb{};
             if (fit && box) {
-                reach = std::max(reach, far_for(box->center() + box->extents() * toward, camera, forward));
+                reach = std::max(reach, far_for(upright.center() + upright.extents() * toward, camera, forward));
             }
             if (bounds && box && scene.is_active(entity)) {
                 if (mWalk.visited >= MAX_OVERLAY_ENTITIES) {
                     mWalk.complete = false;
                 } else {
                     ++mWalk.visited;
-                    mBounds.push_back({*box, scene.guid_of(entity).value_or(core::uuid{})});
+                    mBounds.push_back({upright, scene.guid_of(entity).value_or(core::uuid{}), sphere_of(*box)});
                 }
             }
         };
@@ -272,7 +273,9 @@ namespace conjure::editor {
         camera.fit_far(reach);
     }
 
-    void scene_view_items::project(const math::mat4 &clipFromWorld, bool show, bool twoD) {
+    void scene_view_items::project(
+      const math::mat4 &clipFromWorld, bool show, bool twoD, const view_range &range
+    ) {
         mMarks.clear();
         if (!show) {
             return;
@@ -280,6 +283,9 @@ namespace conjure::editor {
         const bool clipDepth = !twoD;
         for (usize index = 0; index < mIcons.size(); ++index) {
             const scene_icon &icon = mIcons[index];
+            if (!range.reaches(icon.position)) {
+                continue;
+            }
             const math::vec4 clip = clipFromWorld * math::vec4(icon.position, 1.0f);
             if (!(clip.w > 1.0e-6f && std::isfinite(clip.w) &&
               std::abs(clip.x) <= clip.w && std::abs(clip.y) <= clip.w)) {
@@ -310,10 +316,12 @@ namespace conjure::editor {
         return std::nullopt;
     }
 
-    overlay_walk scene_view_items::draw_bounds(const selection_set &selection, overlay_line_sink &sink) const {
+    overlay_walk scene_view_items::draw_bounds(
+      const selection_set &selection, overlay_line_sink &sink, const view_range &range
+    ) const {
         overlay_walk walk = mWalk;
         for (const auto &item : mBounds) {
-            if (!item.box.is_valid() || !sink.sees(item.box)) {
+            if (!item.box.is_valid() || !range.reaches(item.sphere) || !sink.sees(item.box)) {
                 continue;
             }
             const auto mark = selection.contains(item.guid) ? overlay_mark::SELECTED_BOUNDS : overlay_mark::BOUNDS;

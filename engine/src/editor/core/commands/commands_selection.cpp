@@ -101,13 +101,12 @@ namespace conjure::editor::support {
             if (!mode.has_value() || !style.has_value()) {
                 return invalid_args("args.mode or args.style: not one of the names in the command's schema");
             }
-            box_view view = {};
-            CONJURE_TRY_ASSIGN(view.aspect, f32_or(args, "aspect", context.viewport_aspect()));
-            if (view.aspect <= 0.0f) {
+            CONJURE_TRY_ASSIGN(const f32 aspect, f32_or(args, "aspect", context.viewport_aspect()));
+            if (aspect <= 0.0f) {
                 return invalid_args("args.aspect: expected a positive ratio");
             }
             fit_editor_view(context);
-            view.clipFromWorld = context.camera().projection_matrix(view.aspect) * context.camera().view_matrix();
+            const box_view view = box_view_of(context.camera(), aspect);
             const std::vector<box_candidate> candidates = gather_box_candidates(context.scene());
             const std::vector<core::uuid> taken = box_select(candidates, view, area, *style);
             context.selection().set(selection_after_box(context.selection(), taken, *mode));

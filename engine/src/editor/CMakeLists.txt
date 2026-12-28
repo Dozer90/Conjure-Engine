@@ -170,6 +170,8 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/user_paths.cpp
     core/user_paths.h
     core/user_settings.cpp
+    core/view_range.cpp
+    core/view_range.h
     core/commands/asset_undo_files.cpp
     core/commands/asset_undo_files.h
     core/commands/command_support.cpp

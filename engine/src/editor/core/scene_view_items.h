@@ -3,6 +3,7 @@
 #include "editor/core/box_select.h"
 #include "editor/core/object_shapes.h"
 #include "editor/core/overlay_shapes.h"
+#include "editor/core/view_range.h"
 
 #include "conjure/editor/picker.h"
 
@@ -28,8 +29,11 @@ namespace conjure::editor {
       ecs::entity entity
     );
 
-    // The picker's bounds with the pose already composed by the Scene view, including for inactive objects.
-    [[nodiscard]] std::optional<math::aabb> prepared_bounds(
+    // The upright box in the world around a picked box: what pick_bounds gives.
+    [[nodiscard]] math::aabb world_box(const pick_box &box) noexcept;
+
+    // The picker's box with the pose already composed by the Scene view, including for inactive objects.
+    [[nodiscard]] std::optional<pick_box> prepared_box(
       const scene::scene &scene,
       const pick_components &ids,
       ecs::entity entity,
@@ -59,6 +63,7 @@ namespace conjure::editor {
             struct bound {
                 math::aabb box = {};
                 core::uuid guid = {};
+                view_sphere sphere = {};
             };
 
             std::vector<bound> mBounds = {};
@@ -74,7 +79,10 @@ namespace conjure::editor {
             }
 
             void collect(editor_context &context, bool overlays = true);
-            void project(const math::mat4 &clipFromWorld, bool show, bool twoD = false);
+            // An icon shows while its object's position is in 'range', whichever way the camera looks.
+            void project(
+              const math::mat4 &clipFromWorld, bool show, bool twoD = false, const view_range &range = {}
+            );
 
             [[nodiscard]] std::span<const scene_icon> icons() const noexcept {
                 return mIcons;
@@ -92,7 +100,10 @@ namespace conjure::editor {
             [[nodiscard]] std::optional<core::uuid> hit(
               const math::vec2 &uv, const math::vec2 &size, f32 diameter
             ) const;
-            [[nodiscard]] overlay_walk draw_bounds(const selection_set &selection, overlay_line_sink &sink) const;
+            // The boxes of the objects in 'range', which are the drawn ones.
+            [[nodiscard]] overlay_walk draw_bounds(
+              const selection_set &selection, overlay_line_sink &sink, const view_range &range = {}
+            ) const;
     };
 
     // Headless view requests have no panel to supply the projection.

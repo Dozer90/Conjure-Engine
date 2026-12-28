@@ -367,7 +367,8 @@ namespace conjure::editor::help {
         {"conjure.renderer.camera_data", "nearPlane",
           "The nearest distance the camera shows, in metres. Anything closer is cut off."},
         {"conjure.renderer.camera_data", "farPlane",
-          "The furthest distance the camera shows, in metres. Anything further away is cut off."},
+          "How far away the camera shows things, in metres; an object that reaches across that distance is drawn "
+          "whole. An orthographic camera measures straight ahead and cuts things off there."},
         {"conjure.renderer.light", "lightData",
           "What kind of light this is and how it shines."},
         {"conjure.renderer.light_data", "type",

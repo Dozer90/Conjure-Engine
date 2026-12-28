@@ -1,5 +1,7 @@
 #pragma once
 
+#include "editor/core/view_range.h"
+
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/picker.h"
 #include "conjure/editor/user_settings.h"
@@ -17,8 +19,10 @@
 // Selecting with a box drawn in the Scene view (docs/design/04_editor.md 3.8, #381): which of the entities a click
 // can pick a rectangle of the view takes, in the user's style (box_selection), and what the selection becomes. The
 // Scene panel's drag and the command selection.box share it. Everything is judged as the view shows it: an entity's
-// bounds turn with it, what lies behind the eye or past the camera's planes counts for nothing, and what is hidden
-// behind something else counts like the rest. A camera or a light is a mark and no picture, so an orthographic view,
+// bounds turn with it, what lies behind the eye, nearer than the near plane or past the far limit counts for nothing,
+// and what is hidden behind something else counts like the rest. The far limit is the picture's (view_range.h): in
+// perspective an object is within it, and then all of it counts, or it is not, and in an orthographic view it is the
+// flat far plane, which cuts. A camera or a light is a mark and no picture, so an orthographic view,
 // which shows every depth at one place, takes it wherever it stands: a 2D game's camera is as far out as the
 // editor's. A box that tests what is really drawn (a sprite's visible pixels, a mesh's triangles) would be a choice
 // beside the style INTERSECT, asked after box_takes for the entities it takes. Private to the editor's libraries.
@@ -32,13 +36,14 @@ namespace conjure::editor {
 
     /// <summary>
     /// An entity a box can take: where its origin is, and the corners of the bounds a click picks it by, turned with it
-    /// (find_pick_box), both in the world; 'drawn' is pick_box's.
+    /// (find_pick_box), both in the world; 'drawn' is pick_box's, and 'sphere' says whether it is in range (sphere_of).
     /// </summary>
     struct box_candidate {
         core::uuid guid = {};
         math::vec3 origin = math::vec3(0.0f);
         std::array<math::vec3, 8> corners = {};
         bool drawn = true;
+        view_sphere sphere = {};
     };
 
     /// <summary>
@@ -47,14 +52,21 @@ namespace conjure::editor {
     [[nodiscard]] std::vector<box_candidate> gather_box_candidates(const scene::scene &scene);
 
     /// <summary>
-    /// What a box is drawn in: the camera's clip-from-world matrix (reverse-Z) and the view's width over its height.
+    /// What a box is drawn in: the picture's clip-from-world matrix (reverse-Z), the view's width over its height, and
+    /// how far a perspective view reaches.
     /// </summary>
     struct box_view {
         math::mat4 clipFromWorld = math::mat4(1.0f);
         f32 aspect = 1.0f;
+        view_range range = {};
 
         [[nodiscard]] bool operator==(const box_view &) const = default;
     };
+
+    /// <summary>
+    /// The picture the editor's camera shows at a width over height.
+    /// </summary>
+    [[nodiscard]] box_view box_view_of(const editor_camera &camera, f32 aspect) noexcept;
 
     /// <summary>
     /// A box by two opposite corners, the one the drag began at first, in the view's own coordinates: (0, 0) at its top

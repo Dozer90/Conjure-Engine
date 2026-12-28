@@ -351,7 +351,9 @@ namespace conjure::editor::support {
             "view.set_camera",
             "Move Scene Camera",
             "Moves the editor camera: position, target, vertical fov (degrees, 0 < fov < 180), orthographic mode and "
-            "planes. A number for far fixes the limit. Send null to fit the scene again.",
+            "planes. In perspective far is a distance from the camera, and an object that reaches across it is drawn "
+            "whole; an orthographic view measures far straight ahead and cuts there. A number for far fixes the "
+            "limit. Send null to fit the scene again.",
             cameraArgs,
             cameraSchema,
             command_flags::NONE,
@@ -365,7 +367,9 @@ namespace conjure::editor::support {
             "Get Scene Camera",
             "The editor camera (fov in degrees), the view's mode, and in 2d its zoom in percent (100 at the "
             "orthographic height view.set_mode 2d sets; null in 3d). When autoFar is true, far is the default "
-            "limit. Sending that number fixes it. Restore automatic fitting with far set to null.",
+            "limit. Sending that number fixes it. Restore automatic fitting with far set to null. In perspective far "
+            "is a distance from the camera, and an object that reaches across it is drawn whole; an orthographic view "
+            "measures far straight ahead and cuts there.",
             std::string(EMPTY_SCHEMA),
             getCameraSchema,
             command_flags::READ_ONLY,

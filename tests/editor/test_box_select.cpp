@@ -20,7 +20,8 @@
 #include <vector>
 
 // box_select.h (#381): what a box drawn in the Scene view takes in each style, as the view shows it, what the selection
-// becomes, and the command selection.box over a scene. The drag itself: ui/panels/test_viewport_panel.cpp.
+// becomes, and the command selection.box over a scene, up to a perspective view's Far as a distance. The drag itself:
+// ui/panels/test_viewport_panel.cpp.
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -333,6 +334,55 @@ TEST_SUITE("editor/box_select") {
         CHECK(editor.ok("view.pick").root()["hit"].as_bool());
         (void) editor.ok("view.set_camera", core::json::object({{"far", 1500}}));
         CHECK(picked(editor.ok("selection.box", args)).empty());
+    }
+
+    TEST_CASE("selection.box - a fixed Far in perspective takes what is drawn whole and nothing out of range") {
+        editor_test::headless_editor editor = {};
+        // The eye at (0, 0, 10) and Far 50. "Aside" is 40 deep and 53 away, "Within" 40 deep and 47 away. The floor's
+        // middle is 70 away and its corners lie 42 from that, so it is drawn whole. The wall's is 100 away.
+        const std::string aside = add_sprite(editor, "Aside", math::vec3(35.0f, 0.0f, -30.0f), math::vec2(1.0f));
+        const std::string within = add_sprite(editor, "Within", math::vec3(25.0f, 0.0f, -30.0f), math::vec2(1.0f));
+        const std::string floor = add_sprite(editor, "Floor", math::vec3(0.0f, 0.0f, -60.0f), math::vec2(60.0f));
+        const std::string wall = add_sprite(editor, "Wall", math::vec3(0.0f, 0.0f, -90.0f), math::vec2(60.0f));
+        const auto add_light = [&editor](std::string_view name, const math::vec3 &position) {
+            const std::string guid = editor.create_entity(name);
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", guid},
+              {"position", core::json::array({position.x, position.y, position.z})},
+            }));
+            (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "light"}}));
+            return guid;
+        };
+        // A light is a mark at a point: half its box is within Far here, and its position is not.
+        const std::string lampBeyond = add_light("Lamp beyond", math::vec3(0.0f, 0.0f, -40.1f));
+        const std::string lampWithin = add_light("Lamp within", math::vec3(0.0f, 0.0f, -39.0f));
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "3d"}}));
+        (void) editor.ok("view.set_camera", core::json::object({
+          {"position", core::json::array({0.0f, 0.0f, 10.0f})},
+          {"target", core::json::array({0.0f, 0.0f, 0.0f})},
+          {"far", 50.0f},
+        }));
+        editor.pump(2);
+        const auto taken = [&editor](std::string_view style) {
+            core::json::document args = corners(0.0f, 0.0f, 1.0f, 1.0f);
+            args.set("style", style);
+            args.set("aspect", 2.0f);
+            return picked(editor.ok("selection.box", std::move(args)));
+        };
+        for (const std::string_view style : {"encompass", "origin", "intersect"}) {
+            CAPTURE(style);
+            CHECK(taken(style) == sorted({within, floor, lampWithin}));
+        }
+        // With a Far beyond them all the view shows every one, so the box had them in it.
+        (void) editor.ok("view.set_camera", core::json::object({{"far", 200.0f}}));
+        CHECK(taken("encompass") == sorted({aside, within, floor, wall, lampBeyond, lampWithin}));
+
+        // An orthographic view cuts straight ahead: 40 deep is in front of Far, 70 behind it. Marks have no depth
+        // there.
+        (void) editor.ok("view.set_camera", core::json::object({
+          {"orthographic", true}, {"orthographicHeight", 80.0f}, {"far", 50.0f},
+        }));
+        CHECK(taken("encompass") == sorted({aside, within, lampBeyond, lampWithin}));
     }
 
     TEST_CASE("selection.box - selects as the user's style says, or by the style given, in 2D and 3D") {

@@ -414,6 +414,73 @@ TEST_SUITE("editor/scene_view") {
         CHECK(items.marks().empty());
     }
 
+    TEST_CASE("scene_view_items - icons and Bounds end where the perspective picture does, however the camera turns") {
+        editor_test::headless_editor editor = {};
+        const auto add = [&editor](
+          std::string_view name, const math::vec3 &position, std::string_view type, core::json::document value
+        ) {
+            const std::string guid = editor.create_entity(name);
+            (void) editor.ok("component.add", core::json::object({
+              {"entity", guid}, {"type", type}, {"value", std::move(value)},
+            }));
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", guid},
+              {"position", core::json::array({position.x, position.y, position.z})},
+              {"rotation", core::json::array({0.0f, 0.0f, 45.0f})},
+            }));
+            return guid;
+        };
+        // From the eye with Far 50: "Aside" is 40 ahead and 53 away, "Within" 40 ahead and 47 away.
+        const math::vec3 aside(35.0f, 0.0f, -40.0f);
+        const math::vec3 within(25.0f, 0.0f, -40.0f);
+        (void) add("Aside", aside, "light", core::json::document::object());
+        const std::string lamp = add("Within", within, "light", core::json::document::object());
+        const auto square = [] {
+            return core::json::object({{"size", core::json::array({20.0f, 20.0f})}});
+        };
+        // A square 20 wide reaches 14.1 from its middle, turned or not. The upright box around a turned one reaches 20.
+        (void) add("Behind the limit", math::vec3(0.0f, 0.0f, -68.0f), "sprite", square());
+        (void) add("Across the limit", math::vec3(0.0f, 0.0f, -60.0f), "sprite", square());
+        editor.pump(2);
+        auto &context = editor.context();
+        editor_camera &camera = context.camera();
+        const auto marks_of = [&context, &camera](scene_view_items &items) {
+            items.collect(context);
+            items.project(picture_clip_from_world(camera, 2.0f), true, false, view_range_of(camera));
+            return items.marks().size();
+        };
+        struct bounds_sink final : overlay_line_sink {
+            math::aabb drawn = {};
+
+            bool line(const math::vec3 &from, const math::vec3 &to, overlay_mark) override {
+                drawn.expand(from);
+                drawn.expand(to);
+                return true;
+            }
+
+            bool sees(const math::aabb &) const override {
+                return true;
+            }
+        };
+        context.debug_draw().bounds = true;
+        scene_view_items items = {};
+        for (const math::vec3 &target : {math::vec3(0.0f, 0.0f, -40.0f), aside, within}) {
+            CAPTURE(target.x);
+            camera.set_look_at(math::vec3(0.0f), target);
+            camera.set_planes(0.1f, 50.0f);
+            REQUIRE(marks_of(items) == 1);
+            CHECK(items.icons()[items.marks().front().index].guid.to_string() == lamp);
+            bounds_sink sink = {};
+            // The box of the light in range, and that of the square across the limit, whole.
+            CHECK(items.draw_bounds(context.selection(), sink, view_range_of(camera)).shapes == 2);
+            CHECK(sink.drawn.min.z == doctest::Approx(-60.0f).epsilon(0.001));
+            camera.set_planes(0.1f, 200.0f);
+            CHECK(marks_of(items) == 2);
+            bounds_sink all = {};
+            CHECK(items.draw_bounds(context.selection(), all, view_range_of(camera)).shapes == 4);
+        }
+    }
+
     TEST_CASE("screenshot_view - a headless editor camera reaches distant objects without a panel") {
         editor_test::headless_editor editor = {};
         const auto guid = editor.create_entity("Far");

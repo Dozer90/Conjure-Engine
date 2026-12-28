@@ -411,8 +411,11 @@ bounds `find_pick_box` gives, which turn with the entity. The user's `boxSelecti
 | `ORIGIN` | the box holds its origin |
 | `INTERSECT` | the box touches its bounds, unless they fill the whole box |
 
-What lies behind the camera or past its near and far planes does not count, except that an orthographic view takes a
-camera or a light at any depth. The entity whose origin is seen nearest to where the box began becomes `primary()`; with
+What lies behind the camera or nearer than its near plane does not count. In perspective Far is a distance from the
+camera, and an object that reaches across it is drawn whole: then all of it counts, and an object wholly beyond Far does
+not count at all. An orthographic view measures Far straight ahead and cuts there, except that it takes a camera or a
+light at any depth. `engine/src/editor/core/view_range.h` has the rule, for the icons, the grid, the overlays' lines,
+and a dropped asset as well. The entity whose origin is seen nearest to where the box began becomes `primary()`; with
 Shift or Ctrl the one that was `primary()` stays so while it is selected. The panel gathers the candidates when a box
 begins and when it is let go, and between them only after a change of the scene, a step of the game, or while the game
 plays.
@@ -422,11 +425,11 @@ plays.
 does not. Both hand its uuid and an `asset_placement` to `place_asset` (`engine/src/editor/ui/panels/asset_placement.h`)
 in the frame the button goes up:
 
-- **The Scene panel** supplies a point. In 3D it is the nearest mesh or sprite surface under the pointer, else the
-  ground plane at y = 0, else the plane through the camera's target that faces the camera. The boxes that select lights
-  and cameras are left out, and a pointer ray that starts inside a mesh's bounds still finds its triangles. In 2D the
-  instance keeps its own z. With Snap on, x and z are rounded to the Move step in 3D, and the height of the surface
-  stays; in 2D x and y are.
+- **The Scene panel** supplies a point. In 3D it is the nearest drawn mesh or sprite surface under the pointer, else
+  the ground plane at y = 0 where it is within Far, else the plane through the camera's target that faces the camera.
+  The boxes that select lights and cameras are left out, and a pointer ray that starts inside a mesh's bounds still
+  finds its triangles. In 2D the instance keeps its own z. With Snap on, x and z are rounded to the Move step in 3D,
+  and the height of the surface stays; in 2D x and y are.
 - **The Hierarchy** supplies a parent, or none for a root, and the prefab keeps its local transform.
 - **A model** stands for its prefab: the sibling whose stamp names the model, edited or not, else the only other prefab
   with such a stamp, else a new one from `prefab.create`. Several others without a sibling are refused.

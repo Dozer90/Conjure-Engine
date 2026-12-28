@@ -1633,9 +1633,139 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             CHECK(10.0f * 4.0f / offset.y > 12.0f);
             check_scene_drop(editor, panel, scope, prefab, point, camera.position() + toOrbitPlane);
         }
+        SUBCASE("Far is the ground's distance, not how deep it lies in the picture") {
+            const math::vec3 toGround = toOrbitPlane * (4.0f / offset.y);
+            const f32 away = glm::length(toGround);
+            REQUIRE(away > -toGround.z + 0.2f);
+            SUBCASE("ground past Far, though not as deep") {
+                camera.set_planes(0.1f, (away - toGround.z) * 0.5f);
+                check_scene_drop(editor, panel, scope, prefab, point, camera.position() + toOrbitPlane);
+            }
+            SUBCASE("ground just within Far") {
+                camera.set_planes(0.1f, away + 0.1f);
+                check_scene_drop(editor, panel, scope, prefab, point, camera.position() + toGround);
+            }
+        }
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("viewport_panel - with a fixed Far a drop lands on an object the picture shows, on all of it") {
+        editor_test::headless_editor editor = {};
+        const std::string prefab = placement_prefab(editor);
+        const std::string target = add_centred_sprite(editor);
+        place_level_camera(editor);
+        editor_camera &camera = editor.context().camera();
+        camera.set_look_at(math::vec3(0.0f, 4.0f, 10.0f), math::vec3(0.0f, 4.0f, 0.0f));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        // A ray to the right and up, over the horizon, so it never meets the ground.
+        const math::vec2 centre = picture_of(panel).centre();
+        const math::vec2 point = glm::floor(centre + math::vec2(250.0f, -150.0f));
+        const math::vec2 offset = (point - centre) * camera.world_units_per_pixel(panel.rect_size().y);
+        const math::vec3 toOrbitPlane(offset.x, -offset.y, -10.0f);
+        const auto place = [&](const math::vec3 &position, f32 size) {
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", target}, {"path", "sprite.size"}, {"value", core::json::array({size, size})},
+            }));
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", target}, {"position", core::json::array({position.x, position.y, position.z})},
+            }));
+            editor.pump(2);
+        };
+        SUBCASE("an object to the side, nearer than Far straight ahead") {
+            // The ray meets the middle of a square of 1, which reaches 0.71 from there.
+            const math::vec3 toSquare = toOrbitPlane * 2.0f;
+            const f32 away = glm::length(toSquare);
+            REQUIRE(away - 1.0f > -toSquare.z);
+            place(camera.position() + toSquare, 1.0f);
+            SUBCASE("out of range is no surface") {
+                camera.set_planes(0.1f, away - 1.0f);
+                check_scene_drop(editor, panel, scope, prefab, point, camera.position() + toOrbitPlane);
+            }
+            SUBCASE("reaching across the limit it is one") {
+                camera.set_planes(0.1f, away - 0.5f);
+                check_scene_drop(editor, panel, scope, prefab, point, camera.position() + toSquare);
+            }
+        }
+        SUBCASE("an object whose middle and the part under the pointer lie past Far") {
+            place(math::vec3(0.0f, 4.0f, -5.0f), 40.0f);
+            camera.set_planes(0.1f, 12.0f);
+            SUBCASE("is drawn whole in perspective") {
+                check_scene_drop(editor, panel, scope, prefab, point, camera.position() + toOrbitPlane * 1.5f);
+            }
+            SUBCASE("is cut in an orthographic view") {
+                camera.set_orthographic(true);
+                camera.set_orthographic_height(10.0f);
+                const math::vec2 across = (point - centre) * camera.world_units_per_pixel(panel.rect_size().y);
+                const math::vec3 onOrbitPlane(across.x, 4.0f - across.y, 0.0f);
+                SUBCASE("past its Far") {
+                    check_scene_drop(editor, panel, scope, prefab, point, onOrbitPlane);
+                }
+                SUBCASE("and there within a further one") {
+                    camera.set_planes(0.1f, 16.0f);
+                    const math::vec3 onTheObject = onOrbitPlane - math::vec3(0.0f, 0.0f, 5.0f);
+                    check_scene_drop(editor, panel, scope, prefab, point, onTheObject);
+                }
+            }
+        }
+    }
+
+    TEST_CASE("viewport_panel - with a fixed Far only the icons and Bounds of what the picture shows are drawn") {
+        editor_test::headless_editor editor = {};
+        const auto add = [&editor](std::string_view name, const math::vec3 &position) {
+            const std::string guid = editor.create_entity(name);
+            (void) editor.ok("component.add", core::json::object({
+              {"entity", guid},
+              {"type", "light"},
+              {"value", core::json::object({
+                {"lightData", core::json::object({{"colour", core::json::array({1.0f, 0.0f, 0.0f})}})},
+              })},
+            }));
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", guid},
+              {"position", core::json::array({position.x, position.y, position.z})},
+            }));
+        };
+        // From the eye at 10 on the z axis both are 43 deep. One is 52 away and the other 47.
+        const math::vec3 aside(30.0f, 0.0f, -33.0f);
+        const math::vec3 within(-20.0f, 0.0f, -33.0f);
+        add("Aside", aside);
+        add("Within", within);
+        place_level_camera(editor);
+        editor.pump(2);
+        auto &context = editor.context();
+        context.debug_draw().grid = false;
+        context.debug_draw().gizmos = false;
+        context.debug_draw().bounds = true;
+        context.selection().clear();
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto icon_at = [&](const math::vec3 &position) {
+            const editor_camera &camera = context.camera();
+            const math::vec2 size = panel.rect_size();
+            const math::vec4 clip =
+              camera.projection_matrix(size.x / size.y) * camera.view_matrix() * math::vec4(position, 1.0f);
+            const math::vec2 seen(clip.x / clip.w * 0.5f + 0.5f, 0.5f - clip.y / clip.w * 0.5f);
+            const math::vec2 middle = panel.rect_min() + seen * size;
+            const kit::rect area{middle - math::vec2(20.0f), middle + math::vec2(20.0f)};
+            return vertices_in(panel, theme_colour{255, 0, 0, 255}, area) > 0;
+        };
+        context.camera().set_planes(0.1f, 60.0f);
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        CHECK(icon_at(aside));
+        CHECK(icon_at(within));
+        CHECK(panel.bounds_drawn() == 2);
+        context.camera().set_planes(0.1f, 50.0f);
+        draw_pinned(editor, panel, scope);
+        CHECK_FALSE(icon_at(aside));
+        CHECK(icon_at(within));
+        CHECK(panel.bounds_drawn() == 1);
+    }
+
     TEST_CASE("viewport_panel - each light kind has one tinted mark even with camera and sprite components") {
         editor_test::headless_editor editor = {};
         const auto guid = add_centred_sprite(editor);
@@ -2337,6 +2467,12 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         REQUIRE(ray.intersect(*bounds) == 0.0f);
         SUBCASE("the ray reaches the exact point on the floor") {
             const auto floor = ray.at((2.0f - ray.origin.y) / ray.direction.y);
+            check_scene_drop(editor, panel, scope, prefab, point, floor);
+        }
+        SUBCASE("a floor past a fixed Far is still drawn, with all of the room") {
+            const auto floor = ray.at((2.0f - ray.origin.y) / ray.direction.y);
+            camera.set_planes(camera.near_plane(), 3.0f);
+            REQUIRE(glm::distance(floor, camera.position()) > 5.0f);
             check_scene_drop(editor, panel, scope, prefab, point, floor);
         }
         SUBCASE("a 1.5 m grid keeps the instance on the 2 m floor") {
@@ -4696,6 +4832,24 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
                 CHECK(test.selected() == taken);
             }
         }
+    }
+
+    TEST_CASE("viewport_panel - with a fixed Far the box takes and outlines what the perspective picture shows") {
+        box_scene test = {};
+        test.view("3d");
+        test.editor.context().user_settings().boxSelection = box_selection::ENCOMPASS;
+        // All three are 10 deep. b is 10 away and reaches 0.71 across Far, a and c are 10.2 away and do not.
+        test.editor.context().camera().set_planes(0.1f, 9.4f);
+        test.press(-3.0f, 1.0f);
+        test.move(0.0f, 0.0f);
+        test.move(3.0f, -1.0f);
+        test.draw();
+        CHECK(test.panel.outline_count() == 1);
+        test.release();
+        CHECK(test.selected() == "b");
+        test.editor.context().camera().set_planes(0.1f, 9.6f);
+        test.drag(-3.0f, 1.0f, 3.0f, -1.0f);
+        CHECK(test.selected() == "abc");
     }
 
     TEST_CASE("viewport_panel - Shift adds what the box takes, Ctrl switches it, as held on letting go") {
@@ -7214,6 +7368,28 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(vertices_in(panel, shown.chrome.gridMajor, picture) > 0);
     }
 
+    TEST_CASE("viewport_panel - the 3D grid ends at Far as a distance, where a drop on the ground ends too") {
+        editor_test::headless_editor editor = {};
+        place_level_camera(editor);
+        editor_camera &camera = editor.context().camera();
+        // 10 over the ground and looking half down: the nearest ground in the picture is 9 deep and over 10 away.
+        camera.set_look_at(math::vec3(0.0f, 10.0f, 10.0f), math::vec3(0.0f, 0.0f, 0.0f));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        camera.set_planes(0.1f, 12.0f);
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        const u32 close = panel.grid_lines_drawn();
+        CHECK(close > 0);
+        camera.set_planes(0.1f, 9.7f);
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.grid_lines_drawn() == 0);
+        camera.set_planes(0.1f, 1000.0f);
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.grid_lines_drawn() > close);
+    }
+
     TEST_CASE("viewport_panel - Bounds draws each entity's world bounds muted, a selected one's in the accent") {
         editor_test::headless_editor editor = {};
         const std::string centre = add_centred_sprite(editor);
@@ -7330,6 +7506,36 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(panel.bounds_drawn() == 0);
         CHECK(panel.colliders_drawn() == 0);
         CHECK(vertices_in(panel, warning, pivot) == 0);
+    }
+
+    TEST_CASE("viewport_panel - with a fixed Far a collider in range is drawn whole, one to the side beyond it not") {
+        editor_test::headless_editor editor = {};
+        // From the eye at 10 on the z axis: the first is 43 deep and 52 away, the second reaches from 49.5 to 51.5.
+        (void) add_box_collider(editor, "Aside", math::vec3(30.0f, 0.0f, -33.0f), false);
+        (void) add_box_collider(editor, "Across", math::vec3(0.0f, 0.0f, -40.5f), false);
+        place_level_camera(editor);
+        editor.pump(1);
+        auto &context = editor.context();
+        context.debug_draw().grid = false;
+        context.debug_draw().gizmos = false;
+        context.debug_draw().physics = true;
+        context.selection().clear();
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        context.camera().set_planes(0.1f, 60.0f);
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        REQUIRE(panel.colliders_drawn() == 2);
+        const math::vec2 centre = picture_of(panel).centre();
+        const kit::rect middle{centre - math::vec2(30.0f), centre + math::vec2(30.0f)};
+        const theme_colour &script = token(kit::colour_token::SCRIPT);
+        const usize whole = vertices_in(panel, script, middle);
+        REQUIRE(whole > 0);
+        context.camera().set_planes(0.1f, 50.0f);
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.colliders_drawn() == 1);
+        CHECK(vertices_in(panel, script, middle) == whole);
     }
 
     TEST_CASE("viewport_panel - Physics draws each collider's shape in script, a trigger's dashed") {
