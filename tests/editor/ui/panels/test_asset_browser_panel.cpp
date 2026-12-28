@@ -4048,6 +4048,7 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(std::filesystem::exists(file));
         CHECK(editor.context().undo().cursor() == steps);
         CHECK(record().find("resolution") != nullptr);
+        CHECK(says("The files or references changed. Check again."));
         SUBCASE("Cancel leaves everything as it is") {
             press("cancel");
             CHECK(std::filesystem::exists(file));
