@@ -7619,6 +7619,12 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(menu != nullptr);
         CHECK(menu->has(kit::item_state_flags::DISABLED) == !runs);
         CHECK(menu_item_enabled(editor, workspace, scope, "File", "Export...") == runs);
+        // The Window menu says the same, but a window that is still open can be closed there.
+        CHECK(menu_item_enabled(editor, workspace, scope, "Window", "export") == runs);
+        CHECK(menu_item_enabled(editor, workspace, scope, "Window", "console"));
+        REQUIRE(workspace.open_panel("export"));
+        draw_frame(editor, workspace, scope);
+        CHECK(menu_item_enabled(editor, workspace, scope, "Window", "export"));
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         CHECK(menu_item_enabled(editor, workspace, scope, "Assets", "Compile scripts") == runs);
 #endif

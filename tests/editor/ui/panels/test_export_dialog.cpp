@@ -442,6 +442,33 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK_FALSE(dialog.is_running());
     }
 
+    TEST_CASE("export_dialog - Export is disabled in Safe Mode, and its tooltip says why") {
+        editor_test::headless_editor_options options = {};
+        SUBCASE("Safe Mode") {
+            options.safeMode = true;
+        }
+        SUBCASE("a trusted project") {}
+        editor_test::headless_editor editor(options);
+        export_dialog dialog = {};
+        dialog.set_open(true);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_dialog(editor, dialog, scope);
+        draw_dialog(editor, dialog, scope);
+        constexpr std::string_view REASON =
+          "The game can't be exported in Safe Mode: the project's scripts and modules are off.";
+        CHECK(recorded(export_dialog::EXPORT_KEY).has(kit::item_state_flags::DISABLED) == options.safeMode);
+        CHECK(find_text(kit::widget_kind::LABEL, REASON) == nullptr);
+        // Resting on it says why, after ImGui's tooltip delay.
+        scope.set_mouse(recorded(export_dialog::EXPORT_KEY).bounds.centre(), false);
+        for (u32 frame = 0; frame < 40; ++frame) {
+            draw_dialog(editor, dialog, scope);
+        }
+        CHECK((find_text(kit::widget_kind::LABEL, REASON) != nullptr) == options.safeMode);
+        // Cancel, beside it, works in both.
+        CHECK_FALSE(recorded(export_dialog::CANCEL_KEY).has(kit::item_state_flags::DISABLED));
+    }
+
     TEST_CASE("export_dialog - draws no body without a kit context, and nothing outside a frame") {
         editor_test::headless_editor editor = {};
         export_dialog dialog = {};

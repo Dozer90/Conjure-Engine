@@ -97,6 +97,9 @@ namespace conjure::editor::ui {
 
         constexpr std::string_view OTHER_EXPORT_TEXT = "Another export is running. Wait for it, or cancel it.";
 
+        constexpr std::string_view SAFE_MODE_TEXT =
+          "The game can't be exported in Safe Mode: the project's scripts and modules are off.";
+
         constexpr std::string_view UNFINISHED_TEXT = "The export did not finish. The folder is as it was before.";
 
         /// <summary>
@@ -806,7 +809,8 @@ namespace conjure::editor::ui {
         struct choice {
             std::string_view key = {};
             kit::button_props props = {};
-            bool off = false;
+            // Why the button is disabled, for its tooltip. Empty while it can be pressed.
+            std::string_view off = {};
         };
         constexpr auto MAIN = kit::button_look::PRIMARY;
         const bool keeps = asks_to_keep();
@@ -819,7 +823,11 @@ namespace conjure::editor::ui {
             choices.push_back({KEEP_KEY, {.label = "Keep", .look = MAIN}});
         } else if (!mRunning && !mShowsSteps) {
             // An export builds the project's C++ add-ons and its scripts, so there is none in Safe Mode.
-            choices.push_back({EXPORT_KEY, {.label = "Export", .look = MAIN}, context.safe_mode()});
+            choices.push_back({
+              EXPORT_KEY,
+              {.label = "Export", .look = MAIN},
+              context.safe_mode() ? SAFE_MODE_TEXT : std::string_view{}
+            });
         } else if (!mRunning && (mFailed || mStopped)) {
             choices.push_back({BACK_KEY, {.label = "Back"}});
         }
@@ -843,10 +851,13 @@ namespace conjure::editor::ui {
             if (i != 0) {
                 guard.emplace();
             }
-            const kit::disabled_scope off(item.off);
-            if (kit::button(item.key, item.props, place)) {
-                pressed = item.key;
+            {
+                const kit::disabled_scope off(!item.off.empty());
+                if (kit::button(item.key, item.props, place)) {
+                    pressed = item.key;
+                }
             }
+            (void) kit::tooltip(item.off);
         }
         const bool escape = kit::window_focused() && !kit::text_input_active() && !kit::any_popup_open() &&
           kit::key_pressed(platform::key::ESCAPE);

@@ -1309,7 +1309,11 @@ namespace conjure::editor::ui {
             }
             editor_panel *instance = find_panel(descriptor.name);
             const bool open = instance != nullptr && instance->is_open();
-            const kit::menu_item_props props = {.label = descriptor.title, .checked = open, .enabled = hasProject};
+            // As File > Export...: there is no export in Safe Mode. A window that is still open can be closed here.
+            const bool off = !open && context.safe_mode() && descriptor.name == "export";
+            const kit::menu_item_props props = {
+              .label = descriptor.title, .checked = open, .enabled = hasProject && !off
+            };
             if (!kit::menu_item(descriptor.name, props)) {
                 continue;
             }
