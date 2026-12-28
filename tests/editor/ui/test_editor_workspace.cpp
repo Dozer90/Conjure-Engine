@@ -11491,14 +11491,13 @@ TEST_SUITE("editor/ui/editor_workspace") {
         }
         CHECK(workspace.frames_drawn() == 3);
         CHECK(ImGui::FindWindowByName(start_screen::WINDOW_NAME) != nullptr);
-        CHECK(ImGui::FindWindowByName(status_bar::WINDOW_NAME) != nullptr);
+        // No status bar either (#469): the screen reaches the window's lower edge.
+        CHECK(ImGui::FindWindowByName(status_bar::WINDOW_NAME) == nullptr);
         CHECK(ImGui::FindWindowByName(toolbar_panel::WINDOW_NAME) == nullptr);
         CHECK(ImGui::DockBuilderGetNode(static_cast<ImGuiID>(editor_workspace::dockspace_id())) == nullptr);
         CHECK(panel_window("hierarchy") == nullptr);
         CHECK(panel_window("viewport") == nullptr);
         CHECK(workspace.default_layouts_built() == 0);
-        // The status bar still reports (editor UX round 2, item 17: its build segment; the scene segment is gone).
-        CHECK_FALSE(workspace.status().segment(status_segment::BUILD).empty());
     }
 
     TEST_CASE("editor_workspace - without a project the trust question is asked over the start screen") {

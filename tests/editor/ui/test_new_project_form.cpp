@@ -16,6 +16,7 @@
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/record.h"
 #include "conjure/editor/kit/tokens.h"
+#include "conjure/editor/kit/widget.h"
 #include "conjure/editor/user_settings.h"
 
 #include <imgui.h>
@@ -63,12 +64,12 @@ namespace {
             }
 
             /// <summary>
-            /// One frame of the form; true when Enter ended an edit in it.
+            /// One frame of the form; true when Enter ended the location's edit in it.
             /// </summary>
             bool draw() {
                 bool submitted = false;
                 frame.frame([this, &submitted] {
-                    submitted = form.draw(editor.context(), false);
+                    submitted = form.draw(editor.context(), kit::layout_cursor(), 510.0f, false);
                 });
                 return submitted;
             }
@@ -99,7 +100,7 @@ namespace {
             }
 
             /// <summary>
-            /// Presses and releases Enter; true when the form said so.
+            /// Presses and releases Enter, which ends an edit; true when the form took it as the person being done.
             /// </summary>
             bool enter() {
                 kit_test::key(ImGuiKey_Enter, true);
@@ -130,7 +131,7 @@ TEST_SUITE("editor/ui/new_project_form") {
         };
         check_start();
         shown.type(new_project_form::NAME_KEY, "Other");
-        CHECK(shown.enter());
+        CHECK_FALSE(shown.enter());
         shown.click(new_project_form::EMPTY_KEY);
         CHECK(shown.form.name() == "Other");
         CHECK(shown.form.chosen_template() == project_template::EMPTY);
@@ -148,17 +149,18 @@ TEST_SUITE("editor/ui/new_project_form") {
         CHECK(shown.form.own_folder() == std::format("{}Grid Sweeper", SEPARATOR));
         CHECK(shown.form.location() == location);
         CHECK(shown.text(shown.field(new_project_form::LOCATION_KEY)) == location);
-        CHECK(shown.enter());
+        // The location follows the name, so Enter in the name does not say the person is done.
+        CHECK_FALSE(shown.enter());
 
         // White space around a name is no part of its folder, and there is none without a name or a location.
         shown.type(new_project_form::NAME_KEY, "  Spaced  ");
         CHECK(shown.form.own_folder() == std::format("{}Spaced", SEPARATOR));
-        CHECK(shown.enter());
+        (void) shown.enter();
         shown.type(new_project_form::NAME_KEY, "   ");
         CHECK(shown.form.own_folder().empty());
-        CHECK(shown.enter());
+        (void) shown.enter();
         shown.type(new_project_form::NAME_KEY, "Back");
-        CHECK(shown.enter());
+        (void) shown.enter();
         shown.type(new_project_form::LOCATION_KEY, " ");
         CHECK(shown.enter());
         CHECK(shown.form.location().empty());

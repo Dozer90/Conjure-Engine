@@ -45,6 +45,41 @@ TEST_SUITE("editor/ui/display_text") {
         CHECK(display::sentence_words("._ -").empty());
     }
 
+    TEST_CASE("display_text - #469 time_ago says how long ago in the largest whole unit, one of them in the singular") {
+        struct time_case {
+            i64 seconds = 0;
+            std::string_view text = {};
+        };
+        constexpr i64 HOUR = 3600;
+        constexpr i64 DAY = 24 * HOUR;
+        constexpr i64 NOW = 1800000000;
+        for (const time_case &sample : std::to_array<time_case>({
+          {0, "just now"},
+          {59, "just now"},
+          {60, "1 minute ago"},
+          {4 * 60 + 59, "4 minutes ago"},
+          {HOUR - 1, "59 minutes ago"},
+          {HOUR, "1 hour ago"},
+          {DAY - 1, "23 hours ago"},
+          {DAY, "1 day ago"},
+          {3 * DAY, "3 days ago"},
+          {7 * DAY, "1 week ago"},
+          {29 * DAY, "4 weeks ago"},
+          {30 * DAY, "1 month ago"},
+          {364 * DAY, "12 months ago"},
+          {365 * DAY, "1 year ago"},
+          {800 * DAY, "2 years ago"},
+          {NOW, "57 years ago"},
+          // A clock that was put back, or a time nobody could have written.
+          {-1, "just now"},
+          {-3 * DAY, "just now"},
+        })) {
+            CAPTURE(sample.seconds);
+            CHECK(display::time_ago(NOW - sample.seconds, NOW) == sample.text);
+        }
+        CHECK(display::time_ago(std::numeric_limits<i64>::max(), NOW) == "just now");
+    }
+
     TEST_CASE("regression - real-window v13-4: a unit symbol in a name keeps its case, Project settings' Fixed Hz") {
         // The real window: Project settings read "Fixed hz" for time.fixed_hz. A unit symbol is written as the symbol
         // is, wherever it stands in the name, first too; the other words keep sentence case.

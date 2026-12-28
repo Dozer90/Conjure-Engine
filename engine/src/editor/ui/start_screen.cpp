@@ -1,8 +1,12 @@
 #include "conjure/editor/ui/start_screen.h"
 
+#include "editor/kit/widget_look.h"
+#include "editor/kit/wordmark.h"
 #include "editor/ui/display_text.h"
+#include "editor/ui/new_project_form.h"
 #include "editor/ui/path_text.h"
 #include "editor/ui/project_flow.h"
+#include "editor/ui/project_icon.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 
@@ -10,32 +14,56 @@
 #include "conjure/editor/log_category.h"
 
 #include "conjure/core/error.h"
-#include "conjure/core/string_utils.h"
+#include "conjure/core/math.h"
 #include "conjure/engine/engine_version.h"
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/project.h"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
 #include <format>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 
 // The start screen, drawn with the widget kit alone (docs/design/04b_editor_widget_kit.md 3.16.11): a kit::screen over
-// the work area whose column, centred, holds the version, Open, New and the recent projects.
+// the work area whose column, centred, holds the wordmark, the tabs and the open tab's content. Its parts are placed at
+// explicit rectangles, as the mockup measures them; only the sentences follow the layout.
 
 namespace conjure::editor::ui {
 
     namespace {
-        /// <summary>
-        /// The widest the screen's column grows, at 100 % UI scale; a narrower work area gives it what it has.
-        /// </summary>
-        constexpr f32 COLUMN_WIDTH = 560.0f;
+        // The screen's sizes at 100 %, as its approved mockup has them.
+        constexpr f32 COLUMN_WIDTH = 558.0f;        // the widest the column grows
+        constexpr f32 SCREEN_MARGIN = 24.0f;        // from the top, and from the sides of a narrow work area
+        constexpr f32 WORDMARK_TOP = 56.0f;         // below that margin
+        constexpr f32 WORDMARK_WIDTH = 512.0f;
+        constexpr f32 WORDMARK_BOTTOM = 38.0f;      // from the wordmark to the tabs
+        constexpr f32 TAB_ROW_HEIGHT = 29.0f;       // the line under the tabs included
+        constexpr f32 SIDE_PADDING = 24.0f;         // a tab's content from the column's sides
+        constexpr f32 LIST_TOP = 12.0f;             // Recent Projects' content below the tabs
+        constexpr f32 FORM_TOP = 14.0f;             // New Project's
+        constexpr f32 CREATE_GAP = 14.0f;           // from the form to Create
+        constexpr f32 CREATE_EXTRA_WIDTH = 12.0f;   // Create has 16 px at each side of its label
 
-        /// <summary>
-        /// The column's margin from the work area's top and from its sides when it is narrow, at 100 % UI scale.
-        /// </summary>
-        constexpr f32 SCREEN_MARGIN = 24.0f;
+        // The version hangs under the wordmark's last letters: its line within the wordmark drawn at full size.
+        constexpr f32 VERSION_TOP = 162.0f;
+        constexpr f32 VERSION_LINE = 14.0f;
+        constexpr f32 VERSION_RIGHT = 2.0f;
+
+        // A recent project's row: its icon, and beside it the name and the file at the top, the time at the bottom.
+        constexpr f32 ROW_ICON = 68.0f;
+        constexpr f32 ROW_PADDING = 5.0f;           // its edge included
+        constexpr f32 ROW_GAP = 3.0f;
+        constexpr f32 ROW_TEXT_GAP = 8.0f;
+        constexpr f32 ROW_TEXT_PADDING = 3.0f;
+        constexpr f32 ROW_NAME_LINE = 16.0f;
+        constexpr f32 ROW_PATH_GAP = 3.0f;
+        constexpr f32 ROW_SMALL_LINE = 14.0f;       // the file's and the time's
+        constexpr f32 ROW_RADIUS_SHARE = 1.4f;      // of a control's radius
 
         /// <summary>
         /// Keeps the sentence of a failure for the screen and hands the failure on.
@@ -50,27 +78,230 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// A label at the layout cursor no wider than the width left on the line, so a long path ends in an
-        /// ellipsis instead of widening the screen.
+        /// A sentence from the top left corner of 'area', wrapped at its width: MUTED for one that says how things
+        /// stand, ERR for one that says what went wrong. Returns where the next thing below it goes; the area's top for
+        /// an empty text.
         /// </summary>
-        void line_label(const kit::label_props &props) {
-            const kit::kit_context &kit = kit::require_kit();
-            const math::vec2 natural = kit::measure(props, kit.metrics(), kit.tokens());
-            const math::vec2 size(std::min(natural.x, std::max(0.0f, kit::available_width())), natural.y);
-            kit::label(props, kit::rect::at(kit::layout_cursor(), size));
+        f32 draw_sentence(std::string_view text, kit::colour_token colour, const kit::rect &area) {
+            if (text.empty()) {
+                return area.min.y;
+            }
+            kit::layout_state state = kit::save_layout_state();
+            state.cursor = area.min;
+            kit::restore_layout_state(state);
+            support::paragraph(text, kit::type_role::BODY, colour, area.width());
+            return kit::layout_cursor().y + kit::require_kit().tokens().px(kit::metric::GAP_ROW);
         }
 
         /// <summary>
-        /// A section's heading (HEADING, strong) under a line2 rule that sets it apart from the section before.
+        /// The wordmark in the middle of the column with the version under its last letters. Returns where the tabs
+        /// start.
         /// </summary>
-        void section_heading(std::string_view text) {
-            kit::separator({.direction = kit::separator_direction::HORIZONTAL});
-            kit::label({.text = text, .role = kit::type_role::HEADING, .colour = kit::colour_token::STRONG});
+        [[nodiscard]] f32 draw_title(const kit::rect &column) {
+            const kit::token_set &tokens = kit::require_kit().tokens();
+            const auto px = [&tokens](f32 size) {
+                return std::round(size * tokens.scale);
+            };
+            const math::vec2 size = kit::wordmark_size(std::min(px(WORDMARK_WIDTH), column.width()));
+            const math::vec2 corner(
+              kit::centre_in(column.min.x, column.width(), size.x),
+              column.min.y + px(WORDMARK_TOP)
+            );
+            const kit::rect area = kit::rect::at(corner, size);
+            {
+                const kit::widget_scope mark("wordmark", area, kit::detail::frame_options(kit::widget_kind::PICTURE));
+                if (mark.visible()) {
+                    (void) kit::draw_wordmark(mark.paint(), area.min, size.x);
+                }
+            }
+            const std::string version = std::format("v {}", engine::engine_release_version_string());
+            const f32 top = area.min.y + std::round(size.x * VERSION_TOP / WORDMARK_WIDTH);
+            const f32 right = area.max.x - px(VERSION_RIGHT);
+            kit::label(
+              {
+                .text = version,
+                .role = kit::type_role::MONO,
+                .colour = kit::colour_token::FAINT,
+                .align = kit::text_align::RIGHT
+              },
+              kit::rect{math::vec2(area.min.x, top), math::vec2(right, top + px(VERSION_LINE))}
+            );
+            return area.max.y + px(WORDMARK_BOTTOM);
+        }
+
+        /// <summary>
+        /// One tab as the dock's are drawn: the open one's accent line above its title, and a divider at its right
+        /// edge. True when it is pressed.
+        /// </summary>
+        [[nodiscard]] bool draw_tab(
+          std::string_view key,
+          std::string_view text,
+          const kit::rect &area,
+          bool open
+        ) {
+            kit::widget_scope item(key, area, {.kind = kit::widget_kind::BUTTON});
+            kit::detail::pointer_cursor(item);
+            const bool pointed = (item.look() & kit::item_state_flags::HOVERED) == kit::item_state_flags::HOVERED;
+            kit::colour_token ink = pointed ? kit::colour_token::BODY_TEXT : kit::colour_token::MUTED;
+            if (item.disabled()) {
+                ink = kit::colour_token::DISABLED_TEXT;
+            } else if (open) {
+                ink = kit::colour_token::STRONG;
+            }
+            const kit::type_role role = open ? kit::type_role::HEADING : kit::type_role::BODY;
+            const kit::colour_token overline = open && !item.disabled() ? kit::colour_token::ACCENT :
+              kit::colour_token::CLEAR;
+            item.describe(kit::colour_token::CLEAR, overline, ink, role);
+            if (item.visible()) {
+                const kit::token_set &tokens = item.tokens();
+                const kit::painter paint = item.paint();
+                const f32 line = tokens.px(kit::metric::LINE_WIDTH);
+                const f32 padding = tokens.px(kit::metric::PAD_TAB);
+                const f32 right = area.max.x - line;
+                paint.fill(
+                  {area.min, math::vec2(right, area.min.y + tokens.px(kit::metric::OVERLINE))},
+                  overline
+                );
+                paint.fill({math::vec2(right, area.min.y), area.max}, kit::colour_token::LINE2);
+                paint.text_in(
+                  role,
+                  {math::vec2(area.min.x + padding, area.min.y), math::vec2(right - padding, area.max.y)},
+                  ink,
+                  text
+                );
+                kit::detail::focus_ring(paint, item.look(), area, 0.0f);
+            }
+            return item.pressed();
+        }
+
+        /// <summary>
+        /// What was asked of a recent project's row.
+        /// </summary>
+        enum class entry_action : u8 {
+            NONE = 0,
+            OPEN,
+            SHOW,
+            REMOVE
+        };
+
+        struct entry_reply {
+            entry_action action = entry_action::NONE;
+            bool hovered = false;
+            bool focused = false;       // the keyboard is on it, and shows where it is
+        };
+
+        /// <summary>
+        /// The line at the bottom of a recent project's row: when it was last opened, or why it cannot just be opened.
+        /// </summary>
+        [[nodiscard]] std::string entry_note(const start_screen_entry &entry, i64 now) {
+            if (entry.missing) {
+                return "Missing";
+            }
+            if (entry.ambiguous) {
+                return "More than one project file";
+            }
+            if (entry.lastOpened <= 0) {
+                return {};
+            }
+            return std::format("Last opened {}", display::time_ago(entry.lastOpened, now));
+        }
+
+        /// <summary>
+        /// A recent project's row and its context menu. 'chosen' lights it: the pointer or the keyboard is on it.
+        /// </summary>
+        [[nodiscard]] entry_reply draw_entry(
+          const editor_context &context,
+          const start_screen_entry &entry,
+          const kit::rect &area,
+          bool chosen,
+          i64 now
+        ) {
+            using colour = kit::colour_token;
+            const kit::kit_context &kit = kit::require_kit();
+            const kit::token_set &tokens = kit.tokens();
+            const auto px = [&tokens](f32 size) {
+                return std::round(size * tokens.scale);
+            };
+            const math::vec2 inset(px(ROW_PADDING), px(ROW_PADDING));
+            const kit::rect icon = kit::rect::at(area.min + inset, math::vec2(px(ROW_ICON), px(ROW_ICON)));
+            const f32 left = icon.max.x + px(ROW_TEXT_GAP);
+            const f32 right = std::max(left, area.max.x - inset.x);
+            const auto line = [left, right](f32 top, f32 height) {
+                return kit::rect{math::vec2(left, top), math::vec2(right, top + height)};
+            };
+            const std::string path = display::elide_path(
+              entry.shownPath,
+              right - left,
+              kit::type_role::MONO_SMALL,
+              kit.metrics()
+            );
+            entry_reply reply = {};
+            {
+                kit::widget_scope row(start_screen::RECENT_ROW_KEY, area, {.kind = kit::widget_kind::LIST_ROW});
+                kit::detail::pointer_cursor(row);
+                reply.hovered = row.hovered();
+                reply.focused = row.focused();
+                if (row.pressed()) {
+                    reply.action = entry_action::OPEN;
+                }
+                const bool lit = !row.disabled() && (chosen || kit::is_popup_open(start_screen::RECENT_MENU_KEY));
+                const bool dimmed = entry.missing || row.disabled();
+                const colour fill = lit ? (row.held() ? colour::CONTROL_HELD : colour::CONTROL) : colour::CLEAR;
+                const colour edge = lit ? colour::ACCENT : colour::CLEAR;
+                const colour name = dimmed ? colour::DISABLED_TEXT : colour::STRONG;
+                const colour quiet = dimmed ? colour::DISABLED_TEXT : colour::MUTED;
+                row.describe(fill, edge, name, kit::type_role::HEADING);
+                if (row.visible()) {
+                    const kit::painter paint = row.paint();
+                    const f32 radius = tokens.px(kit::metric::RADIUS_CONTROL) * ROW_RADIUS_SHARE;
+                    paint.fill(area, fill, radius);
+                    paint.stroke(area, edge, radius);
+                    const std::string &file = entry.fileText.empty() ? entry.rootText : entry.fileText;
+                    draw_project_icon(paint, icon, context, support::path_from_utf8(file), dimmed);
+                    const f32 top = icon.min.y + px(ROW_TEXT_PADDING);
+                    const f32 pathTop = top + px(ROW_NAME_LINE) + px(ROW_PATH_GAP);
+                    const f32 noteTop = icon.max.y - px(ROW_TEXT_PADDING) - px(ROW_SMALL_LINE);
+                    const f32 smallLine = px(ROW_SMALL_LINE);
+                    paint.text_in(kit::type_role::HEADING, line(top, px(ROW_NAME_LINE)), name, entry.name);
+                    paint.text_in(kit::type_role::MONO_SMALL, line(pathTop, smallLine), quiet, path);
+                    paint.text_in(kit::type_role::CAPTION, line(noteTop, smallLine), quiet, entry_note(entry, now));
+                }
+            }
+            if (path != entry.shownPath) {
+                kit::tooltip(entry.shownPath);
+            }
+            const kit::context_menu menu(start_screen::RECENT_MENU_KEY);
+            if (!menu.open()) {
+                return reply;
+            }
+            if (kit::menu_item(start_screen::MENU_OPEN_KEY, {.label = "Open", .enabled = !entry.missing})) {
+                reply.action = entry_action::OPEN;
+            }
+            const bool shows = !entry.missing && context.file_opener() != nullptr;
+            if (kit::menu_item(start_screen::MENU_SHOW_KEY, {.label = "Show in Folder", .enabled = shows})) {
+                reply.action = entry_action::SHOW;
+            }
+            if (kit::menu_item(start_screen::MENU_REMOVE_KEY, {.label = "Remove from List"})) {
+                reply.action = entry_action::REMOVE;
+            }
+            return reply;
+        }
+
+        /// <summary>
+        /// Shows a recent project's file in the system's file manager, or its folder where the file is not known.
+        /// </summary>
+        [[nodiscard]] core::result<void> show_in_folder(
+          const editor_context &context,
+          const start_screen_entry &entry
+        ) {
+            const std::string &file = entry.fileText.empty() ? entry.rootText : entry.fileText;
+            return context.file_opener()(support::path_from_utf8(file), true);
         }
     }
 
     start_screen::start_screen() :
-        mFiles(std::make_unique<project_flow::recent_files>()) {}
+        mFiles(std::make_unique<project_flow::recent_files>()),
+        mNewProject(std::make_unique<new_project_form>()) {}
 
     start_screen::~start_screen() = default;
 
@@ -80,6 +311,12 @@ namespace conjure::editor::ui {
         }
         take_startup_problem(context);
         sync_entries(context);
+        if (!mStarted) {
+            mStarted = true;
+            mNewProject->reset(context);
+            // Somebody without a project yet is here to make one.
+            mTab = mEntries.empty() ? tab::NEW : tab::RECENT;
+        }
         // Drawn with the kit alone: without a current kit context there is nothing to draw it with.
         if (kit::current() == nullptr) {
             return;
@@ -92,14 +329,35 @@ namespace conjure::editor::ui {
         const kit::stock_canary_scope canary;
         // Once project.open was accepted the engine restarts at the end of the frame: nothing more to start.
         const bool busy = context.host() != nullptr && context.host()->has_pending_project_open();
-        const std::string version = std::format("Conjure {}", engine::engine_release_version_string());
-        kit::label({.text = version, .role = kit::type_role::TITLE, .colour = kit::colour_token::STRONG});
-        support::hint_line(busy ? "Opening the project..." : "Open a project to start, or make a new one.");
-        draw_open(context, busy);
-        draw_new(context, busy);
+        const kit::token_set &tokens = kit::require_kit().tokens();
+        const auto px = [&tokens](f32 size) {
+            return std::round(size * tokens.scale);
+        };
+        const math::vec2 width(std::max(1.0f, kit::available_width()), 0.0f);
+        const kit::rect column = kit::rect::at(kit::layout_cursor(), width);
+        const f32 tabsTop = draw_title(column);
+        const f32 tabsBottom = tabsTop + px(TAB_ROW_HEIGHT);
         {
             const kit::disabled_scope off(busy);
-            draw_recent(context);
+            draw_tabs(context, {math::vec2(column.min.x, tabsTop), math::vec2(column.max.x, tabsBottom)});
+        }
+
+        // The content of both tabs starts below what went wrong with opening a project, if anything did.
+        const f32 left = column.min.x + px(SIDE_PADDING);
+        const f32 right = std::max(left + 1.0f, column.max.x - px(SIDE_PADDING));
+        const f32 top = tabsBottom + px(mTab == tab::RECENT ? LIST_TOP : FORM_TOP);
+        kit::rect content{math::vec2(left, top), math::vec2(right, top)};
+        if (busy) {
+            content.min.y = draw_sentence("Opening the project...", kit::colour_token::MUTED, content);
+        } else {
+            content.min.y = draw_sentence(mOpenProblem, kit::colour_token::ERR, content);
+            content.min.y = draw_sentence(mRecentProblem, kit::colour_token::ERR, content);
+        }
+        const kit::disabled_scope off(busy);
+        if (mTab == tab::RECENT) {
+            draw_recent(context, content);
+        } else {
+            draw_new(context, content);
         }
     }
 
@@ -113,6 +371,7 @@ namespace conjure::editor::ui {
             entry.root = project.root;
             entry.name = project.name.empty() ? support::utf8_from_path(project.root.filename()) : project.name;
             entry.rootText = support::utf8_from_path(project.root);
+            entry.lastOpened = project.lastOpened;
             mEntries.push_back(std::move(entry));
         }
         mFiles->refresh(context);
@@ -128,6 +387,7 @@ namespace conjure::editor::ui {
     }
 
     core::result<void> start_screen::open_project(editor_context &context, std::string_view folder) {
+        mRecentProblem.clear();
         core::result<std::filesystem::path> resolved = project_flow::resolve_project_folder(folder);
         if (!resolved.has_value()) {
             return keep_problem(resolved.get_error(), mOpenProblem);
@@ -144,8 +404,10 @@ namespace conjure::editor::ui {
         if (!resolved.has_value()) {
             return keep_problem(resolved.get_error(), mNewProblem);
         }
-        const auto start = mEmptyScene ? project_flow::project_template::EMPTY : project_flow::project_template::SIMPLE;
-        return keep_problem(project_flow::create_project(context, resolved.value(), name, start), mNewProblem);
+        return keep_problem(
+          project_flow::create_project(context, resolved.value(), name, mNewProject->chosen_template()),
+          mNewProblem
+        );
     }
 
     core::result<void> start_screen::open_recent(editor_context &context, usize index) {
@@ -157,6 +419,7 @@ namespace conjure::editor::ui {
               mEntries.size()
             );
         }
+        mOpenProblem.clear();
         const start_screen_entry &entry = mEntries[index];
         const auto selected = engine::project::locate(entry.root);
         if (!selected.has_value() && selected.get_error().is(engine::engine_error::PROJECT_NOT_FOUND)) {
@@ -170,7 +433,6 @@ namespace conjure::editor::ui {
             );
         }
         if (!selected.has_value()) {
-            mOpenPath = entry.rootText;
             return keep_problem(selected.get_error(), mRecentProblem);
         }
         return keep_problem(project_flow::open_project(context, selected.value()), mRecentProblem);
@@ -255,117 +517,170 @@ namespace conjure::editor::ui {
     void start_screen::take_files() {
         const auto files = mFiles->files();
         for (usize index = 0; index < std::min(files.size(), mEntries.size()); ++index) {
-            mEntries[index].fileText = files[index].path;
-            mEntries[index].missing = files[index].missing;
-            mEntries[index].ambiguous = files[index].ambiguous;
-        }
-    }
-
-    void start_screen::draw_recent(editor_context &context) {
-        section_heading("Recent projects");
-        if (mEntries.empty()) {
-            support::hint_line("No recent projects yet: every project you open is listed here.");
-        }
-        const kit::kit_context &kit = kit::require_kit();
-        const f32 gap = kit.tokens().px(kit::metric::GAP_ROW);
-        std::optional<usize> removeIndex = std::nullopt;
-        for (usize index = 0; index < mEntries.size(); ++index) {
-            const start_screen_entry &entry = mEntries[index];
-            const kit::id_scope scope(static_cast<u64>(index));
-            // The name, and beside it whether the folder still holds the project: a long name gives way (an
-            // ellipsis) to the note, which explains the disabled Open, so both stay in the column.
-            const kit::label_props name = {.text = entry.name, .colour = kit::colour_token::STRONG};
-            const kit::label_props missing = {
-              .text = entry.ambiguous ? "(choose file)" : "(missing)", .colour = kit::colour_token::FAINT,
-            };
-            const bool note = entry.missing || entry.ambiguous;
-            const math::vec2 missingSize = kit::measure(missing, kit.metrics(), kit.tokens());
-            const f32 noteWidth = note ? missingSize.x + gap : 0.0f;
-            const math::vec2 nameNatural = kit::measure(name, kit.metrics(), kit.tokens());
-            const f32 room = std::max(0.0f, kit::available_width() - noteWidth);
-            const math::vec2 nameSize(std::min(nameNatural.x, room), nameNatural.y);
-            const math::vec2 origin = kit::layout_cursor();
-            kit::label(name, kit::rect::at(origin, nameSize));
-            if (note) {
-                kit::label(missing, kit::rect::at(math::vec2(origin.x + nameSize.x + gap, origin.y), missingSize));
-            }
-            // The folder in the column's width with its end kept, the folders that tell two projects apart; its start
-            // gives way to an ellipsis (3.16.12).
-            const std::string shown = display::elide_path(
-              entry.fileText.empty() ? entry.rootText : entry.fileText,
-              std::max(0.0f, kit::available_width()),
-              kit::type_role::MONO_SMALL,
-              kit.metrics()
+            start_screen_entry &entry = mEntries[index];
+            entry.fileText = files[index].path;
+            entry.missing = files[index].missing;
+            entry.ambiguous = files[index].ambiguous;
+            entry.shownPath = support::native_path_text(
+              entry.fileText.empty() ? entry.root : support::path_from_utf8(entry.fileText)
             );
-            line_label({.text = shown, .role = kit::type_role::MONO_SMALL, .colour = kit::colour_token::MUTED});
-            // Open and Remove side by side.
-            const kit::button_props open = {.label = "Open", .height = kit::control_height::SMALL};
-            const kit::button_props remove = {.label = "Remove", .height = kit::control_height::SMALL};
-            const math::vec2 openSize = kit::measure(open, kit.metrics(), kit.tokens());
-            const math::vec2 removeSize = kit::measure(remove, kit.metrics(), kit.tokens());
-            const math::vec2 row = kit::layout_cursor();
-            {
-                const kit::disabled_scope gone(entry.missing);
-                if (kit::button(RECENT_OPEN_KEY, open, kit::rect::at(row, openSize))) {
-                    (void) open_recent(context, index);
-                }
-            }
-            const kit::rect removeArea = kit::rect::at(math::vec2(row.x + openSize.x + gap, row.y), removeSize);
-            if (kit::button(RECENT_REMOVE_KEY, remove, removeArea)) {
-                removeIndex = index;
-            }
         }
-        // After the loop: removing rebuilds the entries being drawn.
-        if (removeIndex.has_value()) {
-            const std::filesystem::path root = mEntries[*removeIndex].root;
-            (void) remove_recent(context, root);
-        }
-        support::problem_line(mRecentProblem);
     }
 
-    void start_screen::draw_open(editor_context &context, bool busy) {
-        section_heading("Open a project");
-        support::hint_line("Choose a .cnjr file, or enter its folder.");
+    void start_screen::draw_tabs(editor_context &context, const kit::rect &row) {
+        const kit::kit_context &kit = kit::require_kit();
+        const kit::token_set &tokens = kit.tokens();
+        const f32 line = tokens.px(kit::metric::LINE_WIDTH);
         {
-            const kit::disabled_scope off(busy);
-            const kit::path_field_props path = {
-              .kind = kit::path_kind::OPEN_FILE,
-              .filterName = "Conjure Project",
-              .extensions = "cnjr",
-              .placeholder = "full path of the project file",
-              .height = kit::field_height::REGULAR,
-            };
-            // Enter in the field opens, as the button does; a file chosen with "..." only fills it.
-            const bool submitted = kit::path_field(OPEN_PATH_KEY, mOpenPath, path).submitted;
-            if (kit::button(OPEN_KEY, {.label = "Open"}) || submitted) {
-                (void) open_project(context, mOpenPath);
+            kit::widget_scope strip("tabs", row, kit::detail::frame_options(kit::widget_kind::CONTAINER));
+            strip.describe(
+              kit::colour_token::CLEAR,
+              kit::colour_token::LINE2,
+              kit::colour_token::CLEAR,
+              kit::type_role::BODY
+            );
+            const kit::rect under{math::vec2(row.min.x, row.max.y - line), row.max};
+            strip.paint().fill(under, kit::colour_token::LINE2);
+        }
+        const kit::layout_guard guard;
+        struct tab_text {
+            tab which = tab::RECENT;
+            std::string_view key = {};
+            std::string_view text = {};
+        };
+        constexpr std::array TABS = {
+            tab_text{tab::RECENT, RECENT_TAB_KEY, "Recent Projects"},
+            tab_text{tab::NEW, NEW_TAB_KEY, "New Project"},
+        };
+        f32 left = row.min.x;
+        for (const tab_text &item : TABS) {
+            // As wide as the title of the open tab, so nothing moves when another one opens.
+            const f32 text = std::ceil(kit.metrics().measure(kit::type_role::HEADING, item.text).x);
+            const f32 width = text + 2.0f * tokens.px(kit::metric::PAD_TAB) + line;
+            const kit::rect area{math::vec2(left, row.min.y), math::vec2(left + width, row.max.y - line)};
+            if (draw_tab(item.key, item.text, area, mTab == item.which)) {
+                mTab = item.which;
+            }
+            left += width;
+        }
+
+        const kit::button_props open = {.label = "Open Project...", .height = kit::control_height::TINY};
+        const math::vec2 size = kit::measure(open, kit.metrics(), tokens);
+        const math::vec2 corner(row.max.x - size.x, kit::centre_in(row.min.y, row.height() - line, size.y));
+        const kit::path_picker &picker = kit.picker();
+        const bool usable = picker.pick != nullptr && picker.unavailable.empty();
+        bool pressed = false;
+        {
+            const kit::disabled_scope off(!usable);
+            pressed = kit::button(OPEN_KEY, open, kit::rect::at(corner, size));
+            if (!usable) {
+                kit::tooltip(
+                  picker.unavailable.empty() ? std::string_view("There is no file picker here.") :
+                    std::string_view(picker.unavailable)
+                );
             }
         }
-        support::problem_line(mOpenProblem);
+        if (pressed && usable) {
+            ask_for_project(context);
+        }
     }
 
-    void start_screen::draw_new(editor_context &context, bool busy) {
-        section_heading("New project");
-        {
-            const kit::disabled_scope off(busy);
-            (void) support::labelled_field(NEW_NAME_KEY, "Name", mNewName, "My Game");
-            // Enter in the Folder field, the last one, creates, as the button does.
-            kit::label({.text = "Folder", .role = kit::type_role::BODY, .colour = kit::colour_token::MUTED});
-            const kit::path_field_props folder = {
-              .kind = kit::path_kind::PICK_FOLDER,
-              .placeholder = "full path of the folder to create it in",
-              .height = kit::field_height::REGULAR,
-            };
-            const bool submitted = kit::path_field(NEW_FOLDER_KEY, mNewFolder, folder).submitted;
-            support::hint_line("The project gets a folder of its own, named after it, inside that folder.");
-            if (!core::str::trim(mNewName).empty()) {
-                support::hint_line(engine::project_file_name(core::str::trim(mNewName)));
-            }
-            project_flow::choose_scene(mEmptyScene);
-            if (kit::button(CREATE_KEY, {.label = "Create"}) || submitted) {
-                (void) create_project(context, mNewFolder, mNewName);
-            }
+    void start_screen::ask_for_project(editor_context &context) {
+        const std::string folder = support::native_path_text(project_flow::default_location(context));
+        // The dialog waits for the person: this frame stands still until it closes.
+        const std::optional<std::string> picked = kit::require_kit().picker().pick({
+          .kind = kit::path_kind::OPEN_FILE,
+          .filterName = "Conjure Project",
+          .extensions = "cnjr",
+          .folder = folder,
+        });
+        if (picked.has_value()) {
+            (void) open_project(context, *picked);
         }
-        support::problem_line(mNewProblem);
+    }
+
+    void start_screen::draw_recent(editor_context &context, const kit::rect &area) {
+        if (mEntries.empty()) {
+            constexpr std::string_view HINT =
+              "No recent projects yet. Start one on the New Project tab, or open one with Open Project... above.";
+            (void) draw_sentence(HINT, kit::colour_token::MUTED, area);
+            return;
+        }
+        const kit::token_set &tokens = kit::require_kit().tokens();
+        const f32 height = std::round((ROW_ICON + 2.0f * ROW_PADDING) * tokens.scale);
+        const i64 now = std::chrono::duration_cast<std::chrono::seconds>(
+          std::chrono::system_clock::now().time_since_epoch()
+        ).count();
+        entry_action action = entry_action::NONE;
+        usize asked = 0;
+        std::optional<usize> pointed = std::nullopt;
+        std::optional<usize> focused = std::nullopt;
+        f32 top = area.min.y;
+        for (usize index = 0; index < mEntries.size(); ++index) {
+            const kit::id_scope scope(static_cast<u64>(index));
+            const kit::rect row{math::vec2(area.min.x, top), math::vec2(area.max.x, top + height)};
+            const entry_reply reply = draw_entry(context, mEntries[index], row, mChosen == index, now);
+            if (reply.action != entry_action::NONE) {
+                action = reply.action;
+                asked = index;
+            }
+            if (reply.focused) {
+                focused = index;
+            }
+            // ImGui may call the row the keyboard is on hovered too: another one is where the pointer is.
+            if (reply.hovered && (!pointed.has_value() || !reply.focused)) {
+                pointed = index;
+            }
+            top += height + std::round(ROW_GAP * tokens.scale);
+        }
+        choose_row(pointed, focused);
+        // After the loop: removing one rebuilds the entries being drawn.
+        switch (action) {
+            case entry_action::OPEN:
+                (void) open_recent(context, asked);
+                break;
+            case entry_action::SHOW:
+                (void) keep_problem(show_in_folder(context, mEntries[asked]), mRecentProblem);
+                break;
+            case entry_action::REMOVE: {
+                const std::filesystem::path root = mEntries[asked].root;
+                (void) remove_recent(context, root);
+                break;
+            }
+            case entry_action::NONE:
+                break;
+        }
+    }
+
+    void start_screen::choose_row(std::optional<usize> pointed, std::optional<usize> focused) noexcept {
+        if (focused.has_value() && focused != mFocused) {
+            mChosen = focused;
+        } else if (pointed != mPointed || (mChosen != pointed && mChosen != focused)) {
+            mChosen = pointed.has_value() ? pointed : focused;
+        }
+        mPointed = pointed;
+        mFocused = focused;
+    }
+
+    void start_screen::draw_new(editor_context &context, const kit::rect &area) {
+        const kit::kit_context &kit = kit::require_kit();
+        const kit::token_set &tokens = kit.tokens();
+        bool create = mNewProject->draw(context, area.min, area.width(), false);
+        // Where the form ended: the layout goes on a row's gap below it.
+        const f32 bottom = kit::layout_cursor().y - tokens.px(kit::metric::GAP_ROW);
+        const kit::button_props props = {.label = "Create", .look = kit::button_look::PRIMARY};
+        const math::vec2 natural = kit::measure(props, kit.metrics(), tokens);
+        const math::vec2 size(natural.x + std::round(CREATE_EXTRA_WIDTH * tokens.scale), natural.y);
+        const math::vec2 corner(area.max.x - size.x, bottom + std::round(CREATE_GAP * tokens.scale));
+        create = kit::button(CREATE_KEY, props, kit::rect::at(corner, size)) || create;
+        if (create) {
+            (void) create_project(context, mNewProject->location(), mNewProject->name());
+        }
+        const f32 below = kit::layout_cursor().y;
+        (void) draw_sentence(
+          mNewProblem,
+          kit::colour_token::ERR,
+          {math::vec2(area.min.x, below), math::vec2(area.max.x, below)}
+        );
     }
 }

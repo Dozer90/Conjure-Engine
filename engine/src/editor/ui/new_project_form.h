@@ -4,6 +4,7 @@
 
 #include "conjure/editor/kit/layout.h"
 
+#include "conjure/core/math.h"
 #include "conjure/core/types.h"
 
 #include <string>
@@ -11,8 +12,8 @@
 
 // The form a new project is described in (#469): its name, the folder it goes into and the template it starts from.
 // The start screen's New Project tab and File > New Project show this one form, so both ask the same and start with the
-// same answers. It is drawn with the widget kit alone, at the layout cursor, across the width left on the line; whoever
-// shows it adds the button that creates the project and says what went wrong. Private to the editor's UI. Main thread.
+// same answers. It is drawn with the widget kit alone; whoever shows it adds the button that creates the project and
+// says what went wrong. Private to the editor's UI. Main thread.
 
 namespace conjure::editor {
     class editor_context;
@@ -48,11 +49,12 @@ namespace conjure::editor::ui {
             void reset(const editor_context &context);
 
             /// <summary>
-            /// Draws the form. 'takeFocus' starts the name's edit in this frame. The name is read as it is typed, and
-            /// the folder it adds to the location is shown after it in faint. True in the frame Enter ended an edit:
-            /// the person is done typing. Needs a current kit context, inside an ImGui window.
+            /// Draws the form 'width' pixels wide with its top-left corner at 'position'; the layout goes on below it.
+            /// 'takeFocus' starts the name's edit in this frame. The name is read as it is typed, and the folder it
+            /// adds to the location is shown after it in faint. True in the frame Enter ended the edit of the location,
+            /// the last field. Needs a current kit context, inside an ImGui window.
             /// </summary>
-            bool draw(const editor_context &context, bool takeFocus);
+            bool draw(const editor_context &context, const math::vec2 &position, f32 width, bool takeFocus);
 
             [[nodiscard]] const std::string &name() const noexcept {
                 return mName;

@@ -81,10 +81,11 @@ namespace conjure::editor::ui::support {
         return fitting;
     }
 
-    void paragraph(std::string_view text, kit::type_role role, kit::colour_token colour) {
+    void paragraph(std::string_view text, kit::type_role role, kit::colour_token colour, f32 limit) {
         kit::kit_context &kit = kit::require_kit();
         const kit::text_metrics &metrics = kit.metrics();
-        const f32 width = std::max(0.0f, kit::available_width());
+        const f32 left = std::max(0.0f, kit::available_width());
+        const f32 width = limit > 0.0f ? std::min(left, limit) : left;
         // Measured first, so the widget is as tall as its lines and as wide as the widest (at most the width).
         usize lines = 0;
         f32 widest = 0.0f;
@@ -103,12 +104,11 @@ namespace conjure::editor::ui::support {
             return;
         }
         const kit::painter paint = scope.paint();
-        const f32 left = scope.bounds().min.x;
-        f32 top = scope.bounds().min.y;
+        math::vec2 corner = scope.bounds().min;
         for_each_line(text, width, role, metrics, [&](std::string_view line) {
             const f32 lineWidth = std::min(metrics.measure(role, line).x, width);
-            paint.text_in(role, kit::rect::at(math::vec2(left, top), math::vec2(lineWidth, lineHeight)), shown, line);
-            top += lineHeight;
+            paint.text_in(role, kit::rect::at(corner, math::vec2(lineWidth, lineHeight)), shown, line);
+            corner.y += lineHeight;
         });
     }
 

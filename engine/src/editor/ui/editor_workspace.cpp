@@ -326,7 +326,6 @@ namespace conjure::editor::ui {
             mDropWaitFrames = 0;
             // The start screen replaces the dockspace and the panels until a project is open (3.14, F105).
             draw_menu_bar(context);
-            mStatusBar.draw(context);
             mStartScreen.draw(context);
             // Preferences and themes are per-user, not per-project: they work on the start screen too.
             for (usize index = 0; index < mInstances.size(); ++index) {

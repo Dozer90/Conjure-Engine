@@ -64,9 +64,6 @@ namespace conjure::editor::ui::project_flow {
       project_open_mode mode = project_open_mode::TRUSTED
     );
 
-    // Shared by the start screen and File > New project. Empty is the fallback in a stripped editor.
-    void choose_scene(bool &empty);
-
     /// <summary>
     /// Sends project.create for the folder, the name and the template (EMPTY where a build cannot make SIMPLE's
     /// objects), then open_project (so a project made in a folder that was there already, untrusted, is asked about).

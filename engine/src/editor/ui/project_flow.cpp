@@ -3,10 +3,8 @@
 #include "editor/core/commands/starting_objects.h"
 #include "editor/core/project_rename.h"
 #include "editor/ui/ui_common.h"
-#include "editor/ui/ui_forms.h"
 
 #include "conjure/editor/editor_error.h"
-#include "conjure/editor/kit/kit.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/project_trust.h"
 #include "conjure/editor/user_settings.h"
@@ -223,26 +221,6 @@ namespace conjure::editor::ui::project_flow {
             return core::result<void>::success();
         }
         return opened.get_error();
-    }
-
-    void choose_scene(bool &empty) {
-        constexpr auto reason = editor::support::NEEDS_SHAPES;
-        empty = empty || !reason.empty();
-        kit::label({.text = "Starting scene", .role = kit::type_role::BODY, .colour = kit::colour_token::MUTED});
-        {
-            const kit::disabled_scope unavailable(!reason.empty());
-            if (kit::toggle("scene_simple", {.label = "Simple", .on = !empty, .showLabel = true})) {
-                empty = false;
-            }
-            if (!reason.empty()) {
-                kit::tooltip(reason);
-            }
-            support::hint_line("Ground, a sun, a sky, and a camera.");
-        }
-        if (kit::toggle("scene_empty", {.label = "Empty", .on = empty, .showLabel = true})) {
-            empty = true;
-        }
-        support::hint_line("A scene with no objects.");
     }
 
     core::result<void> create_project(

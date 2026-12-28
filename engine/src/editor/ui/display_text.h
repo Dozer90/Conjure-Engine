@@ -583,4 +583,38 @@ namespace conjure::editor::ui::display {
         text += ELLIPSIS;
         return text.size() <= maxLength ? text : std::string();
     }
+
+    /// <summary>
+    /// How long ago 'then' was at 'now', both in seconds since 1970, in the largest whole unit: "just now" within a
+    /// minute (and for a time that has not come yet: a clock that was put back), "4 minutes ago", "1 hour ago",
+    /// "3 days ago", "1 week ago", "2 months ago" (of 30 days), "1 year ago" (of 365). 'then' is not before 1970.
+    /// </summary>
+    [[nodiscard]] inline std::string time_ago(i64 then, i64 now) {
+        struct span_unit {
+            i64 seconds = 1;
+            std::string_view name = {};
+        };
+        constexpr i64 MINUTE = 60;
+        constexpr i64 DAY = 24 * 60 * MINUTE;
+        constexpr std::array<span_unit, 6> UNITS = {{
+            {.seconds = 365 * DAY, .name = "year"},
+            {.seconds = 30 * DAY, .name = "month"},
+            {.seconds = 7 * DAY, .name = "week"},
+            {.seconds = DAY, .name = "day"},
+            {.seconds = 60 * MINUTE, .name = "hour"},
+            {.seconds = MINUTE, .name = "minute"},
+        }};
+        for (const span_unit &unit : UNITS) {
+            if (then > now - unit.seconds) {
+                continue;
+            }
+            const i64 count = (now - then) / unit.seconds;
+            std::string text = std::to_string(count);
+            text += ' ';
+            text += unit.name;
+            text += count == 1 ? " ago" : "s ago";
+            return text;
+        }
+        return "just now";
+    }
 }

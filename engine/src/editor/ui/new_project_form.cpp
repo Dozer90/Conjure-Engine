@@ -105,7 +105,12 @@ namespace conjure::editor::ui {
         mTemplate = row_of(project_template::SIMPLE).needs.empty() ? project_template::SIMPLE : project_template::EMPTY;
     }
 
-    bool new_project_form::draw(const editor_context &context, bool takeFocus) {
+    bool new_project_form::draw(
+      const editor_context &context,
+      const math::vec2 &position,
+      f32 width,
+      bool takeFocus
+    ) {
         const kit::kit_context &kit = kit::require_kit();
         const kit::token_set &tokens = kit.tokens();
         const auto px = [&tokens](f32 size) {
@@ -115,8 +120,8 @@ namespace conjure::editor::ui {
         const f32 locationTop = field + px(ROW_GAP);
         const f32 captionTop = locationTop + field + px(TEMPLATE_GAP);
         const f32 listTop = captionTop + px(CAPTION_LINE) + px(CAPTION_GAP);
-        const math::vec2 size(std::max(1.0f, kit::available_width()), listTop + px(LIST_HEIGHT));
-        const kit::rect area = kit::rect::at(kit::layout_cursor(), size);
+        const math::vec2 size(std::max(1.0f, width), listTop + px(LIST_HEIGHT));
+        const kit::rect area = kit::rect::at(position, size);
         {
             // One item to whoever shows the form; its parts are placed inside it.
             const auto options = kit::detail::frame_options(kit::widget_kind::CONTAINER);
@@ -131,7 +136,7 @@ namespace conjure::editor::ui {
           .live = true,
         };
         const kit::rect nameArea = labelled("Project name", band(area, 0.0f, field), tokens);
-        bool submitted = kit::text_field(NAME_KEY, mName, nameProps, nameArea).submitted;
+        (void) kit::text_field(NAME_KEY, mName, nameProps, nameArea);
 
         const std::string folder = own_folder();
         const kit::path_field_props locationProps = {
@@ -141,12 +146,11 @@ namespace conjure::editor::ui {
           .suffix = folder,
         };
         const kit::rect locationArea = labelled("Location", band(area, locationTop, field), tokens);
-        const kit::edit_result location = kit::path_field(LOCATION_KEY, mLocation, locationProps, locationArea);
-        if (location.committed) {
+        const kit::edit_result edit = kit::path_field(LOCATION_KEY, mLocation, locationProps, locationArea);
+        if (edit.committed) {
             // Typed, pasted with quotes or picked: it stands as the system writes it, as the folder after it does.
             mLocation = support::native_path_text(support::path_from_utf8(support::trim_path_text(mLocation)));
         }
-        submitted = submitted || location.submitted;
 
         kit::label(
           {.text = "Template", .role = kit::type_role::BODY, .colour = kit::colour_token::MUTED},
@@ -175,20 +179,20 @@ namespace conjure::editor::ui {
             );
             top += rowHeight + px(LIST_ROW_GAP);
         }
-        return submitted;
+        return edit.submitted;
     }
 
     std::string new_project_form::own_folder() const {
-        const std::string_view name = core::str::trim(mName);
-        const std::string_view location = core::str::trim(mLocation);
-        if (name.empty() || location.empty()) {
+        const std::string_view leaf = core::str::trim(mName);
+        const std::string_view parent = core::str::trim(mLocation);
+        if (leaf.empty() || parent.empty()) {
             return {};
         }
         std::string folder = {};
-        if (!separates(location.back())) {
+        if (!separates(parent.back())) {
             folder += static_cast<char>(std::filesystem::path::preferred_separator);
         }
-        folder += name;
+        folder += leaf;
         return folder;
     }
 
@@ -200,6 +204,7 @@ namespace conjure::editor::ui {
         const template_row &row = row_of(option);
         const kit::disabled_scope unavailable(!row.needs.empty());
         kit::widget_scope item(row.key, area, {.kind = kit::widget_kind::LIST_ROW});
+        kit::detail::pointer_cursor(item);
         if (item.pressed()) {
             mTemplate = option;
         }
@@ -210,13 +215,13 @@ namespace conjure::editor::ui {
         };
         const kit::colour_token fill = off ? kit::detail::disabled_fill(chosen) :
           (chosen ? CHOSEN_FILLS : kit::detail::GHOST_FILLS).pick(item.look());
-        kit::colour_token name = chosen ? kit::colour_token::ACCENT_TEXT : kit::colour_token::STRONG;
-        kit::colour_token note = chosen ? kit::colour_token::ACCENT_TEXT : kit::colour_token::MUTED;
+        kit::colour_token nameInk = chosen ? kit::colour_token::ACCENT_TEXT : kit::colour_token::STRONG;
+        kit::colour_token noteInk = chosen ? kit::colour_token::ACCENT_TEXT : kit::colour_token::MUTED;
         if (off) {
-            name = kit::colour_token::DISABLED_TEXT;
-            note = kit::colour_token::DISABLED_TEXT;
+            nameInk = kit::colour_token::DISABLED_TEXT;
+            noteInk = kit::colour_token::DISABLED_TEXT;
         }
-        item.describe(fill, kit::colour_token::CLEAR, name, kit::type_role::CONTROL);
+        item.describe(fill, kit::colour_token::CLEAR, nameInk, kit::type_role::CONTROL);
         if (item.visible()) {
             const kit::painter paint = item.paint();
             const kit::token_set &tokens = item.tokens();
@@ -234,11 +239,16 @@ namespace conjure::editor::ui {
             const f32 top = kit::centre_in(icon.min.y, side, lines);
             const f32 right = std::max(left, area.max.x - px(TEMPLATE_PAD_X));
             const f32 middle = top + px(NAME_LINE);
-            paint.text_in(kit::type_role::CONTROL, {math::vec2(left, top), math::vec2(right, middle)}, name, row.name);
+            paint.text_in(
+              kit::type_role::CONTROL,
+              {math::vec2(left, top), math::vec2(right, middle)},
+              nameInk,
+              row.name
+            );
             paint.text_in(
               kit::type_role::CAPTION,
               {math::vec2(left, middle), math::vec2(right, top + lines)},
-              note,
+              noteInk,
               row.needs.empty() ? row.note : row.needs
             );
             kit::detail::focus_ring(paint, item.look(), area, radius);

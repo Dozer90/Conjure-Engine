@@ -54,9 +54,10 @@ namespace conjure::editor::ui::support {
     /// any empty line left out): one passive LABEL at the layout cursor, as wide as its widest line and one line height
     /// per line, its lines drawn one under the other. A word wider than the width ends in an ellipsis, so the text
     /// never widens the window it is in. The frame record keeps its lines joined by single spaces. In DISABLED_TEXT
-    /// inside a disabled_scope. Nothing for a text without a word.
+    /// inside a disabled_scope. Nothing for a text without a word. A positive 'limit' wraps it earlier, at that many
+    /// pixels.
     /// </summary>
-    void paragraph(std::string_view text, kit::type_role role, kit::colour_token colour);
+    void paragraph(std::string_view text, kit::type_role role, kit::colour_token colour, f32 limit = 0.0f);
 
     /// <summary>
     /// A text in an area for 'lines' lines of BODY, wrapped as paragraph() does. The last line ends in an ellipsis when

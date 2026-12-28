@@ -36,7 +36,8 @@
 //   status bar   a fixed strip drawn with the widget kit (status_bar): the AI port and clients (only while a
 //                transport is open), build and GPU, fps
 //
-// While no project is open the start screen (start_screen) takes the dockspace's place and no panel is drawn.
+// While no project is open the start screen (start_screen) takes the place of everything below the menu bar: no
+// toolbar, panel or status bar is drawn (the Theme editor is, over it).
 //
 // The panels' tabs are the widget kit's dock chrome (docs/design/04b_editor_widget_kit.md 3.16.8): the workspace keeps
 // it on its ImGui context (kit::dock_chrome), submits the dockspace inside a kit::dockspace_scope, and paints every
