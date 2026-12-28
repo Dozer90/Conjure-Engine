@@ -153,6 +153,16 @@ namespace conjure::editor::duplicating {
             return core::status::success();
         }
 
+        [[nodiscard]] names names_of_records(const assets::asset_database &database) {
+            names taken = {};
+            for (const auto &row : database.records()) {
+                if (!row.is_sub_asset() && database.mounts()[row.mountIndex].name == "assets") {
+                    taken.insert(core::str::fold_case_unicode(row.relativePath));
+                }
+            }
+            return taken;
+        }
+
         // The folder listing and the records answer first. The disk has the last word on what counts as one name.
         [[nodiscard]] core::result<bool> name_is_free(
           const std::filesystem::path &base, const std::string &name, const names &taken
@@ -399,6 +409,26 @@ namespace conjure::editor::duplicating {
 
     }   // namespace
 
+    core::result<std::string> first_free_name(editor_context &context, std::string stem, std::string_view ending) {
+        const auto base = context.project()->assets_directory();
+        const auto *database = context.asset_database();
+        auto taken = database ? names_of_records(*database) : names{};
+        const auto entries = vfs::list_native_directory((base / native(stem)).parent_path());
+        if (entries.has_value()) {
+            for (const auto &entry : entries.value()) {
+                taken.insert(core::str::fold_case_unicode(text(entry.path.lexically_relative(base))));
+            }
+        }
+        for (;;) {
+            auto name = std::format("{}{}", stem, ending);
+            CONJURE_TRY_ASSIGN(const bool available, name_is_free(base, name, taken));
+            if (available) {
+                return name;
+            }
+            advance_suffix(stem, false);
+        }
+    }
+
     core::error changed(std::string_view path) {
         return core::make_error(
           protocol_error_code::STALE_STATE, std::format("Check {} in Assets before trying Duplicate again.", path)
@@ -499,12 +529,7 @@ namespace conjure::editor::duplicating {
         }
         const auto &database = *context.asset_database();
         CONJURE_TRY(add_pairs(database, roots));
-        names taken = {};
-        for (const auto &row : database.records()) {
-            if (!row.is_sub_asset() && database.mounts()[row.mountIndex].name == "assets") {
-                taken.insert(core::str::fold_case_unicode(row.relativePath));
-            }
-        }
+        auto taken = names_of_records(database);
         std::map<std::string, std::string> glyphLists = {};
         for (const auto &name : roots) {
             if (!selected(roots, paths::parent(name))) {

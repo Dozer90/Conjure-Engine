@@ -346,8 +346,7 @@ namespace conjure::editor::resolving {
             entry.path = path;
             entry.type = type ? type->name : "";
             entry.part = record->subPath;
-            const auto owner = record->is_sub_asset() ? record->parentId : id;
-            entry.missing = support::presence_of(context, owner) != support::source_presence::THERE;
+            entry.missing = !support::has_source(context, id);
             scan.keys[database.asset_path_of(id).value_or(path)] = key;
         }
         for (const auto &path : files) {
@@ -378,7 +377,8 @@ namespace conjure::editor::resolving {
                 }
             }
             for (const auto &owner : database.owners_of_side_file(entry.path)) {
-                if (const auto path = database.asset_path_of(owner)) {
+                const auto path = database.asset_path_of(owner);
+                if (path && support::has_source(context, owner)) {
                     scan.here = {.owner = *path};
                     scan.add(entry, "", storage::UNCERTAIN, NEEDED_BY_SOURCE);
                 }
@@ -393,7 +393,7 @@ namespace conjure::editor::resolving {
                 const auto file = scan.keys.contains(side) ? std::string{} : scan.spellings.find(side);
                 const auto found = scan.keys.find(file);
                 const auto path = found == scan.keys.end() ? std::nullopt : database.asset_path_of(record.id);
-                if (path) {
+                if (path && support::has_source(context, record.id)) {
                     scan.here = {.owner = *path};
                     scan.add(scan.items.at(found->second), "", storage::UNCERTAIN, NEEDED_BY_SOURCE);
                 }
@@ -450,7 +450,8 @@ namespace conjure::editor::resolving {
             }
             for (const auto &id : database.dependencies_of(record.id)) {
                 const auto found = scan.items.find(id.to_string());
-                if (found != scan.items.end() && !scan.owners[&found->second].contains(scan.here.owner)) {
+                if (found != scan.items.end() && !scan.owners[&found->second].contains(scan.here.owner) &&
+                    support::has_source(context, record.id)) {
                     scan.add(found->second, "", storage::UNCERTAIN, "The importer needs this file.");
                 }
             }

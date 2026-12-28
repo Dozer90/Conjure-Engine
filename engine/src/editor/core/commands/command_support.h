@@ -87,6 +87,12 @@ namespace conjure::editor::support {
     [[nodiscard]] source_presence presence_of(editor_context &context, const assets::asset_id &id);
 
     /// <summary>
+    /// Whether the file of an asset, or of the asset it is a part of, is there. One that is gone uses no other asset,
+    /// whatever its record still lists.
+    /// </summary>
+    [[nodiscard]] bool has_source(editor_context &context, const assets::asset_id &id);
+
+    /// <summary>
     /// The on-disk path an argument names (docs/design/04_editor.md D24, code sweep F187). An absolute path is
     /// taken as it is. A relative one is joined to the root of the open project, never left to the editor's
     /// working directory, which a protocol client neither chose nor knows. Two cases stay as given: an empty

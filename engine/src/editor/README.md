@@ -154,6 +154,7 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
 
    If its source is gone, `asset.delete` can forget a record and any surviving sidecar. References in
    scenes or prefabs require `force`. A refusal reports the full count with up to 20 sorted paths.
+   A file that is gone itself counts as nobody's user, here and for a folder, unless it is the open scene's.
    A current file adds script references to its cooked dependencies. Without a script runtime, the editor
    reads the script fields directly from JSON and skips marked entity links. Escaped component names count too.
    During Play the check includes the scene that Stop will restore. For large selections the database releases
@@ -487,10 +488,12 @@ wait for that writer before removing the copy.
 
 The File Recovery prompt has four answers. Keep leaves the recovered scene open as unsaved changes.
 Discard removes the copy. Later leaves the copy on disk for the next time the project opens, and
-brings the saved scene back if the copy was open already. Later copies of the same scene go to files
-of their own, so none replaces the one that waits. Save As... writes the recovered scene to a new
-file, "<name>_recovered" unless the person changes it. If they have worked on a scene since the
-project opened, the open scene and its Undo history stay as they are.
+brings the saved scene back if the copy was open already. Before that it makes sure that the copy
+holds the scene as it is now. If either step fails, the recovered scene stays open with its copy.
+Later copies of the same scene go to files of their own, so none replaces the one that waits.
+Save As... writes the recovered scene to a new file, "<name>_recovered" unless the person changes it,
+with a number when that name is taken. If they have worked on a scene since the project opened, the
+open scene and its Undo history stay as they are.
 
 A session lock excludes active writers. Each abandoned copy from this computer can open as a dirty
 scene. Only a matching original file keeps its path, with a second check before saving over it.

@@ -1,5 +1,6 @@
 #include "conjure/editor/ui/editor_workspace.h"
 
+#include "editor/core/commands/asset_duplicate.h"
 #include "editor/core/project_rename.h"
 #include "editor/core/scene_autosave.h"
 #include "editor/core/script_build.h"
@@ -40,8 +41,6 @@
 #include "conjure/editor/undo_stack.h"
 #include "conjure/editor/user_settings.h"
 
-#include "conjure/assets/asset_database.h"
-#include "conjure/assets/asset_meta.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
 #include "conjure/core/vfs/native_file_system.h"
@@ -126,24 +125,25 @@ namespace conjure::editor::ui {
         [[nodiscard]] std::string recovered_path(editor_context &context, std::string_view scene) {
             constexpr std::string_view SCHEME = "assets://";
             constexpr std::string_view ENDING = ".scene.json";
-            std::string stem(scene);
-            if (!scene.starts_with(SCHEME)) {
-                stem = std::format("{}scenes/{}", SCHEME, scene.empty() ? "untitled" : scene);
-            } else if (core::str::iends_with(scene, ENDING)) {
-                stem.resize(stem.size() - ENDING.size());
+            constexpr std::string_view SUFFIX = "_recovered";
+            auto stem = std::format("scenes/{}", scene.empty() ? "untitled" : scene);
+            if (scene.starts_with(SCHEME)) {
+                stem = scene.substr(SCHEME.size());
+                if (core::str::iends_with(stem, ENDING)) {
+                    stem.resize(stem.size() - ENDING.size());
+                }
             }
-            const auto taken = [&context](std::string_view path) {
-                auto &files = context.filesystem();
-                const auto *database = context.asset_database();
-                return files.exists(path) || files.exists(assets::meta_path_of(path)) ||
-                  (database != nullptr && database->find_by_path(path).has_value());
-            };
-            stem += "_recovered";
-            auto path = std::format("{}{}", stem, ENDING);
-            for (usize next = 2; taken(path); ++next) {
-                path = std::format("{} {}{}", stem, next, ENDING);
+            // "level_recovered" and "level_recovered 2" were saved from a copy before. Only their number goes up.
+            std::string_view unnumbered = stem;
+            const auto last = unnumbered.find_last_not_of("0123456789");
+            if (last != std::string_view::npos && last + 1 != unnumbered.size() && unnumbered[last] == ' ') {
+                unnumbered = unnumbered.substr(0, last);
             }
-            return path;
+            if (!core::str::iends_with(unnumbered, SUFFIX)) {
+                stem += SUFFIX;
+            }
+            const auto name = duplicating::first_free_name(context, stem, ENDING);
+            return std::format("{}{}", SCHEME, name.has_value() ? name.value() : std::format("{}{}", stem, ENDING));
         }
     }
 
@@ -818,21 +818,26 @@ namespace conjure::editor::ui {
             mRecovery.reset();
             return true;
         };
-        request.discard = [&] {
-            mRecovery.reset();
+        const auto openSaved = [&] {
             const auto saved = autosave->original();
-            const auto answer = saved.empty() || !context.filesystem().exists(saved) ?
+            return saved.empty() || !context.filesystem().exists(saved) ?
               support::run_status(context, "scene.new", core::json::object({{"name", "Untitled"}, {"discard", true}})) :
               support::run_status(context, "scene.open", core::json::object({{"path", saved}, {"discard", true}}));
+        };
+        const auto finish = [&](const core::result<void> &answer) {
             if (!answer) {
-                show_message(answer.get_error().message());
+                show_message(answer.get_error().message());     // the recovered scene is still open
             }
             return true;
         };
-        request.later = [&, back = request.discard] {
+        request.discard = [&] {
+            mRecovery.reset();
+            return finish(openSaved());
+        };
+        request.later = [&] {
             // The saved scene comes back as after Discard, but the copy stays.
-            autosave->leave_copy(context);
-            return back();
+            mRecovery.reset();
+            return finish(autosave->leave_copy(context, openSaved));
         };
         prompts::recovery_prompt(std::move(request)).draw(KEY);
     }

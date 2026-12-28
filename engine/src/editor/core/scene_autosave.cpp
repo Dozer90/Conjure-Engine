@@ -310,6 +310,20 @@ namespace conjure::editor {
             return core::status::success();
         }
 
+        // How large Save would write a saved scene. 'text' is what its file holds.
+        [[nodiscard]] u64 saved_size(editor_context &context, std::string_view path, const std::string &text) {
+            if (context.has_scene() && !context.scene_dirty() && context.scene_path() == path) {
+                // The file may be older than some fields of its components, which the open scene has.
+                core::json::writer writer = {};
+                if (scene::scene_serializer::save_scene(context.scene(), writer).has_value()) {
+                    return writer.finish().size();
+                }
+            }
+            // Another program may have written the file with line breaks and spaces, which Save leaves out.
+            const auto parsed = core::json::document::parse(text);
+            return parsed.has_value() ? parsed.value().to_canonical_string().size() : text.size();
+        }
+
         // Beside a sentence "310 B" would look like a typing error.
         [[nodiscard]] std::string spoken_size(u64 bytes) {
             if (bytes >= 1024) {
@@ -504,8 +518,7 @@ namespace conjure::editor {
             (!beforePlay && mDragging)) {
             return;
         }
-        if (mCaptured == context.scene_edits() && mCapturedPath == context.scene_path() &&
-            !mActive.checksum.empty()) {
+        if (captured(context)) {
             return;
         }
         const auto now = context.imports().clock().now_seconds();
@@ -528,6 +541,11 @@ namespace conjure::editor {
             // The game may crash the editor as it starts, so the copy is on disk before any of its code runs.
             finish(context);
         }
+    }
+
+    bool scene_autosave::captured(const editor_context &context) const noexcept {
+        return mCaptured == context.scene_edits() && mCapturedPath == context.scene_path() &&
+          !mActive.checksum.empty();
     }
 
     core::result<void> scene_autosave::capture(editor_context &context) {
@@ -673,12 +691,32 @@ namespace conjure::editor {
         return core::status::success();
     }
 
-    void scene_autosave::leave_copy(editor_context &context) {
+    core::result<void> scene_autosave::leave_copy(
+      editor_context &context, const std::function<core::result<void>()> &openSaved
+    ) {
+        if (!context.play().is_editing()) {
+            // A connected program started it. The scene of a running game must not get into the copy.
+            return support::invalid_args("Stop the game first.");
+        }
         finish(context);
-        // Without the lock the copy is nobody's: neither retire() nor the next capture() touches its file.
-        mActive.lock.release();
-        mActive.checksum.clear();
-        mCaptured = 0;
+        if (!captured(context) || absent(mActive.file) || absent(mActive.lock.path())) {
+            CONJURE_TRY(capture(context));
+            const auto write = mWrite;      // finish() only logs a failure
+            finish(context);
+            if (!write->error.empty()) {
+                return io_error(write->error);
+            }
+        }
+        CONJURE_TRY(unchanged_copy(mActive.file, mActive.checksum));
+
+        // Opening a scene removes the copy of the one before it, so this copy is put aside meanwhile. Its files stay
+        // when 'kept' goes. Only the lock is released.
+        auto kept = std::exchange(mActive, {});
+        const auto opened = openSaved();
+        if (!opened.has_value()) {
+            mActive = std::move(kept);
+        }
+        return opened;
     }
 
     core::result<void> scene_autosave::save_copy(editor_context &context, std::string &path) {
@@ -714,9 +752,7 @@ namespace conjure::editor {
         if (!saved.has_value()) {
             return size;
         }
-        // Another program may have written the file with line breaks and spaces, which Save leaves out.
-        const auto parsed = core::json::document::parse(saved.value());
-        const u64 before = parsed.has_value() ? parsed.value().to_canonical_string().size() : saved.value().size();
+        const auto before = saved_size(context, copy.path, saved.value());
         if (copy.size == before) {
             return std::format("{}, the same as the saved file", size);
         }

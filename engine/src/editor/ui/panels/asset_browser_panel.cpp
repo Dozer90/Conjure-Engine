@@ -587,6 +587,19 @@ namespace conjure::editor::ui {
                 return args;
             }
 
+            /// <summary>
+            /// Deletes as chosen. False when the command refused: the question stays, with the reason.
+            /// </summary>
+            [[nodiscard]] bool carry_out(editor_context &context) {
+                const auto answer = support::run_command(context, command(), confirmed());
+                // Not when the window asks about the missing undo: that question sends the same request again.
+                if (answer.has_value() || context.unrecorded_prompt().has_value()) {
+                    return true;
+                }
+                refuse(context, answer.get_error().message());
+                return false;
+            }
+
             [[nodiscard]] std::string caption() const {
                 const auto root = preview->root();
                 const auto deleted = root["deleteCount"].as_u64();
@@ -1565,12 +1578,8 @@ namespace conjure::editor::ui {
             (void) send_delete(context, state->uuid, state->path, state->closesScene, true);
             return;
         }
-        if (!choices.clear_all(context, anyway)) {
+        if (!choices.clear_all(context, anyway) || (choices.ready() && !choices.carry_out(context))) {
             mPendingMissing = std::move(state);     // the question stays, with the reason
-            return;
-        }
-        if (choices.ready()) {
-            support::fire_command(context, "asset.delete", choices.confirmed());
         }
     }
 
@@ -2958,6 +2967,15 @@ namespace conjure::editor::ui {
             mPendingFolder.reset();
             return;
         }
+        if (leaves_dead_links(preview["referenceRows"])) {
+            // Since the table came up, something uses the missing file that can't be cleared. Its own question has
+            // Remove Anyway for that.
+            const auto question = std::move(mPendingFolder);
+            dialog.close();
+            const auto asset = question->choices.request.root()["asset"].as_string();
+            (void) send_delete(context, asset, question->file, question->closesScene, false);
+            return;
+        }
         const auto count = preview["fileCount"].as_u64();
         const auto used = preview["referenceRows"].size();
         const bool permanent = !used && preview["permanent"].as_bool();
@@ -3183,8 +3201,7 @@ namespace conjure::editor::ui {
             const auto id = asset_fields(context).replacement(
               row["type"].as_string(), path, std::nullopt, replace
             );
-            if (id && choices.choose(context, row, "replace", *id) && choices.ready()) {
-                support::fire_command(context, "asset.delete", choices.confirmed());
+            if (id && choices.choose(context, row, "replace", *id) && choices.ready() && choices.carry_out(context)) {
                 cancel_missing_delete();
                 dialog.close();
             }

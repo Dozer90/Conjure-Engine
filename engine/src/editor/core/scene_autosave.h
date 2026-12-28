@@ -6,6 +6,7 @@
 #include "conjure/core/types.h"
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -126,7 +127,9 @@ namespace conjure::editor {
 
             /// <summary>
             /// How large a copy's scene is, and how far from its saved file: "48.2 KB, 310 bytes less than the saved
-            /// file". Both count as Save writes them. A scene without a saved file has only its own size.
+            /// file". The saved one counts as Save would write it now if it is the open scene. If it isn't, its file
+            /// counts without line breaks and spaces, and may lack fields that are newer than it is. A scene without
+            /// a saved file has only its own size.
             /// </summary>
             [[nodiscard]] static std::string size_text(editor_context &context, const recovery &copy);
 
@@ -143,15 +146,19 @@ namespace conjure::editor {
             void later();
 
             /// <summary>
-            /// later() for the copy that is open: the recovered scene may be closed now and its copy stays. The next
-            /// copy goes to a file of its own.
+            /// later() for the copy that is open. The copy is made to hold the scene as it is now, then 'openSaved'
+            /// puts the saved scene in its place. When either fails, the recovered scene stays open with its copy.
             /// </summary>
-            void leave_copy(editor_context &context);
+            [[nodiscard]] core::result<void> leave_copy(
+              editor_context &context, const std::function<core::result<void>()> &openSaved
+            );
 
         private:
             void discover();
             void finish(editor_context &context);
             void warn(std::string_view problem);
+            // Whether the last copy was made of the scene as it is now. Its file may be gone since.
+            [[nodiscard]] bool captured(const editor_context &context) const noexcept;
             [[nodiscard]] core::result<void> capture(editor_context &context);
             [[nodiscard]] core::result<void> remove(slot &record);
     };

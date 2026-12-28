@@ -2898,6 +2898,13 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
+        /// A file that is gone uses nothing any more. The open scene does, also without its file.
+        /// </summary>
+        [[nodiscard]] bool can_use(editor_context &context, const assets::asset_id &user) {
+            return has_source(context, user) || context.is_open_scene(user);
+        }
+
+        /// <summary>
         /// 'missing' contains primary and child uuids. Reuse the records already read for the deletion.
         /// Replace both added and removed edges for fresh documents before walking the reverse graph.
         /// </summary>
@@ -2935,7 +2942,8 @@ namespace conjure::editor::support {
                 const auto target = pending[index];
                 const auto source = reached.find(target)->second;
                 for (const auto &user : database.dependents_of(target)) {
-                    if (!changed.contains(user) && reached.try_emplace(user, source).second) {
+                    if (!changed.contains(user) && !reached.contains(user) && can_use(context, user)) {
+                        reached.emplace(user, source);
                         pending.push_back(user);
                     }
                 }
@@ -3735,7 +3743,7 @@ namespace conjure::editor::support {
             const auto collectOwners = [&](const std::string &file) {
                 for (const auto &owner : database.owners_of_side_file(file)) {
                     const auto name = database.asset_path_of(owner);
-                    if (name.has_value() && !inside(*name)) {
+                    if (name.has_value() && !inside(*name) && has_source(context, owner)) {
                         note(file, *name);
                     }
                 }
@@ -3753,7 +3761,7 @@ namespace conjure::editor::support {
                 for (const auto &side : database.side_files_of(record.id)) {
                     const bool exact = listing.files.contains(side) || listing.linkNames.contains(side);
                     const auto file = exact ? std::string{} : spellings.find(side);
-                    if (!file.empty()) {
+                    if (!file.empty() && has_source(context, record.id)) {
                         note(file, *name);
                     }
                 }
@@ -3790,8 +3798,11 @@ namespace conjure::editor::support {
                     const bool changed = is_reference_document(record) &&
                       collect_file_references(context, database, record, ids, &classes);
                     if (!changed && !sources.empty()) {
-                        const auto cooked = database.dependencies_of(record.id);
-                        ids.insert(cooked.begin(), cooked.end());
+                        for (const auto &id : database.dependencies_of(record.id)) {
+                            if (sources.contains(id) && can_use(context, record.id)) {
+                                ids.insert(id);
+                            }
+                        }
                     }
                     collect(*name, ids, classes);
                 }

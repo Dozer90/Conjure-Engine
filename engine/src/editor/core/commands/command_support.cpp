@@ -109,6 +109,13 @@ namespace conjure::editor::support {
         return gone ? source_presence::GONE : source_presence::THERE;
     }
 
+    bool has_source(editor_context &context, const assets::asset_id &id) {
+        const auto *database = context.asset_database();
+        const auto record = database ? database->find(id) : std::nullopt;
+        const bool part = record && record->is_sub_asset();
+        return presence_of(context, part ? record->parentId : id) == source_presence::THERE;
+    }
+
     std::filesystem::path project_relative_path(const editor_context &context, std::filesystem::path path) {
         const engine::project *project = context.project();
         if (path.empty() || path.is_absolute() || project == nullptr) {

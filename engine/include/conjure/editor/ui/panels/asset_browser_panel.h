@@ -374,7 +374,7 @@ namespace conjure::editor::ui {
             /// name when some places can't be cleared, leaves those as dead links.
             /// Closing an open scene also requires its separate confirmation.
             /// Nothing without a pending one, or when the file is back. When something else uses the asset by now, the
-            /// question stays and names what does.
+            /// question stays and names what does. It also stays, with the reason, when the command refuses.
             /// </summary>
             void confirm_missing_delete(editor_context &context);
 

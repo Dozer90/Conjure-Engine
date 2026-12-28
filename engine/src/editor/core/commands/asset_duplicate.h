@@ -53,6 +53,12 @@ namespace conjure::editor::duplicating {
         std::filesystem::path stage = {};
     };
 
+    // 'stem' plus 'ending', or the first name after it that no file, record, or .meta has: "level 2", "level 3". Letter
+    // case makes no new name. All are relative to Assets, and the folder doesn't have to be there yet.
+    [[nodiscard]] core::result<std::string> first_free_name(
+      editor_context &context, std::string stem, std::string_view ending
+    );
+
     // The size and a digest of what a file holds, as an inventory notes them.
     [[nodiscard]] core::result<std::string> file_contents(const std::filesystem::path &path);
     void clean_stage(const std::filesystem::path &project, const std::filesystem::path &stage, bool unfinished);
