@@ -50,6 +50,12 @@ class wordmark;
 class new_project_form;
 ```
 
+### `ui::project_flow::recent_files` {#symbol-ui-project-flow-recent-files}
+
+```cpp
+class recent_files;
+```
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
