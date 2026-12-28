@@ -29,6 +29,7 @@ namespace conjure::editor::ui {
                 std::string_view type = {};
                 bool path = false;             // a setting stores the canonical path instead of the uuid
                 bool sky = false;             // the Scene Inspector's environment picture
+                bool file = false;             // a file of the project's assets, not a part of one or an engine asset
                 u64 revision = 0;              // a material or ordered list's edit generation
             };
 
@@ -65,8 +66,10 @@ namespace conjure::editor::ui {
             void begin(editor_context &context);
             [[nodiscard]] assets::asset_id end();
 
+            // 'files' offers only files of the project's assets: no part of one, such as a picture inside a model.
             [[nodiscard]] std::optional<std::string> replacement(
-              std::string_view type, std::string_view excluded, const std::optional<kit::rect> &area, bool opening
+              std::string_view type, std::string_view excluded, const std::optional<kit::rect> &area, bool opening,
+              bool files = false
             );
 
             [[nodiscard]] change draw(

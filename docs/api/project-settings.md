@@ -76,9 +76,9 @@ project.set_settings {"settings": {"ui": {"text": {"dynamic_pool_pages": 32}}}}
 
 ### The icon
 
-A project starts with Conjure's own icon. **Choose Picture...** offers the pictures in your assets, and **Use Conjure
-Icon** goes back to Conjure's own. **Preview** shows the picture with sharp, rounded, and circular corners, as different
-systems cut it.
+A project starts with Conjure's own icon. **Choose Picture...** offers the picture files in your assets, but not the
+pictures inside a model, and **Use Conjure Icon** goes back to Conjure's own. **Preview** shows the picture with sharp,
+rounded, and circular corners, as different systems cut it.
 
 The icon follows its picture. Rename or move the file in the Assets panel, and the setting names the new place. When you
 delete the picture, the question lists **Project Settings** among what uses it, and you can choose another picture or

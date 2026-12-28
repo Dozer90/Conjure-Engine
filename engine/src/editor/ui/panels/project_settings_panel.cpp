@@ -1164,8 +1164,9 @@ namespace conjure::editor::ui {
         if (!mLastError.empty() && mErrorPointer == pointer) {
             support::section_note(section, mLastError, kit::colour_token::ERR);
         }
+        // The start screen shows projects that aren't open, so it reads the picture's own file and nothing else.
         const std::optional<std::string> picked =
-          asset_fields(context).replacement(asset_picker::TEXTURE, {}, chooseArea, choosing);
+          asset_fields(context).replacement(asset_picker::TEXTURE, {}, chooseArea, choosing, true);
         if (useOwn) {
             (void) apply_setting(context, {}, ICON_KEY, core::json::init_value(std::string_view()).to_document());
         } else if (picked.has_value() && context.asset_database() != nullptr) {

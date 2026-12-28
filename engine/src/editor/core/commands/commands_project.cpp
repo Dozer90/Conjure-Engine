@@ -1067,6 +1067,14 @@ namespace conjure::editor::support {
                 if (!picture.has_value()) {
                     return invalid_args(std::format("args.settings.{}", picture.get_error().message()));
                 }
+                // The start screen reads the picture without the project's assets being open.
+                if (picture.value().find('#') != std::string::npos) {
+                    return invalid_args(std::format(
+                      "args.settings.icon: '{}' is a part of another asset, which the start screen can't show. Name a "
+                      "picture file",
+                      picture.value()
+                    ));
+                }
             }
             auto checked = read_project_settings(*project, settings, replace, invocation.takingBack);
             if (!checked.has_value()) {

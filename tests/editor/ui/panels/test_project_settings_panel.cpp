@@ -34,6 +34,8 @@
 #include "conjure/engine/project.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "gltf_test_builder.h"
+
     #include "conjure/renderer/light.h"
     #include "conjure/renderer/render_settings.h"
     #include "conjure/renderer/renderer.h"
@@ -2335,6 +2337,40 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         (void) editor.ok("history.undo");
         CHECK(editor_test::read_text_file(file) == original);
     }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("project_settings_panel - Choose Picture offers no picture inside a model, which the start screen can't "
+      "show") {
+        using testing::gltf_builder::gltf_test_builder;
+        editor_test::headless_editor editor = {};
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets/textures/logo.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "textures/logo.png"}}));
+        gltf_test_builder builder = {};
+        const auto texture = builder.add_solid_texture(2, 2, 90, 40, 12);
+        const auto paint = builder.add_material({.name = "Paint", .baseColourTexture = texture});
+        builder.add_node({.mesh = builder.add_mesh(gltf_test_builder::quad(1.0f, paint))});
+        CONJURE_REQUIRE_OK(
+          editor.context().filesystem().write_text_file("assets://crate.gltf", builder.build_embedded())
+        );
+        (void) editor.ok("asset.import", core::json::object({{"source", "crate.gltf"}}));
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());
+        REQUIRE(database.find_by_path("assets://crate.gltf#texture/0").has_value());
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("choose_picture")).id);
+        frames(editor, panel, scope, 3);
+        std::vector<std::string> offered = {};
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::GRID_TILE) {
+                offered.emplace_back(record().text_of(item));
+            }
+        }
+        REQUIRE(offered.size() == 1);
+        CHECK(offered.front().find("logo") != std::string::npos);
+    }
+#endif
 
     TEST_CASE("project_settings_panel - an icon whose file is gone says so") {
         editor_test::headless_editor_options options = {};

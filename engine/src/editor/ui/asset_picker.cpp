@@ -110,6 +110,9 @@ namespace conjure::editor::ui {
             if (!path || (field.path && mDatabase->find_by_path(*path) != record.id)) {
                 continue;
             }
+            if (field.file && (record.is_sub_asset() || !path->starts_with("assets://"))) {
+                continue;
+            }
             if (!excluded.empty() && (*path == excluded || (path->starts_with(excluded) &&
                 path->size() > excluded.size() && ((*path)[excluded.size()] == '/' ||
                   (*path)[excluded.size()] == '#')))) {
@@ -208,12 +211,13 @@ namespace conjure::editor::ui {
     }
 
     std::optional<std::string> asset_picker::replacement(
-      std::string_view type, std::string_view excluded, const std::optional<kit::rect> &area, bool opening
+      std::string_view type, std::string_view excluded, const std::optional<kit::rect> &area, bool opening,
+      bool files
     ) {
         const bool texture = type == TEXTURE;
         if (opening) {
             mPopup = kit::popup_id(ASSET_CHOICES);
-            collect({.type = type}, {}, texture, excluded);
+            collect({.type = type, .file = files}, {}, texture, excluded);
             kit::open_popup(ASSET_CHOICES);
         }
         if (!kit::is_popup_open(ASSET_CHOICES) || mPopup != kit::popup_id(ASSET_CHOICES)) {

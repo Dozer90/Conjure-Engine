@@ -519,6 +519,8 @@ hold a match and, on the page shown, the rows that do.
 - The icon is an asset path like any other in the project file. `asset.move` and its Undo take it along, `asset.delete`
   lists the project file among the references, and the Assets panel's question calls that user "Project Settings". An
   `icon` member that is not a path of the project's assets belongs to another tool and is left alone.
+- Choose Picture offers only picture files of the project's own assets, since the start screen reads the file itself.
+  `project.set_settings` answers `INVALID_ARGS` for a picture inside another asset (`crate.glb#texture/0`).
 - Object and collision layers, collision pairs, and sound groups share a draft. Apply sends it as one settings patch.
 
 - Rows read as people read them, in sentence words ("Max fixed steps per frame"). A unit symbol keeps its case:

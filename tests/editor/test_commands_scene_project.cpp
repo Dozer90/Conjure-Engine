@@ -3650,6 +3650,28 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(editor.context().project()->description().icon == "assets://textures/logo.png");
     }
 
+    TEST_CASE("project.set_settings - a picture inside a model is refused as the icon, and one the file has stays") {
+        constexpr std::string_view INSIDE = "assets://models/crate.glb#texture/0";
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = std::format(R"("icon": "{}")", INSIDE);
+        editor_test::headless_editor editor(options);
+        const std::filesystem::path file = editor.project_directory() / "project.cnjr";
+        const std::string original = editor_test::read_text_file(file);
+        const protocol_response refused = editor.send("project.set_settings", core::json::object({
+          {"settings", core::json::object({{"icon", INSIDE}})}
+        }));
+        CHECK_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(refused.errorMessage.find("args.settings.icon: ") != std::string::npos);
+        CHECK(refused.errorMessage.find(INSIDE) != std::string::npos);
+        CHECK(editor_test::read_text_file(file) == original);
+        // Another edit is no reason to refuse what the file held before.
+        (void) editor.ok("project.set_settings", window_width_patch(1000));
+        CHECK(editor.context().project()->description().icon == INSIDE);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == original);
+    }
+
     TEST_CASE("project.set_settings - undo restores the original fixed timestep in memory and on disk") {
         editor_test::headless_editor_options options = {};
         options.extraProjectJson = R"("time": {"fixed_hz": 60.0004})";
