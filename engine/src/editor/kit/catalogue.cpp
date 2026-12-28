@@ -217,7 +217,7 @@ namespace conjure::editor::kit {
         /*===================================================================*/
         // Fields (fields.h)
 
-        constexpr std::array<prop_desc, 11> TEXT_FIELD_PROPS = {{
+        constexpr std::array<prop_desc, 12> TEXT_FIELD_PROPS = {{
             {"placeholder", STRING, "", {}, BOUND, "Shown in faint while the text is empty."},
             {"role", TYPE_ROLE, "body", {}, FIXED, "The text's role (mono for values and paths, title for a name)."},
             {"placeholderRole", TYPE_ROLE, "none", {}, FIXED_NULLABLE, "The placeholder's role; none: the text's."},
@@ -228,6 +228,7 @@ namespace conjure::editor::kit {
             {"takeFocus", BOOL, "false", {}, FIXED, "Starts the edit in this frame."},
             {"live", BOOL, "false", {}, FIXED, "The value follows the edit as it is typed (a filter)."},
             {"unbounded", BOOL, "false", {}, FIXED, "A text of any length; otherwise the edit holds 1 KiB."},
+            {"suffix", STRING, "", {}, BOUND, "After the text at rest, in faint; no part of the text."},
             {"value", STRING, "", {}, EDITED, "The text, written back as the edit commits (or as it is typed, live)."},
         }};
 
@@ -330,7 +331,7 @@ namespace conjure::editor::kit {
             {"value", STRING, "", {}, EDITED, "The asset's path."},
         }};
 
-        constexpr std::array<prop_desc, 11> PATH_FIELD_PROPS = {{
+        constexpr std::array<prop_desc, 12> PATH_FIELD_PROPS = {{
             {"kind", ENUM, "open_file", PATH_KINDS, FIXED, "What the system's dialog picks: a file or a folder."},
             {"filterName", STRING, "", {}, FIXED, "The dialog's file type, for a file."},
             {"extensions", STRING, "", {}, FIXED, "Its extensions without dots, a space apart; empty: any file."},
@@ -341,6 +342,7 @@ namespace conjure::editor::kit {
             {"width", NUMBER, "0", {}, FIXED, "Its width in pixels; 0 takes the width left on the line."},
             {"takeFocus", BOOL, "false", {}, FIXED, "Starts the text's edit in this frame."},
             {"live", BOOL, "false", {}, FIXED, "The value follows the edit as it is typed."},
+            {"suffix", STRING, "", {}, BOUND, "After the path at rest, in faint; no part of the path."},
             {"value", STRING, "", {}, EDITED, "The path, typed or chosen."},
         }};
 

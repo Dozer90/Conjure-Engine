@@ -181,7 +181,7 @@ namespace {
     // editor UX round 2, UPDATE and items 2, 3, 7 and 12: the owner's three icons (space.global, space.local,
     // snap.magnet) and the house icons of the Scene view's options strip and the Inspector's settings button; the
     // owner's review note on item 12: view.shading.occlusion, the Shaded menu's icon while it shows ambient occlusion.
-    constexpr std::array<std::string_view, 65> SPEC_NAMES = {
+    constexpr std::array<std::string_view, 68> SPEC_NAMES = {
         "window.minimise", "window.maximise", "window.close", "tool.select", "tool.move", "tool.rotate", "tool.scale",
         "tool.rect", "snap.grid", "play.play", "play.pause", "play.step", "play.stop", "persist.pin",
         "persist.pin.outline", "history.undo", "history.redo", "chevron.down", "action.add", "action.remove", "search",
@@ -194,6 +194,8 @@ namespace {
         // The asset tiles' own filled set (#183).
         "tile.scene", "tile.prefab", "tile.model", "tile.texture", "tile.material", "tile.environment", "tile.sound",
         "tile.music", "tile.font", "tile.ui", "tile.script", "tile.file", "tile.folder", "tile.folder.empty",
+        // Conjure's own (#469): the mark a project shows, and the wordmark with its flame apart, for its gradient.
+        "brand.mark", "brand.wordmark", "brand.flame",
     };
 
     // The owner's icons (editor UX round 2, UPDATE), shipped as his path data until the icon pass of #350.
@@ -1573,8 +1575,16 @@ TEST_SUITE("editor/kit/icons") {
             if (!fills_only(*icon)) {
                 continue;
             }
+            // The wordmark is shown half a thousand pixels wide, where this raster would take minutes:
+            // test_wordmark.cpp holds the area of its shapes at those sizes instead.
+            if (name == "brand.wordmark" || name == "brand.flame") {
+                continue;
+            }
             const bool tile = name.starts_with("tile.");
-            const std::array<f32, 2> sizes = tile ? std::array<f32, 2>{58.0f, 87.0f} : std::array<f32, 2>{16.0f, 24.0f};
+            std::array<f32, 2> sizes = tile ? std::array<f32, 2>{58.0f, 87.0f} : std::array<f32, 2>{16.0f, 24.0f};
+            if (name == "brand.mark") {
+                sizes = {26.0f, 54.0f};
+            }
             for (const f32 size : sizes) {
                 CAPTURE(name);
                 CAPTURE(size);

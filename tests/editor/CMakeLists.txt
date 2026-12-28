@@ -159,6 +159,7 @@ if(TARGET conjure::editor_ui)
         ui/picture_test_support.cpp
         ui/picture_test_support.h
         ui/test_asset_pictures.cpp
+        ui/test_project_icon.cpp
         ui/test_prompt.cpp
         ui/test_property_drawer.cpp
         ui/test_scene_overlays.cpp
@@ -216,6 +217,7 @@ if(TARGET conjure::editor_kit)
         kit/test_typography.cpp
         kit/test_views.cpp
         kit/test_widget.cpp
+        kit/test_wordmark.cpp
         kit/text/bundled_font_support.cpp
         kit/text/bundled_font_support.h
         kit/text/test_accents.cpp

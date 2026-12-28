@@ -271,6 +271,7 @@ namespace conjure::editor::kit {
             std::string_view placeholder = {};
             std::string_view icon = {};
             std::string_view display = {};      // shown at rest instead of the value (a reference's name); empty: none
+            std::string_view suffix = {};       // after the value at rest, in faint, never recorded
             type_role role = type_role::BODY;
             type_role displayRole = type_role::BODY;
             std::optional<type_role> placeholderRole = std::nullopt;    // nullopt: role
@@ -286,6 +287,29 @@ namespace conjure::editor::kit {
             bool live = false;                  // the value follows the edit's text as it is typed (a filter)
             bool unbounded = false;             // the edit takes a text of any length (edit_session::begin)
         };
+
+        /// <summary>
+        /// Paints a text field's suffix straight after its value, cut where the text area ends; nothing where the
+        /// value leaves no room for it. It goes to no frame record: the field's text there is its value alone.
+        /// </summary>
+        void paint_suffix(
+          const widget_scope &scope,
+          const text_look &look,
+          std::string_view value,
+          const rect &textArea,
+          colour_token ink
+        ) {
+            if (look.suffix.empty()) {
+                return;
+            }
+            kit_context &kit = scope.kit();
+            const f32 start = textArea.min.x + kit.metrics().measure(look.role, value).x;
+            if (start >= textArea.max.x) {
+                return;
+            }
+            const painter unrecorded(*scope.paint().draw_list(), kit);
+            unrecorded.text_in(look.role, rect{math::vec2(start, textArea.min.y), textArea.max}, ink, look.suffix);
+        }
 
         edit_result edit_text(widget_scope &scope, std::string &value, const text_look &look, const char *label) {
             kit_context &kit = scope.kit();
@@ -351,6 +375,7 @@ namespace conjure::editor::kit {
                     paint.text_in(look.displayRole, textArea, colours.text, look.display);
                 } else if (!value.empty() && scope.visible()) {
                     paint.text_in(look.role, textArea, colours.text, value);
+                    paint_suffix(scope, look, value, textArea, hint);
                 }
                 return result;
             }
@@ -1102,6 +1127,7 @@ namespace conjure::editor::kit {
         look.takeFocus = props.takeFocus;
         look.live = props.live;
         look.unbounded = props.unbounded;
+        look.suffix = props.suffix;
         const widget_options options = detail::field_options(widget_kind::TEXT_FIELD);
         return detail::with_scope(label.view(), bounds, size, options, [&](widget_scope &scope) {
             return edit_text(scope, value, look, label.c_str());
@@ -2369,6 +2395,7 @@ namespace conjure::editor::kit {
           .marks = props.marks,
           .takeFocus = props.takeFocus,
           .live = props.live,
+          .suffix = props.suffix,
         };
         math::vec2 size = math::vec2(std::max(0.0f, props.width), height_of(props.height, tokens));
         if (props.width <= 0.0f && !bounds.has_value() && kit.host() == nullptr) {

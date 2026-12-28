@@ -482,6 +482,8 @@ set(CONJURE_EDITOR_KIT_SOURCES
     kit/widget.cpp
     kit/widget_look.cpp
     kit/widget_look.h
+    kit/wordmark.cpp
+    kit/wordmark.h
 )
 
 # The typography of the ten type roles and the code ligatures (3.16.2); typography.h is its contract with the core.
@@ -542,6 +544,9 @@ set(CONJURE_EDITOR_ICON_FILES
     ${CONJURE_EDITOR_ICON_DIR}/asset.folder.empty.svg
     ${CONJURE_EDITOR_ICON_DIR}/asset.folder.svg
     ${CONJURE_EDITOR_ICON_DIR}/asset.problem.svg
+    ${CONJURE_EDITOR_ICON_DIR}/brand.flame.svg
+    ${CONJURE_EDITOR_ICON_DIR}/brand.mark.svg
+    ${CONJURE_EDITOR_ICON_DIR}/brand.wordmark.svg
     ${CONJURE_EDITOR_ICON_DIR}/check.tick.svg
     ${CONJURE_EDITOR_ICON_DIR}/chevron.down.svg
     ${CONJURE_EDITOR_ICON_DIR}/component.script.svg
@@ -683,6 +688,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/module_compat.h
     ui/project_flow.cpp
     ui/project_flow.h
+    ui/project_icon.cpp
+    ui/project_icon.h
     ui/prompt.cpp
     ui/property_drawer.cpp
     ui/scene_overlays.cpp
@@ -701,8 +708,6 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/scene_picture.h
     ui/box_selection_cards.cpp
     ui/box_selection_cards.h
-    ui/project_icon.cpp
-    ui/project_icon.h
     ui/safe_mode_bar.cpp
     ui/safe_mode_bar.h
     ui/settings_window.cpp

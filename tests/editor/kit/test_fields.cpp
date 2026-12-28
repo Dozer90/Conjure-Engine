@@ -692,6 +692,52 @@ TEST_SUITE("editor/kit/fields") {
         frame.kit().set_metrics(nullptr);
     }
 
+    TEST_CASE("text_field - #469 a suffix stands after the value at rest and is no part of it") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        const rect bounds = rect::at(math::vec2(20.0f, 40.0f), math::vec2(320.0f, 26.0f));
+        std::string value = "/games";
+        std::string_view suffix = "/My Game";
+        u32 id = 0;
+        const auto faint = [&](bool takeFocus = false) {
+            const ImGuiWindow *window = frame.frame([&] {
+                id = field_id("location");
+                const text_field_props props = {.role = type_role::MONO, .takeFocus = takeFocus, .suffix = suffix};
+                (void) text_field("location", value, props, bounds);
+            });
+            return kit_test::vertex_bounds(kit_test::window_draw_list(window), colour_of(frame, colour_token::FAINT));
+        };
+        (void) faint();
+        const rect shown = faint();
+        REQUIRE(shown.width() > 0.0f);
+        // Straight after the value, as wide as the metrics say, inside the field.
+        const f32 valueEnd = bounds.min.x + frame.kit().tokens().px(metric::PAD_FIELD) +
+          metrics.measure(type_role::MONO, value).x;
+        CHECK(shown.min.x >= valueEnd - 1.0f);
+        CHECK(shown.min.x <= valueEnd + 6.0f);
+        CHECK(shown.max.x <= bounds.max.x);
+        // The record holds the value alone, and the value is what it was.
+        CHECK(frame.kit().record().text_of(recorded(frame, "##location")) == "/games");
+        CHECK(value == "/games");
+        // While the field is edited the suffix is away: what is typed stands alone.
+        (void) faint(true);
+        REQUIRE(frame.kit().edits().owns(id));
+        CHECK(faint().width() == 0.0f);
+        tap(ImGuiKey_Escape, [&] {
+            (void) faint();
+        });
+        REQUIRE_FALSE(frame.kit().edits().owns(id));
+        CHECK(faint().width() > 0.0f);
+        // Without one, and after a value that fills the field, nothing is drawn in its colour.
+        suffix = {};
+        CHECK(faint().width() == 0.0f);
+        suffix = "/My Game";
+        value = std::string(200, 'a');
+        CHECK(faint().width() == 0.0f);
+        frame.kit().set_metrics(nullptr);
+    }
+
     TEST_CASE("text_field - disabled it never edits, read-only it selects but never changes") {
         kit_test::kit_test_frame frame;
         std::string value = "guid 3c1f9e07";
@@ -5222,6 +5268,31 @@ TEST_SUITE("editor/kit/fields") {
         CHECK(asked == "1  /home/my games/level one");
         CHECK(value == "/home/my games/level one");
         CHECK(log == edit_log{});
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("path_field - #469 its suffix is its text field's, never in the path the picker is asked with") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        std::string asked = {};
+        frame.kit().set_picker({.pick = [&](const path_request &request) {
+            asked = std::string(request.folder);
+            return std::optional<std::string>("/other");
+        }});
+        std::string value = "/games";
+        const rect bounds = rect::at(math::vec2(20.0f, 20.0f), math::vec2(300.0f, 26.0f));
+        const std::function<void()> draw = [&] {
+            const ImGuiWindow *window = frame.frame([&] {
+                const path_field_props props = {.kind = path_kind::PICK_FOLDER, .suffix = "/My Game"};
+                (void) path_field("path", value, props, bounds);
+            });
+            const ImDrawList &drawList = kit_test::window_draw_list(window);
+            CHECK(kit_test::count_vertices(drawList, colour_of(frame, colour_token::FAINT)) > 0);
+        };
+        click_at(frame, math::vec2(bounds.max.x - 4.0f, bounds.centre().y), draw);
+        CHECK(asked == "/games");
+        CHECK(value == "/other");
         frame.kit().set_metrics(nullptr);
     }
 

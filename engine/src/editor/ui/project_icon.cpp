@@ -1,11 +1,13 @@
 #include "editor/ui/project_icon.h"
 
 #include "conjure/editor/editor_context.h"
+#include "conjure/editor/kit/tokens.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/ui/editor_icon.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/core/log.h"
+#include "conjure/core/math.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/core/image.h"
@@ -15,6 +17,8 @@
     #include "conjure/renderer/texture_asset.h"
 #endif
 
+#include <algorithm>
+#include <cmath>
 #include <optional>
 #include <vector>
 
@@ -79,5 +83,32 @@ namespace conjure::editor::ui {
         (void) context;
         return 0;
 #endif
+    }
+
+    void draw_project_icon(
+      const kit::painter &paint,
+      const kit::rect &area,
+      const editor_context &context,
+      const std::filesystem::path &projectFile,
+      bool dimmed
+    ) {
+        // No project has an icon of its own yet (#492): the project and the editor are here for the one that will.
+        (void) context;
+        (void) projectFile;
+        const f32 side = std::min(area.width(), area.height());
+        if (!(side > 0.0f)) {
+            return;
+        }
+        const f32 radius = paint.tokens().px(kit::metric::RADIUS_FIELD);
+        const kit::colour_token edge = dimmed ? kit::colour_token::DISABLED_LINE : kit::colour_token::FAINT;
+        paint.fill(area, kit::colour_token::CONTROL, radius);
+        paint.stroke(area, edge, radius);
+        const f32 mark = std::round(side * PROJECT_ICON_SHARE);
+        const math::vec2 corner(
+          kit::centre_in(area.min.x, area.width(), mark),
+          kit::centre_in(area.min.y, area.height(), mark)
+        );
+        const kit::colour_token ink = dimmed ? kit::colour_token::DISABLED_TEXT : kit::colour_token::ACCENT;
+        paint.icon(CONJURE_ICON, corner, mark, ink);
     }
 }

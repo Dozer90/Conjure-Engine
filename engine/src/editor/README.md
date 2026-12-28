@@ -56,7 +56,7 @@ core/user_paths*       the per-user state folder: user_paths.{h,cpp} + user_path
 kit/                   the widget kit: tokens, layout, record, paint, widget, input, controls, fields, containers,
                        popups, views (tree, list, table, grid, view_frame), colour_picker, gradient_stops,
                        catalogue, kit_context, stock_style, icon_svg and icons, icon_fill (private: the hole
-                       mesher), edit_session, widget_look and shaded_line (private), typography (private),
+                       mesher), edit_session, widget_look, shaded_line and wordmark (private), typography (private),
                        imgui_test_hooks and item_probe (the hooks archive), builtin_icon_data.h (implemented by the
                        generated builtin_icon_data.cpp)
 kit/text/              the typography's font files (font_loader: conjure_text's check_font_data plus the

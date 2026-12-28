@@ -99,6 +99,9 @@ namespace conjure::editor::kit {
         bool unbounded = false;                 // a text of any length: the edit grows its buffer as it is typed or
                                                 // pasted, where a field otherwise holds 1 KiB (the AI session's
                                                 // request)
+        std::string_view suffix = {};           // shown in faint straight after the text at rest, hidden while it is
+                                                // edited: no part of 'value' nor of the frame record (the folder a new
+                                                // project's name adds to its location)
     };
 
     /// <summary>
@@ -749,6 +752,7 @@ namespace conjure::editor::kit {
         f32 width = 0.0f;                       // at the cursor: 0 takes the width left on the line
         bool takeFocus = false;                 // start the text's edit in this frame (text_field_props::takeFocus)
         bool live = false;                      // 'value' follows the edit as it is typed (text_field_props::live)
+        std::string_view suffix = {};           // after the path at rest, in faint (text_field_props::suffix)
     };
 
     /// <summary>
