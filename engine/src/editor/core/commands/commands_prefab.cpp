@@ -519,6 +519,11 @@ namespace conjure::editor::support {
             return command_outcome{};
         }
 
+        [[nodiscard]] std::optional<assets::asset_id> root_prefab(const scene::scene &scene, ecs::entity root) {
+            const auto *marker = scene.world().get<scene::prefab_instance>(root);
+            return marker != nullptr ? std::optional(marker->prefab.id()) : std::nullopt;
+        }
+
         /// <summary>
         /// Create links each member to its own guid. Apply assigns a fresh entry guid to a new child or
         /// repeated link. Skip nested instances in the scene while retaining their indices in the archive.
@@ -534,10 +539,7 @@ namespace conjure::editor::support {
             edit->asset = id;
             edit->create = applied == nullptr;
             edit->duringPlay = !context.play().is_editing();
-            const auto *instance = scene.world().get<scene::prefab_instance>(root);
-            if (instance != nullptr) {
-                edit->previous = instance->prefab.id();
-            }
+            edit->previous = root_prefab(scene, root);
             std::vector<ecs::entity> members = {};
             scene.tree().collect_subtree(root, members);
             for (usize index = 0; index < members.size();) {
@@ -575,6 +577,7 @@ namespace conjure::editor::support {
         /// </summary>
         struct prefab_create_target {
             ecs::entity root = ecs::NULL_ENTITY;
+            std::optional<assets::asset_id> previous = {};  // The file no longer records the root's old marker.
             std::string name = "";
             std::string text = "";
             std::string path = "";
@@ -606,7 +609,7 @@ namespace conjure::editor::support {
                 return wrap(now.get_error());
             }
             CONJURE_TRY_ASSIGN(const std::string nowText, prefab_text(now.value()));
-            if (nowText != target.text) {
+            if (nowText != target.text || root_prefab(scene, target.root) != target.previous) {
                 return stale("prefab.create", "the entity's subtree changed");
             }
             const auto metaPath = assets::meta_path_of(target.path);
@@ -1131,6 +1134,7 @@ namespace conjure::editor::support {
                     return invalid_args("args.uuid: expected a uuid");
                 }
             }
+            const auto previous = root_prefab(scene, root);
             const std::string name = scene.name_of(root).to_string();
             const core::result<scene::prefab_document> document = scene::prefab::build_document(scene, root, name);
             if (!document.has_value()) {
@@ -1203,6 +1207,7 @@ namespace conjure::editor::support {
             completion.cleanup = cleanup;
             prefab_create_target target = {};
             target.root = root;
+            target.previous = previous;
             target.name = name;
             target.text = text;
             target.path = path;

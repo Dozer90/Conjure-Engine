@@ -565,6 +565,49 @@ namespace {
         }
         return members;
     }
+
+    struct placed_wheel {
+        editor_test::headless_editor editor = {};
+        std::string source = editor.create_entity("Wheel");
+        std::string original = create(source, "wheel");
+        std::string originalBytes = editor_test::read_text_file(prefab_file(editor, "wheel"));
+        std::string copy = place(original);
+
+        std::string create(std::string_view root, std::string_view path) {
+            const auto result = editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", path}}));
+            return std::string(result.root()["uuid"].as_string());
+        }
+
+        std::string place(std::string_view id) {
+            const auto result = editor.ok("prefab.instantiate", core::json::object({{"prefab", id}}));
+            REQUIRE(result.root()["guids"].size() == 1);
+            return std::string(result.root()["guids"][0].as_string());
+        }
+
+        std::string owner(std::string_view guid) {
+            const auto info = editor.ok("entity.get", core::json::object({{"entity", guid}}));
+            return std::string(info.root()["components"]["conjure.scene.prefab_instance"]["prefab"].as_string());
+        }
+
+        void reopen() {
+            (void) editor.ok("scene.save");
+            (void) editor.ok("scene.close");
+            (void) editor.ok("scene.open", core::json::object({{"path", TEST_SCENE}}));
+        }
+
+        void check_apply(const std::string &fresh, std::string_view id) {
+            const auto file = prefab_file(editor, "wheel_b");
+            const auto before = editor_test::read_text_file(file);
+            (void) editor.create_entity("Added Hub", fresh);
+            const auto result = editor.ok("prefab.apply", core::json::object({{"entity", fresh}}));
+            CHECK(result.root()["uuid"].as_string() == id);
+            const auto after = editor_test::read_text_file(file);
+            CHECK(after != before);
+            CHECK(after.find("Added Hub") != std::string::npos);
+            CHECK(prefab_entry_guids(after).size() == 2);
+            CHECK(editor_test::read_text_file(prefab_file(editor, "wheel")) == originalBytes);
+        }
+    };
 }
 
 TEST_SUITE("editor/commands_asset_prefab") {
@@ -7032,6 +7075,133 @@ TEST_SUITE("editor/commands_asset_prefab") {
             const editor_test::editor_snapshot restored = editor_test::capture_snapshot(editor);
             CHECK_MESSAGE(before == restored, editor_test::describe_difference(before, restored));
         }
+    }
+
+    TEST_CASE("prefab.create - a whole placed copy belongs to the new prefab after closing and reopening") {
+        placed_wheel wheel;
+        const auto next = wheel.create(wheel.copy, "wheel_b");
+        REQUIRE(next != wheel.original);
+        const auto path = prefab_file(wheel.editor, "wheel_b");
+        const auto file = core::json::document::parse(editor_test::read_text_file(path));
+        CONJURE_REQUIRE_OK(file);
+        const auto entries = file->root()["archive"]["entities"];
+        REQUIRE(entries.size() == 1);
+        CHECK_FALSE(entries[0]["components"].contains("conjure.scene.prefab_instance"));
+        const auto fresh = wheel.place(next);
+        CHECK(wheel.owner(fresh) == next);
+        wheel.reopen();
+        CHECK(wheel.owner(fresh) == next);
+        CHECK(wheel.owner(wheel.copy) == next);
+        CHECK(wheel.owner(wheel.source) == wheel.original);
+    }
+
+    TEST_CASE("prefab.create - an inner instance keeps its own marker inside a copied prefab") {
+        placed_wheel wheel;
+        const auto hub = wheel.create(wheel.editor.create_entity("Hub"), "hub");
+        (void) wheel.editor.ok("prefab.instantiate", core::json::object({{"prefab", hub}, {"parent", wheel.copy}}));
+        const auto next = wheel.create(wheel.copy, "wheel_b");
+        const auto path = prefab_file(wheel.editor, "wheel_b");
+        const auto file = core::json::document::parse(editor_test::read_text_file(path));
+        CONJURE_REQUIRE_OK(file);
+        const auto entries = file->root()["archive"]["entities"];
+        REQUIRE(entries.size() == 2);
+        CHECK_FALSE(entries[0]["components"].contains("conjure.scene.prefab_instance"));
+        CHECK(entries[1]["components"]["conjure.scene.prefab_instance"]["prefab"].as_string() == hub);
+        const auto fresh = wheel.place(next);
+        const auto members = member_guids(wheel.editor, fresh);
+        REQUIRE(members.size() == 1);
+        CHECK(wheel.owner(fresh) == next);
+        CHECK(wheel.owner(members.front()) == hub);
+    }
+
+    TEST_CASE("prefab.apply - a copy made from a placed wheel changes only the new prefab") {
+        placed_wheel wheel;
+        const auto next = wheel.create(wheel.copy, "wheel_b");
+        const auto fresh = wheel.place(next);
+        CHECK(prefab_link_of(wheel.editor, fresh) == wheel.copy);
+        wheel.check_apply(fresh, next);
+    }
+
+    TEST_CASE("prefab.instantiate - an older file with the first wheel's marker owns only its new copies") {
+        placed_wheel wheel;
+        // Reproduce the old capture. The entry has the placed object's guid, but both marks point back.
+        auto legacy = core::json::document::parse(wheel.originalBytes);
+        CONJURE_REQUIRE_OK(legacy);
+        auto &file = legacy.value();
+        const std::string root = "/archive/entities/0/components/conjure.scene.";
+        REQUIRE(file.set_pointer(root + "guid/value", wheel.copy));
+        REQUIRE(file.set_pointer(root + "prefab_instance", core::json::object({{"prefab", wheel.original}})));
+        REQUIRE(file.set_pointer(root + "prefab_link", core::json::object({{"assetGuid", wheel.source}})));
+        const auto path = prefab_file(wheel.editor, "wheel_b");
+        const auto text = file.to_string();
+        write_file(path, text);
+        const auto imported = wheel.editor.ok("asset.import", core::json::object({{"source", "wheel_b.prefab.json"}}));
+        const std::string next(imported.root()["uuid"].as_string());
+        REQUIRE(next != wheel.original);
+        const auto placed = wheel.editor.ok("prefab.instantiate", core::json::object({{"prefab", next}, {"count", 2}}));
+        const auto guids = placed.root()["guids"];
+        REQUIRE(guids.size() == 2);
+        wheel.reopen();
+        for (const auto guid : guids) {
+            CHECK(wheel.owner(guid.as_string()) == next);
+            CHECK(prefab_link_of(wheel.editor, guid.as_string()) == wheel.copy);
+        }
+        CHECK(wheel.owner(wheel.copy) == wheel.original);
+        CHECK(editor_test::read_text_file(path) == text);
+        wheel.check_apply(std::string(guids[0].as_string()), next);
+        CHECK(wheel.owner(wheel.copy) == wheel.original);
+    }
+
+    TEST_CASE("prefab.create - Undo and Redo restore both owners and files for a placed copy") {
+        placed_wheel wheel;
+        auto &editor = wheel.editor;
+        const auto cursor = editor.context().undo().cursor();
+        const auto next = wheel.create(wheel.copy, "wheel_b");
+        const auto file = prefab_file(editor, "wheel_b");
+        const auto meta = prefab_meta_file(editor, "wheel_b");
+        const auto bytes = editor_test::read_text_file(file);
+        const auto sidecar = editor_test::read_text_file(meta);
+        REQUIRE(editor.context().undo().cursor() == cursor + 1);
+        CHECK(wheel.owner(wheel.copy) == next);
+        CHECK(prefab_link_of(editor, wheel.copy) == wheel.copy);
+        CHECK(editor.ok("history.undo").root()["applied"].as_u64() == 1);
+        CHECK_FALSE(std::filesystem::exists(file));
+        CHECK_FALSE(std::filesystem::exists(meta));
+        CHECK(wheel.owner(wheel.copy) == wheel.original);
+        CHECK(prefab_link_of(editor, wheel.copy) == wheel.source);
+        CHECK(editor.ok("history.redo").root()["applied"].as_u64() == 1);
+        CHECK(editor_test::read_text_file(file) == bytes);
+        CHECK(editor_test::read_text_file(meta) == sidecar);
+        CHECK(wheel.owner(wheel.copy) == next);
+        CHECK(prefab_link_of(editor, wheel.copy) == wheel.copy);
+        CHECK(wheel.owner(wheel.source) == wheel.original);
+        CHECK(editor_test::read_text_file(prefab_file(editor, "wheel")) == wheel.originalBytes);
+    }
+
+    TEST_CASE("prefab.create - a change of owner alone still cancels pending Create") {
+        placed_wheel wheel;
+        auto &editor = wheel.editor;
+        const auto other = wheel.create(editor.create_entity("Other"), "other");
+        const auto guid = core::uuid::parse(wheel.copy);
+        const auto id = core::uuid::parse(other);
+        REQUIRE(guid.has_value());
+        REQUIRE(id.has_value());
+        const auto cursor = editor.context().undo().cursor();
+        editor_test::parked_client client(editor);
+        REQUIRE_FALSE(client.dispatch(
+          "prefab.create", core::json::object({{"entity", wheel.copy}, {"path", "wheel_b"}})
+        ).has_value());
+        const auto root = editor.scene().find_guid(*guid);
+        auto &marker = CONJURE_REQUIRE_NOT_NULL(editor.context().world().get<scene::prefab_instance>(root));
+        auto &assets = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        marker.prefab = assets.bind<scene::prefab_asset>(*id);
+        const auto reply = client.wait();
+        CHECK_FALSE(reply.ok);
+        CHECK(reply.errorCode == protocol_error_code::STALE_STATE);
+        CHECK_FALSE(std::filesystem::exists(prefab_file(editor, "wheel_b")));
+        CHECK_FALSE(std::filesystem::exists(prefab_meta_file(editor, "wheel_b")));
+        CHECK(wheel.owner(wheel.copy) == other);
+        CHECK(editor.context().undo().cursor() == cursor);
     }
 
     TEST_CASE("prefab.* - create, instantiate, apply and unpack with undo at every step") {

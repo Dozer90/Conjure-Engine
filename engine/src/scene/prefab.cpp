@@ -126,13 +126,26 @@ namespace {
         }
         return detail::check_layers(*asset.archive, ids);
     }
+
+    [[nodiscard]] core::result<ecs::entity_archive> capture_prefab(const scene &source, ecs::entity root) {
+        CONJURE_TRY_ASSIGN(auto archive, scene_serializer::capture_subtree(source, root));
+        CONJURE_TRY(detail::check_prefab_roots(archive, source.ids(), "the subtree of entity {}", root));
+        return archive;
+    }
 }
 
 namespace prefab {
 
 core::result<prefab_document> build_document(const scene &source, ecs::entity root, std::string_view name) {
-    CONJURE_TRY_ASSIGN(ecs::entity_archive archive, scene_serializer::capture_subtree(source, root));
-    CONJURE_TRY(detail::check_prefab_roots(archive, source.ids(), "the subtree of entity {}", root));
+    CONJURE_TRY_ASSIGN(auto archive, capture_prefab(source, root));
+    const auto marker = source.ids().prefabInstance;
+    if (archive.find_component(0, marker) != nullptr) {
+        archive = detail::clone_archive(archive, [&](u32 index, ecs::archive_entry &entry) {
+            if (index == 0) {
+                detail::remove_entry_component(archive.registry(), entry, marker);
+            }
+        });
+    }
     prefab_document document = {};
     document.name = std::string(name);
     document.archive = std::make_shared<const ecs::entity_archive>(std::move(archive));
@@ -199,14 +212,15 @@ core::result<void> instantiate_many(
       target.instantiate_archive(asset.archive, count, fixed, outRoots)
     );
 
-    // Markers: every entity links to its entry's guid, every root carries the bound asset.
+    // An older file can name the prefab it was copied from in both root marks. Write both for
+    // the asset being placed. Keep existing links below the root, including nested instances.
     ecs::world &world = target.world();
     const u32 entryCount = asset.archive->entity_count();
     ecs::command_buffer commands(world);
     for (u32 copy = 0; copy < count; ++copy) {
         for (u32 entry = 0; entry < entryCount; ++entry) {
             const ecs::entity entity = report.entities[static_cast<usize>(copy) * entryCount + entry];
-            if (!world.has_raw(entity, ids.prefabLink)) {
+            if (entry == 0 || !world.has_raw(entity, ids.prefabLink)) {
                 const std::optional<core::uuid> entryId = detail::entry_guid(*asset.archive, entry, ids);
                 if (entryId.has_value()) {
                     commands.add<prefab_link>(entity, prefab_link{*entryId});
@@ -214,13 +228,11 @@ core::result<void> instantiate_many(
             }
         }
         const ecs::entity root = report.entities[static_cast<usize>(copy) * entryCount];
-        if (!world.has_raw(root, ids.prefabInstance)) {
-            assets::asset_ref<prefab_asset> reference(asset.id);
-            if (target.assets() != nullptr && !asset.id.is_null()) {
-                reference = target.assets()->bind<prefab_asset>(asset.id);
-            }
-            commands.add<prefab_instance>(root, prefab_instance{reference});
+        assets::asset_ref<prefab_asset> reference(asset.id);
+        if (target.assets() != nullptr && !asset.id.is_null()) {
+            reference = target.assets()->bind<prefab_asset>(asset.id);
         }
+        commands.add<prefab_instance>(root, prefab_instance{reference});
     }
     const ecs::flush_report flushed = world.flush(commands);
     CONJURE_UNUSED(flushed);
@@ -256,7 +268,7 @@ core::result<void> adopt_deferred(scene &target, ecs::entity root) {
             continue;
         }
         const core::uuid entryGuid = identity->value;
-        if (!entryGuid.is_null() && !world.has_raw(entity, ids.prefabLink)) {
+        if (!entryGuid.is_null() && (entity == root || !world.has_raw(entity, ids.prefabLink))) {
             commands.add<prefab_link>(entity, prefab_link{entryGuid});
         }
         // A fresh guid for every entity, a null one included (REGENERATE_ALL, as instantiate does).
@@ -504,17 +516,18 @@ core::result<prefab_document> apply(const scene &source, ecs::entity root) {
     if (instance == nullptr) {
         return not_instance(root);
     }
-    CONJURE_TRY_ASSIGN(const prefab_document captured, build_document(source, root, source.name_of(root).view()));
+    // Apply drops the root marker in the same pass that assigns entry guids.
+    CONJURE_TRY_ASSIGN(const auto captured, capture_prefab(source, root));
     const ecs::component_registry &registry = world.registry();
     prefab_document document = {};
-    document.name = captured.name;
+    document.name = source.name_of(root).view();
     // A link guid becomes an entry guid once: a duplicated entity still carries its source's link, and the
     // first entity in hierarchy pre-order keeps it while later repeats get fresh guids.
     std::unordered_set<core::uuid> usedLinks = {};
     document.archive = std::make_shared<const ecs::entity_archive>(
-      detail::clone_archive(*captured.archive, [&](u32 index, ecs::archive_entry &entry) {
+      detail::clone_archive(captured, [&](u32 index, ecs::archive_entry &entry) {
           const std::optional<prefab_link> link =
-            detail::read_component<prefab_link>(*captured.archive, index, ids.prefabLink);
+            detail::read_component<prefab_link>(captured, index, ids.prefabLink);
           const bool keepLink =
             link.has_value() && !link->assetGuid.is_null() && usedLinks.insert(link->assetGuid).second;
           const core::uuid entryGuid = keepLink ? link->assetGuid : core::uuid::generate();

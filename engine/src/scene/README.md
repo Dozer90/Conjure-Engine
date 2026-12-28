@@ -191,7 +191,9 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   `save_entity` names the prefab document after the entity; `INVALID_ENTITY` for a dead entity. The editor
   puts the entity back with `instantiate_subtree(..., keepGuids = true, index)` without touching its children.
 - **Prefabs (S9).** Instances are fully materialised: `prefab_instance` on the root, `prefab_link` on every
-  entity. `diff` matches entries by link guid, compares components as canonical JSON with the instance's
+  entity. Create omits the root instance marker and keeps inner markers. Fresh placements take their
+  root marker and entry link from the placed asset, even for older files. Loading a saved scene keeps
+  its recorded markers. `diff` matches entries by link guid, compares components as canonical JSON with the instance's
   local entity references remapped to the asset's indices (so an added entity never shifts the others),
   and treats `parent` by parent guid plus sibling index. A script reference to a living object outside the
   instance counts as an override. Revert can drop it. Apply writes null to the prefab, leaving that override

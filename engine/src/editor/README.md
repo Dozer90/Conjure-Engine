@@ -212,6 +212,8 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    affected pair inert with a warning. History uses the database to identify moves without searching
    other folders. A refused copy cannot block restoration of its original. Before a move is registered,
    replay can restore the original pair. The next scan keeps the other pair as a copy and warns.
+   Create omits the old root marker from the new file. If that marker changes while the command
+   waits for import, Create still refuses the stale request.
    A blocked prefab creation still undoes its scene markers. Redo reconnects
    them if the uuid still belongs to a prefab. Create and Apply replay the recorded bytes and restore the
    corresponding links by entity guid, including earlier links on nested instances. Apply installs the new

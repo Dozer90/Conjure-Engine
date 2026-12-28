@@ -29,6 +29,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace conjure;
@@ -320,6 +321,35 @@ TEST_SUITE("scene/prefab") {
           core::error_code::INVALID_ARGUMENT
         );
         fixture.step();
+    }
+
+    TEST_CASE("prefab - deferred placement takes the root link from the placed entry") {
+        scene_fixture fixture = {};
+        auto &target = fixture.active();
+        const auto source = fixture.create("Wheel");
+        const assets::asset_ref<scene::prefab_asset> oldAsset(test_uuid(9));
+        const assets::asset_ref<scene::prefab_asset> newAsset(test_uuid(10));
+        CONJURE_REQUIRE_OK(scene::prefab::mark_instance(target, source, oldAsset));
+        auto &previous = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<scene::prefab_link>(source));
+        previous.assetGuid = test_uuid(11);
+        const auto guid = target.guid_of(source);
+        REQUIRE(guid.has_value());
+        auto archive = scene::scene_serializer::capture_subtree(target, source);
+        CONJURE_REQUIRE_OK(archive);
+        ecs::command_buffer commands(fixture.world);
+        const auto copy = commands.instantiate_entities(
+          std::make_shared<const ecs::entity_archive>(std::move(archive).value())
+        );
+        CONJURE_REQUIRE_OK(copy);
+        REQUIRE(copy.value().size() == 1);
+        const auto root = copy.value().front();
+        target.expect_adoption(copy.value());
+        commands.add<scene::prefab_instance>(root, scene::prefab_instance{newAsset});
+        REQUIRE(fixture.world.flush(commands).skipped == 0);
+        CONJURE_REQUIRE_OK(scene::prefab::adopt_deferred(target, root));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(fixture.world.get<scene::prefab_link>(root)).assetGuid == *guid);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(fixture.world.get<scene::prefab_instance>(root)).prefab.id() == newAsset.id());
+        CHECK(CONJURE_REQUIRE_NOT_NULL(fixture.world.get<scene::prefab_link>(source)).assetGuid == test_uuid(11));
     }
 
     TEST_CASE("regression - code sweep F164 adopt_deferred gives command-buffer copies fresh guids and links") {

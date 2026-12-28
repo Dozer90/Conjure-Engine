@@ -79,6 +79,7 @@ namespace conjure::scene {
 
         /// <summary>
         /// Captures the subtree as a prefab document (external references become null, single root).
+        /// Omits the root's prefab_instance and keeps the markers of nested instances.
         /// </summary>
         [[nodiscard]] CONJURE_API core::result<prefab_document> build_document(
           const scene &source,
@@ -98,7 +99,8 @@ namespace conjure::scene {
 
         /// <summary>
         /// Instantiates the prefab (every guid regenerated) and returns the root, which carries a
-        /// prefab_instance bound to the asset; entities without a prefab_link receive their entry's guid.
+        /// prefab_instance bound to the asset and a link to its first entry, even for older files.
+        /// Descendants without a prefab_link receive their entry's guid.
         /// PREFAB_NOT_LOADED if the archive is missing or lost component values during a module change.
         /// </summary>
         [[nodiscard]] CONJURE_API core::result<ecs::entity> instantiate(
@@ -122,9 +124,9 @@ namespace conjure::scene {
         /// <summary>
         /// Adopts a copy of a prefab that a command buffer created (the bindings' instantiate inside a query
         /// scope): its entities were announced with scene::expect_adoption before the buffer was flushed. Every
-        /// live entity of the copy that carries a guid gets a fresh one, indexed, and every one without a
-        /// prefab_link gets one naming the guid it arrived with (its prefab entry's), as instantiate does;
-        /// the announcement ends. The root's prefab_instance and its place in the hierarchy are the caller's
+        /// live entity of the copy that carries a guid gets a fresh one, indexed. The root and any descendants
+        /// without a prefab_link get links to their original entry guids, as in instantiate. This ends the
+        /// announcement. The root's prefab_instance and its place in the hierarchy are the caller's
         /// (the deferred path records the marker beside the instantiation). INVALID_ENTITY when the root
         /// is not alive (the announcement is released) or was not announced.
         /// </summary>
