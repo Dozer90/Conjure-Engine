@@ -1957,6 +1957,65 @@ TEST_SUITE("assets/asset_database") {
         CHECK_FALSE(database.contains(*part));
     }
 
+    TEST_CASE("asset_database - several trees leave and come back in one step, or none of them does") {
+        const conjure::testing::temp_directory project("several_trees");
+        core::vfs::native_file_system files(project.path());
+        pipeline_fixture fixture(files);
+        auto &database = *fixture.database;
+        CONJURE_REQUIRE_OK(project.write_text("assets/a.ta", "sub Body\nrobot"));
+        CONJURE_REQUIRE_OK(project.write_text("assets/box/b.ta", "sub Body\ncrate"));
+        CONJURE_REQUIRE_OK(project.write_text("assets/box/keep.ta", "keep"));
+        fixture.scan_and_import();
+        const auto first = fixture.id_of("a.ta");
+        const auto second = fixture.id_of("box/b.ta");
+        const auto kept = fixture.id_of("box/keep.ta");
+        const auto part = database.find_by_path("assets://box/b.ta#Body");
+        REQUIRE(part.has_value());
+        const auto a = database.capture_folder("assets://a.ta");
+        const auto b = database.capture_folder("assets://box/b.ta");
+        const auto box = database.capture_folder("assets://box");
+        CONJURE_REQUIRE_OK(a);
+        CONJURE_REQUIRE_OK(b);
+        CONJURE_REQUIRE_OK(box);
+        const assets::asset_database::folder_records *const both[] = {&a.value(), &b.value()};
+        const assets::asset_database::folder_records *const nested[] = {&b.value(), &box.value()};
+        const assets::asset_database::folder_records *const twice[] = {&a.value(), &a.value()};
+        usize moves = 0;
+        const auto move = [&]() {
+            ++moves;
+            return core::status::success();
+        };
+
+        CONJURE_CHECK_ERROR(database.move_folders(nested, false, move), core::error_code::INVALID_ARGUMENT);
+        CONJURE_CHECK_ERROR(database.move_folders(twice, false, move), core::error_code::INVALID_ARGUMENT);
+        CHECK(moves == 0);
+        const auto refuse = []() -> core::result<void> {
+            return core::error(core::error_code::IO_FAILURE, "held");
+        };
+        CONJURE_CHECK_ERROR(database.move_folders(both, false, refuse), core::error_code::IO_FAILURE);
+        CHECK(database.contains(first));
+        CHECK(database.contains(second));
+
+        CONJURE_REQUIRE_OK(database.move_folders(both, false, move));
+        CHECK(moves == 1);
+        CHECK_FALSE(database.contains(first));
+        CHECK_FALSE(database.contains(second));
+        CHECK_FALSE(database.contains(*part));
+        CHECK(database.contains(kept));
+        // The second tree is gone from the database already, so the first one stays out of it too.
+        CONJURE_CHECK_ERROR(database.move_folders(both, false, move), core::error_code::INVALID_STATE);
+
+        CONJURE_REQUIRE_OK(database.move_folder(b.value(), true, move));
+        CONJURE_CHECK_ERROR(database.move_folders(both, true, move), core::error_code::ALREADY_EXISTS);
+        CHECK_FALSE(database.contains(first));
+        CONJURE_REQUIRE_OK(database.move_folder(b.value(), false, move));
+        CONJURE_REQUIRE_OK(database.move_folders(both, true, move));
+        CHECK(database.find_by_path("assets://a.ta") == first);
+        CHECK(database.find_by_path("assets://box/b.ta") == second);
+        CHECK(database.find_by_path("assets://box/b.ta#Body") == part);
+        CHECK(moves == 4);
+    }
+
     TEST_CASE("asset_database - a folder move keeps the cooked family and restores its users in one edit") {
         const conjure::testing::temp_directory project("database_folder");
         core::vfs::native_file_system files(project.path());

@@ -265,11 +265,15 @@ namespace conjure::editor::resolving {
             return true;
         }
 
-        // The database refuses this while its snapshot is held, so each update writes the index file.
+        // All parts in one step, so that a folder of many files writes the index file once.
         [[nodiscard]] core::result<void> index(
-          assets::asset_database &database, const assets::asset_database::folder_records &records, bool restore
+          assets::asset_database &database, const history &saved, bool restore
         ) {
-            return database.move_folder(records, restore, [] { return core::status::success(); });
+            std::vector<const assets::asset_database::folder_records *> parts = {};
+            for (const auto &record : saved.records) {
+                parts.push_back(&record);
+            }
+            return database.move_folders(parts, restore, [] { return core::status::success(); });
         }
 
         [[nodiscard]] core::result<void> run_batch(
@@ -373,15 +377,13 @@ namespace conjure::editor::resolving {
                     return changed(doc.name.empty() ? root.projectFile : doc.name);
                 }
             }
-            usize completed = 0;
+            bool indexed = false;
             bool live = false;
             const moving::copy_batch batch = {
                 saved.slot->name(),
                 [&]() -> core::result<void> {
-                    for (const auto &record : saved.records) {
-                        CONJURE_TRY(index(database, record, undo));
-                        ++completed;
-                    }
+                    CONJURE_TRY(index(database, saved, undo));
+                    indexed = true;
                     CONJURE_TRY(apply_live(context, saved, undo));
                     live = true;
                     return core::status::success();
@@ -395,8 +397,8 @@ namespace conjure::editor::resolving {
                 if (moving::pending(stage.parent_path())) {
                     store.set_copy_parked(*saved.slot, 0, false);
                 }
-                while (completed != 0) {
-                    CONJURE_TRY(index(database, saved.records[--completed], !undo));
+                if (indexed) {
+                    CONJURE_TRY(index(database, saved, !undo));
                 }
                 if (live) {
                     CONJURE_TRY(apply_live(context, saved, !undo));

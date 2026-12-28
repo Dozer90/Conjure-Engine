@@ -164,25 +164,31 @@ namespace conjure::editor::duplicating {
             return core::status::success();
         }
 
+        // All copies in one step, so that a large set writes the index file once.
         [[nodiscard]] core::result<void> index_step(
-          assets::asset_database &database, const assets::asset_database::folder_records &records, bool restore
+          assets::asset_database &database, const history &saved, bool restore
         ) {
-            return database.move_folder(records, restore, []() { return core::status::success(); });
+            std::vector<const assets::asset_database::folder_records *> copies = {};
+            for (const auto &root : saved.roots) {
+                copies.push_back(&root.records);
+            }
+            return database.move_folders(copies, restore, []() { return core::status::success(); });
         }
 
         // First publication can fail part way through adding the records. Capture what was
         // actually registered, including any new sub-assets, before dropping those entries.
         [[nodiscard]] core::result<void> rollback_index(
-          assets::asset_database &database, const history &saved, usize completed, bool undo, bool first
+          assets::asset_database &database, const history &saved, bool indexed, bool undo, bool first
         ) {
-            while (completed > 0) {
-                const auto &root = saved.roots[--completed];
-                if (first) {
-                    CONJURE_TRY_ASSIGN(const auto records, database.capture_folder("assets://" + root.to));
-                    CONJURE_TRY(index_step(database, records, false));
-                } else {
-                    CONJURE_TRY(index_step(database, root.records, undo));
-                }
+            if (!indexed) {
+                return core::status::success();
+            }
+            if (!first) {
+                return index_step(database, saved, undo);
+            }
+            for (const auto &root : saved.roots) {
+                CONJURE_TRY_ASSIGN(const auto records, database.capture_folder("assets://" + root.to));
+                CONJURE_TRY(database.move_folder(records, false, []() { return core::status::success(); }));
             }
             return core::status::success();
         }
@@ -220,18 +226,16 @@ namespace conjure::editor::duplicating {
                 }
                 CONJURE_TRY(add(root.to, slot, root.folder));
             }
-            usize completed = 0;
+            bool indexed = false;
             const moving::copy_batch batch = {
                 saved.slot->name(),
                 [&]() -> core::result<void> {
                     if (first) {
-                        completed = saved.roots.size();
+                        indexed = true;
                         return record_copies(*first, context, outcome);
                     }
-                    for (const auto &root : saved.roots) {
-                        CONJURE_TRY(index_step(database, root.records, !undo));
-                        ++completed;
-                    }
+                    CONJURE_TRY(index_step(database, saved, !undo));
+                    indexed = true;
                     return core::status::success();
                 }
             };
@@ -252,7 +256,7 @@ namespace conjure::editor::duplicating {
                     // Recovery now owns the slot, even if the failed history step is dropped.
                     store.set_copy_parked(*saved.slot, 0, false);
                 }
-                CONJURE_TRY(rollback_index(database, saved, completed, undo, first != nullptr));
+                CONJURE_TRY(rollback_index(database, saved, indexed, undo, first != nullptr));
                 return support::io_error(std::string(applied.get_error().message()));
             }
             store.set_copy_parked(*saved.slot, saved.bytes, undo);

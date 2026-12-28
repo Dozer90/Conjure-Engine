@@ -752,6 +752,17 @@ namespace conjure::assets {
             );
 
             /// <summary>
+            /// The same for several captured trees at once: either all of their records change or none do,
+            /// and the index file is written once. A single file counts as a tree. The trees must
+            /// belong to one mount, and none may lie inside another.
+            /// </summary>
+            [[nodiscard]] core::result<void> move_folders(
+              std::span<const folder_records *const> folders,
+              bool restore,
+              const std::function<core::result<void>()> &move
+            );
+
+            /// <summary>
             /// Permanent deletion. Moves a folder into private staging beside it before removing
             /// anything. After the move it stays deleted. A nonempty success message names a partial
             /// purge for the next project start to finish. A failed move changes no project source.
@@ -1058,6 +1069,42 @@ namespace conjure::assets {
             // The source an asset comes from: its parent, or the source whose meta claims an id without a record; else
             // the id itself.
             [[nodiscard]] asset_id source_of_locked(const asset_id &id) const;
+
+            // Finds the captured tree that holds a record. It asks once for each parent of the record's path, however
+            // many trees there are. The paths belong to the records that the caller passed in.
+            struct folder_lookup {
+                core::flat_hash_map<std::string_view, const folder_records *> byPath = {};
+
+                [[nodiscard]] const folder_records *find(std::string_view path) const {
+                    for (;;) {
+                        if (const auto found = byPath.find(path); found != byPath.end()) {
+                            return found->second;
+                        }
+                        const auto slash = path.rfind('/');
+                        if (slash == std::string_view::npos) {
+                            return nullptr;
+                        }
+                        path = path.substr(0, slash);
+                    }
+                }
+
+                [[nodiscard]] const folder_records *holder_of(const asset_record &record) const {
+                    const auto *folder = find(record.relativePath);
+                    return folder != nullptr && folder->mMount == record.mountIndex ? folder : nullptr;
+                }
+
+                [[nodiscard]] bool holds(const asset_record &record) const {
+                    return holder_of(record) != nullptr;
+                }
+            };
+
+            [[nodiscard]] core::result<folder_lookup> look_up_folders(
+              std::span<const folder_records *const> folders
+            ) const;
+
+            [[nodiscard]] core::result<void> check_folders_restore(
+              std::span<const folder_records *const> folders
+            ) const;
             // detect_cycles_locked() after a change of the list, or once the open holds end.
             void judge_cycles();
             // remember_taken_uuid() without saving.
