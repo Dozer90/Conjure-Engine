@@ -1012,7 +1012,8 @@ namespace conjure::editor::kit {
     rect choice_card_picture(const rect &card, const token_set &tokens) noexcept {
         const f32 scale = tokens.scale;
         const f32 padding = std::round(CHOICE_CARD_PADDING * scale);
-        const f32 top = card.min.y + padding + std::round(CHOICE_CARD_NAME_LINE * scale) + std::round(CHOICE_CARD_GAP * scale);
+        const f32 name = std::round(CHOICE_CARD_NAME_LINE * scale) + std::round(CHOICE_CARD_GAP * scale);
+        const f32 top = card.min.y + padding + name;
         const f32 right = std::max(card.min.x + padding, card.max.x - padding);
         return rect{math::vec2(card.min.x + padding, top), math::vec2(right, std::max(top, card.max.y - padding))};
     }
