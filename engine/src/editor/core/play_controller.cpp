@@ -129,6 +129,13 @@ namespace conjure::editor {
     }
 
     core::result<void> play_controller::start_checked(const std::function<core::result<void>()> &check) {
+        // play.start is refused before it gets here; this holds for whoever starts Play without the command.
+        if (mContext->safe_mode()) {
+            return core::make_error(
+              protocol_error_code::SAFE_MODE,
+              "The game can't play in Safe Mode: the project's scripts and modules are off."
+            );
+        }
         if (mState != play_state::EDITING) {
             return core::make_error(
               protocol_error_code::WRONG_PLAY_STATE,

@@ -64,6 +64,7 @@ namespace editor_test {
         // Compile changed scripts and hold Play back for them as a windowed editor does, on the null host as well
         // (editor_options::compileScripts)
         bool compileScripts = false;
+        bool safeMode = false;                          // --safe-mode: the project stays without an answer
         // Load Conjure.TestScripts.dll before the scene, with the runtime's load check taken off: it is no build of the
         // scratch project's own scripts
         bool testScripts = false;

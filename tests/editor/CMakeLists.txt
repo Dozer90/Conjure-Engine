@@ -79,6 +79,7 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_protocol_robustness.cpp
     test_reflection_commands.cpp
     test_reflection_path.cpp
+    test_safe_mode.cpp
     test_scene_assets.cpp
     test_scene_autosave.cpp
     test_scene_view.cpp

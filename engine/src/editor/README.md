@@ -604,6 +604,17 @@ fails with exit code 2. Do not add a command that trusts as a side effect (`proj
 folder it made itself), and route every new way of opening a project through `require_trusted`. The
 library never names the user's store by itself: `editor/src/main.cpp` does, so tests remember nothing.
 
+A project can also be opened in Safe Mode, which needs no answer and records none: `--safe-mode`, `project.open` with
+`safeMode: true`, or the window's question. Nothing of the project runs then, and three places hold that, so no caller
+has to know about it:
+- `engine_config::runsProjectCode` is the one truth. The engine starts without the project's native modules, on the null
+  script host, and without its script assembly. `editor_context::safe_mode()` reads it from the running engine.
+- `editor_application::boot_engine` starts no engine that runs the code of a project nobody answered for.
+- `command_dispatcher::check_preconditions` answers `SAFE_MODE` for every command flagged `RUNS_PROJECT_CODE`, whoever
+  sends it. `script_build` takes no part (`mCanRun`), and `play_controller::start_checked` refuses too.
+A new command that runs a script, a native module, or a build of the project gets that flag, and its name goes into the
+list in `tests/editor/test_builtin_commands.cpp`. A command that only reads or edits the project's files does not.
+
 ## User configuration
 
 Per-user preferences (04_editor.md D12, 3.15) live in `<user config>/editor_settings.json`, never in a project:

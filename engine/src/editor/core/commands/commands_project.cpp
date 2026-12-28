@@ -571,12 +571,17 @@ namespace conjure::editor::support {
             // At request time: the restart that replaces the scene happens at the end of the frame. A project nobody
             // answered for is refused for that first (D27): the question is the one to answer before any other, and
             // the window asks it before the unsaved-changes prompt.
+            // In Safe Mode nothing of the project runs, so nobody has to answer and no answer is recorded.
+            const bool safeMode = bool_or(invocation.args, "safeMode", false);
             const project_trust *trust = context.trust();
-            if (trust == nullptr || trust->is_trusted(root)) {
+            if (safeMode || trust == nullptr || trust->is_trusted(root)) {
                 CONJURE_TRY(require_applied_imports_or_discard(invocation));
                 CONJURE_TRY(require_clean_or_discard(invocation));
             }
-            const core::result<void> requested = context.host()->request_open_project(project.file_path());
+            const core::result<void> requested = context.host()->request_open_project(
+              project.file_path(),
+              safeMode ? project_open_mode::SAFE_MODE : project_open_mode::TRUSTED
+            );
             if (!requested.has_value()) {
                 if (requested.get_error().is(protocol_error_code::PROJECT_NOT_TRUSTED)) {
                     // Nobody answered for the project (decision D27). The client is told what to send, and where
@@ -601,6 +606,7 @@ namespace conjure::editor::support {
             command_outcome outcome = {};
             outcome.result = describe_project(project);
             outcome.result.set("pending", true);
+            outcome.result.set("safeMode", safeMode);
             return outcome;
         }
 
@@ -2325,10 +2331,12 @@ namespace conjure::editor::support {
             "Open Project",
             "Opens a .cnjr file or its folder at the next frame boundary. Opening runs the project's "
             "scripts and native modules, so a project nobody answered for on this machine is refused with "
-            "PROJECT_NOT_TRUSTED (details {path, state, prompt}); send project.trust first. Unsaved scene changes "
+            "PROJECT_NOT_TRUSTED (details {path, state, prompt}); send project.trust first. With safeMode: true it "
+            "opens in Safe Mode instead, trusted or not: none of its scripts, native modules, and builds runs, and "
+            "no answer is recorded. Unsaved scene changes "
             "or unapplied import settings in Properties require discard: true, which drops them.",
-            R"({"type":"object","properties":{"path":{"type":"string"},"discard":{"type":"boolean"}},)"
-            R"("required":["path"]})",
+            R"({"type":"object","properties":{"path":{"type":"string"},"discard":{"type":"boolean"},)"
+            R"("safeMode":{"type":"boolean"}},"required":["path"]})",
             ANY_OBJECT_SCHEMA.data(),
             command_flags::NOT_IN_BATCH,
             &project_open
@@ -2518,7 +2526,7 @@ namespace conjure::editor::support {
             R"("scripts":{"type":"string"},)"
             R"("exitCode":{"type":["integer","null"]},"cause":{"type":"string"}}},)"
             R"("steps":{"type":"array"},"warnings":{"type":"array"}},"additionalProperties":true})",
-            command_flags::ASYNC | command_flags::REQUIRES_PROJECT,
+            command_flags::ASYNC | command_flags::REQUIRES_PROJECT | command_flags::RUNS_PROJECT_CODE,
             &project_export
           )
         );

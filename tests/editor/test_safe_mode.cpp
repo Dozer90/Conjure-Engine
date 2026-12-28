@@ -1,0 +1,375 @@
+#include "conjure/testing/doctest.h"
+
+#include "conjure/testing/log_capture.h"
+#include "conjure/testing/temp_directory.h"
+
+#include "editor_test_support.h"
+
+#include "conjure/core/json/document.h"
+#include "conjure/core/log.h"
+#include "conjure/core/result.h"
+#include "conjure/core/types.h"
+#include "conjure/editor/command_registry.h"
+#include "conjure/editor/editor_application.h"
+#include "conjure/editor/editor_command.h"
+#include "conjure/editor/editor_error.h"
+#include "conjure/editor/editor_options.h"
+#include "conjure/editor/play_controller.h"
+#include "conjure/editor/project_trust.h"
+#include "conjure/editor/protocol/protocol_message.h"
+
+#include <array>
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <utility>
+
+// Safe Mode (docs/design/04_editor.md D27): a project opened without running any of its code, however it is opened and
+// whoever asks. What the engine leaves out is covered in tests/engine/test_application_headless.cpp, the scripts'
+// builds in test_script_build.cpp, and the bar of the window in ui/test_editor_workspace.cpp.
+
+using namespace conjure;
+using namespace conjure::editor;
+
+namespace {
+    struct refused_command {
+        std::string_view name = "";
+        core::json::document args = core::json::document::object();
+    };
+
+    /// <summary>
+    /// The seven commands that run the project's code, with arguments their schemas take.
+    /// </summary>
+    [[nodiscard]] std::array<refused_command, 7> commands_that_run_code(const std::filesystem::path &project) {
+        return {
+            refused_command{"play.start", core::json::document::object()},
+            refused_command{
+              "project.export",
+              core::json::object({{"directory", (project / "exported").generic_string()}})
+            },
+            refused_command{"script.compile", core::json::document::object()},
+            refused_command{"script.reload", core::json::document::object()},
+            refused_command{"module.load", core::json::object({{"name", "test.held_back"}})},
+            refused_command{"module.reload", core::json::object({{"name", "test.held_back"}})},
+            refused_command{"module.build", core::json::document::object()},
+        };
+    }
+
+    [[nodiscard]] core::json::document open_args(const std::filesystem::path &path, bool safeMode) {
+        return core::json::object({{"path", path.generic_string()}, {"discard", true}, {"safeMode", safeMode}});
+    }
+
+    /// <summary>
+    /// The script component of the one object in the scene file that has one, as text.
+    /// </summary>
+    [[nodiscard]] std::string scripts_in(const std::filesystem::path &sceneFile) {
+        const core::result<core::json::document> saved = core::json::document::parse_file(sceneFile);
+        CONJURE_REQUIRE_OK(saved);
+        std::string found = "";
+        for (const core::json::value entity : saved.value().root()["archive"]["entities"]) {
+            const core::json::value component = entity["components"]["conjure.scripting.script_component"];
+            if (component.is_object()) {
+                CHECK(found.empty());
+                CHECK(component["scripts"].size() == 2);
+                found = core::json::document::from_value(component).to_string();
+            }
+        }
+        return found;
+    }
+
+    /// <summary>
+    /// The project's name when it is open in Safe Mode with nobody having answered for it, "" otherwise.
+    /// </summary>
+    [[nodiscard]] std::string open_in_safe_mode(editor_test::headless_editor &editor) {
+        const engine::project *project = editor.context().project();
+        if (project == nullptr || !editor.context().safe_mode() ||
+            editor.application().trust().is_trusted(project->root_directory())) {
+            return "";
+        }
+        return project->description().name;
+    }
+}
+
+TEST_SUITE("editor/safe_mode") {
+
+    TEST_CASE("safe_mode - --safe-mode opens a project nobody answered for, and every command that runs its code is "
+              "refused") {
+        editor_test::headless_editor_options options = {};
+        options.safeMode = true;
+        options.beforeStart = [](const std::filesystem::path &project) {
+            // A module of the project, which a trusted opening would load.
+            editor_test::write_file_with_folders(
+              project / "modules" / "held_back" / "module.json",
+              R"({"schema": 1, "name": "test.held_back", "version": "1.0.0", "kind": "plugin", "engine": "*"})"
+            );
+        };
+        options.extraProjectJson = R"("modules": {"search_paths": ["modules"]})";
+        editor_test::headless_editor editor(options);
+        CHECK(open_in_safe_mode(editor) == "editor_test");
+        CHECK_FALSE(editor.context().can_run_scripts());
+        CHECK(editor.ok("editor.state").root()["safeMode"].as_bool());
+
+        editor.clear_events();
+        editor_test::loopback_session session(editor);
+        for (const refused_command &command : commands_that_run_code(editor.project_directory())) {
+            CAPTURE(command.name);
+            const protocol_response own = editor.send(command.name, command.args);
+            REQUIRE_FALSE(own.ok);
+            CHECK(own.errorCode == protocol_error_code::SAFE_MODE);
+            CHECK(own.errorMessage.find(command.name) != std::string::npos);
+            CHECK(own.errorMessage.find("project.trust") != std::string::npos);
+            // A client of the protocol gets the same answer, however much control it has.
+            CHECK(session.request(command.name, command.args).errorCode == protocol_error_code::SAFE_MODE);
+        }
+        CHECK(editor.context().play().is_editing());
+        CHECK_FALSE(editor.saw_event("progress"));
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "exported"));
+
+        // The project itself can be changed and saved.
+        (void) editor.create_entity("Added");
+        (void) editor.ok("scene.save");
+        CHECK(std::filesystem::exists(editor_test::test_scene_file(editor)));
+    }
+
+    TEST_CASE("safe_mode - the dispatcher refuses a flagged command before its handler, alone and in a batch") {
+        editor_test::headless_editor_options options = {};
+        SUBCASE("Safe Mode") {
+            options.safeMode = true;
+        }
+        SUBCASE("a trusted project") {}
+        editor_test::headless_editor editor(options);
+        u32 calls = 0;
+        command_descriptor runs = {};
+        runs.name = "test.runs_code";
+        runs.summary = "Counts its calls.";
+        runs.argsSchema = R"({"type":"object"})";
+        runs.resultSchema = R"({"type":"object"})";
+        runs.flags = command_flags::RUNS_PROJECT_CODE;
+        runs.owner = "test";
+        runs.handler = [&calls](command_invocation &) -> core::result<command_outcome> {
+            ++calls;
+            return command_outcome{};
+        };
+        CONJURE_REQUIRE_OK(editor.context().registry().add(std::move(runs)));
+        const auto batch = core::json::object({
+          {"commands", core::json::array({core::json::object({{"cmd", "test.runs_code"}})})},
+        });
+        const protocol_response alone = editor.send("test.runs_code");
+        const protocol_response inBatch = editor.send("editor.batch", batch);
+        CHECK(alone.ok == !options.safeMode);
+        CHECK(inBatch.ok == !options.safeMode);
+        CHECK(calls == (options.safeMode ? 0U : 2U));
+        if (options.safeMode) {
+            CHECK(alone.errorCode == protocol_error_code::SAFE_MODE);
+            CHECK(inBatch.errorCode == protocol_error_code::SAFE_MODE);
+        }
+    }
+
+    TEST_CASE("safe_mode - Play is refused as well when it is started without the command") {
+        editor_test::headless_editor_options options = {};
+        options.safeMode = true;
+        editor_test::headless_editor editor(options);
+        CONJURE_CHECK_ERROR(editor.context().play().start(), protocol_error_code::SAFE_MODE);
+        CHECK(editor.context().play().is_editing());
+    }
+
+    TEST_CASE("safe_mode - project.open with safeMode needs no answer, records none, and Trust and Reload ends it") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path other = editor.project_directory() / "downloaded";
+        editor_test::write_project(other, "downloaded");
+        CHECK_FALSE(editor.context().safe_mode());
+        CHECK(editor.fail("project.open", open_args(other, false)) == protocol_error_code::PROJECT_NOT_TRUSTED);
+        const core::json::document opened = editor.ok("project.open", open_args(other, true));
+        CHECK(opened.root()["pending"].as_bool());
+        CHECK(opened.root()["safeMode"].as_bool());
+        editor.pump(1);
+        CHECK(open_in_safe_mode(editor) == "downloaded");
+        CHECK(editor.ok("editor.state").root()["safeMode"].as_bool());
+
+        // Trust alone changes nothing about the open project: it is opened again.
+        const core::json::document path = core::json::object({{"path", other.generic_string()}});
+        (void) editor.ok("project.trust", path);
+        CHECK(editor.context().safe_mode());
+        CHECK(editor.fail("play.start") == protocol_error_code::SAFE_MODE);
+        CHECK_FALSE(editor.ok("project.open", path).root()["safeMode"].as_bool(true));
+        editor.pump(1);
+        REQUIRE(editor.context().project() != nullptr);
+        CHECK(editor.context().project()->description().name == "downloaded");
+        CHECK_FALSE(editor.context().safe_mode());
+        CHECK_FALSE(editor.ok("editor.state").root()["safeMode"].as_bool(true));
+        (void) editor.ok("scene.new", core::json::object({{"name", "played"}}));
+        (void) editor.ok("play.start");
+        (void) editor.ok("play.stop");
+
+        // A trusted project can be opened in Safe Mode too, and keeps its answer.
+        (void) editor.ok("project.open", open_args(other, true));
+        editor.pump(1);
+        CHECK(editor.context().safe_mode());
+        CHECK(editor.application().trust().is_trusted(other));
+    }
+
+    TEST_CASE("safe_mode - project.open with safeMode still asks about unsaved changes") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path other = editor.project_directory() / "downloaded";
+        editor_test::write_project(other, "downloaded");
+        (void) editor.create_entity("unsaved");
+        const auto args = core::json::object({{"path", other.generic_string()}, {"safeMode", true}});
+        CHECK(editor.fail("project.open", args) == protocol_error_code::INVALID_ARGS);
+        CHECK_FALSE(editor.application().has_pending_project_open());
+    }
+
+    TEST_CASE("safe_mode - a project that cannot be opened leaves the one before it in Safe Mode") {
+        editor_test::headless_editor_options options = {};
+        options.safeMode = true;
+        editor_test::headless_editor editor(options);
+        editor.log().allow_errors();
+        const std::filesystem::path previous = editor.project_directory();
+        // project::load accepts it; the engine refuses to start over it (its cooked root does not exist).
+        const std::filesystem::path broken = previous / "broken";
+        editor_test::write_project(broken, "broken", R"("cooked": true, "cooked_root": "nowhere")");
+        bool safeMode = false;
+        SUBCASE("a trusted project") {
+            editor.trust_project(broken);
+        }
+        SUBCASE("another one in Safe Mode") {
+            safeMode = true;
+        }
+        (void) editor.ok("project.open", open_args(broken, safeMode));
+        editor.pump(1);
+        CHECK(editor.log().contains(core::log_level::ERR, "failed"));
+        CHECK_FALSE(editor.application().is_quit_requested());
+        CHECK(open_in_safe_mode(editor) == "editor_test");
+        CHECK(editor.fail("play.start") == protocol_error_code::SAFE_MODE);
+    }
+
+    TEST_CASE("safe_mode - what the engine starts from says it, and only when there is a project") {
+        const testing::log_capture logs = {};
+        const testing::temp_directory directory("safe_mode_plan");
+        editor_test::write_project(
+          directory.path() / "project",
+          "planned",
+          R"("scripting": {"enabled": true, "assembly": "bin/Game.dll"})"
+        );
+        editor_options options = editor_test::scratch_editor_options(directory.path() / "user_config");
+        options.projectPath = directory.path() / "project";
+        options.safeMode = true;
+        SUBCASE("headless") {}
+        SUBCASE("a window, which does not ask about it") {
+            options.headless = false;
+        }
+        project_trust trust = {};
+        const core::result<startup_plan> planned = editor_application::plan_startup(options, trust);
+        CONJURE_REQUIRE_OK(planned);
+        CHECK(planned.value().unanswered.empty());
+        REQUIRE(planned.value().desc.project.has_value());
+        CHECK_FALSE(planned.value().desc.config.runsProjectCode);
+        CHECK_FALSE(planned.value().desc.config.scripting.useNullHost);
+        CHECK_FALSE(trust.is_trusted(options.projectPath));
+
+        const core::result<engine::application_desc> without = editor_application::make_engine_desc(
+          options, {}, engine::project_parse_warnings::QUIET, project_open_mode::SAFE_MODE
+        );
+        CONJURE_REQUIRE_OK(without);
+        CHECK(without.value().config.runsProjectCode);
+    }
+
+    TEST_CASE("safe_mode - a command file and --export start nothing of the project") {
+        testing::log_capture logs = {};
+        logs.allow_errors();
+        testing::temp_directory directory("safe_mode_batch");
+        editor_test::write_project(directory.path() / "project", "batch");
+        editor_options options = editor_test::scratch_editor_options(directory.path() / "user_config");
+        options.projectPath = directory.path() / "project";
+        options.safeMode = true;
+        bool exports = false;
+        SUBCASE("--exec") {
+            options.execFile = directory.write_file(
+              "commands.json",
+              R"([{"cmd":"scene.new","args":{"name":"s"}},{"cmd":"play.start"}])"
+            );
+            options.outputFile = directory.file("out.ndjson");
+        }
+        SUBCASE("--export, which the command line refuses beside --safe-mode") {
+            options.exportDirectory = directory.path() / "exported";
+            exports = true;
+        }
+        editor_application application = {};
+        CONJURE_REQUIRE_OK(application.initialise(options, {}));
+        CHECK(application.context().safe_mode());
+        CHECK(application.run() == 1);
+        CHECK(application.context().play().is_editing());
+        application.shutdown();
+        CHECK_FALSE(std::filesystem::exists(directory.path() / "exported"));
+        if (!exports) {
+            CHECK(editor_test::read_text_file(options.outputFile).find("SAFE_MODE") != std::string::npos);
+        }
+    }
+
+    TEST_CASE("safe_mode - the note of an export, which can name any folder, is not followed") {
+        const testing::log_capture logs = {};
+        testing::temp_directory directory("safe_mode_note");
+        editor_test::write_project(directory.path() / "project", "noted");
+        // Opened normally, a note that names no folder goes with a warning.
+        const std::filesystem::path note = directory.write_file(
+          "project/.conjure/export.json",
+          R"({"directory": "../elsewhere"})"
+        );
+        editor_options options = editor_test::scratch_editor_options(directory.path() / "user_config");
+        options.projectPath = directory.path() / "project";
+        SUBCASE("Safe Mode") {
+            options.safeMode = true;
+        }
+        SUBCASE("trusted") {
+            options.trustProject = true;
+        }
+        editor_application application = {};
+        CONJURE_REQUIRE_OK(application.initialise(options, {}));
+        CHECK(std::filesystem::exists(note) == options.safeMode);
+        CHECK(logs.contains(core::log_level::WARN, "names no folder") == !options.safeMode);
+        application.shutdown();
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("safe_mode - script components keep their values in a scene saved in Safe Mode") {
+        editor_test::headless_editor editor = {};
+        const std::string holder = editor.create_entity("Holder");
+        const std::string target = editor.create_entity("Target");
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", holder},
+          {"className", "Game.Follower"},
+          {"fields", core::json::object({
+            {"Speed", 2.5}, {"Count", 7}, {"Label", "first"}, {"Weights", core::json::array({1, 0.5, -3})},
+            {"Target", 0},
+          })},
+          {"entityRefs", core::json::array({core::json::object({{"pointer", "/Target"}, {"guid", target}})})},
+        }));
+        // A class nobody has a source of.
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", holder}, {"className", "Game.Gone"}, {"fields", core::json::object({{"Kept", true}})},
+        }));
+        (void) editor.ok("scene.save");
+        const std::filesystem::path file = editor_test::test_scene_file(editor);
+        const std::string before = scripts_in(file);
+        CHECK(before.find("Game.Gone") != std::string::npos);
+
+        (void) editor.ok("project.open", open_args(editor.project_directory(), true));
+        editor.pump(1);
+        REQUIRE(editor.context().safe_mode());
+        (void) editor.ok("scene.open", core::json::object({{"path", editor_test::TEST_SCENE}}));
+        (void) editor.create_entity("Added in Safe Mode");
+        (void) editor.ok("scene.save");
+        CHECK(editor_test::read_text_file(file).find("Added in Safe Mode") != std::string::npos);
+        CHECK(scripts_in(file) == before);
+
+        // Trusted again, the scene still opens with them.
+        const core::json::document path = core::json::object({{"path", editor.project_directory().generic_string()}});
+        (void) editor.ok("project.open", path);
+        editor.pump(1);
+        REQUIRE_FALSE(editor.context().safe_mode());
+        (void) editor.ok("scene.open", core::json::object({{"path", editor_test::TEST_SCENE}}));
+        (void) editor.create_entity("Added later");
+        (void) editor.ok("scene.save");
+        CHECK(scripts_in(file) == before);
+    }
+#endif
+}

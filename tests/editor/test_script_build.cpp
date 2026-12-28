@@ -69,6 +69,8 @@ namespace {
     constexpr std::string_view BUILD_FAILS =
       "when build echo-exit 1 Swing.cs(3,1): error CS1002: ; expected [Game.csproj]\necho 10.0.100\n";
     constexpr std::string_view COMPILED = "Scripts compiled in ";
+    // A dotnet that leaves a file in the project's folder whatever it is started for.
+    constexpr std::string_view LEAVES_A_TRACE = "copy project.cnjr dotnet_ran.txt\n";
 
     [[nodiscard]] std::filesystem::path script_file(const std::filesystem::path &project, std::string_view name) {
         return project / "assets" / "scripts" / name;
@@ -779,6 +781,64 @@ TEST_SUITE("editor/script_build") {
         CHECK(runtime.classes().find("Game.Swing") != nullptr);
         CHECK(session.scripts.state() == script_build_state::CURRENT);
         CHECK(std::filesystem::exists(noted));
+    }
+
+    TEST_CASE("script_build - in Safe Mode no build is loaded and dotnet is never started, until the project is "
+              "trusted") {
+        auto options = window_options();
+        SUBCASE("the build is current") {}
+        SUBCASE("the scripts changed since the build") {
+            options = window_options(&write_outdated_project);
+        }
+        options.safeMode = true;
+        script_editor session(options, LEAVES_A_TRACE);
+        const std::filesystem::path trace = session.project() / "dotnet_ran.txt";
+        CHECK(session.editor.context().safe_mode());
+        CHECK_FALSE(session.runtime.is_assembly_loaded());
+        CHECK(session.runtime.classes().size() == 0);
+        // Neither what is there, nor a saved script, nor the time that passes makes it compile.
+        session.clock.advance(5.0);
+        session.editor.pump(3);
+        session.save("Swing.cs", "// changed\n");
+        session.wait_a_second();
+        session.clock.advance(5.0);
+        session.editor.pump(3);
+        CHECK_FALSE(session.compiling());
+        CHECK(session.editor.fail("script.compile") == protocol_error_code::SAFE_MODE);
+        CHECK(session.editor.fail("script.reload") == protocol_error_code::SAFE_MODE);
+        CHECK(session.editor.fail("play.start") == protocol_error_code::SAFE_MODE);
+        CHECK_FALSE(session.runtime.is_assembly_loaded());
+        CHECK_FALSE(std::filesystem::exists(trace));
+
+        // Trusted and opened again it is a project like any other: the same dotnet is started, and compiles nothing.
+        session.editor.log().allow_errors();
+        const core::json::document path = core::json::object({{"path", session.project().generic_string()}});
+        (void) session.editor.ok("project.trust", path);
+        auto open = path;
+        open.set("discard", true);
+        (void) session.editor.ok("project.open", open);
+        session.editor.pump(1);
+        CHECK_FALSE(session.editor.context().safe_mode());
+        (void) session.editor.send("script.compile");
+        CHECK(editor_test::pump_until(session.editor, [&trace]() { return std::filesystem::exists(trace); }));
+    }
+
+    TEST_CASE("script_build - a change that waits to be compiled is dropped when the project goes to Safe Mode") {
+        script_editor session(window_options(), LEAVES_A_TRACE);
+        session.save("Swing.cs", "// changed\n");
+        session.editor.pump(1);
+        REQUIRE_FALSE(session.compiling());
+        (void) session.editor.ok("project.open", core::json::object({
+          {"path", session.project().generic_string()}, {"discard", true}, {"safeMode", true},
+        }));
+        session.editor.pump(1);
+        REQUIRE(session.editor.context().safe_mode());
+        session.wait_a_second();
+        session.clock.advance(5.0);
+        session.editor.pump(3);
+        CHECK_FALSE(session.compiling());
+        CHECK_FALSE(CONJURE_REQUIRE_NOT_NULL(session.editor.context().scripting()).is_assembly_loaded());
+        CHECK_FALSE(std::filesystem::exists(session.project() / "dotnet_ran.txt"));
     }
 
     TEST_CASE("script_build - scripts outside the assets are named at every opening, and not by the builds after it") {

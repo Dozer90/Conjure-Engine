@@ -16,7 +16,8 @@
 // A bad editor flag is INVALID_ARGS; an option the engine does not know either, or a bad engine flag value, is
 // refused by editor_application::make_engine_desc with BAD_ARGUMENTS. main() exits with 3 for both.
 //
-// The two trust options (decision D27): trustProject answers for the project of --project for this run and is
+// Safe Mode (decision D27): safeMode opens the project of --project without running any of its code, so it needs no
+// answer. The two trust options: trustProject answers for the project of --project for this run and is
 // remembered nowhere; trustStoreFile names the file remembered answers are kept in. An editor_application given
 // no file remembers nothing: conjure_editor's main fills in default_trust_store_file() (conjure/editor/
 // project_trust.h) when --trust-store was not given, so only the executable touches the user's own folder.
@@ -56,6 +57,7 @@ namespace conjure::editor {
         bool noScripting = false;                           // --no-scripting (also passed to the engine)
         bool dotnetHost = false;                            // --dotnet: headless keeps the real .NET script host
         bool trustProject = false;                          // --trust-project: trust --project for this run
+        bool safeMode = false;                              // --safe-mode: open --project without running its code
         bool showHelp = false;                              // --help
 
         // Not a flag: when set, it decides whether the session records the projects it opens in the user's recent
@@ -106,8 +108,9 @@ namespace conjure::editor {
     /// configuration folder often holds the user's name). INVALID_ARGS for a flag without its value, a value that
     /// does not parse (port above 65535, a timeout that is not a positive finite number, an empty --ai-token,
     /// --ai-inspect-token, --trust-store or --user-config), --ai-token and --ai-inspect-token naming the same
-    /// token, --exec together with --ai-stdio, --out without --exec, --offscreen without --headless, --export or
-    /// --trust-project without --project, or --distribution, --overwrite, or --no-check-startup without --export.
+    /// token, --exec together with --ai-stdio, --out without --exec, --offscreen without --headless, --export,
+    /// --trust-project, or --safe-mode without --project, --safe-mode together with --trust-project, --export, or
+    /// --dotnet, or --distribution, --overwrite, or --no-check-startup without --export.
     /// Every other token is
     /// kept in engineArguments for the engine's parser, and editor_application::make_engine_desc refuses what that
     /// parser does not know either.

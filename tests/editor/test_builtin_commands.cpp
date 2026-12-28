@@ -220,6 +220,25 @@ TEST_SUITE("editor/builtin_commands") {
         CHECK(found == deleting.size());
     }
 
+    TEST_CASE("register_builtin_commands - the commands that run the project's code are flagged, and no other one") {
+        command_registry registry = {};
+        register_builtin_commands(registry);
+        // Safe Mode refuses exactly these. A new command that starts a script, a native module, or a build of the
+        // project belongs here. module.discover only reads manifests.
+        const std::array<std::string_view, 7> running = {
+            "module.build", "module.load", "module.reload", "play.start", "project.export", "script.compile",
+            "script.reload",
+        };
+        usize found = 0;
+        for (const command_descriptor *descriptor : registry.descriptors()) {
+            const bool expected = std::find(running.begin(), running.end(), descriptor->name) != running.end();
+            found += expected ? 1 : 0;
+            const bool flagged = has_command_flag(*descriptor, command_flags::RUNS_PROJECT_CODE);
+            CHECK_MESSAGE(flagged == expected, descriptor->name);
+        }
+        CHECK(found == running.size());
+    }
+
     TEST_CASE("regression - code sweep F089 the on_disk commands are exactly the undoable file edits") {
         command_registry registry = {};
         register_builtin_commands(registry);

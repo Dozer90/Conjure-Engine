@@ -51,6 +51,9 @@ namespace conjure::editor {
           "                           scripts and native modules with your rights, so one nobody answered for\n"
           "                           is not opened (the window asks; a run without one exits with 2). The\n"
           "                           flag is remembered nowhere; project.trust remembers an answer\n"
+          "  --safe-mode              open the project of --project in Safe Mode: none of its scripts, native\n"
+          "                           modules, and builds runs, so it needs no trust, and the game can't play\n"
+          "                           or be exported; not with --trust-project, --export, or --dotnet\n"
           "  --trust-store <file>     keep remembered answers in <file> instead of the per-user trust store\n"
           "  --no-scripting           run without the scripting runtime\n"
           "  --scripting              windowed session: turn scripting on for a project that disables it; no\n"
@@ -174,6 +177,8 @@ namespace conjure::editor {
                 options.checkStartup = false;
             } else if (token == "--trust-project") {
                 options.trustProject = true;
+            } else if (token == "--safe-mode") {
+                options.safeMode = true;
             } else if (token == "--trust-store") {
                 CONJURE_TRY_ASSIGN(const std::string_view value, take_value(args, index, token));
                 if (value.empty()) {
@@ -219,6 +224,18 @@ namespace conjure::editor {
         if (options.trustProject && options.projectPath.empty()) {
             // The flag answers for one project, the one named here; it is not a general "yes".
             return bad_argument("--trust-project needs --project");
+        }
+        if (options.safeMode && options.projectPath.empty()) {
+            return bad_argument("--safe-mode needs --project");
+        }
+        if (options.safeMode && options.trustProject) {
+            return bad_argument("--safe-mode and --trust-project cannot be combined: Safe Mode needs no trust");
+        }
+        if (options.safeMode && !options.exportDirectory.empty()) {
+            return bad_argument("--safe-mode and --export cannot be combined: an export builds the project's code");
+        }
+        if (options.safeMode && options.dotnetHost) {
+            return bad_argument("--safe-mode and --dotnet cannot be combined: no script runs in Safe Mode");
         }
         if (!options.exportDistribution.empty() && options.exportDirectory.empty()) {
             return bad_argument("--distribution needs --export");

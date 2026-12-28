@@ -245,8 +245,10 @@ namespace conjure::editor {
         mAssetsFolder = engine::script_assets_folder(mRoot, mAssets).value_or(std::string("assets"));
         mManaged = engine.app != nullptr ? engine.app->managed_directory() : std::filesystem::path();
         mIsDotnet = mRuntime->backend() == scripting::script_backend::DOTNET;
-        // A null host nobody asked for stands in for a missing .NET and runs no script.
-        mCanRun = mRuntime->status() == scripting::script_host_status::READY &&
+        // A null host nobody asked for stands in for a missing .NET and runs no script. In Safe Mode none may run:
+        // neither the build that is there is loaded nor a new one made, whatever happens to the files.
+        const bool mayRun = engine.config == nullptr || engine.config->runsProjectCode;
+        mCanRun = mayRun && mRuntime->status() == scripting::script_host_status::READY &&
           (mIsDotnet || (engine.config != nullptr && engine.config->scripting.useNullHost));
         mRuntime->on_reloaded = core::delegate<void()>::bind([this]() {
             loaded();

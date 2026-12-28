@@ -1016,6 +1016,13 @@ namespace conjure::editor {
                 case protocol_error_code::PROJECT_NOT_OPEN:
                     message = std::format("'{}' needs an open project", request.command);
                     break;
+                case protocol_error_code::SAFE_MODE:
+                    message = std::format(
+                      "'{}' is off in Safe Mode. Trust the project with project.trust, then open it again with "
+                      "project.open.",
+                      request.command
+                    );
+                    break;
                 case protocol_error_code::SCENE_NOT_OPEN:
                     message = std::format("'{}' needs an open scene", request.command);
                     break;
@@ -1227,6 +1234,11 @@ namespace conjure::editor {
     ) const {
         if (has_flag(descriptor.flags, command_flags::REQUIRES_PROJECT) && !mContext->has_project()) {
             return protocol_error_code::PROJECT_NOT_OPEN;
+        }
+        // The one place that holds a project's code back from everybody who asks for it: the window, a protocol
+        // client, --exec, a batch, --export, and the editor's own compiles all come through here.
+        if (has_flag(descriptor.flags, command_flags::RUNS_PROJECT_CODE) && mContext->safe_mode()) {
+            return protocol_error_code::SAFE_MODE;
         }
         if (has_flag(descriptor.flags, command_flags::REQUIRES_SCENE) && !mContext->has_scene()) {
             return protocol_error_code::SCENE_NOT_OPEN;

@@ -146,7 +146,8 @@ namespace conjure::editor {
               std::format(
                 "the project '{}' is not trusted on this machine. Opening a project runs its scripts and native "
                 "modules with your rights, so the editor opens one only after an explicit answer: the "
-                "project.trust command, --trust-project for one run, or the question the editor window asks",
+                "project.trust command, --trust-project for one run, or the question the editor window asks. Safe "
+                "Mode opens it without running any of them: --safe-mode, or project.open with safeMode",
                 editor_application_utf8_text(projectPath)
               )
             );
@@ -192,7 +193,8 @@ namespace conjure::editor {
     core::result<engine::application_desc> editor_application::make_engine_desc(
       const editor_options &options,
       const std::filesystem::path &projectPath,
-      engine::project_parse_warnings warnings
+      engine::project_parse_warnings warnings,
+      project_open_mode mode
     ) {
         engine::engine_config base = engine::engine_config::defaults();
         base.editor = true;
@@ -285,6 +287,12 @@ namespace conjure::editor {
                 desc.config.rendering.enabled = true;
             }
         }
+        if (mode == project_open_mode::SAFE_MODE && desc.project.has_value()) {
+            // The one switch of Safe Mode. The engine brings its own null script host, which keeps the script
+            // components of a scene; a null host asked for here would count as one that may run scripts.
+            desc.config.runsProjectCode = false;
+            desc.config.scripting.useNullHost = false;
+        }
         CONJURE_TRY(desc.config.validate());
         return desc;
     }
@@ -307,7 +315,7 @@ namespace conjure::editor {
         // Inspect an old source file without granting trust, creating a cache, or starting its engine.
         // A malformed or unreadable file goes through the usual startup failure path.
         std::shared_ptr<const project_rename> rename = {};
-        if (can_ask_about_trust(options) && !options.projectPath.empty()) {
+        if (can_ask_about_trust(options) && !options.safeMode && !options.projectPath.empty()) {
             const auto file = engine::project::locate(options.projectPath);
             if (file.has_value() && file.value().filename() == engine::PROJECT_FILE_NAME) {
                 const auto offer = project_rename::inspect(file.value());
@@ -511,26 +519,38 @@ namespace conjure::editor {
         }
     }
 
-    core::result<void> editor_application::request_open_project(const std::filesystem::path &directory) {
+    core::result<void> editor_application::request_open_project(
+      const std::filesystem::path &directory,
+      project_open_mode mode
+    ) {
         if (mPendingRename || (mContext != nullptr && mContext->rename_prompt())) {
             return core::make_error(protocol_error_code::BUSY, "Finish the project rename first.");
         }
         CONJURE_TRY_ASSIGN(const auto target, engine::project::load(directory, engine::project_parse_warnings::QUIET));
-        CONJURE_TRY(require_trusted(target.root_directory()));
+        if (mode != project_open_mode::SAFE_MODE) {
+            CONJURE_TRY(require_trusted(target.root_directory()));
+        }
         mPendingProject = target.file_path();
+        mPendingMode = mode;
         return core::result<void>::success();
     }
 
-    core::result<void> editor_application::request_project_rename(std::shared_ptr<const project_rename> request) {
+    core::result<void> editor_application::request_project_rename(
+      std::shared_ptr<const project_rename> request,
+      project_open_mode mode
+    ) {
         if (!request || !can_ask_about_trust(mOptions) || mPendingProject || mContext == nullptr ||
             !mContext->play().is_editing() || mContext->imports().running() || mContext->script_compile_pending() ||
             mContext->undo().has_open_transaction()) {
             return core::make_error(protocol_error_code::BUSY, "Finish the current action before renaming a project.");
         }
         // A running export is no reason to refuse: the person was asked about it, and it ends with its engine.
-        CONJURE_TRY(require_trusted(request->source.parent_path()));
+        if (mode != project_open_mode::SAFE_MODE) {
+            CONJURE_TRY(require_trusted(request->source.parent_path()));
+        }
         CONJURE_TRY(request->verify());
         mPendingProject = request->target;
+        mPendingMode = mode;
         mPendingRename = std::move(request);
         return core::status::success();
     }
@@ -565,6 +585,12 @@ namespace conjure::editor {
         if (options.projectPath.empty()) {
             return startup;
         }
+        if (options.safeMode) {
+            // Nothing of the project runs, so there is nothing to answer for.
+            startup.open = options.projectPath;
+            startup.mode = project_open_mode::SAFE_MODE;
+            return startup;
+        }
         if (options.trustProject) {
             CONJURE_TRY(trust.trust(options.projectPath, false, "command line"));
         }
@@ -585,7 +611,10 @@ namespace conjure::editor {
         startup_plan plan = {};
         // Over startup.open and nothing else, so a project nobody answered for has none of its modules or
         // scripts loaded, whatever --project named.
-        CONJURE_TRY_ASSIGN(plan.desc, make_engine_desc(options, startup.open));
+        CONJURE_TRY_ASSIGN(
+          plan.desc,
+          make_engine_desc(options, startup.open, engine::project_parse_warnings::LOG, startup.mode)
+        );
         plan.unanswered = startup.unanswered;
         return plan;
     }
@@ -690,8 +719,14 @@ namespace conjure::editor {
         return withoutProject;
     }
 
-    core::result<void> editor_application::start_engine(const std::filesystem::path &projectPath) {
-        CONJURE_TRY_ASSIGN(engine::application_desc desc, make_engine_desc(mOptions, projectPath));
+    core::result<void> editor_application::start_engine(
+      const std::filesystem::path &projectPath,
+      project_open_mode mode
+    ) {
+        CONJURE_TRY_ASSIGN(
+          engine::application_desc desc,
+          make_engine_desc(mOptions, projectPath, engine::project_parse_warnings::LOG, mode)
+        );
         if (desc.project.has_value() && desc.project->file_path() != projectPath) {
             return core::make_error(
               engine::engine_error::PROJECT_INVALID,
@@ -702,15 +737,24 @@ namespace conjure::editor {
     }
 
     core::result<void> editor_application::boot_engine(engine::application_desc desc) {
+        const project_open_mode mode =
+          desc.config.runsProjectCode ? project_open_mode::TRUSTED : project_open_mode::SAFE_MODE;
         if (desc.project.has_value()) {
             const auto project = desc.project->root_directory();
+            if (mode != project_open_mode::SAFE_MODE) {
+                // Every opening asked already, so that it can say why it refuses. This holds for one that forgot.
+                CONJURE_TRY(require_trusted(project));
+            }
             CONJURE_TRY_ASSIGN(
               const bool repaired,
               undo_payload_store::repair_moves(project, desc.project->assets_directory(), mMoveWarnings)
             );
             if (repaired) {
                 const auto file = desc.project->file_path();
-                CONJURE_TRY_ASSIGN(desc, make_engine_desc(mOptions, file, engine::project_parse_warnings::QUIET));
+                CONJURE_TRY_ASSIGN(
+                  desc,
+                  make_engine_desc(mOptions, file, engine::project_parse_warnings::QUIET, mode)
+                );
             }
         }
         std::unique_ptr<engine::application> engine = std::make_unique<engine::application>(std::move(desc));
@@ -749,8 +793,12 @@ namespace conjure::editor {
             mScripts->bind(*mContext);
         }
 #endif
-        if (mContext->project() != nullptr) {
+        if (mContext->project() != nullptr && mode != project_open_mode::SAFE_MODE) {
+            // The note lies in the project and can name any folder of the machine: only a trusted one is believed.
             repair_noted_export(mContext->project()->root_directory());
+        }
+        if (mode == project_open_mode::SAFE_MODE) {
+            CONJURE_LOG_INFO(LOG_EDITOR, "the project is open in Safe Mode: its scripts and modules are off");
         }
         if (!mOptions.headless && mUiFactory) {
             std::unique_ptr<engine::layer> ui = mUiFactory(*mContext);
@@ -766,9 +814,12 @@ namespace conjure::editor {
         const std::filesystem::path next = *mPendingProject;
         mPendingProject.reset();
         const auto rename = std::exchange(mPendingRename, {});
+        const project_open_mode mode = std::exchange(mPendingMode, project_open_mode::TRUSTED);
         // Asked again, before anything of the running engine is touched: the answer may have been revoked since
         // the request was accepted (project.revoke_trust in the same frame, another editor of this user).
-        const core::result<void> trusted = require_trusted(next.parent_path());
+        const core::result<void> trusted = mode == project_open_mode::SAFE_MODE
+          ? core::result<void>::success()
+          : require_trusted(next.parent_path());
         if (!trusted.has_value()) {
             CONJURE_LOG_WARN(LOG_EDITOR, "project.open dropped: {}", trusted.get_error().message());
             warn_project_open_failed(
@@ -803,6 +854,8 @@ namespace conjure::editor {
         mStartupProblem.clear();
         const auto previous = mContext != nullptr && mContext->project() != nullptr
           ? mContext->project()->file_path() : std::filesystem::path();
+        const project_open_mode previousMode = mContext != nullptr && mContext->safe_mode()
+          ? project_open_mode::SAFE_MODE : project_open_mode::TRUSTED;
         CONJURE_LOG_INFO(LOG_EDITOR, "opening project '{}'", editor_application_utf8_text(next));
         // The log file outlives the engine it was opened for: the next engine continues it, and what is logged
         // in between (a failed start, the fall-back to the previous project) reaches it too.
@@ -827,7 +880,7 @@ namespace conjure::editor {
             mContext->undo_payloads().close_session();
         }
         std::unique_ptr<engine::application> old = std::move(mEngine);
-        core::result<void> started = start_engine(next);
+        core::result<void> started = start_engine(next, mode);
         if (!started.has_value()) {
             autosave.reset();
             CONJURE_LOG_ERROR(
@@ -841,9 +894,11 @@ namespace conjure::editor {
                   started.get_error().message())
               : started.get_error().message();
             // Back to the project that was open, asked again like any other opening: its answer may have been
-            // revoked while it was open, and starting it loads its modules and game assembly once more.
+            // revoked while it was open, and starting it loads its modules and game assembly once more. One that was
+            // in Safe Mode comes back in Safe Mode.
             std::filesystem::path fallback = previous;
-            if (!fallback.empty() && !require_trusted(fallback.parent_path()).has_value()) {
+            if (!fallback.empty() && previousMode != project_open_mode::SAFE_MODE &&
+                !require_trusted(fallback.parent_path()).has_value()) {
                 CONJURE_LOG_WARN(
                   LOG_EDITOR,
                   "the previous project '{}' is no longer trusted; the editor goes on without a project",
@@ -854,7 +909,7 @@ namespace conjure::editor {
             // Before the engine and its window layer start: the start screen reads it once, and the workspace of the
             // project from before says it in a message.
             mStartupProblem = failure;
-            started = start_engine(fallback);
+            started = start_engine(fallback, previousMode);
             if (!started.has_value()) {
                 // Logged here, while the hold above keeps the log file: no engine holds it any more, so what the
                 // caller logs about the returned error reaches the console only.

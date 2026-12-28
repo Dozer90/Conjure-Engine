@@ -78,6 +78,14 @@ TEST_SUITE("editor/editor_error") {
         CHECK(all_error_codes().back() == protocol_error_code::INTERNAL);
     }
 
+    TEST_CASE("protocol_error_code - SAFE_MODE is a code of its own that a client can branch on") {
+        CHECK(to_string(protocol_error_code::SAFE_MODE) == "SAFE_MODE");
+        CHECK(parse_error_code("SAFE_MODE") == protocol_error_code::SAFE_MODE);
+        const core::error refused = core::make_error(protocol_error_code::SAFE_MODE, "off in Safe Mode");
+        CHECK(classify_error(refused) == protocol_error_code::SAFE_MODE);
+        CHECK(all_error_codes().back() == protocol_error_code::INTERNAL);
+    }
+
     TEST_CASE("protocol_error_code - make_error carries the editor category, the code and the message") {
         const core::error error = core::make_error(protocol_error_code::ENTITY_NOT_FOUND, "no such entity");
         CHECK(error.is(protocol_error_code::ENTITY_NOT_FOUND));

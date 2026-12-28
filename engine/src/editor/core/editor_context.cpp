@@ -275,7 +275,15 @@ namespace conjure::editor {
         return mEngine->context().scripting;
     }
 
+    bool editor_context::safe_mode() const noexcept {
+        const engine::engine_config *config = mEngine->context().config;
+        return config != nullptr && !config->runsProjectCode;
+    }
+
     bool editor_context::can_run_scripts() noexcept {
+        if (safe_mode()) {
+            return false;
+        }
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         const scripting::script_runtime *runtime = scripting();
         if (runtime == nullptr || runtime->status() != scripting::script_host_status::READY) {
@@ -1211,6 +1219,7 @@ namespace conjure::editor {
         state.set("selection", guids);
         state.set("headless", is_headless());
         state.set("offscreen", offscreen());
+        state.set("safeMode", safe_mode());
         state.set("port", mServer == nullptr ? u32{0} : u32{mServer->bound_port()});
         // Every connection, in-process loopback clients included, and the agents among them (the status bar's count).
         state.set("clients", mServer == nullptr ? usize{0} : mServer->client_count());
@@ -1336,8 +1345,9 @@ namespace conjure::editor {
     }
 
     void editor_context::report_scripts_unavailable_before() {
-        // Without a project there is no script to miss, and the engine that opens one later says it itself.
-        if (project() != nullptr && scripting() != nullptr && !can_run_scripts()) {
+        // Without a project there is no script to miss, and the engine that opens one later says it itself. In Safe
+        // Mode no script was asked to run.
+        if (project() != nullptr && scripting() != nullptr && !safe_mode() && !can_run_scripts()) {
             CONJURE_LOG_WARN(LOG_EDITOR, "scripts can't run: the .NET runtime is missing or did not start");
         }
     }

@@ -714,7 +714,8 @@ namespace conjure::editor::support {
             "Enqueues a load; the engine applies it at the next frame start and module.state reports the outcome.",
             R"({"type":"object","properties":{"name":{"type":"string"}},"required":["name"]})",
             moduleSchema,
-            command_flags::MUTATES | command_flags::NO_UNDO | command_flags::NOT_IN_BATCH | command_flags::EDITING_ONLY,
+            command_flags::MUTATES | command_flags::NO_UNDO | command_flags::NOT_IN_BATCH |
+              command_flags::EDITING_ONLY | command_flags::RUNS_PROJECT_CODE,
             &module_load
           )
         );
@@ -742,7 +743,8 @@ namespace conjure::editor::support {
             R"({"type":"object","properties":{"name":{"type":"string"},"scope":{"type":"string","enum":["full",)"
             R"("managed_only"]}},"required":["name"]})",
             moduleSchema,
-            command_flags::MUTATES | command_flags::NO_UNDO | command_flags::NOT_IN_BATCH,
+            command_flags::MUTATES | command_flags::NO_UNDO | command_flags::NOT_IN_BATCH |
+              command_flags::RUNS_PROJECT_CODE,
             &module_reload
           )
         );
@@ -757,7 +759,8 @@ namespace conjure::editor::support {
             R"("target":{"type":"string"},"reload":{"type":"boolean"}}})",
             R"({"type":"object","properties":{"succeeded":{"type":"boolean"},"diagnostics":{"type":"array"},)"
             R"("exitCode":{"type":"integer"}},"additionalProperties":true})",
-            command_flags::ASYNC | command_flags::REQUIRES_PROJECT | command_flags::EDITING_ONLY,
+            command_flags::ASYNC | command_flags::REQUIRES_PROJECT | command_flags::EDITING_ONLY |
+              command_flags::RUNS_PROJECT_CODE,
             &module_build
           )
         );

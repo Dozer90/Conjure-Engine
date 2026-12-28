@@ -128,15 +128,20 @@ namespace conjure::editor {
 
             /// <summary>
             /// Validates the project directory now and schedules the engine restart over it for the next
-            /// frame boundary (the current frame finishes on the old project).
+            /// frame boundary (the current frame finishes on the old project). SAFE_MODE opens it without running
+            /// anything of it, which needs no trust.
             /// </summary>
-            [[nodiscard]] virtual core::result<void> request_open_project(const std::filesystem::path &directory) = 0;
+            [[nodiscard]] virtual core::result<void> request_open_project(
+              const std::filesystem::path &directory,
+              project_open_mode mode = project_open_mode::TRUSTED
+            ) = 0;
 
             /// <summary>
-            /// Queue one confirmed project-file rename for the next frame boundary.
+            /// Queue one confirmed project-file rename for the next frame boundary, and open the project in that mode.
             /// </summary>
             [[nodiscard]] virtual core::result<void> request_project_rename(
-              std::shared_ptr<const project_rename> request
+              std::shared_ptr<const project_rename> request,
+              project_open_mode mode = project_open_mode::TRUSTED
             ) = 0;
 
             /// <summary>
@@ -478,8 +483,16 @@ namespace conjure::editor {
             [[nodiscard]] scripting::script_runtime *scripting() noexcept;
 
             /// <summary>
-            /// True when scripting() can run the project's scripts. False without one, and in an editor whose .NET is
-            /// missing or did not start: its runtime only keeps the script components of the scenes it opens.
+            /// True while the project is open in Safe Mode (docs/design/04_editor.md D27): none of its scripts, native
+            /// modules, and builds runs, and the commands flagged RUNS_PROJECT_CODE answer SAFE_MODE. Read from the
+            /// running engine (engine_config::runsProjectCode), so it cannot differ from what the engine loaded.
+            /// </summary>
+            [[nodiscard]] bool safe_mode() const noexcept;
+
+            /// <summary>
+            /// True when scripting() can run the project's scripts. False without one, in Safe Mode, and in an editor
+            /// whose .NET is missing or did not start: its runtime only keeps the script components of the scenes it
+            /// opens.
             /// </summary>
             [[nodiscard]] bool can_run_scripts() noexcept;
 

@@ -1907,7 +1907,7 @@ namespace conjure::editor::support {
             R"({"type":"object","properties":{"configuration":{"type":"string"}}})",
             R"({"type":"object","properties":{"succeeded":{"type":"boolean"},"diagnostics":{"type":"array"},)"
             R"("durationMs":{"type":"number"}}})",
-            command_flags::ASYNC | command_flags::REQUIRES_PROJECT,
+            command_flags::ASYNC | command_flags::REQUIRES_PROJECT | command_flags::RUNS_PROJECT_CODE,
             &script_compile
           )
         );
@@ -1922,7 +1922,7 @@ namespace conjure::editor::support {
             R"({"type":"object"})",
             R"({"type":"object","properties":{"assembly":{"type":"string"},"reloadCount":{"type":"integer"},)"
             R"("classes":{"type":"integer"}}})",
-            command_flags::REQUIRES_PROJECT,
+            command_flags::REQUIRES_PROJECT | command_flags::RUNS_PROJECT_CODE,
             &script_reload
           )
         );

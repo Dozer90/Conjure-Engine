@@ -84,9 +84,10 @@ TEST_SUITE("editor/editor_command") {
         const command_flags others = command_flags::MUTATES | command_flags::REQUIRES_PROJECT |
           command_flags::REQUIRES_SCENE | command_flags::EDITING_ONLY | command_flags::PLAYING_ONLY |
           command_flags::ASYNC | command_flags::UI_ONLY | command_flags::NOT_IN_BATCH | command_flags::NO_UNDO |
-          command_flags::ON_DISK | command_flags::SYNC_IN_BATCH | command_flags::DELETES;
+          command_flags::ON_DISK | command_flags::SYNC_IN_BATCH | command_flags::DELETES |
+          command_flags::RUNS_PROJECT_CODE;
         CHECK(required_access(others) == access_level::FULL_CONTROL);
-        for (u32 bit = 0; bit < 13; ++bit) {
+        for (u32 bit = 0; bit < 14; ++bit) {
             CAPTURE(bit);
             const command_flags flag = static_cast<command_flags>(1u << bit);
             if (flag == command_flags::READ_ONLY) {
@@ -180,6 +181,16 @@ TEST_SUITE("editor/editor_command") {
         REQUIRE(names.root().size() == 2);
         CHECK(names.root()[0].as_string() == "mutates");
         CHECK(names.root()[1].as_string() == "deletes");
+    }
+
+    TEST_CASE("command_flag_names - runs_project_code is the wire name of RUNS_PROJECT_CODE") {
+        CHECK(command_flag_name(command_flags::RUNS_PROJECT_CODE) == "runs_project_code");
+        const core::json::document names = command_flag_names(
+          command_flags::RUNS_PROJECT_CODE | command_flags::SYNC_IN_BATCH | command_flags::ASYNC
+        );
+        REQUIRE(names.root().size() == 3);
+        CHECK(names.root()[0].as_string() == "async");
+        CHECK(names.root()[2].as_string() == "runs_project_code");
     }
 
     TEST_CASE("async_reply - succeed_mutation of a default reply is a no-op") {

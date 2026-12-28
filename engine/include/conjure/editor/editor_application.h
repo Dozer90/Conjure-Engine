@@ -33,7 +33,9 @@
 // It is the gate of project trust as well (decision D27): an engine starts over a project only when the
 // application's project_trust says somebody answered for it. The three places a project is opened ask it:
 // initialise() for --project, request_open_project() for project.open, and the restart itself, in case the
-// answer was revoked between the request and the frame boundary.
+// answer was revoked between the request and the frame boundary. A project may also be opened in Safe Mode, which
+// needs no answer: the engine then runs nothing of it (engine_config::runsProjectCode). boot_engine() is the last
+// gate: it starts no engine that runs the code of a project nobody answered for, whoever asks.
 
 namespace conjure::editor {
 
@@ -46,6 +48,7 @@ namespace conjure::editor {
     struct startup_project {
         std::filesystem::path open = {};            // the project the engine starts over; empty = none
         std::filesystem::path unanswered = {};      // left out because nobody answered for it: the window asks
+        project_open_mode mode = project_open_mode::TRUSTED;    // how 'open' is opened (--safe-mode)
     };
 
     /// <summary>
@@ -71,6 +74,7 @@ namespace conjure::editor {
             project_trust mTrust = {};                              // which projects may be opened (D27)
             std::unique_ptr<script_build> mScripts{};               // null without the scripting module
             std::optional<std::filesystem::path> mPendingProject = std::nullopt;
+            project_open_mode mPendingMode = project_open_mode::TRUSTED;    // of mPendingProject
             std::shared_ptr<const project_rename> mPendingRename = {};
             std::vector<protocol_request> mExecRequests = {};       // the parsed --exec file, read by initialise()
             std::string mStartupProblem = "";                       // startup_problem()
@@ -112,7 +116,9 @@ namespace conjure::editor {
             /// --exec, --export) initialise fails with PROJECT_NOT_TRUSTED and no engine starts. A windowed
             /// session that runs neither --exec nor --export starts without the project instead (options()
             /// then names none) and asks: the context's trust_prompt() names the project, a WARN says so, and
-            /// project.trust followed by project.open opens it. resolve_startup_project is that decision, and
+            /// project.trust followed by project.open opens it. With options.safeMode the project is opened in Safe
+            /// Mode instead, trusted or not: nobody is asked and nothing of it runs. An old project.json, which needs
+            /// a new name first, counts as one that cannot be opened. resolve_startup_project is that decision, and
             /// the engine is started from the description plan_startup makes from its answer alone.
             /// </summary>
             [[nodiscard]] core::result<void> initialise(const editor_options &options, layer_factory uiFactory);
@@ -162,11 +168,16 @@ namespace conjure::editor {
             /// Checks project.json in the directory, then that the project is trusted (PROJECT_NOT_TRUSTED
             /// otherwise, and nothing is scheduled), then schedules the engine restart over it for the next
             /// frame boundary. A project whose trust is revoked before that boundary is not opened: the restart
-            /// is dropped with a WARN and the editor stays on the project it has.
+            /// is dropped with a WARN and the editor stays on the project it has. SAFE_MODE asks for no trust. When
+            /// the project cannot be opened, the one before comes back in the mode it was open in.
             /// </summary>
-            [[nodiscard]] core::result<void> request_open_project(const std::filesystem::path &directory) override;
+            [[nodiscard]] core::result<void> request_open_project(
+              const std::filesystem::path &directory,
+              project_open_mode mode = project_open_mode::TRUSTED
+            ) override;
             [[nodiscard]] core::result<void> request_project_rename(
-              std::shared_ptr<const project_rename> request
+              std::shared_ptr<const project_rename> request,
+              project_open_mode mode = project_open_mode::TRUSTED
             ) override;
             [[nodiscard]] bool has_pending_project_open() const noexcept override;
 
@@ -225,7 +236,8 @@ namespace conjure::editor {
 
             /// <summary>
             /// What initialise() does about options.projectPath (decision D27), decided before any engine
-            /// exists. No project named: nothing to open, nothing to ask. options.trustProject first records
+            /// exists. No project named: nothing to open, nothing to ask. options.safeMode: the project is the one to
+            /// open, in Safe Mode, and 'trust' is neither read nor changed. options.trustProject first records
             /// a session answer in 'trust' ("command line"). A project 'trust' holds an answer for is the one
             /// to open. One nobody answered for is left out and named as unanswered where
             /// can_ask_about_trust(options) holds; everywhere else the call fails with PROJECT_NOT_TRUSTED,
@@ -284,13 +296,16 @@ namespace conjure::editor {
             /// build of the project's own scripts, engine_starting()) and, for a headless session that serves the AI
             /// protocol (--ai-stdio or a TCP server, without --exec and --export), pacing.paceForcedDelta. An editor
             /// with a window renders whatever the project's rendering.enabled says (that is its exported game's), and
-            /// only --no-render turns it off. Fails with BAD_ARGUMENTS naming every option neither the editor nor the
+            /// only --no-render turns it off. SAFE_MODE over a project clears runsProjectCode and asks for no null
+            /// script host, since the engine brings its own; without a project there is nothing to hold back and the
+            /// mode changes nothing. Fails with BAD_ARGUMENTS naming every option neither the editor nor the
             /// engine knows, before the project is loaded. Exposed for tests.
             /// </summary>
             [[nodiscard]] static core::result<engine::application_desc> make_engine_desc(
               const editor_options &options,
               const std::filesystem::path &projectPath,
-              engine::project_parse_warnings warnings = engine::project_parse_warnings::LOG
+              engine::project_parse_warnings warnings = engine::project_parse_warnings::LOG,
+              project_open_mode mode = project_open_mode::TRUSTED
             );
 
             /// <summary>
@@ -340,7 +355,15 @@ namespace conjure::editor {
             /// </summary>
             [[nodiscard]] core::result<engine::application_desc> make_startup_desc(const editor_options &options);
 
-            [[nodiscard]] core::result<void> start_engine(const std::filesystem::path &projectPath);
+            [[nodiscard]] core::result<void> start_engine(
+              const std::filesystem::path &projectPath,
+              project_open_mode mode
+            );
+
+            /// <summary>
+            /// The one place an engine starts. PROJECT_NOT_TRUSTED, before anything of the project is touched, for a
+            /// description that runs the code of a project nobody answered for.
+            /// </summary>
             [[nodiscard]] core::result<void> boot_engine(engine::application_desc desc);
             [[nodiscard]] core::result<void> apply_pending_project_open();
             [[nodiscard]] int run_export();

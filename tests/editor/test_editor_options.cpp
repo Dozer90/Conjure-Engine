@@ -169,8 +169,8 @@ TEST_SUITE("editor/editor_options") {
         const std::string text = editor_options_help();
         for (const std::string_view flag : {"--project", "--headless", "--offscreen", "--exec", "--out", "--keep-going",
                "--ai-port", "--ai-stdio", "--ai-token", "--ai-inspect-token", "--timeout-seconds", "--export",
-               "--distribution", "--trust-project", "--trust-store", "--no-scripting", "--scripting", "--dotnet",
-               "--user-config"}) {
+               "--distribution", "--trust-project", "--safe-mode", "--trust-store", "--no-scripting", "--scripting",
+               "--dotnet", "--user-config"}) {
             CHECK_MESSAGE(text.find(flag) != std::string::npos, flag);
         }
     }
@@ -216,6 +216,30 @@ TEST_SUITE("editor/editor_options") {
         const std::array<std::string_view, 3> noExport = {"--project", "p", "--no-check-startup"};
         CONJURE_CHECK_ERROR(parse(noExport), protocol_error_code::INVALID_ARGS);
         CHECK(editor_options_help().find("--no-check-startup") != std::string::npos);
+    }
+
+    TEST_CASE("editor_options - --safe-mode needs a project and is refused beside what runs the project's code") {
+        CHECK_FALSE(editor_options{}.safeMode);
+        const std::array<std::string_view, 3> window = {"--project", "p", "--safe-mode"};
+        const core::result<editor_options> parsed = parse(window);
+        CONJURE_REQUIRE_OK(parsed);
+        CHECK(parsed.value().safeMode);
+        CHECK_FALSE(parsed.value().trustProject);
+        // The editor's own flag: the engine parser never sees it.
+        CHECK(parsed.value().engineArguments.empty());
+        const std::array<std::string_view, 6> batch = {
+            "--project", "p", "--safe-mode", "--headless", "--exec", "a.json",
+        };
+        CONJURE_CHECK_OK(parse(batch));
+
+        const std::array<std::string_view, 1> alone = {"--safe-mode"};
+        CONJURE_CHECK_ERROR(parse(alone), protocol_error_code::INVALID_ARGS);
+        const std::array<std::string_view, 4> trusted = {"--project", "p", "--safe-mode", "--trust-project"};
+        CONJURE_CHECK_ERROR(parse(trusted), protocol_error_code::INVALID_ARGS);
+        const std::array<std::string_view, 5> exported = {"--project", "p", "--safe-mode", "--export", "out"};
+        CONJURE_CHECK_ERROR(parse(exported), protocol_error_code::INVALID_ARGS);
+        const std::array<std::string_view, 5> dotnet = {"--project", "p", "--safe-mode", "--headless", "--dotnet"};
+        CONJURE_CHECK_ERROR(parse(dotnet), protocol_error_code::INVALID_ARGS);
     }
 
     TEST_CASE("editor_options - --overwrite is parsed, is off without it and needs --export") {

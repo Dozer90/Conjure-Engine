@@ -257,7 +257,8 @@ namespace editor_test {
             editorOptions.projectPath = mProjectDirectory;
             // The scratch project is the test's own: answered for this editor only, as --trust-project does. No
             // trust store is named, so nothing a case trusts is remembered anywhere (04_editor.md D27).
-            editorOptions.trustProject = true;
+            editorOptions.trustProject = !options.safeMode;
+            editorOptions.safeMode = options.safeMode;
         }
         const core::result<void> initialised = mApplication.initialise(editorOptions, {});
         REQUIRE_MESSAGE(initialised.has_value(), testing::describe_error(initialised));

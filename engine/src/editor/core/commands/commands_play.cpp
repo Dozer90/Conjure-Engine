@@ -378,7 +378,8 @@ namespace conjure::editor::support {
               stateProperties,
               stateDescription
             ),
-            command_flags::REQUIRES_SCENE | command_flags::EDITING_ONLY | command_flags::NOT_IN_BATCH,
+            command_flags::REQUIRES_SCENE | command_flags::EDITING_ONLY | command_flags::NOT_IN_BATCH |
+              command_flags::RUNS_PROJECT_CODE,
             &play_start
           )
         );

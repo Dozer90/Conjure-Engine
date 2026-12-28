@@ -43,6 +43,10 @@ namespace conjure::editor {
     /// DELETES marks the commands whose purpose is to take something out of the scene or the project: one that is too
     /// large to undo is asked about in the editor window each time, also while the user has turned that question off
     /// (editor_user_settings::warnUnrecorded).
+    /// RUNS_PROJECT_CODE marks the commands that run code of the open project or start a program that does: its
+    /// scripts, its native modules, and the builds of both, whose project files are code too. In Safe Mode (docs/
+    /// design/04_editor.md D27) the dispatcher refuses them with SAFE_MODE before their handler runs, whoever sent
+    /// them. A module command needs it only for what the module starts itself: no module is loaded in Safe Mode.
     /// </summary>
     enum class command_flags : u16 {
         NONE = 0,
@@ -58,7 +62,8 @@ namespace conjure::editor {
         ON_DISK = 1 << 9,
         READ_ONLY = 1 << 10,
         SYNC_IN_BATCH = 1 << 11,
-        DELETES = 1 << 12
+        DELETES = 1 << 12,
+        RUNS_PROJECT_CODE = 1 << 13
     };
     CONJURE_ENUM_FLAGS(command_flags);
 

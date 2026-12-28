@@ -48,6 +48,14 @@ namespace conjure::editor {
     };
 
     /// <summary>
+    /// How a project is opened. Nothing of it is remembered: the next opening is asked about again.
+    /// </summary>
+    enum class project_open_mode : u8 {
+        TRUSTED = 0,            // with its scripts and native modules, which needs an answer
+        SAFE_MODE               // without running anything of it, which needs none (engine_config::runsProjectCode)
+    };
+
+    /// <summary>
     /// The wire spelling of a state: "untrusted", "session" or "remembered"; "" for a value outside the
     /// enumeration.
     /// </summary>
