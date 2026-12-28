@@ -769,7 +769,7 @@ namespace conjure::editor::kit {
             bool mPrompt = false;
             bool mWarning = false;
             bool mForm = false;
-            std::string mPromptKey = {};
+            std::string_view mPromptKey = {};   // the constructor's key, which title() draws under
             std::string_view mNote = {};    // dialog_props::note, which buttons() draws
 
         public:
