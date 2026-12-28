@@ -4,6 +4,7 @@
 #include "editor/core/project_rename.h"
 #include "editor/core/scene_autosave.h"
 #include "editor/core/script_build.h"
+#include "editor/kit/edit_session.h"
 #include "editor/ui/asset_picker.h"
 #include "editor/ui/folder_picker.h"
 #include "editor/ui/new_project_form.h"
@@ -302,6 +303,14 @@ namespace conjure::editor::ui {
     }
 
     void editor_workspace::draw(editor_context &context) {
+        // Component fields can have the same id after Play or Stop. A drag belongs to its original scene.
+        if (mValueMoment && *mValueMoment != context.moment()) {
+            if (auto *kit = kit::current(); kit != nullptr) {
+                kit->edits().release_held_value();
+            }
+        }
+        mValueMoment.reset();
+        context.set_value_drag(false);
         if (!support::frame_is_open()) {
             // A drop is for the frame it came in, not a later one.
             mDroppedFiles.clear();
@@ -429,6 +438,10 @@ namespace conjure::editor::ui {
         // A click on a file's name, also one in a prompt, which stays open. The focus would close it, so there the
         // panel comes forward without.
         if (auto *kit = kit::current(); kit != nullptr) {
+            if (kit->edits().holds_value()) {
+                mValueMoment = context.moment();
+                context.set_value_drag(true);
+            }
             const auto link = kit->take_link();
             constexpr auto name = asset_browser_panel::REGISTRY_NAME;
             if (!link.empty() && (kit::any_modal_open() ? bring_forward(name) : show_panel(name))) {
@@ -782,7 +795,7 @@ namespace conjure::editor::ui {
               !asks_person(context) && !context.rename_prompt() && !assets_importing() &&
               !context.imports().running() && !context.imports().has_waiting_action() &&
               !context.script_compile_pending() && context.play().is_editing() && !context.scene_dirty() &&
-              !context.undo().has_open_transaction() && !context.engine().is_quit_requested() &&
+              !context.undo().has_transaction(0) && !context.engine().is_quit_requested() &&
               (!context.host() || !context.host()->has_pending_project_open()) &&
               context.pending_import_files().empty() && context.pending_list_question().empty() &&
               !kit::any_popup_open();

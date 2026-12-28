@@ -1821,7 +1821,7 @@ namespace conjure::editor {
             }
         };
         for (usize index = first; index < mEntries.size(); ++index) {
-            visit(mEntries[index].undo, mEntries[index].redo);
+            visit(mEntries[index]->undo, mEntries[index]->redo);
         }
         for (const auto &transaction : mTransactions) {
             visit(transaction.second.undo, transaction.second.redo);

@@ -33,6 +33,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <filesystem>
 #include <format>
@@ -224,16 +225,32 @@ namespace conjure::editor::support {
             return request;
         }
 
+        // Like the UI registry's generated properties, class and namespace names are emitted
+        // without an @ escape. Type names have further restrictions in valid_script_class.
+        [[nodiscard]] bool script_identifier(std::string_view word) {
+            static constexpr std::array<std::string_view, 77> RESERVED = {
+              "abstract", "as", "base", "bool", "break", "byte", "case", "catch", "char", "checked", "class", "const",
+              "continue", "decimal", "default", "delegate", "do", "double", "else", "enum", "event", "explicit",
+              "extern", "false", "finally", "fixed", "float", "for", "foreach", "goto", "if", "implicit", "in", "int",
+              "interface", "internal", "is", "lock", "long", "namespace", "new", "null", "object", "operator", "out",
+              "override", "params", "private", "protected", "public", "readonly", "ref", "return", "sbyte", "sealed",
+              "short", "sizeof", "stackalloc", "static", "string", "struct", "switch", "this", "throw", "true", "try",
+              "typeof", "uint", "ulong", "unchecked", "unsafe", "ushort", "using", "virtual", "void",
+              "volatile", "while"
+            };
+            return core::str::is_valid_identifier(word) && !std::ranges::binary_search(RESERVED, word);
+        }
+
         core::result<command_outcome> script_create(command_invocation &invocation) {
             editor_context &context = invocation.context;
             CONJURE_TRY_ASSIGN(const std::string_view name, require_string(invocation.args, "name"));
-            if (!core::str::is_valid_identifier(name)) {
-                return invalid_args("args.name: expected a C# class name (letters, digits, underscores)");
+            if (!valid_script_class(name)) {
+                return invalid_args("args.name: expected a C# class name that is not a reserved word");
             }
             const std::string_view templateName = string_or(invocation.args, "template", "Behaviour");
             const std::string_view ns = string_or(invocation.args, "namespace", "Game");
-            if (!core::str::is_valid_identifier(ns)) {
-                return invalid_args("args.namespace: expected a C# identifier");
+            if (!script_identifier(ns)) {
+                return invalid_args("args.namespace: expected a C# identifier that is not a reserved word");
             }
             // The templates are managed/Conjure.Templates/Scripts/<template>.cs.template, byte for byte, embedded at
             // configure time by engine/src/editor/CMakeLists.txt (code sweep B3-DL3-SCRIPT-TEMPLATE-B).
@@ -242,6 +259,9 @@ namespace conjure::editor::support {
                 source = detail::EMPTY_SCRIPT_TEMPLATE;
             } else if (templateName != "Behaviour") {
                 return invalid_args("args.template: expected \"Behaviour\" or \"Empty\"");
+            }
+            if (const auto problem = script_template_problem(name, templateName); !problem.empty()) {
+                return invalid_args(std::format("args.name: {}", problem));
             }
             CONJURE_TRY_ASSIGN(const script_project project, require_script_project(context));
             std::string file = std::string(name) + ".cs";
@@ -1262,7 +1282,7 @@ namespace conjure::editor::support {
                 if (unusable.is(protocol_error_code::PATH_NOT_FOUND)) {
                     return core::make_error(
                       protocol_error_code::PATH_NOT_FOUND,
-                      std::format("no game assembly at '{}': run script.compile first", assembly.generic_string())
+                      std::format("no game assembly at '{}': run script.compile first", shown_path(assembly))
                     );
                 }
                 return unusable;
@@ -1278,7 +1298,7 @@ namespace conjure::editor::support {
             }
             const scripting::script_runtime_stats stats = runtime->stats();
             core::json::document result = core::json::object({
-              {"assembly", assembly.generic_string()},
+              {"assembly", shown_path(assembly)},
               {"reloadCount", stats.reloadCount},
               {"classes", runtime->classes().size()},
             });
@@ -1787,6 +1807,25 @@ namespace conjure::editor::support {
         return core::result<void>::success();
     }
 #endif
+
+    bool valid_script_class(std::string_view name) {
+        // C# 14 also reserves these in a type declaration, but allows them in a namespace.
+        constexpr std::array<std::string_view, 5> TYPES = {"extension", "file", "record", "required", "scoped"};
+        return script_identifier(name) && !std::ranges::binary_search(TYPES, name);
+    }
+
+    std::string_view script_template_problem(std::string_view name, std::string_view templateName) {
+        // The base type in both templates, then Behaviour's declared members and unqualified type names.
+        // Entity and Transform are inherited properties. The two attribute names take the implicit suffix.
+        constexpr std::array<std::string_view, 7> BEHAVIOUR = {
+          "Speed", "OnCreate", "OnUpdate", "Vector3", "Log", "RangeAttribute", "TooltipAttribute"
+        };
+        if (name == "ScriptBehaviour" ||
+          (templateName == "Behaviour" && std::ranges::find(BEHAVIOUR, name) != BEHAVIOUR.end())) {
+            return "The script template already uses this name. Choose another name.";
+        }
+        return {};
+    }
 
     void register_script_commands(command_registry &registry) {
         const std::string entityRef = std::string(ENTITY_REF_SCHEMA);

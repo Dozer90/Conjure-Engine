@@ -246,15 +246,6 @@ namespace conjure::editor::support {
         return true;
     }
 
-    std::string shown_path(const std::filesystem::path &path) {
-        const std::u8string text = path.generic_u8string();
-        return std::string(text.begin(), text.end());
-    }
-
-    std::filesystem::path path_from(std::string_view text) {
-        return std::filesystem::path(std::u8string(text.begin(), text.end()));
-    }
-
     core::result<std::optional<std::string>> read_file_if_there(const std::filesystem::path &file) {
         std::error_code error = {};
         if (!std::filesystem::exists(core::native_path(file), error)) {

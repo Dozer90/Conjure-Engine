@@ -243,6 +243,74 @@ namespace {
 
 TEST_SUITE("editor/commands_script") {
 
+    TEST_CASE("script.create - contextual type restrictions leave namespaces available") {
+        editor_test::headless_editor editor = {};
+        for (const char *name : {"file", "required", "scoped", "extension", "record"}) {
+            CAPTURE(name);
+            const auto response = editor.send("script.create", core::json::object({{"name", name}}));
+            CHECK_FALSE(response.ok);
+            CHECK(response.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(response.errorMessage.find("args.name") != std::string::npos);
+            CHECK_FALSE(std::filesystem::exists(scripts_folder(editor) / (std::string(name) + ".cs")));
+            CHECK_FALSE(std::filesystem::exists(game_project(editor)));
+        }
+        const auto made = editor.ok("script.create", core::json::object({{"name", "Pawn"}, {"namespace", "scoped"}}));
+        CHECK(made.root()["className"].as_string() == "scoped.Pawn");
+    }
+
+    TEST_CASE("script.create - only names that break the selected template are refused") {
+        editor_test::headless_editor editor = {};
+        const auto directory = std::filesystem::path(CONJURE_EDITOR_TEST_SCRIPT_TEMPLATES_DIR);
+        const auto behaviour = editor_test::read_text_file(directory / "Behaviour.cs.template");
+        const auto empty = editor_test::read_text_file(directory / "Empty.cs.template");
+        const auto before = editor.context().undo().revision();
+        const auto refuse = [&](std::string_view name, std::string_view which) {
+            CAPTURE(name);
+            CAPTURE(which);
+            const auto answer = editor.send("script.create", core::json::object({{"name", name}, {"template", which}}));
+            REQUIRE_FALSE(answer.ok);
+            CHECK(answer.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(answer.errorMessage.find("The script template already uses this name. Choose another name.") !=
+              std::string::npos);
+            CHECK_FALSE(std::filesystem::exists(scripts_folder(editor) / (std::string(name) + ".cs")));
+        };
+        for (const std::string_view name : {"Speed", "OnCreate", "OnUpdate", "Vector3", "Log",
+          "RangeAttribute", "TooltipAttribute"}) {
+            // C# adds the Attribute suffix when resolving [Range] and [Tooltip].
+            const auto token = name.ends_with("Attribute") ? name.substr(0, name.size() - 9) : name;
+            CHECK(behaviour.find(token) != std::string::npos);
+            CHECK(empty.find(token) == std::string::npos);
+            refuse(name, "Behaviour");
+        }
+        CHECK(behaviour.find(": ScriptBehaviour") != std::string::npos);
+        CHECK(empty.find(": ScriptBehaviour") != std::string::npos);
+        refuse("ScriptBehaviour", "Behaviour");
+        refuse("ScriptBehaviour", "Empty");
+        CHECK_FALSE(std::filesystem::exists(game_project(editor)));
+        CHECK(editor.context().undo().revision() == before);
+        (void) editor.ok("script.create", core::json::object({{"name", "Speed"}, {"template", "Empty"}}));
+        (void) editor.ok("script.create", core::json::object({{"name", "Camera"}}));
+    }
+
+    TEST_CASE("script.create - reserved words cannot create a script or project file") {
+        editor_test::headless_editor editor = {};
+        const usize before = editor.context().undo().size();
+        const auto name = editor.send("script.create", core::json::object({{"name", "class"}}));
+        CHECK(name.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(name.errorMessage.find("args.name") != std::string::npos);
+        const auto space = editor.send("script.create", core::json::object({
+          {"name", "Mover"}, {"namespace", "while"}, {"template", "Empty"}
+        }));
+        CHECK(space.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(space.errorMessage.find("args.namespace") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(scripts_folder(editor) / "class.cs"));
+        CHECK_FALSE(std::filesystem::exists(scripts_folder(editor) / "Mover.cs"));
+        CHECK_FALSE(std::filesystem::exists(game_project(editor)));
+        CHECK(editor.context().undo().size() == before);
+        (void) editor.ok("script.create", core::json::object({{"name", "Class"}, {"namespace", "While"}}));
+        CHECK(std::filesystem::is_regular_file(scripts_folder(editor) / "Class.cs"));
+    }
+
     TEST_CASE("script.create - writes the template and the project file, undo deletes the source") {
         editor_test::headless_editor editor = {};
         const core::json::document created = editor.ok(
@@ -653,6 +721,41 @@ TEST_SUITE("editor/commands_script") {
     }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("script.create - player builds and still reports CS8981 [dotnet][slow]" * doctest::timeout(600)) {
+        CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);
+        REQUIRE_MESSAGE(editor_test::dotnet_available(), "no dotnet answers --version");
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "player"}}));
+        SUBCASE("the editor's targets without the optional IDE file") {
+            const auto props = engine::script_artifacts_folder(editor.project_directory()) / "Conjure.props";
+            std::error_code error = {};
+            (void) std::filesystem::remove(props, error);
+            REQUIRE_FALSE(error);
+            editor.context().set_dotnet_executable("dotnet");
+            const auto result = editor.ok("script.compile");
+            CHECK(result.root()["succeeded"].as_bool(false));
+            CHECK(result.root()["errors"].as_i64(-1) == 0);
+            bool warned = false;
+            const auto diagnostics = result.root()["diagnostics"];
+            for (usize i = 0; i < diagnostics.size(); ++i) {
+                if (diagnostics[i]["code"].as_string() == "CS8981") {
+                    CHECK(diagnostics[i]["severity"].as_string() == "warning");
+                    warned = true;
+                }
+            }
+            CHECK(warned);
+        }
+        SUBCASE("building by hand without the editor's targets") {
+            CONJURE_REQUIRE_OK(engine::write_script_build_props(
+              editor.project_directory(), editor_test::managed_directory()
+            ));
+            const auto built = build_scripts(game_project(editor));
+            REQUIRE_MESSAGE(built.exitCode == 0, built.standardOutput);
+            CHECK_FALSE(built.timedOut);
+            CHECK(built.standardOutput.find("CS8981") != std::string::npos);
+        }
+    }
+
     TEST_CASE("script.create - the Behaviour and Empty templates compile against Conjure.Managed [dotnet][slow]"
       * doctest::timeout(600)) {
         CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);
@@ -1356,6 +1459,20 @@ TEST_SUITE("editor/commands_script") {
             args.set("tolerance", 0.000001);
             (void) editor.ok("component.expect", args);
         }
+    }
+
+    TEST_CASE("component.get - a whole Script component is a struct even when the class is missing") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Player");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Missing"}}));
+        const auto whole = editor.ok("component.get", core::json::object({{"entity", guid}, {"path", "script"}}));
+        CHECK(whole.root()["kind"].as_string() == "STRUCT");
+        CHECK(whole.root()["value"]["scripts"].size() == 1);
+        CHECK_FALSE(whole.root().contains("scriptKind"));
+        const auto member = editor.ok("component.get", core::json::object({
+          {"entity", guid}, {"path", "script.scripts[0].fields"}
+        }));
+        CHECK(member.root()["kind"].as_string() == "UNKNOWN");
     }
 
     TEST_CASE("component.get - known script field types agree with script.list without changing reflection kinds") {

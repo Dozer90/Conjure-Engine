@@ -168,6 +168,11 @@ namespace conjure::editor::support {
             return list;
         }
 
+        // A parent is visible to the Inspector but can only be changed through entity.set_parent.
+        [[nodiscard]] bool editable_by_command(const ecs::component_info &info) {
+            return access::is_editable(info) && info.name.view() != "conjure.scene.parent";
+        }
+
         core::json::document component_json(editor_context &context, const ecs::component_info &info, bool withFields) {
             core::json::document result = core::json::object({
               {"name", info.name.to_string()},
@@ -175,7 +180,7 @@ namespace conjure::editor::support {
               {"module", module_of_component(context, info)},
               {"size", info.size},
               {"flags", flags_json(info.flags)},
-              {"editable", access::is_editable(info)},
+              {"editable", editable_by_command(info)},
               {"reflected", info.reflection != nullptr},
             });
             core::json::document aliases = core::json::document::array();
@@ -203,7 +208,7 @@ namespace conjure::editor::support {
             const std::string_view moduleFilter = string_or(invocation.args, "module", "");
             core::json::document components = core::json::document::array();
             for (const ecs::component_info &info : context.components().types()) {
-                if (!includeHidden && !access::is_editable(info)) {
+                if (!includeHidden && !editable_by_command(info)) {
                     continue;
                 }
                 if (!moduleFilter.empty() && module_of_component(context, info) != moduleFilter) {

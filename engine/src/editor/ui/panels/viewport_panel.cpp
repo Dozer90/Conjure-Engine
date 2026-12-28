@@ -1533,23 +1533,23 @@ namespace conjure::editor::ui {
         // The flags are the editor context's own, as view.debug_draw reports them.
         editor_context::debug_draw_flags &flags = context.debug_draw();
         if (strip_toggle(GRID_KEY, "view.grid", "Grid", flags.grid)) {
-            flags.grid = !flags.grid;
+            support::fire_command(context, "view.debug_draw", core::json::object({{"grid", !flags.grid}}));
         }
         if (strip_toggle(BOUNDS_KEY, "view.bounds", "Bounds", flags.bounds)) {
-            flags.bounds = !flags.bounds;
+            support::fire_command(context, "view.debug_draw", core::json::object({{"bounds", !flags.bounds}}));
         }
         if (strip_toggle(PHYSICS_KEY, "view.physics", "Physics", flags.physics)) {
-            flags.physics = !flags.physics;
+            support::fire_command(context, "view.debug_draw", core::json::object({{"physics", !flags.physics}}));
         }
         if (strip_toggle(ICONS_KEY, "view.icons", "Icons", flags.icons)) {
-            flags.icons = !flags.icons;
+            support::fire_command(context, "view.debug_draw", core::json::object({{"icons", !flags.icons}}));
         }
         if (strip_toggle(GIZMOS_KEY, "view.gizmos", "Gizmos", flags.gizmos)) {
-            flags.gizmos = !flags.gizmos;
+            support::fire_command(context, "view.debug_draw", core::json::object({{"gizmos", !flags.gizmos}}));
         }
         // The stats card and the cursor chip (editor UX round 2, item 8), off by default.
         if (strip_toggle(INFO_KEY, "view.info", "Info", flags.info)) {
-            flags.info = !flags.info;
+            support::fire_command(context, "view.debug_draw", core::json::object({{"info", !flags.info}}));
         }
     }
 

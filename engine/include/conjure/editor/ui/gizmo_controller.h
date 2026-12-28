@@ -91,6 +91,11 @@ namespace conjure::editor::ui {
             struct dragged_entity {
                 core::uuid guid = {};
                 math::mat4 worldMatrix = math::mat4(1.0f);
+                math::vec3 initialScale = math::vec3(1.0f);
+                math::vec3 stretch = math::vec3(1.0f);
+                bool sentPosition = false;
+                bool sentRotation = false;
+                bool sentScale = false;
             };
 
             std::vector<dragged_entity> mDragged = {};
@@ -98,6 +103,7 @@ namespace conjure::editor::ui {
             gizmo_operation mOperation = gizmo_operation::TRANSLATE;        // the tool chosen
             gizmo_operation mDragOperation = gizmo_operation::TRANSLATE;    // the tool the open drag began with
             gizmo_space mSpace = gizmo_space::WORLD;
+            scene_moment mDragMoment = {};
             u64 mDragSession = 0;
             u32 mManipulations = 0;
             f32 mSnapTranslate = 0.5f;

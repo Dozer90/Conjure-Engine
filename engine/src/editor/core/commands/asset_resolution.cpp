@@ -18,7 +18,8 @@ namespace conjure::editor::resolving {
 
     namespace {
 
-        [[nodiscard]] core::result<void> check_editor(editor_context &context) {
+        [[nodiscard]] core::result<void> check_editor(const command_invocation &invocation) {
+            auto &context = invocation.context;
             auto *database = context.asset_database();
             if (!context.play().is_editing()) {
                 return support::invalid_args("Stop Play before resolving references.");
@@ -31,7 +32,8 @@ namespace conjure::editor::resolving {
                 database->deferred_imports().remaining != 0) {
                 return core::make_error(protocol_error_code::BUSY, "Wait for imports to finish.");
             }
-            if (context.dispatcher().in_batch() || context.undo().has_open_transaction()) {
+            if (context.dispatcher().in_batch() ||
+                !support::require_no_transaction(invocation, "Resolve references").has_value()) {
                 return support::invalid_args("Resolve references outside a batch or a transaction.");
             }
             return core::status::success();
@@ -96,7 +98,7 @@ namespace conjure::editor::resolving {
 
     core::result<command_outcome> execute(command_invocation &invocation, command_outcome outcome, plan &work) {
         auto &context = invocation.context;
-        CONJURE_TRY(check_editor(context));
+        CONJURE_TRY(check_editor(invocation));
         if (!work.ready || !invocation.args.contains("expected")) {
             return support::invalid_args("Check the files and choose what to do with each reference first.");
         }
@@ -146,7 +148,7 @@ namespace conjure::editor::resolving {
 
     core::result<command_outcome> replay(command_invocation &invocation, const history &saved) {
         support::tell_history(invocation, true);
-        CONJURE_TRY(check_editor(invocation.context));
+        CONJURE_TRY(check_editor(invocation));
         CONJURE_TRY(exchange(invocation, saved, invocation.files.undo, false));
         if (!invocation.files.undo) {
             release_removed(invocation.context, saved);

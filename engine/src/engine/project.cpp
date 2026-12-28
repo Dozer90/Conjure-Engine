@@ -44,6 +44,10 @@ namespace {
 
     using core::json::value;
 
+    [[nodiscard]] std::filesystem::path project_path_from_text(std::string_view text) {
+        return std::filesystem::path(std::u8string(text.begin(), text.end()));
+    }
+
     [[nodiscard]] std::string project_path_text(const std::filesystem::path &path) {
         const std::u8string text = path.generic_u8string();
         return std::string(text.begin(), text.end());
@@ -90,7 +94,7 @@ namespace {
             return core::result<void>::success();
         }
         CONJURE_TRY(read_string(object, key, text));
-        target = std::filesystem::path(text);
+        target = project_path_from_text(text);
         return core::result<void>::success();
     }
 
@@ -281,7 +285,7 @@ namespace {
                 return invalid("runtime_components", std::format("'{}' is not a runtime component", name));
             }
             entry.component = component.value();
-            entry.file = std::filesystem::path(file).lexically_normal();
+            entry.file = project_path_from_text(file).lexically_normal();
             const bool escapes = !file.empty()
               && (entry.file.is_absolute() || entry.file.has_root_name() || entry.file.has_root_directory()
                   || *entry.file.begin() == ".." || entry.file == "." || !entry.file.has_filename());
@@ -306,7 +310,7 @@ namespace {
             CONJURE_TRY(read_strings(section, "search_paths", paths));
             settings.searchPaths.clear();
             for (const std::string &text : paths) {
-                settings.searchPaths.emplace_back(text);
+                settings.searchPaths.push_back(project_path_from_text(text));
             }
         }
         CONJURE_TRY(read_bool(section, "engine_plugins", settings.enginePlugins));
@@ -682,12 +686,14 @@ namespace {
     /// </summary>
     [[nodiscard]] std::optional<std::string> scheme_qualified_text(const std::filesystem::path &path) {
         using split_result = std::pair<std::string_view, std::string_view>;
-        const std::string given = path.string();
+        const auto raw = path.u8string();
+        const std::string given(raw.begin(), raw.end());
         const core::result<split_result> parts = core::vfs::mount_table::split(given);
         if (!parts.has_value()) {
             return std::nullopt;
         }
-        const std::string rest = std::filesystem::path(parts.value().second).lexically_normal().generic_string();
+        const auto relative = project_path_from_text(parts.value().second);
+        const std::string rest = project_path_text(relative.lexically_normal());
         return std::format("{}://{}", parts.value().first, rest);
     }
 
@@ -789,7 +795,7 @@ std::string conjure::engine::detail::generic_path_text(const std::filesystem::pa
     if (qualified.has_value()) {
         return std::move(*qualified);
     }
-    return path.generic_string();
+    return project_path_text(path);
 }
 
 std::string conjure::engine::detail::startup_scene_asset_path(const std::filesystem::path &scene) {
@@ -797,7 +803,7 @@ std::string conjure::engine::detail::startup_scene_asset_path(const std::filesys
     if (qualified.has_value()) {
         return std::move(*qualified);
     }
-    std::string text = scene.lexically_normal().generic_string();
+    std::string text = project_path_text(scene.lexically_normal());
     while (!text.empty() && text.front() == '/') {
         text.erase(text.begin());
     }

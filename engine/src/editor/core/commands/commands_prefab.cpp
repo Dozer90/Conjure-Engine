@@ -5,6 +5,7 @@
 #include "conjure/editor/entity_ref.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/play_controller.h"
+#include "conjure/editor/undo_stack.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
@@ -363,6 +364,10 @@ namespace conjure::editor::support {
                         return false;
                     }
                     if (!assets::is_terminal(state)) {
+                        return false;
+                    }
+                    if (context.is_dragging()) {
+                        mReply.exempt_from_timeout();
                         return false;
                     }
                     core::result<command_outcome> finished = complete(context, state);
@@ -762,11 +767,10 @@ namespace conjure::editor::support {
                 const auto &error = instantiated.get_error();
                 if (target.hasParent && error.is(scene::scene_error::HIERARCHY_TOO_DEEP)) {
                     return invalid_args(std::format(
-                      "Could not place '{}' under '{}'. Its hierarchy would exceed {} levels. {}",
+                      "Could not place '{}' under '{}'. Its hierarchy would exceed {} levels.",
                       asset.name,
                       scene.name_of(target.options.parent).view(),
-                      scene::MAX_HIERARCHY_DEPTH,
-                      error.to_string()
+                      scene::MAX_HIERARCHY_DEPTH
                     ));
                 }
                 return wrap(error);
@@ -1029,6 +1033,11 @@ namespace conjure::editor::support {
             const core::result<void> reverted = scene::prefab::revert(scene, root);
             if (!reverted.has_value()) {
                 // scene::prefab::revert checks what it could refuse while the instance still exists: nothing changed.
+                if (reverted.get_error().is(scene::scene_error::HIERARCHY_TOO_DEEP)) {
+                    return invalid_args(std::format(
+                      "'{}' can't be reverted. Its hierarchy would exceed {} levels.", name, scene::MAX_HIERARCHY_DEPTH
+                    ));
+                }
                 return wrap(reverted.get_error());
             }
             const ecs::entity created = scene.find_guid(core::uuid::parse(guid).value_or(core::uuid()));

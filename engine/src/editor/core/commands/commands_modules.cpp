@@ -1,4 +1,5 @@
 #include "editor/core/commands/command_support.h"
+#include "editor/core/path_text.h"
 
 #include "conjure/editor/editor_module_consumer.h"
 #include "conjure/editor/log_category.h"
@@ -9,6 +10,7 @@
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/file_lock.h"
+#include "conjure/core/hash.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/process.h"
 #include "conjure/core/string_utils.h"
@@ -20,6 +22,9 @@
 #include "conjure/modules/module_registry.h"
 #include "conjure/modules/module_types.h"
 #include "conjure/modules/module_version.h"
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/script_runtime.h"
+#endif
 
 #include <algorithm>
 #include <filesystem>
@@ -45,14 +50,6 @@ namespace conjure::editor::support {
         /// module.build always runs the cmake found on the PATH; the program is never a client argument.
         /// </summary>
         constexpr std::string_view CMAKE_EXECUTABLE = "cmake";
-
-        /// <summary>
-        /// The path as UTF-8 with '/', for a result: generic_string() would give the ANSI code page on Windows.
-        /// </summary>
-        [[nodiscard]] std::string module_path_text(const std::filesystem::path &path) {
-            const std::u8string text = path.generic_u8string();
-            return std::string(text.begin(), text.end());
-        }
 
         /// <summary>
         /// A default-constructed core::error is "no error".
@@ -127,8 +124,8 @@ namespace conjure::editor::support {
               {"kind", modules::to_string(manifest.kind)},
               {"state", modules::to_string(registry.state(id))},
               {"lastError", has_error(lastError) ? lastError.message() : std::string("")},
-              {"root", module_path_text(registry.root_directory(id))},
-              {"binary", module_path_text(registry.binary_path(id))},
+              {"root", shown_path(registry.root_directory(id))},
+              {"binary", shown_path(registry.binary_path(id))},
               {"hasBinary", !manifest.binary.empty()},
               {"editorOnly", manifest.editorOnly},
               {"loadCount", registry.load_count(id)},
@@ -140,12 +137,18 @@ namespace conjure::editor::support {
             });
         }
 
+        [[nodiscard]] modules::module_id find_module(
+          const modules::module_registry &registry, std::string_view name
+        ) {
+            return registry.find(core::string_id::from_hash(core::hash::fnv1a64(name)));
+        }
+
         core::result<modules::module_id> resolve_module(
           command_invocation &invocation,
           const modules::module_registry &registry,
           std::string_view name
         ) {
-            const modules::module_id id = registry.find(core::string_id(name));
+            const auto id = find_module(registry, name);
             if (id.is_valid()) {
                 return id;
             }
@@ -185,8 +188,13 @@ namespace conjure::editor::support {
                         return false;
                     }
                     context.assets_of_scene().ask_again();
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+                    if (auto *scripts = context.scripting(); scripts != nullptr && scripts->ask_again.is_bound()) {
+                        scripts->ask_again();
+                    }
+#endif
                     const modules::module_registry &registry = manager->registry();
-                    const modules::module_id id = registry.find(core::string_id(mName));
+                    const auto id = find_module(registry, mName);
                     core::json::document data = core::json::object({
                       {"name", std::string_view(mName)},
                       {"operation", std::string_view(mOperation)},
@@ -267,8 +275,13 @@ namespace conjure::editor::support {
                 return core::result<void>::success();
             }
             const std::vector<assets::asset_type_id> types = asset_types_of(manager.registry(), id);
-            const std::vector<assets::asset_id> taken = context.assets_of_scene().let_go_of(types);
-            if (assets::asset_manager *loaded = context.assets(); loaded != nullptr && !taken.empty()) {
+            std::vector<assets::asset_id> taken = context.assets_of_scene().let_go_of(types);
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            if (auto *scripts = context.scripting(); scripts != nullptr && scripts->let_go_of.is_bound()) {
+                scripts->let_go_of(types, taken);
+            }
+#endif
+            if (assets::asset_manager *loaded = context.assets(); loaded != nullptr && !types.empty()) {
                 bool loading = false;
                 for (const assets::asset_id &asset : taken) {
                     loading = loaded->cancel_load(asset) || loading;
@@ -324,7 +337,7 @@ namespace conjure::editor::support {
             core::json::document rejected = core::json::document::array();
             for (const modules::discover_rejection &rejection : report.rejected) {
                 rejected.push_back(core::json::object({
-                  {"manifest", module_path_text(rejection.manifest)},
+                  {"manifest", shown_path(rejection.manifest)},
                   {"code", rejection.reason.code_name()},
                   {"message", rejection.reason.message()},
                 }));
@@ -334,7 +347,7 @@ namespace conjure::editor::support {
                 warning.append(rejection.reason.message());
             }
             core::json::document result = core::json::object({
-              {"directory", module_path_text(directory)},
+              {"directory", shown_path(directory)},
               {"added", report.added},
               {"rejected", rejected},
             });
@@ -551,7 +564,7 @@ namespace conjure::editor::support {
                       {"reloadRequested", false},
                     });
                     if (succeeded && mReloadAfter && context.modules() != nullptr) {
-                        const modules::module_id id = context.modules()->registry().find(core::string_id(mModuleName));
+                        const auto id = find_module(context.modules()->registry(), mModuleName);
                         if (id.is_valid() && context.modules()->registry().state(id) == modules::module_state::LOADED) {
                             const core::result<void> prepared =
                               prepare_for_detach(context, *context.modules(), id, true);

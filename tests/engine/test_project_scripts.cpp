@@ -526,7 +526,8 @@ TEST_SUITE("engine/project_scripts") {
           "    <ConjureManagedDir>tools/R&amp;D%25</ConjureManagedDir>\n"
           "  </PropertyGroup>\n"
           "</Project>\n";
-        constexpr std::string_view warning = "<WarningsNotAsErrors>$(WarningsNotAsErrors);CS0108</WarningsNotAsErrors>";
+        constexpr std::string_view warning =
+          "<WarningsNotAsErrors>$(WarningsNotAsErrors);CS0108;CS8981</WarningsNotAsErrors>";
         write_file(file, previous);
         SUBCASE("same path upgrades once even when the build supplies the SDK path") {
             CONJURE_REQUIRE_OK(write_script_build_props(directory.path(), "tools/R&D%"));
@@ -555,6 +556,20 @@ TEST_SUITE("engine/project_scripts") {
             CONJURE_CHECK_ERROR(write_script_build_props(directory.path(), "next"), core::error_code::IO_FAILURE);
             CHECK(read_text(file) == custom);
         }
+    }
+
+    TEST_CASE("write_script_build_props - upgrades the generated Enabled wrapper for lowercase types") {
+        const testing::temp_directory directory = {};
+        const auto file = script_artifacts_folder(directory.path()) / "Conjure.props";
+        CONJURE_REQUIRE_OK(write_script_build_props(directory.path(), "sdk"));
+        const auto current = read_text(file);
+        auto previous = current;
+        const auto code = previous.find(";CS8981");
+        REQUIRE(code != std::string::npos);
+        previous.erase(code, std::string_view(";CS8981").size());
+        write_file(file, previous);
+        CONJURE_REQUIRE_OK(write_script_build_props(directory.path(), "sdk"));
+        CHECK(read_text(file) == current);
     }
 
     TEST_CASE("write_script_build_props - leaves an unfamiliar file and additions to a generated file intact") {

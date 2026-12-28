@@ -1460,6 +1460,28 @@ TEST_SUITE("editor/play_controller") {
         (void) editor.ok("play.stop");
     }
 
+    TEST_CASE("play.stop - a file step follows the same client's earlier group and leaves its label open") {
+        editor_test::headless_editor editor = {};
+        const auto file = editor.project_directory() / "assets" / "scripts" / "Later.cs";
+        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Before Play"}}));
+        (void) editor.create_entity("Earlier");
+        (void) editor.ok("play.start");
+        (void) editor.ok("script.write", editor_test::script_write_args("Later.cs", "// kept"));
+        (void) editor.ok("play.stop");
+        auto &stack = editor.context().undo();
+        REQUIRE(stack.size() == 2);
+        CHECK(stack.entries().front()->label == "Before Play");
+        CHECK(stack.entries().back()->label == play_controller::FILE_EDITS_LABEL);
+        CHECK_FALSE(stack.has_open_transaction());
+        CHECK(stack.has_transaction(editor.client_id()));
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(file));
+        CHECK(editor.scene().world().entity_count() == 1);
+        (void) editor.ok("editor.end_transaction");
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().world().entity_count() == 0);
+    }
+
     TEST_CASE("regression - code sweep F089 play.stop makes one undo step of the session's file edits, newest first") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path file = editor.project_directory() / "assets" / "scripts" / "Tuned.cs";

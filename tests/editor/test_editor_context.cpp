@@ -757,6 +757,76 @@ TEST_SUITE("editor/editor_context") {
         CHECK(context.events().client_count() == clientsBefore);
     }
 
+    TEST_CASE("editor.exec_file - a drag waits out the timeout without losing a command or a batch") {
+        core::manual_clock clock = {};
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        auto &dispatcher = context.dispatcher();
+        dispatcher.set_clock(&clock);
+        const auto file = editor.project_directory() / "drag.json";
+        SUBCASE("discard and open a saved scene") {
+            (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/empty"}}));
+            (void) editor.create_entity("Unsaved");
+            const u64 generation = context.scene_generation();
+            {
+                std::ofstream output(file);
+                REQUIRE(output.is_open());
+                output << R"([{"cmd":"scene.open","args":{"path":"scenes/empty","discard":true}}])";
+            }
+            editor_test::parked_client client(editor);
+            context.set_value_drag(true);
+            REQUIRE_FALSE(client.dispatch("editor.exec_file", core::json::object({
+              {"path", file.generic_string()}
+            })).has_value());
+            editor.pump(4);
+            CHECK_FALSE(client.reply().has_value());
+            CHECK(context.scene_generation() == generation);
+            CHECK(context.scene_dirty());
+            CHECK(editor.scene().world().entity_count() == 1);
+            context.set_value_drag(false);
+            const auto reply = client.wait();
+            REQUIRE(reply.ok);
+            CHECK(reply.result.root()["succeeded"].as_u64() == 1);
+            CHECK(context.scene_generation() == generation + 1);
+            CHECK_FALSE(context.scene_dirty());
+            CHECK(editor.scene().world().entity_count() == 0);
+        }
+        SUBCASE("wait between edits") {
+            {
+                std::ofstream output(file);
+                REQUIRE(output.is_open());
+                output << R"([{"cmd":"entity.create","args":{"name":"First"}},)"
+                       << R"({"cmd":"editor.wait_frames","args":{"frames":3}},)";
+                SUBCASE("one command") {
+                    output << R"({"cmd":"entity.create","args":{"name":"Next"}}])";
+                }
+                SUBCASE("a batch") {
+                    output << R"({"cmd":"editor.batch","args":{"commands":[)"
+                           << R"({"cmd":"entity.create","args":{"name":"Next"}}]}}])";
+                }
+            }
+            editor_test::parked_client client(editor);
+            REQUIRE_FALSE(client.dispatch("editor.exec_file", core::json::object({
+              {"path", file.generic_string()}
+            })).has_value());
+            editor.pump(1);
+            REQUIRE(editor.scene().world().entity_count() == 1);
+            context.set_value_drag(true);
+            editor.pump(8);
+            REQUIRE(dispatcher.has_request_without_timeout(client.client_id()));
+            clock.advance(1000.0);
+            editor.pump(2);
+            CHECK_FALSE(client.reply().has_value());
+            CHECK(editor.scene().world().entity_count() == 1);
+            context.set_value_drag(false);
+            const auto reply = client.wait();
+            REQUIRE(reply.ok);
+            CHECK(reply.result.root()["succeeded"].as_u64() == 3);
+            CHECK(editor.scene().world().entity_count() == 2);
+        }
+        dispatcher.set_clock(nullptr);
+    }
+
     TEST_CASE("editor.exec_file - a file takes as long as a request that is exempt from the timeout") {
         // Declared first so it outlives the editor whose dispatcher reads it.
         core::manual_clock clock = {};

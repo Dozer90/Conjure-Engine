@@ -658,7 +658,7 @@ namespace conjure::editor {
     ) {
         if (!request || !can_ask_about_trust(mOptions) || mPendingProject || mContext == nullptr ||
             !mContext->play().is_editing() || mContext->imports().running() || mContext->script_compile_pending() ||
-            mContext->undo().has_open_transaction()) {
+            !mContext->undo().prepare_local_change()) {
             return core::make_error(protocol_error_code::BUSY, "Finish the current action before renaming a project.");
         }
         // A running export is no reason to refuse: the person was asked about it, and it ends with its engine.
@@ -993,7 +993,7 @@ namespace conjure::editor {
         if (rename) {
             if (mQuitRequested || mEngine->is_quit_requested() || !mContext->play().is_editing() ||
                 mContext->imports().running() || mContext->script_compile_pending() ||
-                mContext->undo().has_open_transaction()) {
+                !mContext->undo().prepare_local_change()) {
                 mStartupProblem = "Project rename cancelled. Finish the current action first.";
                 CONJURE_LOG_WARN(LOG_EDITOR, "{}", mStartupProblem);
                 return core::status::success();

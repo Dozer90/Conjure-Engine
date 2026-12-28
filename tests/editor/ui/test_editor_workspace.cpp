@@ -42,12 +42,14 @@
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_ui_host.h"
 #include "conjure/editor/event_broadcaster.h"
+#include "conjure/editor/kit/colour_picker.h"
 #include "conjure/editor/kit/fields.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/paint.h"
 #include "conjure/editor/kit/popups.h"
 #include "conjure/editor/kit/record.h"
 #include "conjure/editor/kit/tokens.h"
+#include "conjure/editor/kit/widget.h"
 #include "conjure/editor/panel_desc.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/schema_validator.h"
@@ -1334,6 +1336,171 @@ TEST_SUITE("editor/ui/editor_workspace") {
     /*===========================================================================*/
     /*===========================================================================*/
     // Panels
+
+    TEST_CASE("editor_workspace - an agent cannot split a held number drag while the pointer rests") {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        imgui_frame_scope scope(math::vec2(1200.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        const auto id = editor.create_entity("Slider");
+        const auto args = core::json::object({{"name", "Next"}});
+        auto &context = editor.context();
+        f32 value = 0.0f;
+        const auto frame = [&](f32 x, bool down) {
+            scope.set_mouse(math::vec2(x, 211.0f), down);
+            workspace.update(context);
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame active(context);
+                ImGui::SetNextWindowPos(ImVec2(100.0f, 150.0f));
+                ImGui::SetNextWindowSize(ImVec2(300.0f, 160.0f));
+                ImGui::SetNextWindowFocus();
+                ImGui::Begin("Drag Test");
+                const auto area = kit::rect::at(math::vec2(120.0f, 200.0f), math::vec2(200.0f, 22.0f));
+                const auto edited = kit::number_field("Distance", value, {}, area);
+                if (edited.changed) {
+                    protocol_request local = {};
+                    local.command = "entity.set_transform";
+                    local.args = core::json::object({{"entity", id}, {"position", core::json::array({value, 0, 0})}});
+                    local.coalesceKey = kit::drag_of_frame();
+                    REQUIRE(context.dispatcher().dispatch(local)->ok);
+                }
+                ImGui::End();
+                workspace.draw(context);
+            }
+            scope.end_frame();
+        };
+        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Tools"}}));
+        (void) editor.create_entity("First");
+        frame(150.0f, false);
+        frame(150.0f, false);
+        frame(150.0f, true);
+        frame(190.0f, true);
+        REQUIRE(value != 0.0f);
+        const f32 atRest = value;
+        frame(190.0f, true);
+        REQUIRE(value == atRest);
+        REQUIRE(context.is_dragging());
+        CHECK(editor.fail("entity.create", args) == protocol_error_code::BUSY);
+        (void) editor.ok("editor.state");
+        frame(230.0f, true);
+        CHECK(value != atRest);
+        frame(230.0f, false);
+        REQUIRE_FALSE(context.is_dragging());
+        (void) editor.ok("entity.create", args);
+        (void) editor.ok("editor.end_transaction");
+        (void) editor.ok("history.undo");
+        (void) editor.ok("history.undo");
+        const auto entity = editor.scene().find_guid(*core::uuid::parse(id));
+        REQUIRE(editor.scene().local_transform_of(entity).has_value());
+        CHECK(editor.scene().local_transform_of(entity)->position.x == 0.0f);
+    }
+
+    TEST_CASE("editor_workspace - a colour drag stays protected after a number field disappears") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        editor_workspace workspace = {};
+        workspace.create_default_panels(context);
+        imgui_frame_scope scope(math::vec2(1200.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        f32 number = 0.0f;
+        theme_colour colour = {128, 128, 128, 255};
+        const auto frame = [&](f32 x, bool down, bool showNumber = false) {
+            scope.set_mouse(math::vec2(x, 211.0f), down);
+            workspace.update(context);
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame active(context);
+                ImGui::SetNextWindowPos(ImVec2(100.0f, 150.0f));
+                ImGui::SetNextWindowSize(ImVec2(400.0f, 430.0f));
+                ImGui::SetNextWindowFocus();
+                ImGui::Begin("Colour Drag");
+                const auto area = kit::rect::at(math::vec2(120.0f, 200.0f), math::vec2(200.0f, 22.0f));
+                if (showNumber) {
+                    (void) kit::number_field("Distance", number, {}, area);
+                } else {
+                    (void) kit::colour_picker("Tint", colour, {}, area);
+                }
+                ImGui::End();
+                workspace.draw(context);
+            }
+            scope.end_frame();
+        };
+        SUBCASE("Picker alone") {
+        }
+        SUBCASE("The number field disappears before release") {
+            frame(150.0f, false, true);
+            frame(150.0f, false, true);
+            frame(150.0f, true, true);
+            frame(190.0f, true, true);
+            REQUIRE(number != 0.0f);
+            REQUIRE(context.is_dragging());
+            frame(190.0f, false);
+        }
+        frame(150.0f, false);
+        frame(150.0f, false);
+        frame(150.0f, true);
+        const auto pressed = colour;
+        frame(210.0f, true);
+        REQUIRE(colour != pressed);
+        CHECK(context.is_dragging());
+        frame(210.0f, true);
+        CHECK(context.is_dragging());
+        frame(210.0f, false);
+        CHECK_FALSE(context.is_dragging());
+    }
+
+    TEST_CASE("editor_workspace - a held number cannot write across Play or Stop") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        editor_workspace workspace = {};
+        workspace.create_default_panels(context);
+        imgui_frame_scope scope(math::vec2(1200.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        bool stop = false;
+        SUBCASE("Play") {
+        }
+        SUBCASE("Stop") {
+            (void) editor.ok("play.start");
+            stop = true;
+        }
+        f32 value = 0.0f;
+        const auto frame = [&](f32 x, bool down) {
+            scope.set_mouse(math::vec2(x, 211.0f), down);
+            workspace.update(context);
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame active(context);
+                ImGui::SetNextWindowPos(ImVec2(100.0f, 150.0f));
+                ImGui::SetNextWindowSize(ImVec2(300.0f, 160.0f));
+                ImGui::SetNextWindowFocus();
+                ImGui::Begin("Scene Value");
+                const auto area = kit::rect::at(math::vec2(120.0f, 200.0f), math::vec2(200.0f, 22.0f));
+                (void) kit::number_field("Distance", value, {}, area);
+                ImGui::End();
+                workspace.draw(context);
+            }
+            scope.end_frame();
+        };
+        frame(150.0f, false);
+        frame(150.0f, false);
+        frame(150.0f, true);
+        frame(190.0f, true);
+        REQUIRE(value != 0.0f);
+        REQUIRE(context.is_dragging());
+        (void) editor.ok(stop ? "play.stop" : "play.start");
+        // The same id, but a different value in the replacement scene.
+        value = 77.0f;
+        frame(190.0f, true);
+        CHECK_FALSE(context.is_dragging());
+        frame(240.0f, true);
+        CHECK(value == 77.0f);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+        frame(240.0f, true);
+        CHECK(value == 77.0f);
+        frame(240.0f, false);
+    }
 
     TEST_CASE("editor_workspace - create_default_panels registers every built-in panel and opens the defaults") {
         editor_test::headless_editor editor = {};
@@ -3601,6 +3768,40 @@ TEST_SUITE("editor/ui/editor_workspace") {
             CHECK_FALSE(ImGui::IsPopupOpen("trust_project"));
             scope.end_frame();
         }
+    }
+
+    TEST_CASE("editor_workspace - local Undo reaches a group and Redo waits for a new edit to settle") {
+        editor_test::headless_editor editor = {};
+        auto &history = editor.context().undo();
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        imgui_frame_scope scope(math::vec2(1200.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        const auto frame = [&] { draw_frame(editor, workspace, scope); };
+        frame();
+        frame();
+        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Agent"}}));
+        (void) editor.create_entity("First");
+        REQUIRE_FALSE(history.can_undo());
+        REQUIRE(menu_item_enabled(editor, workspace, scope, "Edit", "Undo"));
+        editor_ui_test::undo_shortcut(frame);
+        REQUIRE(editor.scene().world().entity_count() == 0);
+        REQUIRE(history.can_redo_locally());
+        REQUIRE(menu_item_enabled(editor, workspace, scope, "Edit", "Redo"));
+
+        (void) editor.create_entity("Second");
+        REQUIRE(history.can_redo());
+        CHECK_FALSE(history.can_redo_locally());
+        CHECK_FALSE(menu_item_enabled(editor, workspace, scope, "Edit", "Redo"));
+        ImGui::GetIO().AddKeyEvent(shortcut_modifier(), true);
+        press_key(editor, workspace, scope, ImGuiKey_Y);
+        ImGui::GetIO().AddKeyEvent(shortcut_modifier(), false);
+        frame();
+        CHECK(history.can_redo());
+        CHECK(history.has_open_transaction());
+        CHECK(editor.scene().world().entity_count() == 1);
+        (void) editor.ok("editor.end_transaction");
+        CHECK_FALSE(history.can_redo());
     }
 
     TEST_CASE("editor_workspace - Ctrl+Z and F5 work whatever the panels show") {
@@ -9628,6 +9829,37 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(selected == 2);
     }
 
+    TEST_CASE("editor_workspace - New Script rechecks the same name when the template changes") {
+        constexpr const char *SCRIPT_DIALOG = "new_script";
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "Assets", "Create > Script...");
+        REQUIRE(popup_open(editor, workspace, scope, SCRIPT_DIALOG));
+        type_into_dialog(editor, workspace, scope, SCRIPT_DIALOG, "name", "Speed", false);
+        draw_frame(editor, workspace, scope);
+        CHECK(workspace.dialog_problem() == "The script template already uses this name. Choose another name.");
+        CHECK_FALSE(dialog_button_enabled(SCRIPT_DIALOG, "confirm"));
+        ImGui::ActivateItemByID(dialog_item(SCRIPT_DIALOG, "template"));
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        const auto rows = list_rows();
+        REQUIRE(rows.size() == 2);
+        REQUIRE(kit::current()->record().text_of(*rows[1]) == "Empty");
+        ImGui::ActivateItemByID(rows[1]->id);
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        CHECK(workspace.dialog_problem().empty());
+        CHECK(dialog_button_enabled(SCRIPT_DIALOG, "confirm"));
+        click_dialog_button(editor, workspace, scope, SCRIPT_DIALOG, "confirm");
+        const auto source = editor_test::read_text_file(editor.project_directory() / "assets/scripts/Speed.cs");
+        CHECK(source.find("class Speed : ScriptBehaviour") != std::string::npos);
+        CHECK(source.find("OnUpdate") == std::string::npos);
+    }
+
     TEST_CASE("editor_workspace - New script writes the class named in its dialog and keeps a refusal in it") {
         constexpr const char *SCRIPT_DIALOG = "new_script";
         editor_test::headless_editor editor = {};
@@ -9657,8 +9889,10 @@ TEST_SUITE("editor/ui/editor_workspace") {
             const char *typed = "";
             std::string_view sentence = {};
         };
-        const std::array<refusal, 2> refusals = {{
+        const std::array<refusal, 4> refusals = {{
             {"   ", "Enter a name for the script."},
+            {"class", "C# reserves this word. Choose another name."},
+            {"file", "C# reserves this word. Choose another name."},
             {"1x", "Use a C# class name: letters, digits and underscores, not starting with a digit."},
         }};
         for (const refusal &refused : refusals) {
@@ -12209,7 +12443,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         }
     }
 
-    TEST_CASE("regression - F756 another scene waits for a program's grouped change, said for a person") {
+    TEST_CASE("regression - F756 scene changes ask about unsaved edits and preserve the program group") {
         editor_test::headless_editor editor = {};
         editor_workspace workspace = {};
         set_up(editor, workspace);
@@ -12220,23 +12454,41 @@ TEST_SUITE("editor/ui/editor_workspace") {
         (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Of a program"}}));
         (void) editor.create_entity("Unsaved");
         draw_frame(editor, workspace, scope);
-        constexpr std::string_view REASON =
-          "A connected program is in the middle of a grouped change. Try again when it is done.";
+        bool open = false;
         SUBCASE("New scene") {
-            workspace.request_new_scene(editor.context());
-            draw_frame(editor, workspace, scope);
-            REQUIRE(popup_open(editor, workspace, scope, "message"));
-            CHECK(label_contains(REASON));
         }
         SUBCASE("Open scene") {
-            const core::result<void> opened = workspace.request_open_scene(editor.context(), scene);
-            REQUIRE_FALSE(opened.has_value());
-            CHECK(opened.get_error().message() == REASON);
+            open = true;
         }
+        const auto request = [&] {
+            if (open) {
+                CONJURE_REQUIRE_OK(workspace.request_open_scene(editor.context(), scene));
+            } else {
+                workspace.request_new_scene(editor.context());
+            }
+            REQUIRE(workspace.unsaved_prompt_pending());
+        };
+        const u64 generation = editor.context().scene_generation();
+        const usize count = editor.scene().world().entity_count();
+        request();
+        CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::CANCEL));
         CHECK_FALSE(workspace.unsaved_prompt_pending());
         CHECK(editor.context().scene_path() == scene);
+        CHECK(editor.context().scene_generation() == generation);
+        CHECK(editor.scene().world().entity_count() == count);
         CHECK(editor.context().undo().has_open_transaction());
         CHECK(editor.context().scene_dirty());
+        request();
+        CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::DISCARD));
+        REQUIRE(editor.context().scene_generation() != generation);
+        CHECK_FALSE(editor.context().scene_dirty());
+        CHECK_FALSE(editor.context().undo().has_open_transaction());
+        (void) editor.create_entity("Next");
+        (void) editor.create_entity("Also Next");
+        (void) editor.ok("editor.end_transaction");
+        REQUIRE(editor.context().undo().size() == 1);
+        CHECK(editor.context().undo().entries().front()->label == "Of a program");
+        CHECK(editor.context().undo().entries().front()->undo.size() == 2);
     }
 
     TEST_CASE("editor_workspace - show() asks one prompt after the other, also on the start screen") {
@@ -12272,6 +12524,34 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(answers == std::vector<std::string>{"first", "second"});
         draw_frame(editor, workspace, scope);
         CHECK_FALSE(popup_open(editor, workspace, scope, "prompt"));
+    }
+
+    TEST_CASE("editor_workspace - a client group does not hide the recovery question") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        (void) editor.ok("scene.save");
+        const auto path = std::string(context.scene_path());
+        scene_autosave::begin(context);
+        (void) editor.create_entity("Recovered");
+        scene_autosave::get(context)->tick(context, true);
+        (void) scene_autosave::detach(context);
+        (void) editor.ok("scene.open", core::json::object({{"path", path}, {"discard", true}}));
+        scene_autosave::begin(context);
+        REQUIRE(scene_autosave::get(context)->offer() != nullptr);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
+        editor_test::ui_kit uiKit;
+        (void) editor.create_entity("Mine");
+        draw_frame(editor, workspace, scope);
+        (void) editor.ok("scene.save");
+        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Client"}}));
+        REQUIRE(context.undo().has_open_transaction());
+        REQUIRE(popup_open(editor, workspace, scope, "scene-recovery"));
+        click_dialog_button(editor, workspace, scope, "scene-recovery", "alternative");
+        CHECK(context.scene_dirty());
+        CHECK(scene_autosave::get(context)->offer() == nullptr);
+        (void) editor.ok("editor.end_transaction");
     }
 
     TEST_CASE("regression - #459 a recovery copy replaces a scene somebody has worked on only after Keep") {

@@ -1,6 +1,7 @@
 #include "conjure/editor/reflection_path.h"
 
 #include "conjure/editor/editor_error.h"
+#include "editor/core/component_access.h"
 
 #include "conjure/core/string_utils.h"
 
@@ -82,7 +83,8 @@ namespace conjure::editor {
             if (at.structType != nullptr) {
                 const field_info *field = at.structType->find_field(name);
                 if (field == nullptr) {
-                    return not_found(path, name, std::format("is not a field of '{}'", at.structType->name));
+                    const auto hint = access::field_hint(at.structType->name, name);
+                    return not_found(path, name, std::format("is not a field of '{}'{}", at.structType->name, hint));
                 }
                 at.field = field;
                 at.pointer += '/';

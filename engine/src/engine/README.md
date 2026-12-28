@@ -371,9 +371,10 @@ steps that did work and `skippedSteps` the rest. After managed publication, step
 For a managed export with scripting, `find_game_scripts` refuses scripts left in the older
 `<project>/scripts` and warns about loose sources beside `project.json`. It selects the root `Game.csproj`
 for eligible sources in the assets unless the caller supplied another project. Step 3 can create that file.
-The editor and export append CS0108 to `WarningsNotAsErrors` through `managed_build.targets`. An existing
-script with its own Enabled member still builds and gets a warning. The IDE gets the same setting through
-`Conjure.props`. Opening a project updates either known generated wrapper and preserves user additions.
+For game scripts the editor and export append CS0108 and CS8981 to `WarningsNotAsErrors` through
+`managed_build.targets`. An existing Enabled member and a lowercase class name such as player still warn.
+The IDE gets the same setting through `Conjure.props`. Opening a project updates known generated wrappers
+and preserves user additions.
 
 The standard game build and the editor share `managed_build.targets`. It checks sources before and after
 `CoreCompile` and rejects project references. Step 3 compares the resulting list with the asset database,

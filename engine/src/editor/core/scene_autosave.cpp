@@ -785,7 +785,7 @@ namespace conjure::editor {
             return support::invalid_args("The recovery copy cannot be opened now.");
         }
         if (context.scene_dirty() || !context.play().is_editing() ||
-            context.undo().has_open_transaction() || !context.pending_import_files().empty() ||
+            !context.undo().prepare_local_change() || !context.pending_import_files().empty() ||
             !context.pending_list_question().empty() || context.imports().running() ||
             (context.host() && context.host()->has_pending_project_open())) {
             return support::invalid_args("Finish the current edit before opening the recovery copy.");
@@ -798,7 +798,7 @@ namespace conjure::editor {
         CONJURE_TRY(files.write_text_file("copy.scene.json", payload(record)));
         CONJURE_TRY(context.scene_manager().load_file(files, "copy.scene.json", scene::load_mode::REPLACE));
         set_loaded_path(context, matches ? details.path : "");
-        context.undo().clear();
+        context.undo().start_new();
         context.selection().clear();
         context.set_scene_state(true, matches ? details.path : "");
         context.set_scene_dirty(true);

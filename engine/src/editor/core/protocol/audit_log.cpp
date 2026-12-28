@@ -1,4 +1,5 @@
 #include "conjure/editor/protocol/audit_log.h"
+#include "editor/core/path_text.h"
 
 #include "conjure/editor/log_category.h"
 
@@ -342,7 +343,7 @@ namespace conjure::editor {
                 CONJURE_LOG_WARN(
                   LOG_EDITOR,
                   "ai protocol: the audit log '{}' could be opened by other users; a new one took its place",
-                  current.generic_string()
+                  support::shown_path(current)
                 );
             } else if (replaced.get_error().generic_code() != core::error_code::UNSUPPORTED) {
                 fail(replaced.get_error().message());
@@ -411,7 +412,7 @@ namespace conjure::editor {
           LOG_EDITOR,
           "ai protocol: the audit log '{}' cannot be written ({}); commands are not recorded until a project "
           "is opened",
-          file().generic_string(),
+          support::shown_path(file()),
           reason
         );
     }

@@ -371,6 +371,7 @@ namespace conjure::editor {
             // The files undo keeps on disk, for the open project. Above the stack, whose steps hold them.
             std::unique_ptr<undo_payload_store> mUndoPayloads{};
             undo_stack mUndo = {};
+            bool mValueDrag = false;
             event_broadcaster mEvents = {};
             console_buffer mConsole{};
             selection_set mSelection = {};
@@ -532,6 +533,20 @@ namespace conjure::editor {
 
             [[nodiscard]] undo_stack &undo() noexcept {
                 return mUndo;
+            }
+
+            /// <summary>
+            /// A held value in the workspace, including frames without a change.
+            /// </summary>
+            void set_value_drag(bool held) noexcept {
+                mValueDrag = held;
+            }
+
+            /// <summary>
+            /// Whether another writer must wait for the person's gizmo, light handle, or value drag.
+            /// </summary>
+            [[nodiscard]] bool is_dragging() const noexcept {
+                return mValueDrag || mUndo.has_transaction(0);
             }
 
             /// <summary>

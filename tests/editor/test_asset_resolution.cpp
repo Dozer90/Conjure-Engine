@@ -222,6 +222,22 @@ TEST_SUITE("editor/asset_resolution") {
         CHECK(test.current() == stone);
     }
 
+    TEST_CASE("asset.delete - replacing references locally splits an open client group") {
+        resolution_fixture test;
+        auto &editor = test.editor;
+        const auto stone = test.texture("stone.png");
+        protocol_request request = {};
+        request.command = "asset.delete";
+        request.args = test.confirm(test.ask("replace", stone));
+        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Changes"}}));
+        REQUIRE(editor.context().dispatcher().dispatch(request)->ok);
+        CHECK(test.current() == stone);
+        CHECK_FALSE(editor.context().undo().has_open_transaction());
+        (void) editor.ok("editor.end_transaction");
+        (void) editor.ok("history.undo");
+        CHECK(test.current() == test.sky);
+    }
+
     TEST_CASE("asset.delete - Undo and Redo still work once the open scene was saved") {
         resolution_fixture test;
         auto &editor = test.editor;

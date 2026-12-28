@@ -1,6 +1,7 @@
 #pragma once
 
 #include "conjure/editor/editor_context.h"
+#include "conjure/editor/reflection_path.h"
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
@@ -13,6 +14,7 @@
 #include "conjure/ecs/world.h"
 #include "conjure/scene/scene.h"
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -23,6 +25,11 @@
 // encoding) applied on the way in and out.
 
 namespace conjure::editor::access {
+
+    /// <summary>Identifies an entity in an error without giving it a guid or exposing a live handle.</summary>
+    [[nodiscard]] std::string describe_entity(
+      const scene::scene &scene, ecs::entity entity, std::string_view reference = {}
+    );
 
     // Missing and World both show an empty partner. These rows share a single pin.
     [[nodiscard]] constexpr std::string_view pin_pointer(
@@ -84,6 +91,16 @@ namespace conjure::editor::access {
       const core::reflect::enum_info &info,
       const core::json::value &value,
       std::string_view path
+    );
+
+    /// <summary>Advice for a retired field. Only the scene loader converts old values.</summary>
+    [[nodiscard]] std::string_view field_hint(std::string_view type, std::string_view member) noexcept;
+
+    /// <summary>First unknown member's path suffix and refusal, ready to append to the argument path.</summary>
+    [[nodiscard]] std::optional<std::string> unknown_member(
+      const ecs::component_info &info,
+      const core::json::value &value,
+      const field_ref &reference = {}
     );
 
     [[nodiscard]] core::status check_enum_fields(
@@ -160,7 +177,8 @@ namespace conjure::editor::access {
       ecs::component_id id,
       const core::json::value &initial,
       write_source source = write_source::EDIT,
-      bool enabled = true
+      bool enabled = true,
+      std::string_view reference = {}
     );
 
     /// <summary>

@@ -72,9 +72,16 @@ namespace {
     [[nodiscard]] std::vector<named_text> component_texts(editor_test::headless_editor &editor) {
         std::vector<named_text> found = {};
         std::set<std::string> seen = {};
-        const core::json::document listed = editor.ok("reflection.components");
+        const auto listed = editor.ok("reflection.components", core::json::object({{"includeHidden", true}}));
         const ecs::component_registry &registry = editor.context().components();
         for (const core::json::value component : listed.root()["components"]) {
+            // Parent is visible but only entity.set_parent can change it. Hidden switch tags cannot
+            // even be named by a command, so check visibility before resolving a name.
+            const ecs::component_id listedId = {static_cast<u16>(component["id"].as_u64(ecs::component_id::INVALID))};
+            REQUIRE(registry.is_registered(listedId));
+            if (!access::is_editable(registry.info(listedId))) {
+                continue;
+            }
             const std::string name(component["name"].as_string());
             const core::result<ecs::component_id> id = access::resolve_component_type(registry, name);
             REQUIRE_MESSAGE(id.has_value(), name);

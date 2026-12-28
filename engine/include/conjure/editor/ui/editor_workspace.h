@@ -329,6 +329,7 @@ namespace conjure::editor::ui {
             dialog_kind mShownDialog = dialog_kind::NONE;   // the dialog whose popup was drawn last
             bool mDialogOpenRequested = false;          // open mDialog's popup on the next draw
             bool mLayoutLoaded = false;
+            std::optional<scene_moment> mValueMoment = std::nullopt;
             bool mInPlay = false;                       // pausing and resuming do not start another game
             bool mRevealGame = false;                   // opening a new window can interrupt a text edit or dialog
             bool mPinsAdopted = false;                  // mPinsSeen holds a value read by a draw

@@ -199,7 +199,7 @@ namespace conjure::editor::support {
             if (!scene.world().has_raw(entity, resolved.component)) {
                 return core::make_error(
                   protocol_error_code::COMPONENT_NOT_FOUND,
-                  std::format("the entity has no '{}' component", resolved.typeName)
+                  std::format("{} has no '{}' component", access::describe_entity(scene, entity), resolved.typeName)
                 );
             }
             CONJURE_TRY_ASSIGN(core::json::document current, access::read_component(scene, entity, resolved.component));
@@ -284,7 +284,8 @@ namespace conjure::editor::support {
             }
             if (!world.has_raw(entity, id)) {
                 return core::make_error(
-                  protocol_error_code::COMPONENT_NOT_FOUND, std::format("the entity has no '{}' component", name)
+                  protocol_error_code::COMPONENT_NOT_FOUND,
+                  std::format("{} has no '{}' component", access::describe_entity(scene, entity), name)
                 );
             }
             CONJURE_TRY_ASSIGN(const std::string guid, guid_string(scene, entity));
@@ -335,6 +336,11 @@ namespace conjure::editor::support {
                 return invalid_args("enabled is a boolean for switchable components only");
             }
             const core::json::value given = invocation.args["value"];
+            if (!context.dispatcher().replaying()) {
+                if (auto bad = access::unknown_member(context.components().info(id), given)) {
+                    return invalid_args("args.value" + *bad);
+                }
+            }
             const std::string registered = access::component_name(context.components(), id);
             const core::json::document empty = core::json::document::object();
             // A rendering-settings component that comes without a value (absent, null or not an object) starts as the
@@ -365,7 +371,8 @@ namespace conjure::editor::support {
               id,
               written.root().is_object() ? written.root() : empty.root(),
               snapshot ? access::write_source::SNAPSHOT : access::write_source::EDIT,
-              state.as_bool(true)
+              state.as_bool(true),
+              invocation.args["entity"].as_string()
             ));
             CONJURE_TRY_ASSIGN(const std::string guid, guid_string(scene, entity));
             CONJURE_TRY_ASSIGN(const core::json::document stored, access::read_component(scene, entity, id));
@@ -468,6 +475,10 @@ namespace conjure::editor::support {
             core::json::document prior = {};
             CONJURE_TRY_ASSIGN(const core::json::document written, with_entity_refs(invocation, value));
             if (!invocation.context.dispatcher().replaying()) {
+                const auto &info = invocation.context.components().info(resolved.component);
+                if (auto bad = access::unknown_member(info, written.root(), resolved.reference)) {
+                    return invalid_args("args.value" + *bad);
+                }
                 CONJURE_TRY(check_number(resolved.reference, written.root()));
             }
             // A newly marked leaf changed its entry's metadata too. Undo both together, keeping
@@ -522,6 +533,22 @@ namespace conjure::editor::support {
             core::json::value target = {};
             resolved_path resolved = {};
             core::json::document value = {};
+            usize index = 0;      // the original input row survives merging and compaction
+
+            [[nodiscard]] core::error failure(const scene::scene &scene, const core::error &error) const {
+                return core::make_error(
+                  classify_error(error),
+                  std::format("args.sets[{}], {}: {}", index, access::describe_entity(scene, entity), error.message())
+                );
+            }
+
+            template<typename T>
+            [[nodiscard]] core::result<T> checked(const scene::scene &scene, core::result<T> result) const {
+                if (!result.has_value()) {
+                    return failure(scene, result.get_error());
+                }
+                return result;
+            }
         };
 
         // A reflected write leaves omitted members and the tail of a fixed array alone. Keep those
@@ -568,16 +595,18 @@ namespace conjure::editor::support {
                     field.kind != field_kind::ARRAY && !field.is_whole_component()) {
                     continue;
                 }
-                CONJURE_TRY(check_number(field, item.value.root()));
+                CONJURE_TRY(item.checked(scene, check_number(field, item.value.root())));
                 auto &components = copies[item.entity.to_u64()];
                 auto [found, added] = components.try_emplace(item.resolved.component.value);
                 core::json::document &current = found->second;
                 if (added) {
-                    CONJURE_TRY_ASSIGN(current, access::read_component(scene, item.entity, item.resolved.component));
+                    CONJURE_TRY_ASSIGN(
+                      current, item.checked(scene, access::read_component(scene, item.entity, item.resolved.component))
+                    );
                 }
                 core::json::document next = current;
-                CONJURE_TRY(write_at(next, field, item.value.root()));
-                CONJURE_TRY(access::check_enum_fields(*field.type, next.root(), current.root()));
+                CONJURE_TRY(item.checked(scene, write_at(next, field, item.value.root())));
+                CONJURE_TRY(item.checked(scene, access::check_enum_fields(*field.type, next.root(), current.root())));
                 // Only a legacy component can have an invalid number to carry forward. Once corrected,
                 // an earlier value must not be allowed back in by a subsequent whole-component patch.
                 if (!access::check_enum_fields(*field.type, current.root()).has_value()) {
@@ -635,7 +664,9 @@ namespace conjure::editor::support {
                     if (first) {
                         staged.original = world.get<scene::local_transform>(item.entity);
                         if (staged.original == nullptr) {
-                            return core::make_error(protocol_error_code::COMPONENT_NOT_FOUND, "no local transform");
+                            return item.failure(scene, core::make_error(
+                              protocol_error_code::COMPONENT_NOT_FOUND, "no local transform"
+                            ));
                         }
                         staged.pose = *staged.original;
                         staged.index = count;
@@ -644,19 +675,19 @@ namespace conjure::editor::support {
                     if (item.resolved.reference.is_whole_component()) {
                         patch = std::move(item.value);
                     } else {
-                        CONJURE_TRY_ASSIGN(patch, pose_json(info, staged.pose));
-                        CONJURE_TRY(write_at(patch, item.resolved.reference, item.value.root()));
+                        CONJURE_TRY_ASSIGN(patch, item.checked(scene, pose_json(info, staged.pose)));
+                        CONJURE_TRY(item.checked(scene, write_at(patch, item.resolved.reference, item.value.root())));
                     }
                     const core::result<void> read = ecs::read_component_json(info, &staged.pose, patch.root());
                     if (!read.has_value()) {
-                        return invalid_args(read.get_error().message());
+                        return item.failure(scene, invalid_args(read.get_error().message()));
                     }
                     if (!first) {
                         continue;
                     }
                     const std::string path = staged.whole ? item.resolved.typeName :
                       std::format("{}.rotation", item.resolved.typeName);
-                    CONJURE_TRY_ASSIGN(item.resolved, resolve_path(invocation, path));
+                    CONJURE_TRY_ASSIGN(item.resolved, item.checked(scene, resolve_path(invocation, path)));
                 }
                 if (&plan[count] != &item) {
                     plan[count] = std::move(item);
@@ -667,17 +698,17 @@ namespace conjure::editor::support {
             for (const auto &pair : poses) {
                 const staged_pose &staged = pair.second;
                 planned &item = plan[staged.index];
-                CONJURE_TRY_ASSIGN(const auto pose, pose_json(info, staged.pose));
+                CONJURE_TRY_ASSIGN(const auto pose, item.checked(scene, pose_json(info, staged.pose)));
                 CONJURE_TRY_ASSIGN(
                   const scene::local_transform accepted,
-                  access::read_pose(
+                  item.checked(scene, access::read_pose(
                     info,
                     pose.root(),
                     staged.original,
                     staged.explicitRotation ? access::write_source::ROTATION_FIELD : access::write_source::EDIT
-                  )
+                  ))
                 );
-                CONJURE_TRY_ASSIGN(item.value, pose_json(info, accepted));
+                CONJURE_TRY_ASSIGN(item.value, item.checked(scene, pose_json(info, accepted)));
                 if (!staged.whole) {
                     item.value = core::json::document::from_value(item.value.root()["rotation"]);
                 }
@@ -713,7 +744,9 @@ namespace conjure::editor::support {
                     const bool first = !staged.current.root().is_object();
                     const auto id = item.resolved.component;
                     if (first) {
-                        CONJURE_TRY_ASSIGN(staged.current, access::read_component(scene, item.entity, id));
+                        CONJURE_TRY_ASSIGN(
+                          staged.current, item.checked(scene, access::read_component(scene, item.entity, id))
+                        );
                         staged.index = count;
                     }
                     const auto &field = item.resolved.reference;
@@ -721,17 +754,19 @@ namespace conjure::editor::support {
                     if (field.is_whole_component()) {
                         patch = std::move(item.value);
                     } else {
-                        CONJURE_TRY(write_at(staged.current, field, item.value.root()));
+                        CONJURE_TRY(item.checked(scene, write_at(staged.current, field, item.value.root())));
                         // Joint fields have simple names. A coordinate edits its whole vector.
                         const std::string_view path(field.pointer);
                         const auto member = path.substr(1, path.find('/', 1) - 1);
                         patch.set(member, staged.current.root()[member]);
                     }
                     if (!invocation.context.dispatcher().replaying()) {
-                        CONJURE_TRY(access::check_component(scene, item.entity, id, patch.root()));
+                        CONJURE_TRY(item.checked(scene, access::check_component(scene, item.entity, id, patch.root())));
                     }
                     if (first) {
-                        CONJURE_TRY_ASSIGN(item.resolved, resolve_path(invocation, item.resolved.typeName));
+                        CONJURE_TRY_ASSIGN(
+                          item.resolved, item.checked(scene, resolve_path(invocation, item.resolved.typeName))
+                        );
                         item.value = core::json::document::object();
                     }
                     auto &merged = first ? item.value : plan[staged.index].value;
@@ -762,16 +797,47 @@ namespace conjure::editor::support {
             usize index = 0;
             for (const core::json::value entry : sets) {
                 planned item = {};
+                item.index = index;
                 item.target = entry["entity"];
-                CONJURE_TRY_ASSIGN(item.entity, resolve_entity(invocation, item.target));
+                const auto entity = resolve_entity(invocation, item.target);
+                if (!entity.has_value()) {
+                    const auto &error = entity.get_error();
+                    return core::make_error(
+                      classify_error(error), std::format("args.sets[{}].entity: {}", index, error.message())
+                    );
+                }
+                item.entity = entity.value();
                 const core::json::value pathValue = entry["path"];
                 if (!pathValue.is_string()) {
                     return invalid_args(std::format("args.sets[{}].path: expected a string", index));
                 }
-                CONJURE_TRY_ASSIGN(item.resolved, resolve_path(invocation, pathValue.as_string()));
+                auto path = resolve_path(invocation, pathValue.as_string());
+                if (!path.has_value()) {
+                    const auto &error = path.get_error();
+                    return core::make_error(
+                      classify_error(error), std::format("args.sets[{}].path: {}", index, error.message())
+                    );
+                }
+                item.resolved = std::move(path).value();
+                const auto &scene = invocation.context.scene();
+                if (!scene.world().has_raw(item.entity, item.resolved.component)) {
+                    return core::make_error(
+                      protocol_error_code::COMPONENT_NOT_FOUND,
+                      std::format(
+                        "args.sets[{}]: {} has no '{}' component", index,
+                        access::describe_entity(scene, item.entity), item.resolved.typeName
+                      )
+                    );
+                }
                 const core::json::value value = entry["value"];
                 if (!value.is_valid()) {
                     return invalid_args(std::format("args.sets[{}].value: a value is required", index));
+                }
+                if (!invocation.context.dispatcher().replaying()) {
+                    const auto &info = invocation.context.components().info(item.resolved.component);
+                    if (auto bad = access::unknown_member(info, value, item.resolved.reference)) {
+                        return invalid_args(std::format("args.sets[{}].value{}", index, *bad));
+                    }
                 }
                 if (joint_partner(item.resolved)) {
                     CONJURE_TRY_ASSIGN(item.resolved, resolve_path(invocation, item.resolved.typeName));
@@ -802,7 +868,7 @@ namespace conjure::editor::support {
                   apply_set(invocation, item.entity, item.resolved, item.value.root(), false);
                 if (!result.has_value()) {
                     rollback();
-                    return core::error(result.get_error());
+                    return item.failure(invocation.context.scene(), result.get_error());
                 }
                 previous.push_back(std::move(result).value());
                 keep_missing_partner(item.resolved, item.value.root(), previous.back());
@@ -1079,12 +1145,16 @@ namespace conjure::editor::support {
               access::read_component(scene, entity, resolved.component)
             );
             CONJURE_TRY_ASSIGN(const core::json::document value, read_at(current.root(), resolved.reference));
+            // The script serializer produces an object even without a reflected C++ type.
+            const bool script = resolved.reference.is_whole_component() &&
+              resolved.typeName == "conjure.scripting.script_component";
+            const auto kind = script ? core::reflect::field_kind::STRUCT : resolved.reference.kind;
             command_outcome outcome = {};
             outcome.result = core::json::object({
               {"value", value},
               {"type", resolved.typeName},
               {"path", resolved.path.to_string()},
-              {"kind", core::reflect::to_string(resolved.reference.kind)},
+              {"kind", core::reflect::to_string(kind)},
             });
             if (scene.world().registry().info(resolved.component).is_switchable()) {
                 outcome.result.set("enabled", scene.world().is_component_enabled(entity, resolved.component));

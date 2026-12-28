@@ -40,6 +40,249 @@ using namespace conjure::editor::ui;
 
 TEST_SUITE("editor/ui/gizmo_controller") {
 
+    namespace {
+        struct drag_scene {
+            editor_test::headless_editor editor = {};
+            const std::string guid = editor.create_entity("Handle");
+            gizmo_controller gizmo = {};
+            imgui_frame_scope scope{math::vec2(960.0f, 480.0f)};
+            const math::vec2 centre = math::vec2(320.0f, 240.0f);
+
+            drag_scene() {
+                (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+                (void) editor.ok("view.set_camera", core::json::object({
+                  {"position", core::json::array({0, 0, 10})}, {"target", core::json::array({0, 0, 0})}
+                }));
+            }
+
+            math::transform local(const std::string &id) {
+                return *editor.scene().local_transform_of(editor.scene().find_guid(*core::uuid::parse(id)));
+            }
+
+            void frame(math::vec2 mouse, bool down) {
+                scope.set_mouse(mouse, down);
+                scope.begin_frame();
+                ImGui::SetNextWindowPos(ImVec2(640.0f, 0.0f));
+                ImGui::SetNextWindowSize(ImVec2(320.0f, 480.0f));
+                ImGui::Begin("Inspector");
+                ImGui::End();
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+                ImGui::SetNextWindowSize(ImVec2(640.0f, 480.0f));
+                ImGui::Begin("Scene");
+                (void) gizmo.draw(editor.context(), math::vec2(0.0f), 2.0f * centre);
+                ImGui::End();
+                scope.end_frame();
+            }
+
+            void hover(math::vec2 mouse) {
+                frame(mouse, false);
+                frame(mouse, false);
+            }
+        };
+    }
+
+    TEST_CASE("gizmo_controller - releasing Scale or Rotate over the Inspector frees the next edit") {
+        drag_scene view = {};
+        auto press = view.centre;
+        SUBCASE("Scale") {
+            view.gizmo.set_operation(gizmo_operation::SCALE);
+            view.hover(press);
+        }
+        SUBCASE("Rotate") {
+            view.gizmo.set_operation(gizmo_operation::ROTATE);
+            for (f32 offset = 24.0f; offset < 150.0f; offset += 2.0f) {
+                press = view.centre + math::vec2(offset, -offset);
+                view.hover(press);
+                if (view.gizmo.is_over()) {
+                    break;
+                }
+            }
+        }
+        REQUIRE(view.gizmo.is_over());
+        view.frame(press, true);
+        view.frame(press + math::vec2(22.0f, 0.0f), true);
+        REQUIRE(view.gizmo.is_dragging());
+        REQUIRE(view.editor.context().undo().has_transaction(0));
+        view.frame(math::vec2(800.0f, 160.0f), false);
+        CHECK_FALSE(view.gizmo.is_dragging());
+        CHECK_FALSE(view.editor.context().undo().has_transaction(0));
+        CHECK_FALSE(ImGuizmo::IsUsing());
+        const auto changes = view.gizmo.manipulation_count();
+        view.frame(view.centre, false);
+        CHECK(view.gizmo.manipulation_count() == changes);
+    }
+
+    TEST_CASE("gizmo_controller - a collapsed Scene picture finishes a held drag once") {
+        drag_scene view = {};
+        auto &context = view.editor.context();
+        const usize before = context.undo().size();
+        view.hover(view.centre);
+        view.frame(view.centre, true);
+        const auto point = view.centre + math::vec2(30.0f, 0.0f);
+        view.frame(point, true);
+        REQUIRE(view.gizmo.is_dragging());
+        REQUIRE(context.undo().has_transaction(0));
+        view.scope.set_mouse(point, true);
+        view.scope.begin_frame();
+        ImGui::Begin("Scene");
+        (void) view.gizmo.draw(context, math::vec2(0.0f), math::vec2(0.0f));
+        ImGui::End();
+        view.scope.end_frame();
+        CHECK_FALSE(view.gizmo.is_dragging());
+        CHECK_FALSE(context.undo().has_transaction(0));
+        CHECK(context.undo().size() == before + 1);
+        view.frame(point, false);
+        CHECK(context.undo().size() == before + 1);
+    }
+
+    TEST_CASE("gizmo_controller - Escape and Play transitions end a held drag before another delta") {
+        drag_scene view = {};
+        bool stop = false;
+        bool start = false;
+        SUBCASE("Stop") {
+            (void) view.editor.ok("play.start");
+            stop = true;
+        }
+        SUBCASE("Play") {
+            start = true;
+        }
+        SUBCASE("Escape") {
+        }
+        view.hover(view.centre);
+        view.frame(view.centre, true);
+        view.frame(view.centre + math::vec2(30.0f, 0.0f), true);
+        REQUIRE(view.gizmo.is_dragging());
+        REQUIRE(view.local(view.guid).position.x > 0.0f);
+        if (stop || start) {
+            (void) view.editor.ok(stop ? "play.stop" : "play.start");
+        } else {
+            ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+        }
+        const auto expected = view.local(view.guid).position;
+        if (stop) {
+            CHECK(expected == math::vec3(0.0f));
+        }
+        view.frame(view.centre + math::vec2(60.0f, 0.0f), true);
+        CHECK_FALSE(view.gizmo.is_dragging());
+        CHECK_FALSE(view.editor.context().undo().has_transaction(0));
+        view.frame(view.centre + math::vec2(90.0f, 0.0f), false);
+        CHECK(view.local(view.guid).position == expected);
+    }
+
+    TEST_CASE("gizmo_controller - the Universal centre still snaps in world space") {
+        drag_scene view = {};
+        (void) view.editor.ok("entity.set_transform", core::json::object({
+          {"entity", view.guid}, {"rotation", core::json::array({0.0f, 0.0f, 0.38268343f, 0.92387953f})}
+        }));
+        view.editor.pump(1);
+        view.gizmo.set_operation(gizmo_operation::UNIVERSAL);
+        view.gizmo.set_snap(true, 0.5f, 15.0f, 0.1f);
+        view.hover(view.centre);
+        view.frame(view.centre, true);
+        const auto end = view.centre + math::vec2(40.0f, 0.0f);
+        view.frame(end, true);
+        view.frame(end, false);
+        const auto position = view.local(view.guid).position;
+        CHECK(position.x > 0.0f);
+        CHECK(position.x == doctest::Approx(std::round(position.x * 2.0f) * 0.5f));
+        CHECK(position.y == doctest::Approx(0.0f));
+    }
+
+    TEST_CASE("gizmo_controller - Global scale follows a turned axis") {
+        drag_scene view = {};
+        (void) view.editor.ok("entity.set_transform", core::json::object({
+          {"entity", view.guid}, {"rotation", core::json::array({0.0f, 0.0f, 0.38268343f, 0.92387953f})}
+        }));
+        view.editor.pump(1);
+        view.gizmo.set_operation(gizmo_operation::UNIVERSAL);
+        SUBCASE("Scale") {
+            view.gizmo.set_operation(gizmo_operation::SCALE);
+        }
+        SUBCASE("Universal") {
+        }
+        // Local Y points up and left. Locate the actual handle at this zoom.
+        const math::vec2 axis(-1.0f, -1.0f);
+        auto press = view.centre;
+        for (f32 offset = 18.0f; offset < 140.0f; offset += 2.0f) {
+            press = view.centre + offset * axis;
+            view.hover(press);
+            if (ImGuizmo::GetHoveredHandleType() == ImGuizmo::MT_SCALE_Y) {
+                break;
+            }
+        }
+        REQUIRE(ImGuizmo::GetHoveredHandleType() == ImGuizmo::MT_SCALE_Y);
+        view.frame(press, true);
+        REQUIRE(ImGuizmo::GetActiveHandleType() == ImGuizmo::MT_SCALE_Y);
+        view.frame(press + 20.0f * axis, true);
+        view.frame(press + 20.0f * axis, false);
+        const auto scale = view.local(view.guid).scale;
+        CHECK(scale.y > 1.1f);
+        CHECK(scale.x == 1.0f);
+        CHECK(scale.z == 1.0f);
+    }
+
+    TEST_CASE("gizmo_controller - Undo and Redo include later members and small final movements") {
+        drag_scene view = {};
+        auto &editor = view.editor;
+        const std::string farId = editor.create_entity("Other");
+        bool scaling = false;
+        SUBCASE("two nearby props far from the origin") {
+            scaling = true;
+            view.gizmo.set_operation(gizmo_operation::SCALE);
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", view.guid}, {"position", core::json::array({200, 0, 0})}
+            }));
+        }
+        SUBCASE("a move with one distant prop") {
+        }
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", farId}, {"position", core::json::array({scaling ? 200.2f : 1000.0f, 0, 0})}
+        }));
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({view.guid, farId})}}));
+        editor.pump(1);
+        view.frame(view.centre, false);
+        const auto first = view.local(view.guid);
+        const auto other = view.local(farId);
+        const usize before = editor.context().undo().size();
+        CONJURE_REQUIRE_OK(editor.context().undo().begin_transaction("Drag", 0));
+        const auto step = [&](f32 amount) {
+            const auto delta = scaling ? glm::scale(math::mat4(1.0f), math::vec3(1.0f + amount, 1.0f, 1.0f)) :
+              glm::translate(math::mat4(1.0f), math::vec3(amount, 0.0f, 0.0f));
+            view.gizmo.apply_delta(editor.context(), delta);
+        };
+        step(scaling ? 0.016f : 0.005f);
+        CHECK(view.local(farId).position == other.position);
+        step(scaling ? 1.0f : 0.1f);
+        const auto middle = view.local(farId);
+        REQUIRE(middle.position.x > other.position.x);
+        step(0.005f);
+        CONJURE_REQUIRE_OK(editor.context().end_transaction(0));
+        REQUIRE(editor.context().undo().size() == before + 1);
+        const auto after = view.local(farId);
+        CHECK(after.position.x > middle.position.x);
+        (void) editor.ok("history.undo");
+        CHECK(view.local(view.guid).position == first.position);
+        CHECK(view.local(farId).position == other.position);
+        CHECK(view.local(farId).scale == other.scale);
+        (void) editor.ok("history.redo");
+        CHECK(view.local(farId).position == after.position);
+        CHECK(view.local(farId).scale == after.scale);
+    }
+
+    TEST_CASE("gizmo_controller - slow scale steps accumulate on a millimetre model") {
+        drag_scene view = {};
+        (void) view.editor.ok("entity.set_transform", core::json::object({
+          {"entity", view.guid}, {"scale", core::json::array({0.001f, 0.001f, 0.001f})}
+        }));
+        view.editor.pump(1);
+        view.gizmo.set_operation(gizmo_operation::SCALE);
+        view.frame(view.centre, false);
+        for (int i = 0; i < 10; ++i) {
+            view.gizmo.apply_delta(view.editor.context(), glm::scale(math::mat4(1.0f), math::vec3(1.005f)));
+        }
+        CHECK(view.local(view.guid).scale.x == doctest::Approx(0.001f * std::pow(1.005f, 10.0f)));
+    }
+
     TEST_CASE("gizmo_operation - names and settings") {
         CHECK(to_string(gizmo_operation::TRANSLATE) == "translate");
         CHECK(to_string(gizmo_operation::ROTATE) == "rotate");
@@ -125,6 +368,67 @@ TEST_SUITE("editor/ui/gizmo_controller") {
         CONJURE_CHECK_APPROX(editor.scene().local_transform_of(childEntity)->position, math::vec3(1.0f, 0.0f, 0.0f));
         gizmo.end_drag(editor.context());
         CHECK_FALSE(gizmo.is_dragging());
+    }
+
+    TEST_CASE("gizmo_controller - a bare scale keeps local axes and scales only offsets from the centre") {
+        editor_test::headless_editor editor = {};
+        const std::string parent = editor.create_entity("Base");
+        const std::string first = editor.create_entity("First", parent);
+        const std::string child = editor.create_entity("Child", first);
+        const std::string second = editor.create_entity("Second");
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", parent}, {"position", core::json::array({2, 0, 0})}, {"scale", core::json::array({2, 1, 1})}
+        }));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", first}, {"position", core::json::array({4, 0, 0})},
+          {"rotation", core::json::array({0.0f, 0.0f, 0.38268343f, 0.92387953f})}
+        }));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", second}, {"position", core::json::array({14, 0, 0})}
+        }));
+        editor.pump(1);
+        const auto local = [&](const std::string &id) {
+            return *editor.scene().local_transform_of(editor.scene().find_guid(*core::uuid::parse(id)));
+        };
+        const auto original = local(first);
+        bool group = false;
+        gizmo_controller gizmo = {};
+        SUBCASE("one rotated object under a stretched parent") {
+            gizmo.set_operation(gizmo_operation::SCALE);
+        }
+        SUBCASE("Universal across two roots and an already selected descendant") {
+            gizmo.set_operation(gizmo_operation::UNIVERSAL);
+            group = true;
+        }
+        auto selection = core::json::array({first});
+        if (group) {
+            selection.push_back(second);
+            selection.push_back(child);
+        }
+        (void) editor.ok("selection.set", core::json::object({{"entities", selection}}));
+        imgui_frame_scope scope{};
+        scope.begin_frame();
+        ImGui::Begin("viewport");
+        (void) gizmo.draw(editor.context(), math::vec2(0.0f), math::vec2(640.0f, 480.0f));
+        ImGui::End();
+        scope.end_frame();
+        const usize before = editor.context().undo().size();
+        CONJURE_REQUIRE_OK(editor.context().undo().begin_transaction("Scale", 0));
+        gizmo.apply_delta(editor.context(), glm::scale(math::mat4(1.0f), math::vec3(2.0f, 1.0f, 1.0f)));
+        gizmo.apply_delta(editor.context(), glm::scale(math::mat4(1.0f), math::vec3(1.5f, 1.0f, 1.0f)));
+        CONJURE_REQUIRE_OK(editor.context().end_transaction(0));
+        REQUIRE(editor.context().undo().size() == before + 1);
+        CHECK(local(first).rotation == original.rotation);
+        CONJURE_CHECK_APPROX(local(first).scale, math::vec3(3.0f, 1.0f, 1.0f));
+        CONJURE_CHECK_APPROX(local(first).position, math::vec3(group ? 2.0f : 4.0f, 0.0f, 0.0f));
+        CONJURE_CHECK_APPROX(local(second).position, math::vec3(group ? 18.0f : 14.0f, 0.0f, 0.0f));
+        CONJURE_CHECK_APPROX(local(second).scale, math::vec3(group ? 3.0f : 1.0f, 1.0f, 1.0f));
+        CONJURE_CHECK_APPROX(local(child).scale, math::vec3(1.0f));
+        (void) editor.ok("history.undo");
+        CONJURE_CHECK_APPROX(local(first).position, original.position);
+        CONJURE_CHECK_APPROX(local(first).scale, original.scale);
+        (void) editor.ok("history.redo");
+        CONJURE_CHECK_APPROX(local(first).scale, math::vec3(3.0f, 1.0f, 1.0f));
     }
 
     TEST_CASE("regression - a rotate or scale drag in play marks only the member it changed") {

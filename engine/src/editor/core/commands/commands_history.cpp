@@ -51,7 +51,7 @@ namespace conjure::editor::support {
             const std::string_view command = undo ? "history.undo" : "history.redo";
             // Ending any client's transaction pushes its entry at the cursor, which would drop what this step moves
             // into the redo tail (D4).
-            CONJURE_TRY(require_no_transaction(context, command));
+            CONJURE_TRY(require_no_transaction(invocation, command));
             core::json::document labels = core::json::document::array();
             core::json::document skipped = core::json::document::array();
             u32 applied = 0;
@@ -62,8 +62,8 @@ namespace conjure::editor::support {
                 dropNote += (dropNote.empty() ? "" : ". ") + sentence;
             };
             while (remaining != 0) {
-                std::optional<undo_entry> entry = undo ? stack.pop_for_undo() : stack.pop_for_redo();
-                if (!entry.has_value()) {
+                const auto entry = stack.begin_replay(undo);
+                if (!entry) {
                     break;
                 }
                 bool unchanged = false;
@@ -253,9 +253,9 @@ namespace conjure::editor::support {
                   "the undo stack is frozen while playing"
                 );
             }
-            CONJURE_TRY(require_no_transaction(invocation.context, "history.clear"));
+            CONJURE_TRY(require_no_transaction(invocation, "history.clear"));
             const usize cleared = stack.size();
-            stack.clear();
+            stack.start_new();
             command_outcome outcome = {};
             outcome.result = core::json::object({{"cleared", cleared}});
             return outcome;

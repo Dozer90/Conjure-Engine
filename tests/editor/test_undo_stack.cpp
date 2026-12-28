@@ -234,6 +234,26 @@ TEST_SUITE("editor/undo_stack") {
         CHECK(stack.cursor() == 1);
     }
 
+    TEST_CASE("undo_stack - both replay directions hold the same large entry through retry and eviction") {
+        undo_stack stack = {};
+        CHECK(stack.begin_replay(true) == nullptr);
+        REQUIRE(stack.push(entry_of("Large", 512 * KIB)) == undo_push::RECORDED);
+        const auto *original = stack.entries().front();
+        const auto undo = stack.begin_replay(true);
+        REQUIRE(undo.get() == original);
+        CHECK(stack.cursor() == 0);
+        stack.put_back_step(true);
+        CHECK(stack.begin_replay(true).get() == original);
+        const auto redo = stack.begin_replay(false);
+        REQUIRE(redo.get() == original);
+        CHECK(stack.cursor() == 1);
+        CHECK(stack.begin_replay(false) == nullptr);
+        stack.clear();
+        CHECK(stack.byte_size() == 0);
+        CHECK(undo->undo.front().args.root()["text"].as_string().size() > 500 * KIB);
+        CHECK(redo->label == "Large");
+    }
+
     TEST_CASE("undo_stack - a new record after an undo discards the redo tail") {
         undo_stack stack = {};
         record_simple(stack, "a");

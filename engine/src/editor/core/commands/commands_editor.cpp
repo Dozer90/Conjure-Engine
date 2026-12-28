@@ -149,6 +149,15 @@ namespace conjure::editor::support {
                             mRequests[mNext].waited = true;
                             return false;
                         }
+                        if (context.is_dragging()) {
+                            const auto *next = context.registry().find(mRequests[mNext].command);
+                            if (next != nullptr && waits_for_drag(*next)) {
+                                // Keep this line, including a whole batch, until it can run once.
+                                mReply.exempt_from_timeout();
+                                mWaitingSince = mWaitingSince.value_or(context.scene_edits());
+                                return false;
+                            }
+                        }
                         protocol_request request = mRequests[mNext];
                         ++mNext;
                         if (mWaitingSince.has_value() && *mWaitingSince != context.scene_edits()) {
@@ -430,7 +439,7 @@ namespace conjure::editor::support {
           make_command(
             "editor.begin_transaction",
             "Begin Transaction",
-            "Opens an undo transaction for the client; mutating commands until end_transaction form one entry.",
+            "Groups this client's edits until end_transaction. Another writer splits the group at their edit.",
             R"({"type":"object","properties":{"label":{"type":"string"}}})",
             R"({"type":"object","properties":{"label":{"type":"string"}}})",
             command_flags::NOT_IN_BATCH,

@@ -6071,6 +6071,40 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(position_of(editor, second).root()[0].as_f32() == doctest::Approx(0.0f));
     }
 
+    TEST_CASE("inspector_panel - Add Component offers ordinary tags and keeps the built-in switch separate") {
+        editor_test::headless_editor editor = {};
+        auto *components = editor.context().engine_context().components;
+        REQUIRE(components != nullptr);
+        ecs::dynamic_component_desc tag = {};
+        tag.name = core::string_id::intern("Game.DisabledTrap");
+        CONJURE_REQUIRE_OK(components->register_dynamic(tag));
+        tag.name = core::string_id::intern("Game.DisabledHidden");
+        tag.flags = ecs::component_flags::EDITOR_HIDDEN;
+        CONJURE_REQUIRE_OK(components->register_dynamic(tag));
+        const std::string guid = editor.create_entity("Trap");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto &button = CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::ADD_COMPONENT_KEY));
+        activate(editor, panel, scope, button.id);
+        kit_test::type_text("disabled");
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(menu_item("conjure.scene.disabled") == nullptr);
+        CHECK(menu_item("Game.DisabledHidden") == nullptr);
+        const auto &choice = CONJURE_REQUIRE_NOT_NULL(menu_item("Game.DisabledTrap"));
+        activate(editor, panel, scope, choice.id);
+        CHECK(has_component(editor, guid, "Game.DisabledTrap"));
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(has_component(editor, guid, "Game.DisabledTrap"));
+        (void) editor.ok("history.redo");
+        CHECK(has_component(editor, guid, "Game.DisabledTrap"));
+    }
+
     TEST_CASE("inspector_panel - Add component lists the types the entity lacks, narrows them as typed, adds one") {
         editor_test::headless_editor editor = {};
         const std::string guid = editor.create_entity("Thing");

@@ -1,5 +1,7 @@
 #include "conjure/editor/editor_options.h"
 
+#include "editor/core/path_text.h"
+
 #include "conjure/editor/editor_error.h"
 
 #include "conjure/core/string_utils.h"
@@ -73,14 +75,6 @@ namespace conjure::editor {
             return core::make_error(protocol_error_code::INVALID_ARGS, std::move(message));
         }
 
-        /// <summary>
-        /// A path from a UTF-8 argument, through char8_t: a narrow string would be read in the ANSI code page on
-        /// Windows, and the user configuration folder often carries the user's name.
-        /// </summary>
-        [[nodiscard]] std::filesystem::path path_from_utf8(std::string_view text) {
-            return std::filesystem::path(std::u8string(text.begin(), text.end()));
-        }
-
         [[nodiscard]] core::result<std::string_view> take_value(
           std::span<const std::string_view> args,
           usize &index,
@@ -121,17 +115,17 @@ namespace conjure::editor {
             const std::string_view token = args[index];
             if (token == "--project") {
                 CONJURE_TRY_ASSIGN(const std::string_view value, take_value(args, index, token));
-                options.projectPath = std::filesystem::path(std::u8string(value.begin(), value.end()));
+                options.projectPath = support::path_from(value);
             } else if (token == "--headless") {
                 options.headless = true;
             } else if (token == "--offscreen") {
                 options.offscreen = true;
             } else if (token == "--exec") {
                 CONJURE_TRY_ASSIGN(const std::string_view value, take_value(args, index, token));
-                options.execFile = std::filesystem::path(value);
+                options.execFile = support::path_from(value);
             } else if (token == "--out") {
                 CONJURE_TRY_ASSIGN(const std::string_view value, take_value(args, index, token));
-                options.outputFile = std::filesystem::path(value);
+                options.outputFile = support::path_from(value);
             } else if (token == "--keep-going") {
                 options.keepGoing = true;
             } else if (token == "--ai-port") {
@@ -167,10 +161,10 @@ namespace conjure::editor {
                 options.timeoutSeconds = *seconds;
             } else if (token == "--export") {
                 CONJURE_TRY_ASSIGN(const std::string_view value, take_value(args, index, token));
-                options.exportDirectory = std::filesystem::path(value);
+                options.exportDirectory = support::path_from(value);
             } else if (token == "--distribution") {
                 CONJURE_TRY_ASSIGN(const std::string_view value, take_value(args, index, token));
-                options.exportDistribution = std::filesystem::path(value);
+                options.exportDistribution = support::path_from(value);
             } else if (token == "--overwrite") {
                 options.exportOverwrite = true;
             } else if (token == "--no-check-startup") {
@@ -185,7 +179,7 @@ namespace conjure::editor {
                     // An empty name would read as "no store" further down and silently remember nothing.
                     return bad_argument("--trust-store: the file name must not be empty");
                 }
-                options.trustStoreFile = std::filesystem::path(value);
+                options.trustStoreFile = support::path_from(value);
             } else if (token == "--no-scripting") {
                 options.noScripting = true;
                 options.engineArguments.emplace_back(token);
@@ -196,7 +190,7 @@ namespace conjure::editor {
                 if (value.empty()) {
                     return bad_argument("--user-config needs a folder, not an empty value");
                 }
-                options.userConfigDirectory = path_from_utf8(value);
+                options.userConfigDirectory = support::path_from(value);
             } else if (token == "--help" || token == "-h") {
                 options.showHelp = true;
             } else {

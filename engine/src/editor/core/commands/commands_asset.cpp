@@ -1,4 +1,5 @@
 #include "editor/core/commands/command_support.h"
+#include "editor/core/path_text.h"
 #include "editor/core/commands/material_edit.h"
 
 #include "conjure/editor/background_imports.h"
@@ -1578,7 +1579,7 @@ namespace conjure::editor::support {
             if (relative.empty() || relative == "." || relative.is_absolute() || *relative.begin() == "..") {
                 return "";
             }
-            const std::string candidate = "assets://" + relative.generic_string();
+            const std::string candidate = "assets://" + shown_path(relative);
             return context.filesystem().exists(candidate) ? candidate : std::string();
         }
 
@@ -1604,7 +1605,7 @@ namespace conjure::editor::support {
             std::string content(static_cast<usize>(size), '\0');
             input.read(content.data(), static_cast<std::streamsize>(size));
             if (input.gcount() != static_cast<std::streamsize>(size)) {
-                return io_error(std::format("cannot read '{}': the read stopped early", source.generic_string()));
+                return io_error(std::format("cannot read '{}': the read stopped early", shown_path(source)));
             }
             return content;
         }
@@ -1660,7 +1661,7 @@ namespace conjure::editor::support {
                 ));
             }
             const bool historyInUse = context.dispatcher().in_batch() || context.dispatcher().replaying() ||
-              context.undo().has_open_transaction();
+              !support::require_no_transaction(invocation, "asset.delete").has_value();
             if (historyInUse) {
                 return invalid_args(std::format(
                   "'{}' is the open scene: closing it clears the undo history, so closeOpenScene is refused inside "
@@ -2294,12 +2295,12 @@ namespace conjure::editor::support {
             const std::string_view destination = string_or(invocation.args, "destination", "");
             std::string assetPath = "";
             const bool absoluteSource = sourceText.find("://") == std::string_view::npos &&
-              std::filesystem::path(std::string(sourceText)).is_absolute();
+              path_from(sourceText).is_absolute();
             if (absoluteSource) {
                 // An absolute path that already lies under the project's assets directory is that asset, not a
                 // file to copy in as a duplicate, unless the caller asked for a copy at args.destination.
                 if (destination.empty()) {
-                    assetPath = in_project_asset_path(context, std::filesystem::path(std::string(sourceText)));
+                    assetPath = in_project_asset_path(context, path_from(sourceText));
                 }
             } else {
                 // Already inside the project: an asset path, or a path relative to assets://.
@@ -2328,7 +2329,7 @@ namespace conjure::editor::support {
                 // under the project root, never one in the editor's working directory (decision D24, code sweep
                 // F187). The destination is checked before anything is read or written.
                 const std::filesystem::path source = project_relative_path(context, sourceText);
-                const std::string fileName = source.filename().generic_string();
+                const std::string fileName = shown_path(source.filename());
                 CONJURE_TRY_ASSIGN(assetPath, checked_asset_path(destination.empty() ? fileName : destination));
                 if (assetPath.find('#') != std::string::npos) {
                     // Copied, it could never be registered: '#' starts a sub-asset's name in an asset path.
@@ -5357,7 +5358,7 @@ namespace conjure::editor::support {
         auto &edit = append_file(inverse);
         edit.restoreProject = restoreProject;
         edit.native = file;
-        edit.path = file.generic_string();
+        edit.path = shown_path(file);
         std::error_code error = {};
         edit.resolved = core::canonical_path(file, error);
         if (error) {

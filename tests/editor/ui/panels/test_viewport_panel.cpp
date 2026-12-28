@@ -34,6 +34,7 @@
 #include "conjure/ecs/world.h"
 #include "conjure/editor/editor_camera.h"
 #include "conjure/editor/editor_context.h"
+#include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/kit/input.h"
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/kit/kit_context.h"
@@ -4438,6 +4439,36 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         click(editor, panel, scope, viewport_panel::LIT_ITEM);
         CHECK(editor.context().current_shading_mode() == editor_context::shading_mode::LIT);
         CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("viewport_panel - each overlay click reports one debug command without an Undo step") {
+        editor_test::headless_editor editor = {};
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        editor.context().events().set_subscriptions(
+          editor.client_id(), default_subscriptions() | event_bit(editor_event::COMMAND_EXECUTED)
+        );
+        const usize before = editor.context().undo().size();
+        for (const auto key : {
+          viewport_panel::GRID_KEY, viewport_panel::BOUNDS_KEY, viewport_panel::PHYSICS_KEY,
+          viewport_panel::ICONS_KEY, viewport_panel::GIZMOS_KEY, viewport_panel::INFO_KEY,
+        }) {
+            CAPTURE(key);
+            editor.clear_events();
+            click(editor, panel, scope, key);
+            usize commands = 0;
+            for (const auto &event : editor.events()) {
+                if (event.name == "command.executed" && event.data.root()["cmd"].as_string() == "view.debug_draw") {
+                    CHECK(event.data.root()["ok"].as_bool());
+                    ++commands;
+                }
+            }
+            CHECK(commands == 1);
+            CHECK(editor.context().undo().size() == before);
+        }
     }
 
     TEST_CASE("viewport_panel - the options strip's controls send their commands and show their state") {

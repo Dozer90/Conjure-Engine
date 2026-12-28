@@ -3,13 +3,16 @@
 #include "conjure/editor/editor_error.h"
 
 #include "conjure/core/assert.h"
+#include "conjure/core/hash.h"
 #include "conjure/core/json/writer.h"
+#include "conjure/core/reflect/type_registry.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/ecs/command_buffer.h"
 #include "conjure/ecs/ecs_error.h"
 #include "conjure/ecs/serialization.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
+#include "conjure/scene/scene_error.h"
 #include "conjure/scene/scene_serializer.h"
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
@@ -186,6 +189,14 @@ namespace conjure::editor::access {
             }
             const core::result<void> set = scene.set_guid(entity, value.value);
             if (!set.has_value()) {
+                if (set.get_error().is(scene::scene_error::DUPLICATE_GUID)) {
+                    return core::make_error(
+                      protocol_error_code::INVALID_ARGS,
+                      std::format(
+                        "guid.value already belongs to {}", describe_entity(scene, scene.find_guid(value.value))
+                      )
+                    );
+                }
                 return core::make_error(classify_error(set.get_error()), set.get_error().message());
             }
             return core::result<void>::success();
@@ -271,7 +282,7 @@ namespace conjure::editor::access {
               protocol_error_code::INVALID_ARGS, "internal switch tag: use component.set_enabled"
             );
         }
-        const ecs::component_id exact = registry.find(core::string_id(name));
+        const ecs::component_id exact = registry.find(core::string_id::from_hash(core::hash::fnv1a64(name)));
         if (exact.is_valid()) {
             return exact;
         }
@@ -313,6 +324,21 @@ namespace conjure::editor::access {
             );
         }
         return core::make_error(protocol_error_code::TYPE_NOT_FOUND, std::format("unknown component type '{}'", name));
+    }
+
+    std::string describe_entity(const scene::scene &scene, ecs::entity entity, std::string_view reference) {
+        const auto name = scene.name_of(entity);
+        const auto guid = scene.guid_of(entity);
+        if (!name.is_null() && !name.view().empty()) {
+            if (guid.has_value()) {
+                return std::format("'{}' ({})", name.view(), guid->to_string());
+            }
+            return std::format("'{}'", name.view());
+        }
+        if (guid.has_value()) {
+            return guid->to_string();
+        }
+        return reference.empty() ? "the unnamed object" : std::format("'{}'", reference);
     }
 
     std::string component_name(const ecs::component_registry &registry, ecs::component_id id) {
@@ -357,13 +383,15 @@ namespace conjure::editor::access {
         if (!world.is_alive(entity)) {
             return core::make_error(
               protocol_error_code::ENTITY_NOT_FOUND,
-              std::format("entity {} is not alive", entity)
+              "The object no longer exists."
             );
         }
         if (!world.has_raw(entity, id)) {
             return core::make_error(
               protocol_error_code::COMPONENT_NOT_FOUND,
-              std::format("entity {} has no '{}' component", entity, component_name(world.registry(), id))
+              std::format(
+                "{} has no '{}' component", describe_entity(scene, entity), component_name(world.registry(), id)
+              )
             );
         }
         const ecs::component_info &info = world.registry().info(id);
@@ -433,6 +461,81 @@ namespace conjure::editor::access {
             names
           )
         );
+    }
+
+    std::string_view field_hint(std::string_view type, std::string_view member) noexcept {
+        // Keep in step with RENAMED_FIELDS in scene_json.cpp. Command values always use current units.
+        if (type == "conjure.physics.character_controller" && member == "maxSlopeAngleDegrees") {
+            return ". Use maxSlopeAngleRadians and give the angle in radians.";
+        }
+        return {};
+    }
+
+    namespace {
+        // Build the argument path on failure only. Asset and entity references have their own
+        // representations and are never interpreted as reflected structures.
+        [[nodiscard]] bool has_members(const field_info &field) {
+            return field.value_kind() == field_kind::TRANSFORM ||
+              (field.value_kind() == field_kind::STRUCT && field.structType != nullptr);
+        }
+
+        // A transform has three JSON members but no reflected type description.
+        [[nodiscard]] std::optional<std::string> unknown_in(
+          const type_info *type, const core::json::value &value, bool array
+        ) {
+            if (array && value.is_array()) {
+                usize index = 0;
+                for (const auto element : value) {
+                    if (auto bad = unknown_in(type, element, false)) {
+                        return std::format("[{}]{}", index, *bad);
+                    }
+                    ++index;
+                }
+            } else if (value.is_object()) {
+                for (const auto member : value.members()) {
+                    if (type == nullptr) {
+                        if (member.key != "position" && member.key != "rotation" && member.key != "scale") {
+                            return std::format(".{}: unknown field", member.key);
+                        }
+                        continue;
+                    }
+                    const auto *field = type->find_field(member.key);
+                    if (field == nullptr) {
+                        return std::format(".{}: unknown field{}", member.key, field_hint(type->name, member.key));
+                    }
+                    if (has_members(*field)) {
+                        if (auto bad = unknown_in(field->structType, member.item, field->is_array())) {
+                            return std::format(".{}{}", member.key, *bad);
+                        }
+                    }
+                }
+            }
+            return std::nullopt;
+        }
+    }
+
+    std::optional<std::string> unknown_member(
+      const ecs::component_info &info, const core::json::value &value, const field_ref &reference
+    ) {
+        if (info.reflection == nullptr || (!value.is_object() && !value.is_array())) {
+            return std::nullopt;
+        }
+        // Direct registration uses the registry's type and installs the default typed reader.
+        // Module descriptors get a deep copy instead. An explicit reader there owns the wire format.
+        if (info.serializer.readJson != nullptr &&
+            core::reflect::registry().find(info.reflection->type) != info.reflection) {
+            return std::nullopt;
+        }
+        const auto *field = reference.field;
+        if (field == nullptr) {
+            return unknown_in(info.reflection, value, false);
+        }
+        // A transform coordinate still points at its enclosing field. Its own kind decides what is accepted.
+        if (has_members(*field) && (reference.kind == field_kind::TRANSFORM || reference.kind == field_kind::ARRAY ||
+          reference.kind == field_kind::STRUCT)) {
+            return unknown_in(field->structType, value, reference.kind == field_kind::ARRAY);
+        }
+        return std::nullopt;
     }
 
     core::status check_enum_fields(
@@ -522,21 +625,24 @@ namespace conjure::editor::access {
         /// the value is an object.
         /// </summary>
         [[nodiscard]] core::result<void> check_target(
-          const ecs::world &world,
+          const scene::scene &scene,
           ecs::entity entity,
           ecs::component_id id,
           const core::json::value &external
         ) {
+            const ecs::world &world = scene.world();
             if (!world.is_alive(entity)) {
                 return core::make_error(
                   protocol_error_code::ENTITY_NOT_FOUND,
-                  std::format("entity {} is not alive", entity)
+                  "The object no longer exists."
                 );
             }
             if (!world.has_raw(entity, id)) {
                 return core::make_error(
                   protocol_error_code::COMPONENT_NOT_FOUND,
-                  std::format("entity {} has no '{}' component", entity, component_name(world.registry(), id))
+                  std::format(
+                    "{} has no '{}' component", describe_entity(scene, entity), component_name(world.registry(), id)
+                  )
                 );
             }
             if (!external.is_object()) {
@@ -591,7 +697,7 @@ namespace conjure::editor::access {
           write_source source
         ) {
             ecs::world &world = scene.world();
-            CONJURE_TRY(check_target(world, entity, id, external));
+            CONJURE_TRY(check_target(scene, entity, id, external));
             const ecs::component_info &info = world.registry().info(id);
             if (info.is_tag()) {
                 return core::result<void>::success();
@@ -665,7 +771,7 @@ namespace conjure::editor::access {
       const core::json::value &external
     ) {
         const ecs::world &world = scene.world();
-        CONJURE_TRY(check_target(world, entity, id, external));
+        CONJURE_TRY(check_target(scene, entity, id, external));
         const ecs::component_info &info = world.registry().info(id);
         if (info.is_tag()) {
             return core::result<void>::success();
@@ -723,19 +829,23 @@ namespace conjure::editor::access {
       ecs::component_id id,
       const core::json::value &initial,
       write_source source,
-      bool enabled
+      bool enabled,
+      std::string_view reference
     ) {
         ecs::world &world = scene.world();
         if (!world.is_alive(entity)) {
             return core::make_error(
               protocol_error_code::ENTITY_NOT_FOUND,
-              std::format("entity {} is not alive", entity)
+              "The object no longer exists."
             );
         }
         if (world.has_raw(entity, id)) {
             return core::make_error(
               protocol_error_code::INVALID_ARGS,
-              std::format("entity {} already has a '{}' component", entity, component_name(world.registry(), id))
+              std::format(
+                "{} already has a '{}' component", describe_entity(scene, entity, reference),
+                component_name(world.registry(), id)
+              )
             );
         }
         CONJURE_TRY(refuse_scene_managed(scene, id, component_change::ADD));
@@ -802,13 +912,15 @@ namespace conjure::editor::access {
         if (!world.is_alive(entity)) {
             return core::make_error(
               protocol_error_code::ENTITY_NOT_FOUND,
-              std::format("entity {} is not alive", entity)
+              "The object no longer exists."
             );
         }
         if (!world.has_raw(entity, id)) {
             return core::make_error(
               protocol_error_code::COMPONENT_NOT_FOUND,
-              std::format("entity {} has no '{}' component", entity, component_name(world.registry(), id))
+              std::format(
+                "{} has no '{}' component", describe_entity(scene, entity), component_name(world.registry(), id)
+              )
             );
         }
         CONJURE_TRY(refuse_scene_managed(scene, id, component_change::REMOVE));

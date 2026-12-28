@@ -102,8 +102,10 @@ namespace conjure::editor {
             bool mLimitLowered = false;     // during Play: the steps above the limit go at Stop
 
             editor_context *mContext = nullptr;   // bound for the dispatcher's lifetime, absent on a standalone stack
-            std::deque<undo_entry> mEntries = {};
+            std::deque<std::shared_ptr<undo_entry>> mEntries = {};
             std::vector<std::pair<u32, undo_entry>> mTransactions = {};    // one open transaction per client
+            // An interrupted group keeps its label for the next edit, but no longer blocks Undo.
+            std::vector<u32> mInterrupted = {};
             std::function<undo_source(u32)> mSourceOf = {};                 // a client's kind (set_source_resolver)
             usize mCursor = 0;                              // entries below the cursor can be undone
             usize mMaxDepth = DEFAULT_MAX_DEPTH;
@@ -180,20 +182,54 @@ namespace conjure::editor {
             [[nodiscard]] bool has_transaction(u32 clientId) const noexcept;
 
             /// <summary>
-            /// True while any client has an open transaction (history.undo, redo and clear are refused then:
-            /// ending the transaction would push past the cursor and drop the redo tail).
+            /// Interrupts groups before a local history or scene command. Their labels survive until their clients
+            /// end them, and their next edits start fresh steps.
             /// </summary>
-            [[nodiscard]] bool has_open_transaction() const noexcept {
-                return !mTransactions.empty();
+            void split_client_groups() {
+                order_edits(0);
             }
 
             /// <summary>
-            /// The entry to undo next (the cursor moves down); nullopt when nothing can be undone.
+            /// Before a person replaces the scene or project, split client groups unless a local edit is still open.
+            /// Returns false when that local edit must finish first.
+            /// </summary>
+            [[nodiscard]] bool prepare_local_change() {
+                if (!has_transaction(0)) {
+                    split_client_groups();
+                }
+                return !has_transaction(0);
+            }
+
+            /// <summary>
+            /// Local Undo also takes back a client's edits before that client ends its group.
+            /// </summary>
+            [[nodiscard]] bool can_undo_locally() const noexcept;
+
+            /// <summary>
+            /// A client's pending edits will replace the redo steps when the group is interrupted.
+            /// </summary>
+            [[nodiscard]] bool can_redo_locally() const noexcept;
+
+            /// <summary>
+            /// True while a client has a transaction that has not yet been interrupted.
+            /// </summary>
+            [[nodiscard]] bool has_open_transaction() const noexcept {
+                return mTransactions.size() != mInterrupted.size();
+            }
+
+            /// <summary>
+            /// Moves the cursor for Undo or Redo and holds the command data through dispatch, even if
+            /// the row leaves the history. Null if there is no such step. File ownership stays with the stack.
+            /// </summary>
+            [[nodiscard]] std::shared_ptr<const undo_entry> begin_replay(bool undo);
+
+            /// <summary>
+            /// A value snapshot of the entry to undo next (the cursor moves down); nullopt when nothing can be undone.
             /// </summary>
             [[nodiscard]] std::optional<undo_entry> pop_for_undo();
 
             /// <summary>
-            /// The entry to redo next (the cursor moves up); nullopt when nothing can be redone.
+            /// A value snapshot of the entry to redo next (the cursor moves up); nullopt when nothing can be redone.
             /// </summary>
             [[nodiscard]] std::optional<undo_entry> pop_for_redo();
 
@@ -383,6 +419,7 @@ namespace conjure::editor {
               std::span<const command_request> replays,
               bool keepTop = false
             ) const;
+            void order_edits(u32 clientId);
             void trim_links();
             void drop_oldest();
             [[nodiscard]] usize steps_over_size() const;
@@ -394,6 +431,7 @@ namespace conjure::editor {
             void add_size(undo_entry &entry);
             void subtract_size(const undo_entry &entry);
             void release_unused_links() noexcept;
+            [[nodiscard]] bool has_client_edits() const noexcept;
             [[nodiscard]] undo_entry *find_transaction(u32 clientId) noexcept;
     };
 

@@ -15,6 +15,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/types.h"
 #include "conjure/editor/background_imports.h"
+#include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/undo_stack.h"
@@ -379,6 +380,47 @@ TEST_SUITE("editor/asset_duplicate") {
         CHECK(progress_text(store) == (single ? "Importing 1 file" : "Importing 2 files"));
         REQUIRE(client.wait().ok);
         CHECK(store.duplicate_progress() == nullptr);
+    }
+
+    TEST_CASE("asset.duplicate - completed local and remote copies wait outside a drag and keep their own Undo") {
+        headless_editor editor = {};
+        const auto root = editor.project_directory() / "assets";
+        write_file_with_folders(root / "Pack/a.txt", "stone");
+        auto &context = editor.context();
+        auto &history = context.undo();
+        const usize before = history.size();
+        editor_test::parked_client client(editor);
+        const auto args = duplicate_args("assets://Pack");
+        bool local = false;
+        SUBCASE("editor copy during a gizmo drag") {
+            local = true;
+            protocol_request request = {};
+            request.command = "asset.duplicate";
+            request.args = args;
+            REQUIRE_FALSE(context.dispatcher().dispatch(request).has_value());
+            CONJURE_REQUIRE_OK(history.begin_transaction("Drag", 0));
+        }
+        SUBCASE("remote copy during a value drag") {
+            REQUIRE_FALSE(client.dispatch("asset.duplicate", args).has_value());
+            context.set_value_drag(true);
+        }
+        editor.pump(5);
+        CHECK_FALSE(std::filesystem::exists(root / "Pack 2"));
+        CHECK(history.size() == before);
+        REQUIRE(context.undo_payloads().duplicate_progress() != nullptr);
+        if (local) {
+            CONJURE_REQUIRE_OK(context.end_transaction(0));
+        } else {
+            context.set_value_drag(false);
+            REQUIRE(client.wait().ok);
+        }
+        editor.pump(3);
+        CHECK(read_text_file(root / "Pack 2/a.txt") == "stone");
+        REQUIRE(history.size() == before + 1);
+        CHECK(history.entries().back()->label != "Drag");
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(root / "Pack 2"));
+        CHECK(read_text_file(root / "Pack/a.txt") == "stone");
     }
 
     TEST_CASE("asset.duplicate - a large loose file is staged across frames before import and publication") {

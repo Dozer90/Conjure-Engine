@@ -215,12 +215,12 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// Why no other scene can be opened while a client's transaction is open: the commands say it for programs.
+        /// A scene cannot be replaced while a local drag is still active.
         /// </summary>
         [[nodiscard]] core::result<void> grouped_change_open() {
             return core::make_error(
               core::error_code::INVALID_STATE,
-              "A connected program is in the middle of a grouped change. Try again when it is done."
+              "Finish the drag before changing scenes."
             );
         }
 
@@ -256,7 +256,7 @@ namespace conjure::editor::ui {
                     *askAgain = path;
                     return;
                 }
-                const core::result<void> opened = context.undo().has_open_transaction() ?
+                const core::result<void> opened = context.is_dragging() ?
                   grouped_change_open() : open();
                 if (!opened.has_value()) {
                     context.imports().refuse_action(opened.get_error().message());
@@ -752,7 +752,7 @@ namespace conjure::editor::ui {
 
     core::result<void> editor_workspace::guard_action(editor_context &context, pending_action action) {
         const bool replacesScene = action.kind == pending_kind::OPEN_SCENE || action.kind == pending_kind::NEW_SCENE;
-        if (replacesScene && context.undo().has_open_transaction()) {
+        if (replacesScene && context.is_dragging()) {
             return grouped_change_open();
         }
         // What waits for the imports or the scripts gives way to what the person asks for now, rather than start behind
@@ -899,7 +899,7 @@ namespace conjure::editor::ui {
         if (undoPressed) {
             undo_from_workspace(context);
         }
-        if (redoPressed && context.undo().can_redo() && !undoFrozen) {
+        if (redoPressed && context.undo().can_redo_locally() && !undoFrozen) {
             fire_menu_item(context, REDO_ITEM);
         }
         const auto *game = dynamic_cast<const game_panel *>(find_panel("game"));
@@ -1122,7 +1122,7 @@ namespace conjure::editor::ui {
         if (properties != nullptr && properties->undo_focused(context, mPropertiesFocused)) {
             return;
         }
-        if (context.undo().can_undo() && !context.undo().frozen()) {
+        if (context.undo().can_undo_locally() && !context.undo().frozen()) {
             fire_menu_item(context, UNDO_ITEM);
         }
     }
@@ -1131,8 +1131,8 @@ namespace conjure::editor::ui {
         const bool undoFrozen = context.undo().frozen();
         const auto *properties = workspace_properties(*this);
         const bool localUndo = mPropertiesFocused && properties != nullptr && properties->can_undo_waiting(context);
-        const bool canUndo = localUndo || mListsFocused || (context.undo().can_undo() && !undoFrozen);
-        const bool canRedo = context.undo().can_redo() && !undoFrozen;
+        const bool canUndo = localUndo || mListsFocused || (context.undo().can_undo_locally() && !undoFrozen);
+        const bool canRedo = context.undo().can_redo_locally() && !undoFrozen;
         const bool hasScene = context.has_scene();
         const bool canDelete = hasScene && !context.selection().empty();
         // The user's preferences (3.15) are no project's, so they stay available on the start screen, and with them the

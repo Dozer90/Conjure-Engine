@@ -68,6 +68,9 @@ namespace conjure::editor::duplicating {
                         fail(copied.get_error());
                         return true;
                     }
+                    if (context.is_dragging()) {
+                        return false;
+                    }
                     auto result = publish(context, mWork);
                     if (!result.has_value()) {
                         fail(result.get_error());

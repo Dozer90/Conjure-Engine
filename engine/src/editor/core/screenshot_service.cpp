@@ -1,4 +1,5 @@
 #include "conjure/editor/screenshot_service.h"
+#include "editor/core/path_text.h"
 
 #include "editor/core/scene_view.h"
 
@@ -208,7 +209,7 @@ namespace conjure::editor {
         if (!path.is_string() || path.as_string().empty()) {
             return core::make_error(protocol_error_code::INVALID_ARGS, "args.path: a file path is required");
         }
-        request.path = std::filesystem::path(std::string(path.as_string()));
+        request.path = support::path_from(path.as_string());
         if (args.contains("width")) {
             const i64 width = args["width"].as_i64(-1);
             if (width <= 0 || width > MAX_SCREENSHOT_DIMENSION) {
@@ -264,7 +265,7 @@ namespace conjure::editor {
                   std::format(
                     "args.format: \"{}\" contradicts the path's extension \"{}\"",
                     text,
-                    request.path.extension().generic_string()
+                    support::shown_path(request.path.extension())
                   )
                 );
             }
@@ -451,13 +452,13 @@ namespace conjure::editor {
         if (!written.has_value()) {
             reply.fail(
               protocol_error_code::IO_ERROR,
-              std::format("writing '{}' failed: {}", request.path.generic_string(), written.get_error().message())
+              std::format("writing '{}' failed: {}", support::shown_path(request.path), written.get_error().message())
             );
             return;
         }
         ++mCompleted;
         reply.succeed(core::json::object({
-          {"path", request.path.generic_string()},
+          {"path", support::shown_path(request.path)},
           {"width", request.width},
           {"height", request.height},
           {"frame", mContext->frame_index()},

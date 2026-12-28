@@ -1005,11 +1005,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         CHECK(logs.contains(core::log_level::WARN, std::format(
           "Could not place 'deep' under 'Ground'. Its hierarchy would exceed {} levels.", scene::MAX_HIERARCHY_DEPTH
         )));
-        CHECK(logs.contains(core::log_level::WARN, std::format(
-          "scene.HIERARCHY_TOO_DEEP: archive entry {} would sit at depth {}",
-          scene::MAX_HIERARCHY_DEPTH - 1,
-          scene::MAX_HIERARCHY_DEPTH
-        )));
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "scene.HIERARCHY_TOO_DEEP"));
         CHECK_FALSE(files.exists("assets://deep.prefab.json"));
         CHECK_FALSE(files.exists("assets://deep.prefab.json.meta"));
         CHECK_FALSE(CONJURE_REQUIRE_NOT_NULL(context.asset_database()).find_by_path("assets://deep.prefab.json"));

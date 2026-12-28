@@ -4,6 +4,7 @@
 #include "conjure/testing/log_capture.h"
 #include "scene_test_fixture.h"
 
+#include "conjure/core/hash.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/random.h"
 #include "conjure/ecs/command_buffer.h"
@@ -952,6 +953,18 @@ TEST_SUITE("scene/scene") {
         CONJURE_REQUIRE_OK(target.set_parent(mover, off));
         CONJURE_REQUIRE_OK(target.set_parent(mover, ecs::NULL_ENTITY));
         CHECK(target.is_active(leaf));
+    }
+
+    TEST_CASE("scene - find_path does not intern missing path segments") {
+        scene_fixture fixture = {};
+        const auto root = fixture.create("Root");
+        auto &scene = fixture.active();
+        REQUIRE(scene.find_path("Root") == root);
+        CHECK(scene.find_path("Root/MissingSceneSegmentF725").is_null());
+        CHECK(scene.find_path("MissingSceneRootF725/Something").is_null());
+        for (const std::string_view name : {"MissingSceneSegmentF725", "MissingSceneRootF725"}) {
+            CHECK(core::string_id::from_hash(core::hash::fnv1a64(name)).view().empty());
+        }
     }
 
     TEST_CASE("scene - find_path") {

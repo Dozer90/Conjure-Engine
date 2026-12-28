@@ -264,6 +264,27 @@ TEST_SUITE("editor/editor_options") {
         }
     }
 
+    TEST_CASE("editor_options - command and export paths keep their UTF-8 spelling") {
+        constexpr std::string_view path = "folder/\xE6\x9D\xB1\xE4\xBA\xAC";
+        const std::array<std::string_view, 7> run = {
+          "--headless", "--exec", path, "--out", path, "--trust-store", path
+        };
+        const auto batch = parse(run);
+        CONJURE_REQUIRE_OK(batch);
+        const std::array<std::string_view, 6> build = {
+          "--project", path, "--export", path, "--distribution", path
+        };
+        const auto game = parse(build);
+        CONJURE_REQUIRE_OK(game);
+        const std::u8string expected(path.begin(), path.end());
+        CHECK(batch->execFile.generic_u8string() == expected);
+        CHECK(batch->outputFile.generic_u8string() == expected);
+        CHECK(batch->trustStoreFile.generic_u8string() == expected);
+        CHECK(game->projectPath.generic_u8string() == expected);
+        CHECK(game->exportDirectory.generic_u8string() == expected);
+        CHECK(game->exportDistribution.generic_u8string() == expected);
+    }
+
     TEST_CASE("editor_options - --user-config is read as UTF-8 and is the editor's own flag") {
         // "C:/Users/J<u with diaeresis>rgen/Konfig" in UTF-8 bytes: the folder keeps every character whatever the
         // narrow code page of the process.

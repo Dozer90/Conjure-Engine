@@ -797,8 +797,10 @@ namespace conjure::editor::ui {
         mScriptTemplate = std::min(mScriptTemplate, SCRIPT_TEMPLATES.size() - 1);
         prompt question("New Script");
         question.add_widgets([&] {
+            const auto item = SCRIPT_TEMPLATES[mScriptTemplate] == "Empty" ?
+              support::new_item::EMPTY_SCRIPT : support::new_item::SCRIPT;
             const bool valid = mLocation->named(
-              context, dialog, open_assets_folder(context), support::new_item::SCRIPT, mDialogField, mDialogProblem
+              context, dialog, open_assets_folder(context), item, mDialogField, mDialogProblem
             );
             question.set_button_enabled("Create", valid);
         });

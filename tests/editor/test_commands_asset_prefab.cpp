@@ -2978,6 +2978,26 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(editor_test::read_text_file(file) == "other work");
     }
 
+    TEST_CASE("asset.import - a UTF-8 file name survives import undo and redo") {
+        editor_test::headless_editor editor = {};
+        const auto source = editor_test::write_tiny_png(editor.project_directory() / "incoming" / u8"\u6771\u4eac.png");
+        const auto text = source.generic_u8string();
+        const auto imported = editor.ok("asset.import", core::json::object({
+          {"source", std::string(text.begin(), text.end())}
+        }));
+        constexpr std::string_view path = "assets://\xE6\x9D\xB1\xE4\xBA\xAC.png";
+        CHECK(imported.root()["path"].as_string() == path);
+        const auto file = editor.project_directory() / "assets" / source.filename();
+        REQUIRE(std::filesystem::is_regular_file(file));
+        (void)editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(file));
+        REQUIRE(std::filesystem::is_regular_file(source));
+        (void)editor.ok("history.redo");
+        const auto info = editor.ok("asset.info", core::json::object({{"asset", path}}));
+        CHECK(info.root()["uuid"].as_string() == imported.root()["uuid"].as_string());
+        CHECK(std::filesystem::is_regular_file(file));
+    }
+
     TEST_CASE("asset.import - copies a file into assets://, imports it and undo deletes it with the same uuid") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path source = editor_test::write_tiny_png(
@@ -7520,6 +7540,27 @@ TEST_SUITE("editor/commands_asset_prefab") {
         }
     }
 
+    TEST_CASE("prefab.instantiate - a loaded prefab waits for a value drag without timing out") {
+        editor_test::headless_editor editor = {};
+        std::string uuid = "";
+        (void) unloaded_prefab(editor, "prefabs/cell", uuid);
+        const usize count = editor.scene().world().entity_count();
+        auto &context = editor.context();
+        editor_test::parked_client client(editor);
+        REQUIRE_FALSE(client.dispatch("prefab.instantiate", core::json::object({{"prefab", uuid}})).has_value());
+        context.set_value_drag(true);
+        REQUIRE(editor_test::pump_until(editor, [&] {
+            return client.reply().has_value() || context.dispatcher().has_request_without_timeout(client.client_id());
+        }));
+        REQUIRE_FALSE(client.reply().has_value());
+        CHECK(editor.scene().world().entity_count() == count);
+        context.set_value_drag(false);
+        REQUIRE(client.wait().ok);
+        CHECK(editor.scene().world().entity_count() > count);
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().world().entity_count() == count);
+    }
+
     TEST_CASE("prefab.instantiate - a shut-down asset manager refuses the command at once") {
         editor_test::headless_editor editor = {};
         std::string uuid = "";
@@ -8223,6 +8264,37 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(editor.context().selection().contains(core::uuid::parse(root).value()));
     }
 
+    TEST_CASE("prefab.revert - a deeper original names the instance and leaves it in place") {
+        editor_test::headless_editor editor = {};
+        const auto source = editor.create_entity("Source");
+        (void) editor.create_entity("Child", source);
+        const auto created = editor.ok("prefab.create", core::json::object({{"entity", source}, {"path", "tree"}}));
+        const auto instance = editor.ok("prefab.instantiate", core::json::object({
+          {"prefab", created.root()["uuid"].as_string()}, {"name", "Twig"}
+        }));
+        const auto twig = std::string(instance.root()["guids"][0].as_string());
+        const auto args = core::json::object({{"entity", twig}});
+        const auto info = editor.ok("entity.get", args);
+        const auto child = std::string(info.root()["children"][0].as_string());
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", child}}));
+        auto leaf = editor.create_entity("Root");
+        for (u32 depth = 2; depth < scene::MAX_HIERARCHY_DEPTH; ++depth) {
+            leaf = editor.create_entity("Branch", leaf);
+        }
+        (void) editor.ok("entity.set_parent", core::json::object({{"entity", twig}, {"parent", leaf}}));
+        const auto before = editor.context().undo().revision();
+        const auto refused = editor.send("prefab.revert", args);
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(refused.errorMessage == std::format(
+          "'Twig' can't be reverted. Its hierarchy would exceed {} levels.", scene::MAX_HIERARCHY_DEPTH
+        ));
+        const auto after = editor.ok("entity.get", args);
+        CHECK(after.root()["parent"].as_string() == leaf);
+        CHECK(after.root()["children"].size() == 0);
+        CHECK(editor.context().undo().revision() == before);
+    }
+
     TEST_CASE("prefab.revert - an entity of no instance is INVALID_ARGS and changes nothing") {
         editor_test::headless_editor editor = {};
         const std::string loose = editor.create_entity("Loose");
@@ -8728,6 +8800,19 @@ TEST_SUITE("editor/commands_asset_prefab") {
         );
         CHECK_FALSE(other.root()["closedScene"].as_bool(true));
         CHECK(editor.context().has_scene());
+    }
+
+    TEST_CASE("asset.delete - closing the open scene locally splits an open client group") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Tools"}}));
+        protocol_request request = {};
+        request.command = "asset.delete";
+        request.args = core::json::object({{"asset", TEST_SCENE}, {"closeOpenScene", true}});
+        REQUIRE(editor.context().dispatcher().dispatch(request)->ok);
+        CHECK_FALSE(editor.context().has_scene());
+        CHECK_FALSE(std::filesystem::exists(test_scene_file(editor)));
+        (void) editor.ok("editor.end_transaction");
     }
 
     TEST_CASE("regression - code sweep F656 asset.delete with closeOpenScene is refused in a batch, a transaction "

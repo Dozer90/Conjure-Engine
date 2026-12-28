@@ -367,6 +367,14 @@ TEST_SUITE("editor/screenshot_service") {
         CHECK(service.encoding_count() == 0);
     }
 
+    TEST_CASE("screenshot_service - a UTF-8 capture target keeps its directory and file name") {
+        const auto args = core::json::object({{"path", "city/\xE6\x9D\xB1/\xE4\xBA\xAC.png"}});
+        const auto parsed = screenshot_service::parse_request(args.root());
+        CONJURE_REQUIRE_OK(parsed);
+        CHECK(parsed->path == std::filesystem::path(u8"city/\u6771/\u4eac.png"));
+        CHECK(parsed->format == screenshot_format::PNG);
+    }
+
     TEST_CASE("screenshot_service::parse_request - validates every argument") {
         core::json::document args = core::json::object({{"path", "a.png"}});
         core::result<screenshot_request> parsed = screenshot_service::parse_request(args.root());

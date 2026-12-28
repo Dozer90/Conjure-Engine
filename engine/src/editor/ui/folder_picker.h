@@ -18,6 +18,7 @@ namespace conjure::editor::ui::support {
         FOLDER,
         MATERIAL,
         SCRIPT,
+        EMPTY_SCRIPT,
         PREFAB,
         SCENE
     };

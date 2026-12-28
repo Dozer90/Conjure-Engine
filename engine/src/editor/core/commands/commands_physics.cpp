@@ -2,6 +2,7 @@
 
 #include "conjure/editor/log_category.h"
 
+#include "conjure/core/hash.h"
 #include "conjure/core/math/ray.h"
 #include "conjure/core/platform_detect.h"
 
@@ -65,7 +66,8 @@ namespace conjure::editor::support {
                     if (!entry.is_string()) {
                         return invalid_args(std::format("args.layers[{}]: expected a layer name or index", index));
                     }
-                    const std::optional<u8> layer = world.layers().find(core::string_id(entry.as_string()));
+                    const auto name = core::string_id::from_hash(core::hash::fnv1a64(entry.as_string()));
+                    const std::optional<u8> layer = world.layers().find(name);
                     if (!layer.has_value()) {
                         return invalid_args(std::format(
                           "args.layers[{}]: unknown physics layer '{}'",

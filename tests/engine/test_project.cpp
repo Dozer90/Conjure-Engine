@@ -1068,6 +1068,36 @@ TEST_SUITE("engine/project") {
         CHECK(written.root()["startup_scene"].as_string() == "assets://levels/main.scene.json");
     }
 
+    TEST_CASE("project - UTF-8 names round trip through project paths and a qualified startup scene") {
+        constexpr std::string_view source = R"({
+          "name":"City", "schema_version":1, "cooked":true,
+          "assets_root":"\u6771/assets", "cooked_root":"\u6771/cooked",
+          "startup_scene":"assets://\u6771/room.scene.json",
+          "scripting":{"assembly":"\u6771/Game.dll"},
+          "modules":{"search_paths":["\u6771/plugins"]},
+          "runtime_components":[
+            {"component":"game_module","file":"\u6771/g.dll","identity":"fnv1a64:0123456789abcdef"}
+          ]
+        })";
+        const auto parsed = project::parse(source, ".");
+        CONJURE_REQUIRE_OK(parsed);
+        const auto reread = reparse(*parsed);
+        CONJURE_REQUIRE_OK(reread);
+        const auto &desc = reread->description();
+        CHECK(desc.assetsRoot == std::filesystem::path(u8"\u6771/assets"));
+        CHECK(desc.cookedRoot == std::filesystem::path(u8"\u6771/cooked"));
+        CHECK(desc.scripting.gameAssembly == std::filesystem::path(u8"\u6771/Game.dll"));
+        REQUIRE(desc.modules.searchPaths.size() == 1);
+        CHECK(desc.modules.searchPaths.front() == std::filesystem::path(u8"\u6771/plugins"));
+        REQUIRE(desc.runtimeComponents.has_value());
+        REQUIRE(desc.runtimeComponents->size() == 1);
+        CHECK(desc.runtimeComponents->front().file == std::filesystem::path(u8"\u6771/g.dll"));
+        constexpr std::string_view startup = "assets://\xE6\x9D\xB1/room.scene.json";
+        CHECK(engine::detail::startup_scene_asset_path(desc.startupScene) == startup);
+        CHECK(reread->to_json().root()["startup_scene"].as_string() == startup);
+        CHECK(engine::detail::startup_scene_asset_path(std::filesystem::path(u8"\u6771/room.scene.json")) == startup);
+    }
+
     TEST_CASE("generic_path_text - keeps a scheme's slashes, normalises the rest and leaves other paths generic") {
         const auto text_of = [](std::string_view given) {
             return engine::detail::generic_path_text(std::filesystem::path(given));

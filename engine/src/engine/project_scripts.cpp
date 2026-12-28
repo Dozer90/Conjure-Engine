@@ -281,11 +281,18 @@ namespace {
       "  <PropertyGroup Condition=\"'$(ConjureManagedDir)' == ''\">\n"
       "    <ConjureManagedDir>";
     constexpr std::string_view PREVIOUS_PROPS_END = "</ConjureManagedDir>\n  </PropertyGroup>\n</Project>\n";
-    constexpr std::string_view PROPS_END =
+    constexpr std::string_view ENABLED_PROPS_END =
       "</ConjureManagedDir>\n"
       "  </PropertyGroup>\n"
       "  <PropertyGroup>\n"
       "    <WarningsNotAsErrors>$(WarningsNotAsErrors);CS0108</WarningsNotAsErrors>\n"
+      "  </PropertyGroup>\n"
+      "</Project>\n";
+    constexpr std::string_view PROPS_END =
+      "</ConjureManagedDir>\n"
+      "  </PropertyGroup>\n"
+      "  <PropertyGroup>\n"
+      "    <WarningsNotAsErrors>$(WarningsNotAsErrors);CS0108;CS8981</WarningsNotAsErrors>\n"
       "  </PropertyGroup>\n"
       "</Project>\n";
 
@@ -337,8 +344,13 @@ namespace {
             return false;
         }
         std::string_view value(previous);
-        // Accept both exact wrappers, so an IDE can still compile a script with its own Enabled member.
-        const auto end = value.ends_with(PREVIOUS_PROPS_END) ? PREVIOUS_PROPS_END : PROPS_END;
+        // Recognise only the generated wrappers, including the original and the Enabled-only version.
+        auto end = PROPS_END;
+        if (value.ends_with(PREVIOUS_PROPS_END)) {
+            end = PREVIOUS_PROPS_END;
+        } else if (value.ends_with(ENABLED_PROPS_END)) {
+            end = ENABLED_PROPS_END;
+        }
         if (!value.starts_with(PROPS_START) || !value.ends_with(end)) {
             return preserve();
         }

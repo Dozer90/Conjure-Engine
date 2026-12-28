@@ -23,11 +23,13 @@
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/ecs/entity.h"
 #include "conjure/editor/background_imports.h"
+#include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/editor_application.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/editor_options.h"
 #include "conjure/editor/protocol/protocol_message.h"
+#include "conjure/editor/undo_stack.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/exit_code.h"
 #include "conjure/scene/scene.h"
@@ -200,6 +202,40 @@ TEST_SUITE("editor/scene_autosave") {
 
         (void) editor.ok("scene.save");
         CHECK(copies_in(editor.project_directory()).empty());
+    }
+
+    TEST_CASE("scene_autosave - recovery respects a local edit and keeps an interrupted client label") {
+        editor_test::headless_editor editor = {};
+        leave_copy(editor, "Unsaved");
+        auto &context = editor.context();
+        auto &history = context.undo();
+        auto &autosave = begin_session(editor);
+        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Keep Me"}}));
+        SUBCASE("An open client group") {
+            REQUIRE(history.has_open_transaction());
+        }
+        SUBCASE("The person intervened and saved") {
+            protocol_request request = {};
+            request.command = "entity.create";
+            request.args = core::json::object({{"name", "Local"}});
+            REQUIRE(context.dispatcher().dispatch(request)->ok);
+            REQUIRE_FALSE(history.has_open_transaction());
+            (void) editor.ok("scene.save");
+        }
+        SUBCASE("The person's own transaction still blocks recovery") {
+            CONJURE_REQUIRE_OK(history.begin_transaction("Drag", 0));
+            CHECK_FALSE(autosave.open_copy(context).has_value());
+            CHECK_FALSE(has_entity(editor, "Unsaved"));
+            REQUIRE(autosave.offer() != nullptr);
+            CONJURE_REQUIRE_OK(context.end_transaction(0));
+        }
+        CONJURE_REQUIRE_OK(autosave.open_copy(context));
+        CHECK(has_entity(editor, "Unsaved"));
+        CHECK_FALSE(history.has_open_transaction());
+        (void) editor.create_entity("After");
+        (void) editor.ok("editor.end_transaction");
+        REQUIRE(history.size() == 1);
+        CHECK(history.entries().front()->label == "Keep Me");
     }
 
     TEST_CASE("regression - #459 a copy that still waits stays when the editor quits") {

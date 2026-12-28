@@ -2,6 +2,7 @@
 
 #include "editor_test_support.h"
 
+#include "conjure/core/hash.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/uuid.h"
@@ -35,6 +36,51 @@ TEST_SUITE("editor/entity_ref") {
         CHECK(back.value().to_string() == guid);
         CHECK(entity_ref::to_json(back.value()) == guid);
     }
+
+    TEST_CASE("entity_ref - failed editor lookups do not keep the spelling of a query") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Stored");
+        for (u32 index = 0; index < 12; ++index) {
+            const auto miss = std::format("MissingLookupF725_{}", index);
+            const auto path = "Stored/" + miss;
+            const auto field = miss + ".value";
+            CHECK(editor.fail("entity.get", core::json::object({{"entity", path}})) ==
+              protocol_error_code::ENTITY_NOT_FOUND);
+            CHECK(editor.fail("component.get", core::json::object({{"entity", root}, {"path", field}})) ==
+              protocol_error_code::TYPE_NOT_FOUND);
+            CHECK(editor.fail("module.load", core::json::object({{"name", miss}})) ==
+              protocol_error_code::INVALID_ARGS);
+            const auto hits = editor.ok("entity.find", core::json::object({{"name", miss}, {"tag", miss}}));
+            CHECK(hits.root()["total"].as_u64() == 0);
+            CHECK(core::string_id::from_hash(core::hash::fnv1a64(miss)).view().empty());
+            CHECK(core::string_id::from_hash(core::hash::fnv1a64(field)).view().empty());
+        }
+        CHECK(editor.scene().name_of(editor.scene().find_guid(*core::uuid::parse(root))).view() == "Stored");
+    }
+
+    TEST_CASE("entity_ref - a missing module name stays out of the shared string table") {
+        editor_test::headless_editor editor = {};
+        const std::string miss = "UnregisteredModuleF725";
+        const auto reply = editor.send("module.reload", core::json::object({{"name", miss}}));
+        CHECK(reply.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(reply.errorMessage.find(miss) != std::string::npos);
+        CHECK(core::string_id::from_hash(core::hash::fnv1a64(miss)).view().empty());
+    }
+
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("entity_ref - a missing physics layer stays out of the shared string table") {
+        editor_test::headless_editor editor = {};
+        const std::string miss = "UnregisteredLayerF725";
+        const auto reply = editor.send("physics.raycast", core::json::object({
+          {"origin", core::json::array({0.0f, 1.0f, 0.0f})},
+          {"direction", core::json::array({0.0f, -1.0f, 0.0f})},
+          {"layers", core::json::array({miss})},
+        }));
+        CHECK(reply.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(reply.errorMessage.find(miss) != std::string::npos);
+        CHECK(core::string_id::from_hash(core::hash::fnv1a64(miss)).view().empty());
+    }
+#endif
 
     TEST_CASE("entity_ref::resolve - a path walks names from the roots") {
         editor_test::headless_editor editor = {};

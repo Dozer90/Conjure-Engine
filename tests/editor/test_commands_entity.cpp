@@ -11,6 +11,7 @@
 #include "conjure/core/uuid.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/undo_stack.h"
+#include "conjure/scene/components.h"
 #include "conjure/scene/hierarchy.h"
 
 #include <array>
@@ -472,6 +473,81 @@ TEST_SUITE("editor/commands_entity") {
         ) == protocol_error_code::INVALID_ARGS);
     }
 
+    TEST_CASE("entity.set_parent - refused commands identify objects and the offending arguments") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Trunk");
+        const std::string leaf = editor.create_entity("Leaf", root);
+        const auto before = editor.context().undo().size();
+        const auto cycle = editor.send("entity.set_parent", core::json::object({{"entity", root}, {"parent", leaf}}));
+        REQUIRE_FALSE(cycle.ok);
+        CHECK(cycle.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(cycle.errorMessage.find("Trunk") != std::string::npos);
+        CHECK(cycle.errorMessage.find(root) != std::string::npos);
+        CHECK(cycle.errorMessage.find("Leaf") != std::string::npos);
+        CHECK(cycle.errorMessage.find(leaf) != std::string::npos);
+        CHECK(cycle.errorMessage.find("descendant") != std::string::npos);
+        const auto self = editor.send("entity.set_parent", core::json::object({{"entity", root}, {"parent", root}}));
+        REQUIRE_FALSE(self.ok);
+        CHECK(self.errorMessage.find("Trunk") != std::string::npos);
+        CHECK(self.errorMessage.find(root) != std::string::npos);
+        CHECK(self.errorMessage.find("own parent") != std::string::npos);
+        const auto twice = editor.send("component.add", core::json::object({{"entity", root}, {"type", "transform"}}));
+        REQUIRE_FALSE(twice.ok);
+        CHECK(twice.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(twice.errorMessage.find("Trunk") != std::string::npos);
+        CHECK(twice.errorMessage.find(root) != std::string::npos);
+        CHECK(twice.errorMessage.find("local_transform") != std::string::npos);
+        const auto fov = editor.send("view.set_camera", core::json::object({{"fov", 180}}));
+        REQUIRE_FALSE(fov.ok);
+        CHECK(fov.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(fov.errorMessage.find("args.fov") != std::string::npos);
+        CHECK(editor.context().undo().size() == before);
+    }
+
+    TEST_CASE("entity.create - depth and duplicate guid refusals name the objects without exposing handles") {
+        editor_test::headless_editor editor = {};
+        const auto twig = editor.create_entity("Twig");
+        auto leaf = editor.create_entity("Root");
+        for (u32 depth = 1; depth < scene::MAX_HIERARCHY_DEPTH; ++depth) {
+            leaf = editor.create_entity("Leaf", leaf);
+        }
+        const auto before = editor.context().undo().revision();
+        const auto count = editor.scene().world().entity_count();
+        const auto depthError = [&](const auto &reply) {
+            REQUIRE_FALSE(reply.ok);
+            CHECK(reply.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(reply.errorMessage.find("args.parent") != std::string::npos);
+            CHECK(reply.errorMessage.find("Leaf") != std::string::npos);
+            CHECK(reply.errorMessage.find(leaf) != std::string::npos);
+            CHECK(reply.errorMessage.find("too deep") != std::string::npos);
+        };
+        depthError(editor.send("entity.create", core::json::object({{"parent", leaf}})));
+        depthError(editor.send("entity.create_many", core::json::object({{"parent", leaf}, {"count", 2}})));
+        const auto moved = editor.send("entity.set_parent", core::json::object({{"entity", twig}, {"parent", leaf}}));
+        depthError(moved);
+        CHECK(moved.errorMessage.find("Twig") != std::string::npos);
+        CHECK(moved.errorMessage.find(twig) != std::string::npos);
+
+        const auto duplicate = editor.send(
+          "component.set", core::json::object({{"entity", twig}, {"path", "guid.value"}, {"value", leaf}})
+        );
+        REQUIRE_FALSE(duplicate.ok);
+        CHECK(duplicate.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(duplicate.errorMessage.find("Leaf") != std::string::npos);
+        CHECK(duplicate.errorMessage.find(leaf) != std::string::npos);
+        const auto requested = core::uuid::generate().to_string();
+        const auto twice = editor.send("entity.create_many", core::json::object({
+          {"count", 2}, {"guids", core::json::array({requested, requested})}
+        }));
+        REQUIRE_FALSE(twice.ok);
+        CHECK(twice.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(twice.errorMessage == "args.guids: " + requested + " is listed twice");
+        CHECK(editor.scene().find_guid(*core::uuid::parse(requested)).is_null());
+        CHECK_FALSE(editor.scene().find_guid(*core::uuid::parse(twig)).is_null());
+        CHECK(editor.scene().world().entity_count() == count);
+        CHECK(editor.context().undo().revision() == before);
+    }
+
     TEST_CASE("entity.set_parent - keeps the world transform by default and undo restores the old parent") {
         editor_test::headless_editor editor = {};
         const std::string parent = editor.create_entity("Parent");
@@ -881,6 +957,26 @@ TEST_SUITE("editor/commands_entity") {
         (void) editor.ok("selection.clear");
         const core::json::document whole = editor.ok("view.focus");
         CHECK(whole.root()["bounds"]["max"][1].as_f32() == doctest::Approx(4.5f));
+    }
+
+    TEST_CASE("entity.restore - a repeated archive names the argument without an internal handle") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Root");
+        const auto root = editor.scene().find_guid(*core::uuid::parse(guid));
+        const auto archive = support::capture_subtree(editor.scene(), root);
+        CONJURE_REQUIRE_OK(archive);
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", guid}}));
+        const auto args = core::json::object({{"archive", archive.value()}});
+        (void) editor.ok("entity.restore", args);
+        const auto before = editor.context().undo().revision();
+        const auto restored = editor.scene().find_guid(*core::uuid::parse(guid));
+        REQUIRE_FALSE(restored.is_null());
+        const auto again = editor.send("entity.restore", args);
+        REQUIRE_FALSE(again.ok);
+        CHECK(again.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(again.errorMessage == "args.archive: an object with one of its guids is already in the scene");
+        CHECK(editor.scene().find_guid(*core::uuid::parse(guid)) == restored);
+        CHECK(editor.context().undo().revision() == before);
     }
 
     TEST_CASE("entity.create / create_many / restore - parent null creates at the scene root") {

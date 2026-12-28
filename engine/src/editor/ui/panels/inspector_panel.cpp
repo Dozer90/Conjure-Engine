@@ -942,7 +942,8 @@ namespace conjure::editor::ui {
             std::vector<component_choice> rows = {};
             std::unordered_map<std::string, usize> counts = {};
             for (const ecs::component_info &info : context.components().types()) {
-                if (!access::is_editable(info) || info.is_tag() || scene_managed_component(scene, info.id)) {
+                if (!access::is_editable(info) || info.id == scene.ids().disabled ||
+                    scene_managed_component(scene, info.id)) {
                     continue;
                 }
                 const auto registered = info.name.view();

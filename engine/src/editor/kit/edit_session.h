@@ -76,6 +76,7 @@ namespace conjure::editor::kit {
             u32 mHeldNumber = 0;                // mouse hold, even before the first change
             i32 mHeldNumberFrame = -1;
             u32 mDragOwner = 0;
+            u32 mDragItem = 0;                 // active item of a surface that reported a drag
             u64 mDrags = 0;                     // how many drags reported a change since the session was made
             i32 mDragFrame = -1;                // the ImGui frame in which the last of them reported one
             i32 mEscapedUnchangedFrame = -1;    // the ImGui frame in which Escape ended an edit with nothing to revert
@@ -222,6 +223,11 @@ namespace conjure::editor::kit {
             [[nodiscard]] std::optional<math::vec2> number_press(bool includeHeld) const noexcept;
 
             /// <summary>
+            /// Whether the pointer still holds a value, including a number before the first change.
+            /// </summary>
+            [[nodiscard]] bool holds_value() const noexcept;
+
+            /// <summary>
             /// Starts the drag of the float field 'id' from 'start' (a drag of another field is forgotten).
             /// </summary>
             void begin_drag(u32 id, f64 start) noexcept;
@@ -256,6 +262,9 @@ namespace conjure::editor::kit {
             /// Ends the current drag.
             /// </summary>
             void end_drag() noexcept;
+
+            /// <summary>Releases the value held across a scene change without restoring the old value.</summary>
+            void release_held_value() noexcept;
 
             /// <summary>
             /// Notes that a drag writes a value in this frame, 'started' with its first: a number field's, or one of a

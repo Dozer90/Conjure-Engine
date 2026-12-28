@@ -7,6 +7,7 @@
 #include "conjure/scene/transform_system.h"
 
 #include "conjure/core/assert.h"
+#include "conjure/core/hash.h"
 #include "conjure/core/log.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/ecs/archetype.h"
@@ -456,7 +457,7 @@ ecs::entity scene::find_path(std::string_view path) const {
     }
     ecs::entity current = ecs::NULL_ENTITY;
     for (usize level = 0; level < segments.size(); ++level) {
-        const core::string_id wanted(segments[level]);
+        const auto wanted = core::string_id::from_hash(core::hash::fnv1a64(segments[level]));
         ecs::entity next = ecs::NULL_ENTITY;
         if (level == 0) {
             for (const root_entry &entry : roots()) {

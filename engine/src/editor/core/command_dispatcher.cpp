@@ -770,7 +770,11 @@ namespace conjure::editor {
             protocol_request wrapped = {};
             wrapped.id = null_id();
             wrapped.command = request.name;
-            wrapped.args = request.args;
+            // Only a file edit may rewrite the arguments in prepare(). Otherwise the caller owns them
+            // throughout the synchronous replay, even a batch with every archived entity in it.
+            if (request.fileEdit) {
+                wrapped.args = request.args;
+            }
             wrapped.clientId = clientId;
             outRan = false;
             const auto prepared = step.prepare(*mContext, request.fileEdit, backwards, wrapped, {}, opposite);
@@ -781,7 +785,8 @@ namespace conjure::editor {
                 return step_failure{};
             }
             const bool outer = std::exchange(mProjectLocked, mProjectLocked || step.projectLock.held());
-            const auto response = dispatch_internal(wrapped, {request.fileEdit.get(), backwards});
+            const auto args = request.fileEdit ? wrapped.args.root() : request.args.root();
+            const auto response = dispatch_internal(wrapped, {request.fileEdit.get(), backwards}, args);
             mProjectLocked = outer;
             if (response.has_value() && !response->ok) {
                 const std::string message = std::format(
@@ -803,7 +808,7 @@ namespace conjure::editor {
             }
             // Successful history commands discard their fresh inverses. Keep the retained deletion's
             // ownership current if an IDE kept or moved the project file before this redo.
-            if (!backwards && wrapped.command == "script.delete" && wrapped.args.root()["project"].as_bool() &&
+            if (!backwards && wrapped.command == "script.delete" && args["project"].as_bool() &&
               response.has_value()) {
                 const bool removed = response->result.root()["projectRemoved"].as_bool();
                 support::note_script_project_removal(request.fileEdit, removed);
@@ -946,7 +951,8 @@ namespace conjure::editor {
 
     std::optional<protocol_response> command_dispatcher::dispatch_internal(
       const protocol_request &request,
-      file_history_step files
+      file_history_step files,
+      core::json::value heldArgs
     ) {
         const core::json::value id = request.id.root();
         const command_descriptor *descriptor = mRegistry->find(request.command);
@@ -985,7 +991,7 @@ namespace conjure::editor {
         }
 
         const compiled_schema *schema = mRegistry->args_schema(request.command);
-        const core::json::value args = request.args.root();
+        const core::json::value args = heldArgs.is_valid() ? heldArgs : request.args.root();
         if (schema != nullptr) {
             const core::result<void> valid = schema->validate(
               args.is_valid() ? args : core::json::document::object().root(),
@@ -1035,6 +1041,14 @@ namespace conjure::editor {
                     break;
             }
             return make_error_response(id, *refused, std::move(message), std::move(preconditionDetails));
+        }
+
+        // Each batch member goes through this check, so a batch of reads stays available during a drag.
+        if (request.clientId != 0 && mSuppressRecording == 0 && request.command != "editor.batch" &&
+            mContext->is_dragging() && support::waits_for_drag(*descriptor)) {
+            return make_error_response(
+              id, protocol_error_code::BUSY, "An edit is in progress in the editor. Retry after the drag ends."
+            );
         }
 
         const core::json::document emptyArgs = core::json::document::object();
@@ -1087,7 +1101,7 @@ namespace conjure::editor {
             pending.allowUnrecorded = request.allowUnrecorded;
             pending.flags = descriptor->flags;
             // Only the entity form marks an instance in the scene. The model form creates a file alone.
-            if (request.command == "prefab.create" && request.args.root().contains("asset")) {
+            if (request.command == "prefab.create" && args.contains("asset")) {
                 pending.flags |= command_flags::ON_DISK;
             }
             pending.clientId = request.clientId;

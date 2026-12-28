@@ -1,4 +1,5 @@
 #include "conjure/editor/headless_runner.h"
+#include "editor/core/path_text.h"
 
 #include "conjure/editor/editor_application.h"
 #include "conjure/editor/editor_error.h"
@@ -109,7 +110,7 @@ namespace conjure::editor {
             if (!file.is_open()) {
                 return core::make_error(
                   protocol_error_code::IO_ERROR,
-                  std::format("--out: cannot write '{}'", options.outputFile.generic_string())
+                  std::format("--out: cannot write '{}'", support::shown_path(options.outputFile))
                 );
             }
             out = &file;
@@ -285,7 +286,7 @@ namespace conjure::editor {
         if (!input.is_open()) {
             return core::make_error(
               protocol_error_code::INVALID_ARGS,
-              std::format("--exec: cannot read '{}'", file.generic_string())
+              std::format("--exec: cannot read '{}'", support::shown_path(file))
             );
         }
         std::stringstream buffer = {};
@@ -294,7 +295,7 @@ namespace conjure::editor {
         if (!requests.has_value()) {
             return core::make_error(
               protocol_error_code::INVALID_ARGS,
-              std::format("--exec: cannot parse '{}': {}", file.generic_string(), requests.get_error().message())
+              std::format("--exec: cannot parse '{}': {}", support::shown_path(file), requests.get_error().message())
             );
         }
         return requests;
@@ -365,7 +366,7 @@ namespace conjure::editor {
     void headless_runner::expand_placeholders(protocol_request &request, const std::filesystem::path &projectRoot) {
         core::json::writer out = {};
         bool changed = false;
-        expand_value(out, request.args.root(), projectRoot.generic_string(), changed);
+        expand_value(out, request.args.root(), support::shown_path(projectRoot), changed);
         if (!changed) {
             return;
         }

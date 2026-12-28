@@ -356,6 +356,34 @@ namespace {
 
 TEST_SUITE("editor/command_dispatcher") {
 
+    TEST_CASE("command_dispatcher - history reads plain arguments directly from the held step") {
+        editor_test::headless_editor editor = {};
+        command_descriptor inspect = {};
+        inspect.name = "test.borrow";
+        inspect.summary = "Reads the stored archive.";
+        inspect.argsSchema = R"({"type":"object","additionalProperties":true})";
+        inspect.resultSchema = R"({"type":"object"})";
+        inspect.flags = command_flags::READ_ONLY;
+        inspect.owner = "test";
+        const auto args = core::json::object({{"archive", std::string(4096, 'a')}});
+        const std::array<command_inverse, 1> undo = {command_inverse{"test.borrow", args}};
+        const std::array<command_request, 1> redo = {command_request{"test.borrow", args}};
+        const void *expected = nullptr;
+        usize calls = 0;
+        inspect.handler = [&](command_invocation &invocation) -> core::result<command_outcome> {
+            const void *source = invocation.args["archive"].as_string().data();
+            CHECK(source == expected);
+            ++calls;
+            return command_outcome{};
+        };
+        CONJURE_REQUIRE_OK(editor.context().registry().add(std::move(inspect)));
+        expected = undo.front().args.root()["archive"].as_string().data();
+        CONJURE_REQUIRE_OK(editor.context().dispatcher().dispatch_inverses(undo, 0));
+        expected = redo.front().args.root()["archive"].as_string().data();
+        CONJURE_REQUIRE_OK(editor.context().dispatcher().dispatch_replays(redo, 0));
+        CHECK(calls == 2);
+    }
+
     TEST_CASE("command_dispatcher - run_step collects the undo pair in the caller's entry") {
         editor_test::headless_editor editor = {};
         const std::string guid = editor.create_entity("Stepped");

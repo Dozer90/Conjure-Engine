@@ -329,10 +329,17 @@ namespace conjure::editor::support {
     [[nodiscard]] core::result<void> require_applied_imports_or_discard(const command_invocation &invocation);
 
     /// <summary>
-    /// Refuses 'command', INVALID_REQUEST, while any client's transaction is open, the sender's own included. Its end
-    /// pushes one entry at the cursor of the history the command would move or clear (04_editor.md D4).
+    /// A write, including a history or scene change without a MUTATES flag, must wait for a person's drag.
     /// </summary>
-    [[nodiscard]] core::result<void> require_no_transaction(editor_context &context, std::string_view command);
+    [[nodiscard]] bool waits_for_drag(const command_descriptor &descriptor) noexcept;
+
+    /// <summary>
+    /// Split other clients' groups for the person. A program must wait until no active group remains.
+    /// </summary>
+    [[nodiscard]] core::result<void> require_no_transaction(
+      const command_invocation &invocation,
+      std::string_view command
+    );
 
     /// <summary>
     /// A failing history step or batch child tells its caller whether all files are back where they

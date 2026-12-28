@@ -1,6 +1,7 @@
 #include "editor/ui/folder_picker.h"
 
 #include "editor/core/asset_move_files.h"
+#include "editor/core/commands/script_files.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
@@ -275,11 +276,16 @@ namespace conjure::editor::ui::support {
             }
         }
 
+        [[nodiscard]] bool is_script(new_item item) {
+            return item == new_item::SCRIPT || item == new_item::EMPTY_SCRIPT;
+        }
+
         [[nodiscard]] std::string_view ending(new_item item) {
             switch (item) {
                 case new_item::FOLDER: return {};
                 case new_item::MATERIAL: return ".cmat";
-                case new_item::SCRIPT: return ".cs";
+                case new_item::SCRIPT:
+                case new_item::EMPTY_SCRIPT: return ".cs";
                 case new_item::PREFAB: return ".prefab.json";
                 case new_item::SCENE: return ".scene.json";
             }
@@ -290,9 +296,9 @@ namespace conjure::editor::ui::support {
           editor_context &context, std::string_view folder, std::string_view name, new_item item
         ) {
             // Trim the candidate, leaving the space after a word in the live edit buffer.
-            name = item == new_item::SCRIPT ? core::str::trim(name) : core::str::trim(name, " ");
+            name = is_script(item) ? core::str::trim(name) : core::str::trim(name, " ");
             if (name.empty()) {
-                return item == new_item::SCRIPT ? "Enter a name for the script." : "Enter a name.";
+                return is_script(item) ? "Enter a name for the script." : "Enter a name.";
             }
             if (name.find_first_of(R"(/\:*?"<>|)") != std::string_view::npos) {
                 return R"(A name can't contain / \ : * ? " < > |)";
@@ -302,8 +308,17 @@ namespace conjure::editor::ui::support {
             if (core::str::is_valid_identifier(stem) && !core::vfs::path_utils::is_portable_name(stem)) {
                 return "Windows reserves this name. Choose another name.";
             }
-            if (item == new_item::SCRIPT && !core::str::is_valid_identifier(name)) {
+            if (is_script(item) && !core::str::is_valid_identifier(name)) {
                 return "Use a C# class name: letters, digits and underscores, not starting with a digit.";
+            }
+            if (is_script(item) && !editor::support::valid_script_class(name)) {
+                return "C# reserves this word. Choose another name.";
+            }
+            if (is_script(item)) {
+                const auto which = item == new_item::EMPTY_SCRIPT ? "Empty" : "Behaviour";
+                if (const auto reason = editor::support::script_template_problem(name, which); !reason.empty()) {
+                    return std::string(reason);
+                }
             }
             if (!moving::valid_name(name)) {
                 return "Use a single valid name without a path.";
@@ -323,13 +338,14 @@ namespace conjure::editor::ui::support {
                 switch (item) {
                     case new_item::FOLDER: return "There is already a folder with this name";
                     case new_item::MATERIAL: return "There is already a material with this name";
-                    case new_item::SCRIPT: return "There is already a script with this name";
+                    case new_item::SCRIPT:
+                    case new_item::EMPTY_SCRIPT: return "There is already a script with this name";
                     case new_item::PREFAB: return "There is already a prefab with this name";
                     case new_item::SCENE: return "There is already a scene with this name";
                 }
             }
             const auto *database = context.asset_database();
-            if (item == new_item::SCRIPT) {
+            if (is_script(item)) {
                 for (const auto &part : path_from_utf8(folder)) {
                     const std::string text = utf8_from_path(part);
                     if (core::str::iequals(text, "bin") || core::str::iequals(text, "obj")) {
@@ -574,8 +590,8 @@ namespace conjure::editor::ui::support {
       bool waiting
     ) {
         dialog.form_row("Name");
-        const auto edit = kit::text_field(item == new_item::SCRIPT ? "name" : "path", name, {
-          .placeholder = item == new_item::SCRIPT ? "Mover" : "",
+        const auto edit = kit::text_field(is_script(item) ? "name" : "path", name, {
+          .placeholder = is_script(item) ? "Mover" : "",
           .role = kit::type_role::BODY,
           .height = kit::field_height::REGULAR,
           .marks = mInvalid ? kit::field_mark_flags::INVALID : kit::field_mark_flags::NONE,

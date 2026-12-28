@@ -5,8 +5,12 @@
        exports with, and by a build of a game's scripts (conjure/engine/project_scripts.h embeds the text). -->
 
   <!-- Existing scripts can have a member called Enabled that hides ScriptBehaviour.Enabled. -->
-  <PropertyGroup>
+  <PropertyGroup Condition="'$(ConjureAssetsDir)' == ''">
     <WarningsNotAsErrors>$(WarningsNotAsErrors);CS0108</WarningsNotAsErrors>
+  </PropertyGroup>
+  <!-- A game's scripts can also have lowercase class names, for example player. -->
+  <PropertyGroup Condition="'$(ConjureAssetsDir)' != ''">
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);CS0108;CS8981</WarningsNotAsErrors>
   </PropertyGroup>
 
   <!-- The source roots of an export. Maps the source paths of a project that source control gives no source root,

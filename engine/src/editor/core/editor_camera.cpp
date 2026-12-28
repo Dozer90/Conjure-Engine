@@ -330,7 +330,7 @@ namespace conjure::editor {
 
     core::result<void> editor_camera::apply_json(const core::json::value &value) {
         if (!value.is_object()) {
-            return core::make_error(protocol_error_code::INVALID_ARGS, "camera settings must be an object");
+            return core::make_error(protocol_error_code::INVALID_ARGS, "args: camera settings must be an object");
         }
 
         // Every member is validated into a local first and the camera is written only once all of them passed,
@@ -343,10 +343,10 @@ namespace conjure::editor {
         f32 nearPlane = mNearPlane;
         f32 farPlane = mFarPlane;
         if (value.contains("position")) {
-            CONJURE_TRY_ASSIGN(position, read_vec3(value["position"], "position"));
+            CONJURE_TRY_ASSIGN(position, read_vec3(value["position"], "args.position"));
         }
         if (value.contains("target")) {
-            CONJURE_TRY_ASSIGN(target, read_vec3(value["target"], "target"));
+            CONJURE_TRY_ASSIGN(target, read_vec3(value["target"], "args.target"));
         }
         if (value.contains("position") || value.contains("target")) {
             // set_look_at would silently keep the old direction for coincident points; a client gets an error.
@@ -354,7 +354,7 @@ namespace conjure::editor {
             if (!(glm::dot(offset, offset) >= MIN_DISTANCE * MIN_DISTANCE)) {
                 return core::make_error(
                   protocol_error_code::INVALID_ARGS,
-                  "position and target must be at least 0.01 apart"
+                  "args.position and args.target must be at least 0.01 apart"
                 );
             }
         }
@@ -362,14 +362,14 @@ namespace conjure::editor {
             // The wire unit is degrees (the catalogue: "vertical fov (degrees)"); radians stay internal.
             const core::json::value fov = value["fov"];
             if (!fov.is_number() || !(fov.as_f32() > 0.0f) || !(fov.as_f32() < MAX_FOV_DEGREES)) {
-                return core::make_error(protocol_error_code::INVALID_ARGS, "fov: expected degrees in (0, 180)");
+                return core::make_error(protocol_error_code::INVALID_ARGS, "args.fov: expected degrees in (0, 180)");
             }
             fovRadians = math::radians(fov.as_f32());
         }
         if (value.contains("orthographic")) {
             const core::json::value orthographicValue = value["orthographic"];
             if (!orthographicValue.is_bool()) {
-                return core::make_error(protocol_error_code::INVALID_ARGS, "orthographic: expected a boolean");
+                return core::make_error(protocol_error_code::INVALID_ARGS, "args.orthographic: expected a boolean");
             }
             orthographic = orthographicValue.as_bool();
         }
@@ -378,7 +378,7 @@ namespace conjure::editor {
             if (!height.is_number() || !(height.as_f32() > 0.0f)) {
                 return core::make_error(
                   protocol_error_code::INVALID_ARGS,
-                  "orthographicHeight: expected a positive number"
+                  "args.orthographicHeight: expected a positive number"
                 );
             }
             // Held to the camera's range, as a zoom is: the view is never zoomed in or out without end.
@@ -391,7 +391,9 @@ namespace conjure::editor {
                 farPlane = automatic ? 1000.0f : value["far"].as_f32(0.0f);
             }
             if (!(nearPlane > 0.0f) || !(farPlane > nearPlane)) {
-                return core::make_error(protocol_error_code::INVALID_ARGS, "near/far: 0 < near < far is required");
+                return core::make_error(
+                  protocol_error_code::INVALID_ARGS, "args.near and args.far: 0 < near < far is required"
+                );
             }
         }
 

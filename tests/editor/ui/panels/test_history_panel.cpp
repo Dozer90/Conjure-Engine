@@ -305,6 +305,29 @@ TEST_SUITE("editor/ui/panels/history_panel") {
         CHECK(stack.cursor() == 3);
     }
 
+    TEST_CASE("history_panel - clicks count the edits in an open client group") {
+        editor_test::headless_editor editor = {};
+        make_three(editor);
+        history_panel panel = {};
+        auto &context = editor.context();
+        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Tools"}}));
+        (void) editor.create_entity("d");
+        REQUIRE(context.undo().cursor() == 3);
+        SUBCASE("the first step") {
+            REQUIRE(panel.step_to(context, 0));
+            CHECK(context.undo().cursor() == 1);
+            CHECK(editor.scene().world().entity_count() == 1);
+        }
+        SUBCASE("Start") {
+            REQUIRE(panel.rewind(context));
+            CHECK(context.undo().cursor() == 0);
+            CHECK(editor.scene().world().entity_count() == 0);
+        }
+        REQUIRE(context.undo().size() == 4);
+        CHECK(context.undo().entries().back()->label == "Tools");
+        (void) editor.ok("editor.end_transaction");
+    }
+
     TEST_CASE("regression - #341 history_panel stops at the chosen row after skipping a blocked import") {
         editor_test::headless_editor editor = {};
         const auto file = editor_test::write_tiny_png(editor.project_directory() / "assets" / "row.png");

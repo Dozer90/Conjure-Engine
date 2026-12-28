@@ -4,6 +4,8 @@
 
 #include "editor_test_support.h"
 
+#include "editor/core/component_access.h"
+
 #include "conjure/core/json/document.h"
 #include "conjure/core/reflect/reflect.h"
 #include "conjure/core/uuid.h"
@@ -60,6 +62,85 @@ using namespace conjure;
 using namespace conjure::editor;
 
 TEST_SUITE("editor/commands_enum") {
+    TEST_CASE("component.add - unknown reflected members report their argument path before any write") {
+        editor_test::headless_editor editor = {};
+        auto *registry = editor.context().engine_context().components;
+        REQUIRE(registry != nullptr);
+        CONJURE_REQUIRE_OK(registry->register_component<command_enum_test::mixer>());
+        const auto guid = editor.create_entity("Object");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "test.mixer"}}));
+        const auto typo = core::json::object({{"projetion", 0}});
+        const auto camera = core::json::object({{"cameraData", typo}});
+        const auto bands = core::json::array({core::json::document::object(), core::json::object({{"outpt", 1}})});
+        const auto before = editor.context().undo().revision();
+        const auto revision = editor.context().revision();
+        const auto count = editor.scene().world().entity_count();
+        editor.context().set_scene_dirty(false);
+        std::string command = "component.add";
+        auto args = core::json::object({{"entity", guid}, {"type", "camera"}, {"value", camera}});
+        std::string path = "args.value.cameraData.projetion";
+        SUBCASE("initial camera") {}
+        SUBCASE("new entity") {
+            command = "entity.create";
+            args = core::json::object({{"components", core::json::object({{"camera", camera}})}});
+            path = "args.components.camera.cameraData.projetion";
+        }
+        SUBCASE("second override") {
+            command = "entity.create_many";
+            const auto patch = core::json::object({{"transform", core::json::object({{"positon", 2}})}});
+            args = core::json::object({
+              {"count", 2}, {"overrides", core::json::array({core::json::document::object(), patch})}
+            });
+            path = "args.overrides[1].transform.positon";
+        }
+        SUBCASE("array of structures") {
+            command = "component.set";
+            args = core::json::object({{"entity", guid}, {"path", "test.mixer.bands"}, {"value", bands}});
+            path = "args.value[1].outpt";
+        }
+        SUBCASE("whole object and last set") {
+            command = "component.set_many";
+            args = core::json::object({{"sets", core::json::array({
+              core::json::object({{"entity", guid}, {"path", "transform.position.x"}, {"value", 3}}),
+              core::json::object({
+                {"entity", guid}, {"path", "test.mixer"}, {"value", core::json::object({{"bands", bands}})}
+              }),
+            })}});
+            path = "args.sets[1].value.bands[1].outpt";
+        }
+        const auto answer = editor.send(command, args);
+        CHECK(answer.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(answer.errorMessage.find(path) != std::string::npos);
+        CHECK(editor.scene().world().entity_count() == count);
+        CHECK(editor.context().revision() == revision);
+        CHECK(editor.context().undo().revision() == before);
+        CHECK_FALSE(editor.context().scene_dirty());
+        const auto x = editor.ok("component.get", core::json::object({
+          {"entity", guid}, {"path", "transform.position.x"}
+        }));
+        CHECK(x.root()["value"].as_f32() == 0.0f);
+        CHECK_FALSE(editor.scene().world().has_raw(
+          editor.scene().find_guid(*core::uuid::parse(guid)), registry->id_of<renderer::camera_component>()
+        ));
+    }
+
+    TEST_CASE("component.set - the command name check accepts every editable component's own JSON") {
+        editor_test::headless_editor editor = {};
+        const auto &registry = editor.context().components();
+        usize checked = 0;
+        for (const ecs::component_info &info : registry.types()) {
+            if (!editor::access::is_editable(info) || !registry.is_available(info.id)) {
+                continue;
+            }
+            CAPTURE(info.name.view());
+            const auto value = editor::access::default_component(editor.scene(), info.id);
+            CONJURE_REQUIRE_OK(value);
+            CHECK_FALSE(editor::access::unknown_member(info, value->root()).has_value());
+            ++checked;
+        }
+        CHECK(checked > 0);
+    }
+
     TEST_CASE("regression - F159 component.add and set refuse unknown projection numbers before the first write") {
         editor_test::headless_editor editor = {};
         const std::string guid = editor.create_entity("Camera");

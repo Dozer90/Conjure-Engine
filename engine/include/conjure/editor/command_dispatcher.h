@@ -408,7 +408,8 @@ namespace conjure::editor {
 
             [[nodiscard]] std::optional<protocol_response> dispatch_internal(
               const protocol_request &request,
-              file_history_step files = {}
+              file_history_step files = {},
+              core::json::value heldArgs = {}
             );
 
             /// <summary>

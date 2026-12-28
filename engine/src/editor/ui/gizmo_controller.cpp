@@ -12,6 +12,7 @@
 #include "conjure/editor/persist_list.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/selection_set.h"
+#include "conjure/editor/undo_stack.h"
 
 #include "conjure/core/assert.h"
 
@@ -126,6 +127,17 @@ namespace conjure::editor::ui {
                 default:
                     return std::nullopt;
             }
+        }
+
+        // ImGuizmo's scale handle gives positive axis ratios alone, even in Universal.
+        // Already composed world deltas from other callers retain their original meaning.
+        [[nodiscard]] bool axis_scale(gizmo_operation operation, const math::mat4 &delta) noexcept {
+            if (operation != gizmo_operation::SCALE && operation != gizmo_operation::UNIVERSAL) {
+                return false;
+            }
+            const math::vec3 ratios(delta[0][0], delta[1][1], delta[2][2]);
+            return ratios.x > 0.0f && ratios.y > 0.0f && ratios.z > 0.0f &&
+              delta == glm::scale(math::mat4(1.0f), ratios);
         }
 
         [[nodiscard]] bool is_identity(const math::mat4 &matrix) noexcept {
@@ -257,7 +269,15 @@ namespace conjure::editor::ui {
         const bool wasOver = mOverHandle;
         mOverHandle = false;
         mLitAxis = std::nullopt;
-        if (!support::frame_is_open() || rectSize.x <= 1.0f || rectSize.y <= 1.0f) {
+        if (!support::frame_is_open()) {
+            return false;
+        }
+        if (mDragging && (mDragMoment != context.moment() || ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
+            end_drag(context);
+            return false;
+        }
+        if (rectSize.x <= 1.0f || rectSize.y <= 1.0f) {
+            end_drag(context);
             return false;
         }
         if (!context.has_scene() || context.selection().empty()) {
@@ -292,6 +312,12 @@ namespace conjure::editor::ui {
         const math::mat4 view = context.camera().view_matrix();
         const math::mat4 projection = context.camera().projection_matrix(rectSize.x / rectSize.y);
         math::mat4 pivot = mPivot;
+        // Universal draws the scale handles in the object's frame. Its centre move also snaps in the
+        // supplied frame, so give that handle world axes once it has the press.
+        if (mDragging && mDragOperation == gizmo_operation::UNIVERSAL && mSpace == gizmo_space::WORLD &&
+          ImGuizmo::GetActiveHandleType() == ImGuizmo::MT_MOVE_SCREEN) {
+            pivot = glm::translate(math::mat4(1.0f), math::vec3(mPivot[3]));
+        }
         math::mat4 delta = math::mat4(1.0f);
         // The open drag's operation, whatever was chosen since: only the handler of that operation ends the drag.
         const gizmo_operation operation = active_operation();
@@ -346,7 +372,7 @@ namespace conjure::editor::ui {
             mPivot = pivot;
             apply_delta(context, delta);
         }
-        if (!inUse && mDragging) {
+        if (mDragging && (!inUse || !down)) {
             end_drag(context);
         }
         return manipulated || applied;
@@ -358,41 +384,66 @@ namespace conjure::editor::ui {
         }
         scene::scene &scene = context.scene();
         core::json::document sets = core::json::document::array();
+        const bool scaling = axis_scale(active_operation(), deltaWorld);
+        bool joined = false;
+        const auto include = [&joined](bool &sent, bool changed) {
+            if (changed && !sent) {
+                sent = true;
+                joined = true;
+            }
+            return sent;
+        };
         for (dragged_entity &dragged : mDragged) {
             const ecs::entity entity = scene.find_guid(dragged.guid);
             if (entity.is_null()) {
                 continue;
             }
-            dragged.worldMatrix = deltaWorld * dragged.worldMatrix;
-            math::mat4 localMatrix = dragged.worldMatrix;
+            const auto stored = scene.local_transform_of(entity);
             const ecs::entity parent = scene.tree().parent_of(entity);
+            math::mat4 toLocal = math::mat4(1.0f);
             if (!parent.is_null()) {
-                const std::optional<math::transform> parentWorld = scene.world_transform_of(parent);
+                const auto parentWorld = scene.world_transform_of(parent);
                 if (parentWorld.has_value()) {
-                    localMatrix = glm::inverse(parentWorld->to_matrix()) * dragged.worldMatrix;
+                    toLocal = glm::inverse(parentWorld->to_matrix());
                 }
             }
-            const math::transform local = math::transform::from_matrix(localMatrix);
+            math::transform local = {};
+            if (scaling && stored.has_value()) {
+                // Stretching world axes can introduce shear. Keep the local frame and move only
+                // the roots' centres in world space. A single object stays exactly where it is.
+                local = *stored;
+                const math::vec3 ratios(deltaWorld[0][0], deltaWorld[1][1], deltaWorld[2][2]);
+                dragged.stretch *= ratios;
+                local.scale = dragged.initialScale * dragged.stretch;
+                if (mDragged.size() > 1) {
+                    const math::vec3 centre(mPivot[3]);
+                    const math::vec3 offset = math::vec3(dragged.worldMatrix[3]) - centre;
+                    dragged.worldMatrix[3] = math::vec4(centre + ratios * offset, 1.0f);
+                    local.position = math::vec3(toLocal * dragged.worldMatrix[3]);
+                }
+            } else {
+                dragged.worldMatrix = deltaWorld * dragged.worldMatrix;
+                local = math::transform::from_matrix(toLocal * dragged.worldMatrix);
+            }
             const std::string guid = dragged.guid.to_string();
             // Only the members the drag changed (editor UX round 2, item 22): a move sends its position alone, and a
             // rotate or scale sends what moved, so pinning that member alone leaves nothing of the drag unpinned.
-            const std::optional<math::transform> stored = scene.local_transform_of(entity);
             const bool moves = active_operation() == gizmo_operation::TRANSLATE;
-            if (!stored.has_value() || !same_member(local.position, stored->position)) {
+            if (include(dragged.sentPosition, !stored || !same_member(local.position, stored->position))) {
                 sets.push_back(core::json::object({
                   {"entity", guid},
                   {"path", "transform.position"},
                   {"value", editor::support::vec3_json(local.position)},
                 }));
             }
-            if (!moves && (!stored.has_value() || !same_member(local.rotation, stored->rotation))) {
+            if (!moves && include(dragged.sentRotation, !stored || !same_member(local.rotation, stored->rotation))) {
                 sets.push_back(core::json::object({
                   {"entity", guid},
                   {"path", "transform.rotation"},
                   {"value", editor::support::quat_json(local.rotation)},
                 }));
             }
-            if (!moves && (!stored.has_value() || !same_member(local.scale, stored->scale))) {
+            if (!moves && include(dragged.sentScale, !stored || !same_member(local.scale, stored->scale))) {
                 sets.push_back(core::json::object({
                   {"entity", guid},
                   {"path", "transform.scale"},
@@ -402,6 +453,11 @@ namespace conjure::editor::ui {
         }
         if (sets.root().size() == 0) {
             return;
+        }
+        // Coalescing keeps the first inverse and the last replay. A new member needs its own inverse,
+        // and every replay from then on must include it, even on a frame with only a tiny change.
+        if (joined) {
+            ++mDragSession;
         }
         ++mManipulations;
         (void) support::run_command(context, "component.set_many", core::json::object({{"sets", sets}}), mDragSession);
@@ -459,15 +515,21 @@ namespace conjure::editor::ui {
         }
         mDragging = false;
         mDragged.clear();
-        // ImGuizmo still holds the drag it started with this press; skipping it until the release lets the press
-        // end there instead of opening a second transaction.
+        // Scale and Rotate can miss a release over another window. Drop their capture too.
+        if (ImGui::GetCurrentContext() != nullptr && ImGuizmo::IsUsing()) {
+            ImGuizmo::Enable(false);
+            ImGuizmo::Enable(true);
+        }
         mAwaitRelease = ImGui::GetCurrentContext() != nullptr && ImGui::IsMouseDown(ImGuiMouseButton_Left);
-        support::fire_command(context, "editor.end_transaction", core::json::document::object());
+        if (context.undo().has_transaction(0)) {
+            support::fire_command(context, "editor.end_transaction", core::json::document::object());
+        }
     }
 
     void gizmo_controller::begin_drag(editor_context &context) {
         mDragging = true;
         mDragOperation = mOperation;
+        mDragMoment = context.moment();
         ++mDragSession;
         const std::string label = std::format(
           "{} {}",
@@ -498,6 +560,9 @@ namespace conjure::editor::ui {
             dragged_entity dragged = {};
             dragged.guid = guid;
             dragged.worldMatrix = world->to_matrix();
+            if (const auto local = scene.local_transform_of(entity)) {
+                dragged.initialScale = local->scale;
+            }
             mDragged.push_back(dragged);
             centroid += world->position;
             rotation = world->rotation;
@@ -508,7 +573,8 @@ namespace conjure::editor::ui {
         centroid /= static_cast<f32>(mDragged.size());
         math::transform pivot = {};
         pivot.position = centroid;
-        if (mDragged.size() == 1 && mSpace == gizmo_space::LOCAL) {
+        const bool scales = mOperation == gizmo_operation::SCALE || mOperation == gizmo_operation::UNIVERSAL;
+        if (mDragged.size() == 1 && (mSpace == gizmo_space::LOCAL || scales)) {
             pivot.rotation = rotation;
         }
         mPivot = pivot.to_matrix();

@@ -2,6 +2,7 @@
 
 #include "conjure/editor/editor_error.h"
 
+#include "conjure/core/hash.h"
 #include "conjure/core/string_utils.h"
 
 #include <format>
@@ -22,7 +23,7 @@ namespace conjure::editor {
             ecs::entity current = ecs::NULL_ENTITY;
             std::string walked = "";
             for (const std::string_view segment : segments) {
-                const core::string_id wanted(segment);
+                const auto wanted = core::string_id::from_hash(core::hash::fnv1a64(segment));
                 std::vector<ecs::entity> matches = {};
                 if (current.is_null()) {
                     for (const scene::root_entry &root : target.roots()) {

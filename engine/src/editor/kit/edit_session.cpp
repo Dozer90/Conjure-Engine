@@ -416,7 +416,30 @@ namespace conjure::editor::kit {
         mIntegerDragStart = 0;
     }
 
+    void edit_session::release_held_value() noexcept {
+        if (mContext != nullptr && ImGui::GetCurrentContext() == mContext && mContext->ActiveId != 0 &&
+          (mContext->ActiveId == mHeldNumber || mContext->ActiveId == mDragItem)) {
+            ImGui::ClearActiveID();
+        }
+        mDragItem = 0;
+        mHeldNumber = 0;
+        end_drag();
+    }
+
+    bool edit_session::holds_value() const noexcept {
+        if (number_press(true)) {
+            return true;
+        }
+        return mDragItem != 0 && mContext != nullptr && ImGui::GetCurrentContext() == mContext &&
+          mContext->ActiveId == mDragItem && mContext->ActiveIdIsAlive == mDragItem &&
+          mContext->IO.MouseDown[ImGuiMouseButton_Left] && !ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+    }
+
     void edit_session::report_drag(bool started) noexcept {
+        follow_context();
+        // A number field that went away during a drag can leave its owner behind.
+        const bool surface = mContext->ActiveId != mDragOwner && mContext->ActiveIdSource == ImGuiInputSource_Mouse;
+        mDragItem = surface ? mContext->ActiveId : 0;
         mDrags += started ? 1 : 0;
         mDragFrame = ImGui::GetFrameCount();
     }
@@ -453,6 +476,7 @@ namespace conjure::editor::kit {
         mEscapedUnchangedFrame = -1;
         mPasteRow = 0;
         mHeldNumber = 0;
+        mDragItem = 0;
         mHeldNumberFrame = -1;
         mDragFrame = -1;        // the count goes on: another drag never takes an earlier one's number
         end_drag();

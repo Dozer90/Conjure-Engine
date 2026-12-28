@@ -2303,10 +2303,10 @@ namespace conjure::editor::support {
         constexpr std::string_view PROJECT = "project://";
         std::filesystem::path relative = {};
         if (path.starts_with(ASSETS)) {
-            relative = path.substr(ASSETS.size());
+            relative = path_from(path.substr(ASSETS.size()));
         } else if (path.starts_with(PROJECT)) {
             // The same asset can also be reached through the project's folder.
-            const auto file = project->root_directory() / path.substr(PROJECT.size());
+            const auto file = project->root_directory() / path_from(path.substr(PROJECT.size()));
             relative = file.lexically_normal().lexically_relative(project->assets_directory());
         }
         if (relative.empty() || relative == "." || *relative.begin() == "..") {
@@ -2314,7 +2314,7 @@ namespace conjure::editor::support {
         }
         // Goes into project.json as it is on the disk now, like project.set_settings: what was changed there outside
         // Conjure stays, and a startup scene someone else chose meanwhile is not replaced.
-        const auto patch = core::json::object({{"startup_scene", relative.generic_string()}});
+        const auto patch = core::json::object({{"startup_scene", shown_path(relative)}});
         const auto save = [&]() -> core::result<void> {
             CONJURE_TRY_ASSIGN(auto file, read_project_settings(*project, patch.root(), false));
             auto &next = file.settings;
@@ -2335,7 +2335,7 @@ namespace conjure::editor::support {
             );
             return;
         }
-        CONJURE_LOG_INFO(LOG_EDITOR, "Set '{}' as the project's startup scene.", relative.generic_string());
+        CONJURE_LOG_INFO(LOG_EDITOR, "Set '{}' as the project's startup scene.", shown_path(relative));
     }
 
     void register_project_commands(command_registry &registry) {

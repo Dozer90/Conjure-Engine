@@ -1,5 +1,6 @@
 #include "conjure/editor/undo_stack.h"
 
+#include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/log_category.h"
 #include "editor/core/commands/command_support.h"
@@ -204,6 +205,7 @@ namespace conjure::editor {
         if (mFrozen) {
             return undo_push::IGNORED;
         }
+        order_edits(clientId);
         replay.clientId = clientId;
         mEdited = true;
         replay.coalesceKey = coalesceKey;
@@ -232,7 +234,11 @@ namespace conjure::editor {
 
         // Coalescing: the top undoable entry has the same non-zero key and the same single command.
         if (coalesceKey != 0 && mCursor > 0 && mCursor == mEntries.size()) {
-            undo_entry &top = mEntries[mCursor - 1];
+            auto &row = mEntries[mCursor - 1];
+            if (row.use_count() > 1 && row->coalesceKey == coalesceKey && row->clientId == clientId) {
+                row = std::make_shared<undo_entry>(*row);
+            }
+            undo_entry &top = *row;
             const bool sameKey = top.coalesceKey == coalesceKey && top.clientId == clientId;
             // Creation and removal may replace handles each time. Keep the archive identities in
             // order, still as a single step. Only ordinary, file-free history pairs can join here.
@@ -298,7 +304,45 @@ namespace conjure::editor {
         if (mFrozen || (entry.undo.empty() && entry.redo.empty())) {
             return undo_push::IGNORED;
         }
+        // A complete entry bypasses its own group too, in particular the files kept at Stop.
+        split_client_groups();
         return push_entry(std::move(entry));
+    }
+
+    bool undo_stack::can_undo_locally() const noexcept {
+        return can_undo() || has_client_edits();
+    }
+
+    bool undo_stack::can_redo_locally() const noexcept {
+        return can_redo() && !has_client_edits();
+    }
+
+    bool undo_stack::has_client_edits() const noexcept {
+        return std::ranges::any_of(mTransactions, [](const auto &group) {
+            return group.first != 0 && !group.second.undo.empty();
+        });
+    }
+
+    // A standalone stack has no dispatcher and its caller controls the ordering.
+    void undo_stack::order_edits(u32 clientId) {
+        if (mContext == nullptr || mTransactions.empty()) {
+            return;
+        }
+        std::erase(mInterrupted, clientId);
+        for (usize index = 0; index < mTransactions.size();) {
+            const u32 other = mTransactions[index].first;
+            if (other == 0 || other == clientId || std::ranges::find(mInterrupted, other) != mInterrupted.end()) {
+                ++index;
+                continue;
+            }
+            undo_entry next = {};
+            next.clientId = other;
+            next.label = mTransactions[index].second.label;
+            // Ending moves the entry out and erases this index. Use the usual size limits and warnings.
+            (void) mContext->end_transaction(other);
+            mTransactions.emplace_back(other, std::move(next));
+            mInterrupted.push_back(other);
+        }
     }
 
     core::result<void> undo_stack::begin_transaction(std::string_view label, u32 clientId) {
@@ -327,6 +371,7 @@ namespace conjure::editor {
         }
         undo_entry entry = std::move(position->second);
         mTransactions.erase(position);
+        std::erase(mInterrupted, clientId);
         if (entry.undo.empty() && entry.redo.empty()) {
             return undo_push::IGNORED;
         }
@@ -372,23 +417,23 @@ namespace conjure::editor {
         return transaction_of(clientId) != nullptr;
     }
 
-    std::optional<undo_entry> undo_stack::pop_for_undo() {
-        if (mCursor == 0) {
-            return std::nullopt;
+    std::shared_ptr<const undo_entry> undo_stack::begin_replay(bool undo) {
+        if (undo ? !can_undo() : !can_redo()) {
+            return nullptr;
         }
-        --mCursor;
         ++mRevision;
-        return mEntries[mCursor];
+        const usize index = undo ? --mCursor : mCursor++;
+        return mEntries[index];
+    }
+
+    std::optional<undo_entry> undo_stack::pop_for_undo() {
+        const auto entry = begin_replay(true);
+        return entry ? std::optional<undo_entry>(*entry) : std::nullopt;
     }
 
     std::optional<undo_entry> undo_stack::pop_for_redo() {
-        if (mCursor >= mEntries.size()) {
-            return std::nullopt;
-        }
-        const undo_entry entry = mEntries[mCursor];
-        ++mCursor;
-        ++mRevision;
-        return entry;
+        const auto entry = begin_replay(false);
+        return entry ? std::optional<undo_entry>(*entry) : std::nullopt;
     }
 
     bool undo_stack::discard_at_cursor(bool afterUndo) {
@@ -405,7 +450,7 @@ namespace conjure::editor {
             index = mCursor - 1;
             --mCursor;
         }
-        subtract_size(mEntries[index]);
+        subtract_size(*mEntries[index]);
         mEntries.erase(mEntries.begin() + static_cast<isize>(index));
         release_unused_links();
         ++mRevision;
@@ -430,7 +475,7 @@ namespace conjure::editor {
         if (afterUndo ? mCursor >= mEntries.size() : mCursor == 0) {
             return 0;
         }
-        undo_entry &entry = mEntries[afterUndo ? mCursor : mCursor - 1];
+        undo_entry &entry = *mEntries[afterUndo ? mCursor : mCursor - 1];
         const u64 before = u64{entry.byteSize} + entry.diskBytes;
         subtract_size(entry);
         add_size(entry);
@@ -454,8 +499,8 @@ namespace conjure::editor {
         // The redone entry stays, and what the loop above put after it.
         const usize keep = afterUndo ? 0 : 1 + (mCursor - blockedAt);
         while (is_over_size() && mCursor > keep) {
-            subtract_size(mEntries.front());
-            mEntries.front().expire_files();
+            subtract_size(*mEntries.front());
+            mEntries.front()->expire_files();
             mEntries.pop_front();
             --mCursor;
             ++mRevision;
@@ -547,8 +592,8 @@ namespace conjure::editor {
     std::vector<const undo_entry *> undo_stack::entries() const {
         std::vector<const undo_entry *> list = {};
         list.reserve(mEntries.size());
-        for (const undo_entry &entry : mEntries) {
-            list.push_back(&entry);
+        for (const auto &entry : mEntries) {
+            list.push_back(entry.get());
         }
         return list;
     }
@@ -556,14 +601,15 @@ namespace conjure::editor {
     void undo_stack::clear() {
         start_new();
         mTransactions.clear();
+        mInterrupted.clear();
     }
 
     void undo_stack::start_new() {
         mLinks.reset();
         mBeforePlay.reset();
         mEdited = false;
-        for (const undo_entry &entry : mEntries) {
-            entry.expire_files();
+        for (const auto &entry : mEntries) {
+            entry->expire_files();
         }
         mEntries.clear();
         for (auto &pair : mTransactions) {
@@ -668,7 +714,7 @@ namespace conjure::editor {
 
     void undo_stack::append(undo_entry entry) {
         add_size(entry);
-        mEntries.push_back(std::move(entry));
+        mEntries.push_back(std::make_shared<undo_entry>(std::move(entry)));
         mCursor = mEntries.size();
         ++mRevision;
     }
@@ -676,7 +722,7 @@ namespace conjure::editor {
     // The oldest step, or with only redo steps left the last of them: each needs those before it.
     void undo_stack::drop_oldest() {
         if (mCursor > 0) {
-            const undo_entry &oldest = mEntries.front();
+            const undo_entry &oldest = *mEntries.front();
             mLinksTrimmed = mLinksTrimmed && !holds_links(oldest);
             subtract_size(oldest);
             oldest.expire_files();
@@ -695,8 +741,8 @@ namespace conjure::editor {
         const auto rest = [this](usize first) {
             undo_size size = {mBytes, mDiskBytes};
             for (usize index = 0; index < first; ++index) {
-                size.memory -= mEntries[index].byteSize;
-                size.disk -= mEntries[index].diskBytes;
+                size.memory -= mEntries[index]->byteSize;
+                size.disk -= mEntries[index]->diskBytes;
             }
             return size;
         };
@@ -758,7 +804,14 @@ namespace conjure::editor {
     // blocked become an entry of their own at 'blockedAt', the cursor before the tail began to go: the oldest edit is
     // the last to come here.
     void undo_stack::drop_last_redo(usize blockedAt, bool expires) {
-        undo_entry entry = std::move(mEntries.back());
+        auto row = std::move(mEntries.back());
+        // Only a blocked restore can move commands out of a row still held by the dispatcher.
+        if (row.use_count() > 1 && std::ranges::any_of(row->undo, [](const command_inverse &inverse) {
+                return support::was_left_alone(inverse.fileEdit);
+            })) {
+            row = std::make_shared<undo_entry>(*row);
+        }
+        undo_entry &entry = *row;
         mLinksTrimmed = mLinksTrimmed && !holds_links(entry);
         subtract_size(entry);
         mEntries.pop_back();
@@ -772,7 +825,9 @@ namespace conjure::editor {
             return;
         }
         add_size(blocked);
-        mEntries.insert(mEntries.begin() + static_cast<isize>(blockedAt), std::move(blocked));
+        mEntries.insert(
+          mEntries.begin() + static_cast<isize>(blockedAt), std::make_shared<undo_entry>(std::move(blocked))
+        );
         ++mCursor;
     }
 

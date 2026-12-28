@@ -17,8 +17,10 @@
 #endif
 
 #include "conjure/core/reflect/json_conversion.h"
+#include "conjure/core/hash.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/scene/components.h"
+#include "conjure/scene/scene_error.h"
 #include "conjure/scene/transform_system.h"
 
 #include <algorithm>
@@ -28,6 +30,7 @@
 #include <optional>
 #include <span>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -230,7 +233,9 @@ namespace conjure::editor::support {
 
         // Validate the component values before creating even the template. Destroying a rejected entity
         // afterwards would still stamp the columns of the other entities sharing its chunk.
-        core::result<void> check_initial_values(command_invocation &invocation, const core::json::value &values) {
+        core::result<void> check_initial_values(
+          command_invocation &invocation, const core::json::value &values, std::optional<usize> index = std::nullopt
+        ) {
             // A replay has already passed preflight and may now include a seed with a legacy enum.
             if (!values.is_object() || invocation.context.dispatcher().replaying()) {
                 return core::result<void>::success();
@@ -244,6 +249,10 @@ namespace conjure::editor::support {
                   const ecs::component_id id,
                   access::resolve_component_type(registry, entry.key, &invocation.errorDetails)
                 );
+                if (auto bad = access::unknown_member(registry.info(id), entry.item)) {
+                    const auto path = index ? std::format("args.overrides[{}]", *index) : "args.components";
+                    return invalid_args(std::format("{}.{}{}", path, entry.key, *bad));
+                }
                 if (id == invocation.context.scene().ids().localTransform) {
                     CONJURE_TRY(access::read_pose(registry.info(id), entry.item, nullptr, access::write_source::EDIT));
                 } else if (registry.info(id).reflection != nullptr) {
@@ -251,6 +260,17 @@ namespace conjure::editor::support {
                 }
             }
             return core::result<void>::success();
+        }
+
+        [[nodiscard]] core::error parent_failure(
+          const core::error &failure, const scene::scene &scene, ecs::entity parent, std::string_view child
+        ) {
+            if (failure.is(scene::scene_error::HIERARCHY_TOO_DEEP)) {
+                return invalid_args(std::format(
+                  "args.parent: {} would be too deep under {}", child, access::describe_entity(scene, parent)
+                ));
+            }
+            return wrap(failure);
         }
 
         core::result<command_outcome> entity_create(command_invocation &invocation) {
@@ -295,7 +315,7 @@ namespace conjure::editor::support {
             }
             const core::result<ecs::entity> created = scene.create_entity(core::string_id(name), parent, index);
             if (!created.has_value()) {
-                return wrap(created.get_error());
+                return parent_failure(created.get_error(), scene, parent, "a new object");
             }
             const ecs::entity entity = created.value();
             if (wantedGuid.has_value()) {
@@ -372,6 +392,8 @@ namespace conjure::editor::support {
                 if (!guids.is_array() || guids.size() != count) {
                     return invalid_args("args.guids: expected exactly count uuids");
                 }
+                std::unordered_set<core::uuid> seen = {};
+                seen.reserve(count);
                 for (const core::json::value guidValue : guids) {
                     const std::optional<core::uuid> guid = core::uuid::parse(guidValue.as_string());
                     if (!guid.has_value() || guid->is_null()) {
@@ -380,18 +402,23 @@ namespace conjure::editor::support {
                     if (!scene.find_guid(*guid).is_null()) {
                         return invalid_args(std::format("args.guids: {} is already in use", guid->to_string()));
                     }
+                    if (!seen.insert(*guid).second) {
+                        return invalid_args(std::format("args.guids: {} is listed twice", guid->to_string()));
+                    }
                     wantedGuids.push_back(*guid);
                 }
             }
 
             CONJURE_TRY(check_initial_values(invocation, invocation.args["components"]));
+            usize patchIndex = 0;
             for (const core::json::value patch : overrides) {
-                CONJURE_TRY(check_initial_values(invocation, patch));
+                CONJURE_TRY(check_initial_values(invocation, patch, patchIndex));
+                ++patchIndex;
             }
             // The template carries the shared components; every copy gets its own guid and name.
             const core::result<ecs::entity> templateCreated = scene.create_entity(core::string_id(nameFormat), parent);
             if (!templateCreated.has_value()) {
-                return wrap(templateCreated.get_error());
+                return parent_failure(templateCreated.get_error(), scene, parent, "the new objects");
             }
             const ecs::entity templateEntity = templateCreated.value();
             seed_memo memo = make_seed_memo(context);
@@ -747,7 +774,16 @@ namespace conjure::editor::support {
               keepWorld ? scene::reparent_mode::KEEP_WORLD : scene::reparent_mode::KEEP_LOCAL;
             const core::result<void> moved = scene.set_parent(entity, parent, mode, index);
             if (!moved.has_value()) {
-                return wrap(moved.get_error());
+                const auto &failure = moved.get_error();
+                const auto child = access::describe_entity(scene, entity, invocation.args["entity"].as_string());
+                if (failure.is(scene::scene_error::SELF_PARENT)) {
+                    return invalid_args(std::format("args.parent: {} cannot be its own parent", child));
+                }
+                if (failure.is(scene::scene_error::HIERARCHY_CYCLE)) {
+                    const auto target = access::describe_entity(scene, parent, invocation.args["parent"].as_string());
+                    return invalid_args(std::format("args.parent: {} is a descendant of {}", target, child));
+                }
+                return parent_failure(failure, scene, parent, child);
             }
             if (wantedLocal.has_value() && previousLocal.has_value()) {
                 CONJURE_TRY(scene.set_local_transform(entity, *wantedLocal));
@@ -972,10 +1008,11 @@ namespace conjure::editor::support {
             const bool byName = invocation.args.contains("name");
             const bool byTag = invocation.args.contains("tag");
             const bool byLayer = invocation.args.contains("layer");
-            const core::string_id name(string_or(invocation.args, "name", ""));
+            const auto name = core::string_id::from_hash(core::hash::fnv1a64(string_or(invocation.args, "name", "")));
             // {tag: ""} means untagged, which is the null id (entity.get reports it as ""), not the hash of "".
             const std::string_view tagText = string_or(invocation.args, "tag", "");
-            const core::string_id tag = tagText.empty() ? core::string_id() : core::string_id(tagText);
+            const auto tag = tagText.empty() ? core::string_id() :
+              core::string_id::from_hash(core::hash::fnv1a64(tagText));
             CONJURE_TRY_ASSIGN(const u32 layer, u32_or(invocation.args, "layer", 0));
             if (byLayer && layer > 31) {
                 return invalid_args("args.layer: expected 0..31");

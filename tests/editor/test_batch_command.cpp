@@ -299,6 +299,66 @@ TEST_SUITE("editor/batch_command") {
         CHECK(editor.scene().world().entity_count() == 0);
     }
 
+    TEST_CASE("editor.begin_transaction - other writers split a group in edit order and preserve its label") {
+        editor_test::headless_editor editor = {};
+        editor_test::parked_client other(editor);
+        auto &stack = editor.context().undo();
+        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Tools"}}));
+        (void) editor.create_entity("first");
+        REQUIRE(other.dispatch("editor.state", core::json::document::object())->ok);
+        CHECK(stack.size() == 0);
+        const auto batch = core::json::object({
+          {"commands", core::json::array({create("middle")})}, {"label", "Other"}
+        });
+        REQUIRE(other.dispatch("editor.batch", batch)->ok);
+        REQUIRE(stack.size() == 2);
+        CHECK_FALSE(stack.has_open_transaction());
+        CHECK(stack.entries()[0]->label == "Tools");
+        CHECK(stack.entries()[1]->label == "Other");
+        (void) editor.create_entity("last");
+        (void) editor.create_entity("last too");
+        CHECK(stack.has_open_transaction());
+        (void) editor.ok("editor.end_transaction");
+        REQUIRE(stack.size() == 3);
+        CHECK(stack.entries()[2]->label == "Tools");
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().world().entity_count() == 2);
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().world().entity_count() == 1);
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().world().entity_count() == 0);
+        (void) editor.ok("history.redo");
+        CHECK(editor.scene().world().entity_count() == 1);
+    }
+
+    TEST_CASE("editor.begin_transaction - a local drag takes priority and other clients can read and retry") {
+        editor_test::headless_editor editor = {};
+        auto &stack = editor.context().undo();
+        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Agent"}}));
+        (void) editor.create_entity("first");
+        CONJURE_REQUIRE_OK(stack.begin_transaction("Drag", 0));
+        protocol_request local = {};
+        local.command = "entity.create";
+        local.args = core::json::object({{"name", "local"}});
+        local.clientId = 0;
+        REQUIRE(editor.context().dispatcher().dispatch(local)->ok);
+        REQUIRE(stack.size() == 1);
+        CHECK(stack.entries().front()->label == "Agent");
+        (void) editor.ok("editor.state");
+        const auto args = core::json::object({{"name", "retry"}});
+        CHECK(editor.fail("entity.create", args) == protocol_error_code::BUSY);
+        const auto batch = core::json::object({{"commands", core::json::array({create("another")})}});
+        CHECK(editor.fail("editor.batch", batch) == protocol_error_code::BUSY);
+        CHECK(editor.scene().world().entity_count() == 2);
+        CONJURE_REQUIRE_OK(editor.context().end_transaction(0));
+        (void) editor.ok("entity.create", args);
+        (void) editor.ok("editor.end_transaction");
+        REQUIRE(stack.size() == 3);
+        CHECK(stack.entries()[1]->label == "Drag");
+        CHECK(stack.entries()[2]->label == "Agent");
+        CHECK(editor.scene().world().entity_count() == 3);
+    }
+
     TEST_CASE("regression - F086 an atomic batch rolls back while playing") {
         editor_test::headless_editor editor = {};
         (void) editor.create_entity("keep");
@@ -333,6 +393,63 @@ TEST_SUITE("editor/batch_command") {
         CHECK(found.root()["total"].as_u64() == 0);
         CHECK(editor.scene().world().entity_count() == 1);
         CHECK(editor.context().undo().size() == entries);
+    }
+
+    TEST_CASE("editor.begin_transaction - local Undo splits the only group and a client waits for a held edit") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Agent"}}));
+        (void) editor.create_entity("First");
+        REQUIRE(context.undo().can_undo_locally());
+        protocol_request request = {};
+        request.command = "history.undo";
+        REQUIRE(context.dispatcher().dispatch(request)->ok);
+        CHECK(editor.scene().world().entity_count() == 0);
+        request.command = "history.redo";
+        REQUIRE(context.dispatcher().dispatch(request)->ok);
+        CHECK(editor.scene().world().entity_count() == 1);
+        context.set_value_drag(true);
+        CHECK(editor.fail("history.undo") == protocol_error_code::BUSY);
+        CHECK(editor.fail("scene.close", core::json::object({{"discard", true}})) == protocol_error_code::BUSY);
+        CHECK(editor.fail("history.redo") == protocol_error_code::BUSY);
+        CHECK(editor.fail("history.clear") == protocol_error_code::BUSY);
+        CHECK(editor.fail("scene.open", core::json::object({
+          {"path", "scenes/test"}, {"discard", true}
+        })) == protocol_error_code::BUSY);
+        CHECK(editor.fail("selection.set", core::json::object({
+          {"entities", core::json::array({})}
+        })) == protocol_error_code::BUSY);
+        CHECK(editor.fail("selection.box", core::json::object({
+          {"from", core::json::array({0, 0})}, {"to", core::json::array({1, 1})}
+        })) == protocol_error_code::BUSY);
+        CHECK(editor.fail("selection.clear") == protocol_error_code::BUSY);
+        context.set_value_drag(false);
+        (void) editor.create_entity("Last");
+        (void) editor.ok("editor.end_transaction");
+        REQUIRE(context.undo().size() == 2);
+        CHECK(context.undo().entries().back()->label == "Agent");
+    }
+
+    TEST_CASE("editor.begin_transaction - an interrupted label survives Close and Clear") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Keep Me"}}));
+        (void) editor.create_entity("First");
+        protocol_request request = {};
+        SUBCASE("Clear") {
+            request.command = "history.clear";
+        }
+        SUBCASE("Close") {
+            request.command = "scene.close";
+            request.args = core::json::object({{"discard", true}});
+        }
+        REQUIRE(editor.context().dispatcher().dispatch(request)->ok);
+        if (request.command == "scene.close") {
+            (void) editor.ok("scene.new", core::json::object({{"name", "Next"}}));
+        }
+        (void) editor.create_entity("After");
+        (void) editor.ok("editor.end_transaction");
+        REQUIRE(editor.context().undo().size() == 1);
+        CHECK(editor.context().undo().entries().front()->label == "Keep Me");
     }
 
     TEST_CASE("regression - F156 history.undo, redo and clear are INVALID_REQUEST while a transaction is open") {

@@ -6,10 +6,14 @@
 #include "editor_test_support.h"
 
 #include "conjure/core/json/document.h"
+#include "conjure/core/math.h"
+#include "conjure/core/reflect/reflect.h"
 #include "conjure/core/reflect/type_id.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/uuid.h"
+#include "conjure/ecs/component.h"
 #include "conjure/ecs/component_registry.h"
+#include "conjure/ecs/component_type_desc.h"
 #include "conjure/ecs/entity.h"
 #include "conjure/ecs/world.h"
 #include "conjure/editor/command_registry.h"
@@ -47,7 +51,22 @@
 using namespace conjure;
 using namespace conjure::editor;
 
+namespace command_test {
+    struct socket {
+        math::transform pose = {};
+    };
+}
+
+CONJURE_REFLECT_STRUCT(command_test::socket, "test.socket", CONJURE_FIELD(pose));
+CONJURE_COMPONENT(command_test::socket, "test.socket");
+
 namespace {
+    core::result<void> read_socket(void *component, const core::json::value &in) {
+        auto &socket = *static_cast<command_test::socket *>(component);
+        socket.pose.position.x = in["extra"].as_f32(socket.pose.position.x);
+        return core::result<void>::success();
+    }
+
     // A dynamic component whose registered name starts with the "transform" alias. Namespace-scope ids are
     // constant-initialised and never interned; intern() keeps the field name visible.
     const std::array<ecs::dynamic_field_desc, 1> RIG_FIELDS = {
@@ -170,7 +189,103 @@ TEST_SUITE("editor/commands_component") {
     }
 #endif
 
+    TEST_CASE("component.set - a module reader owns extra fields while reflection rejects them") {
+        editor_test::headless_editor editor = {};
+        auto desc = ecs::describe_component<command_test::socket>();
+        SUBCASE("custom reader") {
+            desc.serializer.readJson = &read_socket;
+        }
+        SUBCASE("reflection alone") {
+            REQUIRE(desc.serializer.readJson == nullptr);
+        }
+        auto &components = CONJURE_REQUIRE_NOT_NULL(editor.context().engine_context().components);
+        const auto id = components.register_described(desc);
+        CONJURE_REQUIRE_OK(id);
+        REQUIRE(components.info(id.value()).reflection != desc.reflection);
+        const auto guid = editor.create_entity("Socket");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "test.socket"}}));
+        const auto args = core::json::object({{"entity", guid}, {"path", "test.socket"}});
+        auto write = args;
+        write.set("value", core::json::object({{"extra", 7}}));
+        const auto result = editor.send("component.set", write);
+        if (desc.serializer.readJson != nullptr) {
+            CHECK(result.ok);
+        } else {
+            CHECK(result.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(result.errorMessage.find("args.value.extra") != std::string::npos);
+        }
+        const auto got = editor.ok("component.get", args);
+        const auto position = got.root()["value"]["pose"]["position"];
+        REQUIRE(position.is_array());
+        CHECK(position[0].as_f32() == (desc.serializer.readJson != nullptr ? 7.0f : 0.0f));
+    }
+
+    TEST_CASE("component.set - a described transform checks every member before applying an edit") {
+        editor_test::headless_editor editor = {};
+        auto &components = CONJURE_REQUIRE_NOT_NULL(editor.context().engine_context().components);
+        CONJURE_REQUIRE_OK(components.register_described(ecs::describe_component<command_test::socket>()));
+        const auto guid = editor.create_entity("Socket");
+        const auto offset = core::json::array({2, 3, 4});
+        const auto pose = core::json::object({
+          {"position", offset}, {"rotation", core::json::array({0, 0, 0, 1})}, {"scale", core::json::array({1, 1, 1})},
+        });
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", guid}, {"type", "test.socket"}, {"value", core::json::object({{"pose", pose}})},
+        }));
+        const auto before = editor.context().undo().revision();
+        const auto bad = core::json::object({{"positon", offset}, {"scale", offset}});
+        const auto field = core::json::object({{"entity", guid}, {"path", "test.socket.pose"}, {"value", bad}});
+        const auto reply = editor.send("component.set", field);
+        CHECK(reply.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(reply.errorMessage.find("args.value.positon") != std::string::npos);
+        const auto whole = editor.send("component.set", core::json::object({
+          {"entity", guid}, {"path", "test.socket"}, {"value", core::json::object({{"pose", bad}})},
+        }));
+        CHECK(whole.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(whole.errorMessage.find("args.value.pose.positon") != std::string::npos);
+        const auto vector = editor.send("component.set", core::json::object({
+          {"entity", guid}, {"path", "test.socket.pose.position"}, {"value", core::json::object({{"x", 1}})},
+        }));
+        REQUIRE_FALSE(vector.ok);
+        CHECK(vector.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(vector.errorMessage.find("unknown field") == std::string::npos);
+        CHECK(vector.errorMessage.find("array") != std::string::npos);
+        CHECK(editor.context().undo().revision() == before);
+        const auto args = core::json::object({{"entity", guid}, {"path", "test.socket.pose"}});
+        const auto got = editor.ok("component.get", args);
+        CHECK(got.root()["value"]["scale"][0].as_f32() == 1.0f);
+        CHECK(got.root()["value"]["position"][0].as_f32() == 2.0f);
+    }
+
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("component.set - retired slope units name the radians field without converting a command") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Climber");
+        const auto degrees = core::json::object({{"maxSlopeAngleDegrees", 30}});
+        const auto check = [](const auto &reply) {
+            REQUIRE_FALSE(reply.ok);
+            CHECK(reply.errorMessage.find("maxSlopeAngleDegrees") != std::string::npos);
+            CHECK(reply.errorMessage.find("maxSlopeAngleRadians") != std::string::npos);
+            CHECK(reply.errorMessage.find("radians") != std::string::npos);
+        };
+        const auto target = core::json::object({{"entity", guid}, {"type", "character_controller"}});
+        auto add = target;
+        add.set("value", degrees);
+        check(editor.send("component.add", add));
+        (void) editor.ok("component.add", target);
+        const auto before = editor.context().undo().revision();
+        const auto whole = core::json::object({{"entity", guid}, {"path", "character_controller"}, {"value", degrees}});
+        check(editor.send("component.set", whole));
+        check(editor.send("component.set_many", core::json::object({{"sets", core::json::array({whole})}})));
+        check(editor.send("component.set", core::json::object({
+          {"entity", guid}, {"path", "character_controller.maxSlopeAngleDegrees"}, {"value", 30},
+        })));
+        CHECK(editor.context().undo().revision() == before);
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", guid}, {"path", "character_controller.maxSlopeAngleRadians"}, {"value", 0.5f},
+        }));
+    }
+
     TEST_CASE("joint - the partner inside a copied door set remaps through Duplicate and prefab placement") {
         editor_test::headless_editor editor = {};
         const auto frame = editor.create_entity("Frame");
@@ -347,6 +462,16 @@ TEST_SUITE("editor/commands_component") {
             CHECK(after.root()["anchor"][2].as_f32() == 5.0f);
         }
         SUBCASE("a bad final combination rolls back and a later edit cannot mask a type error") {
+            const auto reply = editor.send("component.set_many", sets(core::json::array({
+              edit(frame, "joint.frequency", 4.0), edit(door, "joint.minimumLength", "bad"), maximum,
+            })));
+            REQUIRE_FALSE(reply.ok);
+            CHECK(reply.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(reply.errorMessage.find("args.sets[1]") != std::string::npos);
+            CHECK(reply.errorMessage.find("Door") != std::string::npos);
+            CHECK(reply.errorMessage.find(door) != std::string::npos);
+            CHECK(editor.world_hash() == before);
+            CHECK(editor.context().undo().cursor() == depth);
             for (const auto &bad : {
               core::json::array({edit(frame, "joint.frequency", 4.0), minimum, edit(door, "joint.maximumLength", 2.0)}),
               core::json::array({edit(door, "joint.minimumLength", "bad"), minimum, maximum}),
@@ -1207,6 +1332,90 @@ TEST_SUITE("editor/commands_component") {
         });
         (void) editor.ok("component.set_many", core::json::object({{"sets", two}}));
         CHECK(last_label() == "Set 2 values");
+    }
+
+    TEST_CASE("component.set_many - a missing layer names the object and the entry before any write") {
+        editor_test::headless_editor editor = {};
+        const auto first = editor.create_entity("Base");
+        const auto second = editor.create_entity("Roof");
+        const auto before = core::json::object({{"index", 2}});
+        const auto target = core::json::object({{"entity", first}, {"type", "layer"}, {"value", before}});
+        (void) editor.ok("component.add", target);
+        const auto history = editor.context().undo().revision();
+        const auto edit = core::json::object({{"entity", first}, {"path", "layer.index"}, {"value", 4}});
+        auto missing = core::json::object({{"entity", second}, {"path", "layer.index"}, {"value", 3}});
+        const auto batch = [&]() {
+            const auto sets = core::json::array({edit, missing});
+            const auto reply = editor.send("component.set_many", core::json::object({{"sets", sets}}));
+            CHECK_FALSE(reply.ok);
+            CHECK(reply.errorMessage.find("args.sets[1]") != std::string::npos);
+            return reply;
+        };
+        const auto check = [&](const auto &reply) {
+            CHECK(reply.errorCode == protocol_error_code::COMPONENT_NOT_FOUND);
+            CHECK(reply.errorMessage.find("Roof") != std::string::npos);
+            CHECK(reply.errorMessage.find(second) != std::string::npos);
+            CHECK(reply.errorMessage.find("layer") != std::string::npos);
+        };
+        check(batch());
+        check(editor.send("component.set", missing));
+        missing.set("path", "layer");
+        missing.set("value", before);
+        check(batch());
+        check(editor.send("component.set_enabled", core::json::object({
+          {"entity", second}, {"type", "layer"}, {"enabled", false},
+        })));
+        check(editor.send("component.get", core::json::object({{"entity", second}, {"path", "layer"}})));
+        auto &scene = editor.scene();
+        const auto entity = scene.find_guid(*core::uuid::parse(second));
+        const auto write = access::write_component(scene, entity, scene.ids().layer, before.root());
+        REQUIRE_FALSE(write.has_value());
+        CHECK(write.get_error().message().find("Roof") != std::string::npos);
+        const auto remove = access::remove_component(scene, entity, scene.ids().layer);
+        REQUIRE_FALSE(remove.has_value());
+        CHECK(remove.get_error().message().find("Roof") != std::string::npos);
+        missing.set("path", "layer.notAnIndex");
+        (void) batch();
+        missing.set("path", "layer");
+        missing.set("entity", core::uuid::generate().to_string());
+        (void) batch();
+        missing.set("entity", second);
+        missing.set("path", "transform.position.x");
+        missing.set("value", "bright");
+        const auto wrong = batch();
+        CHECK(wrong.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(wrong.errorMessage.find("Roof") != std::string::npos);
+        CHECK(wrong.errorMessage.find(second) != std::string::npos);
+        missing.set("path", "transform.rotation");
+        missing.set("value", core::json::array({0, 0, 0, 0}));
+        const auto rotation = batch();
+        CHECK(rotation.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(rotation.errorMessage.find("Roof") != std::string::npos);
+        CHECK(rotation.errorMessage.find(second) != std::string::npos);
+        CHECK(editor.context().undo().revision() == history);
+        const auto read = editor.ok("component.get", core::json::object({{"entity", first}, {"path", "layer.index"}}));
+        CHECK(read.root()["value"].as_i64() == 2);
+    }
+
+    TEST_CASE("component.set_many - a bad enum identifies its entry and object before applying edits") {
+        editor_test::headless_editor editor = {};
+        const auto camera = editor.create_entity("Lens");
+        (void) editor.ok("component.add", core::json::object({{"entity", camera}, {"type", "camera"}}));
+        const auto before = editor.world_hash();
+        const auto revision = editor.context().undo().revision();
+        const auto sets = core::json::array({
+          core::json::object({{"entity", camera}, {"path", "transform.position.x"}, {"value", 4}}),
+          core::json::object({{"entity", camera}, {"path", "camera.cameraData.projection"}, {"value", 99}}),
+        });
+        const auto reply = editor.send("component.set_many", core::json::object({{"sets", sets}}));
+        REQUIRE_FALSE(reply.ok);
+        CHECK(reply.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(reply.errorMessage.find("args.sets[1]") != std::string::npos);
+        CHECK(reply.errorMessage.find("Lens") != std::string::npos);
+        CHECK(reply.errorMessage.find(camera) != std::string::npos);
+        CHECK(reply.errorMessage.find("PERSPECTIVE") != std::string::npos);
+        CHECK(editor.world_hash() == before);
+        CHECK(editor.context().undo().revision() == revision);
     }
 
     TEST_CASE("component.set_many - one undo entry, all or nothing") {

@@ -124,6 +124,13 @@ TEST_SUITE("editor/headless_runner") {
         );
     }
 
+    TEST_CASE("headless_runner - expanding the project path produces UTF-8 command text") {
+        protocol_request request = {};
+        request.args = core::json::object({{"source", "${project}/icon.png"}});
+        headless_runner::expand_placeholders(request, std::filesystem::path(u8"city/\u6771\u4eac"));
+        CHECK(request.args.root()["source"].as_string() == "city/\xE6\x9D\xB1\xE4\xBA\xAC/icon.png");
+    }
+
     TEST_CASE("headless_runner::expand_placeholders - replaces ${project} in every string argument") {
         protocol_request request = {};
         request.command = "asset.import";

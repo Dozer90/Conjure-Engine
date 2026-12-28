@@ -1,4 +1,5 @@
 #include "editor/core/commands/command_support.h"
+#include "editor/core/path_text.h"
 #include "editor/core/component_access.h"
 
 #include "conjure/editor/command_dispatcher.h"
@@ -10,6 +11,7 @@
 #include "conjure/core/assert.h"
 #include "conjure/core/dynamic_library.h"
 #include "conjure/core/error.h"
+#include "conjure/core/hash.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/native_path.h"
 #include "conjure/core/string_utils.h"
@@ -21,6 +23,7 @@
 #include "conjure/scene/components.h"
 #include "conjure/scene/hierarchy.h"
 #include "conjure/scene/prefab.h"
+#include "conjure/scene/scene_error.h"
 #include "conjure/scene/scene_serializer.h"
 
 #include <algorithm>
@@ -69,19 +72,19 @@ namespace conjure::editor::support {
         std::error_code error = {};
         const std::filesystem::file_status status = std::filesystem::status(core::native_path(path), error);
         if (status.type() == std::filesystem::file_type::not_found) {
-            return path_not_found(std::format("cannot read '{}': no such file or folder", path.generic_string()));
+            return path_not_found(std::format("cannot read '{}': no such file or folder", shown_path(path)));
         }
         // file_type::none: status() itself failed for a reason other than "not found", and that reason says more
         // than the caller's.
         if (status.type() == std::filesystem::file_type::none && error) {
             return io_error(std::format(
-              "cannot read '{}': {}", path.generic_string(), core::system_error_message(error)
+              "cannot read '{}': {}", shown_path(path), core::system_error_message(error)
             ));
         }
         if (reason.empty()) {
-            return io_error(std::format("cannot read '{}'", path.generic_string()));
+            return io_error(std::format("cannot read '{}'", shown_path(path)));
         }
-        return io_error(std::format("cannot read '{}': {}", path.generic_string(), reason));
+        return io_error(std::format("cannot read '{}': {}", shown_path(path), reason));
     }
 
     core::error read_failure(std::string_view path, const core::error &failure) {
@@ -125,7 +128,7 @@ namespace conjure::editor::support {
     }
 
     std::filesystem::path project_relative_path(const editor_context &context, std::string_view text) {
-        return project_relative_path(context, std::filesystem::path(std::string(text)));
+        return project_relative_path(context, path_from(text));
     }
 
     core::error wrap(const core::error &failure) {
@@ -391,6 +394,9 @@ namespace conjure::editor::support {
           index
         );
         if (!restored.has_value()) {
+            if (restored.get_error().is(scene::scene_error::DUPLICATE_GUID)) {
+                return invalid_args("args.archive: an object with one of its guids is already in the scene");
+            }
             return wrap(restored.get_error());
         }
         return restored.value();
@@ -552,7 +558,7 @@ namespace conjure::editor::support {
             if (indexed) {
                 continue;
             }
-            const ecs::component_id found = registry.find(core::string_id(candidate));
+            const auto found = registry.find(core::string_id::from_hash(core::hash::fnv1a64(candidate)));
             if (found.is_valid() && path.merge_component(count)) {
                 return found;
             }
@@ -664,8 +670,19 @@ namespace conjure::editor::support {
         return core::status::success();
     }
 
-    core::result<void> require_no_transaction(editor_context &context, std::string_view command) {
-        if (!context.undo().has_open_transaction()) {
+    bool waits_for_drag(const command_descriptor &descriptor) noexcept {
+        const std::string_view name = descriptor.name;
+        return has_flag(descriptor.flags, command_flags::MUTATES) || name == "history.undo" ||
+          name == "history.redo" || name == "history.clear" || name == "scene.open" || name == "scene.close" ||
+          name == "selection.set" || name == "selection.box" || name == "selection.clear";
+    }
+
+    core::result<void> require_no_transaction(const command_invocation &invocation, std::string_view command) {
+        auto &history = invocation.context.undo();
+        if (invocation.clientId == 0 && !history.has_transaction(0)) {
+            history.split_client_groups();
+        }
+        if (!history.has_open_transaction()) {
             return core::result<void>::success();
         }
         return core::make_error(

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "editor/core/path_text.h"
+
 #include "conjure/editor/editor_command.h"
 #include "conjure/editor/editor_context.h"
 
@@ -25,6 +27,14 @@ namespace conjure::engine {
 }
 
 namespace conjure::editor::support {
+
+    /// <summary>
+    /// Whether a script template can declare a class of this name without a C# escape.
+    /// </summary>
+    [[nodiscard]] bool valid_script_class(std::string_view name);
+
+    /// <summary>Why a class of this name breaks the selected template, or an empty string if it fits.</summary>
+    [[nodiscard]] std::string_view script_template_problem(std::string_view name, std::string_view templateName);
 
     /// <summary>
     /// The open project as the script commands see it.
@@ -94,16 +104,6 @@ namespace conjure::editor::support {
     /// True when the project's file system could create a file at 'assetPath', whether or not one is there.
     /// </summary>
     [[nodiscard]] bool has_portable_names(std::string_view assetPath);
-
-    /// <summary>
-    /// 'path' as UTF-8 with forward slashes.
-    /// </summary>
-    [[nodiscard]] std::string shown_path(const std::filesystem::path &path);
-
-    /// <summary>
-    /// The path UTF-8 'text' spells.
-    /// </summary>
-    [[nodiscard]] std::filesystem::path path_from(std::string_view text);
 
     /// <summary>
     /// A file's bytes as text; nullopt when nothing is there. IO_ERROR when it cannot be read.

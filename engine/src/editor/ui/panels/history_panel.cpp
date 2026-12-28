@@ -23,6 +23,15 @@ namespace conjure::editor::ui {
     namespace {
         constexpr std::string_view HISTORY_PANEL_STRIP_KEY = "tools";
 
+        // A client's unfinished edits become a step before the command moves the cursor.
+        [[nodiscard]] const undo_stack &history_for_click(editor_context &context) {
+            auto &stack = context.undo();
+            if (!stack.frozen() && !stack.has_transaction(0)) {
+                stack.split_client_groups();
+            }
+            return stack;
+        }
+
         /// <summary>
         /// 'prefix', the number and 'suffix' written into 'buffer'; the part written (cut at the buffer's end).
         /// </summary>
@@ -60,7 +69,7 @@ namespace conjure::editor::ui {
     }
 
     bool history_panel::rewind(editor_context &context) {
-        const undo_stack &stack = context.undo();
+        const undo_stack &stack = history_for_click(context);
         const usize cursor = stack.cursor();
         if (stack.frozen() || cursor == 0) {
             return false;
@@ -74,7 +83,7 @@ namespace conjure::editor::ui {
     }
 
     bool history_panel::step_to(editor_context &context, usize index) {
-        const undo_stack &stack = context.undo();
+        const undo_stack &stack = history_for_click(context);
         if (stack.frozen() || index >= stack.size()) {
             return false;
         }

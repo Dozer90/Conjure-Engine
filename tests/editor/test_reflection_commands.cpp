@@ -74,6 +74,29 @@ TEST_SUITE("editor/reflection_commands") {
         CHECK(hidden.root()["count"].as_u64() >= result.root()["count"].as_u64());
     }
 
+    TEST_CASE("reflection.components - Parent is discoverable by name but belongs to the hierarchy") {
+        editor_test::headless_editor editor = {};
+        constexpr std::string_view parent = "conjure.scene.parent";
+        const auto visible = editor.ok("reflection.components");
+        for (const auto component : visible.root()["components"]) {
+            CHECK(component["name"].as_string() != parent);
+        }
+        const auto all = editor.ok("reflection.components", core::json::object({{"includeHidden", true}}));
+        bool found = false;
+        for (const auto component : all.root()["components"]) {
+            if (component["name"].as_string() == parent) {
+                found = true;
+                REQUIRE(component["editable"].is_bool());
+                CHECK_FALSE(component["editable"].as_bool());
+            }
+        }
+        CHECK(found);
+        const auto detail = editor.ok("reflection.type", core::json::object({{"name", parent}}));
+        CHECK(detail.root()["name"].as_string() == parent);
+        REQUIRE(detail.root()["editable"].is_bool());
+        CHECK_FALSE(detail.root()["editable"].as_bool());
+    }
+
     TEST_CASE("reflection.type - resolves components by alias, structs and enumerations") {
         editor_test::headless_editor editor = {};
         const core::json::document camera = editor.ok("reflection.type", core::json::object({{"name", "camera"}}));
