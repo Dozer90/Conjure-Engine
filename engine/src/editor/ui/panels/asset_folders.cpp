@@ -114,6 +114,19 @@ namespace conjure::editor::ui {
         std::erase_if(mWithFiles, inside);
         mPass = std::make_shared<pass>();
         mPassRevision = revision;
+        mListedRevision = revision;
+    }
+
+    void asset_folder_list::forget_before(u64 revision) {
+        if (mListed && mListedRevision == revision) {
+            return;
+        }
+        mPass = std::make_shared<pass>();
+        mFolders.clear();
+        mLinks.clear();
+        mWithFiles.clear();
+        mStarted = false;
+        mListed = false;
     }
 
     bool follow_folder_move(std::string &path, const editor_context::asset_folder_moves &moves) {
@@ -136,6 +149,7 @@ namespace conjure::editor::ui {
         }
         mPass = std::make_shared<pass>();
         mPassRevision = revision;
+        mListedRevision = revision;
     }
 
     bool asset_folder_list::update(editor_context &context, u64 databaseRevision) {
@@ -171,6 +185,7 @@ namespace conjure::editor::ui {
                 mLinks = std::move(mPass->links);
                 mWithFiles = std::move(mPass->withFiles);
                 mFilesRevision = mPass->databaseRevision;
+                mListedRevision = mPassRevision;
                 mListed = true;
                 mPass->found.reset();
             }

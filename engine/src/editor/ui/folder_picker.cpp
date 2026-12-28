@@ -10,6 +10,7 @@
 #include "conjure/assets/asset_database.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/error.h"
+#include "conjure/core/hash.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
@@ -157,7 +158,10 @@ namespace conjure::editor::ui::support {
                     }
                     const auto &tokens = kit::require_kit().tokens();
                     const f32 height = tokens.px(kit::metric::ROW) * static_cast<f32>(std::min<usize>(8, mRows.size()));
-                    kit::tree_view view("choices", {.rows = mRows.size(), .size = math::vec2(width, height)});
+                    // Keyed, so a click that began on one folder never picks another that took its place meanwhile.
+                    kit::tree_view view("choices", {
+                      .rows = mRows.size(), .size = math::vec2(width, height), .keyed = true
+                    });
                     if ((reveal || search.changed) && current != nullptr) {
                         view.reveal(current->row);
                     }
@@ -167,6 +171,7 @@ namespace conjure::editor::ui::support {
                             view.row(i, {
                               .name = item.label,
                               .icon = folders ? "asset.folder" : (item.match ? "entity.script" : ""),
+                              .key = core::hash::fnv1a64(item.path),
                               .parent = item.parent,
                               .drops = kit::tree_drop_flags::NONE,
                               .depth = item.depth,
@@ -441,6 +446,10 @@ namespace conjure::editor::ui::support {
 
     bool folder_picker::popup(editor_context &context, std::string_view browser, bool opening) {
         const auto *database = context.asset_database();
+        if (opening) {
+            // With the last opening's folders, the rows would move under the pointer when the new ones turn up.
+            mFolders.forget_before(context.asset_folder_revision());
+        }
         const bool refreshed = mFolders.update(context, database != nullptr ? database->revision() : 0);
         if (opening) {
             mCreating = false;

@@ -42,6 +42,7 @@ namespace conjure::editor::ui {
             bool mListed = false;                       // no claim of an empty folder before the first result
             f64 mPassStart = 0.0;                       // when the last pass began, on the default clock
             u64 mPassRevision = 0;                      // editor_context::asset_folder_revision() then
+            u64 mListedRevision = 0;                    // the same when the pass the folders are from began
             u64 mSceneGeneration = 0;                   // editor_context::scene_generation() at the last update
             bool mStarted = false;                      // a pass for mAssets ever began
 
@@ -86,6 +87,13 @@ namespace conjure::editor::ui {
             /// Forget the removed tree and discard any pass begun before its removal.
             /// </summary>
             void removed(std::string_view path, u64 revision);
+
+            /// <summary>
+            /// Forgets a listing from before 'revision' (editor_context::asset_folder_revision()), and any pass begun
+            /// before it, so the next update() lists the folders as the first one did. For a list that is shown now and
+            /// then: its rows would else move once the folders made in between turn up.
+            /// </summary>
+            void forget_before(u64 revision);
 
             /// <summary>
             /// Follow moved folders immediately, discarding any pass started under the old names.
