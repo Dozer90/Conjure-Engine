@@ -329,12 +329,12 @@ The first time you open a project, the editor arranges its panels like this:
 |---|---|
 | left | **Hierarchy** |
 | centre | **Scene** and **Game** |
-| right | **Inspector** and **Project settings** |
+| right | **Inspector** |
 | bottom left | **Assets** and **Persist**; **Profiler** and **History** open here when you show them |
 | bottom right | **Console**; **AI session** opens here when you show it |
 
-**Export**, **Themes** and **Widget gallery** open as floating panels. [The editor tour](editor-tour.md) explains what
-each panel is for.
+**Export**, **Themes** and **Widget gallery** open as floating panels. **Project Settings** opens as a window of its
+own, which no layout keeps. [The editor tour](editor-tour.md) explains what each panel is for.
 
 ### Rearrange the panels
 
@@ -353,7 +353,7 @@ title bar.
 <!-- screenshot: make-it-yours/tab-menu: the right-click menu of the Inspector tab, showing Close, Close others, Undock and Reset layout; default layout; the feature_test sample project open on its startup scene, nothing selected; Midnight theme, 100 % scale -->
 ![The right-click menu of the Inspector tab](images/make-it-yours/tab-menu.jxl)
 
-<!-- screenshot: make-it-yours/rearranged-layout: the whole editor after rearranging: the Console moved into the left area as a tab beside the Hierarchy, and the Inspector undocked as a floating panel over the right half of the Scene view, leaving Project settings alone in the right area; the feature_test sample project open on its startup scene with one entity selected; Midnight theme, 100 % scale -->
+<!-- screenshot: make-it-yours/rearranged-layout: the whole editor after rearranging: the Console moved into the left area as a tab beside the Hierarchy, and the Inspector undocked as a floating panel over the right half of the Scene view; the feature_test sample project open on its startup scene with one entity selected; Midnight theme, 100 % scale -->
 ![The editor after rearranging: the Console beside the Hierarchy, and the Inspector floating over the Scene view](images/make-it-yours/rearranged-layout.jxl)
 
 ### How your layout is kept
@@ -537,7 +537,7 @@ whoever opens it.
 | your fonts | you | the `fonts` folder there |
 | your answers to **Trust this project?** | you, on this computer only | `trusted_projects.json` in your per-user state folder: `%LOCALAPPDATA%\Conjure` on Windows, `~/.local/state/conjure` on Linux (or `$XDG_STATE_HOME/conjure`), `~/Library/Application Support/Conjure` on macOS |
 | the panel layout | the project | `.conjure/editor_layout.ini` in the project's folder |
-| the project's settings: window, time, physics, rendering, audio and the rest | the project | `project.json`, which you edit in the **Project settings** panel |
+| the project's settings: window, time, physics, rendering, audio and the rest | the project | `project.json`, which you edit in the **Project Settings** window |
 
 The rest lasts only until the editor closes, or until you open another project: the gizmo tool, its space and snap,
 the **Scene** view's toggles, the **Inspector**'s **Advanced** option and the selection.

@@ -121,7 +121,7 @@ A project opened for the first time gets this layout, built with ImGui's DockBui
 menu bar    File  Edit  Assets  Entity  Play  Window  Help   project / scene ●
 toolbar     Select Move Rotate Scale  space  Snap|step   Play/Pause Stop Step    Layout
 +---------------+----------------------------------+-------------------------------+
-| Hierarchy     | Scene | Game                     | Inspector | Project settings  |
+| Hierarchy     | Scene | Game                     | Inspector                     |
 | 262 px wide   | the central node                 | 340 px wide                   |
 +---------------+----------------------------------+-------------------------------+
 | Assets | Persist | Profiler | History            | Console | AI session          |
@@ -133,6 +133,8 @@ status bar  ● AI port, clients                                      build, GPU
 - The first tab of each region is in front: Scene, Hierarchy, Inspector, Assets and Console.
 - History, Profiler and AI session are closed by default and open in their region. Export, Themes and Widget
   gallery belong to no region and open floating, as do module panels.
+- Project Settings is a window of its own (`kit::panel_shell::set_window`): it is never docked, opens in the middle, and
+  Escape closes it.
 - The sizes (`DEFAULT_LEFT_WIDTH`, `DEFAULT_RIGHT_WIDTH`, `DEFAULT_BOTTOM_HEIGHT`, `DEFAULT_BOTTOM_LEFT_SHARE`) are for
   100 % UI scale and grow with the kit's scale. In a small window a column never takes more than 40 % of the width,
   and the bottom row never more than 60 % of the height.
@@ -172,14 +174,19 @@ Themes... only show and hide panels (UI state), and the other items whose label 
 A menu whose items are all disabled shows its title disabled: on the start screen that is true of Assets, Entity,
 Play and Window, while File, Edit and Help stay usable.
 
-The menu dialogs (New project..., Open project..., Import..., Music... and Sound...) take a typed or pasted path and
-check it before anything is sent, so a typo gets a sentence that says what to do (`dialog_problem()`). Music... and
-Sound... refuse a file that is not `.wav`, `.ogg`, `.mp3` or `.flac`. The start screen, the Assets panel's import field,
-the Export dialog and the Theme editor also have "..." beside their path fields (`kit::path_field`), which opens the
-system's file or folder picker and fills the field with the path chosen. Open project takes the project's folder or its
-`project.json`, with or without the quotes a file manager adds when it copies a path. New project takes a name, which
-becomes the project's own folder, and the folder to create it in; a folder of that name may exist only when it is empty.
-Import's Into names a folder under `assets://` that the file is copied into under its own name.
+Open project... asks for the project file in the system's file window (`project_flow::pick_project`), as the start
+screen's button does, and opens it like any other request to open a project. When that fails, a message says why. Where
+there is no file window (a Linux desktop without zenity or kdialog, macOS, a session that scripts drive), a dialog takes
+the path instead.
+
+The menu dialogs (New project..., Import..., Music... and Sound...) take a typed or pasted path and check it before
+anything is sent, so a typo gets a sentence that says what to do (`dialog_problem()`). Music... and Sound... refuse a
+file that is not `.wav`, `.ogg`, `.mp3` or `.flac`. The start screen, the Assets panel's import field, the Export dialog
+and the Theme editor also have "..." beside their path fields (`kit::path_field`), which opens the system's file or
+folder picker and fills the field with the path chosen. The dialog of Open project takes the project's folder or its
+file, with or without the quotes a file manager adds when it copies a path. New project takes a name, which becomes the
+project's own folder, and the folder to create it in; a folder of that name may exist only when it is empty. Import's
+Into names a folder under `assets://` that the file is copied into under its own name.
 
 Create > Script takes a class name and a template (`Behaviour` or `Empty`). It creates
 `assets://scripts/<name>.cs` in the `Game` namespace. The dialog checks the spelling of the identifier.
@@ -309,11 +316,11 @@ its window; a panel drawn on its own (a test) keeps its title. The built-in pane
 
 | Panel (header) | Title | Shows and does |
 |---|---|---|
-| `viewport_panel` (`conjure/editor/ui/panels/viewport_panel.h`) | Scene | the scene through the editor camera, with picking, camera navigation, the gizmo and the editor's overlays ([below](#the-scene-game-and-project-settings-panels)) |
-| `game_panel` (`conjure/editor/ui/panels/game_panel.h`) | Game | what the player sees, through the game camera; while playing it hands the mouse and the keyboard to the game, and playing or paused it is the game UI's surface ([below](#the-scene-game-and-project-settings-panels)) |
+| `viewport_panel` (`conjure/editor/ui/panels/viewport_panel.h`) | Scene | the scene through the editor camera, with picking, camera navigation, the gizmo and the editor's overlays ([below](#the-scene-and-game-panels)) |
+| `game_panel` (`conjure/editor/ui/panels/game_panel.h`) | Game | what the player sees, through the game camera; while playing it hands the mouse and the keyboard to the game, and playing or paused it is the game UI's surface ([below](#the-scene-and-game-panels)) |
 | `hierarchy_panel` (`conjure/editor/ui/panels/hierarchy_panel.h`) | Hierarchy | the scene tree from `hierarchy_cache`; click, Ctrl+click and Shift+click (range) selection; drag onto a row to reparent, drop before or after a row to reorder among its siblings, or drop on the scene's row or below the rows to move to the root; an asset dragged from the Assets panel is placed there ([below](#placing-an-asset)); inline rename with F2 or the context menu (`begin_rename`, `is_renaming`), committed by Enter or a click elsewhere and cancelled by Escape; a filter. A selection made elsewhere expands its ancestors and scrolls to its row. During play, a pin column and a change-dot column at each row's right edge |
 | `inspector_panel` (`conjure/editor/ui/panels/inspector_panel.h`) | Inspector | the entity block (enabled, name, and the settings button, whose Advanced is off at every launch; a prefab instance's root adds the prefab banner with the override count, Revert and Apply, and below them, in the error colour, why `prefab.apply` was refused, until the next press, a change of the scene, another scene, the start or stop of play, or another selection; while the prefab's payload lacks values a module change took out, during the new read and after a failed one, the count is hidden and both buttons are disabled with a tooltip that says so, also when the asset's version has not changed), the Entity section (Layer; in Advanced the guid, the parent link and the prefab markers), then one `component.get` document per component of the primary selection, drawn through the property drawers; edits go back through `component.set` with one coalesce key per drag, so a drag is one undo entry and every other edit one of its own; Add component. During play, the pins and change dots, and Alt+click pins a row |
-| `project_settings_panel` (`conjure/editor/ui/panels/project_settings_panel.h`) | Project settings | the open project's `project.json`, each member edited through `project.set_settings` ([below](#the-scene-game-and-project-settings-panels)) |
+| `project_settings_panel` (`conjure/editor/ui/panels/project_settings_panel.h`) | Project Settings | the open project's settings on pages, each member edited through `project.set_settings` ([below](#the-project-settings-window)). Closed by default |
 | `asset_browser_panel` (`conjure/editor/ui/panels/asset_browser_panel.h`) | Assets | a tree of the project's folders beside what the open one holds, folders first, as a list (`table_view`: name, type and status) or as tiles (`grid_view` with `bands`), a filter over the open folder and everything below it, and an import field. The rows are built again only when `asset_database::revision()`, the registered asset types, the filter, the open folder, the folders on the disk or the database changed, and a job lists the folders on the disk once a second. What is imported or dropped lands in the open folder; a drop runs over frames under a progress dialog and is one undo step. List and Tiles in the tool strip switch the view, saved per user as `assetsView`; the new view scrolls to the selected asset, or to its top. `look_of_asset` gives a tile its icon and band by the asset's type, or by its importer's id before the first import. A script (`.cs`) whose file is gone has no row, as only the scripts that are there compile. While a filter is typed a tile's second line names its folder. A texture's tile shows the texture itself (`ui/asset_pictures`, at most 512 pictures and 64 MiB; the asset is never loaded), and an audio clip shows as music or as a sound (`ui/clip_kinds`; the import setting `kind`, else whether the clip is streamed). A double click or Enter opens a folder, a scene (as File > Open scene does) or a script (`script.open` with the asset's path), or instantiates a prefab. A script's menu starts with Open script and Show in folder. A row's menu has Reimport, Change to music or Change to sound (audio clips), Open scene, Create prefab (glTF models; `prefab.create {asset}`, disabled while playing or paused and for a model with a problem), Instantiate, Copy UUID and Delete. A row or a tile is dragged out with its asset's uuid ([below](#placing-an-asset)). Deleting the file behind the open scene asks first: a "Delete open scene" dialog whose Close and delete closes the scene and deletes the file (`request_delete`, `has_pending_delete`, `confirm_pending_delete`, `cancel_pending_delete`). Close and delete is disabled while playing or paused, because `asset.delete` refuses to close the scene then. When that scene's file is gone, the dialog is "Remove open scene" with Remove: it says that the open scene is the only copy, that Save writes the file back and that undo cannot bring the scene back. Any other asset is deleted at once and comes back with undo. One whose file is gone goes at once too when nothing uses it; when `asset.delete` refuses because scenes or prefabs do, "Remove missing asset" names the first eight and how many more, and Remove sends the command again with `force` (`has_pending_missing_delete`, `confirm_missing_delete`, `cancel_missing_delete`). A waiting question reads the disk again when the asset records change and on Remove, not every frame. "Remove missing asset" goes away when the file is back; the open scene's question changes between "Remove open scene" and "Delete open scene" |
 | `persist_panel` (`conjure/editor/ui/panels/persist_panel.h`) | Persist | the pins of the play session, each row going to its pin in the Inspector, and after a stop what it kept and skipped; a new pin brings it forward ([Persist in the workspace](#persist-in-the-workspace)) |
 | `console_panel` (`conjure/editor/ui/panels/console_panel.h`) | Console | the `console_buffer` ring with a level filter and a category filter that finds a part of the name in any letter case, auto-scroll and clear; its tab counts the warnings and errors since the last clear |
@@ -357,10 +364,9 @@ class counter_panel final : public conjure::editor::ui::editor_panel {
 > the ImGui context. The older `panel_desc`, whose callback receives the raw ImGui context, still loads, but it is
 > drawn in a compatibility look and is deprecated ([The widget kit](widget-kit.md)).
 
-## The Scene, Game and Project settings panels
+## The Scene and Game panels
 
-The default layout puts Scene and Game as tabs in the central node, and Project settings as a tab beside the
-Inspector; all three are open by default.
+The default layout puts Scene and Game as tabs in the central node. Both are open by default.
 
 **Pictures.** The Scene and Game panels each draw a camera into a render target of their own, the size of their
 picture, and show it with the kit. The Scene panel queues its view in `update()` every frame it is open, also while
@@ -502,10 +508,18 @@ the game UI still draws and protocol input still reaches it; a person's input re
   the panel. A panel with no area hands over the empty surface itself, in the frame it draws so.
 - A headless editor has no Game panel, so its surface stays the default, `WINDOW`: the game's whole picture.
 
-**Project settings** (`project_settings_panel`, registry name `project_settings`). The first section, Project, is
-the project itself (its folder, name, version, engine version, startup scene, asset and cooked roots), under a note
-that says when a change applies. Then comes one section per settings object of `project.json` (window, time,
-physics, rendering, audio, assets, scripting, modules, extensions) and one for the scene's layer names.
+## The Project Settings window
+
+Window > Project Settings opens it (`project_settings_panel`, registry name `project_settings`). A search and a list of
+pages lie at its left (`settings_window`, which Preferences shares). Project is the project itself: its name, version,
+startup scene, and icon, then its folder, the version it was made with, and its two roots. Window, Time, Layers, and
+Extensions follow, and the Modules group has a page for each module's settings object. A search keeps the pages that
+hold a match and, on the page shown, the rows that do.
+
+- The icon is an asset path like any other in the project file. `asset.move` and its Undo take it along, `asset.delete`
+  lists the project file among the references, and the Assets panel's question calls that user "Project Settings". An
+  `icon` member that is not a path of the project's assets belongs to another tool and is left alone.
+- Object and collision layers, collision pairs, and sound groups share a draft. Apply sends it as one settings patch.
 
 - Rows read as people read them, in sentence words ("Max fixed steps per frame"). A unit symbol keeps its case:
   `time.fixed_hz` reads "Fixed Hz", never "Fixed hz".
@@ -513,9 +527,9 @@ physics, rendering, audio, assets, scripting, modules, extensions) and one for t
   while the pointer rests on it.
 - A row's tooltip says what the setting does ([Property help](#property-help)). A list the panel only shows adds how to
   change it.
-- A right click on a row or a group offers "Copy name in project.json", which copies the member's name in the file
+- A right click on a row or a group offers "Copy Name in Project File", which copies the member's name in the file
   ("time.max_fixed_steps_per_frame", "layers[3]" for a layer). The Folder row has no name there, so no menu.
-- The graphics backend's choices leave out the null device, which no editor or game with a window starts with.
+- The graphics backend and GPU validation are each computer's own choice, so they are in Preferences.
 
 Each edit sends one `project.set_settings` request. It merges the changed member, validates the result, and
 writes the whole file. [Undo](ai-protocol.md#project-settings-and-undo) restores the original bytes when the
@@ -528,8 +542,8 @@ shows the error under its row; a value the project [could not open with](ai-prot
 refused too. The project folder, schema and engine versions, asset and cooked roots, `cooked`, every nested object and
 every other list are shown read only. `apply_setting(context, section, key, value)` is what a committed field calls.
 
-The rendering section's **Defaults** are the exception, in a build with the renderer: one group per settings group
-(Post process, Shadows, Ambient occlusion, Anti-aliasing) with a row for every field, whether the file has its key
+The Rendering page's defaults are the exception, in a build with the renderer: one group per settings group
+(Post Process, Shadows, Ambient Occlusion, and Anti-Aliasing) with a row for every field, whether the file has its key
 or not, showing the value in effect. A row's tooltip says what the setting does and, while the file has no such key,
 names the engine default as the row shows it ("Off", "ACES fitted"). Each edit sends one leaf of `rendering.defaults`
 (`apply_render_default`), which the renderer checks and applies from the next frame, so the picture follows the edit and
@@ -550,7 +564,7 @@ What a property does is written once, in the table of the private `editor/core/p
 built-in component field, rendering setting and project setting. The table is compiled into the editor alone, so no
 exported game carries the texts. `help::field_text(type, field)` answers for a reflected field and falls back to the
 field's own `tooltip` attribute, so a component of a game's module keeps the text its module gives it.
-`help::setting_text(section, key)` answers for a project setting. The Inspector, the Project settings panel and the
+`help::setting_text(section, key)` answers for a project setting. The Inspector, the Project Settings window, and the
 commands `reflection.components` and `reflection.type` all ask there.
 
 `tests/editor/test_property_help.cpp` fails by name for a built-in field or a setting without a text, and for a text
@@ -789,7 +803,7 @@ one). Nothing is rendered, so every panel can be drawn against the null device i
 | `void gizmo_controller::apply_delta(editor_context &, const math::mat4 &)` / `end_drag` / `set_operation` / `set_space` / `set_snap` / `snap_enabled()` / `is_over()` | the gizmo |
 | `gizmo_controller &viewport_panel::gizmo()` / `void pick_at(editor_context &, const math::vec2 &, bool)` / `pictures_drawn()` / `views_submitted()` / `is_shown()` | the Scene panel |
 | `game_view_status game_panel::status()` / `pictures_drawn()` / `views_submitted()` / `routes_mouse_to_game()` / `routes_keyboard_to_game()` | the Game panel |
-| `bool project_settings_panel::apply_setting(editor_context &, string_view section, string_view key, const json::document &)` / `last_error()` | Project settings |
+| `bool project_settings_panel::apply_setting(editor_context &, string_view section, string_view key, const json::document &)` / `last_error()` | Project Settings |
 | `bool project_settings_panel::apply_render_default(editor_context &, string_view group, string_view field, const json::document &value)`; `DEFAULTS_KEY`, `DEFAULTS_ROW_MENU_KEY`, `ENGINE_DEFAULT_ITEM` | one leaf of `rendering.defaults` (`group` its project key, `field` the reflected name, a null value for the engine default); the Defaults group's key, the key of a Defaults row's right-click menu, and its item for a key in the file |
 | `static string persist_panel::value_summary(editor_context &, const persist_entry &, usize)` / `before_summary(...)` / `target_text(...)` / `rows_drawn()` / `skips_drawn()` / `optional<persist_entry> take_go_to_request()` | the Persist panel; the pin a row asked to go to, once |
 | `void inspector_panel::reveal_pin(const persist_entry &)` / `bool changed_in_play(string_view)` / `bool advanced()` / `void set_advanced(bool)` | the inspector's pins and markers, and its Advanced setting |

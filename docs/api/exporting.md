@@ -20,7 +20,7 @@ the player it copies into your game, exporting again into the same folder, and h
 3. Press **Export**. If the folder already holds an exported game, the editor asks before it replaces it
    ([Exporting again](getting-conjure.md#exporting-again-into-the-same-folder)).
 
-Export uses your current [Project settings](project-settings.md), including changes you just made or undid.
+Export uses your current [Project Settings](project-settings.md), including changes you just made or undid.
 For example, you can change the window width or default font and export again straight away. If you change
 **Assets root** or any setting in **Modules**, reopen the project first so the editor loads the new assets
 or modules.
@@ -130,7 +130,7 @@ When you run the game, it writes its log to `conjure_runtime.log` in the same fo
 
 Open the folder and run `conjure_runtime.exe` (`conjure_runtime` on Linux). It finds the `project.json` beside it and
 starts your **Startup scene** in a window that your project's **Window** settings describe
-([Project settings](project-settings.md#window)). If you chose an aspect ratio there, the picture keeps that shape and
+([Project Settings](project-settings.md#window)). If you chose an aspect ratio there, the picture keeps that shape and
 black bars fill the rest of the window ([Aspect ratio](project-settings.md#aspect-ratio)).
 
 A game with C# scripts needs .NET on the player's computer unless you exported it **Self-contained**
@@ -212,7 +212,7 @@ project.json ui.registry 'assets://ui/project.uiregistry.json' is not a known as
 project.json ui.default_font 'assets://fonts/title.font.json' is not a known asset
 ```
 
-Fix the path in **Project settings** ([UI](project-settings.md#ui)), or empty the setting, and export again.
+Fix the path in **Project Settings** ([UI](project-settings.md#ui)), or empty the setting, and export again.
 
 The export also stops when a label of a packed UI document has no font and `ui.default_font` is empty. It writes no
 pack, and names every such label:
@@ -323,7 +323,7 @@ reason at the end of either line is the first one that applies:
 | `field '...' of script '...' on '...' in '...' names it` | the value of that script field |
 | `node '...' of '...' has no font and project.json ui.default_font names it`, or `it is the default font of node '...' of '...' (project.json ui.default_font)` | the default font, for labels without a font |
 | `it is a fallback of '...'` | its place in that font's `fallback` list, or in the list of one of its fallbacks |
-| `project.json ui.engine_font_fallback is true` | **Engine font fallback** in Project settings |
+| `project.json ui.engine_font_fallback is true` | **Engine font fallback** in Project Settings |
 
 The Console also shows a line as each step starts, such as `export: cook_assets (2/6)`.
 

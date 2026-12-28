@@ -22,7 +22,7 @@ The first time you open a project, the editor arranges its panels like this:
  Menu bar   File  Edit  Assets  Entity  Play  Window  Help   My Game / Untitled ●
  Toolbar    Select Move Rotate Scale  Global  Snap | 0.5     Play Stop Step      Layout: Default
 +-------------+-------------------------------------+------------------------------+
-| Hierarchy   | Scene | Game                        | Inspector | Project settings |
+| Hierarchy   | Scene | Game                        | Inspector                    |
 |             |                                     |                              |
 |             |                                     |                              |
 +-------------+-------------------------------------+------------------------------+
@@ -38,7 +38,7 @@ The first time you open a project, the editor arranges its panels like this:
 - **The left column** holds the **Hierarchy**: every entity in the scene, as a tree.
 - **The centre** holds the **Scene** and **Game** panels as two tabs. **Scene** is in front: it is where you look at
   and arrange your scene. **Game** shows what the player will see.
-- **The right column** holds the **Inspector**, in front, and **Project settings** behind it.
+- **The right column** holds the **Inspector**: the settings of what you have selected.
 - **The bottom row** holds **Assets** and **Persist** on the left, and the **Console** on the right.
 - **The status bar** runs along the bottom. From the left it shows whether an AI agent can reach the editor and how many
   are connected. While the editor imports your project's files, a count follows ([While your files are
@@ -49,7 +49,8 @@ The toolbar and the status bar are fixed: you cannot close or move them. Every o
 close and reopen ([Moving panels](#moving-panels)).
 
 Some panels start closed. **History**, **Profiler** and **AI session** open in the bottom row when you choose them
-from the **Window** menu. **Export**, **Themes** and **Widget gallery** open as floating panels.
+from the **Window** menu. **Export**, **Themes** and **Widget gallery** open as floating panels, and
+[Project Settings](#project-settings) opens as a window of its own.
 
 A new project has no scene yet, so most panels say so: the Scene panel shows **No scene is open** and the Hierarchy
 shows **No scene open**. Choose **File > New scene** to make one, then save it ([Saving a scene](#saving-a-scene)).
@@ -116,7 +117,7 @@ dropdowns that look like fields, tabs, the header rows of sections and groups, t
 menus, and the colour picker's square and strips, where you pick a colour by pointing. It also stays on a read-only
 checkbox or swatch, on a pin that a wider pin already covers, and on a disabled field.
 
-Several panels show their contents in columns: names beside values in the Inspector, Project settings, the Profiler and
+Several panels show their contents in columns: names beside values in the Inspector, Project Settings, the Profiler and
 Themes, and the columns of the Assets and Persist tables, the Console and the AI session. A thin line runs down between
 two columns wherever you can change their widths. Drag it to resize them, and double-click it to give a column its
 starting width back. The line looks the same when you point at it or drag it: the left-right arrows of the pointer are
@@ -580,27 +581,27 @@ use it. **Changed by** says how each value changed, such as **gizmo drag**, **in
 means an AI agent changed it, as in the picture. To resize a column, drag the line after **Entity** or **Value**, or
 the line just before **Changed by**.
 
-### Project settings
+### Project Settings
 
-<!-- screenshot: editor-tour/project-settings: the Project settings panel with the Project and Window sections expanded; feature_test sample project open, editing; Midnight theme, 100 % scale -->
-![The Project settings panel with its Project and Window sections open](images/editor-tour/project-settings.jxl)
+<!-- screenshot: editor-tour/project-settings: the Project Settings window on its Project page; feature_test sample project open, editing; Midnight theme, 100 % scale -->
+![The settings of a project, with the Project and Window sections open](images/editor-tour/project-settings.jxl)
 
-**Project settings** shows your project's settings, which live in its `project.json` file. The first section,
-**Project**, holds the project itself: its folder, name, version and **Startup scene**, among others. Then come one
-section per group of settings (window, time, physics, rendering, audio and the rest) and one for your scene's layer
-names. A name that ends in `…` shows whole while the pointer rests on it.
+**Project Settings** (closed at first: **Window > Project Settings**) is a window of its own, not a tab. It shows your
+project's settings, which live in its project file, on pages that you choose in the list at the left. **Project** holds
+the project itself: its name, version, **Startup scene**, and icon, among others. **Window**, **Time**, **Layers**, and
+**Extensions** follow, and then a page for each module, such as **Audio** and **Physics**. The search above the list
+finds a setting by its name or by what it does. Escape closes the window. A name that ends in `…` shows whole while the
+pointer rests on it.
 
 **Startup scene** takes the path of a scene you have not made yet, so you can name it first: the Console shows a
 warning, and until the scene is there the game does not start and the editor opens with an empty scene. A prefab
 or another asset that is not a scene is kept with the same warning, and the game does not start with it.
 
-Change a value and it is saved to `project.json` at once. Most settings take effect in the editor the next time
-the project opens. [Exporting](exporting.md#exporting-your-game) uses your current settings.
-**Undo** takes a change back. Hover over a row to read what the setting does, or right-click it to copy its name in
-`project.json`.
-A value the project cannot use keeps the old value and shows why under its row. Each section has its own line between
-the names and the values, which you drag as in the Inspector. [Project settings](project-settings.md) lists every
-section and row.
+Change a value and it is saved to the project file at once. Most settings take effect in the editor the next time the
+project opens. [Exporting](exporting.md#exporting-your-game) uses your current settings. **Undo** takes a change back.
+Hover over a row to read what the setting does, or right-click it to copy its name in the project file. A value the
+project cannot use keeps the old value and shows why under its row. [Project Settings](project-settings.md) lists every
+page and row.
 
 ### History
 
@@ -937,20 +938,24 @@ An item that cannot be used right now is greyed. A menu whose items are all grey
 names end in "..." open a dialog first. The dialogs from these menus that need a file or folder check the path before
 anything happens.
 
-Some path fields have a **...** button at their end: the folder fields of the start screen, of **New project...** and of
-**Open project...**, the file field of **Assets > Import...** and of **Music...** and **Sound...** under **Assets >
-Create > Audio** (where the dialog offers audio files first), the import field of the [Assets](#assets) panel, the
-Export dialog's **Output directory**, and the **Import** and **Export** rows of the **Themes** panel. It opens your
-system's file or folder dialog, and the path you choose fills the field. Nothing else happens until you press the button
-that goes with the field. Enter does the same while you are typing in the field, except in the Export dialog and the
-Themes panel. You can still type the path instead.
+**File > Open project...** opens your system's file window, as **Open Project...** on the start screen does. Choose the
+project's `.cnjr` file there and it opens, after the editor asked about unsaved changes. When it cannot be opened, a
+message says why.
+
+Some path fields have a **...** button at their end: the folder field of a new project, the file field of **Assets >
+Import...** and of **Music...** and **Sound...** under **Assets > Create > Audio** (where the dialog offers audio files
+first), the import field of the [Assets](#assets) panel, the Export dialog's **Output directory**, and the **Import**
+and **Export** rows of the **Themes** panel. It opens your system's file or folder dialog, and the path you choose fills
+the field. Nothing else happens until you press the button that goes with the field. Enter does the same while you are
+typing in the field, except in the Export dialog and the Themes panel. You can still type the path instead.
 
 > [!NOTE]
 > While the system's dialog is open, the editor stands still until you close it: a game in Play mode does not move, and
 > the requests of an AI tool wait. The editor does not count that wait against their time limits. On Linux the dialog
 > comes from zenity or kdialog: with neither installed, **...** is greyed and its tooltip says to type the path or
-> install one. On macOS there is no dialog yet, so **...** is always greyed. On Wayland your desktop decides where the
-> dialog opens, and it can open behind a full-screen editor.
+> install one. On macOS there is no dialog yet, so **...** is always greyed. Without a dialog, **File > Open
+> project...** asks you to type the path of the project. On Wayland your desktop decides where the dialog opens, and it
+> can open behind a full-screen editor.
 
 | Menu | Items |
 |---|---|
@@ -1028,7 +1033,7 @@ holds for assets, prefabs, scripts and UI documents.
   has left the history, and Ctrl+Z goes on to the one before it.
 - **Generated UI code is an exception.** Undoing or redoing **Generate UI code** writes the files of that step without
   looking at what you changed in them, `Game.csproj` included when the step added the UI reference to it.
-- **Settings are the other exception.** Undoing a change in [Project settings](project-settings.md#how-the-panel-works)
+- **Settings are the other exception.** Undoing a change in [Project Settings](project-settings.md#how-the-window-works)
   writes the whole of `project.json` back, and undoing **Change to music** or **Change to sound** puts the file's old
   import settings back, whatever you changed in them since.
 
@@ -1090,7 +1095,7 @@ Everything you save goes into your project's folder:
 | what belongs to this computer: the editor's panel layout for this project, your compiled scripts, the files Undo keeps, and [files the editor kept for you](#files-the-editor-kept-for-you) | `.conjure/` |
 
 A new project starts with the `assets/scenes`, `assets/prefabs` and `assets/scripts` folders, and no scene. To have your
-scene open each time the project opens, set **Startup scene** in [Project settings](#project-settings) to its path
+scene open each time the project opens, set **Startup scene** in [Project Settings](#project-settings) to its path
 under the assets folder, such as `scenes/main.scene.json`.
 
 ## Moving panels

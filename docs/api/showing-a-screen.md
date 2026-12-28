@@ -224,7 +224,7 @@ If the registry cannot be used, Play does not start and the editor stays in edit
 | `ASSET_NOT_FOUND` | The project's `ui.registry` names a file that is not an asset of the project. |
 | `IO_ERROR` | The file cannot be read, or it is not a UI registry. |
 
-Fix the registry, or the **Registry** setting in [Project settings](project-settings.md#ui), and press Play again.
+Fix the registry, or the **Registry** setting in [Project Settings](project-settings.md#ui), and press Play again.
 
 A registry that works but lists a document that does not load still starts: the Console shows
 `ui: 'Hud' of the UI registry creates no instance:` with the reason, and that screen is missing. The other screens

@@ -18,7 +18,7 @@ the engine itself.
 - **Game UI**: your game's screens and HUDs. It covers UI documents and their elements, fonts, the UI registry,
   the C# the editor generates for your UI, showing a screen and handling its buttons, UI in a scene with no camera,
   and building UI with an AI agent.
-- **Project settings**, and **Exporting**: the settings your project keeps, and turning it into a game other people
+- **Project Settings**, and **Exporting**: the settings your project keeps, and turning it into a game other people
   can play.
 
 ## What is coming

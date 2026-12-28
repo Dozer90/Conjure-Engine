@@ -73,7 +73,7 @@ yourself ([The UI registry](ui-registry.md)).
 
 [Exporting](exporting.md#what-goes-into-the-pack) picks up the new registry immediately.
 **Undo** takes back everything `ui.create` wrote in one step, including the
-[changes to project settings](project-settings.md#how-the-panel-works). If you have changed one of those files outside
+[changes to project settings](project-settings.md#how-the-window-works). If you have changed one of those files outside
 the editor since, `project.json` included, Undo leaves them all as they are, and a warning in the Console says which
 file it was.
 

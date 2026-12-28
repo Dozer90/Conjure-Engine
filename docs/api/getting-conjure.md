@@ -246,8 +246,8 @@ To start clean, export into an empty folder or into the folder of an earlier exp
 
 ### Your scripts in the exported game
 
-The exported game loads your scripts from its own `managed` folder, whatever **Assembly** in the **Scripting**
-section of **Project settings** names: the export points the game at the assembly it built there. When **Assembly**
+The exported game loads your scripts from its own `managed` folder, whatever **Assembly** on the **Scripting**
+page of **Project Settings** names: the export points the game at the assembly it built there. When **Assembly**
 is empty, the game loads the assembly your scripts project builds, such as `Game.dll`. If your scripts built no
 assembly by that name, the **Export** panel warns, and the exported game cannot load its scripts: set **Assembly** to
 the name of the assembly your scripts build, such as `Game.dll`, and export again.

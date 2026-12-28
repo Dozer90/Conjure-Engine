@@ -364,7 +364,7 @@ width key share one width and move together. The Inspector keys a component by i
 (`script:<class>`), so a type keeps its width whichever entity shows it. Undragged sections share the grid's width, so
 at rest their lines and values line up. The window keeps the widths for the session; with
 `property_grid_props::persistScope` the kit's `width_store` also keeps them beyond it, as `table_view` and `list_view`
-do with their own `persistScope`. The Inspector, Project settings, Themes and the Profiler grids set one. A panel
+do with their own `persistScope`. The Inspector, Project Settings, Themes, and the Profiler grids set one. A panel
 narrowed after a drag squeezes the dragged width and gives it back when it grows. A drag can take labels down to 48 px
 and leaves 165 px for values where possible, at 100 % scale. Read `property_section::label_width()` for a section's
 width in screen pixels, as the theme editor's colour rows do to cut their labels; `property_grid::label_width()` is the

@@ -620,9 +620,10 @@ list in `tests/editor/test_builtin_commands.cpp`. A command that only reads or e
 
 Opening a project also writes files, so Safe Mode checks where. `make_engine_desc` and `request_open_project` refuse a
 project whose assets folder lies outside its own folder, links followed: the start makes that folder and writes `.meta`
-files in it. `boot_engine` repairs an interrupted move (`undo_payload_store::repair_moves`) only in a project somebody
-answered for, because the note of the move lies in the project. For any other project the note stays, and the Console
-says so.
+files in it. An old project's rename waits for the same check (`project_rename` knows its assets folder), at the request
+and once more when it runs, so a refused project keeps its file. `boot_engine` repairs an interrupted move
+(`undo_payload_store::repair_moves`) only in a project somebody answered for, because the note of the move lies in the
+project. For any other project the note stays, and the Console says so.
 
 In the window, the trust question offers Open in Safe Mode first (`answer_trust_prompt_in_safe_mode`). While the project
 is open that way, `safe_mode_bar` lies under the toolbar; its Trust and Reload (`trust_and_reload`) trusts the project
@@ -904,6 +905,9 @@ keeps the patch and its error through rollback until the next import attempt. Th
 of the Apply and Revert bar below its scrolling child only while it has work. Hiding the tab before progress
 is shown leaves the edits waiting. A project switch or quit asks once before the unsaved-scene question.
 Discard is deferred until departure, so cancelling a subsequent question leaves the waiting edits intact.
+Use default stages null, which takes the member out of the sidecar. A model's Collision is the exception
+(`default_import_value`): there it stages Exact, the value a new model starts with, because a sidecar without the member
+means none.
 The question, change bar, local Undo and queued Apply skip deleted and missing files. Undo can then
 restore a deleted file with its waiting changes. Both update and draw cancel a queued import if the
 file is gone. Even a file restored between those steps needs a fresh click on Apply.

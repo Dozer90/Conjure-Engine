@@ -25,7 +25,7 @@ The engine font is part of Conjure, not of your project:
 
 - It is not listed in the **Assets** panel, which lists only your project's own files, the paths that start with
   `assets://`. Name it by its `engine://` path: in a label's `font` ([UI elements](ui-elements.md)) or in
-  `ui.default_font` ([Project settings](project-settings.md)).
+  `ui.default_font` ([Project Settings](project-settings.md)).
 - It is read only. To change any of its settings, make a font document of your own.
 
 When an AI agent makes your project's first UI document, it sets `ui.default_font` to the engine font if the setting
@@ -110,7 +110,7 @@ Each pixel is then fully on or off, and the text is sharp at that size and at tw
 sizes such as 16, 32 and 48. More sizes or scales do not help, because only whole multiples of the *largest* baked size
 stay sharp: baked at 16 and 32, text of 48 is soft. The window counts too. Such text is sharp in windows 1080 and 2160
 pixels high and softer in others, such as 720, 900 and 1440. A new project's window is 1600 by 900, so give a game with
-a pixel font one of 1920 by 1080 ([Project settings](project-settings.md#window)).
+a pixel font one of 1920 by 1080 ([Project Settings](project-settings.md#window)).
 
 Without `sizes`, the font is baked for text of 16 pixels only. The import does not mention it. Text at a size that was
 not baked is scaled from the next larger one, or from the largest when there is none, and looks soft. While you work,
@@ -289,7 +289,7 @@ The Console has a warning for each font of such a loop, which names the files in
 
 ### The engine font as a fallback for every font
 
-Turn on **Engine font fallback** in [Project settings](project-settings.md#ui), and Conjure asks the engine font for
+Turn on **Engine font fallback** in [Project Settings](project-settings.md#ui), and Conjure asks the engine font for
 every character that a label's font and its fallbacks lack. It is asked last, and a font that already lists it keeps it
 at its place in the list. The setting is off at first, and a change takes effect the next time you press Play.
 
@@ -351,8 +351,9 @@ fonts share. Baked fonts have pages of their own and need no settings here. Two 
 | `ui.text.dynamic_pool_pages` | `16` | how many pages the pool normally holds, from 1 to 16383. Each page is 512 by 512 pixels, a quarter of a megabyte. |
 | `ui.text.rasterise_per_frame` | `256` | how many new pictures Conjure draws in one frame, at least 1. Past it, a character the pool holds at another size is drawn from the nearest size, scaled, until a later frame draws it at its own size. |
 
-Conjure reads both when the project opens, so a change takes effect the next time it opens. The Project settings
-panel shows them but does not edit them ([Project settings](project-settings.md#ui)).
+Conjure reads both when the project opens, so a change takes effect the next time it opens. You change them on the
+**UI** page of [Project Settings](project-settings.md#ui), under **Advanced**: **Text memory** is the first, in
+megabytes, and **New characters per frame** the second.
 
 Conjure draws the texts of your screens ahead of time, with what each frame leaves of that second number, so a menu that
 opens for the first time does not hold up the game.
@@ -378,7 +379,7 @@ enlarged, which looks a little soft. A 4K window doubles every size, so a large 
 
 ## Text with no font
 
-A label that names no `font` uses the font that `ui.default_font` in Project settings names. When that setting is
+A label that names no `font` uses the font that `ui.default_font` in Project Settings names. When that setting is
 empty too, the label's text has no font:
 
 - **While you play in the editor**, the text draws as boxes, and the Console shows one error, under the category `ui`:

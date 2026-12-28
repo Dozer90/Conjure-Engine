@@ -56,7 +56,7 @@ values: a score your script writes to `Hud` does not change `SecondHud`.
 }
 ```
 
-You can set both in the **UI** section of [Project settings](project-settings.md#ui), as **Registry** and
+You can set both on the **UI** page of [Project Settings](project-settings.md#ui), as **Registry** and
 **Default font**. An empty `registry` means the game has no UI. [Fonts](fonts.md#text-with-no-font) explains the
 default font.
 

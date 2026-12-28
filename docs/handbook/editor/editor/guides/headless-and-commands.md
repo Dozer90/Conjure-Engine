@@ -261,7 +261,8 @@ in the window does both.
 Two things about a project's files need its trust:
 
 - A project whose assets folder lies outside its own folder does not open in Safe Mode, because opening it writes
-  `.meta` files there. `project.open` answers `INVALID_ARGS`.
+  `.meta` files there. `project.open` answers `INVALID_ARGS`. The check comes before an old `project.json` gets its new
+  name, so a project that is refused keeps the file as it was.
 - When an editor stopped in the middle of moving assets, the next opening puts the files back. In Safe Mode an untrusted
   project keeps them where they are, with a warning in the Console, until it is trusted and opened again.
 
@@ -672,7 +673,7 @@ shows first (the main camera of the highest priority, any enabled camera when no
 shows. A scene camera is drawn as the runtime presents it, with its own settings and the debug lines the game draws.
 Where the scene draws nothing and has no sky, an `"editor"` screenshot shows an opaque grey and a scene camera's
 shows black; the Scene panel's own picture shows the theme's backdrop and the Grid there instead
-([The workspace UI](workspace-ui.md#the-scene-game-and-project-settings-panels)).
+([The workspace UI](workspace-ui.md#the-scene-and-game-panels)).
 A `"game"` screenshot while a game runs in a scene with no camera holds the game UI alone over black, at the size of
 the game UI's surface rather than the requested one. With a Game panel the backend reads the panel's own picture
 target, which the panel hands over every frame; without one it makes an `RGBA8_UNORM` target of the window's size and

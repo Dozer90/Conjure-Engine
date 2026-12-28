@@ -123,7 +123,7 @@ keeps its place. The built-in panels, in the Window menu's order:
 | Game | `game` | yes | what the player would see |
 | Hierarchy | `hierarchy` | yes | the scene tree, in a keyed `kit::tree_view` over `hierarchy_cache`'s rows |
 | Inspector | `inspector` | yes | the primary selection's components through the property drawers, in a `kit::property_grid` |
-| Project settings | `project_settings` | yes | the open project's `project.json`, member by member |
+| Project Settings | `project_settings` | no | the open project's settings, in a window of its own that is never docked |
 | Assets | `assets` | yes | the asset database's primary assets in a `kit::table_view` |
 | Persist | `persist` | yes | the pins of the play session |
 | Console | `console` | yes | the console ring's lines in a `kit::list_view` |
@@ -286,7 +286,7 @@ window is, not whether it is open, so the workspace registers an `ImGuiSettingsH
 without the file, or whose file holds no dock state for the dockspace, gets the default layout, built with ImGui's
 `DockBuilder` on the first draw whose display is not degenerate; nothing is saved until then, because an empty
 dockspace node in the file would stop every later session from building it. The default layout docks Scene and Game
-in the centre, Hierarchy on the left, Inspector and Project settings on the right, and along the bottom Assets,
+in the centre, Hierarchy on the left, the Inspector on the right, and along the bottom Assets,
 Persist, Profiler and History beside Console and AI session. Its regions are 262 px (left), 340 px (right) and 236 px
 (bottom) wide or tall at 100 %, grown with the kit's scale, and computed for the work area the bars will leave,
 because this frame's bars are not submitted yet. Window > Reset layout and `editor.layout.reset` rebuild it.

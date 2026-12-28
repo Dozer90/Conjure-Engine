@@ -42,7 +42,7 @@ A physically scaled scene, lit like the outdoors with a sun of about 100000 lux,
 **Exposure** and **Manual EV100** are in the **Post process** settings, which you set in three places. Each one
 replaces the whole **Post process** group of the one before it:
 
-1. **Project settings** > **Rendering** > **Defaults** > **Post process**: the project's default.
+1. **Project Settings** > **Rendering** > **Post Process**: the project's default.
 2. A **Render settings** component on any entity of the scene, with **Override post process** ticked.
 3. A **Post process** component on a camera's entity, with **Override post process** ticked: that camera alone.
 
