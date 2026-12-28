@@ -1062,7 +1062,7 @@ namespace conjure::editor::ui {
             const std::string label = label_of({}, FOLDER_KEY);
             const std::string_view hint = help::setting_text({}, FOLDER_KEY);
             const kit::property_row row(section, field_pointer({}, FOLDER_KEY), {.label = label, .hint = hint});
-            draw_read_only(row, support::utf8_from_path(project->root_directory()), kit::type_role::MONO);
+            draw_read_only(row, support::native_path_text(project->root_directory()), kit::type_role::MONO);
             ++mFieldsDrawn;
         }
         for (const std::string_view key : ABOUT_MEMBERS) {

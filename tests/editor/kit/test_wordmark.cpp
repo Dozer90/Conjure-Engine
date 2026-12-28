@@ -245,7 +245,6 @@ TEST_SUITE("editor/kit/wordmark") {
     TEST_CASE("wordmark_ink - #469 white on a dark theme, the strong text where white does not show") {
         kit_test::kit_test_frame frame;
         CHECK(wordmark_ink(frame.kit().tokens()) == WHITE);
-        usize light = 0;
         for (const std::string_view name : kit_test::builtin_theme_names()) {
             CAPTURE(name);
             frame.kit().apply_theme(kit_test::builtin(name));
@@ -254,8 +253,12 @@ TEST_SUITE("editor/kit/wordmark") {
             const theme_colour panel = tokens.colour(colour_token::PANEL);
             // The letters are 60 px tall: large text, which reads from 3 to 1.
             CHECK(theme_contrast_ratio(ink, panel) >= 3.0);
-            light += ink == WHITE ? 0u : 1u;
         }
-        CHECK(light > 0);
+        // A user's own theme can be light. None of the built-in ones is.
+        theme light = kit_test::builtin("Midnight");
+        light.colours.panel = {0xf3, 0xf5, 0xf8, 0xff};
+        light.colours.strong = {0x12, 0x16, 0x1d, 0xff};
+        frame.kit().apply_theme(light);
+        CHECK(wordmark_ink(frame.kit().tokens()) == light.colours.strong);
     }
 }

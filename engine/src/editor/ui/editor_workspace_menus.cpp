@@ -1763,7 +1763,7 @@ namespace conjure::editor::ui {
                 question.set_title_icon(icons::FAILED);
                 question.add_text_line(std::format("There is no project called {} in this folder anymore:", mMessage));
                 question.begin_content_box();
-                question.add_text_line(string_builder().append_strong(support::utf8_from_path(mMissingRecent)));
+                question.add_text_line(string_builder().append_strong(support::native_path_text(mMissingRecent)));
                 question.end_content_box();
                 question.add_button("Remove from List", button_look::PRIMARY, [&] {
                     const auto removed = mStartScreen.remove_recent(context, mMissingRecent);

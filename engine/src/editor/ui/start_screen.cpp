@@ -468,7 +468,7 @@ namespace conjure::editor::ui {
             return core::make_error(
               core::error_code::NOT_FOUND,
               "'{}' is not in the recent projects",
-              support::utf8_from_path(root)
+              support::native_path_text(root)
             );
         }
         const std::filesystem::path removed = listed->root;

@@ -145,7 +145,7 @@ namespace conjure::editor::ui::project_flow {
         if (folder.has_relative_path() && folder.filename().empty()) {
             folder = folder.parent_path();
         }
-        const std::string shown = support::utf8_from_path(folder);
+        const std::string shown = support::native_path_text(folder);
         if (!std::filesystem::exists(core::native_path(folder), ignored)) {
             return core::make_error(core::error_code::NOT_FOUND, "'{}' does not exist.", shown);
         }
@@ -193,7 +193,7 @@ namespace conjure::editor::ui::project_flow {
             );
         }
         std::error_code ignored = {};
-        const std::string shownParent = support::utf8_from_path(parent);
+        const std::string shownParent = support::native_path_text(parent);
         if (!std::filesystem::exists(core::native_path(parent), ignored)) {
             return core::make_error(core::error_code::NOT_FOUND, "The folder '{}' does not exist.", shownParent);
         }
@@ -201,7 +201,7 @@ namespace conjure::editor::ui::project_flow {
             return core::make_error(core::error_code::INVALID_ARGUMENT, "'{}' is a file, not a folder.", shownParent);
         }
         const std::filesystem::path folder = parent / support::path_from_utf8(projectName);
-        const std::string shown = support::utf8_from_path(folder);
+        const std::string shown = support::native_path_text(folder);
         if (!std::filesystem::exists(core::native_path(folder), ignored)) {
             return folder;
         }
